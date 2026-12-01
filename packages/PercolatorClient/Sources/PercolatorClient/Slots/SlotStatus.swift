@@ -43,7 +43,16 @@ public struct SlotStatus: Equatable, Sendable {
 
     /// `session`'s status in `snapshot`: a running job over a waiting one, then the lowest position. nil when it has none.
     public static func of(_ session: SessionID, in snapshot: SlotSnapshot) -> SlotStatus? {
-        let mine = snapshot.jobs.filter { $0.sessionID == session }
+        pick(snapshot.jobs.filter { $0.sessionID == session }, in: snapshot)
+    }
+
+    /// The transcript's pick (#1113): `of` without the jobs outside every agent (`SlotJob.outsideAgents`, a terminal's),
+    /// which no call shows. Such a job may still be the holder an agent's job waits behind.
+    public static func ofAgentJobs(_ session: SessionID, in snapshot: SlotSnapshot) -> SlotStatus? {
+        pick(snapshot.jobs.filter { $0.sessionID == session && $0.outsideAgents != true }, in: snapshot)
+    }
+
+    private static func pick(_ mine: [SlotJob], in snapshot: SlotSnapshot) -> SlotStatus? {
         if let running = mine.filter({ $0.state == .running }).min(by: { ($0.admittedAt ?? $0.enqueuedAt) < ($1.admittedAt ?? $1.enqueuedAt) }) {
             return SlotStatus(job: running, phase: .running(since: running.admittedAt ?? running.enqueuedAt))
         }

@@ -35,6 +35,10 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - `AttachmentPreviews`: LRU 64 entries / 64 MiB, keyed (agent, id); `.missing`/`.tooLarge` cached, `.unavailable` not; `noteStored` drops that agent's `.missing`.
 - Image sizes: `start(_:imageSize:)` measures an image at every preset on first run (`images`, off main), sends the preset's bytes; `resize(token,to:)` re-runs from the source (false once forgotten). `runs[token]` generation: a replaced/cancelled run writes nothing but still `leaveIfIdle()` (else the topic leaks). Default = `ImageSizePolicy.effective` (project `attachments.imageSize` over the client's). `Item.imageSize`/`sourceID` persist with the draft; `beginResize`/`endResize` (stale answer ignored, nil restores). `DaemonStore.deriveAttachment` holds the session topic per call.
 
+## Slot timelines (#706)
+
+- `followSlotTimeline(job:)` per job; early deltas held, then only the answer's `followID` kept. `bufferingOldest(512)`: a consumer that far behind loses the stream, never single deltas. `SlotTimeline` (`SlotTimelineRegistry`): snapshot replaces, deltas append (`maxLines` -> `linesSkipped`); weak loop; `stop()` unfollow <= `farewellLimit`; ended -> unfollows, keeps content; `notFound`/`invalidRequest` -> `.unavailable`, else backoff. `SlotRecentRuns`: newest load wins.
+
 ## Hosts: connecting
 
 - Routes race (`RouteRace`, #428): next route starts `routeStagger` (300 ms, injected clock) after the previous or at once on a failure; first key-checked route says hello (final), every other attempt cancelled/closed with no hello. Tests about per-route outcomes pass a long stagger (deterministic order).

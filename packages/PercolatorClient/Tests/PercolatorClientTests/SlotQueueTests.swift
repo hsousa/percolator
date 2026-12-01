@@ -69,6 +69,30 @@ import PercolatorProtocol
         await queue.stop()
     }
 
+    /// The transcript's pick (#1113) skips a terminal's job, which outranks the agent's in the session's pick; its cell
+    /// wakes only on a change of its own.
+    @Test(.timeLimit(.minutes(1))) func theAgentStatusSkipsJobsOutsideEveryAgent() {
+        var terminal = T.job("xcode:1", state: .running, admittedAgo: 60)
+        terminal.outsideAgents = true
+        let waiting = T.job("xcode:2", state: .waiting, position: 1)
+        let queue = make(nil)
+        queue.apply(Self.snap(1, jobs: [terminal]))
+        #expect(queue.status(for: T.mine)?.job.id == "xcode:1")
+        #expect(queue.agentStatus(for: T.mine) == nil)
+
+        let agent = Woken { _ = queue.agentStatus(for: T.mine) }
+        queue.apply(Self.snap(2, jobs: [terminal]))
+        #expect(!agent.value)
+        queue.apply(Self.snap(3, jobs: [terminal, waiting]))
+        #expect(agent.value)
+        #expect(queue.status(for: T.mine)?.job.id == "xcode:1")
+        #expect(queue.agentStatus(for: T.mine)?.job.id == "xcode:2")
+        #expect(queue.agentStatus(for: T.mine)?.phase == .waiting(position: 1, behind: terminal))
+
+        queue.apply(Self.snap(4, jobs: [terminal]))
+        #expect(queue.agentStatus(for: T.mine) == nil)
+    }
+
     /// An identical snapshot (same revision too) writes nothing; a new revision does.
     @Test(.timeLimit(.minutes(1))) func anIdenticalPushLeavesTheSnapshotAlone() {
         let queue = make(nil)

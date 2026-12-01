@@ -18,6 +18,8 @@ public final class SlotQueue {
     /// Each session's status in `snapshot`, one observable cell per session (#633): a push re-runs only the rows whose
     /// status changed.
     @ObservationIgnored private let statuses = ObservedCells<SessionID, SlotStatus?>(empty: nil)
+    /// The same, among each session's agent jobs only (#1113).
+    @ObservationIgnored private let agentStatuses = ObservedCells<SessionID, SlotStatus?>(empty: nil)
 
     public init(
         source: @escaping @MainActor () -> (any SlotSource)?,
@@ -70,6 +72,11 @@ public final class SlotQueue {
         statuses[session]
     }
 
+    /// `status(for:)` as the transcript shows it (`SlotStatus.ofAgentJobs`), from its own cell.
+    public func agentStatus(for session: SessionID) -> SlotStatus? {
+        agentStatuses[session]
+    }
+
     /// Runs `session`'s waiting jobs next. Errors propagate.
     public func prioritize(_ session: SessionID) async throws {
         guard let source = provider() else { throw ClientError.connectionClosed }
@@ -94,14 +101,21 @@ public final class SlotQueue {
         if isLive { isLive = false }
     }
 
+    private func updateStatuses() {
+        update(statuses, with: SlotStatus.of)
+        update(agentStatuses, with: SlotStatus.ofAgentJobs)
+    }
+
     /// Every session with a job gets its status (a new cell if none: one made by a read starts nil); every other cell
     /// goes nil. Statuses are computed once per session with a job, never per cell.
-    private func updateStatuses() {
+    private func update(
+        _ cells: ObservedCells<SessionID, SlotStatus?>, with status: (SessionID, SlotSnapshot) -> SlotStatus?
+    ) {
         let snapshot = snapshot
         var queued: [SessionID: SlotStatus] = [:]
-        for session in Set(snapshot.jobs.compactMap(\.sessionID)) { queued[session] = SlotStatus.of(session, in: snapshot) }
-        statuses.updateAll { queued.removeValue(forKey: $0) }
-        for (session, status) in queued { statuses.set(session, status) }
+        for session in Set(snapshot.jobs.compactMap(\.sessionID)) { queued[session] = status(session, snapshot) }
+        cells.updateAll { queued.removeValue(forKey: $0) }
+        for (session, status) in queued { cells.set(session, status) }
     }
 
     /// Holds the queue weakly between awaits: a queue dropped without `stop()` ends its loop.

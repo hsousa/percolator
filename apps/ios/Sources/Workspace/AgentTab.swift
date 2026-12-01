@@ -75,7 +75,7 @@ struct AgentTab: View {
             },
             onOpenTasks: openTasks,
             statusBar: inputs.statusBar,
-            slot: { [slots = scope.slots] in slots.status(for: sessionID) },
+            slot: { [slots = scope.slots] in slots.agentStatus(for: sessionID) },
             context: { [weak store] in store?.context(ofAgent: agentID) },
             onPick: { settings in
                 do { try await store.setAgentSettings(agentID, settings) } catch { pickErrors[agentID] = ErrorMessage.text(for: error) }

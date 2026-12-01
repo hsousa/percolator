@@ -22,6 +22,20 @@ import Testing
                                isWaiting: true))
     }
 
+    /// #1113: a terminal's running job outranks the agent's waiting one in the session's pick, never on the call.
+    @Test func aWaitingAgentCallShowsItsStatusBesideATerminalsRunningJob() throws {
+        var terminal = SlotPresentationTests.job("xcode:1", state: .running)
+        terminal.outsideAgents = true
+        let waiting = SlotPresentationTests.job("xcode:2", state: .waiting, position: 1)
+        let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [terminal, waiting])
+        let status = try #require(SlotStatus.ofAgentJobs(SlotPresentationTests.mine, in: snapshot))
+        let job = ToolJob(status, now: SlotPresentationTests.now)
+        let rows: [TranscriptRow] = [C.prompt("u0"), .tool(Self.tool("a"))]
+        let out = ToolJobInsertion.rows(rows, job: job, isTurnActive: true)
+        #expect(out == [C.prompt("u0"), .tool(Self.tool("a").withJob(job))])
+        #expect(job.status == "Queued \u{B7} 1st")
+    }
+
     static func tool(_ id: String, _ name: String = "Bash", done: Bool = false) -> ToolRow {
         ToolRow(id: id, name: name, input: .object([:]),
                 result: done ? ToolResult(toolUseID: id, content: "ok", isError: false, truncated: false) : nil, children: [])

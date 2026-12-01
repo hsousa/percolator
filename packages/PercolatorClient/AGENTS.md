@@ -76,8 +76,8 @@
 - `PendingRoutes`: app-wide one-shot selection (`HostSession`; dropped after 30 s; iOS taps wait for host+session via `takeSelection(readiness:)`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`); `slot-job?id=<pool>:<seq>` (#707): This Mac only, `isJobID`. `SessionLease` releases to the registry it came from (survives a host scope swap).
 
 ## Slots
-- `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body.
-- Timelines (#706): `followSlotTimeline(job:)` per job; early deltas held, then only the answer's `followID` kept. `bufferingOldest(512)`: a consumer that far behind loses the stream, never single deltas. `SlotTimeline` (`SlotTimelineRegistry`): snapshot replaces, deltas append (`maxLines` -> `linesSkipped`); weak loop; `stop()` unfollow <= `farewellLimit`; ended -> unfollows, keeps content; `notFound`/`invalidRequest` -> `.unavailable`, else backoff. `SlotRecentRuns`: newest load wins.
+- `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body. The transcript reads `agentStatus(for:)` (own cell, skips `outsideAgents` jobs, #1113); rows and chips keep the whole-session `status(for:)`.
+- Timelines (#706): `SlotTimeline` per job; a consumer that falls behind loses the stream, never single deltas. Read `docs/internals/client.md` Slot timelines before changing the follow, buffering, `stop()` or retry.
 - `SlotNotificationPolicy.finished`: caller MUST reset its baseline to nil when `SlotQueue.isLive` goes false (disconnect is not "finished"). `SlotQueue.snapshot` is `.empty` whenever not live.
 
 ## Hosts

@@ -55,6 +55,11 @@ public protocol ToolContext: Sendable {
     /// `disk.reclaim` of the declared rules (`automatic`) over this session's checkout.
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult
 
+    // History tools (#1150, ADR 0037): the host's stored conversations, as far as `agent.historyAccess` lets the daemon
+    // answer. Both only read: resent after a lost connection.
+    func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults
+    func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage
+
     // Browser page tools (#318): one CDP call on a tab this session holds (the daemon checks the method allowlist,
     // takeover and pacing; a page-side CDP error is the answer's `error`), and the tab's navigation. `resend` false:
     // never sent again after a lost connection (it may have reached the page).
@@ -247,9 +252,14 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(DiskTools.all)
     }
 
-    /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, then the disk tools.
+    public static func history() -> ToolRegistry {
+        ToolRegistry(HistoryTools.all)
+    }
+
+    /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, then the
+    /// history tools.
     public static func all() -> ToolRegistry {
-        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all)
+        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

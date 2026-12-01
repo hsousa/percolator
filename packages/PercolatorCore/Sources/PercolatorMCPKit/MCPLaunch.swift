@@ -56,6 +56,8 @@ struct UnavailableContext: ToolContext {
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult { throw ToolError(message) }
     func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw ToolError(message) }
+    func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw ToolError(message) }
+    func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw ToolError(message) }
     func closeTerminal(_ id: TerminalID) async throws { throw ToolError(message) }
     func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
         throw ToolError(message)

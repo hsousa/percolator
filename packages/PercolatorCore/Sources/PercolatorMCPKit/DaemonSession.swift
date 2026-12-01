@@ -222,6 +222,20 @@ public actor DaemonSession: ToolContext {
         return result
     }
 
+    /// `history.search` (#1150). Resent after a lost connection: it only reads.
+    public func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
+        let response = try await send(.historySearch(params))
+        guard case .historySearch(let results) = response else { throw Self.unexpected(response) }
+        return results
+    }
+
+    /// `history.read` (#1150). Resent after a lost connection: it only reads.
+    public func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage {
+        let response = try await send(.historyRead(params))
+        guard case .historyRead(let page) = response else { throw Self.unexpected(response) }
+        return page
+    }
+
     public func reveal(_ surface: Surface) async throws {
         let response = try await send(.layoutReveal(LayoutRevealParams(sessionID: sessionID, surface: surface)))
         if case .session(let session) = response { await settle(on: session) }

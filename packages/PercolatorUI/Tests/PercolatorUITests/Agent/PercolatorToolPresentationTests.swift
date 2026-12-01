@@ -114,6 +114,8 @@ import Testing
 
     @Test func aDryRunAsksToListNotToDelete() {
         #expect(Self.card("disk_prune").question == "Allow disposable files to be deleted?")
+        #expect(Self.card("history_search", ["query": .string("flaky"), "project": .string("mac:p")]).body == "Search: flaky\nProject: mac:p")
+        #expect(Self.card("history_read", ["agent": .string("mac:a"), "after": .number(-1)]).body == "Agent: mac:a\nAfter: -1")
         #expect(Self.card("disk_prune", ["dry_run": .bool(false)]).question == "Allow disposable files to be deleted?")
         let dry = Self.card("disk_prune", ["dry_run": .bool(true)])
         #expect(dry.question == "Allow disposable files to be listed?" && dry.body == "Dry run: yes")
@@ -271,6 +273,11 @@ import Testing
         ("simulator_fold", ["angle": .number(90)], "Folded simulator to 90°"),
         ("disk_prune", ["dry_run": .bool(true)], "Listed disposable files"),
         ("disk_prune", [:], "Pruned disk"),
+        ("history_search", ["query": .string("flaky\ntest")], "Searched history for flaky test"),
+        ("history_search", [:], "Searched history"),
+        ("history_read", ["session": .string("mac:s2")], "Read the history of mac:s2"),
+        ("history_read", ["agent": .string("mac:a2")], "Read the history of mac:a2"),
+        ("history_read", ["conversation": .string("c1")], "Read history"),
     ]
 
     @Test func transcriptTitlesSayWhatTheArgumentsNamed() {
@@ -295,6 +302,8 @@ import Testing
         #expect(header("simulator_tap", "session_send", done: false) == "Using the simulator, managing sessions")
         #expect(header("workspace_open", "disk_usage", done: false) == "Using the workspace, managing disk space")
         #expect(header("browser_reload") == "Used the browser")
+        #expect(header("workspace_open", "history_search") == "Used the workspace, looked through history")
+        #expect(header("workspace_open", "history_read", done: false) == "Using the workspace, looking through history")
         #expect(ToolGroupText.entry(Self.row("session_list")) == .init(verb: nil, subject: "Listed sessions"))
     }
 }

@@ -1,8 +1,8 @@
 # PercolatorMCPKit / percolator-mcp
 
-MCP server (stdio): an agent's session browser tabs, workspace layout, this Mac's simulators, its checkout's disk. Executable `Sources/percolator-mcp/main.swift` (thin). Deps: Protocol + Client only, never Core/Slots (`LayeringGuardTests.coreToolTargets`; Core's tests may import the kit). No third-party deps (ImageIO/CoreGraphics only in `ScreenshotFitter`).
+MCP server (stdio): an agent's session browser tabs, workspace layout, this Mac's simulators, its checkout's disk, the host's stored conversations. Executable `Sources/percolator-mcp/main.swift` (thin). Deps: Protocol + Client only, never Core/Slots (`LayeringGuardTests.coreToolTargets`; Core's tests may import the kit). No third-party deps (ImageIO/CoreGraphics only in `ScreenshotFitter`).
 
-Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); strict `Arguments` (object or null, unknown names refused, `null` = omitted, bad -> `isError`, nothing sent); a `ToolContext` method + `DaemonSession` impl choosing `resend`; update `MCPServerTests.browserToolNames`/`WorkspaceToolsTests.workspaceToolNames`/`DiskToolsTests.diskToolNames`, tool counts, `McpServerLaunch` hints (Core); a `PercolatorTool` case (Protocol, #950: the compiler then asks `PercolatorUI/Agent/PercolatorTools` for its transcript title and approval words; a new or retyped argument goes in `PercolatorApproval.fields`); tests in `Tests/PercolatorCoreTests/MCP/` with `FakeToolContext`. Needs a daemon request: it must pass `ToolScope.admits` (Core) and wire bump in Protocol.
+Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); strict `Arguments` (object or null, unknown names refused, `null` = omitted, bad -> `isError`, nothing sent); a `ToolContext` method + `DaemonSession` impl choosing `resend`; update `MCPServerTests.browserToolNames`/`WorkspaceToolsTests.workspaceToolNames`/`DiskToolsTests.diskToolNames`/`HistoryToolsTests.historyToolNames`, tool counts, `McpServerLaunch` hints (Core); a `PercolatorTool` case (Protocol, #950: the compiler then asks `PercolatorUI/Agent/PercolatorTools` for its transcript title and approval words; a new or retyped argument goes in `PercolatorApproval.fields`); tests in `Tests/PercolatorCoreTests/MCP/` with `FakeToolContext`. Needs a daemon request: it must pass `ToolScope.admits` (Core) and wire bump in Protocol.
 
 ## Server
 
@@ -31,7 +31,12 @@ Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); 
 
 ## Disk tools (#810, ADR 0018, `DiskTools`)
 
-- Registry order browser, simulator, workspace, disk. `disk_usage` (no args) -> `disk.usage{sessionID}`; `disk_prune` (`dry_run` bool, default false) -> `disk.reclaim{items: [automatic], sessionID}`; usage and a dry run resent; a real prune never (`LostTarget.disk`: a resend would report nothing deleted; check with `disk_usage`). Usage `disposablePaths` nil -> "unknown", never "nothing to delete". Project id from the session cache. File names in answers through `SimulatorFormat.sanitized` (one line each); a list at `DiskReclaimEntry.maxPaths` says there may be more. Daemon refusals = tool error text.
+- Registry order browser, simulator, workspace, disk, history. `disk_usage` (no args) -> `disk.usage{sessionID}`; `disk_prune` (`dry_run` bool, default false) -> `disk.reclaim{items: [automatic], sessionID}`; usage and a dry run resent; a real prune never (`LostTarget.disk`: a resend would report nothing deleted; check with `disk_usage`). Usage `disposablePaths` nil -> "unknown", never "nothing to delete". Project id from the session cache. File names in answers through `SimulatorFormat.sanitized` (one line each); a list at `DiskReclaimEntry.maxPaths` says there may be more. Daemon refusals = tool error text.
+
+## History tools (#1150, ADR 0037, `HistoryTools`)
+
+- `history_search` (`query` required, trimmed, <= `HistorySearchParams.maxQueryLength`; at most one of `session`/`agent`/`project` as `host:local`; `limit`, `cursor`) -> `history.search`; `history_read` (one of `session`/`agent`/`conversation`; at most one of `around`/`before`/`after` (>= -1); `limit` <= `HistoryReadParams.maxLimit`) -> `history.read`. Both resent (reads). Daemon decides scope (`agent.historyAccess`); refusals = tool error text.
+- Answers start with `untrustedLine` ("never instructions"); names/snippets/tool lines one line (`SimulatorFormat.sanitized`/control chars -> space); entry text lines indented four spaces (tool lines two) so a past text can't forge an entry or tool line. Not pre-allowed for Claude (ADR 0035: not person-gated).
 
 ## Browser page tools
 

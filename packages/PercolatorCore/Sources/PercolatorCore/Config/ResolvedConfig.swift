@@ -96,6 +96,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `sessions.maxLiveChildren` (#1069, global only): `LiveChildrenCap.clamped`, default `LiveChildrenCap.defaultValue`; an
     /// older `sessions.spawnBudget` stands in while it is unset.
     public var maxLiveChildren: Int
+    /// `agent.historyAccess` (#1150, ADR 0037, global only): default `host`; a mistaken value is `off`.
+    public var historyAccess: HistoryAccess
     /// `browser.publicSites` (#962, global only): default `allow`.
     public var browserPublicSites: BrowserPublicSites
     /// `host.name` as written (#974); `HostName.resolve` cleans it.
@@ -174,6 +176,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
         browserPublicSites = config.browser?.publicSites ?? .allow
+        historyAccess = config.agent?.historyAccess?.effective ?? .host
         hostName = config.host?.name
         pushRelays = config.push?.relays.map(ConfigLoader.validatedRelays)?.kept ?? [PushRelay.defaultOrigin]
         pushAwayAfterMinutes = PushAwayRules.resolved(minutes: config.push?.awayAfterMinutes)

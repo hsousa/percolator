@@ -342,8 +342,9 @@ import PercolatorProtocol
             .agentSubscribe(target),
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
-            // The person's (#870; an agent search tool is a later issue): even its own session's history is denied.
-            .historySearch(HistorySearchParams(query: "needle", sessionID: session)),
+            // Allowed over this host (`ToolHistoryAccessTests`, ADR 0037): another host's ids are denied.
+            .historySearch(HistorySearchParams(query: "needle", sessionID: SessionID(host: HostID(rawValue: "away"), local: "s"))),
+            .historyRead(HistoryReadParams(agentID: AgentID(host: HostID(rawValue: "away"), local: "a"))),
             .agentClear(target),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             // Allowed only for the caller's own agent (`agentCompactIsAllowedForTheCallersOwnAgentOnly`): another's is denied.
@@ -467,7 +468,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 178
+    static let kindCount = 179
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -682,6 +683,7 @@ import PercolatorProtocol
         case .heldMessageAnswer: 159
         case .sessionStop: 160
         case .historySearch: 162
+        case .historyRead: 178
         }
     }
 }

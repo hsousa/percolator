@@ -262,6 +262,9 @@ public enum HostSettingKey {
     public static let maxLiveChildren = "sessions.maxLiveChildren"
     /// `browser.publicSites`: a `BrowserPublicSites` raw value, or unset (`allow`). Added in 138 (#962).
     public static let browserPublicSites = "browser.publicSites"
+    /// `agent.historyAccess`: `host`, `project` or `off`, or unset (`host`): agents' reach over the host's conversation
+    /// history (#1150, ADR 0037). Added in 164.
+    public static let historyAccess = "agent.historyAccess"
     /// `host.name`: a string (cleaned; blank removes it) or unset (the computer name). Added in 141 (#974).
     public static let hostName = "host.name"
     /// `push.awayAfterMinutes`: an int in `PushAwayRules.minutesRange`, or unset (2). Added in 161 (#1127).

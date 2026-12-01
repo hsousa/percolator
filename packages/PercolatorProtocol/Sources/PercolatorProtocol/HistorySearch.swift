@@ -76,10 +76,16 @@ public struct HistorySearchHit: Codable, Hashable, Sendable {
     public var snippet: String
     /// In order, not overlapping; empty when the match can't be located in the snippet.
     public var matches: [HistorySearchMatch]
+    /// The session's and its project's names when the hit was answered, and whether the session is archived (#1150).
+    /// Nil from an older daemon, or when malformed.
+    public var sessionName: String?
+    public var projectName: String?
+    public var archived: Bool?
 
     public init(
         agentID: AgentID, sessionID: SessionID, conversationID: String, current: Bool, position: Int,
-        role: HistorySearchRole, time: Date?, snippet: String, matches: [HistorySearchMatch]
+        role: HistorySearchRole, time: Date?, snippet: String, matches: [HistorySearchMatch], sessionName: String? = nil,
+        projectName: String? = nil, archived: Bool? = nil
     ) {
         self.agentID = agentID
         self.sessionID = sessionID
@@ -90,10 +96,13 @@ public struct HistorySearchHit: Codable, Hashable, Sendable {
         self.time = time
         self.snippet = snippet
         self.matches = matches
+        self.sessionName = sessionName
+        self.projectName = projectName
+        self.archived = archived
     }
 
     private enum CodingKeys: String, CodingKey {
-        case agentID, sessionID, conversationID, current, position, role, time, snippet, matches
+        case agentID, sessionID, conversationID, current, position, role, time, snippet, matches, sessionName, projectName, archived
     }
 
     /// Tolerant of what only decorates a hit: a bad time reads as none, bad matches as none.
@@ -108,6 +117,9 @@ public struct HistorySearchHit: Codable, Hashable, Sendable {
         time = (try? container.decodeIfPresent(Date.self, forKey: .time)) ?? nil
         snippet = try container.decode(String.self, forKey: .snippet)
         matches = (try? container.decodeIfPresent([HistorySearchMatch].self, forKey: .matches)) ?? []
+        sessionName = (try? container.decodeIfPresent(String.self, forKey: .sessionName)) ?? nil
+        projectName = (try? container.decodeIfPresent(String.self, forKey: .projectName)) ?? nil
+        archived = (try? container.decodeIfPresent(Bool.self, forKey: .archived)) ?? nil
     }
 }
 

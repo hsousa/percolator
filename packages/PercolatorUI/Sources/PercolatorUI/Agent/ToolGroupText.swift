@@ -7,7 +7,7 @@ public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
         case command, read, edit, search, fetch, skill, image, todos
-        case browser, simulator, workspace, sessions, disk, other
+        case browser, simulator, workspace, sessions, disk, history, other
     }
 
     /// One entry line: `verb` drawn secondary (nil when the subject is a sentence of its own), `subject` primary.
@@ -32,6 +32,7 @@ public enum ToolGroupText {
             case .workspace: .workspace
             case .sessions: .sessions
             case .disk: .disk
+            case .history: .history
             }
         }
         switch tool.kind {
@@ -97,7 +98,7 @@ public enum ToolGroupText {
         case .fetch: (String(localized: "Fetching", bundle: #bundle), String(localized: "Fetched", bundle: #bundle))
         case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
-        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .other: nil
+        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .history, .other: nil
         }
         return running ? tenses?.present : tenses?.past
     }
@@ -155,6 +156,8 @@ public enum ToolGroupText {
         case (.sessions, true): return String(localized: "managing sessions", bundle: #bundle)
         case (.disk, false): return String(localized: "managed disk space", bundle: #bundle)
         case (.disk, true): return String(localized: "managing disk space", bundle: #bundle)
+        case (.history, false): return String(localized: "looked through history", bundle: #bundle)
+        case (.history, true): return String(localized: "looking through history", bundle: #bundle)
         case (.other, false):
             return one ? String(localized: "used a tool", bundle: #bundle) : String(localized: "used \(count) tools", bundle: #bundle)
         case (.other, true):

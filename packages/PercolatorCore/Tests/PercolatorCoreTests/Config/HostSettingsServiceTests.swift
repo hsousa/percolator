@@ -227,6 +227,20 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("publicSites") != true)
     }
 
+    /// #1150, ADR 0037: agents' reach over the host's conversation history.
+    @Test func historyAccessWritesAndRefusesOtherValues() async throws {
+        for mode in ["project", "off", "host"] {
+            try await set(HostSettingKey.historyAccess, .string(mode))
+            #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.historyAccess == HistoryAccess(rawValue: mode))
+        }
+        try await set(HostSettingKey.historyAccess, .unset)
+        #expect(configText()?.contains("historyAccess") != true)
+        for value: HostSettingValue in [.string("Host"), .string(""), .bool(true), .int(1), .strings(["off"])] {
+            await expectInvalid(HostSettingKey.historyAccess, value)
+        }
+        #expect(configText()?.contains("historyAccess") != true)
+    }
+
     /// #814: the legacy global `agent.model` a refused turn came from can be replaced or cleared.
     @Test func theLegacyAgentModelWritesPublishesClearsAndRefusesBadIDs() async throws {
         try await set(HostSettingKey.agentModel, .string(" claude-new "))

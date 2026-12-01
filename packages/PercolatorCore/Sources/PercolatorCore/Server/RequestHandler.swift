@@ -151,6 +151,7 @@ public struct RequestHandler: RequestHandling {
     }
 
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
+        if let scope, let history = await toolHistory(request, scope: scope) { return history }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
         return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil, unverified: unverified && scope == nil)
     }
@@ -259,7 +260,7 @@ public struct RequestHandler: RequestHandling {
             case .personApprovalAnswer:
                 // Answered by the person gate (`PersonConnections.admit`); without one nothing raises approvals.
                 return .failure(ProtocolError(code: .notFound, message: "No such approval"))
-            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .agentClear,
+            case .agentPrompt, .agentInterrupt, .agentRespond, .agentHistory, .historySearch, .historyRead, .agentClear,
                 .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
@@ -376,7 +377,9 @@ public struct RequestHandler: RequestHandling {
         case .agentHistory(let params):
             return .history(try await agents.history(params.agentID, before: params.before, limit: params.limit))
         case .historySearch(let params):
-            return .historySearch(try await agents.searchHistory(params))
+            return .historySearch(await named(try await agents.searchHistory(params)))
+        case .historyRead(let params):
+            return .historyRead(await named(try await agents.readHistory(params).page))
         case .agentClear(let target):
             return .agent(try await manager.clearAgent(target))
         case .agentSetProvider(let params):
@@ -451,7 +454,8 @@ public struct RequestHandler: RequestHandling {
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds; read-only `diff.file`/`files.*` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
-    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905).
+    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905). `history.search`/`history.read` never reach
+    /// here: `toolHistory` judges them first (ADR 0037).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
         if let target = request.browserTarget { return await allowsBrowser(request, target: target, for: scope) }

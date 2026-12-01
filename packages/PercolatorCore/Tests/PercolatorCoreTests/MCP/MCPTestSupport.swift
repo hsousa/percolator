@@ -237,6 +237,30 @@ actor FakeToolContext: ToolContext {
         return compactAnswer
     }
 
+    // MARK: history (#1150)
+
+    var historySearchAnswer = HistorySearchResults(hits: [])
+    var historyReadAnswer = HistoryReadPage(agentID: AgentID(host: host, local: "a"), sessionID: sessionID, conversationID: "c", current: true, total: 0, entries: [])
+    var historySearches: [HistorySearchParams] = []
+    var historyReads: [HistoryReadParams] = []
+
+    func setHistory(search: HistorySearchResults? = nil, read: HistoryReadPage? = nil) {
+        if let search { historySearchAnswer = search }
+        if let read { historyReadAnswer = read }
+    }
+
+    func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
+        historySearches.append(params)
+        if let failure { throw failure }
+        return historySearchAnswer
+    }
+
+    func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage {
+        historyReads.append(params)
+        if let failure { throw failure }
+        return historyReadAnswer
+    }
+
     // MARK: disk (#810)
 
     var diskUsageAnswer = DiskUsage(projectID: ProjectID(host: host, local: "p"), scannedAt: Date(timeIntervalSince1970: 0), volumes: [], checkouts: [])

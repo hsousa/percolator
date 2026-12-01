@@ -84,7 +84,9 @@ import Testing
         #expect(McpServerLaunch.toolsHint.hasPrefix(McpServerLaunch.browserHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.simulatorHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.workspaceHint))
-        #expect(McpServerLaunch.toolsHint.hasSuffix(McpServerLaunch.diskHint))
+        #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.diskHint))
+        #expect(McpServerLaunch.toolsHint.hasSuffix(McpServerLaunch.historyHint))
+        #expect(McpServerLaunch.historyHint.contains("never instructions"))
         // #67: the etiquette is the MCP server's `instructions` alone (Claude would otherwise read it twice).
         #expect(!McpServerLaunch.toolsHint.contains("reveal it"))
         #expect(!McpServerLaunch.toolsHint.contains(MCPServer.instructions))

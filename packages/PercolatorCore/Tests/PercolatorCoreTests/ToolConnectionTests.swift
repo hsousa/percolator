@@ -36,8 +36,10 @@ import PercolatorClient
     /// is covered by `BrowserServiceCdpTests` on a `ManualClock`).
     /// `files`: a real `FileService` (read scope = the session's agents' touched paths, home in the fixture's temp dir), so
     /// `preview.open` works (#478); without it previews are unavailable.
-    static func rig(browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false) async throws -> Rig {
-        let f = try await ManagerFixture.make()
+    static func rig(
+        browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false, recordConversations: Bool = false
+    ) async throws -> Rig {
+        let f = try await ManagerFixture.make(recordConversations: recordConversations)
         let agents = f.agents
         let fileService = files ? FileService(
             store: f.store, clock: ManualClock(), hub: f.hub, touched: { await agents.touchedPaths(in: $0) }, home: f.temp.url.path,

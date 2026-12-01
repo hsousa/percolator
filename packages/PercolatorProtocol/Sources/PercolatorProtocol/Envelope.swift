@@ -113,6 +113,8 @@ public enum Request: Sendable, Equatable {
     case agentHistory(AgentHistoryParams)
     /// Full-text search over the stored conversations (#870).
     case historySearch(HistorySearchParams)
+    /// A page of one stored conversation as text excerpts (#1150, ADR 0037). Added in 164.
+    case historyRead(HistoryReadParams)
     /// `agent.clear`: the agent starts a fresh Claude session in the same tab; answered with `.agent`. Added in 30.
     case agentClear(AgentTarget)
     /// `agent.setProvider`: move an agent that has no conversation to another provider; answered with `.agent`. Added in 85
@@ -368,6 +370,7 @@ public enum Request: Sendable, Equatable {
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
         case .historySearch: "history.search"
+        case .historyRead: "history.read"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
@@ -549,6 +552,7 @@ public enum Request: Sendable, Equatable {
         case .agentUnsubscribe(let params): try container.encode(params, forKey: key)
         case .agentHistory(let params): try container.encode(params, forKey: key)
         case .historySearch(let params): try container.encode(params, forKey: key)
+        case .historyRead(let params): try container.encode(params, forKey: key)
         case .vmImageDelete(let params): try container.encode(params, forKey: key)
         case .vmImageSetup(let params): try container.encode(params, forKey: key)
         case .agentClear(let params): try container.encode(params, forKey: key)
@@ -708,6 +712,7 @@ public enum Request: Sendable, Equatable {
         case "agent.unsubscribe": .agentUnsubscribe(try container.decode(AgentTarget.self, forKey: key))
         case "agent.history": .agentHistory(try container.decode(AgentHistoryParams.self, forKey: key))
         case "history.search": .historySearch(try container.decode(HistorySearchParams.self, forKey: key))
+        case "history.read": .historyRead(try container.decode(HistoryReadParams.self, forKey: key))
         case "agent.clear": .agentClear(try container.decode(AgentTarget.self, forKey: key))
         case "agent.setProvider": .agentSetProvider(try container.decode(AgentSetProviderParams.self, forKey: key))
         case "agent.compact": .agentCompact(try container.decode(AgentCompactParams.self, forKey: key))
@@ -903,6 +908,8 @@ public enum Response: Sendable, Equatable {
     case conversation(ConversationSnapshot)
     case history(AgentHistoryPage)
     case historySearch(HistorySearchResults)
+    /// `history.read`'s answer. Added in 164 (#1150).
+    case historyRead(HistoryReadPage)
     /// `xcode.list`'s answer: the host's installed Xcodes, newest first. Added in 151 (#1066).
     case xcodes(XcodeList)
     case taskOutput(TaskOutput)
@@ -1005,6 +1012,7 @@ public enum Response: Sendable, Equatable {
         case .conversation(let value): try put("conversation", value)
         case .history(let value): try put("history", value)
         case .historySearch(let value): try put("historySearch", value)
+        case .historyRead(let value): try put("historyRead", value)
         case .xcodes(let value): try put("xcodes", value)
         case .taskOutput(let value): try put("taskOutput", value)
         case .queueTaken(let value): try put("queueTaken", value)
@@ -1085,6 +1093,7 @@ public enum Response: Sendable, Equatable {
         case "conversation": .conversation(try container.decode(ConversationSnapshot.self, forKey: key))
         case "history": .history(try container.decode(AgentHistoryPage.self, forKey: key))
         case "historySearch": .historySearch(try container.decode(HistorySearchResults.self, forKey: key))
+        case "historyRead": .historyRead(try container.decode(HistoryReadPage.self, forKey: key))
         case "xcodes": .xcodes(try container.decode(XcodeList.self, forKey: key))
         case "taskOutput": .taskOutput(try container.decode(TaskOutput.self, forKey: key))
         case "queueTaken": .queueTaken(try container.decode(QueueTaken.self, forKey: key))

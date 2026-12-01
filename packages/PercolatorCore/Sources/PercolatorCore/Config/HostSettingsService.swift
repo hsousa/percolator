@@ -334,6 +334,11 @@ actor HostSettingsService {
             return .config(["sessions", "planApproval"], .string(mode))
         case (HostSettingKey.planApproval, .unset):
             return .config(["sessions", "planApproval"], nil)
+        case (HostSettingKey.historyAccess, .string(let mode)):
+            guard HistoryAccess(rawValue: mode) != nil else { throw invalid("\(key) is host, project or off") }
+            return .config(["agent", "historyAccess"], .string(mode))
+        case (HostSettingKey.historyAccess, .unset):
+            return .config(["agent", "historyAccess"], nil)
         case (HostSettingKey.maxLiveChildren, .int(let cap)):
             guard LiveChildrenCap.range.contains(cap) else { throw invalid("\(key) is \(LiveChildrenCap.range.lowerBound)...\(LiveChildrenCap.range.upperBound)") }
             return .config(["sessions", "maxLiveChildren"], .int(cap))
@@ -428,6 +433,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
+        HostSettingKey.historyAccess,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))

@@ -222,8 +222,10 @@
 /// 162: `push.test` (`PushTestParams`) -> `pushTest` (`[PushTestResult]`, `PushTestOutcome`), `DevicePush.lastSentAt|
 ///     lastResult|lastError` (`PushDeliveryResult`, all optional), `NotificationKind.test` (#1131)
 /// 163: protocol window (#1142, ADR 0036): `Hello|Welcome|VersionMismatch.minimumPeer` (optional), error code `unsupported`
+/// 164: `history.read` (`HistoryReadParams`) -> `historyRead` (`HistoryReadPage`, `HistoryReadEntry`, `HistoryReadTool`,
+///     `HistoryReadRole`), `HistorySearchHit.sessionName|projectName|archived` (optional) (#1150, ADR 0037)
 public enum ProtocolVersion {
-    public static let current = 163
+    public static let current = 164
     /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
     /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
     public static let minimumPeer = current

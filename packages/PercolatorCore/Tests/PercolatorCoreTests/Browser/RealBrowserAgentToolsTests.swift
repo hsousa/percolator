@@ -40,6 +40,8 @@ actor HostToolContext: ToolContext {
     func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }
+    func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw Self.unused }
+    func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }
     func openSimulator(udid: String) async throws -> SimulatorOpened { throw Self.unused }
     func closeSimulator(udid: String) async throws { throw Self.unused }

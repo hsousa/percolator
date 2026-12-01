@@ -117,4 +117,31 @@ import Testing
         #expect(try rig.store.lastItem(of: "c1", kind: "turnResult")?.position == 2)
         #expect(try rig.store.lastItem(of: "c1", kind: "notice") == nil)
     }
+
+    @Test func aWindowFromAnOrdinalCountsRowsNotPositions() throws {
+        let rig = try Rig()
+        defer { rig.dir.remove() }
+        _ = try rig.store.openConversation(for: Self.owner, newID: "c1", at: Self.start)
+        // A gap at position 3 (a lost write): ordinals still run 0..<9.
+        try rig.store.write([0, 1, 2, 4, 5, 6, 7, 8, 9].map { .item(Self.item($0, bytes: 1)) }, to: "c1")
+        #expect(try rig.store.itemCount(of: "c1") == 9)
+        #expect(try rig.store.items(of: "c1", fromOrdinal: 2, count: 3).map(\.position) == [2, 4, 5])
+        #expect(try rig.store.items(of: "c1", fromOrdinal: 7, count: 5).map(\.position) == [8, 9])
+        #expect(try rig.store.items(of: "c1", fromOrdinal: 9, count: 5).isEmpty)
+        #expect(try rig.store.itemCount(of: "nope") == 0)
+    }
+
+    @Test func aSessionsLatestConversationIsItsNewestStartedOne() throws {
+        let rig = try Rig()
+        defer { rig.dir.remove() }
+        #expect(try rig.store.latestConversation(sessionID: Self.owner.sessionID) == nil)
+        _ = try rig.store.openConversation(for: Self.owner, newID: "c1", at: Self.start)
+        try rig.store.endConversation("c1", at: Self.start.addingTimeInterval(5))
+        var other = Self.owner
+        other.agentID = "h:a2"
+        _ = try rig.store.openConversation(for: other, newID: "c2", at: Self.start.addingTimeInterval(10))
+        _ = try rig.store.openConversation(for: Self.owner, newID: "c3", at: Self.start.addingTimeInterval(1))
+        #expect(try rig.store.latestConversation(sessionID: Self.owner.sessionID)?.id == "c2")
+        #expect(try rig.store.latestConversation(sessionID: "h:none") == nil)
+    }
 }

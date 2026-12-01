@@ -20,4 +20,6 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case sessionSend = "session_send", sessionStop = "session_stop", sessionArchive = "session_archive"
 
     case diskUsage = "disk_usage", diskPrune = "disk_prune"
+
+    case historySearch = "history_search", historyRead = "history_read"
 }

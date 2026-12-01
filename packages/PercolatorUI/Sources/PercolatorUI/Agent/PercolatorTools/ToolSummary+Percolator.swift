@@ -7,7 +7,7 @@ extension PercolatorTool {
     static let claudePrefix = "mcp__percolator__"
 
     /// The tools that act on one thing, sharing a row symbol and a group phrase.
-    enum Family: Equatable { case browser, simulator, workspace, sessions, disk }
+    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history }
 
     var family: Family {
         switch self {
@@ -24,6 +24,8 @@ extension PercolatorTool {
             .sessions
         case .diskUsage, .diskPrune:
             .disk
+        case .historySearch, .historyRead:
+            .history
         }
     }
 }
@@ -52,6 +54,7 @@ extension ToolSummary {
         case .workspace: "rectangle.split.3x1"
         case .sessions: "bubble.left.and.bubble.right"
         case .disk: "internaldrive"
+        case .history: "clock.arrow.circlepath"
         }
         return (symbol, percolatorTitle(name, arguments), expands)
     }
@@ -84,7 +87,17 @@ extension ToolSummary {
         case .workspace: workspaceTitle(tool, arguments)
         case .sessions: sessionTitle(tool, arguments)
         case .disk: diskTitle(tool, arguments)
+        case .history: historyTitle(tool, arguments)
         }
+    }
+
+    private static func historyTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
+        if tool == .historySearch {
+            return arguments.long("query").map { String(localized: "Searched history for \($0)", bundle: #bundle) }
+                ?? String(localized: "Searched history", bundle: #bundle)
+        }
+        return (arguments.long("session") ?? arguments.long("agent")).map { String(localized: "Read the history of \($0)", bundle: #bundle) }
+            ?? String(localized: "Read history", bundle: #bundle)
     }
 
     private static func diskTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {

@@ -56,4 +56,25 @@ import Testing
         #expect(results.hits.map(\.position) == [4])
         #expect(results.nextCursor == nil)
     }
+
+    @Test func aHitCarriesItsSessionAndProjectNames() throws {
+        let hit = HistorySearchHit(
+            agentID: AgentID(host: HostID(rawValue: "studio"), local: "a1"), sessionID: SessionID(host: HostID(rawValue: "studio"), local: "s1"),
+            conversationID: "c1", current: true, position: 4, role: .user, time: nil, snippet: "a needle", matches: [],
+            sessionName: "Fix", projectName: "Percolator", archived: true
+        )
+        let json = #"{"agentID":"studio:a1","archived":true,"conversationID":"c1","current":true,"matches":[],"position":4,"projectName":"Percolator","role":"user","sessionID":"studio:s1","sessionName":"Fix","snippet":"a needle"}"#
+        #expect(try Self.encoded(hit) == json)
+        #expect(try Self.decode(HistorySearchHit.self, json) == hit)
+    }
+
+    @Test func malformedNamesAndArchivedReadNil() throws {
+        let hit = try Self.decode(
+            HistorySearchHit.self, "{\(Self.hit),\"role\":\"user\",\"sessionName\":3,\"projectName\":{},\"archived\":\"yes\"}"
+        )
+        #expect(hit.sessionName == nil)
+        #expect(hit.projectName == nil)
+        #expect(hit.archived == nil)
+        #expect(hit.position == 4)
+    }
 }

@@ -23,3 +23,10 @@
 - `ProtocolFloorGoldenTests`: request envelopes + minimal `Hello`/`Welcome` frozen per floor must keep decoding; freeze a set (`WireSurfaceTests.allRequests()`, one envelope per line) whenever `minimumPeer` moves.
 - Unknown request method -> daemon answers `unsupported` (`UnknownRequestMethod`), malformed known one -> `invalidRequest`.
 - The daemon filters an event or field for an older peer only where that peer would act wrongly (explicit `since` check at the send); otherwise it relies on client tolerance (undecodable events/envelopes skipped, unknown fields ignored).
+
+## Browser viewer
+
+- `browser.viewer` event (`cursor|caret|keyUnhandled|status`), native UI (`menu|fileChooser|permission|nativeCancelled`), `browser.viewer.attach`, `browser.native.answer`: local non-tool only.
+- Hand-written coding `{kind, <kind>: payload}`: unknown kind / missing payload fails decode.
+- `BrowserNativeAnswer` exactly one of `index` (-1 dismissed)/`paths`/`allow` (person's choice; `false` = Chromium DENY remembered per origin)/`dismiss` (must be true; every automatic refusal, page may ask again).
+- `BrowserGeometryParams.x/y` both or neither, |v| <= 1e6.

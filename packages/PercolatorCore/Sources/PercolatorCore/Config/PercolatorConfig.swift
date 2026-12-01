@@ -213,10 +213,12 @@ public struct AgentConfig: Codable, Sendable, Equatable {
     public var autoCompactAfter: Int?
     /// Queue one "continue" prompt when a usage limit with a known reset time passes (#912); nil is off.
     public var autoResumeOnLimit: Bool?
+    /// What agents' `history_search`/`history_read` reach (#1150, ADR 0037); global only, nil is `host`.
+    public var historyAccess: HistoryAccessSetting?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case model, effort, permissionMode, appendSystemPrompt, env, idleTimeoutSeconds, idleCompaction, autoCompactAfter
-        case autoResumeOnLimit
+        case autoResumeOnLimit, historyAccess
     }
 }
 
@@ -589,7 +591,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 idleTimeoutSeconds: overlay.agent?.idleTimeoutSeconds ?? agent?.idleTimeoutSeconds,
                 idleCompaction: overlay.agent?.idleCompaction ?? agent?.idleCompaction,
                 autoCompactAfter: overlay.agent?.autoCompactAfter ?? agent?.autoCompactAfter,
-                autoResumeOnLimit: overlay.agent?.autoResumeOnLimit ?? agent?.autoResumeOnLimit
+                autoResumeOnLimit: overlay.agent?.autoResumeOnLimit ?? agent?.autoResumeOnLimit,
+                historyAccess: overlay.agent?.historyAccess ?? agent?.historyAccess
             ),
             terminals: overlay.terminals ?? terminals,
             env: (env ?? [:]).merging(overlay.env ?? [:]) { _, new in new },
@@ -649,7 +652,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `disk.lowSpace`), reporting each.
+    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -702,6 +705,10 @@ extension PercolatorConfig {
         if sessions?.maxLiveChildren != nil {
             report("sessions.maxLiveChildren")
             copy.sessions?.maxLiveChildren = nil
+        }
+        if agent?.historyAccess != nil {
+            report("agent.historyAccess")
+            copy.agent?.historyAccess = nil
         }
         if disk?.lowSpace != nil {
             report("disk.lowSpace")

@@ -151,6 +151,15 @@ public struct ConversationStore: Sendable {
         }
     }
 
+    /// The session's most recently started conversation, of any of its agents; nil when it has none.
+    public func latestConversation(sessionID: String) throws -> ConversationRecord? {
+        try pool.read { db in
+            try Row.fetchOne(db, sql: """
+                SELECT * FROM conversation WHERE sessionID = ? ORDER BY startedAt DESC, rowid DESC LIMIT 1
+                """, arguments: [sessionID]).map(Self.record)
+        }
+    }
+
     /// Every conversation of the agent, oldest first.
     public func conversations(agentID: String) throws -> [ConversationRecord] {
         try pool.read { db in
@@ -256,6 +265,20 @@ public struct ConversationStore: Sendable {
             return try Row.fetchAll(db, sql: """
                 SELECT * FROM item WHERE conversationID = ? AND kind = ? AND position > ? AND position < ? ORDER BY position LIMIT ?
                 """, arguments: [id, kind, after ?? -1, cutoff, limit]).map(Self.item)
+        }
+    }
+
+    /// How many rows the conversation has (its ordinals run `0..<count`).
+    public func itemCount(of id: String) throws -> Int {
+        try pool.read { try Self.itemCount(of: id, in: $0) }
+    }
+
+    /// Up to `count` rows from ordinal `start` on, oldest first.
+    public func items(of id: String, fromOrdinal start: Int, count: Int) throws -> [StoredItem] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT * FROM item WHERE conversationID = ? ORDER BY position LIMIT ? OFFSET ?
+                """, arguments: [id, max(count, 0), max(start, 0)]).map(Self.item)
         }
     }
 

@@ -240,6 +240,15 @@ struct PercolatorApproval {
         case .sessionSend: [session, Field("text", String(localized: "Message", bundle: #bundle), .text)]
         case .sessionStop, .sessionArchive: [session]
         case .diskPrune: [Field("dry_run", String(localized: "Dry run", bundle: #bundle), .bool)]
+        case .historySearch:
+            [Field("query", String(localized: "Search", bundle: #bundle)), session,
+             Field("agent", String(localized: "Agent", bundle: #bundle)), Field("project", String(localized: "Project", bundle: #bundle)),
+             number("limit", String(localized: "Limit", bundle: #bundle)), Field("cursor", String(localized: "Page", bundle: #bundle))]
+        case .historyRead:
+            [session, Field("agent", String(localized: "Agent", bundle: #bundle)),
+             Field("conversation", String(localized: "Conversation", bundle: #bundle)),
+             number("around", String(localized: "Around", bundle: #bundle)), number("before", String(localized: "Before", bundle: #bundle)),
+             number("after", String(localized: "After", bundle: #bundle)), number("limit", String(localized: "Limit", bundle: #bundle))]
         }
     }
 
@@ -290,6 +299,8 @@ struct PercolatorApproval {
         case .sessionArchive: (String(localized: "Archive a session", bundle: #bundle), String(localized: "Allow this session to be archived?", bundle: #bundle))
         case .diskUsage: (String(localized: "Measure disk usage", bundle: #bundle), String(localized: "Allow disk usage to be measured?", bundle: #bundle))
         case .diskPrune: (String(localized: "Prune disk files", bundle: #bundle), String(localized: "Allow disposable files to be deleted?", bundle: #bundle))
+        case .historySearch: (String(localized: "Search history", bundle: #bundle), String(localized: "Allow this Mac's conversation history to be searched?", bundle: #bundle))
+        case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
         }
     }
 }

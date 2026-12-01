@@ -89,6 +89,7 @@ import Testing
         case .agentUnsubscribe: "agent.unsubscribe"
         case .agentHistory: "agent.history"
         case .historySearch: "history.search"
+        case .historyRead: "history.read"
         case .agentClear: "agent.clear"
         case .agentSetProvider: "agent.setProvider"
         case .agentCompact: "agent.compact"
@@ -247,6 +248,7 @@ import Testing
         case .conversation: "conversation"
         case .history: "history"
         case .historySearch: "historySearch"
+        case .historyRead: "historyRead"
         case .xcodes: "xcodes"
         case .taskOutput: "taskOutput"
         case .queueTaken: "queueTaken"
@@ -537,6 +539,7 @@ import Testing
         161: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         162: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         163: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        164: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -658,6 +661,7 @@ import Testing
         161: ["mac", "ios", "cli", "test", "tool"],
         162: ["mac", "ios", "cli", "test", "tool"],
         163: ["mac", "ios", "cli", "test", "tool"],
+        164: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -776,6 +780,7 @@ import Testing
         161: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff"],
         162: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         163: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        164: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -843,6 +848,7 @@ import Testing
             .agentUnsubscribe(target),
             .agentHistory(AgentHistoryParams(agentID: agent, before: 0, limit: nil)),
             .historySearch(HistorySearchParams(query: "q")),
+            .historyRead(HistoryReadParams()),
             .agentClear(target),
             .agentSetProvider(AgentSetProviderParams(agentID: agent, provider: .codex)),
             .agentCompact(AgentCompactParams(agentID: agent, focus: nil, minTokens: nil)),
@@ -1010,6 +1016,7 @@ import Testing
             .conversation(ConversationSnapshot(agentID: agent, conversation: Conversation(), seq: 0)),
             .history(AgentHistoryPage(agentID: agent, firstIndex: 0, items: [], toolResults: [:], hasMore: false)),
             .historySearch(HistorySearchResults(hits: [])),
+            .historyRead(HistoryReadPage(agentID: agent, sessionID: session.id, conversationID: "c", current: true, total: 0, entries: [])),
             .xcodes(XcodeList(xcodes: [XcodeInstall(path: "/Applications/Xcode.app", version: "27.2", build: "27C5050")])),
             .taskOutput(TaskOutput(text: "", nextOffset: 0, running: false, truncated: false)),
             .queueTaken(QueueTaken(text: "")),
@@ -1299,6 +1306,7 @@ import Testing
         161: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         162: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         163: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        164: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1488,5 +1496,6 @@ extension WireSurfaceTests {
         161: [64, 96, 96],
         162: [64, 96, 96],
         163: [64, 96, 96],
+        164: [64, 96, 96],
     ]
 }

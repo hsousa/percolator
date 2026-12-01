@@ -85,6 +85,11 @@ expect "workspace -> ProjectFormatCheck" "ProjectFormatCheck $g" apps/Percolator
 expect "tools/ProjectFormatCheck -> itself" "ProjectFormatCheck $g" tools/ProjectFormatCheck/Sources/P/main.swift
 expect "browser host -> --host" "$g --host" helpers/browser-host/src/host.mm
 expect "browser host scripts -> --host (guards read only helpers/)" "--host" scripts/browser-host/test.sh
+printf 'fetch="$here/../browser-host/fetch-cef.sh"\n' > "$repo/scripts/tests/test-d.sh"
+expect "browser host scripts -> --host + the script tests naming them (#1144)" "--host scripts/tests/test-d.sh" \
+  scripts/browser-host/fetch-cef.sh
+expect "other browser host scripts -> not those tests" "--host" scripts/browser-host/sign.sh
+rm "$repo/scripts/tests/test-d.sh"
 expect "a script -> the script tests naming it, no guards" "scripts/tests/test-a.sh" scripts/a.sh
 expect "test.sh -> its tests, not those naming browser-host/test.sh" "scripts/tests/test-a.sh" scripts/test.sh
 expect "a script dir -> the tests naming it" "scripts/tests/test-b.sh" scripts/release-notes/compile.sh

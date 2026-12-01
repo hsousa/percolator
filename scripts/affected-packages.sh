@@ -114,7 +114,8 @@ lanes() {
       apps/mac/Scripts/*) lane_mac=1; add PercolatorCore ;;  # LaunchEffectsTests reads embed-daemon.sh
       apps/mac/*) lane_mac=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
       apps/ios/*) lane_ios=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
-      helpers/browser-host/*|scripts/browser-host/*) lane_host=1 ;;
+      helpers/browser-host/*) lane_host=1 ;;
+      scripts/browser-host/*) lane_host=1; add_tests_naming "${path#scripts/}" ;;  # test-cef-check.sh: fetch-cef.sh
       # This repo's disk.disposable rules (#807): Core RepoDisposableRulesTests and test-gc.sh read both.
       .percolator.json|.gitignore)
         add PercolatorCore

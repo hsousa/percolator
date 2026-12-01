@@ -5,11 +5,36 @@
 #     .ok                       distribution extracted and verified
 #     lib/libcef_dll_wrapper.a  wrapper (rebuilt if missing)
 # --client: the prebuilt cefclient sample instead (A/B comparisons); prints the path of cefclient.app.
+# --check [<version>]: compares the pin (or <version>) with the newest stable macOS arm64 build of the CEF builds index
+#   (by number; $PERCOLATOR_CEF_INDEX overrides the URL, file:// too). Prints `pinned:`, `latest:`, `chromium:`,
+#   `minimal:`/`client:` (latest's SHA-1s); exit 0 up to date, 1 newer out, 2 error. curl + jq only (Linux CI, #1144).
 # Safe to run concurrently (each step lands with an atomic rename); progress and logs go to stderr.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 pinned() { grep -v '^#' "$root/cef/VERSION" | sed -n "$1p"; }
 ver="$(pinned 1)"
+
+if [ "${1:-}" = "--check" ]; then
+  current="${2:-$ver}"
+  index="${PERCOLATOR_CEF_INDEX:-https://cef-builds.spotifycdn.com/index.json}"
+  json="$(curl -fsSL --proto '=https,file' "$index")" || { echo "error: cannot read $index" >&2; exit 2; }
+  # Version key = the numeric X.Y.Z before the first `+` (jq compares arrays element-wise).
+  if ! result="$(jq -er --arg pinned "$current" '
+      def key: split("+")[0] | split(".") | map(tonumber);
+      def sha($type): first(.files[]? | select(.type == $type) | .sha1) // "";
+      [.macosarm64.versions[]? | select(.channel == "stable")] | max_by(.cef_version | key)
+      | [.cef_version, .chromium_version, sha("minimal"), sha("client"),
+         (if (.cef_version | key) > ($pinned | key) then "newer" else "current" end)]
+      | .[]' <<<"$json" 2>/dev/null)"; then
+    echo "error: no stable macosarm64 build in $index, or pin '$current' is not X.Y.Z+..." >&2
+    exit 2
+  fi
+  { read -r latest; read -r chromium; read -r minimal; read -r client; read -r state; } <<<"$result"
+  printf 'pinned: %s\nlatest: %s\nchromium: %s\nminimal: %s\nclient: %s\n' \
+    "$current" "$latest" "$chromium" "$minimal" "$client"
+  [ "$state" = current ] && exit 0
+  exit 1
+fi
 cache="${PERCOLATOR_CEF_CACHE:-$HOME/Library/Caches/percolator/cef}"
 min=27.0
 tmp=""

@@ -1,0 +1,50 @@
+# Weekly: opens "Update CEF to Chromium <version>" when a newer stable CEF than the browser host's pin is out (#1144).
+# Logic and tests: scripts/browser-host/cef-update-issue.sh, scripts/tests/test-cef-check.sh.
+# Fork safety as ci.yml: no secrets beyond the run's own token, actions pinned by SHA, hosted runner only.
+name: CEF check
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      pin:
+        description: "Compare this CEF version instead of the pin (an old one tries the issue path)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: cef-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Never while the repo is private (#313, as ci.yml's gate). Asks the API: a schedule's payload may lack it.
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" -q .private)" != false ]]; then
+            echo "private repository: skipped"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: ${{ steps.gate.outputs.run == 'true' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: ${{ steps.gate.outputs.run == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PIN: ${{ inputs.pin }}
+        run: scripts/browser-host/cef-update-issue.sh ${PIN:+"$PIN"}

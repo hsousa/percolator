@@ -74,7 +74,10 @@ actor AgentSupervisor {
     /// Told when an agent's stored limit with a known reset time passed (timer, or startup past it) and was cleared (#912).
     var limitResetHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
-    var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?
+    var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool, _ turn: Int) async -> Void)?
+    /// Recorded turn starts per agent, never reset: a settle carries the count its turn ended at, so it can tell a newer turn
+    /// started since (#1161).
+    var turnStarts: [AgentID: Int] = [:]
     /// Told when an agent needs the person or crashes (`setChildSignalHandler`): the parent's child events (#700).
     var childSignalHandler: (@Sendable (SessionID, ChildSignal) async -> Void)?
     /// Agents whose `.turnStarted` was recorded and whose turn hasn't ended since, so an `.exited` can tell a turn ending

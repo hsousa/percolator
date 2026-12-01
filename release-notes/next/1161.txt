@@ -1,0 +1,1 @@
+FIXED: A message sent to decline an agent's request no longer leaves earlier queued messages paused and unsent when the agent is slow to settle. (#1161)

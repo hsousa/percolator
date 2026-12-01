@@ -46,8 +46,9 @@ extension AgentSupervisor {
     /// Installs who hears of each settled turn: `.turnEnded` (succeeded or not) and an `.exited` that ended a turn (never
     /// succeeded). Told after the store recorded the update, from a task of its own: a runner's `startTurn` waits for its
     /// updates to be recorded, so the handler (which may start a turn) is never awaited inside `record`.
-    /// `housekeeping`: the turn was the daemon's own (#449), settling as succeeded whatever its outcome.
-    func setTurnSettledHandler(_ handler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool) async -> Void)?) {
+    /// `housekeeping`: the turn was the daemon's own (#449), settling as succeeded whatever its outcome. `turn`: the agent's
+    /// `turnsStarted` when the turn ended (#1161).
+    func setTurnSettledHandler(_ handler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool, _ turn: Int) async -> Void)?) {
         turnSettledHandler = handler
     }
 
@@ -57,6 +58,7 @@ extension AgentSupervisor {
         switch update {
         case .turnStarted, .quietTurnStarted:
             agentsInTurn.insert(agentID)
+            turnStarts[agentID, default: 0] += 1
             return nil
         case .turnEnded(let succeeded):
             agentsInTurn.remove(agentID)
@@ -92,8 +94,12 @@ extension AgentSupervisor {
 
     func announceSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) {
         guard let handler = turnSettledHandler else { return }
-        Task { await handler(agentID, sessionID, succeeded, housekeeping) }
+        let turn = turnsStarted(agentID)
+        Task { await handler(agentID, sessionID, succeeded, housekeeping, turn) }
     }
+
+    /// How many turns of the agent were recorded starting; a settle compares it with its own `turn`.
+    func turnsStarted(_ agentID: AgentID) -> Int { turnStarts[agentID] ?? 0 }
 
     /// Appends `text` as a new queued prompt and returns its id; `invalidRequest` when the queue already holds
     /// `PromptQueue.maxItems`, or when `text` would take it past `PromptQueue.maxTotalTextBytes` (the queue is unchanged, so

@@ -15,8 +15,8 @@ actor SettleCounter {
     /// Routes the supervisor's settled turns to `manager`, counting each once handled.
     func install(on f: ManagerFixture) async {
         let manager = f.manager
-        await f.agents.setTurnSettledHandler { [self] agentID, sessionID, succeeded, housekeeping in
-            await manager.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
+        await f.agents.setTurnSettledHandler { [self] agentID, sessionID, succeeded, housekeeping, turn in
+            await manager.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
             await bump()
         }
     }
@@ -96,6 +96,30 @@ actor SettleCounter {
         #expect(await f.agents.queue(of: agent, in: session).paused == false)
         #expect(await f.manager.sendNowArmed[agent] != nil)
         #expect(Self.sentPrompts(f.fake) == ["one"])
+        await f.agents.setTurnSettledHandler(nil)
+        await f.agents.stop([agent])
+    }
+
+    // #1161: an interrupted turn's settle that only gets the guard once a newer turn has started and ended (the declining
+    // prompt dispatched it itself) leaves the queue to that turn's settle: it neither pauses it nor starts anything.
+    @Test(.timeLimit(.minutes(1)))
+    func aLateSettleAfterANewerTurnEndedLeavesTheQueueRunning() async throws {
+        let (f, session, agent) = try await fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(FakeLine.textTurn(reply: "one"))
+        let settles = SettleCounter()
+        await settles.install(on: f)
+        try await f.manager.prompt(AgentPromptParams(agentID: agent, text: "one"))
+        #expect(await TerminalProbe.eventually { await settles.count >= 1 })
+        #expect(await f.agents.turnsStarted(agent) == 1)
+        await f.agents.mutateQueue(agent, in: session) { $0 = Self.queued(["later"]) }
+        // A settle of the turn before "one" (its count 0) comes last.
+        await f.manager.turnSettled(agent, session: session.id, succeeded: false, turn: 0)
+        #expect(await f.agents.queue(of: agent, in: session) == Self.queued(["later"]))
+        #expect(Self.sentPrompts(f.fake) == ["one"])
+        // The current turn's own unsuccessful settle still pauses it.
+        await f.manager.turnSettled(agent, session: session.id, succeeded: false, turn: 1)
+        #expect(await f.agents.queue(of: agent, in: session) == Self.queued(["later"], paused: true))
         await f.agents.setTurnSettledHandler(nil)
         await f.agents.stop([agent])
     }

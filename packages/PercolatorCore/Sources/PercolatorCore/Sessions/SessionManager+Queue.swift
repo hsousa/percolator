@@ -11,8 +11,8 @@ private let queueLogger = Logger(subsystem: "dev.percolator.daemon", category: "
 extension SessionManager {
     /// Makes the supervisor tell this manager of every settled turn. Call once, before any prompt.
     func installQueueHooks() async {
-        await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping in
-            await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
+        await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping, turn in
+            await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
         }
         await installChildEventHooks()
         await agents.setLimitResetHandler { [weak self] agentID, sessionID in
@@ -160,10 +160,11 @@ extension SessionManager {
     /// and any other end pauses the queue (so a Send now whose prompt was cancelled or taken meanwhile sends nothing else). A session that is gone
     /// or archived changes nothing; a missing workspace only pauses. Waits for the session's guard rather than
     /// being refused, but only when there is something to do, so an empty queue never holds a prompt off. (A prompt that joins
-    /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.)
-    func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false) async {
+    /// the queue after this found it empty starts the head itself: `deliver` checks the turn again.) `turn`: the agent's
+    /// `turnsStarted` when this turn ended (nil: unchecked); a later turn's start makes this settle leave the queue alone.
+    func turnSettled(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool = false, turn: Int? = nil) async {
         if !housekeeping { noteMessageTurnEnded(sessionID) }
-        await settleQueue(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping)
+        await settleQueue(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
         // Events that came in during the turn go out as one turn (#700), unless the queue just started the next one.
         if succeeded {
             await deliverChildEvents(to: sessionID)
@@ -171,7 +172,7 @@ extension SessionManager {
         }
     }
 
-    private func settleQueue(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool) async {
+    private func settleQueue(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool, turn: Int?) async {
         // A continuation that ran to its end (#494) is never mistaken for one a restart cut short.
         if !housekeeping, !shuttingDown { await clearContinuationMark(agentID, session: sessionID) }
         guard !shuttingDown, let session = await store.session(sessionID), session.status != .archived else {
@@ -206,8 +207,10 @@ extension SessionManager {
             return
         }
         // A turn started while this waited (a prompt dispatched the head): that turn settles on its own, and a Send now
-        // armed during it is its own.
+        // armed during it is its own. Also once it ended: this settle, run after that one's, would pause the queue on an
+        // interrupted outcome the newer turn already moved past (#1161).
         guard await !agents.isInTurn(agentID) else { return }
+        if let turn, await agents.turnsStarted(agentID) != turn { return }
         let armed = sendNowArmed.removeValue(forKey: agentID)
         let queue = await agents.queue(of: agentID, in: current)
         guard !queue.isEmpty else { return }

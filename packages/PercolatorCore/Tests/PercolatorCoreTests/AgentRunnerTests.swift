@@ -372,10 +372,10 @@ final class OrderedLog: Sendable {
 @Suite(.timeLimit(.minutes(1))) struct AgentRunnerOrderingTests {
     static let agent = AgentRunnerTests.agent
 
-    func make(_ log: OrderedLog) throws -> (TempDir, FakeClaude, AgentRunner, AgentRunner.Launcher) {
+    func make(_ log: OrderedLog, idleClock: any Clock<Duration> = ContinuousClock()) throws -> (TempDir, FakeClaude, AgentRunner, AgentRunner.Launcher) {
         let temp = try TempDir()
         let fake = try FakeClaude.make(in: temp.url)
-        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), report: log.reporter)
+        let runner = AgentRunner(agentID: Self.agent, hub: ConversationHub(), idleClock: idleClock, report: log.reporter)
         return (temp, fake, runner, { [fake, temp] in fake.configuration(workspace: temp.url) })
     }
 
@@ -498,18 +498,45 @@ final class OrderedLog: Sendable {
     @Test(.timeLimit(.minutes(1)))
     func theIdleTimerFiringDuringATurnDoesNothing() async throws {
         let log = OrderedLog()
-        let (temp, fake, runner, launch) = try make(log)
+        let clock = ManualClock()
+        let (temp, fake, runner, launch) = try make(log, idleClock: clock)
         defer { temp.remove() }
-        // The second turn outlasts the first turn's 150 ms idle timer, then ends: its `.turnEnded` is the sentinel. Had the
-        // timer retired the process mid-turn, the reply would come from a detached process and never be reported.
-        try fake.enqueue(["#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"), "#await", "#sleep 0.6", FakeLine.result("b")])
+        // The second turn holds at `go` while the first turn's idle timeout passes on the manual clock (#1160: on real
+        // time a loaded machine could let it pass before the second turn began, a legitimate retirement). Its
+        // `.turnEnded` is the sentinel: had the timer retired the process mid-turn, the reply would never be reported.
+        try fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: "00000000-0000-4000-8000-000000000001"), FakeLine.result("a"),
+            "#await", "#touch second", "#waitfile go", FakeLine.result("b"),
+        ])
         try await runner.startTurn("one", idleTimeout: .milliseconds(150), launch: launch)
         await waitUntil { await !runner.isInTurn }
+        await clock.waitForSleepers()
         try await runner.startTurn("two", idleTimeout: .seconds(60), launch: launch)
+        #expect(await fake.reached("second"))
+        clock.advance(by: .seconds(1))
+        #expect(await runner.isProcessRunning)
+        try fake.touch("go")
         await log.wait(for: 5)
         #expect(log.updates == [.turnStarted, .sessionIdentified("00000000-0000-4000-8000-000000000001"), .turnEnded(succeeded: true), .turnStarted, .turnEnded(succeeded: true)])
         #expect(await runner.isProcessRunning)
         #expect(fake.launches().count == 1)
+        await runner.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theIdleTimeoutPassingBeforeTheNextTurnRetiresTheProcess() async throws {
+        let log = OrderedLog()
+        let clock = ManualClock()
+        let (temp, fake, runner, launch) = try make(log, idleClock: clock)
+        defer { temp.remove() }
+        try fake.enqueue(FakeLine.textTurn(sessionID: "00000000-0000-4000-8000-000000000001", reply: "one"))
+        try await runner.startTurn("one", idleTimeout: .milliseconds(150), launch: launch)
+        await waitUntil { await !runner.isInTurn }
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(149))
+        #expect(await runner.isProcessRunning)
+        clock.advance(by: .milliseconds(1))
+        await waitUntil { await !runner.isProcessRunning }
         await runner.stop()
     }
 }

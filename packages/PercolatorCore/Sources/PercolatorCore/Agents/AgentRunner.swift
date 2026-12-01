@@ -360,6 +360,8 @@ actor AgentRunner {
     /// How long after an acknowledged interrupt a turn may stay silent, without a result, before the runner ends it (#992).
     static let interruptGrace: Duration = .seconds(10)
     private let clock: any Clock<Duration>
+    /// The idle timer's clock; apart from `clock` so a test drives one without the other's sleepers (#1160).
+    private let idleClock: any Clock<Duration>
     /// The running process's control requests; replaced with each spawn.
     private var control: ControlChannel?
     /// A settings change failed on the running process: it is retired once idle, so the next prompt relaunches with the
@@ -379,6 +381,7 @@ actor AgentRunner {
         agentID: AgentID, hub: ConversationHub, now: @escaping @Sendable () -> Date = { Date() },
         registry: ProcessGroupRegistry = .shared, tasks: TaskBook? = nil, retirementGrace: Duration = .seconds(3),
         controlTimeout: Duration = AgentRunner.defaultControlTimeout, clock: any Clock<Duration> = ContinuousClock(),
+        idleClock: any Clock<Duration> = ContinuousClock(),
         makeConnection: @escaping @Sendable () -> any ProviderConnection = { ClaudeConnection() },
         report: @escaping Reporter
     ) {
@@ -387,6 +390,7 @@ actor AgentRunner {
         self.retirementGrace = retirementGrace
         self.controlTimeout = controlTimeout
         self.clock = clock
+        self.idleClock = idleClock
         self.agentID = agentID
         self.hub = hub
         self.now = now
@@ -1436,9 +1440,10 @@ extension AgentRunner {
         cancelIdleTimer()
         let timeout = idleTimeout
         let generation = timerGeneration
+        let clock = idleClock
         idleTimer = Task { [weak self] in
             do {
-                try await Task.sleep(for: timeout)
+                try await clock.sleep(for: timeout)
             } catch {
                 return
             }

@@ -27,17 +27,26 @@ struct SpawnPlanHostSection: View {
             }
             .disabled(readOnly)
             .accessibilityIdentifier("agents-plan-approval")
-            Stepper(value: Binding(
-                get: { cap.cap },
-                set: { value in
-                    guard let next = cap.write(value) else { return }
-                    Task { await editor.set(HostSettingKey.maxLiveChildren, .int(next), readOnly: readOnly) }
+            LabeledContent("Unfinished sessions one session may start") {
+                HStack(spacing: Spacing.s) {
+                    Text(verbatim: cap.cap.formatted())
+                        .monospacedDigit()
+                        .id(cap.cap)
+                    Stepper(value: Binding(
+                        get: { cap.cap },
+                        set: { value in
+                            guard let next = cap.write(value) else { return }
+                            Task { await editor.set(HostSettingKey.maxLiveChildren, .int(next), readOnly: readOnly) }
+                        }
+                    ), in: LiveChildrenSetting.range) {
+                        Text("Unfinished sessions one session may start")
+                    }
+                    .labelsHidden()
+                    .disabled(readOnly)
+                    .accessibilityIdentifier("agents-max-live-children")
+                    .accessibilityValue(Text(verbatim: cap.cap.formatted()))
                 }
-            ), in: LiveChildrenSetting.range) {
-                Text("Unfinished sessions one session may start: \(cap.cap)")
             }
-            .disabled(readOnly)
-            .accessibilityIdentifier("agents-max-live-children")
         } header: {
             Text("Sessions")
         } footer: {

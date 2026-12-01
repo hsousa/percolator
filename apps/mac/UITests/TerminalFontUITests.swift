@@ -43,14 +43,14 @@ final class TerminalFontUITests: PercolatorUITestCase {
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
 
         openSettings(tab: "General", pane: "settings-terminal-font-size")
-        XCTAssertTrue(app.staticTexts["Size: 13 pt"].waitForExistence(timeout: 5), "default size 13")
+        XCTAssertTrue(app.staticTexts["13 pt"].waitForExistence(timeout: 5), "default size 13")
         // The stepper element is just its 22x26 arrow pair; the upper half increments.
         let stepper = element("settings-terminal-font-size")
         XCTAssertTrue(stepper.waitForExistence(timeout: 5), "no stepper")
         let increment = stepper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
         increment.click()
         increment.click()
-        XCTAssertTrue(app.staticTexts["Size: 15 pt"].waitForExistence(timeout: 5), "size 15 after two increments")
+        XCTAssertTrue(app.staticTexts["15 pt"].waitForExistence(timeout: 5), "size 15 after two increments")
 
         element("settings-terminal-font-family").click()
         let menlo = app.menuItems["Menlo"]

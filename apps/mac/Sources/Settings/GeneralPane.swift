@@ -113,10 +113,19 @@ struct GeneralPane: View {
                     }
                 }
                 .accessibilityIdentifier("settings-terminal-font-family")
-                Stepper(value: fontSize, in: TerminalFontSetting.sizeRange, step: 1) {
-                    Text("Size: \(Int(fontSize.wrappedValue)) pt")
+                LabeledContent("Size") {
+                    HStack(spacing: Spacing.s) {
+                        Text("\(Int(fontSize.wrappedValue)) pt")
+                            .monospacedDigit()
+                            .id(fontSize.wrappedValue)
+                        Stepper(value: fontSize, in: TerminalFontSetting.sizeRange, step: 1) {
+                            Text("Size")
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("settings-terminal-font-size")
+                        .accessibilityValue(Text("\(Int(fontSize.wrappedValue)) pt"))
+                    }
                 }
-                .accessibilityIdentifier("settings-terminal-font-size")
             } header: {
                 Text("Terminal font")
             } footer: {

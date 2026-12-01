@@ -33,6 +33,9 @@ import Testing
                 ]),
             ])
         }
+        func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+            throw ProtocolError(code: .notFound, message: "No such side")
+        }
         func unsubscribe(diff: SessionID) async throws {}
     }
 

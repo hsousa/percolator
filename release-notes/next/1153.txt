@@ -1,0 +1,1 @@
+INTERNAL: Diff tab shows changed images before and after side by side, and other binary files' size change, via diff.blob. (#1153)

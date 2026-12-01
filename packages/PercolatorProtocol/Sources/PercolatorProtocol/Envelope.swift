@@ -154,6 +154,8 @@ public enum Request: Sendable, Equatable {
     case diffSubscribe(SessionTarget)
     case diffUnsubscribe(SessionTarget)
     case diffFile(DiffFileParams)
+    /// One side of a changed file, size and bytes. Added in 165 (#1153). Result: .diffBlob.
+    case diffBlob(DiffBlobParams)
     /// Added in 48 (#226). Result: .fileListing.
     case filesList(FilePathParams)
     /// Added in 48 (#226). Result: .fileContent.
@@ -395,6 +397,7 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe: "diff.subscribe"
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
+        case .diffBlob: "diff.blob"
         case .filesList: "files.list"
         case .filesRead: "files.read"
         case .filesSearch: "files.search"
@@ -578,6 +581,7 @@ public enum Request: Sendable, Equatable {
         case .diffSubscribe(let params): try container.encode(params, forKey: key)
         case .diffUnsubscribe(let params): try container.encode(params, forKey: key)
         case .diffFile(let params): try container.encode(params, forKey: key)
+        case .diffBlob(let params): try container.encode(params, forKey: key)
         case .filesList(let params), .filesRead(let params): try container.encode(params, forKey: key)
         case .filesSearch(let params): try container.encode(params, forKey: key)
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
@@ -737,6 +741,7 @@ public enum Request: Sendable, Equatable {
         case "diff.subscribe": .diffSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.unsubscribe": .diffUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "diff.file": .diffFile(try container.decode(DiffFileParams.self, forKey: key))
+        case "diff.blob": .diffBlob(try container.decode(DiffBlobParams.self, forKey: key))
         case "files.list": .filesList(try container.decode(FilePathParams.self, forKey: key))
         case "files.read": .filesRead(try container.decode(FilePathParams.self, forKey: key))
         case "files.search": .filesSearch(try container.decode(FileSearchParams.self, forKey: key))
@@ -925,6 +930,8 @@ public enum Response: Sendable, Equatable {
     case terminalStream(TerminalSubscription)
     case diffSummary(DiffSummary)
     case diffFile(DiffFile)
+    /// diff.blob's answer. Added in 165 (#1153).
+    case diffBlob(DiffBlob)
     /// files.list's answer. Added in 48 (#226).
     case fileListing(FileListing)
     /// files.read's answer. Added in 48 (#226).
@@ -1023,6 +1030,7 @@ public enum Response: Sendable, Equatable {
         case .terminalStream(let value): try put("terminalStream", value)
         case .diffSummary(let value): try put("diffSummary", value)
         case .diffFile(let value): try put("diffFile", value)
+        case .diffBlob(let value): try put("diffBlob", value)
         case .fileListing(let value): try put("fileListing", value)
         case .fileContent(let value): try put("fileContent", value)
         case .fileSearch(let value): try put("fileSearch", value)
@@ -1104,6 +1112,7 @@ public enum Response: Sendable, Equatable {
         case "terminalStream": .terminalStream(try container.decode(TerminalSubscription.self, forKey: key))
         case "diffSummary": .diffSummary(try container.decode(DiffSummary.self, forKey: key))
         case "diffFile": .diffFile(try container.decode(DiffFile.self, forKey: key))
+        case "diffBlob": .diffBlob(try container.decode(DiffBlob.self, forKey: key))
         case "fileListing": .fileListing(try container.decode(FileListing.self, forKey: key))
         case "fileContent": .fileContent(try container.decode(FileContent.self, forKey: key))
         case "fileSearch": .fileSearch(try container.decode(FileSearchResult.self, forKey: key))

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// The Diff tab (#1152): every changed file as a card, the navigator, auto-collapsed cards, Viewed marks and Open.
@@ -134,6 +135,49 @@ final class DiffUITests: PercolatorUITestCase {
         try "# demo\nchanged again\n".write(to: readme, atomically: true, encoding: .utf8)
         XCTAssertTrue(body.waitForExistence(timeout: 15), "the edited file stayed collapsed")
         waitForLabel(element("diff-viewed-progress"), containing: "0 of 1 viewed")
+    }
+
+    /// #1153: a changed PNG shows Before and After with their pixel sizes; another binary shows its size change.
+    func testAnImageCardShowsBeforeAndAfterAndABinaryItsSizeChange() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let icon = seed.repo.appending(path: "icon.png")
+        try Self.png(width: 32, height: 20).write(to: icon)
+        try daemon.git(["add", "icon.png"], in: seed.repo)
+        try daemon.git(
+            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "icon"],
+            in: seed.repo)
+        try Self.png(width: 64, height: 48).write(to: icon)
+        try Data([0x00, 0xFF, 0x01, 0xFE, 0x00]).write(to: seed.repo.appending(path: "blob.bin"))
+        launchApp()
+        openDiff()
+
+        let before = element("diff-image-caption-base-icon.png")
+        XCTAssertTrue(before.waitForExistence(timeout: 15), "the image card has no Before side")
+        waitForLabel(before, containing: "32 × 20")
+        waitForLabel(element("diff-image-caption-current-icon.png"), containing: "64 × 48")
+        XCTAssertFalse(element("diff-card-reason-icon.png").exists, "an image card starts expanded")
+
+        let size = element("diff-card-size-blob.bin")
+        XCTAssertTrue(size.waitForExistence(timeout: 15))
+        waitForLabel(size, containing: "New ·")
+    }
+
+    private static func png(width: Int, height: Int) throws -> Data {
+        let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { throw CocoaError(.fileWriteUnknown) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let data = rep.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        return data
     }
 
     func testOpenShowsTheFileInAPreviewTab() async throws {

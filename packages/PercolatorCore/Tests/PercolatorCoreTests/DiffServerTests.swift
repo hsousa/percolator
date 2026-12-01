@@ -58,6 +58,30 @@ import PercolatorClient
         #expect(try await client.request(.diffUnsubscribe(SessionTarget(sessionID: session.id))) == .accepted)
     }
 
+    /// #1153: both sides' bytes come back through the daemon's gated git runner and the workspace read.
+    @Test(.timeLimit(.minutes(1)))
+    func blobAnswersEitherSidesBytes() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.teardown() } }
+        let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        try GitFixture.write("hello\nthere\n", to: "README.md", in: rig.repo)
+
+        guard case let .diffBlob(base) = try await client.request(.diffBlob(DiffBlobParams(sessionID: session.id, path: "README.md", side: .base))),
+              case let .diffBlob(current) = try await client.request(.diffBlob(DiffBlobParams(sessionID: session.id, path: "README.md", side: .current))),
+              case let .diffBlob(sized) = try await client.request(
+                  .diffBlob(DiffBlobParams(sessionID: session.id, path: "README.md", side: .base, sizeOnly: true))
+              ) else {
+            Issue.record("expected diffBlob"); return
+        }
+        #expect(base.data == Data("hello\n".utf8))
+        #expect(current.data == Data("hello\nthere\n".utf8))
+        #expect(current.size == 12)
+        #expect(sized.size == 6)
+        #expect(sized.data == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aPlainFolderAnswersNotAGitRepoAndAnUnknownFileNotFound() async throws {
         let rig = try await Rig.make()

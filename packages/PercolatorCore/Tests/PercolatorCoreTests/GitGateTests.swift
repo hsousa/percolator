@@ -116,4 +116,17 @@ private struct InstantRunner: CommandRunning {
         await gate.release()
         try await run.value
     }
+
+    /// #1153: a raw-bytes run takes a slot too and gives it back when the runner can't (a text-only runner throws).
+    @Test func aRawRunHoldsASlotAndReleasesItOnFailure() async throws {
+        let gate = GitGate(limit: 1)
+        let runner = PercolatorCore.GatedRunner(base: InstantRunner(), gate: gate)
+        await #expect(throws: CommandDataUnsupported.self) {
+            _ = try await runner.runData(
+                URL(fileURLWithPath: "/usr/bin/true"), arguments: [], currentDirectory: nil, environment: nil, timeout: nil, outputLimit: 1
+            )
+        }
+        try await gate.acquire()
+        await gate.release()
+    }
 }

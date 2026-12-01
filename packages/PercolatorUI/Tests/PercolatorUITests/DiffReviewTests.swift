@@ -28,16 +28,27 @@ import Testing
         #expect(DiffCollapseRule.reason(for: Self.file("Cargo.lock")) == .lockFile)
         #expect(DiffCollapseRule.reason(for: Self.file("go.sum")) == .lockFile)
         #expect(DiffCollapseRule.reason(for: Self.file("apps/mac/Percolator.xcodeproj/project.pbxproj")) == .generated)
-        #expect(DiffCollapseRule.reason(for: Self.file("logo.png", 0, 0, binary: true)) == .binary)
+        #expect(DiffCollapseRule.reason(for: Self.file("Fonts/Inter.ttf", 0, 0, binary: true)) == .binary)
         #expect(DiffCollapseRule.reason(for: Self.file("fixtures.json", 9_000, 8_000, tooLarge: true)) == .tooLarge)
     }
 
     @Test func theStrongestReasonWins() {
-        // Too large beats everything (no hunks at all), binary beats deleted (nothing to show either way).
+        // Too large beats everything (no hunks at all), a binary with no preview beats deleted (nothing to show either way).
         #expect(DiffCollapseRule.reason(for: Self.file("Cargo.lock", 900, 0, status: .deleted, tooLarge: true)) == .tooLarge)
-        #expect(DiffCollapseRule.reason(for: Self.file("a.png", 0, 0, status: .deleted, binary: true)) == .binary)
+        #expect(DiffCollapseRule.reason(for: Self.file("a.bin", 0, 0, status: .deleted, binary: true)) == .binary)
         #expect(DiffCollapseRule.reason(for: Self.file("Cargo.lock", 900, 0, status: .deleted)) == .deleted)
         #expect(DiffCollapseRule.reason(for: Self.file("Cargo.lock", 900, 0)) == .lockFile)
+    }
+
+    /// #1153: an image has a preview (before and after), so it starts expanded; a deleted one collapses as deleted and
+    /// Show Diff shows its last version.
+    @Test func anImageStartsExpandedUnlessDeleted() {
+        for name in ["logo.png", "a/b.JPG", "c.jpeg", "d.gif", "e.webp", "f.heic", "g.heif"] {
+            #expect(DiffCollapseRule.reason(for: Self.file(name, 0, 0, binary: true)) == nil, "\(name)")
+        }
+        #expect(DiffCollapseRule.reason(for: Self.file("logo.png", 0, 0, status: .deleted, binary: true)) == .deleted)
+        #expect(DiffReviewState().canExpand(Self.file("logo.png", 0, 0, status: .deleted, binary: true)))
+        #expect(!DiffReviewState().isCollapsed(Self.file("logo.png", 0, 0, status: .added, binary: true)))
     }
 
     @Test func onlyReasonsWithHunksOfferShowDiff() {
@@ -77,7 +88,7 @@ import Testing
     @Test func cardsWithoutHunksNeverExpand() {
         var state = DiffReviewState()
         let tooLarge = Self.file("f.json", 9_000, 0, tooLarge: true)
-        let binary = Self.file("a.png", binary: true)
+        let binary = Self.file("a.bin", binary: true)
         state.toggleCollapsed(tooLarge)
         state.setAllCollapsed(false, files: [binary])
         #expect(state.isCollapsed(tooLarge))

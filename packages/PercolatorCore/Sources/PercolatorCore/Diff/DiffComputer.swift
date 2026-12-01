@@ -62,10 +62,13 @@ struct DiffComputer: Sendable {
     /// its uncommitted work); a root session against `HEAD`. Never throws: anything unresolvable falls back to `HEAD`,
     /// and a repository without commits to the empty tree.
     func base(workspace: URL, isWorktree: Bool, baseRef: String) async -> DiffBase {
-        guard (try? await read(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace)) != nil else {
+        guard let resolved = try? await read(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace) else {
             return DiffBase(revision: Self.emptyTree, label: "empty")
         }
-        let head = DiffBase(revision: "HEAD", label: "HEAD")
+        // HEAD's commit id, not the name: the summary, its hunks and blobs read one fixed commit, and a HEAD that moves
+        // under an untouched file (amend, reset) changes that file's hash.
+        let commit = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
+        let head = DiffBase(revision: !commit.isEmpty && commit.allSatisfy(\.isHexDigit) ? commit : "HEAD", label: "HEAD")
         // baseRef comes from config and branch names: never let it be read as an option.
         guard isWorktree, !baseRef.isEmpty, !baseRef.hasPrefix("-"),
               let output = try? await read(["merge-base", "HEAD", baseRef], in: workspace) else { return head }
@@ -83,10 +86,14 @@ struct DiffComputer: Sendable {
         async let untracked = read(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
         let (counts, statuses, others) = try await (numstat, nameStatus, untracked)
         // Stats every listed file and reads untracked ones: on the I/O queue, never a cooperative thread (#649).
-        return try await BlockingIO.run { summarize(counts: counts, statuses: statuses, others: others, workspace: workspace) }
+        return try await BlockingIO.run {
+            summarize(counts: counts, statuses: statuses, others: others, workspace: workspace, base: base.revision)
+        }
     }
 
-    private func summarize(counts: String, statuses: String, others: String, workspace: URL) -> (files: [DiffFileSummary], truncated: Bool) {
+    private func summarize(
+        counts: String, statuses: String, others: String, workspace: URL, base: String
+    ) -> (files: [DiffFileSummary], truncated: Bool) {
         let statusByPath = Dictionary(
             DiffParser.parseNameStatus(statuses).map { ($0.path, $0.status) }, uniquingKeysWith: { first, _ in first }
         )
@@ -95,7 +102,7 @@ struct DiffComputer: Sendable {
             return DiffFileSummary(
                 path: entry.path, oldPath: entry.oldPath, status: status, additions: entry.additions, deletions: entry.deletions,
                 isBinary: entry.isBinary, tooLarge: entry.additions + entry.deletions > maxFileBytes / 40,
-                hash: Self.token(entry.path, status, entry.additions, entry.deletions, workspace.appending(path: entry.path))
+                hash: Self.token(entry.path, status, entry.additions, entry.deletions, workspace.appending(path: entry.path), base: base)
             )
         }
         // Cut the combined, sorted list first so untracked files past the cap are never read. A trailing "/" is a nested
@@ -123,7 +130,7 @@ struct DiffComputer: Sendable {
         }
         return DiffFileSummary(
             path: path, status: .untracked, additions: additions, deletions: 0, isBinary: isBinary, tooLarge: tooLarge,
-            hash: Self.token(path, .untracked, additions, 0, url)
+            hash: Self.token(path, .untracked, additions, 0, url, base: nil)
         )
     }
 
@@ -176,11 +183,15 @@ struct DiffComputer: Sendable {
     }
 
     /// A change token for one file: stable while the file is, different once its size, modification time or counts change.
-    private static func token(_ path: String, _ status: DiffFileStatus, _ additions: Int, _ deletions: Int, _ url: URL) -> String {
+    /// A tracked file's token includes the base it was measured against (#1153: a binary's counts are 0/0 whatever the base
+    /// holds); an untracked file has none.
+    private static func token(
+        _ path: String, _ status: DiffFileStatus, _ additions: Int, _ deletions: Int, _ url: URL, base: String?
+    ) -> String {
         let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
         let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
         let size = attributes?[.size] as? Int ?? 0
-        let text = "\(path)|\(status.rawValue)|\(additions)|\(deletions)|\(modified)|\(size)"
+        let text = "\(path)|\(status.rawValue)|\(additions)|\(deletions)|\(modified)|\(size)|\(base ?? "")"
         return SHA256.hash(data: Data(text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 

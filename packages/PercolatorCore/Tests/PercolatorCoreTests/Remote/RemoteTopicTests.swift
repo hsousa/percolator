@@ -106,6 +106,7 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))))
+        expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .base))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
@@ -142,6 +143,10 @@ actor FakeTerminals: TerminalAttaching {
         if case .failure(let previewError) = try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))) {
             #expect(previewError.code != .notSubscribed)
         }
+        // #1153: past the topic gate, `diff.blob` reaches the rig's handler.
+        if case .failure(let blobError) = try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .current))) {
+            #expect(blobError.code != .notSubscribed)
+        }
         #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "/tmp/a.md"))) == .accepted)
         await rig.files.change("/tmp/a.md", .deleted)
         guard case .fileChanged(let fileChange)? = await peer.next() else { Issue.record("expected a file push"); return }
@@ -152,6 +157,7 @@ actor FakeTerminals: TerminalAttaching {
         // Another session stays closed.
         expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentB))))
         expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))))
+        expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionB, path: "a.png", side: .base))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionB))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionB))))
         await rig.f.finish()

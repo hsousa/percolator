@@ -18,6 +18,10 @@ final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
     private var heldFirstFile = false
     private var releaseFirstFile: CheckedContinuation<Void, Never>?
     var fileResults: [String: DiffFile] = [:]
+    /// `diffBlob` answers by "<side>:<path>"; a missing key is `notFound`.
+    var blobResults: [String: DiffBlob] = [:]
+    private var _blobCalls: [String] = []
+    var blobCalls: [String] { lock.withLock { _blobCalls } }
 
     /// The next `diffFile` answers only after `releaseHeldFile()`, with what `fileResults` held when it was called.
     func holdFirstFile() { lock.withLock { heldFirstFile = true } }
@@ -50,6 +54,16 @@ final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
         if hold { await withCheckedContinuation { c in lock.withLock { releaseFirstFile = c } } }
         guard let file = result else { throw ProtocolError(code: .notFound, message: "No changes in \(path)") }
         return file
+    }
+
+    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+        let key = "\(side.rawValue):\(path)"
+        let result: DiffBlob? = lock.withLock {
+            _blobCalls.append(sizeOnly ? key + "#size" : key)
+            return blobResults[key]
+        }
+        guard let result else { throw ProtocolError(code: .notFound, message: "No such side") }
+        return sizeOnly ? DiffBlob(sessionID: session, path: path, side: side, size: result.size, data: nil) : result
     }
 
     func unsubscribe(diff: SessionID) async throws { lock.withLock { _unsubscribes += 1 } }

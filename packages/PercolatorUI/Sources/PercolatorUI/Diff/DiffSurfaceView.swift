@@ -191,6 +191,7 @@ public struct DiffSurfaceView: View {
             }
         } header: {
             DiffCardHeader(
+                source: source,
                 file: file,
                 isCollapsed: collapsed,
                 isViewed: review.isViewed(file),

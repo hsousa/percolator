@@ -606,12 +606,31 @@ struct GatedRunner: CommandRunning {
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
         input: Data?
     ) async throws -> CommandResult {
-        try await gate.acquire(following: lane.map(GitGate.LaneRef.init) ?? GitGate.laneRef ?? GitGate.LaneRef(GitGate.lane))
-        do {
-            let result = try await base.run(
+        try await gated {
+            try await base.run(
                 executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
                 input: input
             )
+        }
+    }
+
+    func runData(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        outputLimit: Int
+    ) async throws -> DataCommandResult {
+        try await gated {
+            try await base.runData(
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+                outputLimit: outputLimit
+            )
+        }
+    }
+
+    /// Runs `body` holding one of the gate's slots, released however it ends.
+    private func gated<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        try await gate.acquire(following: lane.map(GitGate.LaneRef.init) ?? GitGate.laneRef ?? GitGate.LaneRef(GitGate.lane))
+        do {
+            let result = try await body()
             await gate.release()
             return result
         } catch {

@@ -6,6 +6,7 @@ import PercolatorProtocol
 protocol DiffSubscribing: Sendable {
     func subscribe(_ session: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>)
     func file(_ session: SessionID, path: String) async throws -> DiffFile
+    func blob(_ session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob
 }
 
 /// Watches the workspaces of the sessions someone is following, recomputes their diff after changes settle, and pushes a
@@ -21,13 +22,16 @@ actor DiffService: DiffSubscribing {
         /// Drops batches that only touch ignored paths (build output, #645).
         let filter: IgnoreFilter
         var latest: DiffSummary
+        /// What `latest` was computed against: hunks and blobs read there, so they always match the summary shown.
+        var base: DiffBase
         var subscribers: [UUID: AsyncStream<DiffSummary>.Continuation] = [:]
         var token: UUID?
         var debounce: Task<Void, Never>?
         var refreshing = false
         var dirty = false
 
-        init(workspace: URL, isWorktree: Bool, baseRef: String, latest: DiffSummary, filter: IgnoreFilter) {
+        init(workspace: URL, isWorktree: Bool, baseRef: String, latest: DiffSummary, base: DiffBase, filter: IgnoreFilter) {
+            self.base = base
             self.workspace = workspace
             self.filter = filter
             self.isWorktree = isWorktree
@@ -50,6 +54,8 @@ actor DiffService: DiffSubscribing {
     private let debounce: Duration
     /// Each watch's newest summary, shared with `GitStatusService` (#728).
     private let summaries: DiffSummaries?
+    /// Largest side `blob` sends bytes for (`DiffBlob.maxBytes`; tests pass less).
+    private let maxBlobBytes: Int64
     private var watches: [SessionID: Watch] = [:]
     private var shuttingDown = false
     /// Sessions `forget` ended (ids are never reused); checked after `subscribe`'s last await.
@@ -61,8 +67,10 @@ actor DiffService: DiffSubscribing {
 
     init(
         store: StateStore, configs: ProjectConfigs, computer: DiffComputer = DiffComputer(),
-        watches: SessionWatches = SessionWatches(), debounce: Duration = .milliseconds(300), summaries: DiffSummaries? = nil
+        watches: SessionWatches = SessionWatches(), debounce: Duration = .milliseconds(300), summaries: DiffSummaries? = nil,
+        maxBlobBytes: Int64 = DiffBlob.maxBytes
     ) {
+        self.maxBlobBytes = maxBlobBytes
         self.store = store
         self.configs = configs
         self.computer = computer
@@ -87,7 +95,7 @@ actor DiffService: DiffSubscribing {
             if watches[sessionID] == nil, !shuttingDown {
                 let summary = DiffSummary(sessionID: sessionID, revision: 1, base: base.label, files: files, truncated: truncated)
                 let watch = Watch(
-                    workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary,
+                    workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef, latest: summary, base: base,
                     filter: IgnoreFilter(root: context.workspace, git: computer.git)
                 )
                 watches[sessionID] = watch
@@ -200,6 +208,7 @@ actor DiffService: DiffSubscribing {
                 )
                 if !next.sameContent(as: watch.latest) {
                     watch.latest = next
+                    watch.base = base
                     summaries?.publish(next, baseRef: watch.baseRef)
                     for continuation in watch.subscribers.values { continuation.yield(next) }
                 }
@@ -213,22 +222,57 @@ actor DiffService: DiffSubscribing {
     // MARK: One file
 
     func file(_ sessionID: SessionID, path: String) async throws -> DiffFile {
+        let (context, base, entry) = try await changed(sessionID, path: path)
+        let result = try await typed { try await computer.file(entry, workspace: context.workspace, base: base) }
+        return DiffFile(
+            sessionID: sessionID, path: path, hash: entry.hash, isBinary: result.isBinary, tooLarge: result.tooLarge, hunks: result.hunks
+        )
+    }
+
+    /// `path`'s entry in the session's diff (the watch's newest summary, else a fresh one) with what it was computed
+    /// against. A path that isn't safe is `invalidRequest`; one without changes `notFound`.
+    private func changed(_ sessionID: SessionID, path: String) async throws -> (Context, DiffBase, DiffFileSummary) {
         guard Self.isSafe(path) else { throw ProtocolError(code: .invalidRequest, message: "Not a path inside the workspace: \(path)") }
         let context = try await resolve(sessionID)
-        let base = await computer.base(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef)
+        let base: DiffBase
         let files: [DiffFileSummary]
         if let watch = watches[sessionID] {
-            files = watch.latest.files
+            (base, files) = (watch.base, watch.latest.files)
         } else {
+            base = await computer.base(workspace: context.workspace, isWorktree: context.isWorktree, baseRef: context.baseRef)
             files = try await typed { try await computer.summary(workspace: context.workspace, base: base).files }
         }
         guard let entry = files.first(where: { $0.path == path }) else {
             throw ProtocolError(code: .notFound, message: "No changes in \(path)")
         }
-        let result = try await typed { try await computer.file(entry, workspace: context.workspace, base: base) }
-        return DiffFile(
-            sessionID: sessionID, path: path, hash: entry.hash, isBinary: result.isBinary, tooLarge: result.tooLarge, hunks: result.hunks
-        )
+        return (context, base, entry)
+    }
+
+    // MARK: One side's bytes
+
+    /// One side of a changed file (#1153): its size, and its bytes unless `sizeOnly` or over `maxBlobBytes`. The base is
+    /// git's object at the diff's base (`oldPath` for a rename); the current side the workspace file, confined and never
+    /// through a symlink. A side the file has none of (an added file's base, a deleted file's current) is `notFound`.
+    func blob(_ sessionID: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+        let (context, base, entry) = try await changed(sessionID, path: path)
+        let limit = sizeOnly ? nil : maxBlobBytes
+        let read: (size: Int64, data: Data?)
+        switch side {
+        case .base:
+            guard entry.status != .added, entry.status != .untracked else {
+                throw ProtocolError(code: .notFound, message: "\(path) is new: it has no earlier version")
+            }
+            read = try await typed { try await computer.baseBlob(entry.oldPath ?? path, at: base, workspace: context.workspace, limit: limit) }
+        case .current:
+            guard entry.status != .deleted else { throw ProtocolError(code: .notFound, message: "\(path) was deleted") }
+            // The canonical root and the path as written (`isSafe`: relative, no `..`), never resolved: a symlink anywhere
+            // below the root hits `O_NOFOLLOW_ANY` and reads as missing, inside the workspace or not.
+            let workspace = context.workspace
+            read = try await BlockingIO.run {
+                try DiffComputer.currentBlob(at: workspace.canonicalized.appending(path: path), path: path, limit: limit)
+            }
+        }
+        return DiffBlob(sessionID: sessionID, path: path, side: side, size: read.size, data: read.data)
     }
 
     /// A relative path with no `..` component and no NUL: the only kind that may reach git's pathspec.

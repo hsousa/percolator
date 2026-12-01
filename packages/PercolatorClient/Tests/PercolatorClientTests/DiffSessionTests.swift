@@ -184,8 +184,80 @@ import PercolatorProtocol
         await source.load("a")
         #expect(source.files["a"]?.hash == "h1")
         #expect(source.failure == nil)
-        #expect(try await source.blob("a", side: .base) == nil)
-        #expect(try await source.blob("a", side: .current) == nil)
+        #expect(try await source.blob("a", side: .base, sizeOnly: false) == nil)
+        #expect(connection.blobCalls == ["base:a"])
+        continuation.finish()
+        await session.stop()
+    }
+
+    static func blob(_ path: String, _ side: DiffBlobSide, _ bytes: [UInt8]) -> DiffBlob {
+        DiffBlob(sessionID: session, path: path, side: side, size: Int64(bytes.count), data: Data(bytes))
+    }
+
+    /// #1153: a side's bytes are asked once per file hash; a new hash asks again, a side the file lacks is nil.
+    @Test func blobAsksOncePerHashAndSide() async throws {
+        let connection = FakeDiffConnection()
+        connection.blobResults["base:a.png"] = Self.blob("a.png", .base, [1, 2])
+        connection.blobResults["current:a.png"] = Self.blob("a.png", .current, [3])
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        connection.enqueue(.stream(Self.summary(1, files: [("a.png", "h1")]), events))
+        let session = make(connection)
+        session.start()
+        await waitUntil { session.phase == .live }
+
+        #expect(try await session.blob("a.png", side: .base, sizeOnly: false)?.data == Data([1, 2]))
+        #expect(try await session.blob("a.png", side: .base, sizeOnly: false)?.data == Data([1, 2]))
+        #expect(try await session.blob("a.png", side: .current, sizeOnly: false)?.size == 1)
+        // A size-only ask is answered from the bytes already there.
+        #expect(try await session.blob("a.png", side: .base, sizeOnly: true)?.size == 2)
+        #expect(connection.blobCalls == ["base:a.png", "current:a.png"])
+
+        continuation.yield(Self.summary(2, files: [("a.png", "h2")]))
+        await waitUntil { session.summary?.revision == 2 }
+        #expect(try await session.blob("a.png", side: .base, sizeOnly: true)?.data == nil)
+        #expect(connection.blobCalls == ["base:a.png", "current:a.png", "base:a.png#size"])
+        // A path the summary doesn't list is never asked for.
+        #expect(try await session.blob("gone.png", side: .base, sizeOnly: false) == nil)
+        #expect(connection.blobCalls.count == 3)
+        continuation.finish()
+        await session.stop()
+    }
+
+    @Test func aBlobFailureOtherThanNotFoundThrows() async throws {
+        final class Link: @unchecked Sendable { var connection: FakeDiffConnection? = FakeDiffConnection() }
+        let link = Link()
+        let connection = try #require(link.connection)
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        connection.enqueue(.stream(Self.summary(1, files: [("a.png", "h1")]), events))
+        let session = DiffSession(session: Self.session, source: { link.connection }, backoff: .standard, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
+        session.start()
+        await waitUntil { session.phase == .live }
+        // No such side: nil. The connection gone: the read fails, so the card can say so.
+        #expect(try await session.blob("a.png", side: .current, sizeOnly: false) == nil)
+        link.connection = nil
+        await #expect(throws: ClientError.self) { _ = try await session.blob("a.png", side: .base, sizeOnly: false) }
+        continuation.finish()
+        await session.stop()
+    }
+
+    /// Cached bytes stay within the budget: the oldest go first.
+    @Test func cachedBlobsStayWithinTheBudget() async throws {
+        let connection = FakeDiffConnection()
+        connection.blobResults["base:a"] = Self.blob("a", .base, [1, 1, 1])
+        connection.blobResults["base:b"] = Self.blob("b", .base, [2, 2, 2])
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        connection.enqueue(.stream(Self.summary(1, files: [("a", "h1"), ("b", "h1")]), events))
+        let session = DiffSession(
+            session: Self.session, source: { connection }, backoff: .standard, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) },
+            blobBudget: 4
+        )
+        session.start()
+        await waitUntil { session.phase == .live }
+        _ = try await session.blob("a", side: .base, sizeOnly: false)
+        _ = try await session.blob("b", side: .base, sizeOnly: false)
+        _ = try await session.blob("b", side: .base, sizeOnly: false)
+        _ = try await session.blob("a", side: .base, sizeOnly: false)
+        #expect(connection.blobCalls == ["base:a", "base:b", "base:a"])
         continuation.finish()
         await session.stop()
     }

@@ -62,5 +62,9 @@ actor HeldDiffs: DiffSubscribing {
         throw ProtocolError(code: .notFound, message: "No changes in \(path)")
     }
 
+    func blob(_ session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+        throw ProtocolError(code: .notFound, message: "No changes in \(path)")
+    }
+
     private func streamEnded() { ended += 1 }
 }

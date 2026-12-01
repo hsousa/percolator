@@ -363,6 +363,8 @@ import PercolatorProtocol
             .diffSubscribe(SessionTarget(sessionID: session)),
             .diffUnsubscribe(SessionTarget(sessionID: session)),
             .diffFile(DiffFileParams(sessionID: rig.other.id, path: "a")),
+            // #1153: a card's bytes are the person's: even in its own session a tool reads with `files.read`.
+            .diffBlob(DiffBlobParams(sessionID: rig.mine.id, path: "a", side: .current)),
             .filesList(FilePathParams(sessionID: rig.other.id, path: "")),
             .filesRead(FilePathParams(sessionID: rig.other.id, path: "a")),
             .filesSearch(FileSearchParams(sessionID: rig.other.id, query: "a")),
@@ -468,7 +470,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 179
+    static let kindCount = 180
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -550,6 +552,7 @@ import PercolatorProtocol
         case .diffSubscribe: 42
         case .diffUnsubscribe: 43
         case .diffFile: 44
+        case .diffBlob: 179
         case .filesList: 45
         case .filesRead: 46
         case .filesSearch: 47

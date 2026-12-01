@@ -5,6 +5,7 @@ import SwiftUI
 /// A card's header (#1152): chevron, status glyph, name, folder (cut from its head), counts, the reason it starts
 /// collapsed with Show Diff, Viewed and Open. Pinned under the bar while its card's body scrolls (a section header).
 struct DiffCardHeader: View {
+    let source: any DiffSource
     let file: DiffFileSummary
     let isCollapsed: Bool
     let isViewed: Bool
@@ -93,7 +94,9 @@ struct DiffCardHeader: View {
 
     @ViewBuilder
     private var counts: some View {
-        if file.isBinary {
+        if file.isBinary && !DiffBlobPresentation.isImage(path: file.path) {
+            DiffBinarySize(source: source, summary: file)
+        } else if file.isBinary {
             Text("binary", bundle: .module).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         } else {
             HStack(spacing: Spacing.xs) {
@@ -106,7 +109,7 @@ struct DiffCardHeader: View {
     }
 }
 
-/// A card's body: the file's hunks once loaded (asked for as the card nears the screen, again when its hash changes),
+/// A card's body: a binary image's before/after (#1153), else the file's hunks once loaded (asked for as the card nears the screen, again when its hash changes),
 /// else a spinner or why it couldn't load.
 struct DiffCardBody: View {
     let source: any DiffSource
@@ -114,6 +117,14 @@ struct DiffCardBody: View {
     let wrapLines: Bool
 
     var body: some View {
+        if summary.isBinary && DiffBlobPresentation.isImage(path: summary.path) {
+            DiffImageCard(source: source, summary: summary)
+        } else {
+            hunks
+        }
+    }
+
+    private var hunks: some View {
         Group {
             if let file = source.files[summary.path], file.hash == summary.hash {
                 DiffFileView(file: file, wrapLines: wrapLines)

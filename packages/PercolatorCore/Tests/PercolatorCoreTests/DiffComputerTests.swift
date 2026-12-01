@@ -88,7 +88,9 @@ import PercolatorProtocol
         #expect(worktree == ["Feature.txt", "README.md"])
 
         let rootBase = await computer.base(workspace: repo, isWorktree: false, baseRef: "main")
-        #expect(rootBase == DiffBase(revision: "HEAD", label: "HEAD"))
+        // HEAD's commit id, so everything read for one summary reads one commit.
+        let head = try await GitFixture.git(["rev-parse", "HEAD"], in: repo).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(rootBase == DiffBase(revision: head, label: "HEAD"))
         #expect(try await computer.summary(workspace: repo, base: rootBase).files.map(\.path) == ["README.md"])
     }
 
@@ -97,8 +99,9 @@ import PercolatorProtocol
         defer { temp.remove() }
         let repo = try await GitFixture.makeRepository(in: temp.url)
         let computer = DiffComputer()
-        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "origin/nope").revision == "HEAD")
-        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "--output=/tmp/x").revision == "HEAD")
+        let head = try await GitFixture.git(["rev-parse", "HEAD"], in: repo).trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "origin/nope") == DiffBase(revision: head, label: "HEAD"))
+        #expect(await computer.base(workspace: repo, isWorktree: true, baseRef: "--output=/tmp/x") == DiffBase(revision: head, label: "HEAD"))
     }
 
     @Test func aRepositoryWithoutCommitsDiffsAgainstTheEmptyTree() async throws {

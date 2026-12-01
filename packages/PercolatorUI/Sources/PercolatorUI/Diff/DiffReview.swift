@@ -6,7 +6,7 @@ import PercolatorProtocol
 public enum DiffCollapseReason: Equatable, Sendable {
     /// Over the daemon's per-file budget: no hunks at all.
     case tooLarge
-    /// No text diff (image and binary previews: #1153).
+    /// A binary that isn't an image: a compact row with its size change (#1153). Images get a before/after card.
     case binary
     case deleted
     case lockFile
@@ -49,7 +49,7 @@ public enum DiffCollapseRule {
 
     public static func reason(for file: DiffFileSummary) -> DiffCollapseReason? {
         if file.tooLarge { return .tooLarge }
-        if file.isBinary { return .binary }
+        if file.isBinary && !DiffBlobPresentation.isImage(path: file.path) { return .binary }
         if file.status == .deleted { return .deleted }
         let name = DiffPresentation.name(of: file.path).lowercased()
         if lockFiles.contains(name) { return .lockFile }

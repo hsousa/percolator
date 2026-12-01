@@ -154,3 +154,62 @@ public struct DiffFile: Codable, Hashable, Sendable {
         self.hunks = hunks
     }
 }
+
+/// Which side of a changed file `diff.blob` reads. Added in 165 (#1153).
+public enum DiffBlobSide: String, Codable, Hashable, Sendable {
+    /// The file at the diff's base (`oldPath` for a rename).
+    case base
+    /// The file in the workspace now.
+    case current
+}
+
+/// `diff.blob`: one side of a file in the session's diff summary. A side the file has none of (an added file's base, a
+/// deleted file's current) is `notFound`. Strict: an unknown `side` fails the request. Added in 165 (#1153).
+public struct DiffBlobParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var path: String
+    public var side: DiffBlobSide
+    /// True: answer the size only, no bytes (a binary row's size change). Omitted when false.
+    public var sizeOnly: Bool?
+
+    public init(sessionID: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool = false) {
+        self.sessionID = sessionID
+        self.path = path
+        self.side = side
+        self.sizeOnly = sizeOnly ? true : nil
+    }
+}
+
+/// `diff.blob`'s answer: the side's size, and its bytes unless it is over `maxBytes` or the request was `sizeOnly`.
+/// Added in 165 (#1153).
+public struct DiffBlob: Codable, Hashable, Sendable {
+    /// Largest side whose bytes are sent (its base64 in JSON fits a frame, as `AttachmentLimits.maxReadBytes`).
+    public static let maxBytes: Int64 = AttachmentLimits.maxReadBytes
+
+    public var sessionID: SessionID
+    public var path: String
+    public var side: DiffBlobSide
+    public var size: Int64
+    /// Nil: over `maxBytes` or not asked for.
+    public var data: Data?
+
+    public init(sessionID: SessionID, path: String, side: DiffBlobSide, size: Int64, data: Data?) {
+        self.sessionID = sessionID
+        self.path = path
+        self.side = side
+        self.size = size
+        self.data = data
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, path, side, size, data }
+
+    /// Tolerant: a malformed or missing `data` decodes as nil, a missing `size` as the data's length.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        path = try container.decode(String.self, forKey: .path)
+        side = try container.decode(DiffBlobSide.self, forKey: .side)
+        data = (try? container.decodeIfPresent(Data.self, forKey: .data)) ?? nil
+        size = (try? container.decodeIfPresent(Int64.self, forKey: .size)) ?? Int64(data?.count ?? 0)
+    }
+}

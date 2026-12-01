@@ -64,6 +64,18 @@ public struct Git: Sendable {
         return result.stdout
     }
 
+    /// As `run`, returning stdout's first `limit` bytes untouched; `truncated`: git wrote more (read and dropped).
+    public func data(_ arguments: [String], in directory: URL, limit: Int) async throws -> (data: Data, truncated: Bool) {
+        let result = try await runner.runData(
+            executable, arguments: arguments, currentDirectory: directory, environment: Self.environment(), timeout: timeout,
+            outputLimit: limit
+        )
+        guard result.status == 0 else {
+            throw GitError(arguments: arguments, status: result.status, stderr: result.stderr, stdout: "")
+        }
+        return (result.stdout, result.truncated)
+    }
+
     /// Global options whose value is the next argument (`--git-dir=x` forms are one argument).
     private static let optionsWithValue: Set<String> = ["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"]
 

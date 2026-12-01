@@ -8,14 +8,6 @@ public enum DiffPhase: Equatable, Sendable {
     case unavailable(String)
 }
 
-/// Which side of a changed file a blob read returns.
-public enum DiffBlobSide: Sendable {
-    /// The file at the diff's base.
-    case base
-    /// The file as it is now.
-    case current
-}
-
 /// What the diff views read (#1152): a summary of changed files, their hunks loaded on demand, and a blob read for
 /// binary previews. The working tree's `DiffSession` is the only one today; a commit or range source (#1154) conforms
 /// the same way, so views never take a `DiffSession`.
@@ -29,6 +21,7 @@ public protocol DiffSource: AnyObject {
     var failure: String? { get }
     /// Loads `path`'s hunks unless the current ones match the summary's hash.
     func load(_ path: String) async
-    /// The file's bytes on `side`; nil when the source has none to give (no such side, or no blob reads yet: #1153).
-    func blob(_ path: String, side: DiffBlobSide) async throws -> Data?
+    /// `path`'s `side` (#1153): its size, and its bytes unless `sizeOnly` or over `DiffBlob.maxBytes`. Nil: the file isn't in
+    /// the summary or has no such side (an added file's base, a deleted file's current). Throws when the read failed.
+    func blob(_ path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob?
 }

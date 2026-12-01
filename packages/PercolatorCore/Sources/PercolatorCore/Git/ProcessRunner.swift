@@ -21,6 +21,13 @@ public protocol CommandRunning: Sendable {
     func run(
         _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?, input: Data?
     ) async throws -> CommandResult
+
+    /// As `run`, with stdout's first `outputLimit` bytes untouched (#1153: a blob's bytes, which `CommandResult`'s UTF-8
+    /// string would mangle); the rest is read and dropped. Runners without it throw `CommandDataUnsupported`.
+    func runData(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        outputLimit: Int
+    ) async throws -> DataCommandResult
 }
 
 extension CommandRunning {
@@ -34,7 +41,26 @@ extension CommandRunning {
     public func run(_ executable: URL, arguments: [String], currentDirectory: URL?) async throws -> CommandResult {
         try await run(executable, arguments: arguments, currentDirectory: currentDirectory, environment: nil, timeout: nil)
     }
+
+    /// Runners that only give text can't give raw bytes.
+    public func runData(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        outputLimit: Int
+    ) async throws -> DataCommandResult {
+        throw CommandDataUnsupported()
+    }
 }
+
+/// A finished command's stdout as raw bytes (its first `outputLimit`; `truncated`: there was more, read and dropped).
+public struct DataCommandResult: Sendable, Equatable {
+    public let status: Int32
+    public let stdout: Data
+    public let truncated: Bool
+    public let stderr: String
+}
+
+/// A runner that can't return raw bytes was asked to (`runData`).
+public struct CommandDataUnsupported: Error, Sendable, Equatable {}
 
 /// A command outlived its timeout and was killed.
 public struct CommandTimedOut: Error, Sendable, Equatable {
@@ -89,6 +115,25 @@ public struct ProcessRunner: CommandRunning {
         return CommandResult(
             status: captured.status,
             stdout: String(decoding: captured.stdout, as: UTF8.self),
+            stderr: String(decoding: captured.stderr, as: UTF8.self)
+        )
+    }
+
+    public func runData(
+        _ executable: URL, arguments: [String], currentDirectory: URL?, environment: [String: String]?, timeout: Duration?,
+        outputLimit: Int
+    ) async throws -> DataCommandResult {
+        let captured: Captured
+        do {
+            captured = try await capture(
+                executable, arguments: arguments, currentDirectory: currentDirectory, environment: environment, timeout: timeout,
+                input: nil, outputLimit: outputLimit
+            )
+        } catch let failure as LaunchFailed {
+            throw failure.underlying
+        }
+        return DataCommandResult(
+            status: captured.status, stdout: captured.stdout, truncated: captured.stdoutTruncated,
             stderr: String(decoding: captured.stderr, as: UTF8.self)
         )
     }

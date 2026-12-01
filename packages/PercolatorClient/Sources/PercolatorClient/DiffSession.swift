@@ -6,6 +6,7 @@ import PercolatorProtocol
 public protocol DiffConnection: Sendable {
     func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>)
     func diffFile(session: SessionID, path: String) async throws -> DiffFile
+    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob
     func unsubscribe(diff: SessionID) async throws
 }
 
@@ -37,14 +38,31 @@ public final class DiffSession: DiffSource {
     @ObservationIgnored private var loading: Set<String> = []
     /// The session's topic, held from the first subscribe until `stop` (#226).
     @ObservationIgnored private let hold: TopicHold
+    /// Most cached blob bytes (#1153).
+    public static let defaultBlobBudget = 32 << 20
+    @ObservationIgnored private let blobBudget: Int
+    /// Blob answers by `BlobKey`, oldest first in `blobOrder`; only those whose file hash is still the summary's.
+    @ObservationIgnored private var blobs: [BlobKey: DiffBlob] = [:]
+    @ObservationIgnored private var blobOrder: [BlobKey] = []
+    @ObservationIgnored private var blobBytes = 0
+
+    /// One cached answer: a size-only one never stands in for the bytes.
+    private struct BlobKey: Hashable {
+        let path: String
+        let hash: String
+        let side: DiffBlobSide
+        let sizeOnly: Bool
+    }
 
     public init(
         session: SessionID,
         source: @escaping @MainActor () -> (any DiffConnection)?,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        topic: SessionTopic? = nil
+        topic: SessionTopic? = nil,
+        blobBudget: Int = DiffSession.defaultBlobBudget
     ) {
+        self.blobBudget = blobBudget
         sessionID = session
         provider = source
         self.backoff = backoff
@@ -95,8 +113,43 @@ public final class DiffSession: DiffSource {
         }
     }
 
-    /// No blob reads yet: `diff.blob` comes with the image and binary cards (#1153).
-    public func blob(_ path: String, side: DiffBlobSide) async throws -> Data? { nil }
+    /// Asks `diff.blob` once per file hash and side; a size-only ask is answered from bytes already here. Cached answers
+    /// stay within `blobBudget` bytes (oldest dropped) and go when their file's hash changes.
+    public func blob(_ path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob? {
+        guard let hash = summary?.files.first(where: { $0.path == path })?.hash else { return nil }
+        let full = BlobKey(path: path, hash: hash, side: side, sizeOnly: false)
+        if let cached = blobs[full] { return sizeOnly ? Self.sizeOnly(cached) : cached }
+        let key = sizeOnly ? BlobKey(path: path, hash: hash, side: side, sizeOnly: true) : full
+        if let cached = blobs[key] { return cached }
+        guard let source = provider() else { throw ClientError.connectionClosed }
+        let answer: DiffBlob
+        do {
+            answer = try await source.diffBlob(session: sessionID, path: path, side: side, sizeOnly: sizeOnly)
+        } catch let error as ProtocolError where error.code == .notFound {
+            return nil
+        }
+        // Kept only while it still belongs to the summary: it may have moved on while the request ran.
+        if summary?.files.first(where: { $0.path == path })?.hash == hash { remember(answer, as: key) }
+        return answer
+    }
+
+    private static func sizeOnly(_ blob: DiffBlob) -> DiffBlob {
+        DiffBlob(sessionID: blob.sessionID, path: blob.path, side: blob.side, size: blob.size, data: nil)
+    }
+
+    private func remember(_ blob: DiffBlob, as key: BlobKey) {
+        let bytes = blob.data?.count ?? 0
+        guard bytes <= blobBudget, blobs[key] == nil else { return }
+        blobs[key] = blob
+        blobOrder.append(key)
+        blobBytes += bytes
+        while blobBytes > blobBudget, !blobOrder.isEmpty { forget(blobOrder[0]) }
+    }
+
+    private func forget(_ key: BlobKey) {
+        blobBytes -= blobs.removeValue(forKey: key)?.data?.count ?? 0
+        blobOrder.removeAll { $0 == key }
+    }
 
     private func run() async {
         var attempt = 0
@@ -134,5 +187,7 @@ public final class DiffSession: DiffSource {
         summary = next
         let live = Set(next.files.map(\.path))
         files = files.filter { live.contains($0.key) }
+        let hashes = Dictionary(next.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { first, _ in first })
+        for key in blobOrder where hashes[key.path] != key.hash { forget(key) }
     }
 }

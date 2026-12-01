@@ -308,6 +308,10 @@ public struct RequestHandler: RequestHandling {
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffFile(try await diffs.file(params.sessionID, path: params.path))
+            case .diffBlob(let params):
+                // A remote's topic is checked by `DaemonServer` first (#1153).
+                guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
+                return .diffBlob(try await diffs.blob(params.sessionID, path: params.path, side: params.side, sizeOnly: params.sizeOnly == true))
             case .filesList, .filesRead, .filesSearch, .filesReadRange:
                 return try await routeFiles(request)
             case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:

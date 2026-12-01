@@ -26,6 +26,47 @@ echo "xcodebuild $*" >> "$STUB_LOG"
 args=("$@")
 option() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == "$1" ]] && echo "${args[i + 1]}"; done; }
 setting() { local a; for a in "${args[@]}"; do [[ "$a" == "$1="* ]] && echo "${a#*=}"; done; }
+# iOS (#440): the archive's Info.plist holds the versions; an export to `upload` (ExportOptions destination) sends the
+# build to App Store Connect ($STORE/asc/uploaded/<build>). STUB_IOS_UPLOAD_FAIL="<n> <message>": the first n uploads
+# fail (Apple refusing a build number it has: "Redundant Binary Upload"). STUB_IOS_EXPORT_FAIL: the local export fails.
+if [[ "$1" == archive && "$(option -project)" == */apps/ios/* ]]; then
+  archive=$(option -archivePath); mkdir -p "$archive"
+  version=$(sed -n 's/^MARKETING_VERSION = //p' "$PERCOLATOR_RELEASE_ROOT/apps/ios/Config/Project.xcconfig")
+  cat > "$archive/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>ApplicationProperties</key>
+  <dict>
+    <key>CFBundleShortVersionString</key><string>${STUB_VERSION-$version}</string>
+    <key>CFBundleVersion</key><string>${STUB_BUILD-$(setting CURRENT_PROJECT_VERSION)}</string>
+  </dict>
+</dict>
+</plist>
+PLIST
+  [[ -z "${STUB_IOS_ARCHIVE_FAIL:-}" ]] || { echo "error: No profiles for 'com.butitworks.percolator.ios'" >&2; exit 65; }
+  exit 0
+fi
+if [[ "$1" == -exportArchive && -f "$(option -archivePath)/Info.plist" ]]; then
+  build=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$(option -archivePath)/Info.plist")
+  if grep -q '<string>upload</string>' "$(option -exportOptionsPlist)"; then
+    if [[ -n "${STUB_IOS_UPLOAD_FAIL:-}" ]]; then
+      count=$(cat "$STORE/upload-failures" 2> /dev/null || echo 0)
+      if ((count < ${STUB_IOS_UPLOAD_FAIL%% *})); then
+        echo $((count + 1)) > "$STORE/upload-failures"; echo "error: ${STUB_IOS_UPLOAD_FAIL#* }" >&2
+        [[ "$STUB_IOS_UPLOAD_FAIL" == *Redundant* ]] && { mkdir -p "$STORE/asc/uploaded"; touch "$STORE/asc/uploaded/$build"; }
+        exit 70
+      fi
+    fi
+    mkdir -p "$STORE/asc/uploaded"; touch "$STORE/asc/uploaded/$build"
+    echo "** EXPORT SUCCEEDED **"
+  else
+    [[ -z "${STUB_IOS_EXPORT_FAIL:-}" ]] || { echo "error: exportArchive: No signing certificate" >&2; exit 70; }
+    mkdir -p "$(option -exportPath)"; echo ipa > "$(option -exportPath)/Percolator.ipa"
+  fi
+  exit 0
+fi
 case "$1" in
   archive)
     archive=$(option -archivePath); mkdir -p "$archive"
@@ -304,6 +345,74 @@ case "$1 $2" in
 esac
 STUB
 
+# App Store Connect (asc, #440): $STORE/asc/{uploaded/<build>,notes,groups,submitted}. Builds on TestFlight: those
+# uploaded plus STUB_ASC_BUILDS ("<number>:<uploadedDate>" words; default build 1, an Xcode Cloud one).
+# STUB_ASC_NO_GROUP: no external group Public. STUB_ASC_NO_CONTACT / STUB_ASC_NO_TEST_INFO: Beta App Review details /
+# Test Information unset. STUB_ASC_BROKEN: every call fails (signed out). STUB_ASC_SUBMIT_FAIL: the review submission
+# fails. STUB_ASC_VIEW_BROKEN: reading a build's review submission fails (not a 404). STUB_ASC_PROCESSING_FAIL: processing ends INVALID.
+cat > "$bin/asc" << 'STUB'
+#!/usr/bin/env bash
+echo "asc $*" >> "$STUB_LOG"
+[[ -z "${STUB_ASC_BROKEN:-}" ]] || { echo "Error: unauthorized (401)" >&2; exit 1; }
+args=("$@")
+option() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == "$1" ]] && echo "${args[i + 1]}"; done; }
+a="$STORE/asc"; mkdir -p "$a/uploaded"
+[[ "$1" == --profile ]] && shift 2
+case "$1 $2 ${3:-}" in
+  "builds list "*)
+    json='[' sep=
+    for b in ${STUB_ASC_BUILDS-1:2026-12-01T01:42:50-08:00}; do
+      json+="$sep{\"id\":\"b${b%%:*}\",\"attributes\":{\"version\":\"${b%%:*}\",\"uploadedDate\":\"${b#*:}\"}}"; sep=,
+    done
+    for f in "$a"/uploaded/*; do
+      [[ -e "$f" ]] || continue
+      json+="$sep{\"id\":\"b$(basename "$f")\",\"attributes\":{\"version\":\"$(basename "$f")\",\"uploadedDate\":\"2026-12-02T10:00:00Z\"}}"; sep=,
+    done
+    echo "{\"data\":$json]}" ;;
+  "testflight groups list")
+    public=',{"id":"g2","attributes":{"name":"Public","isInternalGroup":false}}'
+    [[ -z "${STUB_ASC_NO_GROUP:-}" ]] || public=
+    echo "{\"data\":[{\"id\":\"g1\",\"attributes\":{\"name\":\"Internal\",\"isInternalGroup\":true}}$public]}" ;;
+  "testflight review view")
+    if [[ -n "${STUB_ASC_NO_CONTACT:-}" ]]; then
+      echo '{"data":[{"attributes":{"contactEmail":null,"contactFirstName":null,"contactLastName":null,"contactPhone":null}}]}'
+    else
+      echo '{"data":[{"attributes":{"contactEmail":"a@example.com","contactFirstName":"A","contactLastName":"B","contactPhone":"+1 555"}}]}'
+    fi ;;
+  "testflight app-localizations list")
+    if [[ -n "${STUB_ASC_NO_TEST_INFO:-}" ]]; then echo '{"data":[]}'; else
+      echo '{"data":[{"attributes":{"locale":"en-US","description":"An IDE","feedbackEmail":"a@example.com"}}]}'
+    fi ;;
+  "builds wait "*)
+    n=$(option --build-number)
+    [[ -e "$a/uploaded/$n" ]] || { echo "Error: no build $n" >&2; exit 1; }
+    [[ -z "${STUB_ASC_PROCESSING_FAIL:-}" ]] || { echo "Error: build $n processing ended INVALID" >&2; exit 1; }
+    echo "{\"data\":{\"id\":\"b$n\",\"attributes\":{\"processingState\":\"VALID\"}}}" ;;
+  "builds info "*)
+    n=$(option --build-number)
+    [[ -e "$a/uploaded/$n" ]] || { echo "Error: no build $n" >&2; exit 1; }
+    echo "{\"data\":{\"id\":\"b$n\",\"attributes\":{\"version\":\"$n\"}}}" ;;
+  "builds test-notes list")
+    if [[ -f "$a/notes" ]]; then echo '{"data":[{"id":"n1","attributes":{"locale":"en-US"}}]}'; else echo '{"data":[]}'; fi ;;
+  "builds test-notes create" | "builds test-notes update")
+    [[ "$3" == update || ! -f "$a/notes" ]] || { echo "Error: already exists (409)" >&2; exit 1; }
+    printf '%s\n' "$(option --whats-new)" > "$a/notes"; echo "$3" >> "$a/notes-calls" ;;
+  "builds groups list")
+    json='[' sep=
+    while IFS= read -r g; do [[ -n "$g" ]] || continue; json+="$sep{\"attributes\":{\"name\":\"$g\"}}"; sep=,; done < <(cat "$a/groups" 2> /dev/null)
+    echo "{\"data\":$json]}" ;;
+  "builds add-groups "*) echo "$(option --group)" >> "$a/groups" ;;
+  "builds beta-app-review-submission view")
+    [[ -z "${STUB_ASC_VIEW_BROKEN:-}" ]] || { echo "Error: internal server error (500)" >&2; exit 1; }
+    [[ -f "$a/submitted" ]] || { echo "Error: not found (404)" >&2; exit 1; }
+    echo '{"data":{"id":"s1","attributes":{"betaReviewState":"WAITING_FOR_REVIEW"}}}' ;;
+  "testflight review submit")
+    [[ -z "${STUB_ASC_SUBMIT_FAIL:-}" ]] || { echo "Error: missing test information (409)" >&2; exit 1; }
+    touch "$a/submitted"; echo '{"data":{"id":"s1"}}' ;;
+  *) echo "asc stub: unexpected $*" >&2; exit 2 ;;
+esac
+STUB
+
 cat > "$bin/dsyms" << 'STUB'
 #!/usr/bin/env bash
 echo "dsyms $* | kept in $PERCOLATOR_DSYMS_DIR" >> "$STUB_LOG"
@@ -363,10 +472,14 @@ ${2-}
 PERCOLATOR_SU_PUBLIC_KEY = ${1-testPublicKey=}
 XCCONFIG
   printf '// Project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/mac/Config/Project.xcconfig"
+  mkdir -p "$repo/apps/ios/Config"
+  printf '// iOS project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/ios/Config/Project.xcconfig"
   proto 163 163
   mkdir -p "$repo/release-notes"; printf 'mac\nios\n' > "$repo/release-notes/platforms"
   for v in 26.1 26.2 26.2.1 26.3 27.1; do notes_file "$v"; done
   notes_file 26.9 "$(printf '## INTERNAL\n- Rework the sidebar model (#99)')"
+  mkdir -p "$repo/release-notes/ios"
+  printf '## NEW\n- Answer approvals from the notification (#1130)\n\n## INTERNAL\n- Push plumbing (#1128)\n' > "$repo/release-notes/ios/26.2.md"
   commit_all "three"
   known_tags=
 }
@@ -380,6 +493,7 @@ run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls
   env STUB_LOG="$work/log" STORE="$store" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \
     XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \
     SECURITY="$bin/security" CURL="$bin/curl" GH="$bin/gh" DSYMS="$bin/dsyms" PERCOLATOR_RELEASE_SLEEP="$bin/sleep" \
+    ASC="$bin/asc" PERCOLATOR_ASC_KEY_PATH="$work/AuthKey_TEST.p8" \
     PERCOLATOR_RELEASE_REPO=owner/app PERCOLATOR_RELEASE_CI_POLLS=3 \
     ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
@@ -838,12 +952,21 @@ proto 170 165; commit_all "floor"
 run -- mac --version 26.2 --dry-run
 ((status == 0)) && grep -q 'Protocol window 165...170' "$work/out"; check "with no iOS release the window is shown and accepted" $?
 
+# TestFlight expiry (#440): a Mac release warns when the newest iOS release is 75+ days old (builds expire after 90)
+make_repo
+git_ tag ios/26.1 HEAD
+run -- mac --version 26.2 --dry-run
+((status == 0)) && ! grep -q 'TestFlight' "$work/out"; check "a recent iOS release gives no expiry warning" $?
+run PERCOLATOR_RELEASE_NOW=$(($(date +%s) + 76 * 86400)) -- mac --version 26.2 --dry-run
+((status == 0)) && grep -q 'warning: the newest iOS release ios/26.1 is 76 days old: its TestFlight build expires in 14 days' "$work/out"
+check "a 76-day-old iOS release is warned about, with the days left" $?
+
 # Arguments
 make_repo
 refuses "no app named" -- --version 26.2
 grep -q 'which app' "$work/out"; check "the no-app refusal says how" $?
-refuses "iOS (not scripted yet)" -- ios --version 26.2
-grep -q '#440' "$work/out"; check "the iOS refusal names its issue" $?
+refuses "an unknown app" -- tv --version 26.2
+grep -q "unknown app 'tv' (mac, ios)" "$work/out"; check "the unknown-app refusal lists the apps" $?
 refuses "the version 1" -- mac --version 1
 refuses "the version v1.2" -- mac --version v1.2
 refuses "the version 1.2.x" -- mac --version 1.2.x
@@ -1063,6 +1186,207 @@ stops "a Keychain EdDSA key other than the xcconfig's" "Keychain's EdDSA public 
 no_export; check "a mismatched Keychain key stops before the export and notarization" $?
 stops "a failing generate_keys" "can't read the EdDSA key" STUB_KEYS_FAIL=1
 no_export; check "a failing generate_keys stops before the export and notarization" $?
+
+# iOS (#440): the same preflight, notes and rollback; archive + export (app-store-connect) of the tagged commit before
+# the push; after it the upload, What to Test, the external group, Beta App Review and a GitHub Release not marked latest.
+echo key > "$work/AuthKey_TEST.p8"
+ios_tags() { git_ tag --list 'ios/*' | tr '\n' ' '; }
+ios_rolled_back() {
+  [[ "$(git_ rev-parse HEAD)" == "$base" && -z "$(git_ status --porcelain)" && -z "$(ios_tags)" ]] &&
+    grep -q '^MARKETING_VERSION = 0.1$' "$repo/apps/ios/Config/Project.xcconfig"
+}
+ios_not_pushed() { [[ "$(git -C "$origin" rev-parse main)" == "$base" && -z "$(git -C "$origin" tag --list 'ios/*')" ]]; }
+no_testflight() { [[ "$(uploads)" == 0 ]] && ! grep -q -e '^asc .*builds add-groups' -e '^asc .*test-notes \(create\|update\)' -e '^asc .*review submit' "$work/log"; }
+uploads() { grep -c '^xcodebuild -exportArchive.*ios-26.2/upload' "$work/log"; }
+ios_refuses() { # ios_refuses <description> [env...] -- <args>
+  local description=$1; shift
+  run "$@"
+  ((status != 0)) && ! grep -q '^xcodebuild archive' "$work/log" && ios_not_pushed && no_github && [[ -z "$(ios_tags)" ]]
+  check "refuses $description before building (iOS)" $?
+}
+ios_stops() { # ios_stops <description> <expected error pattern> [env...]: fails before the push, rolled back
+  local description=$1 reason=$2; shift 2
+  run "$@" -- ios --version 26.2
+  ((status != 0)) && ios_not_pushed && no_github && ios_rolled_back && ! grep -q 'ios-26.2/upload' "$work/log" &&
+    grep -q -e "$reason" "$work/out"
+  check "$description stops before the push, dropping the iOS release commit and tag" $?
+}
+ios_public() { PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/read.sh" ios "$1"; }
+
+# Dry run
+make_repo
+build=$(($(git_ rev-list --count HEAD) + 1))
+dist="$repo/build/release/ios-26.2"
+run -- ios --version 26.2 --dry-run
+check "an iOS dry run exits 0" $((status == 0 ? 0 : 1))
+grep -q 'Releasing Percolator 26.2 for iOS' "$work/out"; check "the iOS version is announced" $?
+in_order '^asc .*builds list' '^gh run list' '^xcodebuild archive' '^xcodebuild -exportArchive'
+check "TestFlight is read, CI checked, then archive and export" $?
+grep -q "^xcodebuild archive -project $repo/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -configuration Release -destination generic/platform=iOS " "$work/log"
+check "the archive is the iOS app's Release scheme for devices" $?
+grep -q "^xcodebuild archive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID 234826U52B -authenticationKeyIssuerID d61f93ca-7007-43de-9376-21d2da4aaa01 " "$work/log" &&
+  grep -q "^xcodebuild -exportArchive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID 234826U52B" "$work/log"
+check "archive and export sign with the App Store Connect API key" $?
+grep -q "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log"; check "the iOS build number is the release commit's commit count" $?
+grep -q "^xcodebuild archive -project $repo/apps/ios/.* -disableAutomaticPackageResolution " "$work/log"
+check "the iOS archive builds the committed Package.resolved, never re-resolving" $?
+grep -q '<string>app-store-connect</string>' "$dist/ExportOptions.plist" && grep -q '<string>export</string>' "$dist/ExportOptions.plist" &&
+  grep -q 'THP5S299RN' "$dist/ExportOptions.plist"
+check "the local export is app-store-connect, to a file, for the team" $?
+ios_not_pushed && no_github && ios_rolled_back && no_testflight; check "an iOS dry run pushes, uploads and submits nothing, and leaves no commit or tag" $?
+grep -q 'dry run: dropped the release commit and ios/26.2' "$work/out"; check "an iOS dry run says it dropped them" $?
+[[ ! -e "$dist/built" ]]; check "an iOS dry run's build can't be uploaded (no built mark)" $?
+grep -q 'Answer approvals from the notification' "$work/out" && ! grep -q 'Push plumbing' "$work/out"
+check "the iOS public notes are shown, INTERNAL left out" $?
+
+# A release
+make_repo
+build=$(($(git_ rev-list --count HEAD) + 1))
+run -- ios --version 26.2
+check "an iOS release exits 0" $((status == 0 ? 0 : 1))
+commit=$(git_ rev-parse HEAD)
+[[ "$(git_ rev-parse HEAD^)" == "$base" && "$(git -C "$origin" rev-parse main)" == "$commit" &&
+  "$(git -C "$origin" rev-parse 'ios/26.2^{commit}')" == "$commit" ]]
+check "one iOS release commit on main, tagged ios/26.2, pushed" $?
+[[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.2 for iOS" ]]; check "the iOS release commit names the release" $?
+git_ show HEAD:apps/ios/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 26.2$' &&
+  git_ show HEAD:apps/mac/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 0.1$'
+check "the release commit sets the iOS MARKETING_VERSION only" $?
+in_order '^xcodebuild archive' '^xcodebuild -exportArchive.*ios-26.2/export' '^xcodebuild -exportArchive.*ios-26.2/upload' \
+  "^asc .*builds wait --app 6833256273 --build-number $build --platform IOS" '^asc .*test-notes create' \
+  '^asc .*builds add-groups --build-id b[0-9]* --group Public' '^asc .*testflight review submit --build-id b[0-9]* --confirm' \
+  '^gh release create ios/26.2 '
+check "archive, export, then upload, processing, What to Test, the external group, review, GitHub Release" $?
+grep -q '<string>upload</string>' "$repo/build/release/ios-26.2/UploadOptions.plist"; check "the upload exports to App Store Connect" $?
+[[ "$(cat "$store/asc/notes")" == "$(printf 'New\n- Answer approvals from the notification')" ]]
+check "What to Test is the public iOS notes as plain text (section names, no Markdown headings)" $?
+grep -q '^asc --profile percolator ' "$work/log"; check "asc uses the percolator profile" $?
+grep -q '^gh release create ios/26.2 .*--latest=false' "$work/log" && grep -q '^gh release create ios/26.2 .*--verify-tag' "$work/log"
+check "the iOS GitHub Release is never marked latest (the Mac's feed)" $?
+[[ "$(cat "$(rel)/draft")" == false ]] && [[ "$(cat "$(rel)/notes")" == "$(ios_public 26.2)" ]]
+check "the iOS GitHub Release is published with the public notes" $?
+[[ ! -s "$store/latest" ]]; check "the latest release is untouched" $?
+grep -q "^Released Percolator 26.2 ($build) for iOS: in TestFlight group Public, waiting for Beta App Review" "$work/out"
+check "the result names the TestFlight group and the review" $?
+run -- ios --version 26.2
+((status == 0)) && grep -q 'already released' "$work/out" && [[ "$(uploads)" == 0 ]] && [[ "$(releases)" == 1 ]]
+check "a re-run of a finished iOS release does nothing" $?
+
+# Upload: retried; Apple refusing a build number it already has counts as done; a failure re-runs cleanly
+make_repo
+run STUB_IOS_UPLOAD_FAIL="2 The network connection was lost." -- ios --version 26.2
+((status == 0)) && [[ "$(uploads)" == 3 ]] && grep -q '^sleep ' "$work/log"; check "a failing upload is retried with waits" $?
+make_repo
+run STUB_IOS_UPLOAD_FAIL="1 Redundant Binary Upload. You've already uploaded a build with build number '9' for version number '26.2'." -- ios --version 26.2
+((status == 0)) && [[ "$(uploads)" == 1 ]] && grep -q 'already has build' "$work/out"
+check "App Store Connect already having the build counts as uploaded" $?
+make_repo
+run STUB_IOS_UPLOAD_FAIL="9 The network connection was lost." PERCOLATOR_RELEASE_ATTEMPTS=2 -- ios --version 26.2
+((status != 0)) && [[ -n "$(git -C "$origin" tag --list 'ios/26.2')" ]] && grep -q 're-run' "$work/out" && [[ "$(releases)" == 0 ]]
+check "an upload that keeps failing stops after the push, saying to re-run" $?
+run -- ios
+((status == 0)) && ! grep -q '^xcodebuild archive' "$work/log" && [[ "$(uploads)" == 1 ]] && [[ "$(releases)" == 1 ]] &&
+  grep -q 'Releasing Percolator 26.2 for iOS' "$work/out"
+check "a re-run on the tagged HEAD uploads the verified archive and finishes, never rebuilding" $?
+
+# TestFlight steps are re-runnable: a failed review submission resumes without repeating the rest
+make_repo
+run STUB_ASC_SUBMIT_FAIL=1 -- ios --version 26.2
+((status != 0)) && [[ "$(releases)" == 0 ]]; check "a failed Beta App Review submission stops before the GitHub Release" $?
+run -- ios --version 26.2
+((status == 0)) && [[ "$(uploads)" == 1 ]] && grep -q '^asc .*test-notes update' "$work/log" &&
+  ! grep -q '^asc .*test-notes create' "$work/log" && ! grep -q '^asc .*add-groups' "$work/log" &&
+  grep -q '^asc .*review submit' "$work/log" && [[ "$(grep -c . "$store/asc/groups")" == 1 ]] && [[ "$(releases)" == 1 ]]
+check "the re-run updates What to Test, keeps the group, submits and publishes" $?
+make_repo
+run STUB_ASC_VIEW_BROKEN=1 -- ios --version 26.2
+((status != 0)) && ! grep -q '^asc .*review submit' "$work/log" && grep -q 'Beta App Review submission' "$work/out"
+check "an unreadable review submission stops without submitting again" $?
+make_repo
+long=$(for ((i = 0; i < 120; i++)); do echo "- A long line about change number $i in this release (#$i)"; done)
+printf '## NEW\n%s\n\n## FIXED\n- A fix (#2)\n' "$long" > "$repo/release-notes/ios/26.2.md"; commit_all "long notes"
+run -- ios --version 26.2
+((status == 0)) && (($(wc -c < "$store/asc/notes") <= 4001)) && ! grep -q '^##' "$store/asc/notes" && grep -q '…$' "$store/asc/notes"
+check "What to Test is cut to App Store Connect's 4000 characters, marked" $?
+make_repo
+run STUB_IOS_UPLOAD_FAIL="9 lost" PERCOLATOR_RELEASE_ATTEMPTS=1 -- ios --version 26.2
+echo changed > "$repo/build/release/ios-26.2/PercolatorCompanion.xcarchive/extra"
+run -- ios --version 26.2
+((status != 0)) && grep -q "isn't the archive the build verified" "$work/out" && [[ "$(uploads)" == 0 ]]
+check "a changed archive is never uploaded on a re-run" $?
+make_repo
+run STUB_ASC_PROCESSING_FAIL=1 -- ios --version 26.2
+((status != 0)) && grep -q 'processing' "$work/out" && ! grep -q '^asc .*add-groups' "$work/log"
+check "a build App Store Connect can't process stops before the group and review" $?
+
+# Build failures before the push roll back
+make_repo
+ios_stops "a failed iOS archive" "archive failed" STUB_IOS_ARCHIVE_FAIL=1
+ios_stops "a failed iOS export" "export failed" STUB_IOS_EXPORT_FAIL=1
+ios_stops "an archive with another build number" "CFBundleVersion is '7'" STUB_BUILD=7
+ios_stops "an archive with another version" "CFBundleShortVersionString is '9.9'" STUB_VERSION=9.9
+
+# Resume never rebuilds
+make_repo
+git_ tag ios/26.2
+run -- ios --version 26.2
+((status != 0)) && grep -q 'no verified build' "$work/out" && ! grep -q '^xcodebuild' "$work/log"
+check "an iOS tag without a verified build is refused" $?
+
+# Preflight
+make_repo
+ios_refuses "an iOS version without notes or fragments" -- ios --version 26.3
+make_repo
+git_ tag ios/26.5 HEAD~1
+ios_refuses_tagged() { run "$@"; ((status != 0)) && ! grep -q '^xcodebuild archive' "$work/log" && ios_not_pushed; }
+ios_refuses_tagged -- ios --version 26.2; check "refuses an iOS version not above the released ios/26.5" $?
+grep -q "isn't greater than the released ios/26.5" "$work/out"; check "the iOS version refusal names the tag" $?
+make_repo
+git_ tag mac/26.5 HEAD
+run -- ios --version 26.2 --dry-run
+check "a mac tag doesn't count for iOS versions" $((status == 0 ? 0 : 1))
+make_repo
+ios_refuses "a build number TestFlight already passed" STUB_ASC_BUILDS="99999:2026-12-01T01:42:50-08:00" -- ios --version 26.2
+grep -q "isn't greater than TestFlight's build 99999" "$work/out"; check "the build-number refusal names TestFlight's build" $?
+ios_refuses "no external TestFlight group" STUB_ASC_NO_GROUP=1 -- ios --version 26.2
+grep -q "no external TestFlight group 'Public'" "$work/out"; check "the group refusal names the group" $?
+ios_refuses "unset Beta App Review contact details" STUB_ASC_NO_CONTACT=1 -- ios --version 26.2
+grep -q 'Beta App Review contact' "$work/out"; check "the contact refusal says what's missing" $?
+ios_refuses "unset TestFlight Test Information" STUB_ASC_NO_TEST_INFO=1 -- ios --version 26.2
+grep -q 'Test Information' "$work/out"; check "the test-information refusal says what's missing" $?
+run STUB_ASC_NO_CONTACT=1 STUB_ASC_NO_TEST_INFO=1 -- ios --version 26.2 --dry-run
+((status == 0)) && grep -q 'warning: .*Beta App Review contact' "$work/out"; check "a dry run only warns about review details" $?
+ios_refuses "asc signed out" STUB_ASC_BROKEN=1 -- ios --version 26.2
+ios_refuses "a missing API key file" PERCOLATOR_ASC_KEY_PATH="$work/none.p8" -- ios --version 26.2
+grep -q "$work/none.p8" "$work/out"; check "the key refusal names the file" $?
+make_repo
+sed -i '' '/MARKETING_VERSION/d' "$repo/apps/ios/Config/Project.xcconfig"; commit_all "no version"
+ios_refuses "an iOS xcconfig without MARKETING_VERSION" -- ios --version 26.2
+
+# Protocol window against the Mac releases (ADR 0036)
+make_repo
+proto 170 165; commit_all "floor"
+git_ tag mac/26.1 HEAD~1 # speaks 163
+ios_refuses_tagged -- ios --version 26.2; check "refuses an iOS floor above the newest Mac release's protocol" $?
+grep -q "above mac/26.1's protocol 163" "$work/out"; check "the Mac-floor refusal names the release" $?
+make_repo
+proto 170 160; commit_all "old"; git_ tag ios/26.1 # floor 160
+proto 175 165; commit_all "mac"; git_ tag mac/26.1 # speaks 175
+proto 180 170; commit_all "raised floor"
+ios_refuses_tagged -- ios --version 26.2; check "refuses an iOS floor raised to a version the Mac shipped under 90 days ago" $?
+grep -q 'rises from 160 (ios/26.1) to 170' "$work/out"; check "the raised iOS floor refusal says why" $?
+run PERCOLATOR_RELEASE_NOW=$(($(date +%s) + 91 * 86400)) -- ios --version 26.2 --dry-run
+check "an iOS floor raised to a version the Mac shipped 90+ days ago goes ahead" $((status == 0 ? 0 : 1))
+
+# Notes: compiled for ios, then the person's OK
+make_repo
+fragment a "NEW ios: Fresh thing. (#300)"
+run -- ios --version 26.3
+((status == 3)) && [[ -f "$repo/release-notes/ios/26.3.md" ]] && [[ -z "$(ios_tags)" ]] && grep -q 'ios --version 26.3 --notes-approved' "$work/out"
+check "an iOS release without a terminal compiles the ios notes and waits (exit 3)" $?
+run -- ios --version 26.3 --notes-approved
+((status == 0)) && git_ show HEAD:release-notes/ios/26.3.md | grep -q 'Fresh thing' && [[ "$(cat "$store/asc/notes")" == "- Fresh thing." || "$(cat "$store/asc/notes")" == *"Fresh thing"* ]]
+check "--notes-approved freezes the ios notes in the release commit and uses them for What to Test" $?
 
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi

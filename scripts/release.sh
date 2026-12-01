@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Release the Mac app from this Mac to GitHub Releases (#207). One-time setup and the flow: docs/releasing.md.
+# Release the Mac app to GitHub Releases (#207) or the iOS app to TestFlight (#440) from this Mac. One-time setup and
+# the flow: docs/releasing.md.
 #
 # Usage:
-#   scripts/release.sh mac [--version <v>]   release the next version (scripts/release-version.sh mac), or <v>
+#   scripts/release.sh mac|ios [--version <v>]   release the next version (scripts/release-version.sh <app>), or <v>
 #                                            (YY.N, or YY.N.P for a patch): preflight gates, notes review, local
-#                                            release commit + tag mac/<v>, build, sign, notarize, staple, check, then
-#                                            push main and the tag, upload to a draft GitHub Release and publish it
-#   scripts/release.sh mac --dry-run         every gate and the whole build, then drop the release commit and tag
-#   scripts/release.sh mac --notes-approved  the notes a run without a terminal compiled (exit 3) are approved
-# A re-run of a tagged version (HEAD tagged mac/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
+#                                            release commit + tag <app>/<v>, build and check, then push main and the
+#                                            tag. mac: sign, notarize, upload to a draft GitHub Release, publish it.
+#                                            ios: upload to App Store Connect, What to Test, the external TestFlight
+#                                            group, Beta App Review, a GitHub Release never marked latest
+#   scripts/release.sh mac|ios --dry-run         every gate and the whole build, then drop the release commit and tag
+#   scripts/release.sh mac|ios --notes-approved  the notes a run without a terminal compiled (exit 3) are approved
+# A re-run of a tagged version (HEAD tagged <app>/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
 # build verified, sending only what's missing, then publishes. Exit 3 = the notes wait for the person's OK.
 #
 # Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY, CURL,
-# GIT, GH, SPARKLE_BIN, DSYMS = scripts/dsyms), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR,
-# PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE, PERCOLATOR_RELEASE_NOW (epoch seconds), PERCOLATOR_RELEASE_SLEEP,
-# PERCOLATOR_RELEASE_ATTEMPTS and PERCOLATOR_RELEASE_CI_POLLS (scripts/tests/test-release.sh runs it against stubs).
+# GIT, GH, ASC, JQ, SPARKLE_BIN, DSYMS = scripts/dsyms), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR,
+# PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE, PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID},
+# PERCOLATOR_TESTFLIGHT_GROUP, PERCOLATOR_RELEASE_NOW (epoch seconds), PERCOLATOR_RELEASE_SLEEP,
+# PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and PERCOLATOR_RELEASE_ASC_POLLS (scripts/tests/test-release.sh
+# runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
 
@@ -43,13 +48,23 @@ PLISTBUDDY=${PLISTBUDDY:-/usr/libexec/PlistBuddy}
 CURL=${CURL:-curl}
 GIT=${GIT:-git}
 GH=${GH:-gh}
+ASC=${ASC:-asc}
+JQ=${JQ:-jq}
+# App Store Connect (iOS): the asc CLI's profile for reads and TestFlight steps; the API key's own files for xcodebuild.
+asc_profile=${PERCOLATOR_ASC_PROFILE:-percolator}
+asc_key_id=${PERCOLATOR_ASC_KEY_ID:-234826U52B}
+asc_issuer=${PERCOLATOR_ASC_ISSUER_ID:-d61f93ca-7007-43de-9376-21d2da4aaa01}
+asc_key_path=${PERCOLATOR_ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$asc_key_id.p8}
+asc_app=${PERCOLATOR_ASC_APP_ID:-6833256273}
+testflight_group=${PERCOLATOR_TESTFLIGHT_GROUP:-Public}
+asc_polls=${PERCOLATOR_RELEASE_ASC_POLLS:-20}
 SPARKLE_BIN=${SPARKLE_BIN:-$release_root/SourcePackages/artifacts/sparkle/Sparkle/bin}
 gh_attempts=${PERCOLATOR_RELEASE_ATTEMPTS:-5}
 gh_sleep=${PERCOLATOR_RELEASE_SLEEP:-sleep}
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
-usage() { sed -n '2,18s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,24s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
 platform= version= dry_run=0 notes_approved=0
 while (($#)); do
@@ -63,12 +78,14 @@ while (($#)); do
   esac
   shift
 done
+# other: the app whose releases bound the protocol floor (ADR 0036).
 case "$platform" in
-  mac) ;;
-  ios) die "iOS releases aren't scripted yet (#440)" ;;
-  "") die "which app? scripts/release.sh mac [--version <v>]" ;;
-  *) die "unknown app '$platform' (mac)" ;;
+  mac) app_name=Mac other=ios other_name=iOS for_app= ;;
+  ios) app_name=iOS other=mac other_name=Mac for_app=" for iOS" ;;
+  "") die "which app? scripts/release.sh mac|ios [--version <v>]" ;;
+  *) die "unknown app '$platform' (mac, ios)" ;;
 esac
+version_config_rel=apps/$platform/Config/Project.xcconfig
 
 # Helpers (version, notes, GitHub) come from this script's own directory; the tags and notes they read are root's.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -115,7 +132,7 @@ rollback() {
   # (No release commit yet = the commit itself failed: its staged changes are undone the same way.)
   if [[ -z "$release_commit" || "$(g rev-parse HEAD)" == "$release_commit" ]]; then
     g reset -q "$base"
-    g checkout -q "$base" -- apps/mac/Config/Project.xcconfig
+    g checkout -q "$base" -- "$version_config_rel"
   fi
   rm -f "$work/built"
   if ((dry_run)); then
@@ -146,7 +163,7 @@ push_release() {
   fi
   if [[ "$now_main" == "$base" ]]; then
     rollback_armed=0
-    die "pushing failed; the release commit and $tag stay local: re-run scripts/release.sh mac to push and publish"
+    die "pushing failed; the release commit and $tag stay local: re-run scripts/release.sh $platform to push and publish"
   fi
   die "origin/main moved since the preflight ($(short "$base") -> ${now_main:0:9}); release again from the new main"
 }
@@ -188,6 +205,149 @@ publish_release() {
   echo "  download  ${feed%/*}/Percolator.dmg"
 }
 
+# iOS (#440). asc_: the asc CLI on the release profile. asc_auth: xcodebuild's automatic signing and upload with the API
+# key (cloud-managed distribution certificate).
+asc_() { "$ASC" --profile "$asc_profile" "$@"; }
+asc_auth=(-allowProvisioningUpdates -authenticationKeyPath "$asc_key_path" -authenticationKeyID "$asc_key_id"
+  -authenticationKeyIssuerID "$asc_issuer")
+export_options() { # export_options <export|upload>: ExportOptions.plist for App Store Connect
+  cat << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>method</key>
+  <string>app-store-connect</string>
+  <key>destination</key>
+  <string>$1</string>
+  <key>signingStyle</key>
+  <string>automatic</string>
+  <key>teamID</key>
+  <string>$team</string>
+  <key>manageAppVersionAndBuildNumber</key>
+  <false/>
+  <key>uploadSymbols</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+}
+# check_ios_archive: the archive holds this release's version and build.
+check_ios_archive() {
+  local info="$archive/Info.plist" value
+  [[ -f "$info" ]] || die "no archive at $archive"
+  value=$("$PLISTBUDDY" -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$info" 2> /dev/null || true)
+  [[ "$value" == "$version" ]] || die "the archive's CFBundleShortVersionString is '$value', expected $version"
+  value=$("$PLISTBUDDY" -c 'Print :ApplicationProperties:CFBundleVersion' "$info" 2> /dev/null || true)
+  [[ "$value" == "$build" ]] || die "the archive's CFBundleVersion is '$value', expected $build"
+}
+# build_ios: archive the tagged commit, export it for App Store Connect to a file (signing checked before the push).
+build_ios() {
+  step "Archiving the iOS app"
+  "$here/remove-stale-pbxproj.sh" "$root"
+  "$XCODEBUILD" archive \
+    -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
+    -scheme PercolatorCompanion \
+    -configuration Release \
+    -destination generic/platform=iOS \
+    -archivePath "$archive" \
+    -clonedSourcePackagesDirPath "$release_root/SourcePackages-ios" \
+    -skipPackagePluginValidation \
+    -skipMacroValidation \
+    -disableAutomaticPackageResolution \
+    "${asc_auth[@]}" \
+    DEVELOPMENT_TEAM="$team" \
+    CURRENT_PROJECT_VERSION="$build" || die "the iOS archive failed"
+  check_ios_archive
+  export_options export > "$work/ExportOptions.plist"
+  export_options upload > "$work/UploadOptions.plist"
+  step "Exporting for App Store Connect"
+  "$XCODEBUILD" -exportArchive \
+    -archivePath "$archive" \
+    -exportPath "$work/export" \
+    -exportOptionsPlist "$work/ExportOptions.plist" \
+    "${asc_auth[@]}" || die "the iOS export failed (does key $asc_key_id have access to cloud-managed distribution certificates? docs/releasing.md)"
+  compgen -G "$work/export/*.ipa" > /dev/null || die "the export made no .ipa"
+  archive_digest > "$work/archive.sha256"
+}
+archive_digest() { # the archive's files and contents, one digest: a re-run uploads only the archive the build checked
+  (cd "$archive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -d' ' -f1
+}
+what_to_test() { # the public notes as TestFlight shows them: plain text, section names for headings, <= 4000 characters
+  local text
+  text=$(sed -e 's/^## NEW$/New/' -e 's/^## FIXED$/Fixed/' -e 's/^## //' <<< "${public_notes:-Percolator $version}")
+  if ((${#text} > 4000)); then text="${text:0:3997}…"; fi
+  printf '%s' "$text"
+}
+# publish_ios: upload (retried; App Store Connect already having the build counts as done), wait for processing, What
+# to Test, the external group, Beta App Review, then a GitHub Release not marked latest. Each step checks first, so a
+# re-run resumes where one stopped.
+publish_ios() {
+  local output try build_id existing notes in_group found
+  step "Uploading build $build to App Store Connect"
+  for ((try = 1; ; try++)); do
+    if output=$("$XCODEBUILD" -exportArchive -archivePath "$archive" -exportPath "$work/upload" \
+      -exportOptionsPlist "$work/UploadOptions.plist" "${asc_auth[@]}" 2>&1); then
+      break
+    fi
+    if grep -q -e 'Redundant Binary Upload' -e 'already uploaded a build' <<< "$output"; then
+      echo "App Store Connect already has build $build"
+      break
+    fi
+    tail -20 <<< "$output" >&2
+    ((try < gh_attempts)) || die "uploading build $build failed; re-run scripts/release.sh ios to retry"
+    "$gh_sleep" $((1 << try))
+  done
+  step "Waiting for App Store Connect to process build $build"
+  for ((try = 1; ; try++)); do
+    build_id=$(asc_ builds info --app "$asc_app" --build-number "$build" --platform IOS --output json 2> /dev/null |
+      "$JQ" -r '.data.id // empty') || true
+    [[ -z "$build_id" ]] || break
+    ((try < asc_polls)) || die "build $build never showed up in App Store Connect; re-run scripts/release.sh ios to retry"
+    "$gh_sleep" 30
+  done
+  asc_ builds wait --app "$asc_app" --build-number "$build" --platform IOS --fail-on-invalid --timeout 60m \
+    --output json > /dev/null || die "App Store Connect's processing of build $build failed or timed out; re-run to retry"
+  step "What to Test"
+  notes=$(what_to_test)
+  existing=$(asc_ builds test-notes list --build-id "$build_id" --output json |
+    "$JQ" -r '.data[] | select(.attributes.locale == "en-US") | .id') || die "can't read build $build's What to Test"
+  if [[ -n "$existing" ]]; then
+    asc_ builds test-notes update --build-id "$build_id" --locale en-US --whats-new "$notes" > /dev/null
+  else
+    asc_ builds test-notes create --build-id "$build_id" --locale en-US --whats-new "$notes" > /dev/null
+  fi || die "can't set build $build's What to Test; re-run to retry"
+  step "TestFlight group $testflight_group and Beta App Review"
+  in_group=$(asc_ builds groups list --build-id "$build_id" --output json |
+    "$JQ" --arg g "$testflight_group" '[.data[] | select(.attributes.name == $g)] | length') ||
+    die "can't read build $build's TestFlight groups"
+  if ((in_group == 0)); then
+    asc_ builds add-groups --build-id "$build_id" --group "$testflight_group" > /dev/null ||
+      die "can't add build $build to the TestFlight group $testflight_group; re-run to retry"
+  fi
+  # Submitted already (a re-run) = a submission listed; none = not found. Anything else stops: submitting twice fails.
+  local view submitted=
+  if view=$(asc_ builds beta-app-review-submission view --build-id "$build_id" --output json 2>&1); then
+    submitted=$("$JQ" -r '.data.id // empty' <<< "$view") || die "can't read build $build's Beta App Review submission"
+  elif ! grep -q -i -e 'not found' -e '404' <<< "$view"; then
+    echo "$view" >&2
+    die "can't read build $build's Beta App Review submission; re-run scripts/release.sh ios to retry"
+  fi
+  if [[ -z "$submitted" ]]; then
+    asc_ testflight review submit --build-id "$build_id" --confirm > /dev/null ||
+      die "submitting build $build for Beta App Review failed; re-run scripts/release.sh ios to retry"
+  fi
+  step "GitHub Release $tag (not latest: the Mac's feed follows latest)"
+  found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
+  if [[ -z "$found" ]]; then
+    "$GH" release create "$tag" --repo "$repo" --verify-tag --latest=false --title "Percolator $version for iOS" \
+      --notes-file "$work/release-notes.md" > /dev/null || die "creating the GitHub Release $tag failed; re-run to retry"
+  fi
+  echo
+  echo "Released Percolator $version ($build) for iOS: in TestFlight group $testflight_group, waiting for Beta App Review"
+  echo "  release   https://github.com/$repo/releases/tag/$tag"
+}
+
 # resume: the tag exists. Push and publish what its build verified; never rebuild.
 resume() {
   local found sha name
@@ -196,18 +356,32 @@ resume() {
   command -v "$GH" > /dev/null || die "$GH not found"
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -n "$found" && "$found" != *true* && "$(grep -c . <<< "$found")" == 1 ]]; then
-    echo "Percolator $version is already published: https://github.com/$repo/releases/tag/$tag"
+    if [[ "$platform" == ios ]]; then echo "Percolator $version for iOS is already released: https://github.com/$repo/releases/tag/$tag"; else
+      echo "Percolator $version is already published: https://github.com/$repo/releases/tag/$tag"
+    fi
     exit 0
   fi
-  [[ -f "$work/built" && "$(cat "$work/built")" == "$release_commit" && -f "$work/assets.sha256" ]] ||
+  local verified=$work/assets.sha256
+  [[ "$platform" == mac ]] || verified=$archive/Info.plist
+  [[ -f "$work/built" && "$(cat "$work/built")" == "$release_commit" && -e "$verified" ]] ||
     die "the tag $tag exists, but $work holds no verified build of it, and publishing never rebuilds. If it isn't" \
       "pushed, drop it (git tag -d $tag, and git reset --hard $tag^ when HEAD is its release commit) and release again"
-  while read -r sha name; do
-    [[ -n "$name" ]] || continue
-    [[ -f "$work/assets/$name" && "$(gh_sha256 "$work/assets/$name")" == "$sha" ]] ||
-      die "$work/assets/$name isn't the file the build verified; release a new version"
-  done < "$work/assets.sha256"
-  echo "Resuming Percolator $version: built and verified at $(short "$release_commit")"
+  if [[ "$platform" == ios ]]; then
+    for tool in "$ASC" "$JQ" "$XCODEBUILD" "$PLISTBUDDY"; do command -v "$tool" > /dev/null || die "$tool not found"; done
+    [[ -f "$asc_key_path" ]] || die "no App Store Connect API key at $asc_key_path (docs/releasing.md iOS)"
+    build=$(g rev-list --count "$release_commit")
+    check_ios_archive
+    [[ -f "$work/archive.sha256" && "$(archive_digest)" == "$(cat "$work/archive.sha256")" ]] ||
+      die "$archive isn't the archive the build verified; release a new version"
+    public_notes=$("$here/release-notes/read.sh" ios "$version") || die "can't read the release notes for ios $version"
+  else
+    while read -r sha name; do
+      [[ -n "$name" ]] || continue
+      [[ -f "$work/assets/$name" && "$(gh_sha256 "$work/assets/$name")" == "$sha" ]] ||
+        die "$work/assets/$name isn't the file the build verified; release a new version"
+    done < "$work/assets.sha256"
+  fi
+  echo "Resuming Percolator $version$for_app: built and verified at $(short "$release_commit")"
   if [[ -z "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
     g fetch -q origin main || die "can't fetch origin main"
     if [[ "$(g rev-parse origin/main)" != "$base" ]]; then
@@ -217,7 +391,7 @@ resume() {
     rollback_armed=1
     push_release
   fi
-  publish_release
+  if [[ "$platform" == ios ]]; then publish_ios; else publish_release; fi
   exit 0
 }
 
@@ -227,28 +401,34 @@ g fetch -q --tags origin main || die "can't fetch origin main"
 if [[ -z "$version" ]]; then
   at_head=
   while IFS= read -r t; do
-    [[ "${t#mac/}" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-    if [[ -z "$at_head" ]] || version_gt "${t#mac/}" "${at_head#mac/}"; then at_head=$t; fi
-  done <<< "$(g tag --points-at HEAD --list 'mac/*')"
-  if [[ -n "$at_head" ]]; then version=${at_head#mac/}; else
-    version=$("$here/release-version.sh" mac) || die "can't work out the next version"
+    [[ "${t#"$platform/"}" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
+    if [[ -z "$at_head" ]] || version_gt "${t#"$platform/"}" "${at_head#"$platform/"}"; then at_head=$t; fi
+  done <<< "$(g tag --points-at HEAD --list "$platform/*")"
+  if [[ -n "$at_head" ]]; then version=${at_head#"$platform/"}; else
+    version=$("$here/release-version.sh" "$platform") || die "can't work out the next version"
   fi
 fi
 require_version "$version"
-tag="mac/$version"
+tag="$platform/$version"
 work="$release_root/$version"
-echo "Releasing Percolator $version"
+[[ "$platform" == mac ]] || work="$release_root/ios-$version" # (the apps' versions overlap)
+archive="$work/PercolatorCompanion.xcarchive"
+echo "Releasing Percolator $version$for_app"
 if g rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
   ((dry_run == 0)) || die "the tag $tag already exists"
   resume
 fi
 
 # 1. Preflight
-tools=("$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT" "$GH")
+if [[ "$platform" == mac ]]; then
+  tools=("$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT" "$GH")
+else
+  tools=("$XCODEBUILD" "$PLISTBUDDY" "$GIT" "$GH" "$ASC" "$JQ")
+fi
 for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || die "$tool not found"
 done
-notes_rel="release-notes/mac/$version.md"
+notes_rel="release-notes/$platform/$version.md"
 notes_file="$root/$notes_rel"
 # Clean, except the notes an earlier run compiled and left for review (exit 3): only release-notes/, this version's file
 # among them.
@@ -268,19 +448,19 @@ base=$(g rev-parse HEAD)
   die "HEAD ($(short HEAD)) isn't origin/main ($(short origin/main)): release from main, level with origin"
 while IFS= read -r released; do
   [[ -n "$released" ]] || continue
-  v=${released#mac/}
+  v=${released#"$platform/"}
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
   version_gt "$version" "$v" || die "version $version isn't greater than the released $released"
-done <<< "$(g tag --list 'mac/*')"
+done <<< "$(g tag --list "$platform/*")"
 
-# The version the release commit writes: exactly one unconditional MARKETING_VERSION line in the Mac project's xcconfig.
-version_config="$root/apps/mac/Config/Project.xcconfig"
+# The version the release commit writes: exactly one unconditional MARKETING_VERSION line in the app's project xcconfig.
+version_config="$root/$version_config_rel"
 [[ "$(grep -c '^[[:space:]]*MARKETING_VERSION[^A-Za-z0-9_]' "$version_config" || true)" == 1 ]] &&
   grep -q '^[[:space:]]*MARKETING_VERSION[[:space:]]*=' "$version_config" ||
-  die "apps/mac/Config/Project.xcconfig needs exactly one MARKETING_VERSION line, unconditional"
+  die "$version_config_rel needs exactly one MARKETING_VERSION line, unconditional"
 
-# Protocol window (ADR 0036): a frozen floor, no higher than the newest iOS release's current; raised only to a version
-# an iOS release shipped at least 90 days ago (TestFlight builds expire after 90 days).
+# Protocol window (ADR 0036): a frozen floor, no higher than the other app's newest release's current; raised only to a
+# version a release of the other app shipped at least 90 days ago (TestFlight builds expire after 90 days).
 current=$(protocol_value HEAD current)
 floor=$(protocol_value HEAD minimumPeer)
 [[ "$current" =~ ^[0-9]+$ ]] || die "can't read ProtocolVersion.current from $proto"
@@ -288,14 +468,14 @@ floor=$(protocol_value HEAD minimumPeer)
   die "ProtocolVersion.minimumPeer is '$floor', not a frozen number: the first public release freezes the floor" \
     "(ADR 0036): set it to $current, keep ProtocolFloorGoldens' set for $current, commit, then release"
 ((floor <= current)) || die "ProtocolVersion.minimumPeer $floor is above current $current"
-ios_tag=$(newest_tag ios)
-if [[ -n "$ios_tag" ]]; then
-  ios_current=$(protocol_value "$ios_tag" current)
-  [[ "$ios_current" =~ ^[0-9]+$ ]] || die "can't read ProtocolVersion.current at $ios_tag"
-  ((floor <= ios_current)) ||
-    die "minimumPeer $floor is above $ios_tag's protocol $ios_current: that iOS app couldn't connect (ADR 0036)"
+other_tag=$(newest_tag "$other")
+if [[ -n "$other_tag" ]]; then
+  other_current=$(protocol_value "$other_tag" current)
+  [[ "$other_current" =~ ^[0-9]+$ ]] || die "can't read ProtocolVersion.current at $other_tag"
+  ((floor <= other_current)) ||
+    die "minimumPeer $floor is above $other_tag's protocol $other_current: that $other_name app couldn't connect (ADR 0036)"
 fi
-previous=$(newest_tag mac)
+previous=$(newest_tag "$platform")
 if [[ -n "$previous" ]]; then
   previous_floor=$(protocol_value "$previous" minimumPeer)
   # `= current`, or no minimumPeer at all (before the window: exact match), is that release's current.
@@ -307,63 +487,106 @@ if [[ -n "$previous" ]]; then
       v=$(protocol_value "$t" current)
       [[ "$v" =~ ^[0-9]+$ ]] || continue
       if ((v >= floor && date <= now - 90 * 86400)); then shipped=$t; fi
-    done <<< "$(g for-each-ref --format='%(refname:short) %(creatordate:unix)' 'refs/tags/ios/*')"
+    done <<< "$(g for-each-ref --format='%(refname:short) %(creatordate:unix)' "refs/tags/$other/*")"
     [[ -n "$shipped" ]] ||
-      die "minimumPeer rises from $previous_floor ($previous) to $floor, but no iOS release speaking $floor or later" \
-        "shipped 90 or more days ago (ADR 0036)"
+      die "minimumPeer rises from $previous_floor ($previous) to $floor, but no $other_name release speaking $floor or" \
+        "later shipped 90 or more days ago (ADR 0036)"
   fi
 fi
-echo "Protocol window $floor...$current${ios_tag:+ (newest iOS release $ios_tag: $ios_current)}"
+echo "Protocol window $floor...$current${other_tag:+ (newest $other_name release $other_tag: $other_current)}"
+# TestFlight builds expire after 90 days: a Mac release reminds the person when the newest iOS release nears that.
+if [[ "$platform" == mac && -n "$other_tag" ]]; then
+  age=$(((now - $(g for-each-ref --format='%(creatordate:unix)' "refs/tags/$other_tag")) / 86400))
+  if ((age >= 90)); then
+    echo "warning: the newest iOS release $other_tag is $age days old: its TestFlight build has expired (scripts/release.sh ios)" >&2
+  elif ((age >= 75)); then
+    echo "warning: the newest iOS release $other_tag is $age days old: its TestFlight build expires in $((90 - age)) days" \
+      "(scripts/release.sh ios)" >&2
+  fi
+fi
 
-# The app target's xcconfig (ADR 0011). Exactly one unconditional `PERCOLATOR_SU_PUBLIC_KEY = <key>` line: Xcode lets a
-# [config=] line or a later assignment win, so another one would make this check a key Release doesn't embed. As Xcode
-# reads it: `//` starts a comment, `$()` is empty (base64 `//` is written `/$()/`).
-key_config="$root/apps/mac/Config/Percolator.xcconfig"
-key_lines=$(grep -c '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[^A-Za-z0-9_]' "$key_config" || true)
-key_line=$(grep '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[[:space:]]*=' "$key_config" || true)
-[[ "$key_lines" == 1 && -n "$key_line" ]] ||
-  die "apps/mac/Config/Percolator.xcconfig needs exactly one PERCOLATOR_SU_PUBLIC_KEY line, unconditional (found $key_lines)"
-public_key=${key_line#*=}
-public_key=${public_key%%//*}
-public_key=${public_key//\$()/}
-public_key=$(echo "$public_key" | tr -d "\"' \t\r")
-[[ -n "$public_key" ]] || die "PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/Config/Percolator.xcconfig (run Sparkle's generate_keys)"
-# The DMG is signed by the identity's SHA-1 hash: a renewed certificate keeps the same name.
-identities=$("$SECURITY" find-identity -v -p codesigning)
-identity_line=$(grep -m1 -e "\"Developer ID Application: .* ($team)\"" <<< "$identities" || true)
-identity=$(sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' <<< "$identity_line")
-identity_hash=$(sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]].*/\1/p' <<< "$identity_line")
-[[ -n "$identity" && -n "$identity_hash" ]] || die "no 'Developer ID Application: … ($team)' identity in the keychain"
-"$XCRUN" notarytool history --keychain-profile "$profile" > /dev/null ||
-  die "notarytool can't use the keychain profile '$profile' (xcrun notarytool store-credentials $profile)"
+if [[ "$platform" == mac ]]; then
+  # The app target's xcconfig (ADR 0011). Exactly one unconditional `PERCOLATOR_SU_PUBLIC_KEY = <key>` line: Xcode lets a
+  # [config=] line or a later assignment win, so another one would make this check a key Release doesn't embed. As Xcode
+  # reads it: `//` starts a comment, `$()` is empty (base64 `//` is written `/$()/`).
+  key_config="$root/apps/mac/Config/Percolator.xcconfig"
+  key_lines=$(grep -c '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[^A-Za-z0-9_]' "$key_config" || true)
+  key_line=$(grep '^[[:space:]]*PERCOLATOR_SU_PUBLIC_KEY[[:space:]]*=' "$key_config" || true)
+  [[ "$key_lines" == 1 && -n "$key_line" ]] ||
+    die "apps/mac/Config/Percolator.xcconfig needs exactly one PERCOLATOR_SU_PUBLIC_KEY line, unconditional (found $key_lines)"
+  public_key=${key_line#*=}
+  public_key=${public_key%%//*}
+  public_key=${public_key//\$()/}
+  public_key=$(echo "$public_key" | tr -d "\"' \t\r")
+  [[ -n "$public_key" ]] || die "PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/Config/Percolator.xcconfig (run Sparkle's generate_keys)"
+  # The DMG is signed by the identity's SHA-1 hash: a renewed certificate keeps the same name.
+  identities=$("$SECURITY" find-identity -v -p codesigning)
+  identity_line=$(grep -m1 -e "\"Developer ID Application: .* ($team)\"" <<< "$identities" || true)
+  identity=$(sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' <<< "$identity_line")
+  identity_hash=$(sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]].*/\1/p' <<< "$identity_line")
+  [[ -n "$identity" && -n "$identity_hash" ]] || die "no 'Developer ID Application: … ($team)' identity in the keychain"
+  "$XCRUN" notarytool history --keychain-profile "$profile" > /dev/null ||
+    die "notarytool can't use the keychain profile '$profile' (xcrun notarytool store-credentials $profile)"
+fi
 
 # The build number is the commit count on main, of the release commit about to be made.
 build=$(($(g rev-list --count HEAD) + 1))
 
-# The live appcast (through the redirect), so a version or build that can't ship is refused before any build.
-fetched=$(mktemp -d)
-live_appcast="$fetched/appcast.xml"
-code=0
-http=$("$CURL" -fsSL -o "$live_appcast" -w '%{http_code}' "$feed") || code=$?
-if [[ "$http" == 404 ]]; then
-  echo "no live appcast at $feed: first release"
-elif ((code != 0)); then
-  die "fetching $feed failed (curl $code, HTTP $http)"
+if [[ "$platform" == mac ]]; then
+  # The live appcast (through the redirect), so a version or build that can't ship is refused before any build.
+  fetched=$(mktemp -d)
+  live_appcast="$fetched/appcast.xml"
+  code=0
+  http=$("$CURL" -fsSL -o "$live_appcast" -w '%{http_code}' "$feed") || code=$?
+  if [[ "$http" == 404 ]]; then
+    echo "no live appcast at $feed: first release"
+  elif ((code != 0)); then
+    die "fetching $feed failed (curl $code, HTTP $http)"
+  else
+    # Both spellings: the <sparkle:version> element and the older enclosure attribute.
+    published() { # published <name>: every value of sparkle:<name> in the live appcast
+      grep -o -e "<sparkle:$1>[^<]*</sparkle:$1>" -e "sparkle:$1=\"[^\"]*\"" "$live_appcast" |
+        sed -e "s/^<sparkle:$1>//" -e "s/<\/sparkle:$1>$//" -e "s/^sparkle:$1=\"//" -e 's/"$//' || true
+    }
+    while IFS= read -r existing; do
+      [[ "$existing" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
+      version_gt "$version" "$existing" || die "version $version isn't greater than the live appcast's version $existing"
+    done <<< "$(published shortVersionString)"
+    while IFS= read -r existing; do
+      [[ "$existing" =~ ^[0-9]+$ ]] || continue
+      ((build > 10#$existing)) ||
+        die "build $build isn't greater than the live appcast's build $existing (release from main, after the last release)"
+    done <<< "$(published version)"
+  fi
 else
-  # Both spellings: the <sparkle:version> element and the older enclosure attribute.
-  published() { # published <name>: every value of sparkle:<name> in the live appcast
-    grep -o -e "<sparkle:$1>[^<]*</sparkle:$1>" -e "sparkle:$1=\"[^\"]*\"" "$live_appcast" |
-      sed -e "s/^<sparkle:$1>//" -e "s/<\/sparkle:$1>$//" -e "s/^sparkle:$1=\"//" -e 's/"$//' || true
-  }
-  while IFS= read -r existing; do
-    [[ "$existing" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-    version_gt "$version" "$existing" || die "version $version isn't greater than the live appcast's version $existing"
-  done <<< "$(published shortVersionString)"
-  while IFS= read -r existing; do
-    [[ "$existing" =~ ^[0-9]+$ ]] || continue
-    ((build > 10#$existing)) ||
-      die "build $build isn't greater than the live appcast's build $existing (release from main, after the last release)"
-  done <<< "$(published version)"
+  # TestFlight: the API key xcodebuild signs and uploads with, the build number above every build App Store Connect has
+  # (Xcode Cloud's included), the external group, and what Beta App Review needs (a dry run only warns about those).
+  [[ -f "$asc_key_path" ]] || die "no App Store Connect API key at $asc_key_path (docs/releasing.md iOS)"
+  builds_json=$(asc_ builds list --app "$asc_app" --paginate --output json) ||
+    die "asc can't list the builds of app $asc_app (asc --profile $asc_profile; docs/releasing.md iOS)"
+  testflight_build=$("$JQ" -r '[.data[].attributes.version | tonumber? // empty] | max // 0' <<< "$builds_json") ||
+    die "can't read the builds of app $asc_app"
+  ((build > testflight_build)) ||
+    die "build $build isn't greater than TestFlight's build $testflight_build (release from main, after the last release)"
+  groups_json=$(asc_ testflight groups list --app "$asc_app" --output json) || die "asc can't list the TestFlight groups"
+  "$JQ" -e --arg g "$testflight_group" 'any(.data[]; .attributes.name == $g and .attributes.isInternalGroup != true)' \
+    <<< "$groups_json" > /dev/null ||
+    die "no external TestFlight group '$testflight_group' for app $asc_app (docs/releasing.md iOS)"
+  review_json=$(asc_ testflight review view --app "$asc_app" --output json) || die "asc can't read the Beta App Review details"
+  missing=$("$JQ" -r '.data[0].attributes as $a | ["contactFirstName", "contactLastName", "contactEmail", "contactPhone"][]
+    | select(($a[.] // "") == "")' <<< "$review_json" | tr '\n' ' ') || die "can't read the Beta App Review details"
+  info_json=$(asc_ testflight app-localizations list --app "$asc_app" --output json) ||
+    die "asc can't read the TestFlight Test Information"
+  described=$("$JQ" '[.data[] | select((.attributes.description // "") != "" and (.attributes.feedbackEmail // "") != "")]
+    | length' <<< "$info_json") || die "can't read the TestFlight Test Information"
+  problems=
+  [[ -z "$missing" ]] || problems+="Beta App Review contact details unset: ${missing% }"$'\n'
+  ((described > 0)) || problems+="TestFlight Test Information unset: a beta app description and feedback email"$'\n'
+  if [[ -n "$problems" ]]; then
+    problems="${problems%$'\n'} (App Store Connect > TestFlight; Beta App Review refuses the build without them)"
+    if ((dry_run)); then echo "warning: $problems" >&2; else die "$problems"; fi
+  fi
+  echo "TestFlight: newest build $testflight_build, group $testflight_group"
 fi
 
 # Delta sources (#1145): the zips of the newest $delta_count published Mac releases below this one, kept in a cache
@@ -463,12 +686,12 @@ else
     die "CI isn't green for $(short "$base"): https://github.com/$repo/actions/runs/$run_id (a private repo skips its tests, #313)"
 fi
 
-# 2. Release notes: compiled (unless an earlier run left them for review), nothing for mac left pending, then the
+# 2. Release notes: compiled (unless an earlier run left them for review), nothing for the app left pending, then the
 # person's OK before they're frozen in the release commit.
 if [[ ! -f "$notes_file" ]]; then
   step "Compiling the release notes"
-  "$here/release-notes/compile.sh" mac "$version" > /dev/null ||
-    die "can't compile the release notes for mac $version (scripts/release-notes/compile.sh mac $version)"
+  "$here/release-notes/compile.sh" "$platform" "$version" > /dev/null ||
+    die "can't compile the release notes for $platform $version (scripts/release-notes/compile.sh $platform $version)"
   compiled_now=1
 else
   compiled_now=0 # committed (already frozen) or waiting for review
@@ -481,13 +704,13 @@ for fragment in "$next_dir"/*.txt; do
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "${line//[[:space:]]/}" ]] || continue
     parse_fragment_line "$line" "${fragment#"$root/"}"
-    if list_has "${frag_plist:-$all_platforms}" mac; then hit=1; fi # (no break: every line is validated)
+    if list_has "${frag_plist:-$all_platforms}" "$platform"; then hit=1; fi # (no break: every line is validated)
   done < "$fragment"
   ((hit == 0)) || pending+="  ${fragment#"$root/"}"$'\n'
 done
 shopt -u nullglob
-[[ -z "$pending" ]] || die "release notes for mac still pending (scripts/release-notes/compile.sh mac $version):"$'\n'"$pending"
-public_notes=$("$here/release-notes/read.sh" mac "$version") || die "can't read the release notes for mac $version"
+[[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"
+public_notes=$("$here/release-notes/read.sh" "$platform" "$version") || die "can't read the release notes for $platform $version"
 echo
 echo "Public release notes ($notes_rel; INTERNAL and (#N) refs are left out):"
 if [[ -n "$public_notes" ]]; then sed 's/^/  | /' <<< "$public_notes"; else echo "  (none: INTERNAL only)"; fi
@@ -507,19 +730,19 @@ elif [[ -t 0 ]]; then
   fi
 else
   echo "The notes wait for the person's OK in $notes_rel (uncommitted; edits allowed). Then run:"
-  echo "  scripts/release.sh mac --version $version --notes-approved"
+  echo "  scripts/release.sh $platform --version $version --notes-approved"
   echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
   exit 3
 fi
-public_notes=$("$here/release-notes/read.sh" mac "$version") || die "can't read the release notes for mac $version"
+public_notes=$("$here/release-notes/read.sh" "$platform" "$version") || die "can't read the release notes for $platform $version"
 
 # 3. Release commit (the version in the xcconfig, the compiled notes) and tag, local only until the build passes.
 step "Release commit and tag $tag"
 awk -v v="$version" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, "= " v) } { print }' "$version_config" \
   > "$version_config.release" && mv "$version_config.release" "$version_config"
 rollback_armed=1
-g add -A -- apps/mac/Config/Project.xcconfig release-notes
-g commit -q -m "chore: release Percolator $version for Mac" || die "can't make the release commit"
+g add -A -- "$version_config_rel" release-notes
+g commit -q -m "chore: release Percolator $version for $app_name" || die "can't make the release commit"
 release_commit=$(g rev-parse HEAD)
 g tag -a "$tag" "$release_commit" -m "Percolator $version" || die "can't create the tag $tag"
 [[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"
@@ -529,6 +752,19 @@ updates="$work/updates"
 rm -rf "$work"
 mkdir -p "$updates"
 printf '%s\n' "${public_notes:-Percolator $version}" > "$work/release-notes.md"
+if [[ "$platform" == ios ]]; then
+  build_ios
+  echo "$release_commit" > "$work/built"
+  if ((dry_run)); then
+    echo
+    echo "Built and checked Percolator $version ($build) for iOS in $work. A release uploads it to TestFlight" \
+      "(group $testflight_group, Beta App Review) and makes the GitHub Release $tag."
+    exit 0 # (the release commit and tag are dropped on exit)
+  fi
+  push_release
+  publish_ios
+  exit 0
+fi
 echo "Percolator $version ($build), signed as $identity ($identity_hash)"
 
 # 4. Archive the tagged commit and export (the version comes from the committed xcconfig)

@@ -80,10 +80,10 @@ answering.
 ## Versions and release notes
 
 - **Version** = `YY.N` per app (`26.1`, `26.2`, …; the first release of a new year restarts at `.1`), `YY.N.P` for a
-  patch (`26.2.1`, P >= 1). Tags `mac/<version>` (later `ios/<version>`, #440) are the source of truth:
-  `scripts/release-version.sh mac` prints the next `YY.N`, used unless `--version` is given. The release commit writes
-  the version into `apps/mac/Config/Project.xcconfig`'s `MARKETING_VERSION` (exactly one unconditional line), so the
-  tagged commit builds the version it claims; between releases it keeps the last one.
+  patch (`26.2.1`, P >= 1). Tags `mac/<version>` and `ios/<version>` are the source of truth:
+  `scripts/release-version.sh mac|ios` prints the next `YY.N`, used unless `--version` is given. The release commit
+  writes the version into `apps/<app>/Config/Project.xcconfig`'s `MARKETING_VERSION` (exactly one unconditional line),
+  so the tagged commit builds the version it claims; between releases it keeps the last one.
 - **Build number** (`CFBundleVersion`) = the commit count of the release commit on `main` (`git rev-list --count`),
   shared by Mac and iOS, above every published build.
 - **Notes** are fragments, one file per change: `release-notes/next/<issue>.txt`, each line
@@ -104,7 +104,7 @@ scripts/release.sh mac                    # the next version; or --version 26.2 
 scripts/release.sh mac --dry-run          # every gate and the whole build, then the release commit and tag are dropped
 ```
 
-1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: #440); origin's tags fetched first
+1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: below); origin's tags fetched first
    (the next version counts them); a clean tree; HEAD level with `origin/main`; the version greater than every `mac/*` tag and than the live appcast's (fetched
    through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;
    the Sparkle key line, the Developer ID identity, the notary profile; the **protocol window** (ADR 0036): HEAD's
@@ -220,24 +220,58 @@ new build's protocol window keeps running and is replaced silently when idle; on
 
 ## iOS
 
-The iOS app ships through TestFlight (internal testing only for now) and later the App Store. Internal builds come
-from Xcode Cloud (below); `release.sh` has no iOS path yet (#440), `scripts/build.sh --ios --release` builds Release
-for the simulator only. Versions follow the same `YY.N` scheme with tags `ios/<version>` and `ios` release-note
-fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
+The iOS app ships through public TestFlight (external group `Public`, public link
+`https://testflight.apple.com/join/vuqE7yh1`; the internal group `Internal` gets every build) and later the App Store,
+released from this Mac by `scripts/release.sh ios`, independently of the Mac app (the protocol window, ADR 0036).
+`scripts/build.sh --ios --release` builds Release for the simulator only. Design: `docs/adr/0002-ios-client-architecture.md`.
 
-### Xcode Cloud
+```bash
+scripts/release.sh ios                    # the next version from the ios/* tags; or --version 26.2 / 26.2.1
+scripts/release.sh ios --dry-run          # every gate, the archive and the export, then the commit and tag are dropped
+```
 
-- Workflow `Beta` (App Store Connect, locked for editing): a push to `origin/release` archives scheme
-  `PercolatorCompanion` of `apps/ios/PercolatorCompanion.xcodeproj` for internal TestFlight testing. Renaming the
-  project or scheme means editing the workflow too. Ship: `git push origin main:release`.
-- Watch: `asc --profile percolator xcode-cloud build-runs --workflow-id C82D53E6-1AF1-4348-8668-4904AD31D49E --sort -number`,
-  failures: `asc --profile percolator xcode-cloud doctor --run-id <id>`.
-- `apps/ios/ci_scripts/ci_post_clone.sh` skips plugin and macro fingerprint validation.
-- Xcode Cloud never resolves packages: the iOS project's `Package.resolved` is committed (the only one). After any
-  dependency change run `xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj
-  -scheme PercolatorCompanion` and commit it.
-- Build number: Xcode Cloud's own, replacing `CURRENT_PROJECT_VERSION`. Marketing version: `MARKETING_VERSION` in
-  `apps/ios/Config/Project.xcconfig`, bumped by hand until #440.
+The Mac flow's steps, with these differences:
+
+1. **Preflight**: tools `xcodebuild`, `git`, `gh`, `asc`, `jq`; the API key's `.p8` (`PERCOLATOR_ASC_KEY_PATH`, default
+   `~/.appstoreconnect/private_keys/AuthKey_234826U52B.p8`); the version above every `ios/*` tag; one
+   `MARKETING_VERSION` line in `apps/ios/Config/Project.xcconfig`; the protocol window against the `mac/*` tags (the
+   same rule, the apps swapped); the build number above every build App Store Connect has (Xcode Cloud's 1-5
+   included); the external group `Public` (`PERCOLATOR_TESTFLIGHT_GROUP`); Beta App Review contact details and Test
+   Information (beta description, feedback email) set in App Store Connect > TestFlight (a dry run only warns). All
+   `asc` calls use profile `percolator` (`PERCOLATOR_ASC_PROFILE`), app `6833256273`.
+2. **Notes**: `ios` fragments compiled into `release-notes/ios/<v>.md` (none = refused), reviewed as for the Mac.
+3. **Release commit + tag** `chore: release Percolator <v> for iOS`, `ios/<v>`, local only.
+4. **Build** the tagged commit: archive scheme `PercolatorCompanion` (Release, `generic/platform=iOS`,
+   `CURRENT_PROJECT_VERSION` = the shared build number), automatic signing with the API key
+   (`-allowProvisioningUpdates -authenticationKey…`), checked version and build in the archive, then
+   `-exportArchive` (`method app-store-connect`, `destination export`, `manageAppVersionAndBuildNumber` false) to an
+   `.ipa`, so signing fails before anything is pushed. Output `build/release/ios-<v>/`. Any failure drops the commit and
+   tag.
+5. **Push** main and the tag, as for the Mac.
+6. **TestFlight**, each step checked first so a re-run resumes: upload (`-exportArchive`, `destination upload`, 5
+   attempts; App Store Connect refusing a build number it has counts as done), wait for processing
+   (`asc builds wait`), What to Test = the public notes as plain text (`New` / `Fixed`, cut to 4000
+   characters), en-US, add to `Public`, submit for Beta App Review.
+7. **GitHub Release** `ios/<v>` with the notes, `--latest=false` (the Mac's feed follows latest), no assets.
+
+A re-run of a tagged version never rebuilds: it uploads the verified archive (`built` = the commit, `archive.sha256` = its
+files' digest) and finishes the
+remaining steps; with the GitHub Release made it says it's already released.
+
+TestFlight builds expire after 90 days: `scripts/release.sh mac` warns when the newest `ios/*` tag is 75 or more days
+old.
+
+Signing: the export uses a cloud-managed distribution certificate, so the API key needs **Access to Cloud Managed
+Distribution Certificate** (Users and Access > Integrations > the key `Percolator`; App Manager keys don't have it
+by default). Without it the archive or export fails "No signing certificate"; tick it, re-run.
+
+Packages: the iOS project's `Package.resolved` is committed (the only one): `Package.swift` pins only direct
+dependencies, and the archive (`-disableAutomaticPackageResolution`, into `build/release/SourcePackages-ios`) builds
+exactly these transitive versions. After any dependency change run `xcodebuild -resolvePackageDependencies -project
+apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion` and commit it, else the release archive fails.
+
+Xcode Cloud (workflow `Beta`, branch `release`) is disabled and the branch deleted: never re-enable it; its builds
+would take build numbers outside the shared count.
 
 | | Release | Debug |
 |---|---|---|
@@ -246,7 +280,7 @@ fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
 | App Group | `group.com.butitworks.percolator.ios` | `group.com.butitworks.percolator.ios.debug` |
 | Keychain access group | `$(AppIdentifierPrefix)com.butitworks.percolator.ios` | `$(AppIdentifierPrefix)com.butitworks.percolator.ios.debug` |
 | App Store Connect record | "Percolator: Agentic IDE" ("Percolator" is taken), app id `6833256273`, SKU `PERCOLATOR-IOS` | none (development signing only) |
-| TestFlight | internal group `Internal` (all builds, feedback on) | none |
+| TestFlight | internal group `Internal` (all builds, feedback on); external `Public` (public link, feedback on; each release's build, after Beta App Review) | none |
 
 Every target of a flavor (app and extensions) lists that flavor's App Group and keychain access group. Keychain
 Sharing needs no portal step (the group is the team prefix + an id of the team); App Groups do.
@@ -265,7 +299,9 @@ no provider flag, the account has one).
    then `asc web app-groups assign --group <group resource id> --bundle-id <bundle resource id> --confirm` for each of
    the flavor's 5 ids.
 3. **App record** (web session): `asc web apps create --name "Percolator: Agentic IDE" --bundle-id com.butitworks.percolator.ios --sku PERCOLATOR-IOS --auto-rename=false`.
-   Then an internal TestFlight group with the developer's Apple ID: `asc testflight groups …` / `asc testflight testers …`.
+   Then an internal TestFlight group with the developer's Apple ID: `asc testflight groups …` / `asc testflight testers …`,
+   and the external one (#440): `asc testflight groups create --app 6833256273 --name Public --feedback-enabled
+   --public-link-enabled`. Beta App Review contact details and Test Information: by hand in App Store Connect > TestFlight.
 4. **API key**: an App Store Connect *Team* key with the App Manager role (Users and Access > Integrations > App Store
    Connect API, or `asc web api-keys create --name Percolator --role APP_MANAGER --output-dir <dir>`): key `Percolator`,
    id `234826U52B`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives outside the repo at

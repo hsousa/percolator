@@ -136,6 +136,7 @@ import PercolatorClient
             .terminalSubscribe(TerminalSubscribeParams(terminalID: TerminalID(host: ManagerFixture.host, local: "t"), streamID: 1)),
             .diffSubscribe(SessionTarget(sessionID: rig.mine.id)), .sub(.session(rig.other.id)), .slotsSubscribe,
             .daemonShutdown(DaemonShutdownParams(restart: false)), .accountList, .pushUnregister,
+            .clientActivity(ClientActivityParams(state: .active)),
             .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "i", key: Data(count: 32).base64EncodedString(), kinds: [])),
         ] {
             guard case .failure(let error) = try await client.request(request) else { Issue.record("\(request.method) passed"); continue }

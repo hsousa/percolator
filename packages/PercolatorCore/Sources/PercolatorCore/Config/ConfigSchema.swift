@@ -116,7 +116,7 @@ extension HostConfig: ConfigTable {
 extension PushConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .relays: .value
+        case .relays, .awayAfterMinutes, .lockCountsAsAway: .value
         }
     }
 }

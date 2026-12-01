@@ -54,6 +54,7 @@ struct RemoteAccessSection: View {
             } policy: {
                 newDevicePicker(model)
             }
+            PushAwaySection(host: host)
             if model.showsNetwork { networkSection(model) }
         }
         .formStyle(.grouped)

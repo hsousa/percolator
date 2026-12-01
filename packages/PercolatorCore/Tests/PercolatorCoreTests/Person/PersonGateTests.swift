@@ -274,7 +274,7 @@ import PercolatorClient
         let recorder = Recorder()
         let served = DaemonServer.Served(
             handler: recorder, hub: EventHub(), conversations: nil, terminals: nil, diffs: nil, files: nil, ports: nil,
-            notifications: nil, slots: nil, sessions: nil, attachments: nil, simulatorLanes: nil, simulatorStates: nil,
+            notifications: nil, activity: nil, slots: nil, sessions: nil, attachments: nil, simulatorLanes: nil, simulatorStates: nil,
             browserMedia: nil, videoStreams: nil, connectionID: UUID(), streamStopTimeout: .seconds(1), clock: ContinuousClock(),
             kind: .remote(source: "peer"), remote: nil, toolTokens: nil, persons: persons, deviceID: { "device" }
         )

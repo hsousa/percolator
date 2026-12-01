@@ -1,0 +1,1 @@
+INTERNAL: Hosts push to phones only while you're away from every Mac (no input for 2 minutes, a locked screen for approvals and questions, or right after using the phone); Macs report their activity and the timing is in Settings > Remote and the iPhone's push settings. (#1127)

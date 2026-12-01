@@ -371,6 +371,30 @@ final class HostSettingsPublished: Sendable {
         #expect(configText() == nil)
     }
 
+    @Test func pushAwaySettingsDefaultAndWriteTheGlobalConfig() async throws {
+        #expect(await service.current().pushAwayAfterMinutes == 2)
+        #expect(await service.current().pushLockCountsAsAway == true)
+        for minutes in [1, 15, 60] {
+            try await set(HostSettingKey.pushAwayAfterMinutes, .int(minutes))
+            #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.pushAwayAfterMinutes == minutes)
+            #expect(published.last?.pushAwayAfterMinutes == minutes)
+        }
+        try await set(HostSettingKey.pushLockCountsAsAway, .bool(false))
+        #expect(published.last?.pushLockCountsAsAway == false)
+        try await set(HostSettingKey.pushAwayAfterMinutes, .unset)
+        try await set(HostSettingKey.pushLockCountsAsAway, .unset)
+        #expect(published.last?.pushAwayAfterMinutes == 2)
+        #expect(published.last?.pushLockCountsAsAway == true)
+    }
+
+    @Test func pushAwaySettingsRefuseOtherValues() async {
+        await expectInvalid(HostSettingKey.pushAwayAfterMinutes, .int(0))
+        await expectInvalid(HostSettingKey.pushAwayAfterMinutes, .int(61))
+        await expectInvalid(HostSettingKey.pushAwayAfterMinutes, .bool(true))
+        await expectInvalid(HostSettingKey.pushLockCountsAsAway, .int(1))
+        #expect(configText() == nil)
+    }
+
     @Test func poolBudgetWritesXcslotConfig() async throws {
         try FileManager.default.createDirectory(at: slotsConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"pools":{"vm":{"budget":2}}}"#.utf8).write(to: slotsConfig)

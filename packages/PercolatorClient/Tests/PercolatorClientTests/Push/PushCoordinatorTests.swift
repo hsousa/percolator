@@ -161,4 +161,16 @@ import PercolatorProtocol
         #expect(rig.relay.requests.count == 1)
         #expect(rig.registration.deviceID == "dev-1")
     }
+
+    /// #1127: a link exists only while the app is in the foreground, so every connect tells the host the phone is in use.
+    @Test func everyHostHearsThePhoneIsActiveOnConnect() async throws {
+        let rig = try Rig()
+        defer { rig.harness.cleanUp() }
+        rig.coordinator.start()
+        await rig.connectAll()
+        for host in rig.hosts.hosts { await host.store.activitySettled() }
+        #expect(DaemonStoreActivityTests.sent(rig.linkA) == [ClientActivityParams(state: .active)])
+        #expect(DaemonStoreActivityTests.sent(rig.linkB) == [ClientActivityParams(state: .active)])
+        rig.coordinator.stop()
+    }
 }

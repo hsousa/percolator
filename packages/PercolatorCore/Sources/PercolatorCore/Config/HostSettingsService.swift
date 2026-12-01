@@ -115,7 +115,8 @@ actor HostSettingsService {
             autoResumeOnLimit: config.autoResumeOnLimit, planApproval: config.planApproval, maxLiveChildren: config.maxLiveChildren,
             browserPublicSites: config.browserPublicSites,
             name: HostName.resolve(configured: config.hostName, computerName: probes.computerName()),
-            xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes
+            xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes,
+            pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway
         )
     }
 
@@ -357,6 +358,16 @@ actor HostSettingsService {
             return .config(["xcslot", "simIdleShutdownMinutes"], .int(minutes))
         case (HostSettingKey.xcslotSimIdleShutdownMinutes, .unset):
             return .config(["xcslot", "simIdleShutdownMinutes"], nil)
+        case (HostSettingKey.pushAwayAfterMinutes, .int(let minutes)):
+            let range = PushAwayRules.minutesRange
+            guard range.contains(minutes) else { throw invalid("\(key) is \(range.lowerBound)...\(range.upperBound)") }
+            return .config(["push", "awayAfterMinutes"], .int(minutes))
+        case (HostSettingKey.pushAwayAfterMinutes, .unset):
+            return .config(["push", "awayAfterMinutes"], nil)
+        case (HostSettingKey.pushLockCountsAsAway, .bool(let value)):
+            return .config(["push", "lockCountsAsAway"], .bool(value))
+        case (HostSettingKey.pushLockCountsAsAway, .unset):
+            return .config(["push", "lockCountsAsAway"], nil)
         case (HostSettingKey.agentModel, .string(let text)):
             // #814: replace or clear the legacy model a refused turn came from; blank removes it.
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -418,7 +429,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,
-        HostSettingKey.xcslotSimIdleShutdownMinutes,
+        HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 
     /// The provider whose binary path `key` names (`HostSettingKey.binaryPathProviders`), else nil.

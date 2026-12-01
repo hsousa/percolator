@@ -215,6 +215,9 @@
 ///     code `reportUnconfirmed` (#1120: a `done` with work left in the checkout needs a confirm)
 /// 160: cross-project spawns (#1132, ADR 0034): `SessionSpawnParams.projectID`, `SpawnPlanDraftItem.projectID`,
 ///     `SpawnPlanItem.projectID`, `SessionDigests.projects` (`ProjectDigest`), all optional
+/// 161: `client.activity` (`ClientActivityParams`, `ClientActivityState`, `ClientActivityRules`) -> `.accepted`,
+///     `HostSettings.pushAwayAfterMinutes|pushLockCountsAsAway`, `HostSettingKey.pushAwayAfterMinutes|pushLockCountsAsAway`
+///     (all optional, #1127)
 public enum ProtocolVersion {
-    public static let current = 160
+    public static let current = 161
 }

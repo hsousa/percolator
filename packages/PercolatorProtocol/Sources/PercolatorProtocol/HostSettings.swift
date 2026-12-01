@@ -85,6 +85,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The host's name as it calls itself: the global config's `host.name`, else the Mac's computer name. Nil from an
     /// older daemon or when malformed. Added in 141 (#974).
     public var name: String?
+    /// The global config's `push.awayAfterMinutes` as resolved (`PushAwayRules`: default 2, clamped to 1...60): minutes
+    /// without input on every Mac before phones get pushes. Nil from an older daemon or when malformed. Added in 161 (#1127).
+    public var pushAwayAfterMinutes: Int?
+    /// The global config's `push.lockCountsAsAway` as resolved (default on): a locked Mac is away at once for needs-you
+    /// kinds. Nil from an older daemon or when malformed. Added in 161 (#1127).
+    public var pushLockCountsAsAway: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -92,7 +98,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         cliDefaults: [ProviderID: AgentSettings]? = nil, legacyAgentDefaults: AgentSettings? = nil,
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
         planApproval: PlanApproval? = nil, maxLiveChildren: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
-        name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil
+        name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil,
+        pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -112,11 +119,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.name = name
         self.xcslotSimIsolation = xcslotSimIsolation
         self.xcslotSimIdleShutdownMinutes = xcslotSimIdleShutdownMinutes
+        self.pushAwayAfterMinutes = pushAwayAfterMinutes
+        self.pushLockCountsAsAway = pushLockCountsAsAway
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
+        case pushAwayAfterMinutes, pushLockCountsAsAway
     }
 
     public init(from decoder: any Decoder) throws {
@@ -139,6 +149,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         unavailableModels = (try? container.decodeIfPresent([ProviderID: [String]].self, forKey: .unavailableModels)) ?? nil
         browserPublicSites = (try? container.decodeIfPresent(BrowserPublicSites.self, forKey: .browserPublicSites)) ?? nil
         name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        pushAwayAfterMinutes = (try? container.decodeIfPresent(Int.self, forKey: .pushAwayAfterMinutes)) ?? nil
+        pushLockCountsAsAway = (try? container.decodeIfPresent(Bool.self, forKey: .pushLockCountsAsAway)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -161,6 +173,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(unavailableModels, forKey: .unavailableModels)
         try container.encodeIfPresent(browserPublicSites, forKey: .browserPublicSites)
         try container.encodeIfPresent(name, forKey: .name)
+        try container.encodeIfPresent(pushAwayAfterMinutes, forKey: .pushAwayAfterMinutes)
+        try container.encodeIfPresent(pushLockCountsAsAway, forKey: .pushLockCountsAsAway)
     }
 }
 
@@ -250,6 +264,10 @@ public enum HostSettingKey {
     public static let browserPublicSites = "browser.publicSites"
     /// `host.name`: a string (cleaned; blank removes it) or unset (the computer name). Added in 141 (#974).
     public static let hostName = "host.name"
+    /// `push.awayAfterMinutes`: an int in `PushAwayRules.minutesRange`, or unset (2). Added in 161 (#1127).
+    public static let pushAwayAfterMinutes = "push.awayAfterMinutes"
+    /// `push.lockCountsAsAway`: a bool, or unset (on). Added in 161 (#1127).
+    public static let pushLockCountsAsAway = "push.lockCountsAsAway"
     /// The global config's legacy provider-neutral `agent.model`: a string (autoName model rules +
     /// `AgentSettings.validationError`) or unset. Added in 135 (#814), so a refused model it names can be replaced or cleared.
     public static let agentModel = "agent.model"

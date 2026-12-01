@@ -8,7 +8,8 @@ import SwiftUI
 /// choose what notifies while the app is open (#438), so they show with push off too; the host's push state only with it on. Wording: PercolatorUI
 /// `PushStatusPresentation`, `NotificationKindGroup.title`. Ids `settings.push.{enabled,problem,problem.action}`,
 /// `settings.push.group.<group>`, `settings.push.host-<name>` (toggle, on = not muted), `settings.push.host-status-<name>`
-/// (value = the state's title), `settings.push.host-action-<name>`.
+/// (value = the state's title), `settings.push.host-action-<name>`; the host's away settings (#1127)
+/// `settings.push.host-away-<name>`, `settings.push.host-lock-<name>`, `settings.push.host-away-error-<name>`.
 struct PushSettingsSection: View {
     let push: IOSPush
     let hosts: HostsStore
@@ -45,10 +46,14 @@ struct PushSettingsSection: View {
             Text("Also while Percolator is open, for sessions you aren't looking at.")
         }
         if !hosts.remotes.isEmpty {
-            Section("Hosts") {
+            Section {
                 ForEach(hosts.remotes, id: \.ref) { host in
                     hostRow(host)
                 }
+            } header: {
+                Text("Hosts")
+            } footer: {
+                if push.settings.value.enabled { Text(PushAwayPresentation.footer()) }
             }
         }
     }
@@ -62,6 +67,7 @@ struct PushSettingsSection: View {
                 .accessibilityIdentifier("settings.push.host-\(host.name)")
             if push.settings.value.enabled {
                 pushState(shown, host: host)
+                PushAwayRows(host: host)
             }
         }
     }
@@ -90,5 +96,46 @@ struct PushSettingsSection: View {
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// One host's away settings (#1127, `push.awayAfterMinutes`, `push.lockCountsAsAway`): when its Macs count as left so
+/// this phone gets pushes. Shown while the host publishes them (connected); words: PercolatorUI `PushAwayPresentation`.
+private struct PushAwayRows: View {
+    let host: HostConnection
+    @State private var errorMessage: String?
+
+    var body: some View {
+        if let settings = host.store.hostSettings, let minutes = settings.pushAwayAfterMinutes {
+            Picker(PushAwayPresentation.awayAfterTitle(), selection: Binding(
+                get: { minutes }, set: { write(HostSettingKey.pushAwayAfterMinutes, .int($0)) })) {
+                ForEach(PushAwayPresentation.choices(current: minutes), id: \.self) { choice in
+                    Text(PushAwayPresentation.minutesTitle(choice)).tag(choice)
+                }
+            }
+            .accessibilityIdentifier("settings.push.host-away-\(host.name)")
+            Toggle(PushAwayPresentation.lockTitle(), isOn: Binding(
+                get: { settings.pushLockCountsAsAway ?? PushAwayRules.defaultLockCountsAsAway },
+                set: { write(HostSettingKey.pushLockCountsAsAway, .bool($0)) }))
+                .accessibilityIdentifier("settings.push.host-lock-\(host.name)")
+            if let errorMessage {
+                Text(verbatim: errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(Color.statusError)
+                    .accessibilityIdentifier("settings.push.host-away-error-\(host.name)")
+            }
+        }
+    }
+
+    private func write(_ key: String, _ value: HostSettingValue) {
+        let store = host.store
+        Task {
+            do {
+                try await store.setHostSetting(key, value)
+                errorMessage = nil
+            } catch {
+                errorMessage = ErrorMessage.text(for: error)
+            }
+        }
     }
 }

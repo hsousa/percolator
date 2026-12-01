@@ -64,6 +64,9 @@ public final class PushCoordinator {
         for connection in hosts.remotes {
             guard let host = connection.remote else { continue }
             connection.store.setPush(wish(for: host.id, settings: value, relay: relay, deviceID: deviceID))
+            // #1127: the phone holds a host link only in the foreground, so each connect says it is in use (the host
+            // stops pushing to it until a Mac reports input again). Sent after every connect, never while away.
+            connection.store.setActivity(ClientActivityParams(state: .active))
         }
         // A removed host's mute goes with it.
         let known = Set(hosts.remotes.compactMap(\.remote?.id))

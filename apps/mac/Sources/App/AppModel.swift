@@ -123,6 +123,8 @@ final class AppModel {
     /// The notification kinds every host is asked for (the system's permission for this app).
     let notificationSettings: NotificationSettings
     @ObservationIgnored private var activationObserver: (any NSObjectProtocol)?
+    /// Tells every host whether the person is at this Mac (#1127); nil under UI tests and hosted unit tests.
+    @ObservationIgnored private var activityMonitor: MacActivityMonitor?
     /// The system notification centre with this app as its delegate; nil under UI tests and hosted unit tests.
     private(set) var systemNotifications: UserNotificationCenter?
     /// Which of This Mac's pairing requests to prompt for, and in which window.
@@ -215,6 +217,7 @@ final class AppModel {
             pairingNotifier.useCenter(center)
             personApprovalNotifier.useCenter(center)
             followNotificationPermission(center)
+            activityMonitor = MacActivityMonitor()
         }
         followProviders(of: local)
         reconcileScopes()
@@ -290,6 +293,9 @@ final class AppModel {
         hosts.startAll()
         if !options.isUITesting { networkWatch = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths(), wakes: Self.systemWakes()) }
         for scope in scopes { scope.start() }
+        let settings = notificationSettings
+        activityMonitor?.start(
+            stores: { [weak self] in self?.scopes.map(\.store) ?? [] }, allowed: { settings.permission?.allowsPosting })
     }
 
     /// One element each time the Mac wakes from sleep.
@@ -443,6 +449,7 @@ final class AppModel {
             scope.store.setVisibleSessions(onScreen.sessions(on: ref))
             remoteScopes[connection.ref] = scope
             if hasStarted { scope.start() }
+            activityMonitor?.adopt(scope.store)
         }
     }
 
@@ -616,17 +623,28 @@ final class AppModel {
     /// filter.
     private func followNotificationPermission(_ center: UserNotificationCenter) {
         let settings = notificationSettings
-        Task { settings.update(permission: await center.requestAuthorization()) }
+        Task { [weak self] in
+            settings.update(permission: await center.requestAuthorization())
+            self?.activityMonitor?.evaluate()
+        }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { _ in Task { @MainActor in settings.update(permission: await center.permission()) } }
+        ) { [weak self] _ in
+            Task { @MainActor in
+                settings.update(permission: await center.permission())
+                self?.activityMonitor?.evaluate()
+            }
+        }
     }
 
     /// Settings ▸ Notifications' Allow button (#105): the system prompt (once), then the state it leaves.
     func requestNotificationPermission() {
         guard let center = systemNotifications else { return }
         let settings = notificationSettings
-        Task { settings.update(permission: await center.requestAuthorization()) }
+        Task { [weak self] in
+            settings.update(permission: await center.requestAuthorization())
+            self?.activityMonitor?.evaluate()
+        }
     }
 
     /// A pairing notification was clicked: bring a window forward; being the active window, it shows the prompt.

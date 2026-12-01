@@ -416,17 +416,27 @@ public struct HostConfig: Codable, Sendable, Equatable {
 }
 
 /// Global-only `push` (#1125, ADR 0033): `relays` = the https origins this host may push through (default
-/// `PushRelay.defaultOrigin`; `[]` = none). A value that isn't a list of strings reads as unset.
+/// `PushRelay.defaultOrigin`; `[]` = none). A value that isn't a list of strings reads as unset. `awayAfterMinutes`
+/// (`PushAwayRules`: default 2, clamped to 1...60) and `lockCountsAsAway` (default true) decide when the person is away
+/// from the Macs (#1127); a wrongly typed value reads as unset.
 public struct PushConfig: Codable, Sendable, Equatable {
     public var relays: [String]?
+    public var awayAfterMinutes: Int?
+    public var lockCountsAsAway: Bool?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case relays }
+    enum CodingKeys: String, CodingKey, CaseIterable { case relays, awayAfterMinutes, lockCountsAsAway }
 
-    public init(relays: [String]? = nil) { self.relays = relays }
+    public init(relays: [String]? = nil, awayAfterMinutes: Int? = nil, lockCountsAsAway: Bool? = nil) {
+        self.relays = relays
+        self.awayAfterMinutes = awayAfterMinutes
+        self.lockCountsAsAway = lockCountsAsAway
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         relays = (try? container?.decodeIfPresent([String].self, forKey: .relays)) ?? nil
+        awayAfterMinutes = (try? container?.decodeIfPresent(Int.self, forKey: .awayAfterMinutes)) ?? nil
+        lockCountsAsAway = (try? container?.decodeIfPresent(Bool.self, forKey: .lockCountsAsAway)) ?? nil
     }
 }
 
@@ -619,7 +629,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
             browser: BrowserConfig(publicSites: overlay.browser?.publicSites ?? browser?.publicSites),
             host: HostConfig(name: overlay.host?.name ?? host?.name),
-            push: PushConfig(relays: overlay.push?.relays ?? push?.relays)
+            push: PushConfig(
+                relays: overlay.push?.relays ?? push?.relays,
+                awayAfterMinutes: overlay.push?.awayAfterMinutes ?? push?.awayAfterMinutes,
+                lockCountsAsAway: overlay.push?.lockCountsAsAway ?? push?.lockCountsAsAway
+            )
         )
     }
 }

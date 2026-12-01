@@ -260,7 +260,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
                 .filesUnsubscribe, .filesWatch, .filesUnwatch, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
-                .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe,
+                .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe, .clientActivity,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
                 return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is handled by the server"))

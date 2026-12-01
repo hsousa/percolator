@@ -32,10 +32,10 @@ struct EnvelopeClient {
     let connection: SocketTransport
     private var frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator
 
-    static func connect(to socket: URL) async throws -> EnvelopeClient {
+    static func connect(to socket: URL, kind: ClientKind = .test) async throws -> EnvelopeClient {
         let connection = try await SocketTransport.connect(unixPath: socket.path)
         var client = EnvelopeClient(connection: connection, frames: connection.frames.makeAsyncIterator())
-        try await client.send(0, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+        try await client.send(0, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: kind)))
         guard case .response(0, .welcome(_))? = try await client.next() else { throw ClientError.unexpectedResponse }
         return client
     }

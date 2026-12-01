@@ -30,13 +30,12 @@ struct URLSessionPushHTTP: PushHTTP {
     }
 }
 
-/// Whether the person is away from every Mac client for a push of `kind` to `device` (ADR 0033 routing). #1127 makes
-/// the real one; until then every push counts as away.
+/// Whether the person is away from every Mac client for a push of `kind` to `device` (ADR 0033 routing): `AwayGate`.
 protocol PushRoutingGate: Sendable {
     func isAway(device: String, kind: NotificationKind) async -> Bool
 }
 
-/// The gate until #1127: always away.
+/// Always away: the sender's default where no gate is given (tests).
 struct AlwaysAwayGate: PushRoutingGate {
     func isAway(device: String, kind: NotificationKind) async -> Bool { true }
 }

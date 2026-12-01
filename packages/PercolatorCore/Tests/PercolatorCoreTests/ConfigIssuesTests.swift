@@ -181,7 +181,7 @@ import Testing
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
         browser: BrowserConfig(publicSites: .allow),
         host: HostConfig(name: "Studio"),
-        push: PushConfig(relays: ["https://relay.example"]),
+        push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false)
     )
 

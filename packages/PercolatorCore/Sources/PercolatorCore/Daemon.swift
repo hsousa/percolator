@@ -394,8 +394,10 @@ public final class Daemon: Sendable {
         let browserMedia = await browser.media
         let portDiscovery = Self.makePorts(agents: agents, terminals: terminals)
         let notifier = Self.makeNotifier(store: store, hub: hub, terminals: terminals)
+        // Away routing (#1127): fed by `client.activity` on every connection; the settings are read per push.
+        let awayGate = AwayGate(settings: { AwayGate.Settings(loader.load(repositoryRoot: nil).config) })
         let pushSender = await Self.makePushSender(
-            notifier: notifier, hub: hub, store: store, remote: remote, browser: browser, hostID: hostID, hostName: hostName)
+            notifier: notifier, hub: hub, store: store, remote: remote, browser: browser, hostID: hostID, hostName: hostName, gate: awayGate)
         await Self.installBrowserApprovals(on: browser, store: store, paths: paths, database: database, ports: portDiscovery,
             notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
         let vmImages = xcslotBinary.map { binary in
@@ -453,7 +455,7 @@ public final class Daemon: Sendable {
         self.persons = persons
         let server = DaemonServer(
             socketPath: paths.socket, handler: handler, hub: hub, conversations: agents, terminals: terminals, diffs: diffs, files: files,
-            ports: portDiscovery, slots: slots, notifications: notifier,
+            ports: portDiscovery, slots: slots, notifications: notifier, activity: awayGate,
             remote: remote, sessions: store, attachments: attachmentService, simulatorLanes: lanes, simulatorStates: simulatorStates,
             browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, toolTokens: toolTokens, persons: persons
         )
@@ -593,7 +595,7 @@ public final class Daemon: Sendable {
     /// The push sender (#1126): devices and relays from `remote`, names and state from the store; told what clients view.
     private static func makePushSender(
         notifier: HostNotifier, hub: EventHub, store: StateStore, remote: RemoteService, browser: BrowserService, hostID: HostID,
-        hostName: @escaping @Sendable () -> String
+        hostName: @escaping @Sendable () -> String, gate: AwayGate
     ) async -> PushSender {
         let devices = remote.devices
         let sender = PushSender(
@@ -608,7 +610,7 @@ public final class Daemon: Sendable {
             registrations: { await devices.pushRegistrations() },
             connected: { remote.connectedDeviceIDs() }, relays: remote.pushRelays,
             forget: { [weak remote] device, relayID in await remote?.forgetPush(device: device, relayID: relayID) },
-            hostID: hostID.rawValue, hostName: hostName)
+            hostID: hostID.rawValue, hostName: hostName, gate: gate)
         await notifier.observeViewing { [weak sender] ids in
             guard let sender else { return }
             Task { await sender.viewed(ids) }

@@ -103,6 +103,10 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `push.relays` (#1125, global only): canonical https origins (`PushRelay.origin`), deduplicated; default
     /// `[PushRelay.defaultOrigin]`, `[]` = none. Entries that aren't one were dropped by `ConfigLoader` with an issue.
     public var pushRelays: [String]
+    /// `push.awayAfterMinutes` (#1127, global only): `PushAwayRules.resolved` (default 2, clamped to 1...60).
+    public var pushAwayAfterMinutes: Int = PushAwayRules.defaultMinutes
+    /// `push.lockCountsAsAway` (#1127, global only), default on.
+    public var pushLockCountsAsAway: Bool = PushAwayRules.defaultLockCountsAsAway
     public var worktreeDirectoryTemplate: String?
     public var baseRef: String
     public var branchPrefix: String
@@ -172,6 +176,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         browserPublicSites = config.browser?.publicSites ?? .allow
         hostName = config.host?.name
         pushRelays = config.push?.relays.map(ConfigLoader.validatedRelays)?.kept ?? [PushRelay.defaultOrigin]
+        pushAwayAfterMinutes = PushAwayRules.resolved(minutes: config.push?.awayAfterMinutes)
+        pushLockCountsAsAway = config.push?.lockCountsAsAway ?? PushAwayRules.defaultLockCountsAsAway
         planApproval = config.sessions?.planApproval ?? .ask
         maxLiveChildren = LiveChildrenCap.clamped(config.sessions?.maxLiveChildren ?? config.sessions?.spawnBudget ?? LiveChildrenCap.defaultValue)
         worktreeDirectoryTemplate = config.worktrees?.directory

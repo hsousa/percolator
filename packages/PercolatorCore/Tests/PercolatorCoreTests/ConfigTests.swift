@@ -372,6 +372,19 @@ import Testing
         #expect(config.xcslot.simIdleShutdownMinutes == resolved)
     }
 
+    @Test(arguments: [("{}", 2, true), (#"{"push": {"awayAfterMinutes": 10, "lockCountsAsAway": false}}"#, 10, false),
+                      (#"{"push": {"awayAfterMinutes": 0}}"#, 1, true), (#"{"push": {"awayAfterMinutes": 999}}"#, 60, true),
+                      (#"{"push": {"awayAfterMinutes": "5", "lockCountsAsAway": "no"}}"#, 2, true)])
+    func pushAwaySettingsResolveClamped(_ written: String, _ minutes: Int, _ lock: Bool) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(written, to: f.global)
+        let config = ConfigLoader(paths: f.paths).load(repositoryRoot: nil).config
+        #expect(config.pushAwayAfterMinutes == minutes)
+        #expect(config.pushLockCountsAsAway == lock)
+        #expect(AwayGate.Settings(config) == AwayGate.Settings(awayAfter: .seconds(minutes * 60), lockCountsAsAway: lock))
+    }
+
     @Test func xcslotShimsDefaultToOn() throws {
         let f = try Fixture()
         defer { f.temp.remove() }

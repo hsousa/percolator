@@ -47,6 +47,7 @@ public final class DaemonServer: @unchecked Sendable {
     private let files: (any FilesServing)?
     private let ports: (any PortSubscribing)?
     private let notifications: (any NotificationSubscribing)?
+    private let activity: AwayGate?
     /// Simulator video lanes (#289); nil: lane data frames are ignored.
     private let simulatorLanes: SimulatorLanes?
     private let browserMedia: BrowserMedia?
@@ -85,8 +86,8 @@ public final class DaemonServer: @unchecked Sendable {
     /// Internal because `TerminalAttaching` is; only `Daemon` and tests construct a server.
     init(socketPath: URL, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)? = nil, terminals: (any TerminalAttaching)? = nil,
          diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil, ports: (any PortSubscribing)? = nil,
-         slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, remote: RemoteService? = nil,
-         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
+         slots: (any SlotSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, activity: AwayGate? = nil,
+         remote: RemoteService? = nil, sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
          simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
          browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
@@ -103,6 +104,7 @@ public final class DaemonServer: @unchecked Sendable {
         self.files = files
         self.ports = ports
         self.notifications = notifications
+        self.activity = activity
         self.simulatorLanes = simulatorLanes
         self.browserMedia = browserMedia
         self.videoStreams = videoStreams ?? simulatorLanes?.ids
@@ -190,10 +192,10 @@ public final class DaemonServer: @unchecked Sendable {
             guard !stopped else { return false }
             // One capture list (it can't wrap: `closure_parameter_position`); captured so the task never holds `self`.
             // swiftlint:disable:next line_length
-            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, persons, streamStopTimeout, clock, beforeAdmission, weak self] in
+            let task = Task { [handler, hub, conversations, terminals, diffs, files, ports, notifications, activity, slots, remote, sessions, attachments, simulatorLanes, simulatorStates, browserMedia, videoStreams, gate, toolTokens, persons, streamStopTimeout, clock, beforeAdmission, weak self] in
                 await Self.serve(
                     transport, handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files,
-                    ports: ports, notifications: notifications, slots: slots, toolTokens: toolTokens, persons: persons, sessions: sessions, attachments: attachments,
+                    ports: ports, notifications: notifications, activity: activity, slots: slots, toolTokens: toolTokens, persons: persons, sessions: sessions, attachments: attachments,
                     simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams,
                     connectionID: id, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, peer: peer, remote: remote, gate: gate,
                     admitted: { [weak self] deviceID in
@@ -307,7 +309,8 @@ public final class DaemonServer: @unchecked Sendable {
     static func serve(
         _ transport: any FrameTransport, handler: any RequestHandling, hub: EventHub, conversations: (any ConversationSubscribing)?,
         terminals: (any TerminalAttaching)? = nil, diffs: (any DiffSubscribing)? = nil, files: (any FilesServing)? = nil,
-        ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, slots: (any SlotSubscribing)? = nil,
+        ports: (any PortSubscribing)? = nil, notifications: (any NotificationSubscribing)? = nil, activity: AwayGate? = nil,
+        slots: (any SlotSubscribing)? = nil,
         toolTokens: ToolTokenRegistry? = nil, persons: PersonConnections? = nil,
         sessions: (any SessionResolving)? = nil, attachments: AttachmentService? = nil,
         simulatorLanes: SimulatorLanes? = nil,
@@ -320,7 +323,7 @@ public final class DaemonServer: @unchecked Sendable {
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
-            notifications: notifications, slots: slots, sessions: sessions, attachments: attachments,
+            notifications: notifications, activity: activity, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
             persons: persons, deviceID: deviceID, peerPID: peer?.pid
@@ -406,6 +409,8 @@ public final class DaemonServer: @unchecked Sendable {
         var typist: Typist = kind.isRemote ? .person : .unverifiedLocal
         // A `.tool` connection's scope and the token it proved (re-checked on every request and event: revocable).
         var toolScope: ToolScope?, toolToken = ""
+        // The hello's client kind: `client.activity` and an iOS prompt feed the away gate by it (#1127).
+        var clientKind: ClientKind?
         var frames = frames
         var replay = replay
         defer {
@@ -575,6 +580,7 @@ public final class DaemonServer: @unchecked Sendable {
                         if case let .welcome(welcome) = response {
                             welcomed = true
                             (toolScope, toolToken) = (scope, token ?? "")
+                            clientKind = hello.clientKind
                             let tokens = served.toolTokens
                             forwarding = Task {
                                 // To this connection alone, before the live stream (it dedupes a repeat by id).
@@ -996,6 +1002,14 @@ public final class DaemonServer: @unchecked Sendable {
                     case .notificationsSubscribe(let params):
                         try await subscribeNotifications(params, requestID: id, follow: notificationsFollow, notifications: served.notifications, on: connection)
                         continue
+                    case .clientActivity(let params):
+                        // Memory only, dropped with the connection (#1127).
+                        if let clientKind { served.activity?.heard(params, kind: clientKind, connection: connectionID) }
+                        try await send(.accepted, id: id, on: connection)
+                        continue
+                    case .agentPrompt where clientKind == .ios:
+                        // A prompt from the phone is using the phone (#1127); the handler still answers it.
+                        served.activity?.phoneUsed()
                     default:
                         break
                     }
@@ -1051,6 +1065,7 @@ public final class DaemonServer: @unchecked Sendable {
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await served.videoConnectionEnded()
+        served.activity?.connectionEnded(connectionID)
         await served.persons?.forget(connectionID)
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)

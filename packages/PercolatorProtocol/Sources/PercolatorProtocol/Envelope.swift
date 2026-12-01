@@ -176,6 +176,9 @@ public enum Request: Sendable, Equatable {
     case portsUnsubscribe(SessionTarget)
     /// `notifications.subscribe`: replace this connection's host-notification subscription (empty kinds = off); answered `.accepted`, then `notification` envelopes. Added in 59 (#177).
     case notificationsSubscribe(NotificationsSubscribeParams)
+    /// `client.activity`: the person's presence at this client (#1127) -> `.accepted`; kept per connection, memory only.
+    /// Added in 161.
+    case clientActivity(ClientActivityParams)
     case accountList
     case accountCreate(AccountCreateParams)
     case accountRename(AccountRenameParams)
@@ -397,6 +400,7 @@ public enum Request: Sendable, Equatable {
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
+        case .clientActivity: "client.activity"
         case .accountList: "account.list"
         case .accountCreate: "account.create"
         case .accountRename: "account.rename"
@@ -573,6 +577,7 @@ public enum Request: Sendable, Equatable {
         case .previewOpen(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
+        case .clientActivity(let params): try container.encode(params, forKey: key)
         case .accountList: break
         case .accountCreate(let params): try container.encode(params, forKey: key)
         case .accountRename(let params): try container.encode(params, forKey: key)
@@ -733,6 +738,7 @@ public enum Request: Sendable, Equatable {
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
+        case "client.activity": .clientActivity(try container.decode(ClientActivityParams.self, forKey: key))
         case "account.list": .accountList
         case "account.create": .accountCreate(try container.decode(AccountCreateParams.self, forKey: key))
         case "account.rename": .accountRename(try container.decode(AccountRenameParams.self, forKey: key))

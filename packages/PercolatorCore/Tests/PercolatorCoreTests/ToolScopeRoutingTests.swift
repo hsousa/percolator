@@ -425,6 +425,7 @@ import PercolatorProtocol
             .portsSubscribe(SessionTarget(sessionID: session)),
             .portsUnsubscribe(SessionTarget(sessionID: session)),
             .notificationsSubscribe(NotificationsSubscribeParams(kinds: [.waiting])),
+            .clientActivity(ClientActivityParams(state: .active)),
         ] + simulatorSamples(rig.other.id, agent: nil) + browserTabSamples(BrowserTabID(host: host, local: "b")) + browserSitesSamples
     }
 
@@ -465,7 +466,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 176
+    static let kindCount = 177
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -571,6 +572,7 @@ import PercolatorProtocol
         case .deviceRevoke: 66
         case .pushRegister: 174
         case .pushUnregister: 175
+        case .clientActivity: 176
         case .remoteStatus: 67
         case .remoteConfigure: 68
         case .remoteInterfaces: 69

@@ -17,6 +17,8 @@ extension DaemonServer {
         let ports: (any PortSubscribing)?
         /// Host notifications (#177); nil: `notifications.subscribe` is refused.
         let notifications: (any NotificationSubscribing)?
+        /// Client activity for push routing (#1127); nil: `client.activity` is accepted and dropped.
+        let activity: AwayGate?
         let slots: (any SlotSubscribing)?
         let sessions: (any SessionResolving)?
         let attachments: AttachmentService?

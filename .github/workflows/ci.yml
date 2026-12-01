@@ -3,10 +3,12 @@
 # Fork safety: no secrets, read-only token, actions pinned by SHA, never pull_request_target, hosted runners only.
 name: CI
 
+# Pull requests, plus `main` nightly (every push to main is verified locally by /ptr:done first) or by hand.
 on:
-  push:
-    branches: [main]
   pull_request:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,7 +18,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether `test` runs: never while the repo is private (#313: macOS minutes are billed 10x; public = free, no edit
+  # needed), and a nightly only when main moved since the last green run. Asks the API: a schedule's event payload
+  # may lack `repository.private`.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY" -q .private)" != false ]]; then
+            echo "private repository: skipped"; run=false
+          elif [[ "$EVENT" == schedule ]]; then
+            # The newest main run whose `test` job passed (a run that skipped it also concludes success).
+            green=""
+            for id in $(gh run list -R "$GITHUB_REPOSITORY" --workflow CI --branch main --status success -L 20 --json databaseId -q '.[].databaseId'); do
+              tested=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json jobs -q '.jobs[] | select(.name == "test") | .conclusion')
+              if [[ "$tested" == success ]]; then
+                green=$(gh run view "$id" -R "$GITHUB_REPOSITORY" --json headSha -q .headSha); break
+              fi
+            done
+            if [[ "$green" == "$GITHUB_SHA" ]]; then echo "main unchanged since the last green run: skipped"; run=false; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:

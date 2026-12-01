@@ -154,12 +154,8 @@ struct NeverAwayGate: PushRoutingGate {
 
     @Test func aTestForAnUnknownDeviceIsNotFound() async throws {
         let rig = await Rig([], registrations: ["d": Self.registration("r")])
-        await #expect(throws: ProtocolError.self) { try await rig.sender.test(deviceID: "x", paired: ["d"]) }
-        do {
-            _ = try await rig.sender.test(deviceID: "x", paired: ["d"])
-        } catch let error as ProtocolError {
-            #expect(error.code == .notFound)
-        }
+        let error = await #expect(throws: ProtocolError.self) { try await rig.sender.test(deviceID: "x", paired: ["d"]) }
+        #expect(error?.code == .notFound)
         #expect(rig.relay.sent("/send").isEmpty)
         await rig.stop()
     }

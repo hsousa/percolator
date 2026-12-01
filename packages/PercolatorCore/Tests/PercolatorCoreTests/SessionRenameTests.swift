@@ -445,7 +445,7 @@ import PercolatorProtocol
     @Test func aFailedSaveRenamesTheBranchBack() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
-        let (project, session) = try await worktreeSession(f)
+        let (_, session) = try await worktreeSession(f)
         // Failing session writes make the store's save fail after git renamed the branch.
         try StateRows.failWrites(f.paths, of: "session")
 

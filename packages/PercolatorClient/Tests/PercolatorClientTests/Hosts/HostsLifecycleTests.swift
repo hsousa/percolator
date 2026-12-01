@@ -358,4 +358,112 @@ import PercolatorProtocol
         #expect(isConnected(fixture.store))
         await fixture.cleanUp()
     }
+
+    // MARK: Background answers (#1130)
+
+    /// iOS launched the app in the background (a notification action, a silent push): no host connects until the app
+    /// comes to the foreground, which starts them all.
+    @Test(.timeLimit(.minutes(1)))
+    func aBackgroundLaunchStartsNothingUntilTheForeground() async throws {
+        let fixture = try Fixture()
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1)))
+        fixture.lifecycle.start(inBackground: true)
+        #expect(fixture.lifecycle.inBackground)
+        await fixture.hosts.connection(for: fixture.host.ref)?.idle()
+        #expect(fixture.connector.attempts == 0)
+        fixture.lifecycle.enterForeground()
+        await waitUntil { isConnected(fixture.store) }
+        await fixture.cleanUp()
+    }
+
+    /// A notification answer in the background connects only its host, and its release closes that link again (the
+    /// daemon never sees a half-open phone link, which would hold back its pushes); the foreground still restarts it.
+    @Test(.timeLimit(.minutes(1)))
+    func aHeldLinkConnectsInTheBackgroundAndItsReleaseClosesIt() async throws {
+        let fixture = try Fixture()
+        fixture.lifecycle.start(inBackground: true)
+        let link = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        fixture.connector.enqueue(link)
+        let hold = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        await waitUntil { isConnected(fixture.store) }
+        await hold.release()
+        #expect(link.closed)
+        #expect(fixture.store.link == nil)
+        #expect(fixture.lifecycle.inBackground)
+
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
+        fixture.lifecycle.enterForeground()
+        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 2 }
+        await fixture.cleanUp()
+    }
+
+    /// Two answers to one host share its link: it closes with the last release; a second release is a no-op.
+    @Test(.timeLimit(.minutes(1)))
+    func overlappingHoldsShareTheLink() async throws {
+        let fixture = try Fixture()
+        fixture.lifecycle.start(inBackground: true)
+        let link = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        fixture.connector.enqueue(link)
+        let first = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        let second = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        await waitUntil { isConnected(fixture.store) }
+        await first.release()
+        await first.release()
+        #expect(isConnected(fixture.store))
+        #expect(!link.closed)
+        await second.release()
+        #expect(link.closed)
+        await fixture.cleanUp()
+    }
+
+    /// The person opened the app while an answer was under way: its release leaves the foreground link alone. In the
+    /// foreground a hold changes nothing.
+    @Test(.timeLimit(.minutes(1)))
+    func aReleaseInTheForegroundKeepsTheLink() async throws {
+        let fixture = try Fixture()
+        fixture.lifecycle.start(inBackground: true)
+        let link = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        fixture.connector.enqueue(link)
+        let hold = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        await waitUntil { isConnected(fixture.store) }
+        fixture.lifecycle.enterForeground()
+        await hold.release()
+        #expect(isConnected(fixture.store))
+        #expect(!link.closed)
+
+        let foreground = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        await foreground.release()
+        #expect(isConnected(fixture.store))
+        await fixture.cleanUp()
+    }
+
+    /// Answered from a banner in the foreground, then the app went to the background at once: the answer's link stays
+    /// until it is released (else the ack is lost), and is closed then.
+    @Test(.timeLimit(.minutes(1)))
+    func aHeldLinkOutlivesTheAppGoingToTheBackground() async throws {
+        let fixture = try Fixture()
+        let link = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1))
+        fixture.connector.enqueue(link)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        let hold = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
+        await fixture.lifecycle.enterBackground()
+        #expect(isConnected(fixture.store))
+        #expect(!link.closed)
+        await hold.release()
+        #expect(link.closed)
+
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
+        fixture.lifecycle.enterForeground()
+        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 2 }
+        await fixture.cleanUp()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anUnknownHostIsNotHeld() async throws {
+        let fixture = try Fixture()
+        fixture.lifecycle.start(inBackground: true)
+        #expect(fixture.lifecycle.holdLink(.remote("nope")) == nil)
+        await fixture.cleanUp()
+    }
 }

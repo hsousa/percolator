@@ -47,6 +47,17 @@ public enum NotificationAction: Equatable, Sendable {
         }
     }
 
+    /// What the action becomes while the app lock is on (#1130, #432): only a tap on what it is about, nothing answered
+    /// before the person unlocks the app.
+    public var opening: NotificationAction {
+        switch self {
+        case .open: self
+        case let .respond(host, session, _, _, _), let .reply(host, session, _, _, _):
+            .open(.session(HostSession(host: host, session: session)))
+        case let .answerPerson(host, _, _): .open(.personApproval(host))
+        }
+    }
+
     /// The session, agent and request a session notification's action answers.
     private static func request(in userInfo: [AnyHashable: Any]) -> (HostSession, AgentID, String)? {
         guard case .session(let target)? = NotificationClick(userInfo: userInfo),

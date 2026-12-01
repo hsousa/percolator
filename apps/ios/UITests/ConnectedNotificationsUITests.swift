@@ -39,4 +39,25 @@ final class ConnectedNotificationsUITests: PercolatorCompanionUITestCase {
         let done = transcript.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'made-by-bash.txt'")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 30), app.debugDescription)
     }
+
+    /// #1130: the host went away before the Allow: the answer gives up within its budget and a follow-up says so, in
+    /// the approval's place, with no actions (a tap opens the session).
+    func testAnAllowThatCantReachItsHostSaysSo() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "asks"], fakeClaudeTurn: .text))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-asks").waitForExistence(timeout: 30), app.debugDescription)
+        let asks = try XCTUnwrap(fixture.sessions.first { $0.name == "asks" })
+        try await harness.prompt(fixture, session: asks.id, text: FixtureSpec.FakeTurn.approval.prompt)
+        let notification = element(app, "debug.notification")
+        XCTAssertTrue(notification.waitForExistence(timeout: 30), app.debugDescription)
+
+        try await harness.stop(fixture)
+        XCTAssertTrue(element(app, "host-state").waitForExistence(timeout: 30), "the host never showed as gone")
+        element(app, "debug.notification.approval.allow").tap()
+
+        let followUp = app.descendants(matching: .any).matching(identifier: "debug.notification")
+            .matching(NSPredicate(format: "label CONTAINS 'Couldn\\'t reach'")).firstMatch
+        XCTAssertTrue(followUp.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertFalse(element(app, "debug.notification.approval.allow").exists, "the follow-up takes no actions")
+    }
 }

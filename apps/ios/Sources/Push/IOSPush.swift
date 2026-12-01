@@ -80,20 +80,6 @@ final class IOSPush {
         return true
     }
 
-    /// A silent `/clear` push when iOS launched the app in the background for it (no scene, so no `IOSPush` yet): the
-    /// extension's view of storage, then the badge from the stored counts.
-    static func clearInBackground(_ userInfo: [AnyHashable: Any]) async -> Bool {
-        guard let flavor = try? AppFlavor.current(),
-              let storage = try? HostStorage.appGroup(flavor.appGroup, keychainAccessGroup: flavor.keychainAccessGroup) else {
-            return false
-        }
-        let defaults = UserDefaults(suiteName: flavor.appGroup)
-        let counts = PushBadgeCounts(defaults: defaults)
-        guard await clear(userInfo, inbox: PushInbox.load(storage: storage, defaults: defaults), counts: counts) else { return false }
-        try? await UNUserNotificationCenter.current().setBadgeCount(counts.total)
-        return true
-    }
-
     /// Removes the delivered notifications the clear names and records that host's count. False when it isn't one this
     /// phone can open.
     private static func clear(_ userInfo: [AnyHashable: Any], inbox: PushInbox, counts: PushBadgeCounts) async -> Bool {
@@ -164,10 +150,21 @@ final class IOSPush {
     }
 }
 
-/// Hands APNs' answers to the app's push model (`UIApplicationDelegateAdaptor`).
+/// The app's delegate (`UIApplicationDelegateAdaptor`): owns `AppModel`, made in `didFinishLaunching` whether or not a
+/// scene follows (#1130: a notification action or silent push that launched the app needs the notification centre's
+/// delegate and the hosts before it is delivered; with no scene the hosts stay parked), and hands APNs' answers to its
+/// push model.
 @MainActor
 final class PushAppDelegate: NSObject, UIApplicationDelegate {
-    var push: IOSPush?
+    private(set) lazy var model = AppModel(launchedInBackground: UIApplication.shared.applicationState == .background)
+    var push: IOSPush? { model.push }
+
+    func application(
+        _ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        _ = model
+        return true
+    }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         push?.tokenReceived(deviceToken)
@@ -181,8 +178,8 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate {
     func application(
         _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
     ) async -> UIBackgroundFetchResult {
-        // Launched in the background for it, no scene has handed over the model yet.
-        let cleared = if let push { await push.clear(userInfo) } else { await IOSPush.clearInBackground(userInfo) }
-        return cleared ? .newData : .noData
+        // Made at launch even without a scene (nil only while storage is unavailable).
+        guard let push, await push.clear(userInfo) else { return .noData }
+        return .newData
     }
 }

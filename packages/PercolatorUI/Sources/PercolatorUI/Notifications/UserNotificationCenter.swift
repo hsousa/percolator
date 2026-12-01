@@ -2,6 +2,7 @@ import Foundation
 import os
 import PercolatorClient
 import PercolatorProtocol
+import Synchronization
 import UserNotifications
 
 /// The system's notification centre for both apps (#438): posts and removes what `NotificationController`,
@@ -15,6 +16,8 @@ public final class UserNotificationCenter: NSObject, @unchecked Sendable {
     private let onResponse: @MainActor @Sendable (NotificationAction) async -> Void
     /// Whether a person approval carries Allow Once / Deny (iOS); the Mac answers only in its armed sheet.
     private let answersPersonApprovals: Bool
+    /// The app lock (#432) is on: every action opens the app and only shows what it is about (#1130).
+    private let opensApp = Mutex(false)
 
     public init(answersPersonApprovals: Bool, onResponse: @escaping @MainActor @Sendable (NotificationAction) async -> Void) {
         self.onResponse = onResponse
@@ -22,6 +25,13 @@ public final class UserNotificationCenter: NSObject, @unchecked Sendable {
         super.init()
         center.delegate = self
         center.setNotificationCategories(Set(NotificationCategories.all))
+    }
+
+    /// The app lock (#432) turned on or off: re-registers the categories (on: every action opens the app) and, while on,
+    /// hands every action back as a tap (`NotificationAction.opening`), so nothing is answered before an unlock.
+    public func setOpensApp(_ on: Bool) {
+        opensApp.withLock { $0 = on }
+        center.setNotificationCategories(Set(NotificationCategories.all(opensApp: on)))
     }
 
     /// Asks for permission (the system prompts once), then answers `permission()`.
@@ -136,6 +146,6 @@ extension UserNotificationCenter: UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let text = (response as? UNTextInputNotificationResponse)?.userText
         guard let action = NotificationAction(userInfo: info, actionIdentifier: response.actionIdentifier, text: text) else { return }
-        await onResponse(action)
+        await onResponse(opensApp.withLock { $0 } ? action.opening : action)
     }
 }

@@ -2,17 +2,15 @@ import SwiftUI
 
 @main
 struct PercolatorApp: App {
-    @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
-    /// APNs answers only through the app delegate (#1128).
+    /// Owns the model (made at launch, scene or not: #1130) and takes APNs' answers (#1128).
     @UIApplicationDelegateAdaptor private var delegate: PushAppDelegate
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: model)
-                .onAppear { delegate.push = model.push }
+            RootView(model: delegate.model)
         }
-        .onChange(of: scenePhase) { _, phase in model.scenePhaseChanged(to: phase) }
+        .onChange(of: scenePhase) { _, phase in delegate.model.scenePhaseChanged(to: phase) }
         // The registry's key commands (#1082): ⌘K and the rest, per the focused scene.
         .commands { SceneCommands() }
     }

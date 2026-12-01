@@ -26,6 +26,7 @@ final class AppModel {
     /// The name this device pairs under, chosen on the pairing sheet (#433).
     @ObservationIgnored let deviceNames: DeviceNameDefaults
     @ObservationIgnored private let lifecycle: HostsLifecycle?
+    @ObservationIgnored private var activation: (any NSObjectProtocol)?
     /// Push (#1128): relay registration, settings, every host's `push.register`; nil while unavailable.
     @ObservationIgnored private(set) var push: IOSPush?
     /// Each host's registries (#982), nil while unavailable.
@@ -37,7 +38,9 @@ final class AppModel {
     /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
     @ObservationIgnored private let shown = ViewingWindows()
 
-    init(options: LaunchOptions = LaunchOptions()) {
+    /// `launchedInBackground`: iOS woke the app with no scene (a notification action, a silent push, #1130): no host
+    /// connects until the foreground; a background answer holds only its own host's link.
+    init(options: LaunchOptions = LaunchOptions(), launchedInBackground: Bool = false) {
         scanLink = options.scanLink
         isUITesting = options.isUITesting
         testAttachFile = options.attachFile
@@ -71,11 +74,16 @@ final class AppModel {
             self.scopes = scopes
             scopes.start()
             let notifications = IOSNotifications(
-                hosts: hosts, scopes: scopes, settings: settings, routes: routes, isUITesting: options.isUITesting)
+                hosts: hosts, scopes: scopes, lifecycle: lifecycle, settings: settings, routes: routes,
+                isUITesting: options.isUITesting)
             self.notifications = notifications
             notifications.start()
             push.start()
-            lifecycle.start()
+            lifecycle.start(inBackground: launchedInBackground)
+            // A background launch's hosts start once the app is active, whatever the scene phase reported first.
+            activation = NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+            ) { _ in MainActor.assumeIsolated { lifecycle.enterForeground() } }
         } catch {
             lifecycle = nil
             deviceNames = names

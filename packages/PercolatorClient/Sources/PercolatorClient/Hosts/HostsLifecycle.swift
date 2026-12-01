@@ -36,6 +36,8 @@ public final class HostsLifecycle {
     @ObservationIgnored private var seen = Seen.nothing
     /// The hosts `enterBackground` stopped (the ones `enterForeground` starts).
     @ObservationIgnored private var parked: [HostRef] = []
+    /// Background answers under way per host (`holdLink`).
+    @ObservationIgnored private var holds: [HostRef: Int] = [:]
     @ObservationIgnored private var pathTask: Task<Void, Never>?
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
 
@@ -62,17 +64,47 @@ public final class HostsLifecycle {
         wakeTask?.cancel()
     }
 
-    /// Starts every host (launch).
-    public func start() {
-        hosts?.startAll()
+    /// Starts every host (launch). Launched in the background (#1130: iOS woke the app for a notification action or a
+    /// silent push, no scene) it starts none: every host is parked as `enterBackground` leaves them, so the foreground
+    /// starts them and a background answer holds only its own host's link (`holdLink`).
+    public func start(inBackground: Bool = false) {
+        guard inBackground else {
+            hosts?.startAll()
+            return
+        }
+        self.inBackground = true
+        parked = hosts?.hosts.map(\.ref) ?? []
     }
 
-    /// Closes every host's link but a blocked one's (the state stays visible). Returns once they are closed.
+    /// One notification answer's use of `ref`'s link (#1130). In the background the link is started for it and closed
+    /// again by the last release (the daemon then never holds a half-open phone link, which would count the phone as
+    /// in the foreground and hold back its pushes); the foreground starts it as usual. In the foreground, or once the
+    /// app came back meanwhile, a hold changes nothing. nil: no such host, or one that is blocked or awaiting pairing
+    /// (never dialled unasked).
+    public func holdLink(_ ref: HostRef) -> HostLinkHold? {
+        guard let connection = hosts?.connection(for: ref), !Self.isBlocked(connection) else { return nil }
+        if case .awaitingPairing = connection.status { return nil }
+        holds[ref, default: 0] += 1
+        if inBackground { connection.start() }
+        return HostLinkHold { [weak self] in await self?.release(ref) }
+    }
+
+    private func release(_ ref: HostRef) async {
+        let left = (holds[ref] ?? 1) - 1
+        holds[ref] = left > 0 ? left : nil
+        guard left <= 0, inBackground, let connection = hosts?.connection(for: ref) else { return }
+        await connection.stop().value
+    }
+
+    /// Closes every host's link but a blocked one's (the state stays visible) or one a notification answer holds (closed
+    /// by its release). Returns once they are closed.
     public func enterBackground() async {
         guard !inBackground, let hosts else { return }
         inBackground = true
-        let stopping = hosts.hosts.filter { !Self.isBlocked($0) }
-        parked = stopping.map(\.ref)
+        let unblocked = hosts.hosts.filter { !Self.isBlocked($0) }
+        parked = unblocked.map(\.ref)
+        // A link a notification answer holds stays until its last release closes it (#1130).
+        let stopping = unblocked.filter { holds[$0.ref] == nil }
         // Every stop asked for before any is awaited: an `enterForeground` meanwhile comes after all of them.
         let stops = stopping.map { $0.stop() }
         for stop in stops { await stop.value }
@@ -167,6 +199,23 @@ public final class HostsLifecycle {
 
     private static func isBlocked(_ connection: HostConnection) -> Bool {
         if case .blocked = connection.store.connection { true } else { false }
+    }
+}
+
+/// A notification answer's hold on a host's link (`HostsLifecycle.holdLink`); `release()` once done (a second call does
+/// nothing).
+@MainActor
+public final class HostLinkHold {
+    private var onRelease: (@MainActor () async -> Void)?
+
+    public init(release: @escaping @MainActor () async -> Void) {
+        onRelease = release
+    }
+
+    public func release() async {
+        guard let onRelease else { return }
+        self.onRelease = nil
+        await onRelease()
     }
 }
 

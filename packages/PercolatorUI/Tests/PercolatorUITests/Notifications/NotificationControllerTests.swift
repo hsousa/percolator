@@ -545,7 +545,7 @@ import Testing
         answerer.modelsPending = true
         answerer.current = "A"
         answerer.loaded = false
-        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center, loadTimeout: .seconds(3))
+        let responder = ApprovalResponder(resolve: { _ in answerer }, center: center, budget: .seconds(3))
         await responder.respond(host: .local, session: Self.id, request: "A", allow: true)
         #expect(answerer.waits == [.seconds(3)])
         #expect(answerer.answers.isEmpty)

@@ -19,13 +19,18 @@ final class IOSNotifications {
     private var center: (any NotificationPosting)?
     private let hosts: HostsStore
     private let scopes: HostScopes
+    private let lifecycle: HostsLifecycle
     private let settings: PushSettingsStore
     private let personNotifier = PersonApprovalNotifier()
     private var personWatch: Task<Void, Never>?
 
-    init(hosts: HostsStore, scopes: HostScopes, settings: PushSettingsStore, routes: PendingRoutes, isUITesting: Bool) {
+    init(
+        hosts: HostsStore, scopes: HostScopes, lifecycle: HostsLifecycle, settings: PushSettingsStore, routes: PendingRoutes,
+        isUITesting: Bool
+    ) {
         self.hosts = hosts
         self.scopes = scopes
+        self.lifecycle = lifecycle
         self.settings = settings
         self.routes = routes
         self.isUITesting = isUITesting
@@ -49,10 +54,14 @@ final class IOSNotifications {
         followPersonApprovals()
     }
 
-    /// One response: a tap routes, an action answers on its host's store.
+    /// One response: a tap routes, an action answers on its host's store. With the app in the background (suspended, or
+    /// launched for this action) the host's link is held just for the answer (#1130); iOS lets this run for about 30 s,
+    /// the responder gives up at 20 s and posts a follow-up.
     func handle(_ action: NotificationAction) async {
         let responder = ApprovalResponder(
-            resolve: { [weak self] ref in self?.scopes.scope(for: ref)?.store }, center: center ?? NullNotificationCenter())
+            resolve: { [weak self] ref in self?.scopes.scope(for: ref)?.store }, center: center ?? NullNotificationCenter(),
+            hold: { [weak self] ref in self?.lifecycle.holdLink(ref) },
+            hostName: { [weak self] ref in self?.hosts.connection(for: ref)?.name })
         guard let click = await responder.perform(action) else { return }
         switch click {
         case .session(let target): routes.requestSelection(target)
@@ -66,6 +75,10 @@ final class IOSNotifications {
     private func followPersonApprovals() {
         let states = Observations { [weak self] () -> ([HostRef: [PersonApprovalRequest]], [HostRef: String])? in
             guard let self else { return nil }
+            // In the background only a notification answer's held link connects (#1130): its Welcome empties and
+            // replays the list, which would remove and post every delivered person approval again. The foreground's
+            // first state catches up.
+            guard !lifecycle.inBackground else { return ([:], [:]) }
             let value = settings.value
             var pending: [HostRef: [PersonApprovalRequest]] = [:]
             var names: [HostRef: String] = [:]
@@ -79,6 +92,7 @@ final class IOSNotifications {
         personWatch = Task { [weak self] in
             for await state in states {
                 guard let self, let (pending, names) = state else { return }
+                if lifecycle.inBackground { continue }
                 await personNotifier.update(pending: pending, hostNames: names, visible: [])
             }
         }

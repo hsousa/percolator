@@ -127,6 +127,32 @@ public struct NotificationContent: Equatable, Sendable {
         )
     }
 
+    /// Why an answer from a notification didn't land (#1130).
+    public enum FollowUp: Equatable, Sendable {
+        /// The host didn't load or ack within the answer's budget.
+        case unreachable
+        /// The host refused the answer.
+        case failed
+        /// An Allow / Deny found the request answered elsewhere.
+        case answered
+        /// A Reply found it answered elsewhere: the text was not sent.
+        case replyNotSent
+    }
+
+    /// What an answer that didn't land leaves (#1130): the host's name over why, in the session's turn notification slot
+    /// (replaces the one answered, read with the session), no actions and not live (a tap opens the session; a
+    /// reconcile never withdraws it).
+    public static func followUp(_ reason: FollowUp, host: HostRef, hostName: String?, session: SessionID) -> NotificationContent {
+        let name = hostName ?? String(localized: "This Mac", bundle: #bundle)
+        let body = switch reason {
+        case .unreachable: String(localized: "Couldn't reach \(name). Tap to answer.", bundle: #bundle)
+        case .failed: String(localized: "Couldn't answer on \(name). Tap to answer.", bundle: #bundle)
+        case .answered: String(localized: "Already answered elsewhere.", bundle: #bundle)
+        case .replyNotSent: String(localized: "Reply not sent: already answered elsewhere.", bundle: #bundle)
+        }
+        return NotificationContent(host: host, hostName: hostName, sessionID: session, title: name, body: body)
+    }
+
     /// userInfo key marking a notification about a request (#438): `approval`, `question`, `site` or `person`. Only
     /// marked ones are reconciled on connect (`NotificationReconcile`); informational ones never carry it.
     public static let liveKey = "live"

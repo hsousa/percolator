@@ -384,7 +384,9 @@ final class AppModel {
     func handleNotification(_ action: NotificationAction) async {
         let responder = ApprovalResponder(
             resolve: { [weak self] ref in self?.scope(for: ref)?.store },
-            center: systemNotifications ?? NullNotificationCenter())
+            center: systemNotifications ?? NullNotificationCenter(),
+            // A follow-up (#1130) names a remote host; This Mac is nil (its own wording).
+            hostName: { [weak self] ref in ref == .local ? nil : self?.hosts.connection(for: ref)?.name })
         switch await responder.perform(action) {
         case .session(let target)?: showSession(host: target.host, session: target.session)
         case .pairing(let id)?: showPairingPrompt(id)

@@ -92,6 +92,10 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func openProjectSettings(of project: ProjectID, on host: HostRef)
     /// Archive, after the palette's confirm step (the app's own refusal dialogs still apply).
     func archive(session: SessionID, on host: HostRef)
+    /// Interrupts every agent's turn in the session (#439, `session.stop`); offered only per `SessionControls.canStop`.
+    func stopSession(_ session: SessionID, on host: HostRef)
+    /// Remove Project… (#439): the app's own confirmation (`RemoveProjectConfirmation`) asks first.
+    func removeProject(_ project: ProjectID, on host: HostRef)
     /// Ends the session's spawn plan (#1069): its agent asks the person again before starting another session.
     func revokeSpawnPlan(session: SessionID, on host: HostRef)
     func copy(_ text: String)

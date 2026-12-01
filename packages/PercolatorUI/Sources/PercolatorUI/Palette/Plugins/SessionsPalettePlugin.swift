@@ -129,6 +129,11 @@ import PercolatorProtocol
                 actions.revokeSpawnPlan(session: id, on: host)
             })
         }
+        if SessionControls.canStop(session) {
+            list.append(PaletteAction(id: "stop", title: paletteText("Stop Session"), symbol: "stop.circle") {
+                actions.stopSession(id, on: host)
+            })
+        }
         list.append(PaletteAction(id: "archive", title: paletteText("Archive Session"), symbol: "archivebox") {
             actions.archive(session: id, on: host)
         })

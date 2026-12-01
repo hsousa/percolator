@@ -151,6 +151,21 @@ import SwiftUI
         Task { await actions.requestArchive(target) }
     }
 
+    /// Only turns stop (#439): never asked, and the window keeps its host (nothing shows); a refusal shows in its alert.
+    func stopSession(_ session: SessionID, on host: HostRef) {
+        guard let store = app.scope(for: host)?.store else { return }
+        Task { [weak scene] in
+            do { try await store.stopSession(session) } catch { scene?.errorMessage = ErrorMessage.text(for: error) }
+        }
+    }
+
+    /// The window's Remove Project confirmation (#439), as the project header menu asks it.
+    func removeProject(_ project: ProjectID, on host: HostRef) {
+        guard let (scene, _) = workspace(on: host), let store = app.scope(for: host)?.store,
+              let target = store.projects.first(where: { $0.id == project }) else { return }
+        scene.confirmingRemoveProject = RemoveProjectConfirmation(project: target, sessions: store.sessions)
+    }
+
     func revokeSpawnPlan(session: SessionID, on host: HostRef) {
         guard let store = app.scope(for: host)?.store else { return }
         Task {

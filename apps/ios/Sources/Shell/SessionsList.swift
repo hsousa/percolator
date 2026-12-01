@@ -346,6 +346,9 @@ private struct ProjectHeaderItem: View {
                     .accessibilityIdentifier("project-menu-new-session")
                 MoveToGroupItems(project: section.id, layout: drag.layout, actions: drag.organize)
                 DragDisabledNote(kind: .project, layout: drag.layout)
+                Divider()
+                Button("Remove Project…", systemImage: "trash", role: .destructive) { actions.menu.removeProject(section.id) }
+                    .accessibilityIdentifier("project-menu-remove")
             }
             .modifier(SidebarRowMoving(id: .project(section.id), drag: drag))
             .modifier(FlatRow(besideDetail: besideDetail, selected: selected == .project(section.id), topSpace: topSpace))
@@ -424,13 +427,17 @@ private struct SessionRowActions {
     let menu: SessionRowMenu
 }
 
-/// A session row's long-press items that reach the palette (#1084, as the Mac sidebar's): Rename… and Fork… open it on
-/// their page (Fork… per the cheap `mayFork`: no transcript built in a row's body), Archive runs directly (refused with the daemon's reason when work runs).
+/// A session row's long-press items that reach the palette's actions (#1084, as the Mac sidebar's): Rename… and Fork…
+/// open it on their page (Fork… per the cheap `mayFork`: no transcript built in a row's body); Stop (#439, while an agent
+/// works) and Archive run directly (Archive asks only when work runs or changes are left). A project header's Remove
+/// Project… asks first (#439).
 struct SessionRowMenu {
     let rename: @MainActor (SessionID) -> Void
     let mayFork: @MainActor (Session) -> Bool
     let fork: @MainActor (SessionID) -> Void
+    let stop: @MainActor (SessionID) -> Void
     let archive: @MainActor (SessionID) -> Void
+    let removeProject: @MainActor (ProjectID) -> Void
 }
 
 /// A session row: its own view so only it follows its session's account and provider. The long-press menu holds the
@@ -514,6 +521,10 @@ private struct SessionRow: View {
         }
         if let session, session.status != .archived {
             Divider()
+            if SessionControls.canStop(session) {
+                Button("Stop", systemImage: "stop.circle") { actions.menu.stop(row.id) }
+                    .accessibilityIdentifier("session-menu-stop")
+            }
             Button("Archive", systemImage: "archivebox", role: .destructive) { actions.menu.archive(row.id) }
                 .accessibilityIdentifier("session-menu-archive")
         }

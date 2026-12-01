@@ -44,14 +44,16 @@ import Testing
         #expect(actions.log == ["add-project remote:h-1"])
     }
 
-    /// #893: no Open Home; every project offers New Session, its settings (the project page, #892) and Finder.
-    @Test func newSessionThenSettingsAndFinder() throws {
+    /// #893: no Open Home; every project offers New Session, its settings (the project page, #892), Finder and (#439)
+    /// Remove Project… last, which hands over to the app's confirmation (no palette step).
+    @Test func newSessionThenSettingsFinderAndRemove() throws {
         let app = try item("App")
         #expect(app.subtitle == "~/Code/app")
-        #expect(app.actions.map(\.id) == ["new-session", "settings", "reveal"])
-        for id in ["new-session", "settings", "reveal"] { app.run(id) }
-        #expect(actions.log == ["new-session mac:p local", "project-settings mac:p", "finder /Users/me/Code/app"])
-        #expect(try item("Notes").actions.map(\.id) == ["new-session", "settings", "reveal"])
+        #expect(app.actions.map(\.id) == ["new-session", "settings", "reveal", "remove-project"])
+        #expect(app.pushed("remove-project") == nil)
+        for id in ["new-session", "settings", "reveal", "remove-project"] { app.run(id) }
+        #expect(actions.log == ["new-session mac:p local", "project-settings mac:p", "finder /Users/me/Code/app", "remove-project mac:p local"])
+        #expect(try item("Notes").actions.map(\.id) == ["new-session", "settings", "reveal", "remove-project"])
         #expect(try item("Notes").subtitle == "/tmp/notes")
     }
 

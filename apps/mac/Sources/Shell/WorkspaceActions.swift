@@ -216,7 +216,7 @@ struct WorkspaceActions {
     /// Archive (sidebar, unavailable-provider banner), without asking (#836): the daemon refuses `workRunning` while an
     /// agent works, a background task runs or a terminal runs a job, and only then `scene.confirmingArchive` asks.
     func requestArchive(_ session: Session) async {
-        await archive(session, force: false, ifIdle: true)
+        await archive(session, step: .ifIdle)
     }
 
     /// Archives the session. Never asks for the worktree's removal (#749: a pool slot is released whatever, a legacy
@@ -224,11 +224,11 @@ struct WorkspaceActions {
     /// work, keeps refusing uncommitted changes). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask through
     /// `scene.dirtyArchive`; `force` discards them and archives. One archive per session at a time (`scene.archiving`):
     /// a second click while one is in flight sends nothing.
-    func archive(_ session: Session, force: Bool, ifIdle: Bool = false, stopWork: Bool = false) async {
+    func archive(_ session: Session, step: SessionControls.ArchiveStep) async {
         guard scene.archiving.insert(session.id).inserted else { return }
         defer { scene.archiving.remove(session.id) }
-        do {
-            _ = try await store.archiveSession(session.id, force: force, ifIdle: ifIdle, stopWork: stopWork)
+        switch await SessionControls.archive(session, step: step, store: store) {
+        case .archived:
             // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
             let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
             scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
@@ -237,14 +237,9 @@ struct WorkspaceActions {
                 case .project(let id): projects.contains(id)
                 }
             }
-        } catch {
-            if (error as? ProtocolError)?.code == .workRunning {
-                scene.confirmingArchive = session
-            } else if let refusal = ArchiveRefusal(error, session: session) {
-                scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
-            } else {
-                scene.errorMessage = ErrorMessage.text(for: error)
-            }
+        case .workRunning: scene.confirmingArchive = session
+        case .refused(let refusal): scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
+        case .failed(let message): scene.errorMessage = message
         }
     }
 
@@ -253,27 +248,14 @@ struct WorkspaceActions {
     /// the mirror shows none yet, and that dialog always forces (`afterBusy`); kept worktrees show in
     /// `scene.removeProjectKept`; other refusals in the window's alert.
     func removeProject(_ confirmation: RemoveProjectConfirmation, removeWorktrees: Bool) async {
-        // Already gone (a second submit, or another client removed it): nothing to send, just drop what named it.
-        guard store.projects.contains(where: { $0.id == confirmation.projectID }) else {
+        switch await RemoveProjectFlow.remove(confirmation, removeWorktrees: removeWorktrees, store: store) {
+        case .removed(let kept):
             scene.projectsChanged(store.projects, sessions: store.sessions)
-            return
-        }
-        do {
-            let removal = try await store.removeProject(
-                confirmation.projectID, removeWorktrees: removeWorktrees, force: confirmation.force
-            )
-            scene.projectsChanged(store.projects, sessions: store.sessions)
-            if !removal.keptWorktrees.isEmpty {
-                scene.removeProjectKept = RemoveProjectKept(projectName: confirmation.projectName, worktrees: removal.keptWorktrees)
-            }
-        } catch let error as ProtocolError where error.code == .sessionBusy {
-            guard let project = store.projects.first(where: { $0.id == confirmation.projectID }) else {
-                scene.projectsChanged(store.projects, sessions: store.sessions)
-                return
-            }
-            scene.confirmingRemoveProject = RemoveProjectConfirmation(project: project, sessions: store.sessions, afterBusy: true)
-        } catch {
-            scene.errorMessage = ErrorMessage.text(for: error)
+            if let kept { scene.removeProjectKept = kept }
+        // Already gone (a second submit, or another client removed it): just drop what named it.
+        case .gone: scene.projectsChanged(store.projects, sessions: store.sessions)
+        case .askAgain(let again): scene.confirmingRemoveProject = again
+        case .failed(let message): scene.errorMessage = message
         }
     }
 

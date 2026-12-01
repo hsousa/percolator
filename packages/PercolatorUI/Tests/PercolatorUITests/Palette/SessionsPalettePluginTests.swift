@@ -110,6 +110,19 @@ import Testing
         #expect(actions.log == ["archive mac:s1"])
     }
 
+    /// #439: Stop Session only while an agent has a turn; it runs at once (only turns stop, never asked).
+    @Test func stopOnlyWhileAnAgentWorksAndRunsDirectly() throws {
+        #expect(try item("Fix login").action("stop") == nil)
+        var working = F.session("w", name: "Working", project: "p")
+        working.agents[0].turn = .running
+        source.sessions[.local] = [working]
+        let row = try item("Working")
+        #expect(row.actions.map(\.id).suffix(2) == ["stop", "archive"])
+        #expect(row.pushed("stop") == nil)
+        row.run("stop")
+        #expect(actions.log == ["stop mac:w local"])
+    }
+
     @Test func copyPathCopiesTheSessionFolder() throws {
         try item("Fix login").run("copy-path")
         #expect(actions.log == ["copy /wt/s1"])

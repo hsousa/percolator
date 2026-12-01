@@ -43,7 +43,7 @@ Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper)
 - Person ticket (#489): `PersonTicketFetcher` (Shared) only after the socket's nonce (#515; a MachService message launches a stopped daemon); app iff `LaunchOptions.fetchesPersonTicket`, helper unless `PERCOLATOR_HOME`.
 - Drain (#494): `ConnectionBanner` = mismatch drain (`replace-daemon-now-button`), `restart-when-idle-button`, connected `DaemonDrainBanner` (`daemon-drain-*`).
 - Start daemon: `launchctl kickstart` without `-k`, retried 1 s x15; registration problem/mismatch beat generic messages.
-- Remove Project: `sessionBusy` re-asks with `afterBusy: true`; `StoreMembership` changes clean other windows' state.
+- Remove Project: `sessionBusy` re-asks (`afterBusy`); `StoreMembership` changes clean other windows' state.
 - `ProviderAvailability.composerBlock` (RAW providers: Client AGENTS.md); `AgentTab` always passes `onFork` (surface gates). New Session always sends explicit provider+account.
 - Unavailable provider (#457): Switch offered per `ProviderSwitchOffer` (Client); every "Set up X…" goes through `AppModel.openAgentsSettings`. Ids: `docs/internals/mac-app.md`.
 - Link clicks: `HostScope.linkOpener` → pure `LinkOpening.decide`; limit-banner link = system browser. Other `file:` links: `LocalFileLink`.

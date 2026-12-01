@@ -45,6 +45,8 @@ struct ShellView: View {
     @State private var newWindowTarget: HostSession?
     /// New Session's drafts, one per host (#1083): kept while the scene lives (✎ / ⌘N reopens one), dropped with it.
     @State private var newSessionDrafts = NewSessionDrafts()
+    /// Archive and Remove Project questions (#439).
+    @State private var prompts = SessionControlPrompts()
 
     enum Sheet: Identifiable, Hashable {
         /// On a section (a palette Settings row), else the top.
@@ -55,7 +57,9 @@ struct ShellView: View {
     }
 
     /// No Settings, pairing, palette or alert up: an approval sheet may present.
-    private var nothingElseUp: Bool { sheet == nil && pairing == nil && palette == nil && actionError == nil }
+    private var nothingElseUp: Bool {
+        sheet == nil && pairing == nil && palette == nil && actionError == nil && !prompts.isPresenting
+    }
 
     /// Stands in only while notifications are unavailable (then nothing reads it but this scene).
     @State private var ownPersonScenes = PersonApprovalScenes()
@@ -100,6 +104,9 @@ struct ShellView: View {
         } message: {
             Text(actionError ?? "")
         }
+        .sessionControlDialogs(
+            prompts, eligible: sheet == nil && pairing == nil && palette == nil && actionError == nil
+        ) { IOSPaletteActions(shell: paletteShell) }
         // The shown host's person approvals (#1141), while nothing else is up; they win over a site prompt, as on the Mac.
         .personApprovals(
             host: shown, active: scenePhase == .active, eligible: nothingElseUp, sceneID: sceneID, scenes: personScenes)
@@ -343,6 +350,7 @@ struct ShellView: View {
         }
         if let groups = liveGroupIDs { scene = scene.reconciled(withGroups: groups) }
         if let store = shown?.store, case .connected = store.connection { scene = scene.reconciled(withProjects: store.projects) }
+        prompts.reconcile(shown: shown?.ref, sessions: liveSessionIDs, projects: liveProjectIDs)
     }
 
     /// The pairing sheet, over anything else up (Settings closes).
@@ -462,17 +470,21 @@ struct ShellView: View {
             },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
             showError: { actionError = $0 }, isUITesting: app.isUITesting,
-            newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model })
+            newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model }, prompts: prompts,
+            presentPrompt: { present in if !presentAfterPalette(present) { present() } })
     }
 
-    /// A sessions-list row's long-press items that open the palette (#1084): Rename…, Fork…; Archive runs directly.
+    /// A sessions-list row's long-press items that open the palette (#1084): Rename…, Fork…; Stop and Archive run
+    /// directly (#439: Archive asks only when work runs or changes are left).
     private func sessionMenu(on host: HostRef) -> SessionRowMenu {
         let actions = IOSPaletteActions(shell: paletteShell)
         return SessionRowMenu(
             rename: { id in if let page = actions.renameSession(id, on: host) { openPalette(on: page) } },
             mayFork: { actions.mayFork($0, on: host) },
             fork: { id in if let page = actions.forkFromMenu(id, on: host) { openPalette(on: page) } },
-            archive: { actions.archive(session: $0, on: host) })
+            stop: { actions.stopSession($0, on: host) },
+            archive: { actions.archive(session: $0, on: host) },
+            removeProject: { actions.removeProject($0, on: host) })
     }
 
     private func openFork(_ request: ForkRequest, on host: HostRef) {

@@ -60,6 +60,12 @@ extension DaemonStore {
         _ = try await send(.sessionRevokePlan(SessionTarget(sessionID: sessionID)))
     }
 
+    /// Interrupts the turn of every agent in the session (`session.stop`, #439); terminals keep running. The session's
+    /// change arrives with its upsert.
+    public func stopSession(_ id: SessionID) async throws {
+        guard case .session = try await send(.sessionStop(SessionTarget(sessionID: id))) else { throw ClientError.unexpectedResponse }
+    }
+
     /// The project's plan approval override (`project.setPlanApproval`, person-only); nil = the host's setting. The
     /// project arrives with its upsert.
     public func setProjectPlanApproval(projectID: ProjectID, _ value: PlanApproval?) async throws {

@@ -57,6 +57,10 @@ import PercolatorProtocol
         if host == .local, actions.capabilities.contains(.revealInFinder) {
             list.append(PaletteAction(id: "reveal", title: paletteText("Reveal in Finder"), symbol: "folder") { actions.revealInFinder(path) })
         }
+        // The app's confirmation asks (#439): no palette step.
+        list.append(PaletteAction(id: "remove-project", title: paletteText("Remove Project…"), symbol: "trash") {
+            actions.removeProject(id, on: host)
+        })
         return list
     }
 

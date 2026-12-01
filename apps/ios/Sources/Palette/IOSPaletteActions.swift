@@ -28,6 +28,10 @@ import UIKit
     let newSessionDrafts: NewSessionDrafts
     /// The palette up now, if any (New Session closes it after a create only while it still shows that draft).
     let currentPalette: @MainActor () -> PaletteModel?
+    /// The scene's Archive and Remove Project questions (#439).
+    let prompts: SessionControlPrompts
+    /// Shows a question: at once, or once the palette's sheet is gone (two can't show at once).
+    let presentPrompt: @MainActor (@escaping @MainActor () -> Void) -> Void
 
     func connection(_ host: HostRef) -> HostConnection? { hosts.hosts.first { $0.ref == host } }
 
@@ -252,14 +256,60 @@ import UIKit
         shell.scene.selectedProject = project
     }
 
-    /// Only an idle session archives from here: work running or uncommitted changes are refused with the daemon's
-    /// reason (the confirmations come with #439).
+    /// Archive without asking (#836); only work still running or uncommitted changes ask (#439, as on the Mac).
     func archive(session: SessionID, on host: HostRef) {
+        guard let target = shell.connection(host)?.store.session(session) else { return }
+        archive(target, step: .ifIdle, on: host)
+    }
+
+    /// Sends `step`'s Archive; a refusal to ask about sets the scene's question, any other shows in the alert. One
+    /// archive per session at a time.
+    func archive(_ session: Session, step: SessionControls.ArchiveStep, on host: HostRef) {
+        guard let store = shell.connection(host)?.store, shell.prompts.archiving.insert(session.id).inserted else { return }
+        let shell = shell
+        Task {
+            let outcome = await SessionControls.archive(session, step: step, store: store)
+            shell.prompts.archiving.remove(session.id)
+            switch outcome {
+            case .archived: break
+            case .workRunning:
+                shell.presentPrompt { shell.prompts.runningWork = SessionControlPrompts.Archive(session: session, host: host, refusal: nil) }
+            case .refused(let refusal):
+                shell.presentPrompt { shell.prompts.uncommitted = SessionControlPrompts.Archive(session: session, host: host, refusal: refusal) }
+            case .failed(let message): shell.showError(message)
+            }
+        }
+    }
+
+    /// Only turns stop (#439): never asked; a refusal shows in the alert.
+    func stopSession(_ session: SessionID, on host: HostRef) {
         guard let store = shell.connection(host)?.store else { return }
         let shell = shell
         Task {
-            do { _ = try await store.archiveSession(session, force: false, ifIdle: true) } catch {
-                shell.showError(ErrorMessage.text(for: error))
+            do { try await store.stopSession(session) } catch { shell.showError(ErrorMessage.text(for: error)) }
+        }
+    }
+
+    /// Remove Project… (#439): the scene's confirmation, with the store's counts now.
+    func removeProject(_ project: ProjectID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store, let target = store.projects.first(where: { $0.id == project }) else { return }
+        let request = SessionControlPrompts.RemoveProject(
+            confirmation: RemoveProjectConfirmation(project: target, sessions: store.sessions), host: host)
+        let prompts = shell.prompts
+        shell.presentPrompt { prompts.removeProject = request }
+    }
+
+    /// The confirmed removal: work that started meanwhile asks again (`afterBusy`), kept worktrees show in their alert.
+    /// The project's selection and collapse state drop with it (`ShellView.reconcileLive`).
+    func confirmRemoveProject(_ request: SessionControlPrompts.RemoveProject, removeWorktrees: Bool) {
+        guard let store = shell.connection(request.host)?.store else { return }
+        let shell = shell
+        Task {
+            switch await RemoveProjectFlow.remove(request.confirmation, removeWorktrees: removeWorktrees, store: store) {
+            case .removed(let kept): shell.prompts.kept = kept
+            case .gone: break
+            case .askAgain(let again): shell.prompts.removeProject = SessionControlPrompts.RemoveProject(confirmation: again, host: request.host)
+            case .failed(let message): shell.showError(message)
             }
         }
     }

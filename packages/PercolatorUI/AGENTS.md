@@ -19,7 +19,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - Person approvals (#492): rules pure in `PersonApproval/`; `PersonApprovalNotifier` app-wide. Rules: `docs/internals/ui.md`.
 - `Pairing/` (#433): `HostPairing` = the ONE add-and-follow of a host (address or invitation link; removes a half-added host on refusal/cancel, never a re-invited one), driven by the Mac's `AddHostModel` and iOS `PairingSheetModel`; messages take the device word (`device: "Mac"|"iPhone"`). `InvitationLinkInput` = link parse/preview/wrong-flavor copy for both apps (scheme passed in).
 - `Hosts/` (#434) host button/header/state models, `Workspace/` (#435, iOS): a client without tab strips presents the daemon layout through `WorkspacePresentation` only. Details: `docs/internals/ui.md`.
-- `Messages/`: `ErrorMessage` (error -> alert text; named so it never shadows Protocol `UserMessage`), `RunningWorkMessage`, `DaemonActionPrompt`, `RemoveProjectConfirmation`. Counts: explicit `count == 1` branches (no catalog plurals here).
+- `Messages/`: `ErrorMessage` (error -> alert text; named so it never shadows Protocol `UserMessage`), `RunningWorkMessage`, `DaemonActionPrompt`, `RemoveProjectConfirmation`, `SessionControls`. Counts: explicit `count == 1` branches (no catalog plurals here).
 
 ## Transcript (`Agent/Transcript/`)
 - Shared core (#983, `Transcript/Core/`, no `#if os`): `TranscriptHostCore` over `TranscriptViewport`; `TranscriptRowPainter`/`Palette`/`Symbols` paint. Host behaviour goes there (+`TranscriptHostCoreTests`); the Mac table is an adapter.

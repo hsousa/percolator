@@ -1,0 +1,1 @@
+INTERNAL: Stop and archive sessions and remove projects on iOS, with Stop and Remove Project in the palette. (#439)

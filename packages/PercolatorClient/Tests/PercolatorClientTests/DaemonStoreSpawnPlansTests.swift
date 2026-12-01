@@ -133,6 +133,24 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #439: Stop sends `session.stop`; a refusal throws, any other answer is unexpected.
+    @Test func stoppingSendsSessionStopAndThrowsItsRefusal() async throws {
+        let (store, link) = await connected { request in
+            guard case .sessionStop(let target) = request else { return .accepted }
+            return target.sessionID == Self.session
+                ? .session(Self.session(plan: nil)) : .failure(ProtocolError(code: .notFound, message: "gone"))
+        }
+        try await store.stopSession(Self.session)
+        await #expect(throws: ProtocolError.self) { try await store.stopSession(Self.other) }
+        #expect(link.intents == [
+            .sessionStop(SessionTarget(sessionID: Self.session)), .sessionStop(SessionTarget(sessionID: Self.other)),
+        ])
+        await store.stop()
+        let (odd, _) = await connected { _ in .accepted }
+        await #expect(throws: ClientError.self) { try await odd.stopSession(Self.session) }
+        await odd.stop()
+    }
+
     @Test func detachingSendsTheRequestThenThePlacement() async throws {
         let (store, link) = await connected { request in
             switch request {

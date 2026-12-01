@@ -101,11 +101,11 @@ struct RootView: View {
         }
         // An Archive the daemon refused `workRunning` (#836); Archive stops that work (`stopWork`, never `force`). Acts on
         // the host the window shows.
-        .confirmationDialog("Archive this session?", item: $scene.confirmingArchive) { session in
+        .confirmationDialog(SessionControls.runningWorkTitle, item: $scene.confirmingArchive) { session in
             // One choice (#749): a pooled worktree goes back to the pool, a legacy one is kept (Remove Project deletes it).
-            Button("Archive") { archive(session, force: false, stopWork: true) }
+            Button("Archive") { archive(session, step: .stopWork) }
         } message: { session in
-            Text("\(session.name) is still running something. Archiving stops its agent and terminals.")
+            Text(SessionControls.runningWorkMessage(session))
         }
         // Detach a child session from its parent (#704): always asked, from the row menu or a drag out of its run.
         .confirmationDialog(
@@ -119,7 +119,7 @@ struct RootView: View {
             Text(confirmation.message)
         }
         .modifier(ArchiveRefusalAlert(scene: scene) { pending in
-            archive(pending.session, force: true)
+            archive(pending.session, step: .force)
         })
         // Another account for a started session (sidebar Account menu, limit banner): acts on the window's host.
         // A fixed title: `confirmingAccountSwitch` is nil before the dismissal finishes; the account is in the message.
@@ -175,9 +175,9 @@ struct RootView: View {
         }
     }
 
-    private func archive(_ session: Session, force: Bool, stopWork: Bool = false) {
+    private func archive(_ session: Session, step: SessionControls.ArchiveStep) {
         let actions = WorkspaceActions(store: host.store, scene: scene)
-        Task { await actions.archive(session, force: force, stopWork: stopWork) }
+        Task { await actions.archive(session, step: step) }
     }
 
     /// Clears the request first (synchronously, before the request starts): the dialog closes at once and can't be

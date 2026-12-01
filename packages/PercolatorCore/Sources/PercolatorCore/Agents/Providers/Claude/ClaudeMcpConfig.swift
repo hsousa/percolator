@@ -9,8 +9,20 @@ struct ClaudeMcpConfig: Sendable, Hashable {
     /// The written config file (`McpServerLaunch.configFile`).
     let file: URL
     let hint: String
+    /// The name the file gives the server, so the one Claude's permission rules use (`mcp__<name>__<tool>`).
+    let serverName: String
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
+    /// The tools the daemon asks the person about itself, per their plan-approval setting (#1114, ADR 0035): Claude's own
+    /// prompt would be a second one. Adding a tool here needs every path of its request gated by the daemon.
+    static let daemonGatedTools: [PercolatorTool] = [.sessionCreate, .sessionPlan]
+
+    /// One argv element: the flag is variadic. The person's deny and ask rules still win over it, plan mode still asks,
+    /// and `--mcp-config` replaces a project's server of the same name.
+    var allowedToolsArgument: String {
+        "--allowedTools=" + Self.daemonGatedTools.map { "mcp__\(serverName)__\($0.rawValue)" }.joined(separator: ",")
+    }
 
     /// `{"mcpServers":{<name>:{"command":<path>,"args":[],"env":{...}}}}`.
     static func json(for launch: McpServerLaunch) -> Data {
@@ -40,6 +52,6 @@ struct ClaudeMcpConfig: Sendable, Hashable {
             try? FileManager.default.removeItem(atPath: path)
             return nil
         }
-        return ClaudeMcpConfig(file: launch.configFile, hint: launch.hint)
+        return ClaudeMcpConfig(file: launch.configFile, hint: launch.hint, serverName: launch.serverName)
     }
 }

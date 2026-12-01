@@ -1,0 +1,1 @@
+NEW: Claude agents no longer ask twice before starting sessions: only Percolator's own card asks. (#1114)

@@ -10,7 +10,7 @@ import Testing
 
     func launch(base: [String: String], json: String = "{}", mcpHint: String? = nil) throws -> ProcessConfiguration {
         let config = ResolvedConfig(try JSONDecoder().decode(PercolatorConfig.self, from: Data(json.utf8)))
-        let mcp = mcpHint.map { ClaudeMcpConfig(file: URL(fileURLWithPath: "/tmp/mcp.json"), hint: $0) }
+        let mcp = mcpHint.map { ClaudeMcpConfig(file: URL(fileURLWithPath: "/tmp/mcp.json"), hint: $0, serverName: "percolator") }
         return ClaudeLaunch.configuration(
             binary: URL(fileURLWithPath: "/bin/claude"), conversationID: "00000000-0000-4000-8000-000000000001", resume: false,
             config: config, settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: base, mcp: mcp

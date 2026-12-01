@@ -75,6 +75,25 @@ import Testing
         #expect(launch.environment[McpServerLaunch.tokenVariable] == nil)
     }
 
+    /// #1114, ADR 0035: only the two tools the daemon gates itself, in every permission mode config can pick, as one argv
+    /// element (the flag is variadic) naming the launch's own server.
+    @Test(arguments: [String?.none, "manual", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], ["percolator", "other"])
+    func onlySessionCreateAndSessionPlanArePreAllowed(mode: String?, server: String) throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let base = try launch(in: temp)
+        let mcp = McpServerLaunch(
+            command: base.command, env: base.env, serverName: server, hint: base.hint, configFile: base.configFile
+        )
+        let launch = ClaudeProvider().launch(
+            binary: URL(fileURLWithPath: "/bin/claude"), conversation: .new(id: Self.id), config: try config(),
+            settings: AgentSettings(permissionMode: mode), projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:],
+            accountOverlay: [:], mcp: mcp
+        )
+        let allowing = launch.arguments.filter { $0.lowercased().hasPrefix("--allowed") }
+        #expect(allowing == ["--allowedTools=mcp__\(server)__session_create,mcp__\(server)__session_plan"])
+    }
+
     @Test func withoutMcpNothingChanges() throws {
         let config = try config(#"{"agent": {"appendSystemPrompt": "be brief"}}"#)
         let launch = ClaudeProvider().launch(
@@ -82,6 +101,7 @@ import Testing
             settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:], mcp: nil
         )
         #expect(!launch.arguments.contains("--mcp-config"))
+        #expect(!launch.arguments.contains { $0.lowercased().hasPrefix("--allowed") })
         #expect(launch.arguments.suffix(2) == ["--append-system-prompt", "be brief"])
     }
 
@@ -97,6 +117,8 @@ import Testing
             settings: nil, projectPath: "/p", workspace: URL(fileURLWithPath: "/p"), baseEnvironment: [:], accountOverlay: [:], mcp: mcp
         )
         #expect(!launch.arguments.contains("--mcp-config"))
+        // A server of that name may be someone else's: never pre-allowed without ours (#1114).
+        #expect(!launch.arguments.contains { $0.lowercased().hasPrefix("--allowed") })
         #expect(!launch.arguments.contains("--append-system-prompt"))
     }
 

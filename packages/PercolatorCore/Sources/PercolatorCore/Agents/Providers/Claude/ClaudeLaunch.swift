@@ -92,7 +92,8 @@ enum ClaudeLaunch {
         // One flag, the person's text first: the hint joins it, never replaces it.
         let hints = [mcp?.hint, queueHint].compactMap(\.self)
         if let prompt = appendedSystemPrompt(user: config.appendSystemPrompt, hints: hints) { arguments += ["--append-system-prompt", prompt] }
-        if let mcp { arguments += ["--mcp-config", mcp.file.path] }
+        // Never without our file: the rules would then pre-allow whatever other server has the name.
+        if let mcp { arguments += ["--mcp-config", mcp.file.path, mcp.allowedToolsArgument] }
         if let settings = config.claudeSettingsFile(forProjectAt: projectPath) { arguments += ["--settings", settings] }
         arguments += settingSourcesArguments(config: config, workspace: workspace)
         return arguments

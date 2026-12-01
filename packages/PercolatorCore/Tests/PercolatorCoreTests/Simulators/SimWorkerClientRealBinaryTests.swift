@@ -26,7 +26,7 @@ import Testing
         let capabilities = try await client.capabilities()
         #expect(capabilities.isSubset(of: ["accessibility", "axSettings", "framebuffer", "hid", "keyboard", "rotation"]))
         #expect(capabilities.contains("keyboard") == capabilities.contains("hid"))
-        #expect(await capabilities.contains("axSettings") == Self.hostHasSimulatorSDK())
+        #expect(await axSettingsAgreesWithTheHost(client, first: capabilities))
         let coreSimulator = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
         #expect(capabilities.contains("framebuffer") == FileManager.default.fileExists(atPath: coreSimulator))
         #expect(!capabilities.contains("rotation") || FileManager.default.fileExists(atPath: coreSimulator))
@@ -42,6 +42,22 @@ import Testing
         #expect(await client.status == .running)
         await client.stop()
         #expect(await client.status == .stopped)
+    }
+
+    /// `axSettings` is advertised iff the host resolves the iphonesimulator SDK, as the worker resolves it: each of its
+    /// `xcrun` queries has a 10 s limit (`SDKIdentity.queryTimeout`), which a loaded host's cold `xcrun` can pass while the
+    /// test's own later, warm, unbounded query succeeds (#1162). The worker keeps such a failure as its reason and tries
+    /// again at the next hello, so a host with the SDK gets one more hello after a failed resolution. Without the SDK the
+    /// capability is never advertised, and its absence always carries a reason.
+    private func axSettingsAgreesWithTheHost(_ client: SimWorkerClient, first: Set<String>) async -> Bool {
+        let hostHasSDK = await Self.hostHasSimulatorSDK()
+        guard !first.contains("axSettings") else { return hostHasSDK }
+        guard let reason = await client.helloReasons()["axSettings"] else { return false }
+        guard hostHasSDK else { return true }
+        // A resolution failure: an `xcrun` query timed out ("/usr/bin/xcrun timed out") or failed ("iphonesimulator SDK …").
+        guard reason.contains("xcrun") || reason.contains("iphonesimulator SDK") else { return false }
+        await client.invalidateCapabilities()
+        return (try? await client.capabilities().contains("axSettings")) == true
     }
 
     private static func hostHasSimulatorSDK() async -> Bool {

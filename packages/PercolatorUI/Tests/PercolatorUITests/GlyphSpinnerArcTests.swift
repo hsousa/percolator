@@ -170,7 +170,7 @@ import Testing
     private func host(_ glyph: StatusGlyph) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: glyph)
+        window.contentView = NSHostingView(rootView: glyph.environment(\._accessibilityReduceMotion, false))
         window.contentView?.layoutSubtreeIfNeeded()
         return window
     }

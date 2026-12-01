@@ -401,10 +401,20 @@ import Testing
             await settle()
         }
 
+        /// The bitmap scale `ink()` draws at, whatever the screen's (#1143: a 1x display, as on CI runners, samples a
+        /// quarter of the pixels a Retina one does).
+        static let inkScale: CGFloat = 2
+
         /// The sampled pixels that differ from the background: a blank viewport has none.
         func ink() -> Int {
-            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
-            host.cacheDisplay(in: host.bounds, to: rep)
+            let bounds = host.bounds
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * Self.inkScale), pixelsHigh: Int(bounds.height * Self.inkScale),
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else { return 0 }
+            rep.size = bounds.size
+            host.cacheDisplay(in: bounds, to: rep)
             let background = rep.colorAt(x: 2, y: 2)
             var ink = 0
             for row in stride(from: 0, to: rep.pixelsHigh, by: 4) {

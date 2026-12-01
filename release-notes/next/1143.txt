@@ -1,0 +1,1 @@
+INTERNAL: Added CI on GitHub-hosted xcode-27 runners: package tests, lint and browser host tests on pushes to main and pull requests, safe for forks. (#1143)

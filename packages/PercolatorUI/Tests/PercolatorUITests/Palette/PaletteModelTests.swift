@@ -203,6 +203,8 @@ import Testing
         stub.results[.local] = []
         clock.advance(by: .milliseconds(50))
         #expect(await staysFalse(for: .milliseconds(100)) { model.rows.contains { $0.id == "old" } })
+        // The new debounce is asleep before the clock moves past it (#1143: on a loaded runner it slept after, forever).
+        await clock.waitForSleepers(1)
         clock.advance(by: .milliseconds(150))
         #expect(await waitFor { stub.asked.count == 2 })
     }

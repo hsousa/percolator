@@ -28,6 +28,16 @@ import Testing
         #expect(!Self.onAnyScreen(window))
     }
 
+    /// Whatever the host's pointing device (#1143): a scroll view in it gets overlay scrollers.
+    @Test func aWindowPinsOverlayScrollers() {
+        let window = TestWindow(width: 400, height: 300)
+        defer { window.close() }
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        window.contentView?.addSubview(scrollView)
+        #expect(NSScroller.preferredScrollerStyle == .overlay)
+        #expect(scrollView.scrollerStyle == .overlay)
+    }
+
     @Test func resizingKeepsItOffScreen() {
         let window = TestWindow(width: 400, height: 300)
         defer { window.close() }

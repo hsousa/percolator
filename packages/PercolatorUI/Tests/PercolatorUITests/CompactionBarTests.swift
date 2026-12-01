@@ -59,7 +59,7 @@ import Testing
     /// bar as the representable's view, sliding, and the row stays one element reading the title.
     @Test func theHostedCardPutsTheSlidingBarInAWindow() throws {
         let row = TurnActivityRow(activity: TurnActivity(status: .compacting, startedAt: Date(timeIntervalSince1970: 0)))
-        let host = NSHostingView(rootView: row.frame(width: 320))
+        let host = NSHostingView(rootView: row.frame(width: 320).environment(\._accessibilityReduceMotion, false))
         let window = TestWindow(width: 320, height: 160)
         window.contentView = host
         window.show()

@@ -107,9 +107,7 @@ import PercolatorProtocol
         defer { Task { await client.close() } }
 
         let (_, events) = try await client.subscribe(agent: Self.alpha)
-        var seqs: [UInt64] = []
-        for await event in events { seqs.append(event.seq) }
-        #expect(seqs == [2, 3])
+        #expect(await Self.seqsUntilTheEnd(of: events) == [2, 3])
         // The connection is still up.
         await #expect(throws: ProtocolError(code: .notFound, message: "No such agent")) {
             _ = try await client.subscribe(agent: Self.beta)
@@ -136,9 +134,91 @@ import PercolatorProtocol
         // The daemon evicted and rebuilt the conversation: its seq starts again below the old stream's last event.
         let (second, secondEvents) = try await client.subscribe(agent: Self.alpha)
         #expect(second.seq == 1)
-        var seqs: [UInt64] = []
-        for await event in secondEvents { seqs.append(event.seq) }
-        #expect(seqs == [2])
+        #expect(await Self.seqsUntilTheEnd(of: secondEvents) == [2])
+    }
+
+    /// The reader may process every frame behind the response before `subscribe` resumes (#1136).
+    @Test(.timeLimit(.minutes(1)))
+    func aDropRightBehindTheResponseEndsTheNewStream() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path, silentSubscribes: true)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let subscribing = Task { try await client.subscribe(agent: Self.alpha) }
+        defer { subscribing.cancel() }
+        try #require(await waitFor { server.silentSubscribes.count == 1 })
+        await client.receiveInOneTurn([
+            Self.accept(server.silentSubscribes[0], seq: 1),
+            Self.message(seq: 2),
+            .stream(AgentStreamEvent(agentID: Self.alpha, seq: 2, event: .streamDropped(StreamDrop(reason: "test")))),
+        ])
+
+        let (_, events) = try await subscribing.value
+        #expect(await Self.seqsUntilTheEnd(of: events) == [2])
+    }
+
+    /// A response that loses to its request's cancellation must not replace the confirmed stream.
+    @Test(.timeLimit(.minutes(1)))
+    func aResponseBehindACancelledSubscribeLeavesTheConfirmedStream() async throws {
+        let path = "/tmp/percolator-stream-\(UUID().uuidString.prefix(6).lowercased()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let (listener, server) = try await StreamingServer.start(path: path, silentSubscribes: true)
+        defer {
+            listener.cancel()
+            server.cancelAll()
+        }
+        let (client, _) = try await DaemonClient.connect(socketPath: URL(fileURLWithPath: path), clientKind: .test)
+        defer { Task { await client.close() } }
+
+        let first = Task { try await client.subscribe(agent: Self.alpha) }
+        defer { first.cancel() }
+        try #require(await waitFor { server.silentSubscribes.count == 1 })
+        await client.receiveInOneTurn([Self.accept(server.silentSubscribes[0], seq: 1)])
+        let (_, events) = try await first.value
+
+        let second = Task { try await client.subscribe(agent: Self.alpha) }
+        defer { second.cancel() }
+        try #require(await waitFor { server.silentSubscribes.count == 2 })
+        await client.cancelThenReceive(server.silentSubscribes[1], Self.accept(server.silentSubscribes[1], seq: 9))
+        await #expect(throws: CancellationError.self) { _ = try await second.value }
+
+        await client.receiveInOneTurn([
+            Self.message(seq: 2),
+            .stream(AgentStreamEvent(agentID: Self.alpha, seq: 2, event: .streamDropped(StreamDrop(reason: "test")))),
+        ])
+        #expect(await Self.seqsUntilTheEnd(of: events) == [2])
+    }
+
+    private static func accept(_ id: UInt64, seq: UInt64) -> Envelope {
+        .response(id: id, .conversation(ConversationSnapshot(agentID: alpha, conversation: Conversation(), seq: seq)))
+    }
+
+    private static func message(seq: UInt64) -> Envelope {
+        .stream(AgentStreamEvent(agentID: alpha, seq: seq, event: .userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))))
+    }
+
+    /// Every seq `events` yields before it ends, or nil when it doesn't end promptly.
+    private static func seqsUntilTheEnd(of events: AsyncStream<AgentStreamEvent>) async -> [UInt64]? {
+        await withTaskGroup(of: [UInt64]?.self) { group in
+            group.addTask {
+                var seqs: [UInt64] = []
+                for await event in events { seqs.append(event.seq) }
+                return Task.isCancelled ? nil : seqs
+            }
+            group.addTask {
+                try? await Task.sleep(for: TestTiming.prompt)
+                return nil
+            }
+            let winner = await group.next() ?? nil
+            group.cancelAll()
+            return winner
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -169,18 +249,22 @@ import PercolatorProtocol
 /// successful alpha subscribe streams seq 1, 2, 2, 3 (repeats at or below the watermark) and then `streamDropped`.
 /// With `seqResetOnResubscribe`, the first alpha subscribe answers a snapshot at seq 4 and streams seq 5; later ones (as
 /// after the daemon evicted and rebuilt the conversation) answer a snapshot at seq 1, stream seq 2, then `streamDropped`.
+/// With `silentSubscribes`, alpha subscribes go unanswered and their request ids are recorded: the test answers them.
 /// `agent.history` for alpha answers with the `limit` (default 2) items before `before`.
 final class StreamingServer: @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [FramedConnection] = []
     private var alphaSubscribes = 0
+    private var unanswered: [UInt64] = []
+    var silentSubscribes: [UInt64] { lock.withLock { unanswered } }
 
     func cancelAll() {
         lock.withLock { connections }.forEach { $0.cancel() }
     }
 
     static func start(
-        path: String, failAlphaSubscribesAfterFirst: Bool = false, duplicatesThenDrop: Bool = false, seqResetOnResubscribe: Bool = false
+        path: String, failAlphaSubscribesAfterFirst: Bool = false, duplicatesThenDrop: Bool = false, seqResetOnResubscribe: Bool = false,
+        silentSubscribes: Bool = false
     ) async throws -> (NWListener, StreamingServer) {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: path)
@@ -201,6 +285,10 @@ final class StreamingServer: @unchecked Sendable {
                         let welcome = Welcome(protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: AgentSubscriptionTests.host, snapshot: Snapshot(projects: [], sessions: []), seq: 0)
                         try await framed.send(Envelope.response(id: id, .welcome(welcome)).frame())
                     case .agentSubscribe(let target) where target.agentID == alpha:
+                        if silentSubscribes {
+                            server.lock.withLock { server.unanswered.append(id) }
+                            continue
+                        }
                         let count = server.lock.withLock { server.alphaSubscribes += 1; return server.alphaSubscribes }
                         if failAlphaSubscribesAfterFirst, count > 1 {
                             let text = AgentEvent.userMessage(UserMessage(id: "u", text: "x", parentToolUseID: nil))
@@ -266,5 +354,18 @@ final class StreamingServer: @unchecked Sendable {
             listener.start(queue: queue)
         }
         return (listener, server)
+    }
+}
+
+extension DaemonClient {
+    /// Handles `envelopes` as the reader would, with nothing else running on the client in between.
+    func receiveInOneTurn(_ envelopes: [Envelope]) {
+        for envelope in envelopes { receive(envelope) }
+    }
+
+    /// Request `id` is cancelled and its response arrives before the cancelled caller resumes.
+    func cancelThenReceive(_ id: UInt64, _ response: Envelope) {
+        fail(id, with: CancellationError())
+        receive(response)
     }
 }

@@ -1,0 +1,1 @@
+FIXED: Fixed a conversation that could stop updating after reconnecting to its stream. (#1136)

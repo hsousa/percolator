@@ -37,8 +37,10 @@ public actor DaemonClient {
     }
     /// A subscribe whose response isn't known yet. Events are held: the server sends the snapshot before any event of the
     /// new subscription, so whatever arrives first is a replaced subscription's stale tail or is only meaningful relative
-    /// to the snapshot's seq. The agent's confirmed subscription (if any) keeps receiving until this one is accepted.
+    /// to the snapshot's seq. The agent's confirmed subscription (if any) keeps receiving until this one is accepted:
+    /// as its response is handled, not when `subscribe` resumes (#1136).
     private struct PendingAgentSubscription {
+        let requestID: UInt64
         let continuation: AsyncStream<AgentStreamEvent>.Continuation
         let capacity: Int
         var held: [AgentStreamEvent] = []
@@ -331,7 +333,9 @@ public actor DaemonClient {
         if closed { throw ClientError.connectionClosed }
         let (stream, continuation) = AsyncStream.makeStream(of: AgentStreamEvent.self, bufferingPolicy: .bufferingOldest(capacity))
         // Registered before the request so events sent right after the response are never missed.
-        pendingAgentStreams.updateValue(PendingAgentSubscription(continuation: continuation, capacity: capacity), forKey: agent)?.continuation.finish()
+        // `request` takes `nextID` before it first suspends.
+        let pending = PendingAgentSubscription(requestID: nextID, continuation: continuation, capacity: capacity)
+        pendingAgentStreams.updateValue(pending, forKey: agent)?.continuation.finish()
         let response: Response
         do {
             response = try await request(.agentSubscribe(AgentTarget(agentID: agent)))
@@ -341,15 +345,7 @@ public actor DaemonClient {
         }
         switch response {
         case .conversation(let snapshot):
-            guard let pending = pendingAgentStreams[agent], pending.continuation == continuation else {
-                // Replaced or ended while the response was in flight.
-                continuation.finish()
-                return (snapshot, stream)
-            }
-            pendingAgentStreams[agent] = nil
-            // Events at or below the snapshot's seq are already in it; later ones held meanwhile are delivered now, in order.
-            agentStreams.updateValue(AgentSubscription(continuation: continuation, capacity: capacity, watermark: snapshot.seq), forKey: agent)?.continuation.finish()
-            for event in pending.held { deliver(event, to: agent) }
+            // Accepted by `acceptAgentSubscription`; a subscribe replaced or ended meanwhile has a finished stream.
             return (snapshot, stream)
         case .failure(let error):
             dropPending(agent, continuation)
@@ -366,6 +362,17 @@ public actor DaemonClient {
         if case let .failure(error) = try await request(.agentUnsubscribe(AgentTarget(agentID: agent))) {
             throw error
         }
+    }
+
+    /// Makes the subscribe awaiting response `requestID` the agent's stream. Runs before any later frame is handled, so
+    /// what follows the response (a `streamDropped` too) applies to this stream.
+    private func acceptAgentSubscription(_ requestID: UInt64, snapshot: ConversationSnapshot) {
+        guard let (agent, pending) = pendingAgentStreams.first(where: { $0.value.requestID == requestID }) else { return }
+        pendingAgentStreams[agent] = nil
+        // Events at or below the snapshot's seq are already in it; later ones held meanwhile are delivered now, in order.
+        let accepted = AgentSubscription(continuation: pending.continuation, capacity: pending.capacity, watermark: snapshot.seq)
+        agentStreams.updateValue(accepted, forKey: agent)?.continuation.finish()
+        for event in pending.held { deliver(event, to: agent) }
     }
 
     /// Ends `continuation`'s stream, and forgets it unless a newer subscription has replaced it.
@@ -831,12 +838,15 @@ public actor DaemonClient {
         }
     }
 
-    private func receive(_ envelope: Envelope) {
+    func receive(_ envelope: Envelope) {
         switch envelope {
         case let .response(id, response):
             // Before resuming the hello, so events right after the welcome already go to `events`.
             if case .welcome = response, prelude != nil { endPrelude() }
-            pending.removeValue(forKey: id)?.resume(returning: response)
+            // A request already failed (cancelled) is no longer pending: its response changes nothing.
+            guard let waiting = pending.removeValue(forKey: id) else { return }
+            if case .conversation(let snapshot) = response { acceptAgentSubscription(id, snapshot: snapshot) }
+            waiting.resume(returning: response)
         case let .event(event):
             if var prelude {
                 if let waiter = prelude.waiter {
@@ -878,8 +888,8 @@ public actor DaemonClient {
     private func deliver(_ event: AgentStreamEvent, to agent: AgentID) {
         if case .streamDropped = event.event {
             // The daemon ended this agent's stream on purpose, connection intact. While a subscribe is pending the drop can
-            // only be the old stream's (the daemon answers before forwarding a new one): end the confirmed stream either
-            // way, so its consumer resubscribes from a fresh snapshot.
+            // only be the old stream's (the daemon answers before forwarding a new one, and the answer ends the pending
+            // state): end the confirmed stream either way, so its consumer resubscribes from a fresh snapshot.
             if let subscription = agentStreams[agent] { finishStream(agent, subscription.continuation) }
             return
         }
@@ -897,7 +907,7 @@ public actor DaemonClient {
         }
     }
 
-    private func fail(_ id: UInt64, with error: any Error) {
+    func fail(_ id: UInt64, with error: any Error) {
         pending.removeValue(forKey: id)?.resume(throwing: error)
     }
 

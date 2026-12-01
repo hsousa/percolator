@@ -72,24 +72,100 @@ public struct PushRegisterParams: Codable, Hashable, Sendable {
 }
 
 /// What a device's push registration shows outside the daemon (`Device.push`, 158, #1125): never the relay id or key.
+/// `registered` false with a delivery = the relay said the device is gone (its registration was dropped). The last
+/// delivery (162, #1131): when the host last sent it a push, what the relay made of it and a short error; all optional,
+/// malformed -> nil.
 public struct DevicePush: Codable, Hashable, Sendable {
     public var registered: Bool
     public var kinds: [NotificationKind]
     public var muted: Bool
+    public var lastSentAt: Date?
+    public var lastResult: PushDeliveryResult?
+    public var lastError: String?
 
-    public init(registered: Bool, kinds: [NotificationKind], muted: Bool) {
+    public init(
+        registered: Bool, kinds: [NotificationKind], muted: Bool, lastSentAt: Date? = nil, lastResult: PushDeliveryResult? = nil,
+        lastError: String? = nil
+    ) {
         self.registered = registered
         self.kinds = kinds
         self.muted = muted
+        self.lastSentAt = lastSentAt
+        self.lastResult = lastResult
+        self.lastError = lastError
     }
 
-    private enum CodingKeys: String, CodingKey { case registered, kinds, muted }
+    private enum CodingKeys: String, CodingKey { case registered, kinds, muted, lastSentAt, lastResult, lastError }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         registered = try container.decode(Bool.self, forKey: .registered)
         kinds = (try? container.decodeIfPresent([LossyNotificationKind].self, forKey: .kinds))?.compactMap(\.kind) ?? []
         muted = (try? container.decodeIfPresent(Bool.self, forKey: .muted)) ?? false
+        lastSentAt = (try? container.decodeIfPresent(Date.self, forKey: .lastSentAt)) ?? nil
+        lastResult = (try? container.decodeIfPresent(String.self, forKey: .lastResult)).flatMap(PushDeliveryResult.init(rawValue:))
+        lastError = (try? container.decodeIfPresent(String.self, forKey: .lastError)) ?? nil
+    }
+}
+
+/// What the relay made of one push (162, #1131): accepted (2xx), the device id unknown or gone (404/410), another
+/// answer or a transport failure, or no answer within the sender's deadline.
+public enum PushDeliveryResult: String, Codable, Hashable, Sendable, CaseIterable {
+    case ok, gone, relayError, timeout
+}
+
+/// `push.test` (162, #1131): one device, or every push-registered one (nil). Strict: a malformed id fails the request
+/// (never widens to every device).
+public struct PushTestParams: Codable, Hashable, Sendable {
+    public var deviceID: String?
+
+    public init(deviceID: String? = nil) {
+        self.deviceID = deviceID
+    }
+}
+
+/// One device's answer to `push.test` (162, #1131).
+public struct PushTestResult: Codable, Hashable, Sendable {
+    public var deviceID: String
+    public var outcome: PushTestOutcome
+    /// Short words for `relayError` (the relay's status or the transport's failure); nil otherwise.
+    public var error: String?
+
+    public init(deviceID: String, outcome: PushTestOutcome, error: String? = nil) {
+        self.deviceID = deviceID
+        self.outcome = outcome
+        self.error = error
+    }
+
+    private enum CodingKeys: String, CodingKey { case deviceID, outcome, error }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        outcome = (try? container.decode(String.self, forKey: .outcome)).flatMap(PushTestOutcome.init(rawValue:)) ?? .unknown
+        error = (try? container.decodeIfPresent(String.self, forKey: .error)) ?? nil
+    }
+}
+
+/// A test push's fate per device: a relay answer (`PushDeliveryResult`'s), or why it wasn't sent.
+public enum PushTestOutcome: String, Codable, Hashable, Sendable {
+    case ok, gone, relayError, timeout
+    /// The phone muted this host.
+    case muted
+    /// The device's relay isn't in `push.relays` any more.
+    case relayNotAllowed
+    /// The device has no push registration.
+    case notRegistered
+    /// A newer host's outcome this build doesn't know.
+    case unknown
+
+    public init(_ result: PushDeliveryResult) {
+        switch result {
+        case .ok: self = .ok
+        case .gone: self = .gone
+        case .relayError: self = .relayError
+        case .timeout: self = .timeout
+        }
     }
 }
 

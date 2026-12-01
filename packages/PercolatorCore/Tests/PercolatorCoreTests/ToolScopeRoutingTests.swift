@@ -391,6 +391,7 @@ import PercolatorProtocol
             .deviceList,
             .deviceRevoke(id: "d-00000000"),
             .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "r", key: "k", kinds: [])), .pushUnregister,
+            .pushTest(PushTestParams()),
             .remoteStatus,
             .remoteConfigure(RemoteConfigureParams(enabled: true)),
             .remoteInterfaces,
@@ -466,7 +467,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 177
+    static let kindCount = 178
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -572,6 +573,7 @@ import PercolatorProtocol
         case .deviceRevoke: 66
         case .pushRegister: 174
         case .pushUnregister: 175
+        case .pushTest: 177
         case .clientActivity: 176
         case .remoteStatus: 67
         case .remoteConfigure: 68

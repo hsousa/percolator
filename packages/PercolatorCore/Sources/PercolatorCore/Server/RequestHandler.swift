@@ -91,6 +91,8 @@ public struct RequestHandler: RequestHandling {
     let visibility: SessionVisibility?
     /// Nil: no `xcslot` (tests, `swift test` builds): `vmImage.*` is refused.
     let vmImages: VMImageSetup?
+    /// `push.test` (#1131): `Daemon` passes `PushSender.answer`; nil (bare test handlers) refuses it.
+    let pushTest: (@Sendable (PushTestParams) async -> Response)?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -99,8 +101,10 @@ public struct RequestHandler: RequestHandling {
         linkPreviews: LinkPreviewService? = nil, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorService? = nil, simulatorOwnership: SimulatorOwnership? = nil, hostSettings: HostSettingsService? = nil, browser: BrowserService? = nil,
         visibility: SessionVisibility? = nil, vmImages: VMImageSetup? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
-        simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 }
+        simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 },
+        pushTest: (@Sendable (PushTestParams) async -> Response)? = nil
     ) {
+        self.pushTest = pushTest
         self.drainer = DaemonDrainer(
             store: store, manager: manager, canStop: { shutdown?.isHandled ?? false },
             stopDaemon: { restart in await shutdown?.stop(restart: restart, store: store) }, clock: drainClock
@@ -322,6 +326,9 @@ public struct RequestHandler: RequestHandling {
             case .pushRegister, .pushUnregister:
                 // A paired device's are answered by the server (`DaemonServer.push`); a local or tool connection has no phone.
                 return .failure(RemoteService.pushNeedsDevice(request))
+            case .pushTest(let params):
+                guard let pushTest else { return .failure(Self.pushUnavailable) }
+                return await pushTest(params)
             case .hostCheckAccess:
                 return await checkFullDiskAccess()
             case .vmImageStatus, .vmImageSetup, .vmImageCancel, .vmImageDelete:
@@ -853,6 +860,9 @@ public struct RequestHandler: RequestHandling {
     static func personOnly(_ request: Request) -> ProtocolError {
         ProtocolError(code: .invalidRequest, message: "\(request.method) is for the person")
     }
+
+    /// `push.test` without a push sender (bare test handlers).
+    static let pushUnavailable = ProtocolError(code: .invalidRequest, message: "This host doesn't send push notifications.")
 
     /// #520: what an unverified local caller may not do in the browser (ADR 0007).
     static func personRequired(_ request: Request) -> ProtocolError {

@@ -35,6 +35,12 @@ extension RemoteService {
         if (try? await devices.forgetPush(id: deviceID, relayID: relayID)) == true { await publishDevices() }
     }
 
+    /// What came of the last push to device `deviceID` at relay device `relayID` (#1131): stored on its row (while its
+    /// registration still names `relayID`) and published with `devices`.
+    func recordPushDelivery(_ delivery: PushDelivery, device deviceID: String, relayID: String) async {
+        if await devices.recordPushDelivery(delivery, id: deviceID, relayID: relayID) { await publishDevices() }
+    }
+
     /// The ids of the devices with a live adopted connection (a phone in the foreground).
     nonisolated func connectedDeviceIDs() -> Set<String> {
         connectedDevicesProvider()?() ?? []

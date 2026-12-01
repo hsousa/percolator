@@ -327,6 +327,27 @@ import Testing
     }
 
     /// The next `devices` event whose entry for `device` passes `check`, and that entry's `push`.
+    /// #1131: a recorded delivery is saved and published with `devices`, never with the key.
+    @Test func aRecordedDeliveryIsPublished() async throws {
+        let f = try await RemoteFixture()
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let device = try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        try await peer.hello()
+        let local = try await f.local()
+        #expect(try await peer.request(.pushRegister(params())) == .accepted)
+        _ = try await nextPush(on: local, device: device.id, where: { $0 != nil })
+        let at = Date(timeIntervalSince1970: 3_000)
+        await f.remote.recordPushDelivery(PushDelivery(sentAt: at, result: .timeout), device: device.id, relayID: Self.relayID)
+        let pushed = try await nextPush(on: local, device: device.id, where: { $0?.lastResult != nil })
+        #expect(pushed?.lastResult == .timeout)
+        #expect(pushed?.lastSentAt == at)
+        let seq = f.hub.lastSeq
+        await f.remote.recordPushDelivery(PushDelivery(sentAt: at, result: .ok), device: "d-00000000", relayID: Self.relayID)
+        #expect(f.hub.lastSeq == seq, "an unknown device publishes nothing")
+        await f.finish()
+    }
+
     private func nextPush(on peer: Peer, device: String, where check: (DevicePush?) -> Bool) async throws -> DevicePush? {
         while true {
             let event = try await peer.event()

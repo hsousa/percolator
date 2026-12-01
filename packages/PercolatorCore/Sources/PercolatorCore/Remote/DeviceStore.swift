@@ -21,6 +21,9 @@ actor DeviceStore {
     /// Each device's push registration (#1125, ADR 0033), saved in its row; the key never leaves the daemon (listings
     /// carry `Device.push` = `PushRegistration.status` only).
     private var registrations: [String: PushRegistration] = [:]
+    /// Each device's last push delivery (#1131), saved in its row; kept when the relay said the device is gone (shown
+    /// unregistered), dropped with the registration on `push.unregister` and with the device.
+    private var deliveries: [String: PushDelivery] = [:]
     private var lastSaved: [String: Date] = [:]
     /// Bumped by every change to `devices`, and by a change in which of them are connected (`listing(connected:)`).
     private(set) var revision = 0
@@ -37,6 +40,7 @@ actor DeviceStore {
     func load() {
         devices = []
         registrations = [:]
+        deliveries = [:]
         lastSaved = [:]
         lastConnected = []
         revision += 1
@@ -46,6 +50,7 @@ actor DeviceStore {
             var seenKeys = Set<String>()
             // First wins: a later row with a repeated public key is dropped (ids are the table's key).
             var registrations: [String: PushRegistration] = [:]
+            var deliveries: [String: PushDelivery] = [:]
             devices = try database.entities(.device).compactMap { row in
                 guard let stored = try? decoder.decode(StoredDevice.self, from: row.json), stored.device.id == row.id,
                       PercolatorPaths.isSafeFileName(stored.device.id), seenKeys.insert(stored.device.publicKey).inserted else {
@@ -57,9 +62,11 @@ actor DeviceStore {
                 device.connected = nil
                 device.push = nil
                 registrations[device.id] = stored.push
+                deliveries[device.id] = stored.delivery
                 return device
             }
             self.registrations = registrations
+            self.deliveries = deliveries
         } catch {
             Self.logger.error("The paired devices can't be read: \(String(describing: error), privacy: .public)")
             self.database = nil
@@ -122,9 +129,11 @@ actor DeviceStore {
         guard let index = devices.firstIndex(where: { $0.id == id }) else { return nil }
         let removed = devices.remove(at: index)
         let registration = registrations.removeValue(forKey: id)
+        let delivery = deliveries.removeValue(forKey: id)
         do { try save() } catch {
             devices.insert(removed, at: index)
             registrations[id] = registration
+            deliveries[id] = delivery
             throw error
         }
         lastSaved[id] = nil
@@ -169,9 +178,24 @@ actor DeviceStore {
 
     /// Drops device `id`'s registration only while it still names relay device `relayID` (the relay said that id is
     /// gone; a phone that registered again since keeps its new one). True when dropped.
+    /// The last delivery stays (the listing then shows the device unregistered, with what the relay said).
     func forgetPush(id: String, relayID: String) throws -> Bool {
         guard registrations[id]?.id == relayID else { return false }
-        return try unregisterPush(id: id)
+        return try dropRegistration(id: id, keepingDelivery: true)
+    }
+
+    /// Records what the relay made of the last push to device `id` (#1131), sent to relay device `relayID`. True when
+    /// recorded (revision bumped): only while the registration still names `relayID` (a push to a registration the
+    /// phone has since replaced says nothing about the new one). Best effort, like `touch`: a failed save is logged and
+    /// keeps the delivery in memory.
+    func recordPushDelivery(_ delivery: PushDelivery, id: String, relayID: String) -> Bool {
+        guard registrations[id]?.id == relayID else { return false }
+        deliveries[id] = delivery
+        revision += 1
+        do { try save() } catch {
+            Self.logger.error("Paired devices not saved: \(String(describing: error), privacy: .public)")
+        }
+        return true
     }
 
     /// Stores `registration` as device `id`'s, replacing any earlier one (`push.register` comes on every connect). True
@@ -192,20 +216,38 @@ actor DeviceStore {
         return true
     }
 
-    /// Drops device `id`'s push registration. True when it had one (saved, revision bumped).
+    /// Drops device `id`'s push registration and its last delivery (one kept after the relay said gone too). True when
+    /// it had either (saved, revision bumped).
     func unregisterPush(id: String) throws -> Bool {
-        guard let previous = registrations.removeValue(forKey: id) else { return false }
+        try dropRegistration(id: id, keepingDelivery: false)
+    }
+
+    private func dropRegistration(id: String, keepingDelivery: Bool) throws -> Bool {
+        let previous = registrations.removeValue(forKey: id)
+        let delivery = keepingDelivery ? nil : deliveries.removeValue(forKey: id)
+        guard previous != nil || delivery != nil else { return false }
         do { try save() } catch {
             registrations[id] = previous
+            if let delivery { deliveries[id] = delivery }
             throw error
         }
         revision += 1
         return true
     }
 
+    /// `Device.push`: the registration's status with the last delivery; a delivery without a registration (the relay
+    /// said gone) shows unregistered.
     private func withPushStatus(_ device: Device) -> Device {
         var device = device
-        device.push = registrations[device.id]?.status
+        let delivery = deliveries[device.id]
+        guard var push = registrations[device.id]?.status ?? delivery.map({ _ in DevicePush(registered: false, kinds: [], muted: false) }) else {
+            device.push = nil
+            return device
+        }
+        push.lastSentAt = delivery?.sentAt
+        push.lastResult = delivery?.result
+        push.lastError = delivery?.error
+        device.push = push
         return device
     }
 
@@ -217,7 +259,9 @@ actor DeviceStore {
     private func save() throws {
         guard let database else { throw ProtocolError.databaseUnavailable }
         let encoder = PercolatorJSON.encoder()
-        let rows = try devices.map { EntityRow(id: $0.id, json: try encoder.encode(StoredDevice(device: $0, push: registrations[$0.id]))) }
+        let rows = try devices.map {
+            EntityRow(id: $0.id, json: try encoder.encode(StoredDevice(device: $0, push: registrations[$0.id], delivery: deliveries[$0.id])))
+        }
         try database.writeEntities { try $0.replace(.device, with: rows) }
     }
 }
@@ -264,23 +308,34 @@ struct PushRegistration: Codable, Sendable, Equatable {
     }
 }
 
+/// What the relay made of the last push to a device (#1131): when, the result, a short error (`relayError` only).
+struct PushDelivery: Codable, Sendable, Equatable {
+    var sentAt: Date
+    var result: PushDeliveryResult
+    var error: String?
+}
+
 /// A paired device's database row: the `Device` fields plus its push registration under `pushRegistration` (nullable,
-/// absent in rows written before #1125). A registration that doesn't read is dropped; the device stays.
+/// absent in rows written before #1125) and its last delivery under `pushDelivery` (#1131). Either that doesn't read is
+/// dropped; the device stays.
 private struct StoredDevice: Codable {
     var device: Device
     var push: PushRegistration?
+    var delivery: PushDelivery?
 
-    private enum CodingKeys: String, CodingKey { case pushRegistration }
+    private enum CodingKeys: String, CodingKey { case pushRegistration, pushDelivery }
 
-    init(device: Device, push: PushRegistration?) {
+    init(device: Device, push: PushRegistration?, delivery: PushDelivery?) {
         self.device = device
         self.push = push
+        self.delivery = delivery
     }
 
     init(from decoder: any Decoder) throws {
         device = try Device(from: decoder)
         let container = try decoder.container(keyedBy: CodingKeys.self)
         push = (try? container.decodeIfPresent(PushRegistration.self, forKey: .pushRegistration)) ?? nil
+        delivery = (try? container.decodeIfPresent(PushDelivery.self, forKey: .pushDelivery)) ?? nil
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -291,5 +346,6 @@ private struct StoredDevice: Codable {
         try device.encode(to: encoder)
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(push, forKey: .pushRegistration)
+        try container.encodeIfPresent(delivery, forKey: .pushDelivery)
     }
 }

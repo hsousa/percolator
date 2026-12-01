@@ -57,8 +57,9 @@ enum NotificationPolicy {
             return HostNotification(id: id, sessionID: session.id, kind: kind, limitKind: cleared?.kind)
         case .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff:
             return HostNotification(id: id, sessionID: session.id, kind: kind, body: session.outcome?.summary)
-        // `terminal` and `browserApproval` never come from a session transition (`HostNotifier.terminalNotification`, #194; approvals #321).
-        case .finished, .stopped, .terminal, .browserApproval:
+        // `terminal`, `browserApproval` and `test` never come from a session transition (`HostNotifier.terminalNotification`,
+        // #194; approvals #321; `push.test` #1131).
+        case .finished, .stopped, .terminal, .browserApproval, .test:
             return HostNotification(id: id, sessionID: session.id, kind: kind)
         }
     }

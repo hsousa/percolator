@@ -4,10 +4,11 @@ import PercolatorProtocol
 @testable import PercolatorClient
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PushSettingsTests {
-    @Test func everyKindIsInExactlyOneGroup() {
+    /// `test` (#1131) is in none: test pushes are never filtered by group.
+    @Test func everyKindButTestIsInExactlyOneGroup() {
         let grouped = NotificationKindGroup.allCases.flatMap(\.kinds)
         #expect(grouped.count == Set(grouped).count)
-        #expect(Set(grouped) == Set(NotificationKind.allCases))
+        #expect(Set(grouped) == Set(NotificationKind.allCases).subtracting([.test]))
     }
 
     @Test func defaultsAreOnWithAllButTerminal() {
@@ -15,7 +16,7 @@ import PercolatorProtocol
         #expect(settings.enabled)
         #expect(settings.groups == [.needsYou, .finished, .limits])
         #expect(!settings.kinds.contains(.terminal))
-        #expect(settings.kinds == NotificationKind.allCases.filter { $0 != .terminal })
+        #expect(settings.kinds == NotificationKind.allCases.filter { $0 != .terminal && $0 != .test })
     }
 
     @Test func storedSettingsSurviveARelaunch() throws {

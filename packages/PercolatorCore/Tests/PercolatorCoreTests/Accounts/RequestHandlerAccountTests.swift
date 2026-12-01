@@ -106,4 +106,18 @@ import Testing
         guard case let .failure(error) = await h.handle(.accountList) else { Issue.record("expected a failure"); return }
         #expect(error.code == .invalidRequest)
     }
+
+    /// #1131: `push.test` goes to the daemon's sender; a bare handler has none.
+    @Test func pushTestGoesToTheSenderOrIsRefusedWithoutOne() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let bare = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
+        guard case let .failure(error) = await bare.handle(.pushTest(PushTestParams())) else { Issue.record("expected a failure"); return }
+        #expect(error == RequestHandler.pushUnavailable)
+        let answered = [PushTestResult(deviceID: "d-1", outcome: .ok)]
+        let wired = RequestHandler(
+            manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
+            pushTest: { params in params.deviceID == "d-1" ? .pushTest(answered) : .accepted })
+        #expect(await wired.handle(.pushTest(PushTestParams(deviceID: "d-1"))) == .pushTest(answered))
+    }
 }

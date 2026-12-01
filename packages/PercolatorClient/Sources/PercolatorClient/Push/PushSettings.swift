@@ -3,7 +3,7 @@ import Observation
 import PercolatorProtocol
 
 /// The groups the person turns notification kinds on and off by (#1128; one list for every client: titles in
-/// PercolatorUI `NotificationKindGroup.title`). Every `NotificationKind` is in exactly one.
+/// PercolatorUI `NotificationKindGroup.title`). Every `NotificationKind` but `test` (#1131: never filtered) is in exactly one.
 public enum NotificationKindGroup: String, Codable, CaseIterable, Sendable {
     /// An agent waits on the person (approval, question, a site to allow).
     case needsYou

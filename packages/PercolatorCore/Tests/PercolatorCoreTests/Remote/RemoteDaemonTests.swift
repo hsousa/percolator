@@ -42,6 +42,26 @@ private func remoteStatus(_ client: DaemonClient) async throws -> RemoteStatus? 
 }
 
 @Suite(.serialized, .timeLimit(.minutes(1))) struct RemoteDaemonTests {
+    /// #1131: the daemon answers `push.test` from its push sender: nothing registered, nothing sent; an unknown device
+    /// is `notFound`.
+    @Test func aPushTestReachesTheSender() async throws {
+        let home = try DaemonHome()
+        defer { home.temp.remove() }
+        let daemon = try await home.daemon()
+        try await daemon.start()
+        let client = try await home.local()
+        #expect(try await client.request(.pushTest(PushTestParams())) == .pushTest([]))
+        guard case .failure(let error) = try await client.request(.pushTest(PushTestParams(deviceID: "d-00000000"))) else {
+            Issue.record("expected notFound")
+            await client.close()
+            await daemon.stop()
+            return
+        }
+        #expect(error.code == .notFound)
+        await client.close()
+        await daemon.stop()
+    }
+
     @Test func remoteOffByDefaultListensNowhereAndMakesNoHostKey() async throws {
         let home = try DaemonHome()
         defer { home.temp.remove() }

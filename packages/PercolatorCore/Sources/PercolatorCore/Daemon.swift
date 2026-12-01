@@ -411,7 +411,11 @@ public final class Daemon: Sendable {
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess, simulators: simulators,
             simulatorOwnership: Self.makeSimulatorOwnership(registry: simRegistry, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
-            simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) }
+            simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) },
+            pushTest: { [weak pushSender, devices = remote.devices] params in
+                guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
+                return await pushSender.answer(params, devices: devices)
+            }
         )
         self.hostSettings = hostSettings
         self.vmImages = vmImages
@@ -610,6 +614,9 @@ public final class Daemon: Sendable {
             registrations: { await devices.pushRegistrations() },
             connected: { remote.connectedDeviceIDs() }, relays: remote.pushRelays,
             forget: { [weak remote] device, relayID in await remote?.forgetPush(device: device, relayID: relayID) },
+            record: { [weak remote] device, relayID, delivery in
+                await remote?.recordPushDelivery(delivery, device: device, relayID: relayID)
+            },
             hostID: hostID.rawValue, hostName: hostName, gate: gate)
         await notifier.observeViewing { [weak sender] ids in
             guard let sender else { return }

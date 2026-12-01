@@ -94,6 +94,21 @@ import PercolatorProtocol
         #expect(Self.inbox(settings: PushSettings(mutedHosts: ["h-b"])).alert(payload: finished, now: Self.now).notice != nil)
     }
 
+    /// #1131: a test push shows whatever groups are on (no group holds it); the master switch and mute still apply.
+    @Test func aTestPushIgnoresKindGroupsButNotMuteAndHasNoSession() throws {
+        let test = PushAlert(
+            hostID: "mac", hostName: "Studio", sessionID: nil, notificationID: "t1", kind: .test, title: "Test notification from Studio",
+            body: "b", needsYouCount: 0, sentAt: Self.now)
+        let payload = try Self.sealed(test)
+        let notice = try #require(Self.inbox(settings: PushSettings(groups: [])).alert(payload: payload, now: Self.now).notice)
+        #expect(notice.userInfo == ["host": "remote:h-a", "notification": "t1"])
+        #expect(notice.threadIdentifier == "test")
+        #expect(notice.categoryIdentifier == nil)
+        #expect(notice.level == .active)
+        #expect(Self.inbox(settings: PushSettings(mutedHosts: ["h-a"])).alert(payload: payload, now: Self.now) == .drop(.muted))
+        #expect(Self.inbox(settings: PushSettings(enabled: false)).alert(payload: payload, now: Self.now) == .drop(.disabled))
+    }
+
     // MARK: Presentation
 
     @Test func anApprovalCarriesItsCategoryLevelAndAnswerIDs() throws {

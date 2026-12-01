@@ -98,6 +98,17 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(PushClear.self, from: malformed).sentAt == nil)
         #expect(!String(decoding: try PercolatorJSON.encoder().encode(clear), as: UTF8.self).contains("sentAt"))
     }
+
+    /// #1131: a test alert belongs to no session; its JSON has no `sessionID` and still opens on the phone.
+    @Test func aTestAlertHasNoSession() throws {
+        let alert = PushAlert(
+            hostID: "h", hostName: "Mac", sessionID: nil, notificationID: "t1", kind: .test, title: "Test notification from Mac",
+            body: "b", needsYouCount: 0, sentAt: Date(timeIntervalSince1970: 1_000))
+        let data = try #require(alert.fittedJSON())
+        #expect(!String(decoding: data, as: UTF8.self).contains("sessionID"))
+        #expect(try PercolatorJSON.decoder().decode(PushAlert.self, from: data) == alert)
+        #expect(try PercolatorJSON.decoder().decode(PushAlert.self, from: PercolatorJSON.encoder().encode(Self.alert())).sessionID == Self.session)
+    }
 }
 
 /// THE notification words both the Mac and the host's pushes show (#1126).
@@ -180,5 +191,13 @@ import Testing
         let site = NotificationText.make(
             NotificationText.Facts(kind: .browserApproval, sessionName: "main", projectName: "p", hostName: "Mac", title: "x.com"))
         #expect(site == NotificationText(title: "Mac · Allow x.com?", body: "Mac · main · p"))
+    }
+
+    /// #1131: what `push.test` shows, named after the host.
+    @Test func aTestNotificationNamesTheHost() {
+        let text = NotificationText.test(hostName: "Studio")
+        #expect(text.title == "Test notification from Studio")
+        #expect(text.body == "Notifications from this Mac reach this device.")
+        #expect(text.subtitle.isEmpty)
     }
 }

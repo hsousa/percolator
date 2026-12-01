@@ -5,8 +5,9 @@ import PercolatorProtocol
 /// Sends host notifications to push-registered phones through their relay, end-to-end encrypted, and clears them once
 /// resolved (#1126, ADR 0033). One more `HostNotifier` subscriber (all kinds, viewing nothing): `NotificationPolicy`
 /// stays the only source of what is notifiable. Follows the hub itself for what a notification needs (names, the
-/// needs-you count) and for what resolves one. Best effort: no retry queue, nothing persisted (a restart forgets what
-/// was pushed; the phone reconciles on connect). Read `docs/internals/push.md` before changing the payload, hints,
+/// needs-you count) and for what resolves one. Best effort: no retry queue; only each device's last delivery is kept
+/// (`record`, #1131), never what was pushed (a restart forgets it; the phone reconciles on connect). `push.test` sends
+/// one on demand (`test`). Read `docs/internals/push.md` before changing the payload, hints,
 /// filters or the clear sequence.
 actor PushSender {
     /// Sessions, projects, pending site approvals and the hub seq they reflect.
@@ -40,6 +41,7 @@ actor PushSender {
     private let connected: @Sendable () -> Set<String>
     private let relays: @Sendable () -> [String]
     private let forget: @Sendable (_ deviceID: String, _ relayID: String) async -> Void
+    private let record: @Sendable (_ deviceID: String, _ relayID: String, _ delivery: PushDelivery) async -> Void
     private let hostID: String
     private let hostName: @Sendable () -> String
     private let gate: any PushRoutingGate
@@ -72,6 +74,7 @@ actor PushSender {
         registrations: @escaping @Sendable () async -> [String: PushRegistration],
         connected: @escaping @Sendable () -> Set<String>, relays: @escaping @Sendable () -> [String],
         forget: @escaping @Sendable (String, String) async -> Void,
+        record: @escaping @Sendable (String, String, PushDelivery) async -> Void,
         hostID: String, hostName: @escaping @Sendable () -> String, gate: any PushRoutingGate = AlwaysAwayGate(),
         http: any PushHTTP = URLSessionPushHTTP(), clock: any Clock<Duration> = ContinuousClock(),
         timeoutClock: any Clock<Duration> = ContinuousClock(), now: @escaping @Sendable () -> Date = Date.init,
@@ -85,6 +88,7 @@ actor PushSender {
         self.connected = connected
         self.relays = relays
         self.forget = forget
+        self.record = record
         self.hostID = hostID
         self.hostName = hostName
         self.gate = gate
@@ -167,19 +171,106 @@ actor PushSender {
         guard let json = alert.fittedJSON() else { return }
         track(notification, session: session, targets: targets)
         for target in targets {
-            let thread = PushSeal.tag("thread", session.id.description, key: target.key)
-            let collapse = PushSeal.tag("collapse", notification.id, key: target.key)
-            let hints = Self.hints(for: notification.kind)
-            guard let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { continue }
-            let body = SendBody(
-                id: target.relayID, payload: payload.base64EncodedString(), thread: thread, collapse: collapse,
-                category: hints.category, level: hints.level)
-            launch { [weak self] in
-                guard let self else { return }
-                let status = await self.post(target.relay, path: "/send", body: body)
-                if status == 404 || status == 410 { await self.gone(target) }
-            }
+            guard let body = Self.sendBody(json, thread: session.id.description, collapse: notification.id, kind: notification.kind, to: target)
+            else { continue }
+            launch { [weak self] in _ = await self?.send(body, to: target) }
         }
+    }
+
+    /// The `/send` request for `json` sealed for `target`: tags from `thread`/`collapse`, hints from `kind`.
+    private static func sendBody(_ json: Data, thread: String, collapse: String, kind: NotificationKind, to target: Target) -> SendBody? {
+        guard let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { return nil }
+        let hints = hints(for: kind)
+        return SendBody(
+            id: target.relayID, payload: payload.base64EncodedString(), thread: PushSeal.tag("thread", thread, key: target.key),
+            collapse: PushSeal.tag("collapse", collapse, key: target.key), category: hints.category, level: hints.level)
+    }
+
+    /// Posts one `/send`, records what came of it for the device (#1131) and forgets a device the relay says is gone.
+    private func send(_ body: SendBody, to target: Target) async -> PushDelivery {
+        // When it was sent, not when the relay answered (up to the deadline later).
+        let sentAt = now()
+        let delivery = Self.delivery(await post(target.relay, path: "/send", body: body), at: sentAt)
+        // Cancelled by `stop()`: nothing came of it to record.
+        guard !Task.isCancelled else { return delivery }
+        await record(target.deviceID, target.relayID, delivery)
+        if delivery.result == .gone { await gone(target) }
+        return delivery
+    }
+
+    /// A relay answer as a delivery: 2xx ok, 404/410 gone, another status or a transport failure a relay error (with
+    /// short words), no answer in time a timeout.
+    static func delivery(_ answer: RelayAnswer, at sentAt: Date) -> PushDelivery {
+        switch answer {
+        case .status(let status) where (200..<300).contains(status): PushDelivery(sentAt: sentAt, result: .ok)
+        case .status(404), .status(410): PushDelivery(sentAt: sentAt, result: .gone)
+        case .status(let status): PushDelivery(sentAt: sentAt, result: .relayError, error: "HTTP \(status)")
+        case .failed(let words): PushDelivery(sentAt: sentAt, result: .relayError, error: words)
+        case .timedOut: PushDelivery(sentAt: sentAt, result: .timeout)
+        }
+    }
+
+    // MARK: - Test pushes (#1131)
+
+    /// `push.test` as answered: `deviceID` must be a paired device (`devices`), else `notFound`.
+    func answer(_ params: PushTestParams, devices: DeviceStore) async -> Response {
+        let paired = Set(await devices.all().map(\.id))
+        do {
+            return .pushTest(try await test(deviceID: params.deviceID, paired: paired))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Sends a test notification to device `deviceID` (one of `paired`, else `notFound`) or to every registered device
+    /// (nil), and answers each one's outcome once the relay answered (or the deadline passed). Goes past a foreground
+    /// link, the away rule and the kinds; never past mute or a relay no longer in `push.relays`. Recorded like any send,
+    /// never tracked for a clear.
+    func test(deviceID: String?, paired: Set<String>) async throws(ProtocolError) -> [PushTestResult] {
+        if let deviceID, !paired.contains(deviceID) {
+            throw ProtocolError(code: .notFound, message: "This device isn't paired.")
+        }
+        let all = await registrations()
+        let ids = deviceID.map { [$0] } ?? all.keys.filter(paired.contains).sorted()
+        let allowed = Set(relays())
+        let hostName = hostName()
+        let text = NotificationText.test(hostName: hostName)
+        let alert = PushAlert(
+            hostID: hostID, hostName: hostName, sessionID: nil, notificationID: "test-\(UUID().uuidString)", kind: .test,
+            title: text.title, body: text.body, needsYouCount: needsYouCount, sentAt: now())
+        guard let json = alert.fittedJSON() else { return [] }
+        var results: [PushTestResult] = []
+        var sends: [(index: Int, body: SendBody, target: Target)] = []
+        for id in ids {
+            guard let registration = all[id] else {
+                results.append(PushTestResult(deviceID: id, outcome: .notRegistered))
+                continue
+            }
+            guard !registration.muted else {
+                results.append(PushTestResult(deviceID: id, outcome: .muted))
+                continue
+            }
+            guard allowed.contains(registration.relay) else {
+                results.append(PushTestResult(deviceID: id, outcome: .relayNotAllowed))
+                continue
+            }
+            let target = Target(deviceID: id, relay: registration.relay, relayID: registration.id, key: registration.key)
+            guard let body = Self.sendBody(json, thread: "test", collapse: alert.notificationID, kind: .test, to: target) else { continue }
+            results.append(PushTestResult(deviceID: id, outcome: .unknown))
+            sends.append((results.count - 1, body, target))
+        }
+        let delivered = await withTaskGroup(of: (Int, PushDelivery).self) { group in
+            for (index, body, target) in sends {
+                group.addTask { (index, await self.send(body, to: target)) }
+            }
+            var delivered: [(Int, PushDelivery)] = []
+            for await item in group { delivered.append(item) }
+            return delivered
+        }
+        for (index, delivery) in delivered {
+            results[index] = PushTestResult(deviceID: results[index].deviceID, outcome: PushTestOutcome(delivery.result), error: delivery.error)
+        }
+        return results
     }
 
     /// A `waiting` notification still asks about what the session waits on (state read after it may be newer: an
@@ -213,7 +304,7 @@ actor PushSender {
         switch kind {
         case .waiting, .browserApproval: ("needsYou", "time-sensitive")
         case .terminal: ("info", "passive")
-        case .finished, .stopped, .limitReached, .limitReset, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff:
+        case .finished, .stopped, .limitReached, .limitReset, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff, .test:
             ("info", "active")
         }
     }
@@ -264,7 +355,8 @@ actor PushSender {
         let clear = PushClear(hostID: hostID, notificationIDs: ids, needsYouCount: needsYouCount, sentAt: now())
         guard let json = try? PercolatorJSON.encoder().encode(clear),
               let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { return }
-        // Errors from `/clear` never forget anything (a clear is a silent push; the next send says the truth).
+        // Errors from `/clear` never forget anything (a clear is a silent push; the next send says the truth); nor are
+        // they recorded as the device's delivery.
         _ = await post(target.relay, path: "/clear", body: ClearBody(id: target.relayID, payload: payload.base64EncodedString()))
     }
 
@@ -288,24 +380,49 @@ actor PushSender {
 
     private func finished(_ id: UUID) { sends[id] = nil }
 
-    /// The status of `POST <relay><path>`, or nil when it failed or took longer than `timeout`.
-    private nonisolated func post(_ relay: String, path: String, body: some Encodable & Sendable) async -> Int? {
-        guard let url = URL(string: relay + path), let data = try? JSONEncoder().encode(body) else { return nil }
+    /// What a relay call came to.
+    enum RelayAnswer: Sendable, Equatable {
+        case status(Int)
+        /// The transport failed; its words, cut to `maxErrorLength`.
+        case failed(String)
+        case timedOut
+    }
+
+    static let maxErrorLength = 200
+
+    /// `POST <relay><path>`: the status, the transport's failure, or a timeout after `timeout`.
+    private nonisolated func post(_ relay: String, path: String, body: some Encodable & Sendable) async -> RelayAnswer {
+        guard let url = URL(string: relay + path), let data = try? JSONEncoder().encode(body) else {
+            return .failed("The relay address isn't usable.")
+        }
         let (http, timeout, timeoutClock) = (http, timeout, timeoutClock)
-        let status: Int? = await withTaskGroup(of: Int?.self) { group in
-            group.addTask { try? await http.post(url, body: data, timeout: timeout) }
+        let answer: RelayAnswer = await withTaskGroup(of: RelayAnswer?.self) { group in
             group.addTask {
-                try? await timeoutClock.sleep(for: timeout)
-                return nil
+                do {
+                    return .status(try await http.post(url, body: data, timeout: timeout))
+                } catch is CancellationError {
+                    return nil
+                } catch {
+                    return .failed(String(error.localizedDescription.prefix(Self.maxErrorLength)))
+                }
+            }
+            group.addTask {
+                do { try await timeoutClock.sleep(for: timeout) } catch { return nil }
+                return .timedOut
             }
             let first = await group.next() ?? nil
             group.cancelAll()
-            return first
+            return first ?? .timedOut
         }
-        if let status, status >= 300 {
+        switch answer {
+        case .status(let status) where status >= 300:
             Self.logger.info("push relay \(path, privacy: .public) answered \(status, privacy: .public)")
+        case .failed, .timedOut:
+            Self.logger.info("push relay \(path, privacy: .public) didn't answer")
+        case .status:
+            break
         }
-        return status
+        return answer
     }
 
     private struct SendBody: Encodable, Sendable {

@@ -218,6 +218,8 @@
 /// 161: `client.activity` (`ClientActivityParams`, `ClientActivityState`, `ClientActivityRules`) -> `.accepted`,
 ///     `HostSettings.pushAwayAfterMinutes|pushLockCountsAsAway`, `HostSettingKey.pushAwayAfterMinutes|pushLockCountsAsAway`
 ///     (all optional, #1127)
+/// 162: `push.test` (`PushTestParams`) -> `pushTest` (`[PushTestResult]`, `PushTestOutcome`), `DevicePush.lastSentAt|
+///     lastResult|lastError` (`PushDeliveryResult`, all optional), `NotificationKind.test` (#1131)
 public enum ProtocolVersion {
-    public static let current = 161
+    public static let current = 162
 }

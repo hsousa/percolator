@@ -5,7 +5,7 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// A relay behind the `PushHTTP` seam: records each request; answers `status(path)`, or never (until cancelled) while
-/// `stuck`.
+/// `stuck`, or fails like a transport while `failure` is set.
 final class FakeRelay: PushHTTP {
     struct Request: Sendable {
         let url: URL
@@ -16,6 +16,7 @@ final class FakeRelay: PushHTTP {
     let requests = Mutex<[Request]>([])
     let statuses = Mutex<[String: Int]>([:])
     let stuck = Mutex(false)
+    let failure = Mutex<String?>(nil)
 
     func post(_ url: URL, body: Data, timeout: Duration) async throws -> Int {
         let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
@@ -27,6 +28,7 @@ final class FakeRelay: PushHTTP {
             for await _ in stream {}
             throw CancellationError()
         }
+        if let failure = failure.withLock({ $0 }) { throw URLError(.notConnectedToInternet, userInfo: [NSLocalizedDescriptionKey: failure]) }
         return statuses.withLock { $0[url.path] } ?? 204
     }
 
@@ -66,17 +68,23 @@ final class FakeRelay: PushHTTP {
         let registrations: Locked<[String: PushRegistration]>
         let connected: Locked<Set<String>>
         let forgotten: Locked<[String]>
+        let relays: Locked<[String]>
+        /// Every delivery the sender recorded, in order: (device id, delivery).
+        let recorded: Locked<[(device: String, delivery: PushDelivery)]>
 
         /// `source` (held or not) seeds the sender instead of `seed`; then the rig doesn't wait for the sender to settle.
         init(
             _ seed: [Session], registrations: [String: PushRegistration], source: SeedSource? = nil,
-            sites: Locked<[BrowserApprovalRequest]> = Locked([]), hubCapacity: Int = EventHub.defaultCapacity
+            sites: Locked<[BrowserApprovalRequest]> = Locked([]), hubCapacity: Int = EventHub.defaultCapacity,
+            gate: any PushRoutingGate = AlwaysAwayGate(), recordedRelayIDs: Locked<[String]> = Locked([])
         ) async {
             let stored = Locked(registrations)
             self.registrations = stored
             let (hub, connected, forgotten) = (EventHub(), Locked<Set<String>>([]), Locked<[String]>([]))
             let (relay, clock, timeoutClock) = (FakeRelay(), ManualClock(), ManualClock())
             (self.hub, self.connected, self.forgotten, self.relay, self.clock, self.timeoutClock) = (hub, connected, forgotten, relay, clock, timeoutClock)
+            let (relays, recorded) = (Locked([PushSenderTests.relay]), Locked<[(device: String, delivery: PushDelivery)]>([]))
+            (self.relays, self.recorded) = (relays, recorded)
             let notifier = HostNotifier(hub: hub, initialSessions: { (seed, hub.lastSeq) })
             self.notifier = notifier
             let project = Project(id: PushSenderTests.project, name: "demo", path: "/demo", isGitRepository: true)
@@ -90,9 +98,13 @@ final class FakeRelay: PushHTTP {
                 },
                 registrations: { stored.withLock { $0 } },
                 connected: { connected.withLock { $0 } },
-                relays: { [PushSenderTests.relay] },
+                relays: { relays.withLock { $0 } },
                 forget: { device, relayID in forgotten.withLock { $0.append("\(device)/\(relayID)") } },
-                hostID: "h", hostName: { "Mac" }, http: relay, clock: clock, timeoutClock: timeoutClock,
+                record: { device, relayID, delivery in
+                    recordedRelayIDs.withLock { $0.append(relayID) }
+                    recorded.withLock { $0.append((device, delivery)) }
+                },
+                hostID: "h", hostName: { "Mac" }, gate: gate, http: relay, clock: clock, timeoutClock: timeoutClock,
                 now: { Date(timeIntervalSince1970: 1_000) }, hubCapacity: hubCapacity)
             self.sender = sender
             await notifier.observeViewing { [sender] ids in Task { await sender.viewed(ids) } }
@@ -147,7 +159,7 @@ final class FakeRelay: PushHTTP {
         #expect(alert.body == "Finished.")
         #expect(alert.needsYouCount == 0)
         #expect(alert.sentAt == Date(timeIntervalSince1970: 1_000))
-        #expect(request.json["thread"] == PushSeal.tag("thread", alert.sessionID.description, key: Self.keyA))
+        #expect(request.json["thread"] == PushSeal.tag("thread", alert.sessionID?.description ?? "", key: Self.keyA))
         #expect(request.json["collapse"] == PushSeal.tag("collapse", alert.notificationID, key: Self.keyA))
         // Sealed for relay-1: another device id doesn't open it.
         let sealed = try #require(Data(base64Encoded: request.json["payload"] ?? ""))
@@ -299,7 +311,7 @@ final class FakeRelay: PushHTTP {
         let rig = await Rig(sessions, registrations: ["d": Self.registration("r")])
         for name in ["s", "t", "u", "v"] { await rig.upsert(Self.session(name, unread: true)) }
         let alerts = try await rig.sent("/send", count: 4).map { try Self.open($0, as: PushAlert.self) }
-        let ids = Dictionary(uniqueKeysWithValues: alerts.map { ($0.sessionID.local, $0.notificationID) })
+        let ids = Dictionary(uniqueKeysWithValues: alerts.map { ($0.sessionID?.local ?? "", $0.notificationID) })
         await rig.upsert(Self.session("s", status: .archived, unread: true))
         #expect(await rig.sender.trackedIDs.count == 3)
         await rig.publish(.sessionRemoved(SessionRemoved(sessionID: Self.session("t").id, projectID: Self.project)))

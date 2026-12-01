@@ -9,10 +9,14 @@ import SwiftUI
 /// `PushStatusPresentation`, `NotificationKindGroup.title`. Ids `settings.push.{enabled,problem,problem.action}`,
 /// `settings.push.group.<group>`, `settings.push.host-<name>` (toggle, on = not muted), `settings.push.host-status-<name>`
 /// (value = the state's title), `settings.push.host-action-<name>`; the host's away settings (#1127)
-/// `settings.push.host-away-<name>`, `settings.push.host-lock-<name>`, `settings.push.host-away-error-<name>`.
+/// `settings.push.host-away-<name>`, `settings.push.host-lock-<name>`, `settings.push.host-away-error-<name>`; push
+/// status (#1131): `settings.push.relay` (the relay registration), per host `settings.push.host-device-<name>` (what the
+/// host holds for this phone, `PushDeliveryPresentation`), `settings.push.host-test-<name>` (Send Test Notification),
+/// `settings.push.host-test-result-<name>`.
 struct PushSettingsSection: View {
     let push: IOSPush
     let hosts: HostsStore
+    @State private var pushTests = PushTestModel()
 
     var body: some View {
         Section {
@@ -26,6 +30,13 @@ struct PushSettingsSection: View {
                     Button(title) { push.perform(shown.action, hosts: hosts) }
                         .accessibilityIdentifier("settings.push.problem.action")
                 }
+            } else if push.settings.value.enabled {
+                let relay = PushDeliveryPresentation.relay(
+                    registeredAt: push.registration.credentials?.registeredAt, isRegistering: push.registration.isRegistering)
+                Text(relay.text)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.push.relay")
             }
         } footer: {
             Text("Your hosts notify this iPhone while you're away, through an end-to-end encrypted relay.")
@@ -67,6 +78,7 @@ struct PushSettingsSection: View {
                 .accessibilityIdentifier("settings.push.host-\(host.name)")
             if push.settings.value.enabled {
                 pushState(shown, host: host)
+                deviceState(host: host)
                 PushAwayRows(host: host)
             }
         }
@@ -80,6 +92,39 @@ struct PushSettingsSection: View {
         if let title = shown.actionTitle {
             Button(title) { push.perform(shown.action, host: host, hosts: hosts) }
                 .accessibilityIdentifier("settings.push.host-action-\(host.name)")
+        }
+    }
+
+    /// What the host holds for this phone and how its last push went, and a test push (#1131). Shown while the host
+    /// lists this device (connected).
+    @ViewBuilder
+    private func deviceState(host: HostConnection) -> some View {
+        if let device = host.store.currentDevice {
+            let shown = PushDeliveryPresentation(device.push)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(shown.title)
+                    .foregroundStyle(shown.isProblem ? Color.statusWaitingText : Color.secondary)
+                if let detail = shown.detail {
+                    Text(detail).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .font(.subheadline)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.push.host-device-\(host.name)")
+            if shown.canTest {
+                let (model, store, id) = (pushTests, host.store, device.id)
+                Button(pushTests.buttonTitle(for: id)) {
+                    Task { await model.send(deviceID: id) { try await store.sendPushTest(deviceID: $0) } }
+                }
+                .disabled(pushTests.isSending(id))
+                .accessibilityIdentifier("settings.push.host-test-\(host.name)")
+                if let result = pushTests.result(for: id) {
+                    Text(result.text)
+                        .font(.footnote)
+                        .foregroundStyle(result.isProblem ? Color.statusWaitingText : Color.secondary)
+                        .accessibilityIdentifier("settings.push.host-test-result-\(host.name)")
+                }
+            }
         }
     }
 

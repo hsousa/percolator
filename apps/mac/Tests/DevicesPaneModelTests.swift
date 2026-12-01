@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import PercolatorUI
 import Synchronization
 import Testing
 @testable import Percolator_Dev
@@ -102,6 +103,27 @@ enum DeviceFixtures {
         let rows = DevicesPaneModel(devices: devices, remoteStatus: nil).rows
         #expect(rows.map(\.kind) == ["iPhone or iPad", "Mac", "Command line", nil, nil, nil])
         #expect(rows.map(\.symbol) == ["iphone", "laptopcomputer", "terminal", "desktopcomputer", "desktopcomputer", "desktopcomputer"])
+    }
+
+    /// #1131: each row carries the device's push state (shared words) and offers a test only while registered.
+    @Test func rowsShowThePushState() {
+        let added = Date(timeIntervalSince1970: 0)
+        let now = Date(timeIntervalSince1970: 7_200)
+        let push = DevicePush(registered: true, kinds: [.waiting], muted: false, lastSentAt: now - 3_600, lastResult: .ok)
+        let devices = [
+            Device(id: "d-1", name: "Phone", publicKey: "a", addedAt: added, push: push),
+            Device(id: "d-2", name: "Pad", publicKey: "b", addedAt: added, kind: .ios),
+            Device(id: "d-3", name: "Mac", publicKey: "c", addedAt: added, kind: .mac),
+        ]
+        let locale = Locale(identifier: "en_US_POSIX")
+        let rows = DevicesPaneModel(devices: devices, remoteStatus: nil, now: now, locale: locale).rows
+        #expect(rows[0].push == PushDeliveryPresentation(push, now: now, locale: locale))
+        #expect(rows[0].push?.canTest == true)
+        #expect(rows[0].pushAccessibilityID == "device-push-d-1")
+        // A phone that hasn't registered says so; a Mac never registers: no push line.
+        #expect(rows[1].push?.title == "Not registered for notifications")
+        #expect(rows[1].push?.canTest == false)
+        #expect(rows[2].push == nil)
     }
 
     @Test func aDaemonThatDoesNotSayIsNeverCurrent() {

@@ -217,6 +217,10 @@ public enum Request: Sendable, Equatable {
     /// registration -> `.accepted`. Paired remote devices only. `push.unregister` drops it -> `.accepted`. Added in 158 (#1125).
     case pushRegister(PushRegisterParams)
     case pushUnregister
+    /// `push.test` (162, #1131): this host sends a test notification to one push-registered device (`deviceID`) or to every
+    /// one (nil), past the away rule, the kinds and a foreground link, never past mute -> `.pushTest` (a result per
+    /// device). Unknown `deviceID` -> `notFound`. Tools denied.
+    case pushTest(PushTestParams)
     case remoteStatus
     case remoteConfigure(RemoteConfigureParams)
     case remoteInterfaces
@@ -427,6 +431,7 @@ public enum Request: Sendable, Equatable {
         case .deviceRevoke: "device.revoke"
         case .pushRegister: "push.register"
         case .pushUnregister: "push.unregister"
+        case .pushTest: "push.test"
         case .remoteStatus: "remote.status"
         case .remoteConfigure: "remote.configure"
         case .remoteInterfaces: "remote.interfaces"
@@ -626,6 +631,7 @@ public enum Request: Sendable, Equatable {
         case .sub(let topic), .unsub(let topic): try container.encode(topic, forKey: key)
         case .remoteConfigure(let params): try container.encode(params, forKey: key)
         case .pushRegister(let params): try container.encode(params, forKey: key)
+        case .pushTest(let params): try container.encode(params, forKey: key)
         case .deviceList, .remoteStatus, .remoteInterfaces, .invitationCreate, .hostCheckAccess, .vmImageStatus,
              .vmImageCancel, .providersCheck, .slotsSubscribe, .slotsUnsubscribe, .slotsTimelines,
             .daemonCancelDrain, .xcodeList, .pushUnregister: break
@@ -765,6 +771,7 @@ public enum Request: Sendable, Equatable {
         case "device.revoke": .deviceRevoke(id: try container.decode(String.self, forKey: key))
         case "push.register": .pushRegister(try container.decode(PushRegisterParams.self, forKey: key))
         case "push.unregister": .pushUnregister
+        case "push.test": .pushTest(try container.decodeIfPresent(PushTestParams.self, forKey: key) ?? PushTestParams())
         case "remote.status": .remoteStatus
         case "remote.configure": .remoteConfigure(try container.decode(RemoteConfigureParams.self, forKey: key))
         case "remote.interfaces": .remoteInterfaces
@@ -928,6 +935,8 @@ public enum Response: Sendable, Equatable {
     /// `pairing.approve`/`pairing.deny` echo the pairing request.
     case pairing(PairingInfo)
     case devices([Device])
+    /// `push.test`'s answer (162, #1131): one result per device it was for.
+    case pushTest([PushTestResult])
     case remoteStatus(RemoteStatus)
     case remoteInterfaces([RemoteInterface])
     /// `invitation.create`'s answer: the open invitation.
@@ -1016,6 +1025,7 @@ public enum Response: Sendable, Equatable {
         case .accountLoginURL(let value): try put("accountLoginURL", value)
         case .pairing(let value): try put("pairing", value)
         case .devices(let value): try put("devices", value)
+        case .pushTest(let value): try put("pushTest", value)
         case .remoteStatus(let value): try put("remoteStatus", value)
         case .remoteInterfaces(let value): try put("remoteInterfaces", value)
         case .invitation(let value): try put("invitation", value)
@@ -1095,6 +1105,7 @@ public enum Response: Sendable, Equatable {
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
         case "pairing": .pairing(try container.decode(PairingInfo.self, forKey: key))
         case "devices": .devices(try container.decode([Device].self, forKey: key))
+        case "pushTest": .pushTest(try container.decode([PushTestResult].self, forKey: key))
         case "remoteStatus": .remoteStatus(try container.decode(RemoteStatus.self, forKey: key))
         case "remoteInterfaces": .remoteInterfaces(try container.decode([RemoteInterface].self, forKey: key))
         case "invitation": .invitation(try container.decode(Invitation.self, forKey: key))

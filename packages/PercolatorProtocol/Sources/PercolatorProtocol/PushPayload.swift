@@ -54,7 +54,8 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public var v: Int
     public var hostID: String
     public var hostName: String
-    public var sessionID: SessionID
+    /// The session it is about; nil for a test push (`kind` `test`, #1131): omitted.
+    public var sessionID: SessionID?
     /// The `HostNotification.id`: the clear names it.
     public var notificationID: String
     public var kind: NotificationKind
@@ -70,7 +71,7 @@ public struct PushAlert: Codable, Equatable, Sendable {
     public var sentAt: Date
 
     public init(
-        hostID: String, hostName: String, sessionID: SessionID, notificationID: String, kind: NotificationKind, title: String,
+        hostID: String, hostName: String, sessionID: SessionID?, notificationID: String, kind: NotificationKind, title: String,
         body: String, subtitle: String? = nil, approval: HostNotificationApproval? = nil, needsYouCount: Int, sentAt: Date
     ) {
         v = 1

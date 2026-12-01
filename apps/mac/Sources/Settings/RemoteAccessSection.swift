@@ -420,6 +420,7 @@ private struct RemoteDevicesSection<Policy: View>: View {
     @ViewBuilder let policy: () -> Policy
     @Environment(\.hostPaneReadOnly) private var readOnly
     @State private var flow = DeviceRevokeFlow()
+    @State private var pushTests = PushTestModel()
 
     var body: some View {
         let devices = DevicesPaneModel(store: host.store)
@@ -433,6 +434,9 @@ private struct RemoteDevicesSection<Policy: View>: View {
                     HStack {
                         DeviceRow(row: row)
                         Spacer()
+                        if row.push?.canTest == true {
+                            DevicePushTestButton(row: row, model: pushTests, store: host.store, disabled: readOnly)
+                        }
                         Button("Revoke…", role: .destructive) {
                             if let device = host.store.devices.first(where: { $0.id == row.id }) { flow.ask(device) }
                         }

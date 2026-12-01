@@ -149,6 +149,7 @@ import Testing
         case .deviceRevoke: "device.revoke"
         case .pushRegister: "push.register"
         case .pushUnregister: "push.unregister"
+        case .pushTest: "push.test"
         case .remoteStatus: "remote.status"
         case .remoteConfigure: "remote.configure"
         case .remoteInterfaces: "remote.interfaces"
@@ -267,6 +268,7 @@ import Testing
         case .agentCompact: "agentCompact"
         case .pairing: "pairing"
         case .devices: "devices"
+        case .pushTest: "pushTest"
         case .remoteStatus: "remoteStatus"
         case .remoteInterfaces: "remoteInterfaces"
         case .invitation: "invitation"
@@ -533,6 +535,7 @@ import Testing
         159: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         160: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         161: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        162: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -652,6 +655,7 @@ import Testing
         159: ["mac", "ios", "cli", "test", "tool"],
         160: ["mac", "ios", "cli", "test", "tool"],
         161: ["mac", "ios", "cli", "test", "tool"],
+        162: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -768,6 +772,7 @@ import Testing
         159: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff"],
         160: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff"],
         161: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff"],
+        162: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -892,6 +897,7 @@ import Testing
             .deviceList,
             .deviceRevoke(id: "d-00000000"),
             .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "r", key: "k", kinds: [.waiting], muted: true)), .pushUnregister,
+            .pushTest(PushTestParams(deviceID: "d-00000000")),
             .remoteStatus,
             .remoteConfigure(RemoteConfigureParams(enabled: true)), .remoteInterfaces,
             .invitationCreate, .invitationCancel(id: "i"),
@@ -1019,7 +1025,7 @@ import Testing
             .accountLoginURL("https://claude.ai/oauth/authorize"),
             .agentCompact(AgentCompactResult(queued: true, contextTokens: 1, skipped: nil)),
             .pairing(PairingInfo(id: "p", code: "123456", deviceName: nil, expiresAt: Date(timeIntervalSince1970: 0))),
-            .devices([]),
+            .devices([]), .pushTest([PushTestResult(deviceID: "d-00000000", outcome: .ok)]),
             .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0)),
             .remoteInterfaces([RemoteInterface(name: "en0", address: "192.168.1.5", label: "Wi-Fi", kind: .wifi)]),
             .invitation(Invitation(id: "i", link: "percolator://pair", urls: [], hostKey: "k", expiresAt: Date(timeIntervalSince1970: 0))),
@@ -1288,6 +1294,7 @@ import Testing
         159: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         160: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         161: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        162: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1475,5 +1482,6 @@ extension WireSurfaceTests {
         159: [64, 96, 96],
         160: [64, 96, 96],
         161: [64, 96, 96],
+        162: [64, 96, 96],
     ]
 }

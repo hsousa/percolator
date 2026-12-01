@@ -102,3 +102,19 @@ extension DaemonStore {
         if case .off = wanted, state.isProblem { pushState = .off } else { pushState = state }
     }
 }
+
+/// Push status and test pushes (#1131).
+extension DaemonStore {
+    /// The device this connection came from, as the host lists it (`Device.isCurrent`); nil on a local link or before
+    /// the list arrives.
+    public var currentDevice: Device? { devices.first { $0.isCurrent == true } }
+
+    /// `push.test`: the host sends a test notification to device `deviceID` (nil: every push-registered one) and answers
+    /// each one's outcome. Throws the host's refusal (`notFound` for an unknown device).
+    public func sendPushTest(deviceID: String?) async throws -> [PushTestResult] {
+        guard case .pushTest(let results) = try await send(.pushTest(PushTestParams(deviceID: deviceID))) else {
+            throw ClientError.unexpectedResponse
+        }
+        return results
+    }
+}

@@ -68,13 +68,20 @@ public struct NotificationText: Equatable, Sendable {
             case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
             case .waiting: pending?.detail ?? question?.detail
             case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
-                .reportedHandoff: nil
+                .reportedHandoff, .test: nil
             }
             self.init(
                 kind: notification.kind, sessionName: session.name, projectName: projectName, hostName: hostName, detail: detail,
                 tool: pending?.tool, hasApproval: notification.approval != nil, limitKind: notification.limitKind,
                 resetsAt: notification.resetsAt, title: notification.title, body: notification.body)
         }
+    }
+
+    /// A test push's words (`push.test`, #1131): it names the host that sent it.
+    public static func test(hostName: String) -> NotificationText {
+        NotificationText(
+            title: String(localized: "Test notification from \(hostName)"),
+            body: String(localized: "Notifications from this Mac reach this device."))
     }
 
     /// The words for `facts`; a limit's reset time is said as of `now` in `locale`/`timeZone`.
@@ -84,6 +91,7 @@ public struct NotificationText: Equatable, Sendable {
         switch facts.kind {
         case .terminal: return terminal(facts)
         case .browserApproval: return site(facts)
+        case .test: return test(hostName: facts.hostName ?? "")
         default: break
         }
         var title = facts.projectName.isEmpty ? facts.sessionName : "\(facts.projectName) · \(facts.sessionName)"
@@ -99,7 +107,7 @@ public struct NotificationText: Equatable, Sendable {
         case .reportedBlocked: reportBody(String(localized: "Blocked"), summary: facts.body)
         case .reportedFailed: reportBody(String(localized: "Failed"), summary: facts.body)
         case .reportedHandoff: reportBody(String(localized: "Your turn"), summary: facts.body)
-        case .terminal, .browserApproval: ""
+        case .terminal, .browserApproval, .test: ""
         }
         return NotificationText(title: title, body: body)
     }

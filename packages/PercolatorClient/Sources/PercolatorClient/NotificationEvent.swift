@@ -9,7 +9,7 @@ enum NotificationEvent {
     /// the event's approval (none for a question); its tool and detail from the mirror's agent while it still holds that
     /// request, else nil.
     static func map(_ notification: HostNotification, sessions: [SessionID: Session], projects: [Project]) -> SessionNotification? {
-        guard let session = sessions[notification.sessionID] else { return nil }
+        guard let session = sessions[notification.sessionID], let kind = Self.kind(notification.kind) else { return nil }
         let project = projects.first { $0.id == session.projectID }
         // The host's rule for names, tool and detail (`NotificationText.Facts`), shared with its phone pushes.
         let facts = NotificationText.Facts(notification, session: session, projectName: project?.name ?? "", hostName: nil)
@@ -19,12 +19,13 @@ enum NotificationEvent {
             ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? ApprovalRef(agent: $0.agent, request: $0.request.requestID) : nil }
             : nil
         return SessionNotification(
-            sessionID: session.id, kind: Self.kind(notification.kind), sessionName: facts.sessionName, projectName: facts.projectName,
+            sessionID: session.id, kind: kind, sessionName: facts.sessionName, projectName: facts.projectName,
             detail: facts.detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: facts.tool,
             terminalID: notification.terminalID, title: notification.title, body: notification.body, question: question)
     }
 
-    private static func kind(_ kind: NotificationKind) -> SessionNotification.Kind {
+    /// nil for `test`: only phone pushes carry it (#1131).
+    private static func kind(_ kind: NotificationKind) -> SessionNotification.Kind? {
         switch kind {
         case .waiting: .waiting
         case .finished: .finished
@@ -37,6 +38,7 @@ enum NotificationEvent {
         case .reportedBlocked: .reportedBlocked
         case .reportedFailed: .reportedFailed
         case .reportedHandoff: .reportedHandoff
+        case .test: nil
         }
     }
 }

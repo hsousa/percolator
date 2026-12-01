@@ -24,9 +24,14 @@ struct DevicesPaneModel {
         let kind: String?
         /// SF Symbol for the kind; generic when unknown.
         let symbol: String
+        /// Its push state (#1131): registration, kinds, last delivery; `push.canTest` offers Send Test Notification. Nil
+        /// (no line) for a device that never registered and isn't a phone: only phones register.
+        let push: PushDeliveryPresentation?
 
         /// `device-connected-<device id>`, on the "Connected" caption (absent while the device isn't connected).
         var connectedAccessibilityID: String { "device-connected-\(id)" }
+        /// `device-push-<device id>`, on the push state (title + last delivery).
+        var pushAccessibilityID: String { "device-push-\(id)" }
     }
 
     static let connectedText = String(localized: "Connected")
@@ -53,7 +58,8 @@ struct DevicesPaneModel {
                 added: Self.addedCaption(device.addedAt, locale: locale, timeZone: timeZone),
                 lastSeen: Self.lastSeenCaption(device.lastSeen, now: now, locale: locale),
                 isConnected: device.connected == true, isCurrent: device.isCurrent == true,
-                kind: Self.kindText(device.kind), symbol: Self.symbol(device.kind)
+                kind: Self.kindText(device.kind), symbol: Self.symbol(device.kind),
+                push: device.push != nil || device.kind == .ios ? PushDeliveryPresentation(device.push, now: now, locale: locale) : nil
             )
         }
         status = Self.statusText(remoteStatus)
@@ -190,11 +196,49 @@ struct DeviceRow: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            if let push = row.push { pushLine(push) }
         }
         .padding(.vertical, Spacing.xs)
         // A join can flip it twice in quick succession (the invited handshake's connection, then the paired one).
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: row.isConnected)
         // `.contain`, not `.combine`: the "Connected" caption keeps its own identifier.
         .accessibilityElement(children: .contain)
+    }
+
+    /// Push state (#1131): what the host holds for the device and how its last push went.
+    private func pushLine(_ push: PushDeliveryPresentation) -> some View {
+        let text = push.detail.map { "\(push.title) · \($0)" } ?? push.title
+        return Text(verbatim: text)
+            .font(.caption)
+            .foregroundStyle(push.isProblem ? Color.statusWaitingText : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(row.pushAccessibilityID)
+    }
+}
+
+/// "Send Test Notification" for one device (#1131) and the outcome under it.
+struct DevicePushTestButton: View {
+    let row: DevicesPaneModel.Row
+    let model: PushTestModel
+    let store: DaemonStore
+    let disabled: Bool
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: Spacing.xs) {
+            Button(model.buttonTitle(for: row.id)) {
+                let (model, store, id) = (model, store, row.id)
+                Task { await model.send(deviceID: id) { try await store.sendPushTest(deviceID: $0) } }
+            }
+            .disabled(disabled || model.isSending(row.id))
+            .accessibilityIdentifier("device-push-test-\(row.id)")
+            if let result = model.result(for: row.id) {
+                Text(verbatim: result.text)
+                    .font(.caption)
+                    .foregroundStyle(result.isProblem ? Color.statusWaitingText : Color.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("device-push-test-result-\(row.id)")
+            }
+        }
     }
 }

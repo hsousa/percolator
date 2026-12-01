@@ -11,6 +11,9 @@ public enum NotificationKind: String, Codable, CaseIterable, Sendable {
     case reportedDone, reportedBlocked, reportedFailed
     /// The session's agent handed the next step to the person (`SessionOutcomeState.handoff`). Added in 159 (#1120).
     case reportedHandoff
+    /// A test push (`push.test`, 162, #1131): only phone pushes carry it, never a `notification` envelope or the policy.
+    /// Phones never filter it by kind group (mute still applies).
+    case test
 }
 
 /// `notifications.subscribe`: the kinds this connection wants pushed as `notification` envelopes (empty = unsubscribe)

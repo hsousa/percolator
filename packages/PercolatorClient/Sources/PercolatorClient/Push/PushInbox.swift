@@ -112,7 +112,8 @@ public struct PushInbox: Sendable {
         guard version == 1 else { return .drop(.unsupportedVersion) }
         guard let alert = try? PercolatorJSON.decoder().decode(PushAlert.self, from: opened.json) else { return .drop(.unreadable) }
         guard settings.enabled else { return .drop(.disabled) }
-        guard settings.kinds.contains(alert.kind) else { return .drop(.kindOff) }
+        // A test push (#1131) is never filtered by kind group: it checks that pushes arrive at all.
+        guard alert.kind == .test || settings.kinds.contains(alert.kind) else { return .drop(.kindOff) }
         guard !settings.mutedHosts.contains(opened.host.id) else { return .drop(.muted) }
         guard now.timeIntervalSince(alert.sentAt) <= Self.maxAge else { return .drop(.stale) }
         return .show(PushNotice(host: opened.host.id, alert: alert))
@@ -190,8 +191,10 @@ public struct PushNotice: Equatable, Sendable {
     public var title: String { alert.title }
     public var subtitle: String? { alert.subtitle }
     public var body: String { alert.body }
-    /// One thread per session (the decrypted id, not the relay's hint).
-    public var threadIdentifier: String { alert.sessionID.description }
+    /// One thread per session (the decrypted id, not the relay's hint); test pushes (no session) share one.
+    public var threadIdentifier: String { alert.sessionID?.description ?? Self.testThread }
+
+    static let testThread = "test"
 
     public var categoryIdentifier: String? {
         guard alert.kind == .waiting else { return nil }
@@ -208,10 +211,9 @@ public struct PushNotice: Equatable, Sendable {
     }
 
     public var userInfo: [String: String] {
-        var info = [
-            Self.hostKey: Self.hostValue(host), Self.sessionKey: alert.sessionID.description,
-            Self.notificationKey: alert.notificationID,
-        ]
+        var info = [Self.hostKey: Self.hostValue(host), Self.notificationKey: alert.notificationID]
+        // A test push has no session: a tap only opens the app.
+        if let session = alert.sessionID { info[Self.sessionKey] = session.description }
         if let approval = alert.approval {
             info[Self.agentKey] = approval.agent.description
             info[Self.requestKey] = approval.request

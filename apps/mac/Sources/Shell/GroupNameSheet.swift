@@ -3,78 +3,6 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// What the New Group / Rename Group sheet does (#304).
-struct GroupNameRequest: Identifiable, Hashable {
-    enum Mode: Hashable {
-        /// A new group, moving `project` into it when one is given.
-        case create(project: ProjectID?)
-        /// Renames group `id`, which is called `current` now.
-        case rename(GroupID, current: String)
-    }
-
-    let id = UUID()
-    let mode: Mode
-
-    /// True once what it names is gone (removed here or by another client): a rename's group, or the project a create
-    /// would move in. The sheet then closes instead of sending a request the daemon refuses.
-    func isStale(groups: [GroupID], projects: [ProjectID]) -> Bool {
-        switch mode {
-        case .create(let project): project.map { !projects.contains($0) } ?? false
-        case .rename(let group, _): !groups.contains(group)
-        }
-    }
-}
-
-/// The New Group / Rename Group name rules (#304), mirroring the daemon's: a name is trimmed, may not be empty, and may
-/// not equal another group's name ignoring case (a rename may keep its own name in another case). Pure.
-enum GroupNameRules {
-    enum Problem: Equatable {
-        case empty
-        case duplicate
-    }
-
-    /// The groups' names in `layout`.
-    static func names(in layout: SidebarLayout, excluding excluded: GroupID? = nil) -> [String] {
-        layout.entries.compactMap { entry in
-            if case .group(let group) = entry, group.id != excluded { group.name } else { nil }
-        }
-    }
-
-    /// Why `name` can't be used, nil when it can. `existing` are the other groups' names.
-    static func problem(_ name: String, existing: [String]) -> Problem? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .empty }
-        let key = trimmed.lowercased()
-        return existing.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key } ? .duplicate : nil
-    }
-
-    /// The inline message for `problem`; an empty name says nothing until the field was edited (`edited`).
-    static func message(for problem: Problem?, edited: Bool) -> String? {
-        switch problem {
-        case .empty: edited ? String(localized: "Enter a name for the group.") : nil
-        case .duplicate: String(localized: "A group with this name already exists.")
-        case nil: nil
-        }
-    }
-
-    /// The top-level index a new group containing `project` takes: where the project (or its group) is now; nil = the end.
-    ///
-    /// `layout` is the daemon's effective layout; the op indexes the manual order. Under Manual they agree. Under
-    /// Alphabetical group entries keep their manual slots, so a grouped project's index (its group's) is exact and the new
-    /// group lands right before that group. A loose project's manual slot is unknown here (the daemon sends only the
-    /// sorted layout): the new group still shows in the slot the project showed in (groups keep their slots), but a group
-    /// between the project's manual and shown slot moves by one. Accepted: nothing is lost or misfiled.
-    static func insertionIndex(for project: ProjectID?, in layout: SidebarLayout) -> Int? {
-        guard let project else { return nil }
-        return layout.entries.firstIndex { entry in
-            switch entry {
-            case .project(let id): id == project
-            case .group(let group): group.projectIDs.contains(project)
-            }
-        }
-    }
-}
-
 /// New Group / Rename Group (#304): one name field, Cancel and Create (Rename for a rename). Create stays disabled with
 /// an inline message for an empty or duplicate name; a refusal shows the daemon's text and keeps the sheet open.
 struct GroupNameSheet: View {
@@ -164,19 +92,12 @@ struct GroupNameSheet: View {
 
     private func save() {
         guard problem == nil, !isSaving else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let store = host.store
+        let store = host.store, request = request, name = name
         isSaving = true
         Task {
             defer { isSaving = false }
             do {
-                switch request.mode {
-                case .create(let project):
-                    let index = GroupNameRules.insertionIndex(for: project, in: store.sidebar)
-                    _ = try await store.createGroup(name: trimmed, containing: project.map { [$0] } ?? [], at: index)
-                case .rename(let id, _):
-                    _ = try await store.applySidebar([.renameGroup(id, name: trimmed)])
-                }
+                try await GroupNameRules.save(request, name: name, store: store)
                 dismiss()
             } catch {
                 errorMessage = ErrorMessage.text(for: error)

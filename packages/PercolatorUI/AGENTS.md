@@ -77,9 +77,10 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Header `+` = `SidebarAddIcon`, `.plain`; project/group rows share the trailing padding.
 - Draw `SidebarRowContent.displayGlyph`, never `glyph` (#924: build/queue = UI layer; priority in `ui.md`). No activity icons at the trailing edge.
 - Hierarchy (#704): nesting/rollup/detach rules pure in Client (`SidebarModel`, `DetachConfirmation`); ids: same doc.
+- Organize (#509): drop/reorder/group rules both apps share = `Sidebar/Organize/`; hosts keep only gestures. Read `ui.md` Sidebar organize before changing them.
 - Spinner = CA rotation (`GlyphSpinnerArc`, #641), never per-frame SwiftUI.
 - A11y: text block = `SidebarRowLeaf`, always `.ignore` with combined label/id/value/help, never flips type; controls are siblings (approval buttons below, header `+` in an overlay over a hidden slot copy, chevron `project-collapse-<name>`). `ProjectTile(accessibilityID:)` value element must be `.isStaticText` or XCUITest reads "".
-- `ProjectTile` image keys include host+project+pixels+token (tokens collide across projects/hosts); preview decodes under a distinct `preview\n...` key. Decoded images live in `DecodedImageLRU` (count-bounded), never `NSCache` (evicts at will; a preview without bytes relies on a hit, #593).
+- `ProjectTile` images: keys/cache in `ui.md` Sidebar geometry; never `NSCache` (#593).
 
 ## Palette (`Palette/`)
 - Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views. Host gaps (#1082): `PaletteActions.capabilities` (no no-op rows); `CommandContext.unsupported` via `AppCommand.isAvailable(in:)`.

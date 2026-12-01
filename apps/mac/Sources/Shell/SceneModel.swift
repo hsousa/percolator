@@ -186,16 +186,14 @@ final class SceneModel {
     func projectAdded(_ project: Project, into group: GroupID?, store: DaemonStore) {
         show(project: project, layout: store.sidebar, projects: store.projects)
         guard let group else { return }
-        let members = store.sidebar.entries.lazy.compactMap { entry -> SidebarGroup? in
-            if case .group(let found) = entry, found.id == group { found } else { nil }
-        }.first?.projectIDs
-        guard let members, !members.contains(project.id) else { return }
+        let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
+        guard !ops.isEmpty else { return }
         // Open now: `show(project:)` ran before the move lands, so it can't expand a group the project isn't in yet.
         withAnimation(Motion.toggle(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) {
             state.setGroup(group, collapsed: false)
         }
         Task {
-            do { _ = try await store.applySidebar([.moveProject(project.id, group: group, index: members.count)]) } catch {
+            do { _ = try await store.applySidebar(ops) } catch {
                 errorMessage = ErrorMessage.text(for: error)
             }
         }

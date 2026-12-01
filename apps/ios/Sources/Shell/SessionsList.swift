@@ -19,11 +19,17 @@ struct SessionsList: View {
     let newSession: (ProjectID) -> Void
     /// The row menu's Rename…, Fork… and Archive (#1084, the shell's palette).
     let menu: SessionRowMenu
+    /// A group header's Add Project… (#509): the palette's Add Project page, joining that group.
+    let addProject: (GroupID) -> Void
 
     @State private var query = ""
     /// A detach awaiting the person's answer (#704), from a child row's long-press menu.
     @State private var detaching: DetachConfirmation?
     @State private var errorText: String?
+    /// New Group / Rename Group (#509).
+    @State private var groupName: GroupNameRequest?
+    /// A refused `sidebar.apply` (#509).
+    @State private var organizeError: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 100 at the default text size, following the body style: the rows' tile, glyph and tree columns scale with it.
     @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 100
@@ -57,9 +63,15 @@ struct SessionsList: View {
             row.git?.branch ?? store.session(row.id).flatMap(SidebarRowInputs.fallbackBranch(of:))
         }
         // Flat, as the Mac sidebar (#976): group headers, project headers and session rows, no cards or separators; air
-        // above a group header and above a project that follows another.
-        let cards = SidebarModel.cards(items)
-        return List(selection: $scene.selection) {
+        // above a group header and above a project that follows another. ONE ForEach (#509): the List's own long-press
+        // reorder (`onMove`) moves a row among all of them, mapped to the daemon's order by `SidebarDrop`.
+        let rows = SidebarRow.rows(of: items)
+        let sections = Dictionary(
+            items.compactMap { item in if case .project(let section) = item { (section.id, section) } else { nil } },
+            uniquingKeysWith: { first, _ in first })
+        let layout = store.sidebar
+        let drag = SidebarRowDrag(layout: layout, rows: rows.map(\.slot), enabled: !searching, organize: organize(store))
+        let list = List(selection: $scene.selection) {
             // Agents' plans to start child sessions (#1069): the person answers here, oldest first (the Mac shows the card
             // in the asking session's surface).
             if !store.pendingSpawnPlans.isEmpty {
@@ -84,29 +96,13 @@ struct SessionsList: View {
                 }
                 .accessibilityIdentifier("held-messages")
             }
-            ForEach(cards) { card in
-                switch card {
-                case .group(let group, let members):
-                    // Search ignores collapse: a toggle then would change nothing visible.
-                    GroupHeaderButton(header: group) { toggle(group) }
-                        .disabled(searching)
-                        .modifier(FlatRow(topSpace: card.id == cards.first?.id ? 0 : Spacing.m))
-                        .selectionDisabled()
-                    ForEach(members) { section in
-                        ProjectRows(
-                            section: section, store: store, icons: icons, followsAnotherProject: section.id != members.first?.id,
-                            actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
-                        )
-                    }
-                case .project(let section):
-                    ProjectRows(
-                        section: section, store: store, icons: icons, followsAnotherProject: card.id != cards.first?.id,
-                        actions: rowActions, searching: searching, besideDetail: besideDetail, selected: scene.selection
-                    )
-                }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                listRow(row, previous: index > 0 ? rows[index - 1] : nil, sections: sections, store: store, drag: drag, searching: searching)
             }
+            .onMove { from, to in move(from, to: to, rows: rows, layout: layout, store: store) }
         }
         .listStyle(.plain)
+        return organizing(list, store: store)
         // The tree's rows set their own height (`SidebarGeometry`): the List's floor would pad them apart.
         .environment(\.defaultMinListRowHeight, geometry.sessionMinHeight)
         .environment(\.sidebarGeometry, geometry)
@@ -184,6 +180,92 @@ struct SessionsList: View {
         return nil
     }
 
+    /// The list's organizing layer (#509): the sort menu, the group sheet and its alert.
+    private func organizing(_ list: some View, store: DaemonStore) -> some View {
+        list
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                SidebarSortMenu(store: store, apply: organize(store).apply)
+            }
+        }
+        .sheet(item: $groupName) { request in
+            GroupNameSheet(request: request, store: store)
+        }
+        // A group (rename) or project (create) gone here or elsewhere closes the sheet naming it.
+        .onChange(of: SidebarPresenceKey(store: store)) { _, key in
+            if let request = groupName, request.isStale(groups: key.groups, projects: key.projects) { groupName = nil }
+        }
+        .alert(
+            "Couldn't Change the List", isPresented: Binding(get: { organizeError != nil }, set: { if !$0 { organizeError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(organizeError ?? "")
+        }
+    }
+
+    /// The organizing controls' actions (#509): one `sidebar.apply` at a time (`applySidebar` chains them), a refusal in
+    /// the list's alert.
+    private func organize(_ store: DaemonStore) -> SidebarOrganizeActions {
+        SidebarOrganizeActions(
+            apply: { ops in
+                guard !ops.isEmpty else { return }
+                Task {
+                    do { _ = try await store.applySidebar(ops) } catch { organizeError = ErrorMessage.text(for: error) }
+                }
+            },
+            nameGroup: { groupName = $0 },
+            addProject: addProject
+        )
+    }
+
+    /// One row of the flat list (#976, #509): a group header, a project header or a session row, each with its long-press
+    /// menu and Move Up / Move Down; only rows whose kind can move under the sort (and not while searching) drag.
+    @ViewBuilder
+    private func listRow(
+        _ row: SidebarRow, previous: SidebarRow?, sections: [ProjectID: SidebarModel.ProjectSection], store: DaemonStore,
+        drag: SidebarRowDrag, searching: Bool
+    ) -> some View {
+        switch row {
+        case .group(let group):
+            // Search ignores collapse: a toggle then would change nothing visible.
+            GroupHeaderButton(header: group) { toggle(group) }
+                .disabled(searching)
+                .contextMenu {
+                    GroupMenuItems(header: group, actions: drag.organize)
+                    DragDisabledNote(kind: .group, layout: drag.layout)
+                }
+                .modifier(SidebarRowMoving(id: row.id, drag: drag))
+                .modifier(FlatRow(topSpace: previous == nil ? 0 : Spacing.m))
+                .selectionDisabled()
+        case .project(let section):
+            ProjectHeaderItem(
+                section: section, store: store, icons: icons, actions: rowActions, drag: drag, searching: searching,
+                besideDetail: besideDetail, selected: scene.selection,
+                // Air above a project that follows another (or another group's rows); none right under its own header.
+                topSpace: previous.map { if case .group(let header) = $0, header.id == section.group?.id { 0 } else { Spacing.m } } ?? 0
+            )
+        case .session(let sessionRow, let project, _, _, _):
+            if let section = sections[project] {
+                SessionRow(row: sessionRow, section: section, store: store, actions: rowActions, drag: drag)
+                    .tag(SceneSelection.session(sessionRow.id))
+                    .modifier(SidebarRowMoving(id: row.id, drag: drag))
+                    .modifier(FlatRow(besideDetail: besideDetail, selected: scene.selection == .session(sessionRow.id)))
+            }
+        }
+    }
+
+    /// The List's reorder (#509, group and project headers only): row `from` dropped before row `to` (the end past the
+    /// last) sends `SidebarDrop`'s ops (none for a move the rules ignore); the list shows the daemon's order once its
+    /// `sidebar` event lands.
+    private func move(
+        _ from: IndexSet, to: Int, rows: [SidebarRow], layout: SidebarLayout, store: DaemonStore
+    ) {
+        guard let index = from.first, rows.indices.contains(index) else { return }
+        let before = to < rows.count ? rows[to].id : nil
+        organize(store).apply(SidebarDrop.ops(dragging: rows[index].id, at: .before(before), rows: rows.map(\.slot), layout: layout))
+    }
+
     private func toggle(_ group: SidebarModel.GroupHeader) {
         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
             scene.setGroup(group.id, collapsed: !group.isCollapsed)
@@ -236,39 +318,37 @@ private struct GroupHeaderButton: View {
     }
 }
 
-/// A project's header row and its session rows (none while collapsed). `followsAnotherProject`: air above its header
-/// sets it apart. `searching`: the search ignores collapse, so the header offers none.
-private struct ProjectRows: View {
+/// A project's header row (#892: it opens the project page) with its long-press menu (#509): New Session, Move to Group ▸.
+/// `searching`: the search ignores collapse, so the header offers none.
+private struct ProjectHeaderItem: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let icons: ProjectIconCache?
-    let followsAnotherProject: Bool
     let actions: SessionRowActions
+    let drag: SidebarRowDrag
     let searching: Bool
     let besideDetail: Bool
     let selected: SceneSelection?
+    /// Air above the header, outside its selection wash.
+    let topSpace: CGFloat
 
     var body: some View {
         // Nothing to collapse in a project without sessions (a key it kept hides nothing).
         let canCollapse = !searching && !section.rows.isEmpty
         let collapsed = canCollapse && section.isCollapsed
-        // The header opens the project page (#892); the project's sessions follow it.
         ProjectHeaderRow(
             section: section, store: store, icons: icons, collapsed: collapsed,
             toggle: canCollapse ? { actions.toggleProject(section.id, !collapsed) } : nil,
             newSession: { actions.newSession(section.id) }
         )
-            .modifier(
-                FlatRow(
-                    besideDetail: besideDetail, selected: selected == .project(section.id),
-                    topSpace: followsAnotherProject ? Spacing.m : 0
-                )
-            )
-        ForEach(collapsed ? [] : section.visibleRows) { row in
-            SessionRow(row: row, section: section, store: store, actions: actions)
-                .tag(SceneSelection.session(row.id))
-                .modifier(FlatRow(besideDetail: besideDetail, selected: selected == .session(row.id)))
-        }
+            .contextMenu {
+                Button("New Session", systemImage: "square.and.pencil") { actions.newSession(section.id) }
+                    .accessibilityIdentifier("project-menu-new-session")
+                MoveToGroupItems(project: section.id, layout: drag.layout, actions: drag.organize)
+                DragDisabledNote(kind: .project, layout: drag.layout)
+            }
+            .modifier(SidebarRowMoving(id: .project(section.id), drag: drag))
+            .modifier(FlatRow(besideDetail: besideDetail, selected: selected == .project(section.id), topSpace: topSpace))
     }
 }
 
@@ -360,6 +440,7 @@ private struct SessionRow: View {
     let section: SidebarModel.ProjectSection
     let store: DaemonStore
     let actions: SessionRowActions
+    let drag: SidebarRowDrag
     @Environment(\.sidebarGeometry) private var geometry
     /// The row's width, so the long-press preview matches it.
     @State private var width: CGFloat?
@@ -385,16 +466,22 @@ private struct SessionRow: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .contextMenu {
             menuItems(session)
+            SessionMoveItems(id: row.id, drag: drag)
+            DragDisabledNote(kind: .session, layout: drag.layout)
         } preview: {
-            // The lifted cell would carry the tree lines cut at the row's edges and the list's selection wash: the
-            // preview is the row alone, its glyph at the project's leading edge.
-            SidebarSessionRowView(
-                content: content, providerBadge: badge,
-                leadingInset: leading + geometry.glyph + geometry.titleGap
-            )
-            .frame(width: width)
-            .background(Color(uiColor: .systemBackground))
+            lifted(content: content, badge: badge)
         }
+    }
+
+    /// The lifted cell would carry the tree lines cut at the row's edges and the list's selection wash: the preview is
+    /// the row alone, its glyph at the project's leading edge.
+    private func lifted(content: SidebarRowContent, badge: ProviderBadge.Label?) -> some View {
+        SidebarSessionRowView(
+            content: content, providerBadge: badge,
+            leadingInset: geometry.projectLeading + geometry.glyph + geometry.titleGap
+        )
+        .frame(width: width)
+        .background(Color(uiColor: .systemBackground))
     }
 
     @ViewBuilder

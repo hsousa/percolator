@@ -219,9 +219,11 @@ import UIKit
                 }))
     }
 
-    /// Add Project's page (#1084, the add half of #508): what it adds (or shows) is selected and the palette closes. Nil
-    /// while the host isn't connected (nothing to browse).
-    func addProject(on host: HostRef) -> PalettePage? {
+    /// Add Project's page (#1084, the add half of #508): what it adds (or shows) is selected and the palette closes; from
+    /// a group header's menu (#509) it joins that group (opened). Nil while the host isn't connected (nothing to browse).
+    func addProject(on host: HostRef) -> PalettePage? { addProject(on: host, group: nil) }
+
+    func addProject(on host: HostRef, group: GroupID?) -> PalettePage? {
         guard let connection = shell.connection(host), case .connected = connection.store.connection else { return nil }
         shell.showHost(host)
         let store = connection.store, shell = shell
@@ -233,6 +235,13 @@ import UIKit
         draft.onAdded = { project in
             if shell.shownHost?.ref == host { shell.scene.selectedProject = project.id }
             shell.closePalette()
+            guard let group else { return }
+            let ops = MoveToGroupMenu.opsAdding(project.id, to: group, in: store.sidebar)
+            guard !ops.isEmpty else { return }
+            if shell.shownHost?.ref == host { shell.scene.setGroup(group, collapsed: false) }
+            Task {
+                do { _ = try await store.applySidebar(ops) } catch { shell.showError(ErrorMessage.text(for: error)) }
+            }
         }
         return AddProjectPage.make(draft)
     }

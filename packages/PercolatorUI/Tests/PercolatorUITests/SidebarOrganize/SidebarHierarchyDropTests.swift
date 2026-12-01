@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 import Testing
-@testable import Percolator_Dev
+@testable import PercolatorUI
 
 /// Sidebar drops with nested child rows (#704): reordering inside a run, the drop that detaches, top-level moves that
 /// never land inside someone else's run.
@@ -138,5 +138,44 @@ import Testing
         var layout = Self.layout
         layout.sessionSort = .recentActivity
         #expect(SidebarDrop.ops(dragging: .session(Self.c1), before: .session(Self.p), rows: Self.rows, layout: layout).isEmpty)
+    }
+
+    // MARK: The question a detaching drop asks (both apps)
+
+    /// The sections the rows come from: a's sessions, c1 and c2 children of p.
+    private var sections: [SidebarModel.ProjectSection] {
+        let project = Project(id: Self.a, name: "a", path: "/a", isGitRepository: true)
+        let sessions = [Self.p, Self.x, Self.y, Self.c1, Self.c2].map { id in
+            var session = Session(
+                id: id, projectID: Self.a, name: id.local, workspace: .root, status: .idle, agents: [],
+                createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+            )
+            if id == Self.c1 || id == Self.c2 { session.parentID = Self.p }
+            return session
+        }
+        return SidebarModel(projects: [project], sessions: sessions, layout: Self.layout).sections
+    }
+
+    @Test func aDetachingDropAsksWithTheMoveItWouldMake() throws {
+        let hover = SidebarDrop.Hover.before(.session(Self.p))
+        let confirmation = try #require(SidebarDrop.detachConfirmation(
+            for: .session(Self.c2), at: hover, rows: Self.rows, layout: Self.layout, sections: sections))
+        #expect(confirmation.child == Self.c2)
+        #expect(confirmation.parentName == "p")
+        #expect(confirmation.placement == ops(Self.c2, before: Self.p))
+    }
+
+    @Test func aDropThatKeepsTheChildInItsRunOrIsNoChildAsksNothing() {
+        let detach = { (dragged: SidebarRowID, before: SidebarRowID?, layout: SidebarLayout) in
+            SidebarDrop.detachConfirmation(for: dragged, at: .before(before), rows: Self.rows, layout: layout, sections: self.sections)
+        }
+        #expect(detach(.session(Self.c2), .session(Self.c1), Self.layout) == nil, "a reorder inside the run")
+        #expect(detach(.session(Self.y), .session(Self.p), Self.layout) == nil, "not a child")
+        var recent = Self.layout
+        recent.sessionSort = .recentActivity
+        #expect(detach(.session(Self.c2), .session(Self.p), recent) == nil, "no session drag under recent activity")
+        #expect(SidebarDrop.detachConfirmation(
+            for: .session(Self.c2), at: .intoGroup(GroupID(host: Self.host, local: "g")), rows: Self.rows, layout: Self.layout,
+            sections: sections) == nil)
     }
 }

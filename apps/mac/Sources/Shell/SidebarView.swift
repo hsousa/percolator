@@ -612,25 +612,12 @@ struct SidebarView: View {
         if let clicked = SidebarDrop.slippedClick(dragging: item.id, releasedOver: hit) { return select(clicked) }
         guard let hover = SidebarDrop.hover(dragging: item.id, over: hit.row, fraction: hit.fraction, rows: rows) else { return }
         // A child dropped outside its parent's run detaches: asked first, nothing moves until the person confirms.
-        if let confirmation = detachConfirmation(for: item.id, at: hover, rows: rows, layout: layout, sections: sections) {
+        if let confirmation = SidebarDrop.detachConfirmation(
+            for: item.id, at: hover, rows: rows, layout: layout, sections: Array(sections.values)) {
             scene.confirmingDetach = confirmation
             return
         }
         apply(SidebarDrop.ops(dragging: item.id, at: hover, rows: rows, layout: layout))
-    }
-
-    /// The question for a drop that would detach a child (`SidebarDrop.Target.detach`); nil for any other drop.
-    private func detachConfirmation(
-        for dragged: SidebarRowID, at hover: SidebarDrop.Hover, rows: [SidebarDrop.Slot], layout: SidebarLayout,
-        sections: [ProjectID: SidebarModel.ProjectSection]
-    ) -> DetachConfirmation? {
-        guard case .session(let id) = dragged, case .before(let before) = hover, SidebarDrop.canDrag(.session, in: layout),
-              let target = SidebarDrop.target(dragging: dragged, before: before, rows: rows, layout: layout), target.detaches,
-              let row = sections.values.lazy.compactMap({ $0.rows.first { $0.id == id } }).first,
-              let parentName = row.parentName else { return nil }
-        return DetachConfirmation(
-            child: id, childName: row.name, parentName: parentName, placement: SidebarDrop.ops(dragging: dragged, to: target, layout: layout)
-        )
     }
 
     /// Selects what a click on `row` would: a session, or a project header's page (#892).

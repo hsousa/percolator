@@ -228,7 +228,10 @@ struct ShellView: View {
             SessionsList(
                 host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: pickingScene,
                 device: UIDevice.current.model, besideDetail: sizeClass != .compact,
-                newSession: { openNewSession(in: $0) }, menu: sessionMenu(on: host.ref)
+                newSession: { openNewSession(in: $0) }, menu: sessionMenu(on: host.ref),
+                addProject: { group in
+                    if let page = IOSPaletteActions(shell: paletteShell).addProject(on: host.ref, group: group) { openPalette(on: page) }
+                }
             )
                 // A host switch starts a fresh list (no search carried over).
                 .id(host.ref)

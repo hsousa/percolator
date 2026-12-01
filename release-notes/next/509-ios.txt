@@ -1,0 +1,1 @@
+NEW ios: The sessions list can be organized: create, rename and delete groups, move projects into them, sort the list, and drag projects and groups to reorder them. Sessions reorder with Move Up and Move Down in their menu. (#509)

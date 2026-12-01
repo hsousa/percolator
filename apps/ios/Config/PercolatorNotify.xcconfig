@@ -1,0 +1,18 @@
+#include "Flavor.xcconfig"
+
+// Target PercolatorNotify: the notification service extension (#1129, ADR 0033): decrypts relay pushes. Links Client and
+// Protocol only (memory: a service extension gets ~24 MB). `AppFlavor.swift` is shared from Sources.
+
+INFOPLIST_FILE = NotificationService/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+PRODUCT_NAME = PercolatorNotify
+PRODUCT_MODULE_NAME = PercolatorNotify
+PRODUCT_BUNDLE_IDENTIFIER = $(PERCOLATOR_APP_ID).notify
+TARGETED_DEVICE_FAMILY = 1,2
+SUPPORTS_MACCATALYST = NO
+CODE_SIGN_IDENTITY = iPhone Developer
+SKIP_INSTALL = YES
+APPLICATION_EXTENSION_API_ONLY = YES
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/Frameworks @executable_path/../../Frameworks
+CODE_SIGN_ENTITLEMENTS[config=Debug] = Config/NotifyDebug.entitlements
+CODE_SIGN_ENTITLEMENTS[config=Release] = Config/NotifyRelease.entitlements

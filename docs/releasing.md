@@ -156,7 +156,7 @@ fragments. Design: `docs/adr/0002-ios-client-architecture.md`.
 | | Release | Debug |
 |---|---|---|
 | App ID | `com.butitworks.percolator.ios` | `com.butitworks.percolator.ios.debug` |
-| Extensions (reserved) | `<app id>.share`, `.widgets` (widgets + Live Activities), `.intents` | same, under the Debug id |
+| Extensions | `<app id>.notify` (notification service, #1129); reserved: `.share`, `.widgets` (widgets + Live Activities), `.intents` | same, under the Debug id |
 | App Group | `group.com.butitworks.percolator.ios` | `group.com.butitworks.percolator.ios.debug` |
 | Keychain access group | `$(AppIdentifierPrefix)com.butitworks.percolator.ios` | `$(AppIdentifierPrefix)com.butitworks.percolator.ios.debug` |
 | App Store Connect record | "Percolator: Agentic IDE" ("Percolator" is taken), app id `6833256273`, SKU `PERCOLATOR-IOS` | none (development signing only) |
@@ -172,12 +172,12 @@ through the `asc` CLI (Homebrew) where the public API allows it; the rest needs 
 (`asc web auth login --apple-id <apple id>` in a real terminal: interactive password + 2FA, Account Holder or Admin;
 no provider flag, the account has one).
 
-1. **App IDs** (public API): the 8 ids above, `asc bundle-ids create --identifier <id> --name "Percolator iOS …"`.
-   Capabilities: App Groups on all 8, Push Notifications on the two app ids (reserved for #281),
+1. **App IDs** (public API): the 10 ids above (`.notify` added in #1124), `asc bundle-ids create --identifier <id> --name "Percolator iOS …"`.
+   Capabilities: App Groups on all 10, Push Notifications and Time Sensitive Notifications on the two app ids,
    `asc bundle-ids capabilities add --bundle <resource id> --capability APP_GROUPS|PUSH_NOTIFICATIONS`.
 2. **App Groups** (web session): `asc web app-groups create --name … --identifier group.com.butitworks.percolator.ios[.debug] --confirm`,
    then `asc web app-groups assign --group <group resource id> --bundle-id <bundle resource id> --confirm` for each of
-   the flavor's 4 ids.
+   the flavor's 5 ids.
 3. **App record** (web session): `asc web apps create --name "Percolator: Agentic IDE" --bundle-id com.butitworks.percolator.ios --sku PERCOLATOR-IOS --auto-rename=false`.
    Then an internal TestFlight group with the developer's Apple ID: `asc testflight groups …` / `asc testflight testers …`.
 4. **API key**: an App Store Connect *Team* key with the App Manager role (Users and Access > Integrations > App Store
@@ -205,5 +205,9 @@ no provider flag, the account has one).
   (`Config/Release.entitlements`); the Push capability is on both App IDs, automatic signing adds it to the profiles.
   Info.plist `PercolatorPushRelay` = `PERCOLATOR_PUSH_RELAY` (`https://push.butitworks.com`), `PercolatorPushTopic` =
   the bundle id. Debug registers at the relay with `sandbox: true`, Release with `false`.
+  `com.apple.developer.usernotifications.time-sensitive` on the app (both flavors, #1129; the API can't add the
+  capability: automatic signing does, else tick Time Sensitive Notifications on the App ID in the portal).
+  `UIBackgroundModes` `remote-notification` (the silent `/clear`). The `.notify` extension (`PercolatorNotify`,
+  `Config/PercolatorNotify.xcconfig`) has App Group + keychain group only; flavor ids shared via `Config/Flavor.xcconfig`.
 - **Device name:** no `com.apple.developer.device-information.user-assigned-device-name` entitlement (`UIDevice.name`
   stays generic); the person names the device at pairing (`HostsStore(deviceName:)`).

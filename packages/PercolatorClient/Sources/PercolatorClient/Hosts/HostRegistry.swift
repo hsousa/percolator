@@ -30,7 +30,18 @@ public enum HostRegistryLoadProblem: Equatable, Sendable {
 /// under `headers.<hostID>`, never in the file.
 @MainActor
 public final class HostRegistry {
-    private static let schemaVersion = 1
+    private nonisolated static let schemaVersion = 1
+
+    /// The ids of the hosts `file` lists, read without loading a registry (the notification extension, #1129): a
+    /// missing, unreadable or newer file lists none. Entries the registry would drop may be listed: only keys found
+    /// for them are used.
+    public nonisolated static func storedIDs(file: URL) -> [String] {
+        guard let data = try? Data(contentsOf: file),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let version = root["version"] as? Int, version <= schemaVersion,
+              let entries = root["hosts"] as? [Any] else { return [] }
+        return entries.compactMap { ($0 as? [String: Any])?["id"] as? String }
+    }
     /// Routes kept per host.
     public static let maxRoutes = 8
     /// How many of a welcome's routes are looked at, at most (a hostile host can't make a merge do unbounded work).

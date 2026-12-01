@@ -39,7 +39,7 @@ public final class PushRelayRegistration {
     }
 
     /// The keychain account of the stored credentials.
-    public static let account = "push.relay"
+    public nonisolated static let account = "push.relay"
     /// A week (#1128): keeps the id well inside the relay's 60 days.
     public static let refreshInterval: Duration = .seconds(7 * 24 * 3600)
     /// After a failed register, the next try (the run loop's).

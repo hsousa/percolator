@@ -87,7 +87,7 @@ import Testing
     }
 }
 
-/// The real Debug app hosting these tests: its Info.plist and entitlements agree with `Config/PercolatorCompanion.xcconfig`'s Debug flavor.
+/// The real Debug app hosting these tests: its Info.plist and entitlements agree with `Config/Flavor.xcconfig`'s Debug flavor.
 @Suite(.timeLimit(.minutes(1))) struct HostedFlavorTests {
     @Test func theHostIsTheDebugFlavor() throws {
         let flavor = try AppFlavor.current()
@@ -104,6 +104,21 @@ import Testing
         let types = try #require(Bundle.main.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]])
         let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         #expect(schemes == [try AppFlavor.current().urlScheme])
+    }
+
+    /// #1129: the notification service extension ships inside the app with the same flavor (its own Info.plist keys).
+    @Test func theNotificationExtensionIsEmbeddedWithTheAppsFlavor() throws {
+        let url = try #require(Bundle.main.builtInPlugInsURL?.appending(path: "PercolatorNotify.appex"))
+        let notify = try #require(Bundle(url: url))
+        #expect(notify.bundleIdentifier == "com.butitworks.percolator.ios.debug.notify")
+        #expect(try AppFlavor.current(bundle: notify) == AppFlavor.current())
+        let point = (notify.infoDictionary?["NSExtension"] as? [String: Any])?["NSExtensionPointIdentifier"] as? String
+        #expect(point == "com.apple.usernotifications.service")
+    }
+
+    /// #1129: the silent `/clear` push wakes the app.
+    @Test func remoteNotificationsWakeTheApp() {
+        #expect((Bundle.main.infoDictionary?["UIBackgroundModes"] as? [String])?.contains("remote-notification") == true)
     }
 
     /// The App Group entitlement is wired: the container exists (else `HostStorage.appGroup` throws at launch).

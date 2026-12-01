@@ -261,7 +261,7 @@ actor PushSender {
     }
 
     private func clear(_ ids: [String], on target: Target) async {
-        let clear = PushClear(hostID: hostID, notificationIDs: ids, needsYouCount: needsYouCount)
+        let clear = PushClear(hostID: hostID, notificationIDs: ids, needsYouCount: needsYouCount, sentAt: now())
         guard let json = try? PercolatorJSON.encoder().encode(clear),
               let payload = try? PushSeal.seal(json, key: target.key, deviceID: target.relayID) else { return }
         // Errors from `/clear` never forget anything (a clear is a silent push; the next send says the truth).

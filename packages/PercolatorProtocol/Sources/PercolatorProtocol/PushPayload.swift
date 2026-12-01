@@ -128,11 +128,26 @@ public struct PushClear: Codable, Equatable, Sendable {
     public var hostID: String
     public var notificationIDs: [String]
     public var needsYouCount: Int
+    /// When the host sent it (#1129): the phone keeps the newest count of a host (a silent clear may arrive after a newer
+    /// alert). Optional: absent in clears of hosts before it (or malformed) = unordered.
+    public var sentAt: Date?
 
-    public init(hostID: String, notificationIDs: [String], needsYouCount: Int) {
+    public init(hostID: String, notificationIDs: [String], needsYouCount: Int, sentAt: Date? = nil) {
         v = 1
         self.hostID = hostID
         self.notificationIDs = notificationIDs
         self.needsYouCount = needsYouCount
+        self.sentAt = sentAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case v, hostID, notificationIDs, needsYouCount, sentAt }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        v = try container.decode(Int.self, forKey: .v)
+        hostID = try container.decode(String.self, forKey: .hostID)
+        notificationIDs = try container.decode([String].self, forKey: .notificationIDs)
+        needsYouCount = try container.decode(Int.self, forKey: .needsYouCount)
+        sentAt = try? container.decodeIfPresent(Date.self, forKey: .sentAt)
     }
 }

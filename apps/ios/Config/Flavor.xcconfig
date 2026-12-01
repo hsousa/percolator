@@ -1,0 +1,15 @@
+// Flavor settings the app and its extensions share (apps/ios/AGENTS.md): Debug and Release are separate apps. Each
+// target's Info.plist turns them into the `Percolator*` keys `AppFlavor` reads.
+
+PERCOLATOR_APP_ID[config=Debug] = com.butitworks.percolator.ios.debug
+PERCOLATOR_APP_ID[config=Release] = com.butitworks.percolator.ios
+PERCOLATOR_DISPLAY_NAME[config=Debug] = Percolator Dev
+PERCOLATOR_DISPLAY_NAME[config=Release] = Percolator
+PERCOLATOR_APP_GROUP = group.$(PERCOLATOR_APP_ID)
+// Invitation links (Info.plist CFBundleURLTypes): Debug's own scheme, so it never claims Release links.
+PERCOLATOR_URL_SCHEME[config=Debug] = percolator-dev
+PERCOLATOR_URL_SCHEME[config=Release] = percolator
+PERCOLATOR_MAC_APP_NAME[config=Debug] = Percolator Dev
+PERCOLATOR_MAC_APP_NAME[config=Release] = Percolator
+// Push relay (ADR 0033): its https origin (`AppFlavor.pushRelay`). `$()` keeps `//` from starting an xcconfig comment.
+PERCOLATOR_PUSH_RELAY = https:/$()/push.butitworks.com

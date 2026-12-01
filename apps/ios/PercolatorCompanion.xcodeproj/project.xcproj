@@ -33,9 +33,11 @@
       "kind": "group",
       "path": "Config",
       "children": [
+        { "path": "Flavor.xcconfig" },
         { "path": "PercolatorCompanion.xcconfig" },
         { "path": "PercolatorCompanionTests.xcconfig" },
         { "path": "PercolatorCompanionUITests.xcconfig" },
+        { "path": "PercolatorNotify.xcconfig" },
         { "path": "Project.xcconfig" },
       ],
     }, {
@@ -47,15 +49,41 @@
         { "path": "<PROJECT>/../../packages/PercolatorUI" },
       ],
     }, {
+      "kind": "folder",
+      "path": "NotificationService",
+      "target-membership": [
+        "PercolatorNotify",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorNotify",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "path": "../../resources",
       "children": [
         { "path": "Percolator-dev.icon", "target-membership": [ "PercolatorCompanion/resources" ] },
         { "path": "Percolator.icon", "target-membership": [ "PercolatorCompanion/resources" ] },
       ],
-    },
-    { "kind": "folder", "path": "Sources", "target-membership": [ "PercolatorCompanion" ] },
-    {
+    }, {
+      "kind": "folder",
+      "path": "Sources",
+      "target-membership": [
+        "PercolatorCompanion",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "PercolatorNotify",
+          "inclusions": [
+            "AppFlavor.swift",
+          ],
+        },
+      ],
+    }, {
       "kind": "folder",
       "path": "Tests",
       "target-membership": [
@@ -91,6 +119,7 @@
         { "path": "<PRODUCTS>/Percolator Dev.app", "id": "AF1588DCD1088AAA049A5E9C", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/PercolatorCompanionTests.xctest", "id": "41E17DDDB34930D2B42AC95D", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/PercolatorCompanionUITests.xctest", "id": "2E88719675E836EA649FA1E3", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/PercolatorNotify.appex", "id": "C0FFEE000000000000000001", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "PercolatorCompanion/copy/Embed Foundation Extensions", "header-preservation": "remove-on-copy" } ] },
       ],
     },
   ],
@@ -108,11 +137,17 @@
       ],
       "dependencies": [
         { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+        "PercolatorNotify",
       ],
       "build-phases": [
         "compile-sources",
         "resources",
         "frameworks",
+        {
+          "kind": "copy",
+          "name": "Embed Foundation Extensions",
+          "bundle-base-path": "plugins-directory",
+        },
       ],
       "package-product-members": [
         {
@@ -172,6 +207,34 @@
       "build-phases": [
         "compile-sources",
         "resources",
+      ],
+    }, {
+      "name": "PercolatorNotify",
+      "id": "C0FFEE000000000000000007",
+      "product": "Products/PercolatorNotify.appex",
+      "product-type": "app-extension",
+      "legacy-provisioning-style": "automatic",
+      "legacy-team-id": "THP5S299RN",
+      "specialized-configurations": [
+        { "name": "Debug", "file": "Config/PercolatorNotify.xcconfig" },
+        { "name": "Release", "file": "Config/PercolatorNotify.xcconfig" },
+      ],
+      "dependencies": [
+        { "kind": "package", "package": "SwiftLintPlugins", "product-name": "SwiftLintBuildToolPlugin", "product-type": "build-tool-plugin" },
+      ],
+      "build-phases": [
+        "compile-sources",
+        "resources",
+        "frameworks",
+      ],
+      "package-product-members": [
+        {
+          "product-name": "PercolatorClient",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "product-name": "PercolatorProtocol",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
     },
   ],

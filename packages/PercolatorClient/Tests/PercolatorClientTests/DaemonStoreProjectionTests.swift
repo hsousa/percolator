@@ -58,6 +58,9 @@ import PercolatorProtocol
         }
         #expect(store.sessionBadges == Dictionary(uniqueKeysWithValues: live.map { ($0.id, SessionBadgeFacts($0)) }), sourceLocation: sourceLocation)
         #expect(store.notificationFacts == all.mapValues(SessionNotificationFacts.init), sourceLocation: sourceLocation)
+        let sites = Set(store.pendingBrowserApprovals.map(\.sessionID))
+        #expect(
+            store.needsYouCount == live.count { $0.firstPendingRequest != nil || sites.contains($0.id) }, sourceLocation: sourceLocation)
         #expect(Set(store.archivedSessions.map(\.id)) == Set(all.values.filter { $0.status == .archived }.map(\.id)), sourceLocation: sourceLocation)
         #expect(store.archivedSessions.allSatisfy { all[$0.id] == $0 }, sourceLocation: sourceLocation)
         #expect(store.sessionNames == all.mapValues(SessionNameFacts.init), sourceLocation: sourceLocation)
@@ -286,6 +289,47 @@ import PercolatorProtocol
         await waitUntil { store.sessionIDs == replaced }
         #expect(store.liveSessionCount == 2)
         #expect(store.archivedSessions.isEmpty)
+        expectMatchesFullRecomputation(store)
+        await store.stop()
+    }
+
+    /// #1129: the phone's badge share for this host, as the daemon counts it (a pending request or site approval on a
+    /// live session); wakes only when that changes.
+    @Test(.timeLimit(.minutes(1)))
+    func needsYouCountFollowsPendingRequestsAndSiteApprovals() async {
+        let sessions = [Fixtures.session("a", in: Self.project), Fixtures.session("b", in: Self.project)]
+        var h = await connected(sessions: sessions)
+        let store = h.store
+        #expect(store.needsYouCount == 0)
+
+        var waiting = sessions[0]
+        waiting.status = .waiting
+        waiting.agents[0].pendingRequest = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
+        var changes = track { _ = store.needsYouCount }
+        await h.emit(.sessionUpserted(waiting))
+        #expect(changes.value == 1)
+        #expect(store.needsYouCount == 1)
+
+        // An unrelated change (a rename) doesn't wake it.
+        changes = track { _ = store.needsYouCount }
+        var renamed = sessions[1]
+        renamed.name = "renamed"
+        await h.emit(.sessionUpserted(renamed))
+        #expect(changes.value == 0)
+
+        // A site approval counts its session once, even beside a pending request.
+        await h.emit(.browserApprovalRequested(BrowserApprovalRequest(id: "q1", sessionID: sessions[1].id, project: "/p", site: "a.dev")))
+        await h.emit(.browserApprovalRequested(BrowserApprovalRequest(id: "q2", sessionID: waiting.id, project: "/p", site: "b.dev")))
+        #expect(store.needsYouCount == 2)
+        expectMatchesFullRecomputation(store)
+
+        // Archived: no longer counted.
+        var archived = waiting
+        archived.status = .archived
+        await h.emit(.sessionUpserted(archived))
+        #expect(store.needsYouCount == 1)
+        await h.emit(.browserApprovalResolved("q1"))
+        #expect(store.needsYouCount == 0)
         expectMatchesFullRecomputation(store)
         await store.stop()
     }

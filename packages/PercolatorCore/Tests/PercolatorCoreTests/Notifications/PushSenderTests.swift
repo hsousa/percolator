@@ -214,6 +214,8 @@ final class FakeRelay: PushHTTP {
         #expect(opened.notificationIDs == [alert.notificationID])
         #expect(opened.needsYouCount == 0)
         #expect(opened.hostID == "h")
+        // #1129: the phone orders counts by it.
+        #expect(opened.sentAt == Date(timeIntervalSince1970: 1_000))
         await rig.stop()
     }
 

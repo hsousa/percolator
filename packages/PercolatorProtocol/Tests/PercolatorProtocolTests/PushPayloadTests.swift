@@ -82,10 +82,21 @@ import Testing
     }
 
     @Test func aClearRoundTrips() throws {
-        let clear = PushClear(hostID: "h", notificationIDs: ["a", "b"], needsYouCount: 0)
+        let clear = PushClear(hostID: "h", notificationIDs: ["a", "b"], needsYouCount: 0, sentAt: Date(timeIntervalSince1970: 1_000))
         let data = try PercolatorJSON.encoder().encode(clear)
         #expect(try PercolatorJSON.decoder().decode(PushClear.self, from: data) == clear)
         #expect(clear.v == 1)
+    }
+
+    /// #1129: `sentAt` orders a clear's count against alerts; a clear from a host before it reads as unordered.
+    @Test func aClearWithoutSentAtStillDecodes() throws {
+        let json = Data(#"{"v":1,"hostID":"h","notificationIDs":["a"],"needsYouCount":2}"#.utf8)
+        let clear = try PercolatorJSON.decoder().decode(PushClear.self, from: json)
+        #expect(clear.sentAt == nil)
+        #expect(clear.needsYouCount == 2)
+        let malformed = Data(#"{"v":1,"hostID":"h","notificationIDs":[],"needsYouCount":0,"sentAt":"soon"}"#.utf8)
+        #expect(try PercolatorJSON.decoder().decode(PushClear.self, from: malformed).sentAt == nil)
+        #expect(!String(decoding: try PercolatorJSON.encoder().encode(clear), as: UTF8.self).contains("sentAt"))
     }
 }
 

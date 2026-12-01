@@ -400,6 +400,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             mark(\.archivedSessions, !pending.archived.isEmpty)
             mark(\.sessionNames, !pending.names.isEmpty)
             mark(\.rootSessions, !pending.roots.isEmpty)
+            mark(\.needsYouCount, !pending.needsYou.isEmpty)
         }
         announce(true)
         var resort = replacingAll

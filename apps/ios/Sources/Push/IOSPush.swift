@@ -16,12 +16,26 @@ final class IOSPush {
     /// The system's notification permission; nil until first read (or under `-UITesting`: not determined).
     private(set) var permission: NotificationPermission?
     @ObservationIgnored private let coordinator: PushCoordinator
+    /// Each host's needs-you count (App Group, shared with the notification extension) and the badge (#1129).
+    @ObservationIgnored private let badgeCounts: PushBadgeCounts
+    @ObservationIgnored private let badgeSync: PushBadgeSync
+    @ObservationIgnored private let hosts: HostsStore
+    @ObservationIgnored private let secrets: any SecretStore
     @ObservationIgnored private let isUITesting: Bool
     @ObservationIgnored private var refresher: Task<Void, Never>?
 
     init(hosts: HostsStore, flavor: AppFlavor, secrets: any SecretStore, isUITesting: Bool) {
         self.isUITesting = isUITesting
-        settings = PushSettingsStore(defaults: isUITesting ? nil : UserDefaults(suiteName: flavor.appGroup))
+        let defaults = isUITesting ? nil : UserDefaults(suiteName: flavor.appGroup)
+        settings = PushSettingsStore(defaults: defaults)
+        self.hosts = hosts
+        self.secrets = secrets
+        badgeCounts = PushBadgeCounts(defaults: defaults)
+        badgeSync = PushBadgeSync(hosts: hosts, counts: badgeCounts) { count in
+            // Under -UITesting the simulator's badge is left alone.
+            guard !isUITesting else { return }
+            UNUserNotificationCenter.current().setBadgeCount(count)
+        }
         let client = isUITesting ? Self.uiTestRelay(flavor) : PushRelayClient(origin: URL(string: flavor.pushRelay)!)
         registration = PushRelayRegistration(target: flavor.pushTarget, secrets: secrets, client: client)
         coordinator = PushCoordinator(hosts: hosts, settings: settings, registration: registration, keys: PushHostKeys(secrets: secrets))
@@ -29,6 +43,7 @@ final class IOSPush {
 
     func start() {
         coordinator.start()
+        badgeSync.start()
         let registration = registration
         refresher = Task { await registration.run() }
         Task { await refreshPermission() }
@@ -52,6 +67,46 @@ final class IOSPush {
     private func registerWithAPNs() {
         guard !isUITesting, settings.value.enabled, permission != .denied else { return }
         UIApplication.shared.registerForRemoteNotifications()
+    }
+
+    // MARK: Clear
+
+    /// A silent `/clear` push (#1129) while the app runs: as `clear(_:inbox:counts:)`, then the badge (a connected host's
+    /// live count wins over the clear's).
+    func clear(_ userInfo: [AnyHashable: Any]) async -> Bool {
+        let inbox = PushInbox.load(hostIDs: hosts.remotes.compactMap(\.remote?.id), secrets: secrets, settings: settings.value)
+        guard await Self.clear(userInfo, inbox: inbox, counts: badgeCounts) else { return false }
+        badgeSync.apply()
+        return true
+    }
+
+    /// A silent `/clear` push when iOS launched the app in the background for it (no scene, so no `IOSPush` yet): the
+    /// extension's view of storage, then the badge from the stored counts.
+    static func clearInBackground(_ userInfo: [AnyHashable: Any]) async -> Bool {
+        guard let flavor = try? AppFlavor.current(),
+              let storage = try? HostStorage.appGroup(flavor.appGroup, keychainAccessGroup: flavor.keychainAccessGroup) else {
+            return false
+        }
+        let defaults = UserDefaults(suiteName: flavor.appGroup)
+        let counts = PushBadgeCounts(defaults: defaults)
+        guard await clear(userInfo, inbox: PushInbox.load(storage: storage, defaults: defaults), counts: counts) else { return false }
+        try? await UNUserNotificationCenter.current().setBadgeCount(counts.total)
+        return true
+    }
+
+    /// Removes the delivered notifications the clear names and records that host's count. False when it isn't one this
+    /// phone can open.
+    private static func clear(_ userInfo: [AnyHashable: Any], inbox: PushInbox, counts: PushBadgeCounts) async -> Bool {
+        guard let opened = inbox.clear(payload: PushInbox.payload(in: userInfo)),
+              let key = inbox.hosts.first(where: { $0.id == opened.host })?.key else { return false }
+        let (host, clear) = opened
+        let center = UNUserNotificationCenter.current()
+        let delivered = await center.deliveredNotifications().map {
+            PushInbox.Delivered(identifier: $0.request.identifier, userInfo: $0.request.content.userInfo)
+        }
+        center.removeDeliveredNotifications(withIdentifiers: PushInbox.identifiers(clearing: clear, host: host, key: key, delivered: delivered))
+        counts.record(clear.needsYouCount, host: host, sentAt: clear.sentAt)
+        return true
     }
 
     // MARK: Permission
@@ -120,5 +175,14 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         push?.apnsFailed(error)
+    }
+
+    /// The relay's silent `/clear` (#1129).
+    func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        // Launched in the background for it, no scene has handed over the model yet.
+        let cleared = if let push { await push.clear(userInfo) } else { await IOSPush.clearInBackground(userInfo) }
+        return cleared ? .newData : .noData
     }
 }

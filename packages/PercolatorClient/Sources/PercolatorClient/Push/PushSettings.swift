@@ -72,7 +72,7 @@ public struct PushSettings: Codable, Equatable, Sendable {
 /// `PushSettings` kept in a defaults suite (iOS: the App Group's). Nil defaults = memory only (UI tests, previews).
 @MainActor @Observable
 public final class PushSettingsStore {
-    public static let key = "PercolatorPushSettings"
+    public nonisolated static let key = "PercolatorPushSettings"
 
     public var value: PushSettings {
         didSet {
@@ -85,7 +85,12 @@ public final class PushSettingsStore {
 
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
-        value = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(PushSettings.self, from: $0) } ?? PushSettings()
+        value = Self.read(from: defaults)
+    }
+
+    /// The stored settings (defaults when none or unreadable); the notification extension reads them off the main actor.
+    public nonisolated static func read(from defaults: UserDefaults?) -> PushSettings {
+        defaults?.data(forKey: key).flatMap { try? JSONDecoder().decode(PushSettings.self, from: $0) } ?? PushSettings()
     }
 
     public func setMuted(_ muted: Bool, host id: String) {

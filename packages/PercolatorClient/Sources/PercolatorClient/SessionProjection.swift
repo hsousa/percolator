@@ -92,6 +92,7 @@ struct SessionProjections {
         let archived: [SessionProjection<Session>.Update]
         let names: [SessionProjection<SessionNameFacts>.Update]
         let roots: [SessionProjection<ProjectID>.Update]
+        let needsYou: [SessionProjection<Bool>.Update]
     }
 
     /// Each session's agents and the provider each runs on.
@@ -106,12 +107,14 @@ struct SessionProjections {
     private(set) var names = SessionProjection<SessionNameFacts> { SessionNameFacts($0) }
     /// Root sessions only, by their project (any status).
     private(set) var roots = SessionProjection<ProjectID> { $0.workspace == .root ? $0.projectID : nil }
+    /// Live sessions only: whether one has a pending request (#1129: the needs-you count, with site approvals).
+    private(set) var needsYou = SessionProjection<Bool> { $0.status == .archived ? nil : $0.firstPendingRequest != nil }
 
     func updates(_ changed: [(old: Session?, new: Session?)]) -> Pending {
         Pending(
             agents: agents.updates(changed), badges: badges.updates(changed),
             notifications: notifications.updates(changed), archived: archived.updates(changed),
-            names: names.updates(changed), roots: roots.updates(changed))
+            names: names.updates(changed), roots: roots.updates(changed), needsYou: needsYou.updates(changed))
     }
 
     mutating func apply(_ pending: Pending) {
@@ -121,5 +124,6 @@ struct SessionProjections {
         archived.apply(pending.archived)
         names.apply(pending.names)
         roots.apply(pending.roots)
+        needsYou.apply(pending.needsYou)
     }
 }

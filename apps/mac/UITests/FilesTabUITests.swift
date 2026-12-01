@@ -152,18 +152,21 @@ final class FilesTabUITests: PercolatorUITestCase {
 
     func testOpenInDiffShowsThatFilesDiff() async throws {
         let repo = try await seedWorkspace().repo
-        // A changed file listed before README.md: Diff would show it first unless Open in Diff picked README.md.
-        try "unrelated note\n".write(to: repo.appending(path: "Notes.txt"), atomically: true, encoding: .utf8)
+        // Changed files whose cards come before README.md's (#1152): Open in Diff scrolls past them to README.md's card.
+        for index in 0 ..< 20 {
+            let text = (0 ..< 12).map { "note \($0) of \(index)" }.joined(separator: "\n") + "\n"
+            try text.write(to: repo.appending(path: String(format: "Notes%02d.txt", index)), atomically: true, encoding: .utf8)
+        }
         openFiles()
         XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
         element("files-row-README.md").click()
         XCTAssertTrue(element("files-open-in-diff").waitForExistence(timeout: 15))
         element("files-open-in-diff").click()
         XCTAssertTrue(element("diff-surface").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("diff-file-Notes.txt").waitForExistence(timeout: 10))
-        XCTAssertTrue(element("diff-file-view").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["changed"].waitForExistence(timeout: 10), "Diff doesn't show README.md")
-        XCTAssertFalse(app.staticTexts["unrelated note"].exists, "Diff shows Notes.txt instead of README.md")
+        let card = element("diff-card-README.md")
+        let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: card)
+        XCTAssertEqual(XCTWaiter().wait(for: [onScreen], timeout: 15), .completed, "Diff didn't scroll to README.md")
+        XCTAssertTrue(app.staticTexts["changed"].waitForExistence(timeout: 10), "Diff doesn't show README.md's change")
     }
 
     func testAFileWrittenWhileTheTabIsOpenAppearsAndARemovedOneSaysSo() async throws {

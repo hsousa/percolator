@@ -6,58 +6,116 @@ import UIKit
 import PercolatorProtocol
 import SwiftUI
 
-/// One file's unified diff: hunk headers, a two-column line-number gutter, a `+`/`−` marker (never colour alone), highlighted
-/// text and word-level emphasis. A solid content surface (no glass).
+/// One file's unified diff inside its card (#1152): hunk headers, a two-column line-number gutter, a `+`/`−` marker (never
+/// colour alone), highlighted text and word-level emphasis. Unwrapped, the gutter stays put while the code scrolls
+/// sideways on its own (the outer view keeps the vertical wheel: `DiffWheelRouter`); wrapped, nothing scrolls sideways.
+/// A solid content surface (no glass).
 public struct DiffFileView: View {
     let file: DiffFile
+    let wrapLines: Bool
     /// Highlighted lines by row id, valid only for the hash they were built from.
     @State private var highlighted: (hash: String, lines: [String: AttributedString])?
-    /// The scroll view's width: the rows are at least this wide, so a line's background spans the pane.
+    /// The code column's visible width: rows are at least this wide, so a line's background spans the card.
     @State private var viewportWidth: CGFloat = 0
 
-    public init(file: DiffFile) {
+    public init(file: DiffFile, wrapLines: Bool = false) {
         self.file = file
+        self.wrapLines = wrapLines
     }
 
     public var body: some View {
         let rows = DiffPresentation.rows(for: file)
         let width = Self.gutterWidth(for: file)
         Group {
-            if file.isBinary {
-                DiffUnavailable(title: "Binary File", symbol: "doc.zipper", description: Text("There's no text diff for this file.", bundle: .module))
-            } else if file.tooLarge {
-                DiffUnavailable(
-                    title: "Diff Too Large",
-                    symbol: "doc.text.magnifyingglass",
-                    description: Text("Open the file in an editor to review it.", bundle: .module)
-                )
-            } else if rows.isEmpty {
-                DiffUnavailable(title: "No Text Changes", symbol: "equal.circle")
-            } else {
-                // A lazy stack in a horizontal scroll view has no width of its own (it would size to whichever rows are
-                // materialised and wrap the rest into that), so it gets an explicit one: the widest line, or the pane.
-                ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { row in rowView(row, gutterWidth: width) }
-                    }
-                    .frame(width: max(viewportWidth, Self.contentWidth(for: rows, gutterWidth: width)), alignment: .leading)
+            if rows.isEmpty {
+                Text("No text changes.", bundle: .module)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .padding(Spacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if wrapLines {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in wrappedRow(row, gutterWidth: width) }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+            } else {
+                HStack(alignment: .top, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { row in gutterRow(row, gutterWidth: width) }
+                    }
+                    .fixedSize()
+                    ScrollView(.horizontal) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(rows) { row in codeRow(row) }
+                        }
+                        .frame(minWidth: viewportWidth, alignment: .leading)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+                }
             }
         }
+        .font(.callout.monospaced())
         .background(.background)
         .task(id: file.hash) { await highlight(rows) }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("diff-file-view")
+        .accessibilityIdentifier("diff-card-body-\(file.path)")
+    }
+
+    // MARK: Unwrapped: gutter and code side by side, row for row
+
+    @ViewBuilder
+    private func gutterRow(_ row: DiffPresentation.Row, gutterWidth: CGFloat) -> some View {
+        switch row.kind {
+        case .hunkHeader:
+            Text(verbatim: " ")
+                .padding(.vertical, Spacing.xs)
+                .frame(width: gutterChrome(gutterWidth), alignment: .leading)
+                .background(.quaternary.opacity(0.4))
+        case .line(let line, _):
+            HStack(spacing: Spacing.s) {
+                number(line.oldNumber, width: gutterWidth)
+                number(line.newNumber, width: gutterWidth)
+                Text(verbatim: Self.marker(line.kind)).foregroundStyle(.secondary).frame(width: 12)
+            }
+            .lineLimit(1)
+            .padding(.leading, Spacing.m)
+            .frame(width: gutterChrome(gutterWidth), alignment: .leading)
+            .background(Self.background(line.kind))
+        }
     }
 
     @ViewBuilder
-    private func rowView(_ row: DiffPresentation.Row, gutterWidth: CGFloat) -> some View {
+    private func codeRow(_ row: DiffPresentation.Row) -> some View {
         switch row.kind {
         case .hunkHeader(let header):
             Text(verbatim: header)
-                .font(.callout.monospaced())
+                .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, Spacing.xs)
+                .padding(.trailing, Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.4))
+        case .line(let line, let emphasis):
+            text(for: line, id: row.id, emphasis: emphasis)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.trailing, Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Self.background(line.kind))
+        }
+    }
+
+    /// The gutter's width: both number columns, the marker, the spacing between and the leading padding.
+    private func gutterChrome(_ gutterWidth: CGFloat) -> CGFloat {
+        Spacing.m + gutterWidth * 2 + 12 + Spacing.s * 3
+    }
+
+    // MARK: Wrapped: one column
+
+    @ViewBuilder
+    private func wrappedRow(_ row: DiffPresentation.Row, gutterWidth: CGFloat) -> some View {
+        switch row.kind {
+        case .hunkHeader(let header):
+            Text(verbatim: header)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, Spacing.m)
                 .padding(.vertical, Spacing.xs)
@@ -68,10 +126,9 @@ public struct DiffFileView: View {
                 number(line.oldNumber, width: gutterWidth)
                 number(line.newNumber, width: gutterWidth)
                 Text(verbatim: Self.marker(line.kind)).foregroundStyle(.secondary).frame(width: 12)
-                text(for: line, id: row.id, emphasis: emphasis).fixedSize(horizontal: true, vertical: false)
+                text(for: line, id: row.id, emphasis: emphasis).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
-            .font(.callout.monospaced())
             .padding(.horizontal, Spacing.m)
             .background(Self.background(line.kind))
         }
@@ -132,22 +189,6 @@ public struct DiffFileView: View {
     /// A line-number column wide enough for `largestNumber` (at least two digits). Shared with the Files preview.
     static func gutterWidth(largestNumber: Int) -> CGFloat {
         CGFloat(max(String(largestNumber).count, 2)) * 8 + 4
-    }
-
-    /// The width the widest row needs: its text at the monospaced callout advance (`DiffPresentation.columns`), plus the
-    /// gutter, marker, spacing and padding around it.
-    static func contentWidth(for rows: [DiffPresentation.Row], gutterWidth: CGFloat) -> CGFloat {
-        var lineColumns = 0
-        var headerColumns = 0
-        for row in rows {
-            switch row.kind {
-            case .hunkHeader(let header): headerColumns = max(headerColumns, DiffPresentation.columns(header))
-            case .line(let line, _): lineColumns = max(lineColumns, DiffPresentation.columns(line.text))
-            }
-        }
-        let advance = codeAdvance
-        let chrome = Spacing.m * 2 + gutterWidth * 2 + 12 + Spacing.s * 3
-        return ceil(max(CGFloat(lineColumns) * advance + chrome, CGFloat(headerColumns) * advance + Spacing.m * 2)) + 1
     }
 
     /// One column of `.callout.monospaced()`.

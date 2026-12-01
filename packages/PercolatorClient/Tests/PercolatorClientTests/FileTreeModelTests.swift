@@ -564,7 +564,7 @@ import PercolatorProtocol
 
     @Test func aSessionWithoutADiffShowsNoMarks() async {
         let rig = await rig()
-        let diffSource = FakeDiffSource()
+        let diffSource = FakeDiffConnection()
         diffSource.enqueue(.failure(ProtocolError(code: .notAGitRepo, message: "demo is not a git repository")))
         let diff = DiffSession(session: Self.session, source: { diffSource }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
         diff.start()

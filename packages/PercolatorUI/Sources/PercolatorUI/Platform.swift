@@ -98,6 +98,15 @@ typealias UnitRGB = (red: Double, green: Double, blue: Double)
         #endif
     }
 
+    /// Whether Option is held now (a ⌥-click); never on iOS.
+    static var optionKeyDown: Bool {
+        #if os(macOS)
+        NSEvent.modifierFlags.contains(.option)
+        #else
+        false
+        #endif
+    }
+
     /// Whether the key window (where a key event lands) is in macOS full screen; never on iOS.
     static var keyWindowIsFullScreen: Bool {
         #if os(macOS)

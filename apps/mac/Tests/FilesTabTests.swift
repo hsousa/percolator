@@ -129,7 +129,7 @@ import Testing
         await store.stop()
     }
 
-    @Test func openInDiffOpensTheDiffTabWithThePathSelected() async {
+    @Test func openInDiffOpensTheDiffTabScrolledToThePath() async {
         let link = LayoutLink(session: Self.tabbed, project: Self.project)
         let store = await Self.connectedStore(link)
         #expect(store.session(Self.session.id) != nil)
@@ -141,7 +141,7 @@ import Testing
         #expect(await HostScopeFixtures.eventually { !link.applied.isEmpty && model.state.selection(in: opened).side == .diff })
         // #666: beside the transcript, showing the collapsed side region.
         #expect(link.applied == [[.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)]])
-        #expect(model.diffSelections[Self.session.id] == "README.md")
+        #expect(model.diffReviews[Self.session.id]?.scrollTarget == "README.md")
         await store.stop()
     }
 
@@ -179,15 +179,30 @@ import Testing
         await store.stop()
     }
 
-    @Test func openInDiffPreselectsThePathInThisWindowOnly() async {
+    @Test func openInDiffScrollsToThePathInThisWindowOnly() async {
         let model = SceneModel(), other = SceneModel()
         let store = DaemonStore(connector: HostScopeFixtures.NeverConnects())
         await WorkspaceActions(store: store, scene: model).openDiff(in: Self.session, selecting: "Sources/main.swift")
-        #expect(model.diffSelections[Self.session.id] == "Sources/main.swift")
-        #expect(other.diffSelections.isEmpty)
-        // Show Diff (no path) keeps whatever the window selected.
+        #expect(model.diffReviews[Self.session.id]?.scrollTarget == "Sources/main.swift")
+        #expect(other.diffReviews.isEmpty)
+        // Show Diff (no path) keeps whatever the window asked for.
         await WorkspaceActions(store: store, scene: model).openDiff(in: Self.session)
-        #expect(model.diffSelections[Self.session.id] == "Sources/main.swift")
+        #expect(model.diffReviews[Self.session.id]?.scrollTarget == "Sources/main.swift")
+    }
+
+    @Test func openInDiffKeepsTheWindowsReviewOfTheSession() async {
+        let model = SceneModel()
+        let viewed = DiffFileSummary(path: "a.txt", status: .modified, additions: 1, deletions: 0, hash: "h1")
+        var review = DiffReviewState()
+        review.setViewed(viewed, true)
+        review.wrapLines = true
+        model.diffReviews[Self.session.id] = review
+        let store = DaemonStore(connector: HostScopeFixtures.NeverConnects())
+        await WorkspaceActions(store: store, scene: model).openDiff(in: Self.session, selecting: "b.txt")
+        let kept = model.diffReviews[Self.session.id]
+        #expect(kept?.scrollTarget == "b.txt")
+        #expect(kept?.isViewed(viewed) == true)
+        #expect(kept?.wrapLines == true)
     }
 
     @Test func theWorkspaceIsTheProjectsFolderOrTheWorktree() {
@@ -221,26 +236,27 @@ import Testing
         await files.stop()
     }
 
-    // MARK: Diff selections (Open in Diff)
+    // MARK: Diff reviews (#1152: per window and session)
 
-    @Test func diffSelectionsBelongToTheHostTheyWereMadeOn() {
+    @Test func diffReviewsBelongToTheHostTheyWereMadeOn() {
         let model = SceneModel()
-        model.diffSelections[Self.session.id] = "README.md"
+        model.diffReviews[Self.session.id] = DiffReviewState(wrapLines: true)
         model.selectHost(.local)
-        #expect(model.diffSelections[Self.session.id] == "README.md")
+        #expect(model.diffReviews[Self.session.id]?.wrapLines == true)
         model.selectHost(.remote("studio"))
-        #expect(model.diffSelections.isEmpty)
+        #expect(model.diffReviews.isEmpty)
     }
 
-    @Test func diffSelectionsGoWithArchivedAndRemovedSessions() {
+    @Test func diffReviewsGoWithArchivedAndRemovedSessions() {
         let model = SceneModel()
         var archived = Self.session
         archived.id = SessionID(host: Self.host, local: "archived")
         archived.status = .archived
         let gone = SessionID(host: Self.host, local: "gone")
-        model.diffSelections = [Self.session.id: "README.md", archived.id: "a.txt", gone: "b.txt"]
+        let review = DiffReviewState(wrapLines: true)
+        model.diffReviews = [Self.session.id: review, archived.id: review, gone: review]
         model.reconcile(with: [Self.session, archived])
-        #expect(model.diffSelections == [Self.session.id: "README.md"])
+        #expect(model.diffReviews == [Self.session.id: review])
     }
 }
 

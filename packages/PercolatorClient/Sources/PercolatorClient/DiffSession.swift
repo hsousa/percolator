@@ -3,13 +3,13 @@ import Observation
 import PercolatorProtocol
 
 /// What `DiffSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
-public protocol DiffSource: Sendable {
+public protocol DiffConnection: Sendable {
     func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>)
     func diffFile(session: SessionID, path: String) async throws -> DiffFile
     func unsubscribe(diff: SessionID) async throws
 }
 
-extension DaemonClient: DiffSource {
+extension DaemonClient: DiffConnection {
     public func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
         try await subscribe(diff: diff)
     }
@@ -19,12 +19,8 @@ extension DaemonClient: DiffSource {
 /// fetches a file's hunks on demand (again when its hash changes). Share one per session (`DiffSessionRegistry`): a
 /// connection holds one diff subscription per session.
 @MainActor @Observable
-public final class DiffSession {
-    public enum Phase: Equatable, Sendable {
-        case loading, live, reconnecting
-        /// The daemon can't produce a diff for this session (not a git repository, archived, unknown): no retrying.
-        case unavailable(String)
-    }
+public final class DiffSession: DiffSource {
+    public typealias Phase = DiffPhase
 
     public let sessionID: SessionID
     public private(set) var summary: DiffSummary?
@@ -33,7 +29,7 @@ public final class DiffSession {
     public private(set) var files: [String: DiffFile] = [:]
     public private(set) var failure: String?
 
-    @ObservationIgnored private let provider: @MainActor () -> (any DiffSource)?
+    @ObservationIgnored private let provider: @MainActor () -> (any DiffConnection)?
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -44,7 +40,7 @@ public final class DiffSession {
 
     public init(
         session: SessionID,
-        source: @escaping @MainActor () -> (any DiffSource)?,
+        source: @escaping @MainActor () -> (any DiffConnection)?,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         topic: SessionTopic? = nil
@@ -98,6 +94,9 @@ public final class DiffSession {
             failure = (error as? ProtocolError)?.message ?? String(describing: error)
         }
     }
+
+    /// No blob reads yet: `diff.blob` comes with the image and binary cards (#1153).
+    public func blob(_ path: String, side: DiffBlobSide) async throws -> Data? { nil }
 
     private func run() async {
         var attempt = 0

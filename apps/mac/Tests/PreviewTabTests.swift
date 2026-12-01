@@ -73,6 +73,20 @@ private enum PreviewFixture {
         #expect(scene.state.selection(in: opened).side == .preview(PreviewFixture.tab.id))
     }
 
+    /// #1152: a Diff card's Open asks for the changed file's preview by its workspace-relative path.
+    @Test func aDiffCardOpensItsFileInAPreviewTab() async {
+        let link = PreviewLink()
+        let store = await Self.connectedStore(link)
+        let scene = SceneModel()
+        let actions = DiffTab.actions(store: store, scene: scene, session: Self.session.id)
+        actions.openFile?("docs/spec.md")
+        #expect(await HostScopeFixtures.eventually { !link.requests.isEmpty })
+        #expect(link.requests == [.previewOpen(PreviewOpenParams(sessionID: Self.session.id, path: "docs/spec.md"))])
+        // A session the store doesn't know (yet) opens nothing.
+        DiffTab.actions(store: store, scene: scene, session: SessionID(host: PreviewFixture.host, local: "gone")).openFile?("a.txt")
+        #expect(await staysFalse(for: .milliseconds(100)) { link.requests.count > 1 })
+    }
+
     @Test func aRefusedPreviewShowsInTheWindowsAlert() async {
         let store = await Self.connectedStore(PreviewLink(refusal: ProtocolError(code: .outsideWorkspace, message: "outside")))
         let scene = SceneModel()

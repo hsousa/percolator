@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The Files tab (#226): filter and tree on the left (as `DiffFileList`), the selected file's preview on the right.
+/// The Files tab (#226): filter and tree on the left (as the Diff navigator), the selected file's preview on the right.
 /// Read-only. The caller owns the window's `FileTreeModel` (and its `start`/`stop`) and the actions that leave the surface.
 public struct FilesSurfaceView: View {
     public struct Actions {
@@ -34,7 +34,7 @@ public struct FilesSurfaceView: View {
             } else {
                 HStack(spacing: 0) {
                     // Its own view: filter, tree and mark changes don't re-evaluate the preview.
-                    FilesSidebar(model: model).frame(width: DiffFileList.width)
+                    FilesSidebar(model: model).frame(width: DiffNavigatorView.width)
                     Divider()
                     FilePreviewView(
                         preview: model.preview, isChanged: FilePresentation.header(for: model.preview).map { model.isChanged($0.path) } ?? false,

@@ -2,8 +2,8 @@ import Foundation
 import PercolatorProtocol
 @testable import PercolatorClient
 
-/// A `DiffSource` the test drives. Each `follow` takes the next queued answer; files come from `fileResults`.
-final class FakeDiffSource: DiffSource, @unchecked Sendable {
+/// A `DiffConnection` the test drives. Each `follow` takes the next queued answer; files come from `fileResults`.
+final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
     enum Answer {
         case stream(DiffSummary, AsyncStream<DiffSummary>)
         case failure(ProtocolError)

@@ -54,7 +54,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 ## Terminal (`Terminal/`)
 - Parse off main (#642), views park (#635): `docs/internals/terminal-output.md`.
 - Never assign SwiftTerm `font` directly after `configure()`: its setter resizes -> soft reset (DECSTR) of a running TUI. Use `setFontKeepingTerminalState` (pinned by `TerminalFontApplyTests`; re-check on SwiftTerm bump). Font via `TerminalFontSetting`.
-- `NerdFontGlyphFallback.table` = exact cmap of bundled `Resources/Fonts/SymbolsNerdFontMono-Regular.ttf` (unmodified, license beside it): replacing the font = regenerate it. Unclaimed on purpose: U+2630, 2665, 26A1, 276C-2771.
+- `NerdFontGlyphFallback.table` = exact cmap of bundled `Resources/Fonts/SymbolsNerdFontMono-Regular.ttf` (unmodified, license beside it): replacing the font = regenerate it.
 
 ## Composer (`Agent/Composer*`, `Agent/Attachments/`, `Agent/SlashCommandRouter.swift`)
 - Field = `ComposerTextView` (`ComposerNSTextView`/`ComposerUITextView`); `text` = model string with `[Image #n]`/`[File #n]` tokens, display = one U+FFFC chip per token. Selection: `ComposerSelection` (model UTF-16); code replacing text sets it. Twins' rules: `ComposerTokenText`, `ComposerStorage`, `ComposerMarkdownRestyle`, `ComposerPressRouting`. Copy/cut/drag write model text. Id `composer-field`: text view only.
@@ -86,6 +86,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views. Host gaps (#1082): `PaletteActions.capabilities` (no no-op rows); `CommandContext.unsupported` via `AppCommand.isAvailable(in:)`.
 
 ## Files tab (`Files/`)
+- Diff tab (#1152): views take `any DiffSource`, never `DiffSession`; `docs/internals/ui.md` Diff tab.
 - Everything shown is pure `FilePresentation` (sidebar/body/header); tree selection via `FileTreeModel.choose`. Folder rows are `.selectionDisabled` (click toggles via tap; ↑/↓ skip folders); row ids `files-row-<path>` (truncation notes use `files-truncated-<dir>` so no entry name collides).
 - Preview tab (`Files/Preview/`, #476): all rules pure in `FilePreviewPresentation`; PDF id on the `PDFView`, never the wrapper. Read `docs/internals/ui.md` Files preview before changing kinds, toolbar actions or PDF/image views.
 

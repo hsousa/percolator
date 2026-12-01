@@ -22,10 +22,10 @@ struct WorkspaceActions {
         }
     }
 
-    /// Opens the Diff tab (side, #666) or focuses it where it is; `path` preselects that changed file in this window
-    /// (Files' Open in Diff).
+    /// Opens the Diff tab (side, #666) or focuses it where it is; `path` scrolls this window's cards to that changed file
+    /// (Files' Open in Diff, the transcript's Open in Diff Pane), keeping the rest of the window's review.
     func openDiff(in session: Session, selecting path: String? = nil) async {
-        if let path { scene.diffSelections[session.id] = path }
+        if let path { scene.diffReviews[session.id, default: DiffReviewState()].scrollTarget = path }
         await openSingleton(.diff, in: session)
     }
 

@@ -1,0 +1,1 @@
+INTERNAL: Diff tab became scrolling file cards with a folder-tree navigator over a shared DiffSource. (#1152)

@@ -277,8 +277,9 @@ final class SceneModel {
     private var dismissedRestoreNotices: [TerminalID: Date] = [:]
 
     @ObservationIgnored private var tasksModels: [AgentID: TasksModel] = [:]
-    /// The Diff tab's selected file per session in this window (transient). Open in Diff sets it before showing the tab.
-    var diffSelections: [SessionID: String] = [:]
+    /// The Diff tab's review per session in this window (#1152, transient: navigator, Wrap Lines, collapsed cards, Viewed
+    /// marks, the file to scroll to). Open in Diff sets the scroll target before showing the tab.
+    var diffReviews: [SessionID: DiffReviewState] = [:]
     /// A preview's Reveal in Files Tab (#476) for this window's open Files tab, by session: one-shot, the tab clears it.
     var filesReveals: [SessionID: String] = [:]
     /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
@@ -613,7 +614,7 @@ final class SceneModel {
         composerDrafts.removeAll()
         surfaceStates.removeAll()
         pendingStored.removeAll()
-        diffSelections.removeAll()
+        diffReviews.removeAll()
         filesReveals.removeAll()
         confirmingRemoveProject = nil
         removeProjectKept = nil
@@ -809,16 +810,16 @@ final class SceneModel {
     func reconcile(with sessions: [Session]) {
         state = state.reconciled(with: sessions).reconciled(withParents: sessions.map(\.id))
         pruneStartErrors(keeping: sessions)
-        pruneDiffSelections(keeping: sessions)
+        pruneDiffReviews(keeping: sessions)
     }
 
-    /// Drops the Diff selections of sessions gone or archived. A live session's stays even while its Diff tab is closed:
-    /// Open in Diff sets it before the daemon has opened the tab.
-    func pruneDiffSelections(keeping sessions: [Session]) {
-        guard !diffSelections.isEmpty else { return }
+    /// Drops the Diff reviews of sessions gone or archived. A live session's stays even while its Diff tab is closed:
+    /// it holds Viewed marks, and Open in Diff sets its scroll target before the daemon has opened the tab.
+    func pruneDiffReviews(keeping sessions: [Session]) {
+        guard !diffReviews.isEmpty else { return }
         let live = Set(sessions.filter { $0.status != .archived }.map(\.id))
-        let kept = diffSelections.filter { live.contains($0.key) }
-        if kept.count != diffSelections.count { diffSelections = kept }
+        let kept = diffReviews.filter { live.contains($0.key) }
+        if kept.count != diffReviews.count { diffReviews = kept }
     }
 
     /// The host's projects changed (a removal here or elsewhere, an add): transient state naming a project or session

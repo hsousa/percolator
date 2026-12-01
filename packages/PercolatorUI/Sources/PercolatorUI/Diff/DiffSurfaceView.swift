@@ -2,94 +2,307 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// The diff tab: the changed files on the left, the selected file's diff on the right. Read-only. The caller hands it the
-/// shared `DiffSession` (`DiffSessionRegistry`).
+/// The Diff tab (#1152): every changed file as a card in one vertical scroll, with a bar on top and a folder-tree
+/// navigator beside (wide tab) or over (narrow, by hand) the cards. Read-only. Reads any `DiffSource` (the working tree's
+/// shared `DiffSession` today); the window's review state (`DiffReviewState`) comes from the host.
 public struct DiffSurfaceView: View {
-    let session: DiffSession
+    public struct Actions {
+        /// Opens a changed file (session-relative path) in a Preview tab; nil: no Open button.
+        public var openFile: ((String) -> Void)?
+
+        public init(openFile: ((String) -> Void)? = nil) {
+            self.openFile = openFile
+        }
+    }
+
+    let source: any DiffSource
+    let actions: Actions
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
-    /// Used when the caller passes no `selection` (previews, layout tests).
-    @State private var ownSelection: String?
-    private let externalSelection: Binding<String?>?
+    /// Used when the caller passes no `state` (previews, layout tests).
+    @State private var ownState = DiffReviewState()
+    private let externalState: Binding<DiffReviewState>?
     @State private var restore = FocusRestoreOnce()
+    @State private var width: CGFloat = 0
+    @State private var spy = DiffSpy()
+    @FocusState private var cardsFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `selection`: the window's selected file (Open in Diff preselects one); nil keeps it in the view.
-    public init(session: DiffSession, selection: Binding<String?>? = nil, wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil) {
-        self.session = session
-        externalSelection = selection
+    /// `state`: the window's review state for this session; nil keeps it in the view.
+    public init(
+        source: any DiffSource, state: Binding<DiffReviewState>? = nil, actions: Actions = Actions(), wantsFocus: Bool = false,
+        onFocusGained: (() -> Void)? = nil
+    ) {
+        self.source = source
+        externalState = state
+        self.actions = actions
         self.wantsFocus = wantsFocus
         self.onFocusGained = onFocusGained
     }
 
     public var body: some View {
         Group {
-            switch session.phase {
+            switch source.phase {
             case .unavailable(let reason):
                 DiffUnavailable(title: "No Diff", symbol: "plusminus.circle", description: Text(verbatim: reason))
                     .accessibilityIdentifier("diff-unavailable")
-            case .loading where session.summary == nil:
+            case .loading where source.summary == nil:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             default:
                 content
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-surface")
     }
 
+    private var state: Binding<DiffReviewState> { externalState ?? $ownState }
+
     @ViewBuilder
     private var content: some View {
-        let files = session.summary?.files ?? []
+        let files = source.summary?.files ?? []
         if files.isEmpty {
             DiffUnavailable(title: "No Changes", symbol: "checkmark.circle", description: baseDescription)
                 .accessibilityIdentifier("diff-empty")
         } else {
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    DiffFileList(files: files, selection: selection, wantsFocus: restore.isPending(wanted: wantsFocus), onFocusGained: onFocusGained,
-                                 onFocusRestored: { restore.spend() }).frame(width: DiffFileList.width)
-                    if session.summary?.truncated == true {
-                        Text("Showing the first files only.", bundle: .module).font(.caption).foregroundStyle(.secondary)
-                            .padding(Spacing.m).accessibilityIdentifier("diff-truncated")
+            let tree = DiffTree(files: files)
+            let order = tree.filePaths
+            let byPath = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            VStack(spacing: 0) {
+                DiffBar(
+                    files: files, base: source.summary?.base, state: state, width: width,
+                    onNextNotViewed: { reveal(state.wrappedValue.nextNotViewed(after: spy.current, order: order, files: files)) }
+                )
+                Divider()
+                let mode = state.wrappedValue.navigatorMode(width: width)
+                // One structure for every mode: the cards keep their identity (and scroll position) when the navigator
+                // comes, goes or switches between beside and over them.
+                HStack(spacing: 0) {
+                    if mode == .beside {
+                        navigator(tree)
+                        Divider()
+                    }
+                    cards(order: order, byPath: byPath)
+                        // Under the overlay the cards' scroll view would answer the accessibility hit test (macOS 27),
+                        // leaving the navigator's rows unreachable: the overlay is what is in front, alone.
+                        .accessibilityHidden(mode == .overlay)
+                        .overlay(alignment: .topLeading) {
+                            if mode == .overlay {
+                                navigator(tree)
+                                    .background(.background)
+                                    .shadow(radius: 8)
+                                    .transition(.move(edge: .leading).combined(with: .opacity))
+                            }
+                        }
+                }
+            }
+            .onChange(of: files, initial: true) { _, current in
+                state.wrappedValue.prune(keeping: current)
+                spy.keep(Set(current.map(\.path)))
+            }
+        }
+    }
+
+    private func navigator(_ tree: DiffTree) -> some View {
+        DiffNavigatorView(
+            tree: tree,
+            collapsedFolders: state.collapsedFolders,
+            current: spy.current,
+            isViewed: { state.wrappedValue.isViewed($0) },
+            onPick: { path in
+                reveal(path)
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { state.wrappedValue.didPickInNavigator(width: width) }
+            },
+            wantsFocus: false,
+            onFocusGained: onFocusGained,
+            onFocusRestored: nil
+        )
+        .frame(width: DiffNavigatorView.width)
+    }
+
+    private func cards(order: [String], byPath: [String: DiffFileSummary]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
+                    ForEach(order, id: \.self) { path in
+                        if let file = byPath[path] {
+                            card(file, all: order.compactMap { byPath[$0] })
+                        }
+                    }
+                    if source.summary?.truncated == true {
+                        Text("Showing the first files only.", bundle: .module)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(Spacing.m)
+                            .accessibilityIdentifier("diff-truncated")
                     }
                 }
-                Divider()
-                detail(files: files)
+                .padding(Spacing.s)
+                .background(alignment: .topLeading) { DiffWheelRouter().frame(width: 0, height: 0) }
             }
-            .onChange(of: files.map(\.path), initial: true) { _, paths in
-                let kept = Self.keptSelection(selection.wrappedValue, among: paths)
-                if kept != selection.wrappedValue { selection.wrappedValue = kept }
+            // `.edit`: takes key input (⌥↓/⌥↑) and focus on a click; the default only focuses by keyboard navigation.
+            .focusable(interactions: .edit)
+            .focused($cardsFocused)
+            .focusEffectDisabled()
+            .onChange(of: cardsFocused) { _, isFocused in
+                if isFocused { onFocusGained?() }
             }
-        }
-    }
-
-    private var selection: Binding<String?> { externalSelection ?? $ownSelection }
-
-    /// A selection among the changed files (one Open in Diff asked for) stays; anything else falls back to the first.
-    static func keptSelection(_ selection: String?, among paths: [String]) -> String? {
-        if let selection, paths.contains(selection) { return selection }
-        return paths.first
-    }
-
-    @ViewBuilder
-    private func detail(files: [DiffFileSummary]) -> some View {
-        if let path = selection.wrappedValue, let entry = files.first(where: { $0.path == path }) {
-            Group {
-                if let file = session.files[path], file.hash == entry.hash {
-                    DiffFileView(file: file).id(file.path)
-                } else if let failure = session.failure {
-                    DiffUnavailable(title: "Can't Load This Diff", symbol: "exclamationmark.triangle", description: Text(verbatim: failure))
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task {
+                if restore.isPending(wanted: wantsFocus) {
+                    cardsFocused = true
+                    restore.spend()
                 }
             }
-            .task(id: "\(path)|\(entry.hash)") { await session.load(path) }
-        } else {
-            DiffUnavailable(title: "Select a File", symbol: "doc.text")
+            .onKeyPress(keys: [.downArrow, .upArrow], phases: .down) { press in
+                // Arrow keys also carry `.numericPad`/`.function`: compare only the keys a person holds.
+                guard press.modifiers.intersection([.command, .control, .option, .shift]) == .option else { return .ignored }
+                let step = press.key == .downArrow ? 1 : -1
+                guard let next = DiffReviewState.neighbor(of: spy.current, in: order, offset: step) else { return .handled }
+                reveal(next)
+                return .handled
+            }
+            .onChange(of: state.wrappedValue.scrollTarget, initial: true) { scroll(proxy, order: order) }
+            .onChange(of: order) { scroll(proxy, order: order) }
+            .onChange(of: spy.layoutPasses) { resettle(proxy) }
+            .accessibilityIdentifier("diff-cards")
         }
+    }
+
+    private func card(_ file: DiffFileSummary, all files: [DiffFileSummary]) -> some View {
+        let review = state.wrappedValue
+        let collapsed = review.isCollapsed(file)
+        let radius: CGFloat = 6
+        return Section {
+            VStack(spacing: 0) {
+                if !collapsed {
+                    DiffCardBody(source: source, summary: file, wrapLines: review.wrapLines)
+                        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius))
+                        .overlay {
+                            UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius).strokeBorder(.separator)
+                        }
+                        // The header's bottom edge is the line between them.
+                        .padding(.top, -1)
+                        .transition(.opacity)
+                }
+                // Where the card ends, for the card-on-screen highlight; then the gap to the next card.
+                Color.clear.frame(height: 0)
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { spy.report(file.path, bottom: $0) }
+                Color.clear.frame(height: Spacing.s)
+            }
+        } header: {
+            DiffCardHeader(
+                file: file,
+                isCollapsed: collapsed,
+                isViewed: review.isViewed(file),
+                canExpand: review.canExpand(file),
+                reason: DiffCollapseRule.reason(for: file),
+                onToggle: { everyCard in
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+                        if everyCard {
+                            state.wrappedValue.setAllCollapsed(!collapsed, files: files)
+                        } else {
+                            state.wrappedValue.toggleCollapsed(file)
+                        }
+                    }
+                },
+                onViewed: { viewed in
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { state.wrappedValue.setViewed(file, viewed) }
+                },
+                onOpen: actions.openFile.map { open in { open(file.path) } }
+            )
+            .clipShape(Self.headerShape(radius: radius, collapsed: collapsed))
+            .overlay { Self.headerShape(radius: radius, collapsed: collapsed).strokeBorder(.separator) }
+        }
+        .id(file.path)
+    }
+
+    /// A collapsed card is all header: rounded all round; an expanded one's header rounds only its top.
+    private static func headerShape(radius: CGFloat, collapsed: Bool) -> UnevenRoundedRectangle {
+        let bottom = collapsed ? radius : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: radius, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: radius)
+    }
+
+    /// Asks the cards to bring `path` into view.
+    private func reveal(_ path: String?) {
+        guard let path else { return }
+        state.wrappedValue.scrollTarget = path
+    }
+
+    /// Scrolls to the pending target once its card exists; a target among no changed files is dropped.
+    private func scroll(_ proxy: ScrollViewProxy, order: [String]) {
+        guard let target = state.wrappedValue.scrollTarget, source.summary != nil else { return }
+        state.wrappedValue.scrollTarget = nil
+        guard order.contains(target) else { return }
+        // A jump, not an animation (an animated scroll only advances while the display runs). It places the target
+        // from estimated heights of the cards it skips; they grow once laid out, so it aims again on the next few
+        // layout passes (`settle`).
+        proxy.scrollTo(target, anchor: .top)
+        spy.settle(on: target, passes: Self.settlePasses)
+    }
+
+    /// How many layout passes after a jump re-aim at its target.
+    static let settlePasses = 6
+
+    /// A layout pass while settling: aim at the target again.
+    private func resettle(_ proxy: ScrollViewProxy) {
+        guard let target = spy.nextSettlePass() else { return }
+        proxy.scrollTo(target, anchor: .top)
     }
 
     private var baseDescription: Text? {
-        session.summary?.base.map { Text("Compared with \($0).", bundle: .module) }
+        source.summary?.base.map { Text("Compared with \($0).", bundle: .module) }
     }
+}
+
+/// The card on screen, from where each card ends (`DiffScrollSpy`). Frames change on every scroll step: only a new
+/// answer wakes the views that read `current`.
+@MainActor @Observable
+final class DiffSpy {
+    private(set) var current: String?
+    /// Counts layout passes (card frames moving) only while a jump settles, so nothing else wakes on scrolling.
+    private(set) var layoutPasses = 0
+    @ObservationIgnored private var bottoms: [String: CGFloat] = [:]
+    @ObservationIgnored private var settling: (target: String, left: Int)?
+
+    func report(_ path: String, bottom: CGFloat) {
+        bottoms[path] = bottom
+        update()
+        if settling != nil { layoutPasses &+= 1 }
+    }
+
+    /// A jump to `target` was made: the next `passes` layout passes aim at it again.
+    func settle(on target: String, passes: Int) {
+        settling = (target, passes)
+    }
+
+    /// The target to aim at on this layout pass; nil once settled.
+    func nextSettlePass() -> String? {
+        guard var pending = settling else { return nil }
+        pending.left -= 1
+        settling = pending.left > 0 ? pending : nil
+        return pending.target
+    }
+
+    /// Forgets cards that left the diff.
+    func keep(_ paths: Set<String>) {
+        bottoms = bottoms.filter { paths.contains($0.key) }
+        update()
+    }
+
+    private func update() {
+        let next = DiffScrollSpy.current(bottoms.map { DiffScrollSpy.Card(path: $0.key, minY: $0.value, maxY: $0.value) }, top: 0)
+        if next != current { current = next }
+    }
+}
+
+/// A focus restore that happens once per appearance of a surface: later rebuilds of its views (the cards vanishing when
+/// the diff empties and coming back) must not take focus from whatever the person moved to meanwhile.
+struct FocusRestoreOnce: Equatable {
+    private(set) var spent = false
+
+    /// Whether a view that wants focus should take it now.
+    func isPending(wanted: Bool) -> Bool { wanted && !spent }
+
+    mutating func spend() { spent = true }
 }

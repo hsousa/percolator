@@ -18,7 +18,7 @@ import PercolatorProtocol
         DiffFile(sessionID: session, path: path, hash: hash, isBinary: false, tooLarge: false, hunks: [])
     }
 
-    private func make(_ source: FakeDiffSource) -> DiffSession {
+    private func make(_ source: FakeDiffConnection) -> DiffSession {
         DiffSession(session: Self.session, source: { source }, backoff: .standard, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
     }
 
@@ -27,7 +27,7 @@ import PercolatorProtocol
     }
 
     @Test func followsTheSummaryAndItsUpdates() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
         let session = make(source)
@@ -44,7 +44,7 @@ import PercolatorProtocol
     }
 
     @Test func loadFetchesAFileOnceAndAgainWhenItsHashChanges() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.fileResults["a"] = Self.file("a", hash: "h1")
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
@@ -68,7 +68,7 @@ import PercolatorProtocol
     }
 
     @Test func aLoadForANewHashIsNotSkippedBehindAnOlderFetchInFlight() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.fileResults["a"] = Self.file("a", hash: "h1")
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
@@ -95,7 +95,7 @@ import PercolatorProtocol
     }
 
     @Test func filesNoLongerInTheSummaryAreForgotten() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.fileResults["a"] = Self.file("a", hash: "h1")
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
@@ -111,7 +111,7 @@ import PercolatorProtocol
     }
 
     @Test func resubscribesAfterTheStreamEnds() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (first, firstContinuation) = AsyncStream.makeStream(of: DiffSummary.self)
         let (second, secondContinuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), first))
@@ -127,7 +127,7 @@ import PercolatorProtocol
     }
 
     @Test func aPlainFolderMakesTheSessionUnavailableWithoutRetrying() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.enqueue(.failure(ProtocolError(code: .notAGitRepo, message: "demo is not a git repository")))
         let session = make(source)
         session.start()
@@ -139,7 +139,7 @@ import PercolatorProtocol
     }
 
     @Test func aNetworkFailureBacksOffAndRetries() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.enqueue(.networkFailure)
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
@@ -152,7 +152,7 @@ import PercolatorProtocol
     }
 
     @Test func theRegistrySharesOneSessionAndStopsItWithTheLastRelease() async {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: []), events))
         let registry = DiffSessionRegistry { id in DiffSession(session: id, source: { source }, sleep: { _ in }) }
@@ -167,5 +167,26 @@ import PercolatorProtocol
         _ = await waitFor { source.unsubscribes != 0 }
         #expect(source.unsubscribes == 1)
         #expect(source.followCalls == 1)
+    }
+
+    /// Views read a `DiffSource` (#1152): the session's summary, hunks and loads come through it unchanged; no blob reads
+    /// until `diff.blob` (#1153).
+    @Test func theSessionServesViewsAsADiffSource() async throws {
+        let connection = FakeDiffConnection()
+        connection.fileResults["a"] = Self.file("a", hash: "h1")
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        connection.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
+        let session = make(connection)
+        let source: any DiffSource = session
+        session.start()
+        await waitUntil { source.phase == .live }
+        #expect(source.summary?.files.map(\.path) == ["a"])
+        await source.load("a")
+        #expect(source.files["a"]?.hash == "h1")
+        #expect(source.failure == nil)
+        #expect(try await source.blob("a", side: .base) == nil)
+        #expect(try await source.blob("a", side: .current) == nil)
+        continuation.finish()
+        await session.stop()
     }
 }

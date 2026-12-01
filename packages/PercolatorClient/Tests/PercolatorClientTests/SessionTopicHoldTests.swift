@@ -26,7 +26,7 @@ import PercolatorProtocol
     // MARK: Diff
 
     @Test func diffJoinsBeforeItsFirstSubscribeAndLeavesOnStop() async throws {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(), events))
         let topics = FakeTopics()
@@ -43,7 +43,7 @@ import PercolatorProtocol
     }
 
     @Test func diffRejoinsOnNotSubscribedAndRetriesUntilLive() async throws {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.failure(Self.notSubscribed))
         source.enqueue(.stream(Self.summary(), events))
@@ -62,7 +62,7 @@ import PercolatorProtocol
     }
 
     @Test func diffStoppedWhileItsJoinIsPendingNeverSubscribesAndStillLeaves() async throws {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let topics = FakeTopics()
         let hold = Hold()
         topics.holdNextFollow(hold)
@@ -77,7 +77,7 @@ import PercolatorProtocol
     }
 
     @Test func diffOfAnUnknownSessionIsUnavailableWithoutRejoiningAndLeavesOnStop() async throws {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         source.enqueue(.failure(ProtocolError(code: .notFound, message: "No such session")))
         let topics = FakeTopics()
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick, topic: SessionTopic(topics, session: Self.session))
@@ -90,7 +90,7 @@ import PercolatorProtocol
     }
 
     @Test func diffWithoutATopicSubscribesAsBefore() async throws {
-        let source = FakeDiffSource()
+        let source = FakeDiffConnection()
         let (events, feed) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(), events))
         let diff = DiffSession(session: Self.session, source: { source }, sleep: Self.quick)

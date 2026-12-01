@@ -36,19 +36,60 @@ extension VersionGate {
     @Test func aMismatchOnTheLocalSocketCarriesVersionsAndCounts() throws {
         let error = try #require(gate.refusal(for: Hello(protocolVersion: 25, clientKind: .test), live: LiveWork(runningTerminals: 2, busyAgents: 1)))
         #expect(error.code == .versionMismatch)
-        #expect(error.message == "Daemon speaks protocol 26, client sent 25")
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "1.2.3", protocolVersion: 26, runningTerminals: 2, busyAgents: 1))
+        #expect(error.message == "Daemon speaks protocol 26, client sent 25: the client is older than the daemon accepts")
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "1.2.3", protocolVersion: 26, runningTerminals: 2, busyAgents: 1, minimumPeer: 26))
     }
 
     @Test func aMismatchWithoutLiveWorkCarriesVersionsOnly() throws {
         let error = try #require(gate.refusal(for: Hello(protocolVersion: 27, clientKind: .ios), live: nil))
         #expect(error.code == .versionMismatch)
-        #expect(error.message == "Daemon speaks protocol 26, client sent 27")
+        #expect(error.message == "Daemon speaks protocol 26, client sent 27: the daemon is older than the client accepts")
         let mismatch = try #require(error.mismatch)
         #expect(mismatch.daemonVersion == "1.2.3")
         #expect(mismatch.protocolVersion == 26)
         #expect(mismatch.runningTerminals == nil)
         #expect(mismatch.busyAgents == nil)
+    }
+
+    // MARK: window (ADR 0036)
+
+    @Test func aGateAtCurrentTakesTheBuildsFloorAndAnyOtherIsExact() {
+        #expect(VersionGate(daemonVersion: "v", protocolVersion: ProtocolVersion.current).minimumPeer == ProtocolVersion.minimumPeer)
+        #expect(VersionGate(daemonVersion: "v", protocolVersion: 26).minimumPeer == 26)
+        #expect(VersionGate(daemonVersion: "v", protocolVersion: ProtocolVersion.current + 1).minimumPeer == ProtocolVersion.current + 1)
+        #expect(VersionGate(daemonVersion: "v", protocolVersion: 30, minimumPeer: 99).minimumPeer == 30)
+    }
+
+    @Test func aHelloInsideTheWindowPassesEitherWay() {
+        let gate = VersionGate(daemonVersion: "v", protocolVersion: 30, minimumPeer: 27)
+        // An older client whose own floor admits the daemon.
+        #expect(gate.refusal(for: Hello(protocolVersion: 28, clientKind: .ios, minimumPeer: 25), live: nil) == nil)
+        // A newer client whose floor still admits the daemon.
+        #expect(gate.refusal(for: Hello(protocolVersion: 33, clientKind: .ios, minimumPeer: 30), live: nil) == nil)
+    }
+
+    @Test func aClientBelowTheFloorIsRefusedNamingIt() throws {
+        let gate = VersionGate(daemonVersion: "v", protocolVersion: 30, minimumPeer: 27)
+        let error = try #require(gate.refusal(for: Hello(protocolVersion: 26, clientKind: .ios, minimumPeer: 20), live: nil))
+        #expect(error.code == .versionMismatch)
+        #expect(error.message.hasSuffix("the client is older than the daemon accepts"))
+        let mismatch = try #require(error.mismatch)
+        #expect(mismatch.minimumPeer == 27)
+        #expect(mismatch.window.outdated(against: ProtocolWindow(current: 26, minimumPeer: 20)) == .peer)
+    }
+
+    @Test func aDaemonBelowTheClientsFloorIsRefusedNamingIt() throws {
+        let gate = VersionGate(daemonVersion: "v", protocolVersion: 30, minimumPeer: 27)
+        let error = try #require(gate.refusal(for: Hello(protocolVersion: 35, clientKind: .ios, minimumPeer: 31), live: nil))
+        #expect(error.message.hasSuffix("the daemon is older than the client accepts"))
+        #expect(try #require(error.mismatch).window.outdated(against: ProtocolWindow(current: 35, minimumPeer: 31)) == .this)
+    }
+
+    @Test func aHelloWithoutAFloorIsExactMatchAgainstANewerDaemon() {
+        let gate = VersionGate(daemonVersion: "v", protocolVersion: 30, minimumPeer: 27)
+        // A client that predates the window accepts only its own version: the newer daemon's floor doesn't matter.
+        #expect(gate.refusal(for: Hello(protocolVersion: 28, clientKind: .ios), live: nil) != nil)
+        #expect(gate.refusal(for: Hello(protocolVersion: 30, clientKind: .ios), live: nil) == nil)
     }
 
     @Test func liveWorkCountsRunningTerminalsAndBusyAgentsOutsideArchivedSessions() {

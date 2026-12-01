@@ -12,6 +12,7 @@ struct HostStateContent: View {
     let state: HostStateModel
     let device: String
 
+    @Environment(\.openURL) private var openURL
     @State private var confirmingRemove = false
     @State private var confirmingRetrust = false
     @State private var errorMessage: String?
@@ -58,6 +59,9 @@ struct HostStateContent: View {
         }
     }
 
+    /// Opens the TestFlight app, where this app's updates are.
+    private static let testFlight = URL(string: "itms-beta://")!
+
     @ViewBuilder
     private func button(_ action: HostStateModel.Action) -> some View {
         switch action {
@@ -73,6 +77,11 @@ struct HostStateContent: View {
             Button("Remove…", role: .destructive) { confirmingRemove = true }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("host-state-remove")
+        case .update:
+            // TestFlight holds this app's updates (public TestFlight, ADR 0036).
+            Button("Update in TestFlight") { openURL(Self.testFlight) }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("host-state-update")
         case .edit:
             EmptyView()
         }

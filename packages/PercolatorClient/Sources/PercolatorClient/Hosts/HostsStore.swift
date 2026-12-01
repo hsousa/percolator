@@ -120,7 +120,7 @@ public final class HostConnection {
         case .blocked: if ref != .local, let error = store.blockingError { return Self.status(for: error) }
         // The store keeps this through its retries (each attempt's "connecting" report doesn't undo it) until a
         // connect succeeds. It keeps retrying with backoff: updating that host is then picked up without a Retry.
-        case .versionMismatch: if ref != .local { return .versionMismatch }
+        case .versionMismatch: if ref != .local { return store.mismatch?.outdated(app: store.appWindow) == .this ? .appOutdated : .versionMismatch }
         // A remote host never gets the local-only quit notice; for This Mac the banner says more.
         case .connecting, .reconnecting, .stopped: break
         }

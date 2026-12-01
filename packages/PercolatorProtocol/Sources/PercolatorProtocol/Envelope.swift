@@ -819,7 +819,7 @@ public enum Request: Sendable, Equatable {
         case "slots.timelines": .slotsTimelines
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
-        default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown method \(method)")
+        default: throw UnknownRequestMethod(method: method)
         }
     }
 }

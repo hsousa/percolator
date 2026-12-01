@@ -538,6 +538,26 @@ import PercolatorProtocol
         await hosts.stopAll()
     }
 
+    /// ADR 0036: a host whose floor is above this app reads `.appOutdated` (update this app), and keeps retrying.
+    @Test(.timeLimit(.minutes(1)))
+    func aRemoteHostThatOutgrewThisAppReadsAppOutdated() async throws {
+        let harness = Harness()
+        defer { harness.cleanUp() }
+        let a = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
+        let connector = harness.box.connector(a.id)
+        let mismatch = VersionMismatch(daemonVersion: "9", protocolVersion: ProtocolVersion.current + 3, minimumPeer: ProtocolVersion.current + 1)
+        connector.enqueue(failure: ProtocolError(code: .versionMismatch, message: "too old", mismatch: mismatch))
+        let hosts = harness.makeStore()
+        hosts.startAll()
+        let connection = try #require(hosts.connection(for: a.ref))
+        await waitUntil { connection.store.connection == .versionMismatch }
+        #expect(connection.status == .appOutdated)
+        connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a")))
+        harness.gate.release()
+        await waitUntil { connection.status == .connected }
+        await hosts.stopAll()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aRemoteVersionMismatchHoldsUntilAConnectSucceeds() async throws {
         let harness = Harness()

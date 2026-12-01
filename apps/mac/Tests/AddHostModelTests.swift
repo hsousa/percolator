@@ -187,7 +187,8 @@ import Testing
     @Test func otherFailuresHaveMessagesToo() {
         #expect(AddHostModel.failure(.hostKeyChanged(expected: "a", actual: "b"), name: "Studio") != nil)
         #expect(AddHostModel.failure(.notAuthorized, name: "Studio") == "Studio refused this Mac.")
-        #expect(AddHostModel.failure(.versionMismatch, name: "Studio") == "Studio runs another version of Percolator. Update the older one first.")
+        #expect(AddHostModel.failure(.versionMismatch, name: "Studio") == "Studio runs an older Percolator than this Mac accepts. Update it there first.")
+        #expect(AddHostModel.failure(.appOutdated, name: "Studio") == "Studio runs a newer Percolator than this Mac accepts. Update Percolator here first.")
         #expect(AddHostModel.failure(.connecting, name: "Studio") == nil)
         #expect(AddHostModel.failure(.connected, name: "Studio") == nil)
         #expect(AddHostModel.failure(.awaitingPairing(Self.info), name: "Studio") == nil)

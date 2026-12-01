@@ -66,7 +66,7 @@ scripts/release.sh [--version <v>] [--publish]   # apps/mac/AGENTS.md Release
 - Only the daemon touches git, processes, PTYs, filesystem. Exceptions (`apps/mac/AGENTS.md`): Mac app reads a local cached full-res screenshot, stats This Mac preview files.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Breaking change: DB migration, never a version field.
-- `ProtocolVersion`: peers must match exactly. Bump `ProtocolVersion.current` on ANY wire addition (request method, result kind, event name, envelope type, agent event type, error code, data-frame layout, field on existing message); `WireSurfaceTests` pins each version's surface.
+- `ProtocolVersion`: peers connect inside each other's window (`ProtocolWindow`, ADR 0036; read `docs/internals/protocol.md` Window before a removal or new request). Bump `current` on ANY wire addition (request, result kind, event, envelope, agent event, error code, frame layout, field); `WireSurfaceTests` pins it.
 - Layout: daemon owns each session's layout, changed only via `layout.apply` (no whole-layout writes). Tab selection, window frames, sidebar state per client (`ClientSceneState`).
 - Tab placement (#666): `SessionLayout.openingRegion` is THE rule (daemon, apps, tools; never a per-caller default): open tab stays; else named region; else beside its browser/simulator/preview siblings; else `Surface.defaultRegion` (agent/home/settings main, terminal bottom, rest side). Agent tools drop a named region while siblings are open (`region(forAgentOpening:)`). Popups: after opener.
 - Remote session streams need `sub session:<id>` (`Remote/AGENTS.md`); client models hold it via `SessionTopic`, never `sub` by hand.

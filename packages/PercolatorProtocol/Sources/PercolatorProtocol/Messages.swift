@@ -25,11 +25,16 @@ public struct Hello: Codable, Hashable, Sendable {
     /// local socket from a non-tool client, answered with `VersionMismatch.drain`. Frozen like the rest of `Hello`;
     /// a wrong-typed value reads as nil. Added in 89 (#494).
     public var restartWhenIdle: Bool?
+    /// The oldest daemon protocol this client accepts (`ProtocolVersion.minimumPeer`); nil from a client that predates it,
+    /// read as its own `protocolVersion` (exact match). Malformed or < 1 reads nil. Added in 163 (#1142, ADR 0036).
+    public var minimumPeer: Int?
 
     public init(
         protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil,
-        invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool? = nil
+        invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool? = nil,
+        minimumPeer: Int? = nil
     ) {
+        self.minimumPeer = minimumPeer
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
         self.transport = transport
@@ -41,8 +46,11 @@ public struct Hello: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket, restartWhenIdle
+        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket, restartWhenIdle, minimumPeer
     }
+
+    /// The window this client accepts.
+    public var window: ProtocolWindow { ProtocolWindow(current: protocolVersion, minimumPeer: minimumPeer) }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -55,6 +63,7 @@ public struct Hello: Codable, Hashable, Sendable {
         let ticket = try? container.decodeIfPresent(String.self, forKey: .personTicket)
         personTicket = ticket.flatMap { PersonTicket.isValid($0) ? $0 : nil }
         restartWhenIdle = (try? container.decodeIfPresent(Bool.self, forKey: .restartWhenIdle)) ?? nil
+        minimumPeer = ProtocolWindow.floor((try? container.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -67,6 +76,7 @@ public struct Hello: Codable, Hashable, Sendable {
         try container.encodeIfPresent(token, forKey: .token)
         try container.encodeIfPresent(personTicket.flatMap { PersonTicket.isValid($0) ? $0 : nil }, forKey: .personTicket)
         try container.encodeIfPresent(restartWhenIdle, forKey: .restartWhenIdle)
+        try container.encodeIfPresent(minimumPeer, forKey: .minimumPeer)
     }
 }
 
@@ -208,11 +218,15 @@ public struct Welcome: Codable, Hashable, Sendable {
     /// The LAN subnets of `routes`' addresses (#969, `RemoteNetwork.lanSubnets`): a client skips a LAN address route on a
     /// network it isn't on. Nil from a local connection or an older daemon (try every route); malformed entries dropped.
     public var lanSubnets: [String]?
+    /// The oldest peer protocol the daemon accepts (`ProtocolVersion.minimumPeer`); nil from a daemon that predates it
+    /// (exact match). Malformed or < 1 reads nil. Added in 163 (#1142, ADR 0036).
+    public var minimumPeer: Int?
 
     public init(
         protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil,
-        unverified: Bool? = nil, lanSubnets: [String]? = nil
+        unverified: Bool? = nil, lanSubnets: [String]? = nil, minimumPeer: Int? = nil
     ) {
+        self.minimumPeer = minimumPeer
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
@@ -224,7 +238,12 @@ public struct Welcome: Codable, Hashable, Sendable {
         self.lanSubnets = lanSubnets
     }
 
-    private enum CodingKeys: String, CodingKey { case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified, lanSubnets }
+    private enum CodingKeys: String, CodingKey {
+        case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified, lanSubnets, minimumPeer
+    }
+
+    /// The window the daemon accepts.
+    public var window: ProtocolWindow { ProtocolWindow(current: protocolVersion, minimumPeer: minimumPeer) }
 
     /// One element of a possibly hostile `lanSubnets` array: a non-string becomes nil instead of failing the welcome.
     private struct LenientString: Decodable {
@@ -247,6 +266,7 @@ public struct Welcome: Codable, Hashable, Sendable {
         unverified = (try? container.decodeIfPresent(Bool.self, forKey: .unverified)) ?? nil
         lanSubnets = ((try? container.decodeIfPresent([LenientString].self, forKey: .lanSubnets)) ?? nil)
             .map { RemoteNetwork.lanSubnets($0.compactMap(\.value)) }
+        minimumPeer = ProtocolWindow.floor((try? container.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
     }
 }
 
@@ -525,6 +545,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// to finish (uncommitted changes, commits on neither the base branch nor a remote); the message counts them.
         /// Reporting `handoff` instead, or `done` again with `confirm`, stores it.
         case reportUnconfirmed
+        /// Added in 163 (#1142, ADR 0036): a request whose method this daemon doesn't know (a newer client that missed a
+        /// `ProtocolFeature` gate), or one a client refused to send because the peer predates it. Not retryable.
+        case unsupported
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -574,18 +597,23 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
     /// The drain under way (`Hello.restartWhenIdle`, or one started otherwise); local socket only; nil when none or from
     /// a daemon that predates it, and when it doesn't decode. Added in 89 (#494, ADR 0006).
     public var drain: DaemonDrain?
+    /// The oldest peer protocol the daemon accepts (`ProtocolVersion.minimumPeer`); nil from a daemon that predates it,
+    /// which accepts only its own `protocolVersion`. Malformed or < 1 reads nil. Added in 163 (#1142, ADR 0036).
+    public var minimumPeer: Int?
 
     public init(
-        daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil, drain: DaemonDrain? = nil
+        daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil, drain: DaemonDrain? = nil,
+        minimumPeer: Int? = nil
     ) {
         self.daemonVersion = daemonVersion
         self.protocolVersion = protocolVersion
         self.runningTerminals = runningTerminals
         self.busyAgents = busyAgents
         self.drain = drain
+        self.minimumPeer = minimumPeer
     }
 
-    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents, drain }
+    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents, drain, minimumPeer }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -594,7 +622,11 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
         runningTerminals = Self.count(c, .runningTerminals)
         busyAgents = Self.count(c, .busyAgents)
         drain = (try? c.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
+        minimumPeer = ProtocolWindow.floor((try? c.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
     }
+
+    /// The window this daemon accepts.
+    public var window: ProtocolWindow { ProtocolWindow(current: protocolVersion, minimumPeer: minimumPeer) }
 
     /// A negative or wrong-typed count is unknown, not an error.
     private static func count(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Int? {

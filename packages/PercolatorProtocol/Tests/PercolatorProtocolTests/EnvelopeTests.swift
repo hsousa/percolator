@@ -16,7 +16,7 @@ import Testing
 
     @Test func helloRequestGolden() throws {
         let envelope = Envelope.request(id: 1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .mac)))
-        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":162},"type":"req"}"#)
+        #expect(try json(envelope) == #"{"id":1,"method":"hello","params":{"clientKind":"mac","protocolVersion":163},"type":"req"}"#)
         #expect(try roundTrip(envelope) == envelope)
     }
 
@@ -107,7 +107,8 @@ import Testing
 
     @Test func unknownMethodFailsToDecode() {
         let data = Data(#"{"id":1,"method":"nope","params":{},"type":"req"}"#.utf8)
-        #expect(throws: DecodingError.self) { try PercolatorJSON.decoder().decode(Envelope.self, from: data) }
+        // Its own error (#1142): the daemon answers it `unsupported`, not `invalidRequest`.
+        #expect(throws: UnknownRequestMethod(method: "nope")) { try PercolatorJSON.decoder().decode(Envelope.self, from: data) }
     }
 
     @Test func unknownTypeFailsToDecode() {

@@ -160,7 +160,8 @@ public final class HostPairing {
                 \(name) didn't accept this invitation: it was cancelled or replaced. \
                 Ask for a new one (Settings > Remote > Pair a Device…).
                 """, bundle: #bundle)
-        case .versionMismatch: String(localized: "\(name) runs another version of Percolator. Update the older one first.", bundle: #bundle)
+        case .versionMismatch: String(localized: "\(name) runs an older Percolator than this \(device) accepts. Update it there first.", bundle: #bundle)
+        case .appOutdated: String(localized: "\(name) runs a newer Percolator than this \(device) accepts. Update Percolator here first.", bundle: #bundle)
         case .deviceKeyUnusable: String(localized: "This \(device)'s pairing key can't be read.", bundle: #bundle)
         }
     }

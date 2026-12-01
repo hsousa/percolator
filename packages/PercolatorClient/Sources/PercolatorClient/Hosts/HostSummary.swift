@@ -7,8 +7,8 @@ public enum HostSummary: Equatable, Sendable {
     /// Connecting or reconnecting (the last snapshot's sessions aren't current).
     case connecting
     /// Won't connect as things stand: the person acts (a pairing code to approve, a changed key, a refusal, this
-    /// device's key), or the host needs an update (`.versionMismatch` keeps retrying and recovers on its own once it is
-    /// updated, so no Retry is needed for it).
+    /// device's key), or the host or this app needs an update (`.versionMismatch`, `.appOutdated` keep retrying and recover
+    /// on their own once updated, so no Retry is needed for them).
     case needsAttention
 
     public init(status: RemoteHostStatus, sessions: some Sequence<Session>) {
@@ -21,7 +21,7 @@ public enum HostSummary: Equatable, Sendable {
         case .connected: self = .connected(sessions: liveSessions)
         case .connecting: self = .connecting
         case .awaitingPairing, .hostKeyChanged, .pairingDenied, .pairingExpired, .pairingCodeMismatch, .notAuthorized,
-             .versionMismatch, .invitationExpired, .invitationUsed, .invitationInvalid, .deviceKeyUnusable:
+             .versionMismatch, .appOutdated, .invitationExpired, .invitationUsed, .invitationInvalid, .deviceKeyUnusable:
             self = .needsAttention
         }
     }

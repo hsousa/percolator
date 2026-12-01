@@ -49,6 +49,7 @@ public enum ErrorMessage {
         case .workspaceDirty: String(localized: "The worktree has uncommitted changes.", bundle: #bundle)
         case .branchUnmerged: String(localized: "The branch has commits that aren't merged.", bundle: #bundle)
         case .versionMismatch: String(localized: "The daemon runs a different version of Percolator.", bundle: #bundle)
+        case .unsupported: String(localized: "The host's Percolator is too old for this. Update it there.", bundle: #bundle)
         case .internalError: String(localized: "The daemon hit an internal error.", bundle: #bundle)
         case .sessionBusy: String(localized: "The session is busy.", bundle: #bundle)
         case .workRunning: String(localized: "Work is still running in the session.", bundle: #bundle)

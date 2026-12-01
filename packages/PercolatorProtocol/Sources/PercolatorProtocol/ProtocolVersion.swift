@@ -1,6 +1,7 @@
-/// Version of the daemon ⇄ client wire protocol. Peers must match exactly (`hello` rejects anything else with
-/// `versionMismatch`, and the app restarts its bundled daemon). Bump on ANY wire addition: a request method, result
-/// kind, event name, envelope type, agent event type or data-frame layout. `WireSurfaceTests` pins each version's surface.
+/// Version of the daemon ⇄ client wire protocol. Peers connect when each one's `current` is at least the other's
+/// `minimumPeer` (`ProtocolWindow`, ADR 0036); below it `hello` is refused with `versionMismatch`. Bump `current` on ANY
+/// wire addition: a request method, result kind, event name, envelope type, agent event type or data-frame layout.
+/// `WireSurfaceTests` pins each version's surface; `ProtocolWindowGuardTests` keeps `minimumPeer...current` additive.
 /// 5: `layout.apply`, `Session.layout`
 /// 6: `agent.history`, `history`, agent events `truncated` and `streamDropped`, `ConversationSnapshot.firstIndex`/`hasMore`
 /// 7: `diff.subscribe`/`diff.unsubscribe`/`diff.file`, `diffSummary`/`diffFile` results, the `diff` envelope, `session.markSeen`, `project.setTint` (and the since-removed terminal move, 142); `Session.unread`, `Project.tint`; error codes `notAGitRepo`, `turnActive`, `invalidTint`
@@ -220,6 +221,18 @@
 ///     (all optional, #1127)
 /// 162: `push.test` (`PushTestParams`) -> `pushTest` (`[PushTestResult]`, `PushTestOutcome`), `DevicePush.lastSentAt|
 ///     lastResult|lastError` (`PushDeliveryResult`, all optional), `NotificationKind.test` (#1131)
+/// 163: protocol window (#1142, ADR 0036): `Hello|Welcome|VersionMismatch.minimumPeer` (optional), error code `unsupported`
 public enum ProtocolVersion {
-    public static let current = 162
+    public static let current = 163
+    /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
+    /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
+    public static let minimumPeer = current
+    /// This build's window.
+    public static let window = ProtocolWindow(current: current, minimumPeer: minimumPeer)
+
+    /// The window of a build speaking `version`: this build's at `current`, else that version only (a test stand-in or a
+    /// `PERCOLATOR_PROTOCOL_VERSION_OVERRIDE` daemon, which must refuse every other version).
+    public static func window(speaking version: Int) -> ProtocolWindow {
+        version == current ? window : ProtocolWindow(current: version, minimumPeer: version)
+    }
 }

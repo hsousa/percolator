@@ -12,6 +12,8 @@ struct HostStateView: View {
     var style: Style = .full
     @Environment(AppModel.self) private var app
     @Environment(\.openSettings) private var openSettings
+    /// Sparkle (main windows only; nil elsewhere).
+    @Environment(Updater.self) private var updater: Updater?
     @State private var confirmingRemove = false
     @State private var confirmingRetrust = false
     @State private var errorMessage: String?
@@ -104,6 +106,13 @@ struct HostStateView: View {
         case .retrust:
             Button("Re-trust…") { confirmingRetrust = true }
                 .accessibilityIdentifier("host-state-retrust")
+        case .update:
+            // No updater (Debug, UI tests): nothing to offer; the copy still says to update.
+            if let updater, updater.isAvailable {
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+                    .accessibilityIdentifier("host-state-update")
+            }
         }
     }
 

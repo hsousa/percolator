@@ -1,0 +1,72 @@
+/// One peer's accepted protocol range (ADR 0036): it speaks `current` and talks to any peer whose `current` is at least
+/// `minimumPeer`. THE compatibility rule for the daemon gate, clients and the remote connector.
+public struct ProtocolWindow: Hashable, Sendable {
+    public let current: Int
+    public let minimumPeer: Int
+    /// A peer that sent no floor (it predates the window, < 163): it talks only to its own `current`.
+    public let isExact: Bool
+
+    /// `minimumPeer` nil (a peer that predates the window) means exact match: `minimumPeer` reads `current` and a newer
+    /// peer is refused too. A floor above `current` (hostile) is cut to `current`.
+    public init(current: Int, minimumPeer: Int?) {
+        self.current = current
+        self.minimumPeer = min(minimumPeer ?? current, current)
+        isExact = minimumPeer == nil
+    }
+
+    /// Which side of a refused connection must update.
+    public enum Outdated: Sendable, Hashable {
+        /// This build is older than the peer's floor.
+        case this
+        /// The peer is older than this build's floor.
+        case peer
+    }
+
+    /// nil when the two windows overlap (each `current` is at least the other's floor), else the side below the other's
+    /// floor (the peer first when both are). With an exact peer on either side, the older `current` is outdated.
+    public func outdated(against peer: ProtocolWindow) -> Outdated? {
+        if isExact || peer.isExact, current != peer.current { return current < peer.current ? .this : .peer }
+        if peer.current < minimumPeer { return .peer }
+        if current < peer.minimumPeer { return .this }
+        return nil
+    }
+
+    public func accepts(_ peer: ProtocolWindow) -> Bool { outdated(against: peer) == nil }
+
+    /// A decoded floor: anything below 1 is malformed and reads nil.
+    static func floor(_ raw: Int?) -> Int? { raw.flatMap { $0 > 0 ? $0 : nil } }
+}
+
+/// A request method added after the oldest peer this build accepts (ADR 0036). Clients never send a method to a peer
+/// whose `current` is below its `since` (`DaemonClient` refuses it locally with `unsupported`); UI hides what it reaches.
+/// `ProtocolWindowGuardTests` demands an entry for every method pinned after `ProtocolVersion.minimumPeer`.
+public struct ProtocolFeature: Hashable, Sendable {
+    public let method: String
+    public let since: Int
+
+    public init(method: String, since: Int) {
+        self.method = method
+        self.since = since
+    }
+
+    /// Empty while `minimumPeer == current` (#207 freezes the first floor).
+    public static let all: [ProtocolFeature] = []
+
+    /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.
+    public static func isSupported(method: String, byPeer peerVersion: Int, in table: [ProtocolFeature] = all) -> Bool {
+        table.first { $0.method == method }.map { peerVersion >= $0.since } ?? true
+    }
+
+    /// The local `unsupported` refusal for sending `request` to a peer speaking `peerVersion`, nil when it may go.
+    public static func refusal(for request: Request, peerVersion: Int, in table: [ProtocolFeature] = all) -> ProtocolError? {
+        let method = request.method
+        guard !isSupported(method: method, byPeer: peerVersion, in: table) else { return nil }
+        return ProtocolError(code: .unsupported, message: "The host's Percolator is too old for \(method)")
+    }
+}
+
+/// Thrown while decoding a request whose method this build doesn't know (the daemon answers it `unsupported`, never
+/// `invalidRequest`: a newer client missed a `ProtocolFeature` gate, the request itself may be fine).
+public struct UnknownRequestMethod: Error, Hashable, Sendable {
+    public let method: String
+}

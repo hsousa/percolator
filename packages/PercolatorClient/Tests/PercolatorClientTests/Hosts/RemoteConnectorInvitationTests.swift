@@ -100,7 +100,8 @@ import PercolatorProtocol
         box.discard()
         try await Self.connector(daemon, invitation: box).connect().close()
         #expect(daemon.invitationID(0) == nil)
-        #expect(daemon.hellos(0) == [Hello(protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop")])
+        #expect(daemon.hellos(0) == [Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop", minimumPeer: ProtocolVersion.minimumPeer)])
     }
 
     // MARK: Host verdicts
@@ -228,7 +229,8 @@ import PercolatorProtocol
         #expect(link.welcome == FakeRemoteDaemon.welcome())
         #expect(daemon.dials.map(\.url) == [Self.a, Self.b, Self.a], "every route refused or down, then again the plain way")
         #expect(daemon.invitationID(2) == nil, "the retry is a plain handshake")
-        #expect(daemon.hellos(2) == [Hello(protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop")])
+        #expect(daemon.hellos(2) == [Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop", minimumPeer: ProtocolVersion.minimumPeer)])
         #expect(box.invitation == nil, "the stale token is dropped")
         #expect(status.all == [.connecting, .connected], "no verdict is shown")
         #expect(worked.all == [Self.a])

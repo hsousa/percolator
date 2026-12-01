@@ -56,6 +56,15 @@ extension DaemonServer {
         }
     }
 
+    /// The answer to a request frame that didn't decode: `unsupported` for a method this daemon doesn't know (a newer
+    /// client missed a `ProtocolFeature` gate, ADR 0036), else `invalidRequest`.
+    static func undecodableRequest(_ error: any Error) -> ProtocolError {
+        if let unknown = error as? UnknownRequestMethod {
+            return ProtocolError(code: .unsupported, message: "This host's Percolator doesn't know \(unknown.method.prefix(128))")
+        }
+        return ProtocolError(code: .invalidRequest, message: "Malformed request")
+    }
+
     /// `BrowserTab.contextID` (#319) and its inspector's (#416) name `CALayerHost` contexts on this Mac: remote and tool
     /// connections get the event without them.
     static func withoutBrowserContext(_ event: Event) -> Event {
@@ -316,7 +325,7 @@ extension DaemonServer {
                     envelope = try Envelope(frame: frame)
                 } catch {
                     if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
-                        try await send(.failure(ProtocolError(code: .invalidRequest, message: "Malformed request")), id: id, on: connection)
+                        try await send(.failure(Self.undecodableRequest(error)), id: id, on: connection)
                     }
                     continue
                 }

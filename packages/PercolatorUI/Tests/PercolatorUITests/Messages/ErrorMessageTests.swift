@@ -32,6 +32,12 @@ import Testing
         #expect(ErrorMessage.text(for: ProtocolError(code: .reportUnconfirmed, message: "")) == "The session still has work left to finish.")
     }
 
+    /// ADR 0036: a request the host predates (a missed gate, or a client refusing to send it).
+    @Test func anUnsupportedRequestSaysToUpdateTheHost() {
+        #expect(ErrorMessage.text(for: ProtocolError(code: .unsupported, message: "")).hasPrefix(
+            "The host's Percolator is too old for this. Update it there."))
+    }
+
     @Test func hostErrorsHaveTheirOwnText() {
         #expect(ErrorMessage.text(for: HostRegistryError.duplicateURL) == "A host with that URL is already added.")
         #expect(ErrorMessage.text(for: HostRegistryError.invalidHeader) == "A header name or value isn't valid.")

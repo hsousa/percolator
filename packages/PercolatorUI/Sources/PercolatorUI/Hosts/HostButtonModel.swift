@@ -90,7 +90,7 @@ public struct HostButtonModel {
         case .none: .connected
         case .offline(let attempt, _): attempt == 0 ? .connecting : .offline
         case .awaitingApproval, .pairingDenied, .pairingExpired, .hostKeyChanged, .notAuthorized, .versionMismatch,
-             .codeMismatch, .hostIDConflict: .attention
+             .appOutdated, .codeMismatch, .hostIDConflict: .attention
         }
     }
 
@@ -106,6 +106,7 @@ public struct HostButtonModel {
         case .hostKeyChanged: String(localized: "identity changed", bundle: #bundle)
         case .notAuthorized: String(localized: "not authorized", bundle: #bundle)
         case .versionMismatch: String(localized: "needs an update", bundle: #bundle)
+        case .appOutdated: String(localized: "update this app", bundle: #bundle)
         case .codeMismatch: String(localized: "codes didn't match", bundle: #bundle)
         case .hostIDConflict: String(localized: "duplicate host id", bundle: #bundle)
         }

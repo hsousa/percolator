@@ -17,8 +17,12 @@ public enum RemoteHostStatus: Equatable, Sendable {
     case pairingCodeMismatch
     /// Spare: the host refused this device outright.
     case notAuthorized
-    /// The host runs another protocol version (only an update on that host fixes it).
+    /// The host's Percolator is older than this app accepts (only an update on that host fixes it; ADR 0036), or the
+    /// host didn't say which side is outdated.
     case versionMismatch
+    /// This app is older than the host accepts: only updating this app fixes it (ADR 0036). Keeps retrying like
+    /// `versionMismatch`.
+    case appOutdated
     /// The host says the invitation this device paired from has expired: the person makes a new one.
     case invitationExpired
     /// The invitation was already used (by this device or another one).
@@ -432,7 +436,9 @@ public struct RemoteConnector: DaemonConnecting {
             id: InvitationProofs.id(token: invited.token),
             proof: InvitationProofs.proof(token: invited.token, handshakeHash: handshakeHash)
         )
-        let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName, invitation: proof)
+        let hello = Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName, invitation: proof,
+            minimumPeer: ProtocolVersion.minimumPeer)
         // A host asking to pair instead ignored the invitation: never fall back to a code here.
         guard case .welcome(let welcome) = try await answer(to: hello, on: client) else { throw RemoteConnectError.unexpectedResponse }
         invitation?.discard()
@@ -463,7 +469,9 @@ public struct RemoteConnector: DaemonConnecting {
     /// `code` is the pairing code derived from this end's handshake hash: the one shown, never the host's. `unpinned`
     /// (first contact) is pinned after a welcome or a matching code, never after a mismatch.
     private func sayHello(_ client: DaemonClient, code: String, unpinned: String?) async throws -> Welcome {
-        let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName)
+        let hello = Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName,
+            minimumPeer: ProtocolVersion.minimumPeer)
         switch try await answer(to: hello, on: client) {
         case .welcome(let welcome):
             if let unpinned { try await pinFirstContact(unpinned) }
@@ -499,6 +507,11 @@ public struct RemoteConnector: DaemonConnecting {
         }
     }
 
+    /// The status naming the side a `versionMismatch` refusal says must update.
+    static func mismatchStatus(_ error: ProtocolError, app: ProtocolWindow = ProtocolVersion.window) -> RemoteHostStatus {
+        MismatchInfo(message: error.message, details: error.mismatch).outdated(app: app) == .this ? .appOutdated : .versionMismatch
+    }
+
     /// Failures that report a status of their own when thrown.
     private static func reportsStatus(_ error: any Error) -> Bool {
         switch error {
@@ -518,7 +531,7 @@ public struct RemoteConnector: DaemonConnecting {
         guard case .failure(let error) = response else { return response }
         switch error.code {
         case .versionMismatch:
-            status(.versionMismatch)
+            status(Self.mismatchStatus(error))
             throw error
         case .pairingBusy: throw RemoteConnectError.pairingBusy
         case .pairingPaused: throw RemoteConnectError.pairingPaused

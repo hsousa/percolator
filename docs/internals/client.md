@@ -52,3 +52,8 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - Entries saved before #974 (no `followsHostName`) follow only if named like a route host or a dotted spaceless name, with or without a trailing number.
 - A link too long for the name omits `n=`; the welcome brings it.
 
+## Protocol window (ADR 0036, `DaemonStore+ProtocolWindow.swift`)
+
+- `DaemonClient.peerProtocol` = the welcome's `protocolVersion`; `request` refuses a method whose `ProtocolFeature.since` is above it with a local `unsupported` `ProtocolError` (never sent). UI hides such features via `DaemonStore.supports(method:)` (true while not connected).
+- Hook store (the Mac app's This Mac store) connected to an older daemon inside the window: used at once; `restartOlderDaemonWhenIdle` sends ONE `daemon.shutdown{restart, whenIdle}` per link, only while no unarchived session has a running terminal (re-checked on every `applySessions`). Never a newer daemon, a remote host or the menu bar helper (no hook). Below the floor: the mismatch path (drain prompt, replace policy) as before.
+- Refusal side: `MismatchInfo.outdated(app:)` (`.this` = this app, `.peer` or no details = host) -> `RemoteHostStatus.appOutdated` / `.versionMismatch` (`RemoteConnector.mismatchStatus`, `HostsStore.status`). Both keep retrying.

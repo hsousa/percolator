@@ -53,7 +53,7 @@ import Testing
             return
         }
         #expect(error.code == .versionMismatch)
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current))
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, minimumPeer: ProtocolVersion.minimumPeer))
         await f.finish()
     }
 
@@ -308,12 +308,73 @@ import Testing
             return
         }
         #expect(error.code == .versionMismatch)
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "next", protocolVersion: next))
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "next", protocolVersion: next, minimumPeer: next))
         // At the gate's version the hello goes on to pairing.
         guard case .pairing = try await remote.request(.hello(Hello(protocolVersion: next, clientKind: .ios))) else {
             Issue.record("expected pairing")
             return
         }
+        await f.finish()
+    }
+
+    /// ADR 0036: an older client inside the gate's window goes on to pairing; one below its floor is refused, naming it.
+    @Test func pendingHelloInsideTheWindowGoesOnAndBelowItIsRefused() async throws {
+        let next = ProtocolVersion.current + 2
+        let f = try await RemoteFixture(gate: VersionGate(daemonVersion: "next", protocolVersion: next, minimumPeer: next - 1))
+        let (remote, _, _) = try await f.remoteClient()
+        let below = Hello(protocolVersion: next - 2, clientKind: .ios, minimumPeer: next - 2)
+        guard case .failure(let error) = try await remote.request(.hello(below)) else {
+            Issue.record("expected versionMismatch")
+            return
+        }
+        #expect(error.code == .versionMismatch)
+        #expect(error.mismatch?.minimumPeer == next - 1)
+        #expect(error.mismatch?.window.outdated(against: below.window) == .peer)
+        guard case .pairing = try await remote.request(.hello(Hello(protocolVersion: next - 1, clientKind: .ios, minimumPeer: next - 1))) else {
+            Issue.record("expected pairing")
+            return
+        }
+        await f.finish()
+    }
+
+    /// A method this daemon doesn't know (a newer client's) is `unsupported`, before pairing too; a malformed known one
+    /// stays `invalidRequest`.
+    @Test func pendingUnknownMethodIsUnsupported() async throws {
+        let f = try await RemoteFixture()
+        let (remote, _, _) = try await f.remoteClient()
+        try await remote.transport.send(Frame(kind: .control, payload: Data(#"{"id":41,"method":"future.thing","params":{},"type":"req"}"#.utf8)))
+        guard case .response(41, .failure(let unknown))? = await remote.next() else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(unknown.code == .unsupported)
+        #expect(unknown.message.contains("future.thing"))
+        try await remote.transport.send(Frame(kind: .control, payload: Data(#"{"id":42,"method":"project.add","params":{"x":1},"type":"req"}"#.utf8)))
+        guard case .response(42, .failure(let malformed))? = await remote.next() else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(malformed.code == .invalidRequest)
+        await f.finish()
+    }
+
+    /// A paired device in the window is welcomed, and the welcome states the daemon's floor.
+    @Test func pairedDeviceInsideTheWindowIsWelcomedWithTheFloor() async throws {
+        let m = try await ManagerFixture.make()
+        defer { m.temp.remove() }
+        let gate = VersionGate(daemonVersion: "next", protocolVersion: ProtocolVersion.current + 1, minimumPeer: ProtocolVersion.current)
+        let handler = RequestHandler(manager: m.manager, store: m.store, agents: m.agents, terminals: m.terminals, hostID: ManagerFixture.host, gate: gate)
+        let f = try await RemoteFixture(gate: gate, serverHandler: handler)
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        try await f.pair(key)
+        let (peer, _, _) = try await f.remoteClient(key: key)
+        let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, minimumPeer: ProtocolVersion.minimumPeer)
+        guard case .welcome(let welcome) = try await peer.request(.hello(hello)) else {
+            Issue.record("expected welcome")
+            return
+        }
+        #expect(welcome.protocolVersion == ProtocolVersion.current + 1)
+        #expect(welcome.minimumPeer == ProtocolVersion.current)
         await f.finish()
     }
 

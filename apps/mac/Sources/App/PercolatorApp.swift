@@ -32,6 +32,8 @@ struct PercolatorApp: App {
         WindowGroup(id: "main") {
             RootView()
                 .environment(model)
+                // `HostStateView`'s Update (a host newer than this app accepts, ADR 0036).
+                .environment(updater)
                 .environment(\.messageActionContext, MessageActionContext(reader: model.messageReader))
                 // UI tests never wait on a fade, a slide or a title typing in (#233).
                 .environment(\.textMotion, !model.options.isUITesting)

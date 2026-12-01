@@ -16,6 +16,8 @@ struct HostsPaneModel {
         /// The host presented another key than the pinned one: only then can it be re-trusted.
         let showsRetrust: Bool
         let conflictWarning: String?
+        /// Both sides' versions while connected (`HostVersions`, ADR 0036).
+        var versions: String?
         /// Set while the host is connected and its daemon reports no Full Disk Access.
         let fullDiskAccessWarning: String?
         var id: HostRef { ref }
@@ -58,12 +60,17 @@ struct HostsPaneModel {
     }
 
     init(hosts: HostsStore, selection: HostRef?) {
+        let app = AppVersion.main()
         let rows = hosts.remotes.map { connection in
-            Self.row(
+            var row = Self.row(
                 ref: connection.ref, name: connection.name, url: connection.remote?.url.absoluteString ?? "",
                 state: HostStateModel(connection), keyChanged: connection.changedHostKey != nil,
                 fullDiskAccess: connection.store.fullDiskAccess
             )
+            row.versions = HostVersions.line(
+                hostName: connection.name, connection: connection.store.connection, hostProtocol: connection.store.peerProtocol, app: app,
+                device: "Mac")
+            return row
         }
         self.init(rows: rows, loadProblem: hosts.registry.loadProblem, selection: selection)
     }
@@ -328,6 +335,9 @@ private struct HostsPaneRow: View {
                 Text(row.status).font(.caption).foregroundStyle(.secondary)
             }
             Text(verbatim: row.url).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let versions = row.versions {
+                Text(verbatim: versions).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            }
             if let warning = row.conflictWarning {
                 Label(warning, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)

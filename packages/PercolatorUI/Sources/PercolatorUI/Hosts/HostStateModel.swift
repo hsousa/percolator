@@ -18,12 +18,15 @@ public enum HostStateModel: Equatable, Sendable {
     case notAuthorized(name: String)
     /// Only an update on that host fixes it (a client can't replace a remote daemon).
     case versionMismatch(name: String)
+    /// The host is newer than this app accepts (ADR 0036): only updating this app fixes it.
+    case appOutdated(name: String)
     /// The host reported another pairing code than the one this device derived: nothing was pinned.
     case codeMismatch(name: String)
     /// Connected, but the host reports the same `HostID` as This Mac or another connected remote.
     case hostIDConflict(name: String)
 
-    public enum Action: Equatable, Sendable { case retry, edit, remove, retrust }
+    /// `update`: update this app (the Mac's updater, the iPhone's TestFlight).
+    public enum Action: Equatable, Sendable { case retry, edit, remove, retrust, update }
 
     /// `status` is the connection's report (`HostConnection.status`), `connection` its store's state: a `.connected`
     /// report whose store lost its link reads as offline.
@@ -44,6 +47,7 @@ public enum HostStateModel: Equatable, Sendable {
         // `.deviceKeyUnusable`: only a client with a key record (iOS) reports it.
         case .notAuthorized, .invitationExpired, .invitationUsed, .invitationInvalid, .deviceKeyUnusable: return .notAuthorized(name: name)
         case .versionMismatch: return .versionMismatch(name: name)
+        case .appOutdated: return .appOutdated(name: name)
         }
     }
 
@@ -83,6 +87,7 @@ public enum HostStateModel: Equatable, Sendable {
         case .awaitingApproval: [.edit, .remove]
         case .hostKeyChanged: [.retrust, .edit, .remove]
         case .versionMismatch: [.retry, .remove]
+        case .appOutdated: [.update, .retry, .remove]
         }
     }
 
@@ -110,6 +115,7 @@ public enum HostStateModel: Equatable, Sendable {
         case .hostKeyChanged: String(localized: "Host identity changed", bundle: #bundle)
         case .notAuthorized: String(localized: "Not authorized", bundle: #bundle)
         case .versionMismatch(let name): String(localized: "Update Percolator on \(name)", bundle: #bundle)
+        case .appOutdated(let name): String(localized: "Update Percolator to connect to \(name)", bundle: #bundle)
         case .codeMismatch: String(localized: "Pairing codes didn't match", bundle: #bundle)
         case .hostIDConflict: String(localized: "Duplicate host id", bundle: #bundle)
         }
@@ -135,7 +141,9 @@ public enum HostStateModel: Equatable, Sendable {
             )
         case .notAuthorized(let name): String(localized: "\(name) refused this \(device). Retry to pair again.", bundle: #bundle)
         case .versionMismatch(let name):
-            String(localized: "\(name) runs another version of Percolator, which only an update there fixes.", bundle: #bundle)
+            String(localized: "\(name) runs an older Percolator than this \(device) accepts. Update it there; this \(device) reconnects by itself.", bundle: #bundle)
+        case .appOutdated(let name):
+            String(localized: "\(name) runs a newer Percolator than this \(device) accepts. Update Percolator here; it reconnects by itself.", bundle: #bundle)
         case .codeMismatch(let name):
             String(
                 localized: "The code \(name) reported isn't the one this \(device) showed: someone may be in the middle. Nothing was trusted.",

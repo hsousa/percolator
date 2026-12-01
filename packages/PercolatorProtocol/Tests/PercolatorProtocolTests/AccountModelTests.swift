@@ -156,6 +156,6 @@ import Testing
 
     @Test func theLoginTerminalRequestIsGone() {
         let json = Data(#"{"type":"req","id":1,"method":"account.loginTerminal","params":{"accountID":"work"}}"#.utf8)
-        #expect(throws: DecodingError.self) { try PercolatorJSON.decoder().decode(Envelope.self, from: json) }
+        #expect(throws: UnknownRequestMethod(method: "account.loginTerminal")) { try PercolatorJSON.decoder().decode(Envelope.self, from: json) }
     }
 }

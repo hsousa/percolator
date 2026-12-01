@@ -500,10 +500,9 @@ public final class DaemonServer: @unchecked Sendable {
                     do {
                         envelope = try Envelope(frame: frame)
                     } catch {
-                        // Answer a malformed request we can identify so its sender isn't left waiting.
+                        // Answer a request we can identify so its sender isn't left waiting.
                         if let header = EnvelopeHeader(frame: frame), header.type == "req", let id = header.id {
-                            let failure = ProtocolError(code: .invalidRequest, message: "Malformed request")
-                            try await send(.failure(failure), id: id, on: connection)
+                            try await send(.failure(Self.undecodableRequest(error)), id: id, on: connection)
                         }
                         continue
                     }

@@ -29,7 +29,7 @@ import PercolatorProtocol
         guard case let .failure(error) = response else { Issue.record("expected failure"); return }
         #expect(error.code == .versionMismatch)
         // The local socket says what runs: nothing here.
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 0, busyAgents: 0))
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 0, busyAgents: 0, minimumPeer: ProtocolVersion.minimumPeer))
     }
 
     @Test func aRemoteHelloWithTheWrongVersionGetsVersionsOnly() async throws {
@@ -39,7 +39,7 @@ import PercolatorProtocol
         let response = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .ios, transport: "remote")))
         guard case let .failure(error) = response else { Issue.record("expected failure"); return }
         #expect(error.code == .versionMismatch)
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current))
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, minimumPeer: ProtocolVersion.minimumPeer))
         // A local one is counted.
         let local = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test, transport: "local")))
         guard case let .failure(localError) = local else { Issue.record("expected failure"); return }
@@ -48,7 +48,7 @@ import PercolatorProtocol
         for transport in [nil, "", "Local", "unknown"] as [String?] {
             let unstamped = await handler(f).handle(.hello(Hello(protocolVersion: 999, clientKind: .test, transport: transport)))
             guard case let .failure(unstampedError) = unstamped else { Issue.record("expected failure"); return }
-            #expect(unstampedError.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current), "transport \(String(describing: transport))")
+            #expect(unstampedError.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, minimumPeer: ProtocolVersion.minimumPeer), "transport \(String(describing: transport))")
         }
     }
 

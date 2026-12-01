@@ -109,6 +109,14 @@ public actor DaemonClient {
     /// caused before it answers that request, so it can arrive here before `request(_:)` returns. Mirrors must be idempotent
     /// and never assume "response first" (`DaemonStore` upserts answers only for state whose event hasn't arrived).
     public nonisolated let events: AsyncStream<SequencedEvent>
+    /// The daemon's `Welcome.protocolVersion` once welcomed (ADR 0036); nil before. `request` never sends a method the
+    /// `ProtocolFeature` table says the daemon predates: it throws `unsupported` locally instead.
+    public private(set) var peerProtocol: Int?
+    /// The `ProtocolFeature` table `request` gates on; tests swap it (`gate(on:)`).
+    private var protocolFeatures = ProtocolFeature.all
+
+    /// Gates requests on `table` instead of `ProtocolFeature.all` (tests).
+    func gate(on table: [ProtocolFeature]) { protocolFeatures = table }
     /// Events received before the first welcome, held for `nextPreludeEvent()` (clients made by `open` only; nil
     /// otherwise and once a welcome arrives). A pending remote pairing's `pairing.result` (seq 0) arrives here, so
     /// whoever reads `events` never sees it.
@@ -201,7 +209,7 @@ public actor DaemonClient {
             if ticket == nil, let ticketSource { ticket = await ticketSource(client) }
             let hello = Hello(
                 protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token, personTicket: ticket,
-                restartWhenIdle: restartWhenIdle ? true : nil
+                restartWhenIdle: restartWhenIdle ? true : nil, minimumPeer: ProtocolVersion.minimumPeer
             )
             let response = try await client.request(.hello(hello))
             switch response {
@@ -291,6 +299,9 @@ public actor DaemonClient {
     /// Sends `request` and waits for its response. An event the request caused may reach `events` before this returns (see `events`).
     public func request(_ request: Request) async throws -> Response {
         if closed { throw ClientError.connectionClosed }
+        if let peerProtocol, let refusal = ProtocolFeature.refusal(for: request, peerVersion: peerProtocol, in: protocolFeatures) {
+            throw refusal
+        }
         let id = nextID
         nextID += 1
         let frame = try Envelope.request(id: id, request).frame()
@@ -842,7 +853,10 @@ public actor DaemonClient {
         switch envelope {
         case let .response(id, response):
             // Before resuming the hello, so events right after the welcome already go to `events`.
-            if case .welcome = response, prelude != nil { endPrelude() }
+            if case .welcome(let welcome) = response {
+                peerProtocol = welcome.protocolVersion
+                if prelude != nil { endPrelude() }
+            }
             // A request already failed (cancelled) is no longer pending: its response changes nothing.
             guard let waiting = pending.removeValue(forKey: id) else { return }
             if case .conversation(let snapshot) = response { acceptAgentSubscription(id, snapshot: snapshot) }

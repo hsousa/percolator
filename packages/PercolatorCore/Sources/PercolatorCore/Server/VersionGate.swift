@@ -2,28 +2,47 @@ import Foundation
 import PercolatorProtocol
 
 /// What the daemon answers a hello from another protocol version with. The one place the daemon states its protocol
-/// version: the local hello check, `Welcome.protocolVersion` and the remote listener's pre-pairing check.
+/// window (ADR 0036): the local hello check, `Welcome.protocolVersion|minimumPeer` and the remote listener's pre-pairing
+/// check.
 struct VersionGate: Sendable {
     let daemonVersion: String
     let protocolVersion: Int
+    /// The oldest client protocol accepted.
+    let minimumPeer: Int
 
-    /// Whether `hello` speaks `protocolVersion` (so a caller can skip counting `LiveWork` for a hello that passes).
-    func accepts(_ hello: Hello) -> Bool { hello.protocolVersion == protocolVersion }
+    /// `minimumPeer` nil: `ProtocolVersion.minimumPeer` when the daemon speaks `ProtocolVersion.current`, else exact match
+    /// (a `ProtocolVersionOverride` daemon, or a test gate at another version, accepts only its own version).
+    init(daemonVersion: String, protocolVersion: Int, minimumPeer: Int? = nil) {
+        self.daemonVersion = daemonVersion
+        self.protocolVersion = protocolVersion
+        self.minimumPeer = minimumPeer.map { ProtocolWindow(current: protocolVersion, minimumPeer: $0).minimumPeer }
+            ?? ProtocolVersion.window(speaking: protocolVersion).minimumPeer
+    }
 
-    /// nil when `hello` speaks `protocolVersion`, else `mismatch(for:live:)`.
+    var window: ProtocolWindow { ProtocolWindow(current: protocolVersion, minimumPeer: minimumPeer) }
+
+    /// Whether the windows of `hello` and this daemon overlap (so a caller can skip counting `LiveWork` for a hello that
+    /// passes).
+    func accepts(_ hello: Hello) -> Bool { window.accepts(hello.window) }
+
+    /// nil when `accepts(hello)`, else `mismatch(for:live:)`.
     func refusal(for hello: Hello, live: LiveWork?) -> ProtocolError? {
         accepts(hello) ? nil : mismatch(for: hello, live: live)
     }
 
-    /// The `versionMismatch` error for a hello that `accepts` refused. `live` is given on the local socket only; every
-    /// remote connection, paired or not, gets versions only, so it never learns what runs. `drain` likewise (#494).
+    /// The `versionMismatch` error for a hello that `accepts` refused; its message names the side to update. `live` is
+    /// given on the local socket only; every remote connection, paired or not, gets versions only, so it never learns
+    /// what runs. `drain` likewise (#494).
     func mismatch(for hello: Hello, live: LiveWork?, drain: DaemonDrain? = nil) -> ProtocolError {
-        ProtocolError(
+        let outdated = window.outdated(against: hello.window) == .this ? "the daemon is older than the client accepts"
+            : "the client is older than the daemon accepts"
+        return ProtocolError(
             code: .versionMismatch,
-            message: "Daemon speaks protocol \(protocolVersion), client sent \(hello.protocolVersion)",
+            message: "Daemon speaks protocol \(protocolVersion), client sent \(hello.protocolVersion): \(outdated)",
             mismatch: VersionMismatch(
                 daemonVersion: daemonVersion, protocolVersion: protocolVersion,
-                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents, drain: live == nil ? nil : drain
+                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents, drain: live == nil ? nil : drain,
+                minimumPeer: minimumPeer
             )
         )
     }

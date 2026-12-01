@@ -264,6 +264,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
     /// Asked once per mismatch streak; answers whether it replaced the daemon.
     @ObservationIgnored private let onVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)?
+    /// A replace hook is set: the local app's store (not a remote host's, not the menu bar helper's).
+    var onVersionMismatchIsSet: Bool { onVersionMismatch != nil }
     /// How long the connect-time `refreshRemote()` may take before it is abandoned (event consumption goes on).
     @ObservationIgnored private let remoteRefreshTimeout: Duration
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -297,6 +299,11 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     static let drainPollInterval: Duration = .seconds(1)
     /// The protocol this app speaks, for the drain policy (tests stand in a newer app).
     @ObservationIgnored var appProtocol = ProtocolVersion.current
+    /// The connected daemon's `Welcome.protocolVersion` (ADR 0036); nil while not connected. UI hides what it predates
+    /// (`supports(method:)`); `DaemonClient` refuses to send it.
+    public private(set) var peerProtocol: Int?
+    /// This link's older in-window daemon was asked to restart once idle (`restartOlderDaemonWhenIdle`).
+    @ObservationIgnored var olderDaemonRestartAsked = false
 
     public init(
         connector: any DaemonConnecting,
@@ -421,6 +428,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             refreshPendingSpawnPlans()
         }
         mirrorChanged()
+        restartOlderDaemonWhenIdle()
     }
 
     /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.
@@ -466,6 +474,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         skipNextBackoff = false
         let current = link
         link = nil
+        peerProtocol = nil
         linkOwner = nil
         await current?.close()
     }
@@ -534,6 +543,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 }
                 if linkOwner == loop {
                     self.link = nil
+                    peerProtocol = nil
                     linkOwner = nil
                 }
                 await link.close()
@@ -657,6 +667,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         let welcome = cleansNames ? RemoteNames.clean(link.welcome) : link.welcome
         self.link = link
         linkGeneration += 1
+        peerProtocol = welcome.protocolVersion
+        olderDaemonRestartAsked = false
         skipNextBackoff = false
         notifications.link += 1
         stopAnnounced = false
@@ -697,6 +709,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         mismatchPersists = false
         mismatch = nil
         awaitingReplace = false
+        restartOlderDaemonWhenIdle()
     }
 
     private func apply(_ sequenced: SequencedEvent) {

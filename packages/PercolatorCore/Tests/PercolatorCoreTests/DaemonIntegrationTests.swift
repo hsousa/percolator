@@ -427,7 +427,16 @@ import PercolatorClient
             Issue.record("expected failure"); return
         }
         #expect(id == 7)
-        #expect(error.code == .invalidRequest)
+        // An unknown method is a newer client's (#1142): `unsupported`, not a malformed request.
+        #expect(error.code == .unsupported)
+
+        let malformed = #"{"id":9,"method":"project.add","params":{"nope":1},"type":"req"}"#
+        try await raw.send(Frame(kind: .control, payload: Data(malformed.utf8)))
+        guard case let .response(badID, .failure(bad)) = try Envelope(frame: try #require(await responses.next())) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(badID == 9)
+        #expect(bad.code == .invalidRequest)
 
         try await raw.send(Envelope.request(id: 8, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test))).frame())
         guard case let .response(id: again, .welcome) = try Envelope(frame: try #require(await responses.next())) else {

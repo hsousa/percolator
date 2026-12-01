@@ -64,7 +64,7 @@ struct SettingsSheet: View {
             } header: {
                 Text("About")
             } footer: {
-                Text("Pairs with hosts running \(flavor.macAppName) at protocol \(ProtocolVersion.current).")
+                Text("Pairs with hosts running \(flavor.macAppName). \(HostVersions.window())")
             }
         }
     }

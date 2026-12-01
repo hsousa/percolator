@@ -122,6 +122,7 @@ import Testing
         CaptionCase(state: .hostKeyChanged(name: "S"), dot: .attention, caption: "identity changed"),
         CaptionCase(state: .notAuthorized(name: "S"), dot: .attention, caption: "not authorized"),
         CaptionCase(state: .versionMismatch(name: "S"), dot: .attention, caption: "needs an update"),
+        CaptionCase(state: .appOutdated(name: "S"), dot: .attention, caption: "update this app"),
         CaptionCase(state: .codeMismatch(name: "S"), dot: .attention, caption: "codes didn't match"),
     ]
 

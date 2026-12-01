@@ -39,3 +39,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0033](0033-ios-push-through-shared-relay.md) iOS push through one shared end-to-end encrypted relay (push.butitworks.com, own repo); per-host phone keys; push only while away from every Mac (#1123)
 - [0034](0034-cross-project-spawns-follow-the-target-project.md) Agents may spawn into another added project; its consent follows the target project's planApproval, session grants cover only the own project; amends 0032 (#1132)
 - [0035](0035-claude-pre-allows-daemon-gated-tools.md) Claude launches pre-allow `session_create`/`session_plan`; the daemon's plan policy and card are the only gate (#1114)
+- [0036](0036-protocol-compatibility-window.md) Peers accept a window of protocol versions (`current` + `minimumPeer`, `ProtocolFeature` gates, shims, 90-day floor); Mac and iOS release independently; replaces exact match (#1142)

@@ -1,8 +1,8 @@
 # PercolatorProtocol
 
-Wire models, envelopes, frame codec, transport, Noise. No deps. Version bump rule: root `AGENTS.md`.
+Wire models, envelopes, frame codec, transport, Noise. No deps.
 
-Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new version's entries to every per-version table in `WireSurfaceTests` (request/response/event/envelope/errorCode/messageField/simulatorRawValue/promptFirstField/projectAndSnapshotFields; tables of untouched kinds = copy of previous, `+MessageFieldsNN.swift` files hold large ones); add `<Feature>WireTests` with golden JSON/bytes. New fields optional with tolerant decode (malformed -> nil) unless the feature is meaningless without it. Enum with unknown wire value: decode to a sentinel case, never fail the envelope (requests may fail instead: `appearance`, `surface`). `session:`-scoped requests need a session-id accessor (`Request.simulatorSessionID`-style) so the daemon demands `sub session:<id>`.
+Recipe, new wire message/field: bump `ProtocolVersion.current` (window rules: root); add the new version's entries to every per-version table in `WireSurfaceTests` (request/response/event/envelope/errorCode/messageField/simulatorRawValue/promptFirstField/projectAndSnapshotFields; tables of untouched kinds = copy of previous, `+MessageFieldsNN.swift` files hold large ones); add `<Feature>WireTests` with golden JSON/bytes. New fields optional with tolerant decode (malformed -> nil) unless the feature is meaningless without it. Enum with unknown wire value: decode to a sentinel case, never fail the envelope (requests may fail instead: `appearance`, `surface`). `session:`-scoped requests need a session-id accessor (`Request.simulatorSessionID`-style) so the daemon demands `sub session:<id>`.
 
 ## Transport / limits
 

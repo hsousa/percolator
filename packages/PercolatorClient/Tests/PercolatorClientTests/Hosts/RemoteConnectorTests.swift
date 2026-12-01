@@ -230,7 +230,8 @@ import PercolatorProtocol
         #expect(link.welcome.seq == 4)
         var events = link.events.makeAsyncIterator()
         #expect(await events.next() == SequencedEvent(seq: 5, event: .accountsUpdated([])))
-        #expect(daemon.hellos(0) == [Hello(protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop")])
+        #expect(daemon.hellos(0) == [Hello(
+            protocolVersion: ProtocolVersion.current, clientKind: .test, transport: "remote", deviceName: "Laptop", minimumPeer: ProtocolVersion.minimumPeer)])
         #expect(daemon.deviceKey(0) == (try await identity.privateKey()).publicKey.rawRepresentation, "the handshake uses the device key")
         #expect(status.all == [.connecting, .connected])
         await link.close()
@@ -294,6 +295,21 @@ import PercolatorProtocol
         }
         #expect(status.all == [.connecting, .versionMismatch])
         #expect(Self.allClosed(daemon))
+    }
+
+    /// ADR 0036: the refusal's floor names the side to update. A host whose floor is above this app: `.appOutdated`;
+    /// a host older than this app's floor: `.versionMismatch` (update the host).
+    @Test(.timeLimit(.minutes(1)))
+    func versionMismatchNamesTheOutdatedSide() async throws {
+        let newer = VersionMismatch(daemonVersion: "9", protocolVersion: ProtocolVersion.current + 5, minimumPeer: ProtocolVersion.current + 1)
+        let older = VersionMismatch(daemonVersion: "1", protocolVersion: ProtocolVersion.minimumPeer - 1, minimumPeer: ProtocolVersion.minimumPeer - 1)
+        for (mismatch, expected) in [(newer, RemoteHostStatus.appOutdated), (older, .versionMismatch)] {
+            let refusal = ProtocolError(code: .versionMismatch, message: "m", mismatch: mismatch)
+            let daemon = FakeRemoteDaemon { _, _, _ in [.respond(.failure(refusal))] }
+            let status = StatusLog()
+            await #expect(throws: refusal) { try await Self.connector(daemon, status: status).connect().close() }
+            #expect(status.all == [.connecting, expected])
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))

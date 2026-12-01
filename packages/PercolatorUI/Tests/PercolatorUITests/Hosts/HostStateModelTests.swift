@@ -35,6 +35,7 @@ import Testing
         Case(status: .pairingCodeMismatch, connection: .blocked(reason: "code"), expected: .codeMismatch(name: "Studio")),
         Case(status: .notAuthorized, connection: .blocked(reason: "no"), expected: .notAuthorized(name: "Studio")),
         Case(status: .versionMismatch, connection: .versionMismatch, expected: .versionMismatch(name: "Studio")),
+        Case(status: .appOutdated, connection: .versionMismatch, expected: .appOutdated(name: "Studio")),
     ]
 
     @Test(arguments: cases)
@@ -58,6 +59,7 @@ import Testing
             #expect(refused.actions == [.retry, .edit, .remove], "\(refused)")
         }
         #expect(HostStateModel.versionMismatch(name: "S").actions == [.retry, .remove])
+        #expect(HostStateModel.appOutdated(name: "S").actions == [.update, .retry, .remove])
         #expect(HostStateModel.none.actions.isEmpty)
         #expect(HostStateModel.hostIDConflict(name: "S").actions.isEmpty)
     }
@@ -68,6 +70,12 @@ import Testing
         #expect(awaiting.code == "042137")
         #expect(HostStateModel.offline(attempt: 0, name: "Studio").code == nil)
         #expect(HostStateModel.versionMismatch(name: "Studio").title == "Update Percolator on Studio")
+        // ADR 0036: the copy names the side to update.
+        #expect(HostStateModel.appOutdated(name: "Studio").title == "Update Percolator to connect to Studio")
+        #expect(HostStateModel.appOutdated(name: "Studio").detail(device: "iPhone")
+            == "Studio runs a newer Percolator than this iPhone accepts. Update Percolator here; it reconnects by itself.")
+        #expect(HostStateModel.versionMismatch(name: "Studio").detail(device: "iPhone")
+            == "Studio runs an older Percolator than this iPhone accepts. Update it there; this iPhone reconnects by itself.")
         #expect(HostStateModel.hostKeyChanged(name: "Studio").title == "Host identity changed")
         #expect(HostStateModel.offline(attempt: 0, name: "Studio").title == "Connecting to Studio…")
         #expect(HostStateModel.offline(attempt: 0, name: "Studio").showsProgress)

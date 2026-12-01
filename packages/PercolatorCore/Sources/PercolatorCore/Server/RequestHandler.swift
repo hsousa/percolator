@@ -441,7 +441,7 @@ public struct RequestHandler: RequestHandling {
         let state = await store.welcomeState()
         return .welcome(Welcome(
             protocolVersion: gate.protocolVersion, daemonVersion: gate.daemonVersion, hostID: hostID, snapshot: state.snapshot,
-            seq: state.seq, epoch: state.epoch
+            seq: state.seq, epoch: state.epoch, minimumPeer: gate.minimumPeer
         ))
     }
 

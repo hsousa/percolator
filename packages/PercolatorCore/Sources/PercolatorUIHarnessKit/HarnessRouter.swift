@@ -34,6 +34,8 @@ public struct HarnessResponse: Equatable, Sendable {
 /// - `DELETE /daemons/<id>` → 204; 404 unknown id
 /// - `POST /daemons/<id>/browser-open` (`FixtureBrowserOpen` JSON) → 200 `FixtureBrowserOutcome` once the daemon
 ///   answers (after the person's answer to its prompt, #559); 400 bad body; 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/prompt` (`FixturePrompt` JSON) → 204 once the session's agent took it (#438: a turn started
+///   after the app is linked, whose pushes are live only); 400 bad body; 404 unknown id; 500 failed
 /// Anything else: 404 (unknown path) or 405 (known path, other method).
 public struct HarnessRouter: Sendable {
     let fixtures: any FixtureProvider
@@ -57,7 +59,9 @@ public struct HarnessRouter: Sendable {
             return await fixtures.stop(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
         case ("POST", 3, "daemons") where parts[2] == "browser-open":
             return await browserOpen(String(parts[1]), request.body)
-        case (_, 3, "daemons") where parts[2] == "browser-open":
+        case ("POST", 3, "daemons") where parts[2] == "prompt":
+            return await prompt(String(parts[1]), request.body)
+        case (_, 3, "daemons") where parts[2] == "browser-open" || parts[2] == "prompt":
             return .error(405, "\(request.method) \(path)")
         case (_, 1, "daemons"), (_, 2, "daemons"):
             return .error(405, "\(request.method) \(path)")
@@ -77,6 +81,21 @@ public struct HarnessRouter: Sendable {
         do {
             guard let outcome = try await fixtures.browserOpen(id, open) else { return .error(404, "no fixture \(id)") }
             return HarnessResponse(status: 200, body: try JSONEncoder().encode(outcome))
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func prompt(_ id: String, _ body: Data) async -> HarnessResponse {
+        let prompt: FixturePrompt
+        do {
+            prompt = try JSONDecoder().decode(FixturePrompt.self, from: body)
+        } catch {
+            return .error(400, "invalid prompt JSON: \(error)")
+        }
+        if let problem = prompt.problem { return .error(400, problem) }
+        do {
+            return try await fixtures.prompt(id, prompt) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
         } catch {
             return .error(500, String(describing: error))
         }

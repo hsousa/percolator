@@ -13,19 +13,65 @@ public final class PendingRoutes {
     private let clock: any Clock<Duration>
     @ObservationIgnored private var invitationExpiry: Task<Void, Never>?
 
-    public init(clock: any Clock<Duration> = ContinuousClock(), invitationLifetime: Duration = .seconds(60)) {
+    /// How long a selection waits for its host and session (`takeSelection(readiness:)`) before it is dropped (#438).
+    public let selectionLifetime: Duration
+    @ObservationIgnored private var selectionExpiry: Task<Void, Never>?
+
+    public init(
+        clock: any Clock<Duration> = ContinuousClock(), invitationLifetime: Duration = .seconds(60),
+        selectionLifetime: Duration = .seconds(30)
+    ) {
         self.clock = clock
         self.invitationLifetime = invitationLifetime
+        self.selectionLifetime = selectionLifetime
     }
 
-    /// A later request replaces an earlier one not yet taken.
+    /// A later request replaces an earlier one not yet taken (and restarts the lifetime): one never taken is dropped
+    /// after `selectionLifetime`, so it can't hold up a later tap.
     public func requestSelection(_ selection: HostSession) {
         self.selection = selection
+        selectionExpiry?.cancel()
+        let lifetime = selectionLifetime
+        let clock = clock
+        selectionExpiry = Task { [weak self] in
+            do { try await clock.sleep(for: lifetime) } catch { return }
+            guard let self, self.selection == selection else { return }
+            self.selection = nil
+        }
+    }
+
+    /// Whether a selection can be shown now (#438: a notification tapped on a cold launch, or for a host not linked yet).
+    public enum Readiness: Equatable, Sendable {
+        /// The host is connected and has the session.
+        case ready
+        /// The host isn't connected yet: keep the selection (until `selectionLifetime`).
+        case waiting
+        /// The host is unknown, or connected without the session: drop it.
+        case gone
+    }
+
+    /// Takes the selection once `readiness` says it is `.ready`; keeps it while `.waiting`, drops it when `.gone`.
+    public func takeSelection(readiness: (HostSession) -> Readiness) -> HostSession? {
+        guard let selection else { return nil }
+        switch readiness(selection) {
+        case .waiting: return nil
+        case .gone: clearSelection()
+        case .ready:
+            clearSelection()
+            return selection
+        }
+        return nil
+    }
+
+    private func clearSelection() {
+        selection = nil
+        selectionExpiry?.cancel()
+        selectionExpiry = nil
     }
 
     /// One-shot. A host `isKnown` rejects (removed, or never added) has nothing to show: dropped.
     public func takeSelection(isKnown: (HostRef) -> Bool) -> HostSession? {
-        defer { selection = nil }
+        defer { clearSelection() }
         guard let selection, isKnown(selection.host) else { return nil }
         return selection
     }

@@ -2,10 +2,18 @@
 
 How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGENTS.md`. Transcript, Markdown, composer, links, terminal and simulator picture have their own internals docs.
 
+## Notifications (#438)
+
+- Categories (`NotificationCategories`, shared with pushes #1129/#1130; ids never change): `approval` = `approval.allow` (unlock) / `approval.deny` / `reply` (text, unlock); `question` = `reply`; `person` = `person.allow` "Allow Once" (unlock) / `person.deny` (destructive). The Mac posts person approvals without the category (armed sheet only, `answersPersonApprovals: false`).
+- `NotificationAction(userInfo:actionIdentifier:text:)` parses; `ApprovalResponder.perform` answers (respond, `reply` = `DaemonStore.replyToPending`: a prompt `declining` the request, #930; `answerPerson`) and returns a tap for the app to show. A reply to a request no longer pending sends nothing.
+- A question's notification shows its own wording (`SessionNotification.question` + `detail`); plain waits stay "Waiting for you." with no category.
+- Live marker: userInfo `live` = `approval`|`question`|`site`|`person` on request notifications only. `NotificationController.connected` (each new link, cold launch included) lists the delivered ones and removes `NotificationReconcile.stale`: approval/question whose request no agent of the session holds (or session gone), site older than 30 s, person older than 60 s (the daemon's lifetimes; their pending lists replay after the Welcome). Never informational or unmarked ones, never one posted on the current link.
+- `UserNotificationCenter`: `threadIdentifier` = session id (as pushes, #1129); pushed ones carry no `live` marker (cleared by `/clear`, #1129); foreground presentation banner + list + sound.
+
 ## Person approvals (#492)
 
 - Rules pure in `PersonApproval/`: `PersonApprovalPresentation.choose` (active + eligible window, its host's oldest, presented one sticks, none if `unverified`); `PersonApprovalSheetModel` (Allow once/Deny, arms 1 s per appearance, Return = Deny); `PersonApprovalNotices.visibleHosts`.
-- `PersonApprovalNotifier` (app-wide, every host) posts each hidden request once while pending (a reconnect replay posts again), removes on vanish or host visible; no actions, click = `NotificationClick.personApproval(host)`.
+- `PersonApprovalNotifier` (app-wide, every host) posts each hidden request once while pending (a reconnect replay posts again), removes on vanish or host visible; click = `NotificationClick.personApproval(host)`; Allow Once / Deny only on iOS (#438).
 
 ## Hosts and workspace (#434, #435)
 

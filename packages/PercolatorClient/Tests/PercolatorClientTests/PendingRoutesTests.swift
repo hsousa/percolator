@@ -45,6 +45,57 @@ import Testing
         #expect(routes.selection == nil)
     }
 
+    // MARK: Notification taps (#438): wait for the host and session
+
+    @Test func aTapWaitsWhileItsHostIsNotLinkedAndIsTakenOnceTheSessionIsThere() {
+        let routes = PendingRoutes(clock: ManualClock())
+        routes.requestSelection(Self.here)
+        #expect(routes.takeSelection { _ in .waiting } == nil)
+        #expect(routes.selection == Self.here, "kept until the host connects")
+        #expect(routes.takeSelection { _ in .ready } == Self.here)
+        #expect(routes.selection == nil)
+    }
+
+    @Test func aTapForASessionTheConnectedHostLacksOrAnUnknownHostIsDropped() {
+        let routes = PendingRoutes(clock: ManualClock())
+        routes.requestSelection(Self.here)
+        #expect(routes.takeSelection { _ in .gone } == nil)
+        #expect(routes.selection == nil)
+    }
+
+    @Test func aWaitingTapIsDroppedAfterItsLifetimeSoItNeverBlocksALaterOne() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.requestSelection(Self.here)
+        await clock.waitForSleepers(1)
+        clock.advance(by: routes.selectionLifetime - .seconds(1))
+        await Task.yield()
+        #expect(routes.selection == Self.here)
+        clock.advance(by: .seconds(1))
+        while routes.selection != nil, !Task.isCancelled { await Task.yield() }
+        #expect(routes.selection == nil)
+        // A later tap keeps its own full lifetime and is taken normally.
+        let other = HostSession(host: .local, session: SessionID(host: HostID(rawValue: "h"), local: "t"))
+        routes.requestSelection(other)
+        await clock.waitForSleepers(1)
+        #expect(routes.takeSelection { _ in .ready } == other)
+        #expect(clock.sleeperCount == 0, "taking cancels the expiry")
+    }
+
+    @Test func aNewerTapReplacesAWaitingOneAndTheOlderTimerLeavesItAlone() async {
+        let clock = ManualClock()
+        let routes = PendingRoutes(clock: clock)
+        routes.requestSelection(Self.here)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(20))
+        let other = HostSession(host: .local, session: SessionID(host: HostID(rawValue: "h"), local: "t"))
+        routes.requestSelection(other)
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(15))
+        await Task.yield()
+        #expect(routes.selection == other)
+    }
+
     @Test func anInvitationIsTakenExactlyOnce() {
         let routes = PendingRoutes(clock: ManualClock())
         routes.offerInvitation(Self.link)

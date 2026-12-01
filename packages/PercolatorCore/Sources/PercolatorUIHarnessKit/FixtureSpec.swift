@@ -75,6 +75,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         case todos
         /// #926: one background command (`cmd1`, "Run the build") left running, "Started the build in the background.".
         case backgroundTask
+        /// #438: the recorded Bash approval (`touch made-by-bash.txt`), waiting on the answer, then the rest of the turn.
+        /// Meant for `POST /daemons/<id>/prompt` (pushes are live only); as a seed it returns while it waits.
+        case approval
 
         public static let longParagraphs = 60
         /// What `fake-claude` replies to `.link` (kept in step with it).
@@ -89,6 +92,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             case .toolRun: "Run some tools on the phone"
             case .todos: "Plan the work on the phone"
             case .backgroundTask: "Build it in the background on the phone"
+            case .approval: "Ask the phone for approval"
             }
         }
     }

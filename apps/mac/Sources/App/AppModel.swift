@@ -206,14 +206,10 @@ final class AppModel {
         // The delegate is set at launch, not in `start()` (a window's `.task`): a click on a notification
         // that launched the app arrives right after launch and is lost without one.
         if postsNotifications {
-            let center = UserNotificationCenter(
-                onOpen: { [weak self] host, id in self?.showSession(host: host, session: id) },
-                onOpenPairing: { [weak self] id in self?.showPairingPrompt(id) },
-                onOpenPersonApproval: { [weak self] host in self?.showPersonApproval(host: host) },
-                onRespond: { [weak self] host, session, _, request, allow in
-                    await self?.answerApproval(host: host, session: session, request: request, allow: allow)
-                }
-            )
+            // Person approvals answer only in the armed sheet here: their notifications carry no actions.
+            let center = UserNotificationCenter(answersPersonApprovals: false) { [weak self] action in
+                await self?.handleNotification(action)
+            }
             systemNotifications = center
             local.notifications.useCenter(center)
             pairingNotifier.useCenter(center)
@@ -378,12 +374,17 @@ final class AppModel {
         registryFile(options: options, home: home).deletingLastPathComponent().appending(path: "windows.json")
     }
 
-    /// A notification's Allow / Deny: answered on that host's store (an unknown host is a no-op).
-    func answerApproval(host: HostRef, session: SessionID, request: String, allow: Bool) async {
+    /// A notification response (#438): a click shows what it is about, an action answers on its host's store.
+    func handleNotification(_ action: NotificationAction) async {
         let responder = ApprovalResponder(
             resolve: { [weak self] ref in self?.scope(for: ref)?.store },
             center: systemNotifications ?? NullNotificationCenter())
-        await responder.respond(host: host, session: session, request: request, allow: allow)
+        switch await responder.perform(action) {
+        case .session(let target)?: showSession(host: target.host, session: target.session)
+        case .pairing(let id)?: showPairingPrompt(id)
+        case .personApproval(let host)?: showPersonApproval(host: host)
+        case nil: break
+        }
     }
 
     /// The scope of `ref`'s host: This Mac for nil or `.local`, nil for a host that isn't known (any more). A pure

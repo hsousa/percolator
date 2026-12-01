@@ -100,13 +100,22 @@ import PercolatorProtocol
         }
     }
 
-    @Test func aQuestionHasNoApproval() {
+    /// #438: a question carries its own wording and the request a reply declines; never an approval.
+    @Test func aQuestionCarriesItsWordingAndRequestButNoApproval() {
         let pending = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: "Which?")
         let result = map(Self.event(.waiting), [Self.session(pending: pending)])
         #expect(result?.kind == .waiting)
         #expect(result?.approval == nil)
         #expect(result?.tool == nil)
-        #expect(result?.detail == nil)
+        #expect(result?.detail == "Which?")
+        #expect(result?.question == ApprovalRef(agent: Self.agent, request: "q1"))
+    }
+
+    @Test func aWaitWithNothingPendingOrAnApprovalFirstHasNoQuestion() {
+        #expect(map(Self.event(.waiting), [Self.session()])?.question == nil)
+        let approval = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash")
+        #expect(map(Self.event(.waiting), [Self.session(pending: approval)])?.question == nil)
+        #expect(map(Self.event(.finished), [Self.session(pending: approval)])?.question == nil)
     }
 
     @Test func limitReachedCarriesKindAndReset() {

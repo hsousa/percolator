@@ -4,7 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings ▸ Notifications, push part (#1128): master switch, the device's registration problem (APNs, relay), the kind
-/// groups, and one row per host (mute + what the host made of the registration). Wording: PercolatorUI
+/// groups, and one row per host (mute + what the host made of the registration). The groups and host switches also
+/// choose what notifies while the app is open (#438), so they show with push off too; the host's push state only with it on. Wording: PercolatorUI
 /// `PushStatusPresentation`, `NotificationKindGroup.title`. Ids `settings.push.{enabled,problem,problem.action}`,
 /// `settings.push.group.<group>`, `settings.push.host-<name>` (toggle, on = not muted), `settings.push.host-status-<name>`
 /// (value = the state's title), `settings.push.host-action-<name>`.
@@ -28,23 +29,25 @@ struct PushSettingsSection: View {
         } footer: {
             Text("Your hosts notify this iPhone while you're away, through an end-to-end encrypted relay.")
         }
-        if push.settings.value.enabled {
-            Section("Notify Me About") {
-                ForEach(NotificationKindGroup.allCases, id: \.self) { group in
-                    Toggle(isOn: Binding(get: { push.settings.value.groups.contains(group) }, set: { push.settings.set(group, on: $0) })) {
-                        VStack(alignment: .leading) {
-                            Text(group.title())
-                            Text(group.detail()).font(.footnote).foregroundStyle(.secondary)
-                        }
+        Section {
+            ForEach(NotificationKindGroup.allCases, id: \.self) { group in
+                Toggle(isOn: Binding(get: { push.settings.value.groups.contains(group) }, set: { push.settings.set(group, on: $0) })) {
+                    VStack(alignment: .leading) {
+                        Text(group.title())
+                        Text(group.detail()).font(.footnote).foregroundStyle(.secondary)
                     }
-                    .accessibilityIdentifier("settings.push.group.\(group.rawValue)")
                 }
+                .accessibilityIdentifier("settings.push.group.\(group.rawValue)")
             }
-            if !hosts.remotes.isEmpty {
-                Section("Hosts") {
-                    ForEach(hosts.remotes, id: \.ref) { host in
-                        hostRow(host)
-                    }
+        } header: {
+            Text("Notify Me About")
+        } footer: {
+            Text("Also while Percolator is open, for sessions you aren't looking at.")
+        }
+        if !hosts.remotes.isEmpty {
+            Section("Hosts") {
+                ForEach(hosts.remotes, id: \.ref) { host in
+                    hostRow(host)
                 }
             }
         }
@@ -57,13 +60,20 @@ struct PushSettingsSection: View {
             Toggle(host.name, isOn: Binding(
                 get: { !push.settings.value.mutedHosts.contains(id) }, set: { push.settings.setMuted(!$0, host: id) }))
                 .accessibilityIdentifier("settings.push.host-\(host.name)")
-            statusText(shown)
-                .accessibilityIdentifier("settings.push.host-status-\(host.name)")
-                .accessibilityValue(shown.title)
-            if let title = shown.actionTitle {
-                Button(title) { push.perform(shown.action, host: host, hosts: hosts) }
-                    .accessibilityIdentifier("settings.push.host-action-\(host.name)")
+            if push.settings.value.enabled {
+                pushState(shown, host: host)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func pushState(_ shown: PushStatusPresentation, host: HostConnection) -> some View {
+        statusText(shown)
+            .accessibilityIdentifier("settings.push.host-status-\(host.name)")
+            .accessibilityValue(shown.title)
+        if let title = shown.actionTitle {
+            Button(title) { push.perform(shown.action, host: host, hosts: hosts) }
+                .accessibilityIdentifier("settings.push.host-action-\(host.name)")
         }
     }
 

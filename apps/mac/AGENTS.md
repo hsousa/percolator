@@ -1,6 +1,6 @@
 # Mac app (`apps/mac`)
 
-Thin shell (ADR 0002): platform-free logic in Client/UI with package tests (`HostScope`, notifications, `ErrorMessage` & co: PercolatorUI; `PendingRoutes`, `AppURLRoute`: Client); here only AppKit, `UNUserNotificationCenter`, `AppModel` wiring.
+Thin shell (ADR 0002): platform-free logic in Client/UI with package tests (`HostScope`, notifications, `ErrorMessage` & co: PercolatorUI; `PendingRoutes`, `AppURLRoute`: Client); here only AppKit and `AppModel` wiring (system centre: PercolatorUI `UserNotificationCenter`).
 
 Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper), `UITests` (`UITests/AGENTS.md`). Daemon side: `packages/PercolatorCore/Sources/PercolatorCore/{Remote,MenuBar,Notifications,Simulators}/AGENTS.md`.
 

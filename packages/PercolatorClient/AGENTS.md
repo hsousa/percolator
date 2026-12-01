@@ -73,7 +73,7 @@
 - Read `docs/internals/client.md` Attachments before changing upload chunks/errors, `AttachmentPreviews` caching or image-size runs.
 
 ## App routing (ADR 0002)
-- `PendingRoutes`: app-wide one-shot selection (`HostSession`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`); `slot-job?id=<pool>:<seq>` (#707): This Mac only, `isJobID`. `SessionLease` releases to the registry it came from (survives a host scope swap).
+- `PendingRoutes`: app-wide one-shot selection (`HostSession`; dropped after 30 s; iOS taps wait for host+session via `takeSelection(readiness:)`) + invitation link (bearer token: dropped after `invitationLifetime`, never persisted, never connects). `AppURLRoute` takes the app's scheme (never a package `#if DEBUG`); `slot-job?id=<pool>:<seq>` (#707): This Mac only, `isJobID`. `SessionLease` releases to the registry it came from (survives a host scope swap).
 
 ## Slots
 - `SlotQueue.status(for:)` reads an `ObservedCells` cell per session (#633): a push wakes only sessions whose status changed. Never derive a row's status from `snapshot` in a row body.

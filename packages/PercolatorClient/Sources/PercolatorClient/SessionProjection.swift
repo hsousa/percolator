@@ -52,10 +52,13 @@ public struct SessionBadgeFacts: Equatable, Sendable {
 public struct SessionNotificationFacts: Equatable, Sendable {
     public let unread: Bool
     public let approvalRequestID: String?
+    /// The session's first pending request of any kind (#438: a question's notification goes once it is answered).
+    public let pendingRequestID: String?
 
     public init(_ session: Session) {
         unread = session.unread
         approvalRequestID = session.approvalRequestID
+        pendingRequestID = session.firstPendingRequest?.request.requestID
     }
 }
 

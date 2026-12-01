@@ -149,6 +149,32 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `prompt` (#438): a later session that ran no turn starts the fake on the prompt and waits on its approval; an
+    /// unknown fixture is `false`, a session it lacks an error.
+    @Test func aPromptStartsTheApprovalTurnInASessionThatRanNone() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", sessions: ["main", "asks"], fakeClaudeTurn: .text))
+        let (_, client, events) = try await Self.snapshot(info, session: 1, in: fleet)
+        let prompt = FixturePrompt(session: info.sessions[1].id, text: FixtureSpec.FakeTurn.approval.prompt)
+        #expect(try await fleet.prompt(info.id, prompt))
+        var asked = false
+        for await event in events {
+            if case .permissionRequested(let request) = event.event {
+                asked = request.toolName == "Bash"
+                break
+            }
+        }
+        #expect(asked)
+        #expect(try await fleet.prompt("nope", prompt) == false)
+        await #expect(throws: FixtureError.self) {
+            try await fleet.prompt(info.id, FixturePrompt(session: "\(info.hostID):nope", text: "x"))
+        }
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `.toolRun` (#847): five calls in a row (one failed; four group, the closing Edit keeps its row), then the closing text.
     @Test func theToolRunTurnRunsItsCallsInARow() async throws {
         let temp = try TempDir()

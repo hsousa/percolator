@@ -17,11 +17,17 @@ struct NotificationSync {
     var pump: Task<Void, Never>?
     /// Pushes the pump took, delivered or dropped (test seam).
     var received = 0
+    /// A push waiting for the upsert that shows its request (#438), and whether its wait ran out.
+    var mirrorWaiter: CheckedContinuation<Void, Never>?
+    var mirrorTimedOut = false
 }
 
 /// Host notifications (#177): the daemon decides what is news; the store subscribes with the app's filter and maps each
 /// `notification` push to a `SessionNotification` from its mirror (`notificationEvents`).
 extension DaemonStore {
+    /// How long a `waiting` push waits for the upsert that shows its request (#438), then goes without its tool.
+    public static let mirrorWait: Duration = .seconds(2)
+
     /// Host notifications, mapped for sessions the mirror knows. Exactly ONE long-lived consumer per store (two iterators
     /// awaiting an `AsyncStream` at once crash); spans links and `stop()`/`start()`; ends on `close()` or deinit.
     public var notificationEvents: AsyncStream<SessionNotification> { notificationStream.stream }
@@ -88,13 +94,18 @@ extension DaemonStore {
 
     private func pumpNotifications(_ stream: AsyncStream<HostNotification>) {
         notifications.pump?.cancel()
+        // A cancelled pump waiting for the mirror wakes, sees its cancellation and ends.
+        mirrorChanged()
         notifications.pump = Task { [weak self] in
             for await notification in stream {
                 guard let self else { return }
                 // The push may have overtaken the `session.upserted` that gives the agent this request (two streams, two
-                // tasks): one turn lets the event loop apply what's already queued, so tool/detail are usually there.
+                // tasks): one turn lets the event loop apply what's already queued; over a remote link it can land later,
+                // so it is then waited for (up to `mirrorWait`), else the notification would say "a tool".
                 if awaitsMirror(notification) {
                     await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if awaitsMirror(notification) { await waitForMirror(notification) }
                     guard !Task.isCancelled else { return }
                 }
                 receive(cleansNames ? RemoteNames.clean(notification) : notification)
@@ -102,10 +113,35 @@ extension DaemonStore {
         }
     }
 
-    /// A `waiting` approval whose agent the mirror doesn't (yet) show holding that request.
+    /// Returns once the mirror shows `notification`'s request or `mirrorWait` passed. Woken by
+    /// every session change (`mirrorChanged`), re-checked each time.
+    private func waitForMirror(_ notification: HostNotification) async {
+        notifications.mirrorTimedOut = false
+        let sleep = self.sleep
+        let timeout = Task { [weak self] in
+            do { try await sleep(Self.mirrorWait) } catch { return }
+            self?.notifications.mirrorTimedOut = true
+            self?.mirrorChanged()
+        }
+        defer { timeout.cancel() }
+        while awaitsMirror(notification), !notifications.mirrorTimedOut, !Task.isCancelled {
+            // One waiter at a time: an earlier one (a cancelled pump's) is woken, never dropped.
+            mirrorChanged()
+            await withCheckedContinuation { notifications.mirrorWaiter = $0 }
+        }
+    }
+
+    /// Wakes a push waiting for the mirror (`applySessions`, the wait's timeout).
+    func mirrorChanged() {
+        notifications.mirrorWaiter.take()?.resume()
+    }
+
+    /// A `waiting` push the mirror can't word yet: an approval whose agent it doesn't show holding that request, or a
+    /// wait (a question, #438) on a session it shows nothing pending for.
     private func awaitsMirror(_ notification: HostNotification) -> Bool {
-        guard notification.kind == .waiting, let approval = notification.approval else { return false }
-        let agent = sessionsByID[notification.sessionID]?.agents.first { $0.id == approval.agent }
+        guard notification.kind == .waiting else { return false }
+        guard let approval = notification.approval else { return session(notification.sessionID)?.firstPendingRequest == nil }
+        let agent = session(notification.sessionID)?.agents.first { $0.id == approval.agent }
         return agent?.pendingRequest?.requestID != approval.request
     }
 

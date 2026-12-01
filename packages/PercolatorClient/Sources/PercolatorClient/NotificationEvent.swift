@@ -14,10 +14,14 @@ enum NotificationEvent {
         // The host's rule for names, tool and detail (`NotificationText.Facts`), shared with its phone pushes.
         let facts = NotificationText.Facts(notification, session: session, projectName: project?.name ?? "", hostName: nil)
         let approval = notification.approval.map { ApprovalRef(agent: $0.agent, request: $0.request) }
+        // A wait on a question (#438): the request a Reply declines (its wording is `facts.detail`).
+        let question = notification.kind == .waiting && approval == nil
+            ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? ApprovalRef(agent: $0.agent, request: $0.request.requestID) : nil }
+            : nil
         return SessionNotification(
             sessionID: session.id, kind: Self.kind(notification.kind), sessionName: facts.sessionName, projectName: facts.projectName,
             detail: facts.detail, resetsAt: notification.resetsAt, limitKind: notification.limitKind, approval: approval, tool: facts.tool,
-            terminalID: notification.terminalID, title: notification.title, body: notification.body)
+            terminalID: notification.terminalID, title: notification.title, body: notification.body, question: question)
     }
 
     private static func kind(_ kind: NotificationKind) -> SessionNotification.Kind {

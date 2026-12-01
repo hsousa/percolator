@@ -52,4 +52,15 @@ import PercolatorProtocol
         store.value.enabled = false
         #expect(PushSettingsStore(defaults: nil).value.enabled)
     }
+
+    /// #438: while the app is open, a host notifies the chosen groups' kinds (push on or off), a muted host nothing, and
+    /// person approvals follow Needs you.
+    @Test func connectedKindsFollowTheGroupsAndTheHostSwitchButNotThePushSwitch() {
+        let settings = PushSettings(enabled: false, groups: [.needsYou, .limits], mutedHosts: ["muted"])
+        #expect(settings.connectedKinds(host: "loud") == [.waiting, .browserApproval, .limitReached, .limitReset])
+        #expect(settings.connectedKinds(host: "muted").isEmpty)
+        #expect(settings.notifiesPersonApprovals(host: "loud"))
+        #expect(!settings.notifiesPersonApprovals(host: "muted"))
+        #expect(!PushSettings(groups: [.finished]).notifiesPersonApprovals(host: "loud"))
+    }
 }

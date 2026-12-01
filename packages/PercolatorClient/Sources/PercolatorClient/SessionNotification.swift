@@ -34,6 +34,9 @@ public struct SessionNotification: Equatable, Sendable {
     /// For `.waiting` whose first pending request (`Session.firstPendingRequest`) is a tool approval: that approval
     /// (nil for a question first, or any other wait).
     public let approval: ApprovalRef?
+    /// For `.waiting` whose first pending request is a question (#438): the request a notification's Reply declines;
+    /// `detail` then holds the question's own wording.
+    public let question: ApprovalRef?
     /// The approval's tool (e.g. `Bash`), for `.waiting` with `approval`; its short detail is `detail`.
     public let tool: String?
     /// For `.terminal`: the terminal that raised it (nil when the daemon sent none).
@@ -46,8 +49,9 @@ public struct SessionNotification: Equatable, Sendable {
     public init(
         sessionID: SessionID, kind: Kind, sessionName: String, projectName: String, detail: String?, resetsAt: Date? = nil,
         limitKind: AgentLimit.Kind? = nil, approval: ApprovalRef? = nil, tool: String? = nil,
-        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil
+        terminalID: TerminalID? = nil, title: String? = nil, body: String? = nil, question: ApprovalRef? = nil
     ) {
+        self.question = question
         self.terminalID = terminalID
         self.title = title
         self.body = body

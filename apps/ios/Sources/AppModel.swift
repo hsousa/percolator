@@ -30,6 +30,10 @@ final class AppModel {
     @ObservationIgnored private(set) var push: IOSPush?
     /// Each host's registries (#982), nil while unavailable.
     @ObservationIgnored private(set) var scopes: HostScopes?
+    /// Connected notifications (#438): centre, person approvals, responses; nil while unavailable.
+    @ObservationIgnored private(set) var notifications: IOSNotifications?
+    /// What a tapped notification asks a scene to show, until its host has the session (#438).
+    let routes = PendingRoutes()
     /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
     @ObservationIgnored private let shown = ViewingWindows()
 
@@ -57,11 +61,19 @@ final class AppModel {
             self.lifecycle = lifecycle
             deviceNames = names
             phase = .ready(hosts, flavor)
-            let scopes = HostScopes(hosts: hosts, isUITesting: options.isUITesting, viewing: shown)
-            self.scopes = scopes
-            scopes.start()
             let push = IOSPush(hosts: hosts, flavor: flavor, secrets: storage.secrets, isUITesting: options.isUITesting)
             self.push = push
+            // While the app is open, each host notifies what the push settings choose for it (#438).
+            let settings = push.settings
+            let scopes = HostScopes(
+                hosts: hosts, isUITesting: options.isUITesting, viewing: shown,
+                kinds: { settings.value.connectedKinds(host: $0.remote?.id ?? "") })
+            self.scopes = scopes
+            scopes.start()
+            let notifications = IOSNotifications(
+                hosts: hosts, scopes: scopes, settings: settings, routes: routes, isUITesting: options.isUITesting)
+            self.notifications = notifications
+            notifications.start()
             push.start()
             lifecycle.start()
         } catch {

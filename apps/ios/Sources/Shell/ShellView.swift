@@ -141,9 +141,51 @@ struct ShellView: View {
         .onChange(of: draftHostsKey) { newSessionDrafts.prune(draftHosts) }
         // Before any New Session can open: its drafts' Files then attach the UI test's file (#909).
         .onAppear { newSessionDrafts.testAttachFile = app.testAttachFile }
+        // A tapped notification (#438): shown once its host is linked and has the session, by the active scene.
+        .onChange(of: routeKey, initial: true) { takeRoute() }
+        #if DEBUG
+        .overlay(alignment: .bottom) {
+            if let notifications = app.notifications, let recorder = notifications.recorder {
+                DebugNotificationList(list: recorder.list) { await notifications.handle($0) }
+                    .padding(.bottom, 140)
+            }
+        }
+        #endif
         .onDisappear {
             app.setShown(sceneID, nil, hosts: hosts)
             newSessionDrafts.removeAll()
+        }
+    }
+
+    private struct RouteKey: Equatable {
+        let selection: HostSession?
+        let readiness: PendingRoutes.Readiness?
+        let host: HostRef?
+        let active: Bool
+    }
+
+    private var routeKey: RouteKey {
+        RouteKey(
+            selection: app.routes.selection, readiness: app.routes.selection.map(readiness), host: app.routes.hostSelection,
+            active: scenePhase == .active)
+    }
+
+    /// Whether `target` can be shown now: its host linked with the session (`.ready`), not linked yet (`.waiting`),
+    /// unknown or linked without it (`.gone`).
+    private func readiness(_ target: HostSession) -> PendingRoutes.Readiness {
+        guard let host = hosts.connection(for: target.host) else { return .gone }
+        guard case .connected = host.store.connection else { return .waiting }
+        return host.store.session(target.session) != nil ? .ready : .gone
+    }
+
+    private func takeRoute() {
+        guard scenePhase == .active else { return }
+        if let target = app.routes.takeSelection(readiness: readiness) {
+            scene.selectHost(target.host)
+            scene.selectedSession = target.session
+        }
+        if let host = app.routes.takeHost(isKnown: { ref in hosts.hosts.contains { $0.ref == ref } }) {
+            scene.selectHost(host)
         }
     }
 

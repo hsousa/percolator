@@ -1,3 +1,4 @@
+import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
@@ -20,6 +21,21 @@ public protocol NotificationPosting: Sendable {
     func removePairing(id: String) async
     /// One notification per person approval (#492); removed by identifier (`removeDelivered(identifiers:)`).
     func postPersonApproval(_ content: PersonApprovalNotificationContent) async
+    /// The system's delivered notifications, for reconciling them on connect (#438).
+    func delivered() async -> [DeliveredNotification]
+}
+
+/// One delivered notification as the reconcile reads it: its identifier, string userInfo and when it was delivered.
+public struct DeliveredNotification: Equatable, Sendable {
+    public let identifier: String
+    public let userInfo: [String: String]
+    public let date: Date
+
+    public init(identifier: String, userInfo: [String: String], date: Date) {
+        self.identifier = identifier
+        self.userInfo = userInfo
+        self.date = date
+    }
 }
 
 /// Used under UI tests and hosted unit tests: no permission prompts, nothing posted.
@@ -33,4 +49,5 @@ public struct NullNotificationCenter: NotificationPosting {
     public func postPairing(_ content: PairingNotificationContent) async {}
     public func removePairing(id: String) async {}
     public func postPersonApproval(_ content: PersonApprovalNotificationContent) async {}
+    public func delivered() async -> [DeliveredNotification] { [] }
 }

@@ -36,6 +36,14 @@ private actor FakeFixtures: FixtureProvider {
     }
 
     func answer(_ outcome: FixtureBrowserOutcome) { openOutcome = outcome }
+
+    var prompts: [(String, FixturePrompt)] = []
+
+    func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool {
+        prompts.append((id, prompt))
+        if let failure { throw failure }
+        return known.contains(id)
+    }
 }
 
 private struct Boom: Error, CustomStringConvertible {
@@ -196,8 +204,41 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(error(failed) == "the daemon exploded")
     }
 
+    /// #438: a prompt sent to a session's agent after the app is linked (its pushes are live only).
+    @Test func promptSendsTheTextToTheSessionsAgent() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1","text":"Ask the phone for approval"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures)
+            .handle(HarnessRequest(method: "POST", path: "/daemons/f1/prompt", body: body))
+        #expect(response.status == 204)
+        let prompts = await fixtures.prompts
+        #expect(prompts.map(\.0) == ["f1"])
+        #expect(prompts.map(\.1) == [FixturePrompt(session: "ui-f1:s1", text: "Ask the phone for approval")])
+    }
+
+    @Test(arguments: ["", "not json", #"{"text":"x"}"#, #"{"session":"ui-f1:s1"}"#,
+                      #"{"session":"nohost","text":"x"}"#, #"{"session":"ui-f1:s1","text":""}"#])
+    func aBadPromptIsRefusedWithoutSending(body: String) async {
+        let fixtures = FakeFixtures()
+        let response = await HarnessRouter(fixtures: fixtures)
+            .handle(HarnessRequest(method: "POST", path: "/daemons/f1/prompt", body: Data(body.utf8)))
+        #expect(response.status == 400)
+        #expect(await fixtures.prompts.isEmpty)
+    }
+
+    @Test func promptOnAnUnknownFixtureIs404AndAFailureIs500() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1","text":"x"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/prompt", body: body)).status == 404)
+        await fixtures.fail(with: Boom())
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/prompt", body: body))
+        #expect(failed.status == 500)
+        #expect(error(failed) == "the daemon exploded")
+    }
+
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
-                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("GET", "/daemons/f1/browser-open", 405),
+                      ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("GET", "/daemons/f1/browser-open", 405), ("GET", "/daemons/f1/prompt", 405),
                       ("POST", "/daemons/f1/other", 404)])
     func otherRoutesAreRefused(method: String, path: String, status: Int) async {
         let fixtures = FakeFixtures()

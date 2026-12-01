@@ -257,7 +257,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored let notificationStream = AsyncStream.makeStream(of: SessionNotification.self, bufferingPolicy: .bufferingNewest(64))
     @ObservationIgnored private let connector: any DaemonConnecting
     @ObservationIgnored private let backoff: Backoff
-    @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored let sleep: @Sendable (Duration) async throws -> Void
     /// How long a link must stay up before its end resets the reconnect backoff.
     @ObservationIgnored private let stableAfter: Duration
     @ObservationIgnored private let now: @Sendable () -> ContinuousClock.Instant
@@ -419,6 +419,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         if changed.contains(where: { $0.old?.plan != $0.new?.plan || ($0.old?.status == .archived) != ($0.new?.status == .archived) }) {
             refreshPendingSpawnPlans()
         }
+        mirrorChanged()
     }
 
     /// The live `DaemonClient`, for views that subscribe to terminal or agent streams.

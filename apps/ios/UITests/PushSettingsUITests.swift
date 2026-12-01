@@ -58,12 +58,13 @@ final class PushSettingsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(waitForValue(terminal, "1"))
         XCTAssertTrue(waitForValue(status, "Notifications on"))
 
-        // Master off: push.unregister, the per-kind and host rows go.
+        // Master off: push.unregister, the host's push status goes; the kind groups stay (#438: they also choose what
+        // notifies while the app is open).
         while !master.isHittable { app.swipeDown() }
         master.switches.firstMatch.tap()
         XCTAssertTrue(waitForValue(master, "0"))
         XCTAssertTrue(status.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.switches["settings.push.group.needsYou"].exists)
+        XCTAssertTrue(app.switches["settings.push.group.needsYou"].exists)
         // On again: registered again.
         master.switches.firstMatch.tap()
         reveal(status, in: app)

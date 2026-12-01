@@ -286,7 +286,7 @@ actor FixtureDaemon {
         for await event in events {
             switch event.event {
             case .turnCompleted: return
-            case .permissionRequested where turn == .question: return
+            case .permissionRequested where turn == .question || turn == .approval: return
             case .processExited(let exit): throw FixtureError.unexpectedResponse("the fake claude exited: \(exit)")
             default: continue
             }

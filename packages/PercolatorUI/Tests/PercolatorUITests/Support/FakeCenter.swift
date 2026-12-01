@@ -14,6 +14,8 @@ final class FakeCenter: NotificationPosting, Sendable {
         var removedIdentifiers: [[String]] = []
         var scanned: [HostSession] = []
         var personApprovals: [PersonApprovalNotificationContent] = []
+        var delivered: [DeliveredNotification] = []
+        var deliveredFetches = 0
     }
 
     private let state = Mutex(State())
@@ -38,6 +40,18 @@ final class FakeCenter: NotificationPosting, Sendable {
     func removeAllDelivered(host: HostRef) async { state.withLock { $0.removedHosts.append(host) } }
     func postPairing(_ content: PairingNotificationContent) async { state.withLock { $0.pairings.append(content) } }
     func removePairing(id: String) async { state.withLock { $0.removedPairings.append(id) } }
+    /// What `delivered()` answers (#438 reconcile), and how often it was asked.
+    var deliveredList: [DeliveredNotification] {
+        get { state.withLock { $0.delivered } }
+        set { state.withLock { $0.delivered = newValue } }
+    }
+    var deliveredFetches: Int { state.withLock { $0.deliveredFetches } }
+    func delivered() async -> [DeliveredNotification] {
+        state.withLock {
+            $0.deliveredFetches += 1
+            return $0.delivered
+        }
+    }
     func postPersonApproval(_ content: PersonApprovalNotificationContent) async {
         state.withLock { $0.personApprovals.append(content) }
     }

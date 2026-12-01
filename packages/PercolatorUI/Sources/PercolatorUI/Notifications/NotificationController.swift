@@ -40,6 +40,13 @@ public final class NotificationController {
     private var deliveredSites: [SessionID: Bool] = [:]
     /// The sessions the store has a pending browser approval for.
     private let siteSessions: @MainActor () -> Set<SessionID>
+    private let now: @MainActor () -> Date
+    /// Identifiers posted since the link came up (#438): the connect's reconcile never removes them (a push can overtake
+    /// the upsert that shows its request). Cleared when the link goes.
+    private var postedOnLink: Set<String> = []
+    /// The store link (`DaemonStore.linkGeneration`) last reconciled; a connected snapshot of another is a new link,
+    /// even when a quick reconnect left no disconnected state to see.
+    private var reconciledLink: Int?
     private var task: Task<Void, Never>?
     private var eventsTask: Task<Void, Never>?
     private var filterTask: Task<Void, Never>?
@@ -60,8 +67,10 @@ public final class NotificationController {
         viewing: @escaping @MainActor () -> Set<SessionID>,
         kinds: @escaping @MainActor () -> Set<NotificationKind>,
         markSeen: @escaping @MainActor (SessionID) async -> Void,
-        siteSessions: @escaping @MainActor () -> Set<SessionID> = { [] }
+        siteSessions: @escaping @MainActor () -> Set<SessionID> = { [] },
+        now: @escaping @MainActor () -> Date = { .now }
     ) {
+        self.now = now
         self.siteSessions = siteSessions
         self.center = center
         self.host = host
@@ -84,15 +93,23 @@ public final class NotificationController {
         // `notificationFacts` (#636), not the sessions: only membership, unread marks and shown approvals wake this
         // loop; it then reads the sessions as they are.
         let states = Observations { [weak store] in
-            store.map { ($0.connection, $0.notificationFacts, Set($0.pendingBrowserApprovals.map(\.sessionID))) }
+            store.map { ($0.connection, $0.notificationFacts, Set($0.pendingBrowserApprovals.map(\.sessionID)), $0.linkGeneration) }
         }
         task = Task { [weak self, weak store] in
             for await state in states {
-                guard let self, let store, let (connection, _, sites) = state else { return }
+                guard let self, let store, let (connection, _, sites, link) = state else { return }
                 // Only a connected mirror says what is gone (a disconnect keeps the sessions; the next Welcome replaces them).
                 if case .connected = connection {
-                    await self.sessionsChanged(store.sessionsByID)
+                    if self.reconciledLink == link {
+                        await self.sessionsChanged(store.sessionsByID)
+                    } else {
+                        // A quick reconnect showed no disconnected state: what this link posted already stays spared.
+                        self.reconciledLink = link
+                        await self.connected(store.sessionsByID)
+                    }
                     self.sitesChanged(sites)
+                } else if self.reconciledLink != nil {
+                    self.disconnected()
                 }
             }
         }
@@ -137,13 +154,15 @@ public final class NotificationController {
         // A later turn post for the session replaces the delivered one (same identifier), approval or not; a terminal
         // notification has its own identifier and leaves a delivered approval (and its tracking) alone.
         if notification.kind != .terminal, notification.kind != .browserApproval {
-            deliveredApprovals[id] = notification.approval.map {
-                DeliveredApproval(request: $0.request, shown: Self.approvalRequestID(in: sessions()[id]) == $0.request)
+            // An approval's Allow / Deny or a question's Reply (#438): withdrawn once answered elsewhere.
+            deliveredApprovals[id] = (notification.approval ?? notification.question).map {
+                DeliveredApproval(request: $0.request, shown: Self.pendingRequestID(in: sessions()[id]) == $0.request)
             }
         }
         let content = NotificationContent.make(from: notification, host: host, hostName: hostName())
         if notification.kind == .browserApproval { deliveredSites[id] = siteSessions().contains(id) }
         if notification.kind == .terminal { deliveredTerminals[id, default: []].insert(content.identifier) }
+        postedOnLink.insert(content.identifier)
         await center.post(content)
     }
 
@@ -214,6 +233,27 @@ public final class NotificationController {
         await center.removeAllDelivered(host: host)
     }
 
+    /// A link came up with this snapshot (#438): the system's delivered notifications of this host that went stale
+    /// meanwhile (`NotificationReconcile`; a cold launch's, another process's) go, then the snapshot applies as usual.
+    public func connected(_ current: [SessionID: Session]) async {
+        let delivered = await center.delivered()
+        let stale = NotificationReconcile.stale(delivered: delivered, host: host, sessions: current, now: now())
+            .filter { !postedOnLink.contains($0) }
+        if !stale.isEmpty {
+            center.removeDelivered(identifiers: stale)
+            for (id, _) in deliveredSites where stale.contains(NotificationContent.siteIdentifier(host: host, session: id)) {
+                deliveredSites[id] = nil
+            }
+        }
+        await sessionsChanged(current)
+    }
+
+    /// The link went: the next one reconciles again, and nothing posted on this one is spared any more.
+    public func disconnected() {
+        reconciledLink = nil
+        postedOnLink = []
+    }
+
     /// A connected snapshot of the sessions: removes what a gone session (its project removed) or an approval answered
     /// elsewhere left delivered, then reads what is being looked at.
     public func sessionsChanged(_ current: [SessionID: Session]) async {
@@ -240,7 +280,7 @@ public final class NotificationController {
         for id in ids {
             // Re-read after each await: an event posted meanwhile may have replaced the delivered request.
             guard let delivered = deliveredApprovals[id] else { continue }
-            if Self.approvalRequestID(in: current[id]) == delivered.request {
+            if Self.pendingRequestID(in: current[id]) == delivered.request {
                 deliveredApprovals[id]?.shown = true
                 continue
             }
@@ -270,9 +310,9 @@ public final class NotificationController {
         var shown: Bool
     }
 
-    /// The request id of a waiting `session`'s first pending request (`Session.firstPendingRequest`) when that is a tool
-    /// approval; nil otherwise (not waiting, nothing pending, or a question first).
-    private static func approvalRequestID(in session: Session?) -> String? { session?.approvalRequestID }
+    /// The request id of `session`'s first pending request (`Session.firstPendingRequest`, approval or question); nil
+    /// when nothing is pending.
+    private static func pendingRequestID(in session: Session?) -> String? { session?.firstPendingRequest?.request.requestID }
 
     /// A window started (or stopped) showing a session, or the app became active.
     public func viewingChanged(_ current: [SessionID: Session]) async {

@@ -11,6 +11,8 @@ public struct NotificationContent: Equatable, Sendable {
     public let body: String
     /// The tool approval the notification's Allow / Deny answer; nil: no actions.
     public var approval: ApprovalRef?
+    /// The question a Reply declines (#438); nil: none (or an approval, which `approval` carries).
+    public var question: ApprovalRef?
     public var form: Form = .turn
     /// Names the source under the title; empty: none. Always set for a terminal's: its title is any text the terminal
     /// sent, so alone it could pose as an agent or host notification.
@@ -18,8 +20,9 @@ public struct NotificationContent: Equatable, Sendable {
 
     public init(
         host: HostRef, hostName: String?, sessionID: SessionID, title: String, body: String,
-        approval: ApprovalRef? = nil, form: Form = .turn, subtitle: String = ""
+        approval: ApprovalRef? = nil, form: Form = .turn, subtitle: String = "", question: ApprovalRef? = nil
     ) {
+        self.question = question
         self.host = host
         self.hostName = hostName
         self.sessionID = sessionID
@@ -124,18 +127,28 @@ public struct NotificationContent: Equatable, Sendable {
         )
     }
 
-    /// What a click hands back (`NotificationClick`).
+    /// userInfo key marking a notification about a request (#438): `approval`, `question`, `site` or `person`. Only
+    /// marked ones are reconciled on connect (`NotificationReconcile`); informational ones never carry it.
+    public static let liveKey = "live"
+
+    /// What a click (or an action) hands back (`NotificationClick`, `NotificationAction`).
     public var userInfo: [String: String] {
         var info = [NotificationClick.hostKey: host.rawValue, NotificationClick.sessionKey: sessionID.description]
-        if let approval {
-            info[NotificationAction.agentKey] = approval.agent.description
-            info[NotificationAction.requestKey] = approval.request
+        if let request = approval ?? question {
+            info[NotificationAction.agentKey] = request.agent.description
+            info[NotificationAction.requestKey] = request.request
+            info[Self.liveKey] = approval != nil ? NotificationReconcile.Live.approval.rawValue : NotificationReconcile.Live.question.rawValue
+        } else if form == .site {
+            info[Self.liveKey] = NotificationReconcile.Live.site.rawValue
         }
         return info
     }
 
-    /// The system category carrying Allow / Deny; set only with an `approval`.
-    public var categoryIdentifier: String? { approval == nil ? nil : NotificationAction.approvalCategory }
+    /// The system category: Allow / Deny / Reply with an `approval`, Reply with a `question`, else none.
+    public var categoryIdentifier: String? {
+        if approval != nil { return NotificationAction.approvalCategory }
+        return question == nil ? nil : NotificationAction.questionCategory
+    }
 
     /// "Approval needed: Bash · touch x" (the detail clipped), or just the tool (`NotificationText`).
     public static func approvalBody(tool: String, detail: String?) -> String { NotificationText.approvalBody(tool: tool, detail: detail) }
@@ -183,7 +196,7 @@ public struct NotificationContent: Equatable, Sendable {
         let text = text(of: notification, hostName: hostName)
         return NotificationContent(
             host: host, hostName: hostName, sessionID: notification.sessionID, title: text.title, body: text.body,
-            approval: notification.approval
+            approval: notification.approval, question: notification.approval == nil ? notification.question : nil
         )
     }
 }

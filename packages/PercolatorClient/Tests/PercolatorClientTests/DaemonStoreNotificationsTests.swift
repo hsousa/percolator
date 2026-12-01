@@ -32,6 +32,11 @@ import PercolatorProtocol
         while store.notifications.received < count, !Task.isCancelled { await Task.yield() }
     }
 
+    /// Returns once the pump waits for the mirror (its timeout asked of the gate; not observable: polled).
+    private func waitingForMirror(_ gate: SleepGate) async {
+        while !gate.durations.contains(DaemonStore.mirrorWait), !Task.isCancelled { await Task.yield() }
+    }
+
     /// The next `count` notifications the store delivers.
     private func next(_ store: DaemonStore, _ count: Int = 1) async -> [SessionNotification] {
         var result: [SessionNotification] = []
@@ -259,6 +264,56 @@ import PercolatorProtocol
         #expect(await next(store) == [SessionNotification(
             sessionID: waiting.id, kind: .waiting, sessionName: "main", projectName: "demo", detail: "ls",
             approval: ApprovalRef(agent: agent, request: "r1"), tool: "Bash")])
+        await store.stop()
+    }
+
+    /// #438: over a remote link the upsert can land well after the push: the push waits for it (up to
+    /// `DaemonStore.mirrorWait`), so the notification names the tool instead of "a tool".
+    @Test func aWaitingPushWaitsForALateSessionUpdate() async {
+        let link = ScriptedLink(welcome: Self.welcome())
+        let gate = SleepGate()
+        let store = await connected(link, gate: gate)
+        var waiting = Self.main
+        waiting.agents[0].pendingRequest = PendingRequestSummary(requestID: "r1", kind: .approval, tool: "Bash", detail: "ls")
+        let agent = waiting.agents[0].id
+        link.notify(HostNotification(
+            id: "w", sessionID: waiting.id, kind: .waiting, approval: HostNotificationApproval(agent: agent, request: "r1")))
+        // The pump is waiting (its timeout asked for), and nothing was delivered yet.
+        await waitingForMirror(gate)
+        #expect(store.notifications.received == 0)
+        link.emit(1, .sessionUpserted(waiting))
+        #expect(await next(store).first?.tool == "Bash")
+        await store.stop()
+    }
+
+    /// A question's push waits too: without the upsert it would lose its wording and Reply.
+    @Test func aQuestionPushWaitsForALateSessionUpdate() async {
+        let link = ScriptedLink(welcome: Self.welcome())
+        let gate = SleepGate()
+        let store = await connected(link, gate: gate)
+        var waiting = Self.main
+        waiting.agents[0].pendingRequest = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: "Which?")
+        link.notify(HostNotification(id: "w", sessionID: waiting.id, kind: .waiting))
+        await waitingForMirror(gate)
+        link.emit(1, .sessionUpserted(waiting))
+        let delivered = await next(store)
+        #expect(delivered.first?.question == ApprovalRef(agent: waiting.agents[0].id, request: "q1"))
+        #expect(delivered.first?.detail == "Which?")
+        await store.stop()
+    }
+
+    @Test func aWaitingPushWhoseUpdateNeverComesIsDeliveredAfterTheWait() async {
+        let link = ScriptedLink(welcome: Self.welcome())
+        let gate = SleepGate()
+        let store = await connected(link, gate: gate)
+        let agent = Self.main.agents[0].id
+        link.notify(HostNotification(
+            id: "w", sessionID: Self.main.id, kind: .waiting, approval: HostNotificationApproval(agent: agent, request: "r1")))
+        await waitingForMirror(gate)
+        gate.release()
+        let delivered = await next(store)
+        #expect(delivered.first?.approval == ApprovalRef(agent: agent, request: "r1"))
+        #expect(delivered.first?.tool == nil)
         await store.stop()
     }
 

@@ -139,7 +139,9 @@ import Testing
 
     @Test func answeringAnApprovalForAVanishedHostIsANoOp() async {
         let model = AppModel(options: F.options(), hosts: F.hosts())
-        await model.answerApproval(host: .remote("gone"), session: SessionID(host: HostID(rawValue: "g"), local: "s"), request: "r1", allow: true)
+        await model.handleNotification(.respond(
+            host: .remote("gone"), session: SessionID(host: HostID(rawValue: "g"), local: "s"),
+            agent: AgentID(host: HostID(rawValue: "g"), local: "a"), request: "r1", allow: true))
         #expect(model.scope(for: .remote("gone")) == nil)
     }
 

@@ -43,6 +43,11 @@ case $input in
     sed '/"subtype":"can_use_tool"/q' $fixtures/ask-question-preview.jsonl
     while IFS= read -r input || exit 0; [[ $input != *'"type":"control_response"'* ]]; do :; done
     sed '1,/"subtype":"can_use_tool"/d' $fixtures/ask-question-preview.jsonl ;;
+  (*'Ask the phone for approval'*)
+    # `.approval` (#438): the recorded Bash approval up to its `can_use_tool` request, the rest once the daemon answers.
+    sed '/"subtype":"can_use_tool"/q' $fixtures/tool-approval.jsonl
+    while IFS= read -r input || exit 0; [[ $input != *'"type":"control_response"'* ]]; do :; done
+    sed '1,/"subtype":"can_use_tool"/d' $fixtures/tool-approval.jsonl ;;
   (*'Run some tools on the phone'*)
     # `.toolRun` (#847): five calls in a row, one failed (hand-written, not recorded), then the closing text.
     cat -- $fixtures/tool-run.jsonl ;;

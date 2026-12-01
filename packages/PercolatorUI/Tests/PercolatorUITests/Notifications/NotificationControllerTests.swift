@@ -529,6 +529,8 @@ import Testing
             if let failure { throw failure }
             return .sent
         }
+        func replyToPending(session: SessionID, requestID: String, text: String) async throws -> PendingResponse { .stale }
+        func answerPersonApproval(_ id: String, allow: Bool) async throws {}
         func currentRequestID(session: SessionID) -> String? { current }
         func waitUntilLoaded(timeout: Duration) async -> Bool {
             waits.append(timeout)
@@ -633,6 +635,21 @@ import Testing
         #expect(rig.center.removed.isEmpty)
         await rig.controller.sessionsChanged(Self.session(status: .idle))
         await rig.controller.sessionsChanged(Self.session(status: .idle))
+        #expect(rig.center.removed == [Self.sessionKey])
+    }
+
+    /// #438: a question's Reply notification goes too once the question is answered elsewhere, not at the next connect.
+    @Test func aQuestionAnsweredElsewhereRemovesItsDeliveredNotification() async {
+        let rig = Rig()
+        let question = Self.waitingSession(PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion"))
+        rig.sessions = question
+        await rig.controller.sessionsChanged(question)
+        await rig.controller.receive(SessionNotification(
+            sessionID: Self.id, kind: .waiting, sessionName: "main", projectName: "demo", detail: "Which?",
+            question: ApprovalRef(agent: Self.agentID, request: "q1")))
+        await rig.controller.sessionsChanged(question)
+        #expect(rig.center.removed.isEmpty, "still pending")
+        await rig.controller.sessionsChanged(Self.session(status: .running))
         #expect(rig.center.removed == [Self.sessionKey])
     }
 

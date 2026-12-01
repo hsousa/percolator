@@ -47,6 +47,17 @@ public struct PushSettings: Codable, Equatable, Sendable {
         return NotificationKind.allCases.filter(wanted.contains)
     }
 
+    /// The kinds a host notifies while the app is open (#438): the chosen groups' kinds, none for a muted host. The
+    /// master switch is push's own.
+    public func connectedKinds(host id: String) -> Set<NotificationKind> {
+        mutedHosts.contains(id) ? [] : Set(groups.flatMap(\.kinds))
+    }
+
+    /// Person approvals (no `NotificationKind`) notify with Needs you, unless the host is muted.
+    public func notifiesPersonApprovals(host id: String) -> Bool {
+        groups.contains(.needsYou) && !mutedHosts.contains(id)
+    }
+
     private enum CodingKeys: String, CodingKey { case enabled, groups, mutedHosts }
 
     /// Missing fields take their defaults, unknown groups are dropped: older and newer builds share the defaults.

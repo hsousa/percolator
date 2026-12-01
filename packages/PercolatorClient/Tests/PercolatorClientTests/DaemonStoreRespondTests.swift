@@ -112,4 +112,58 @@ import PercolatorProtocol
         #expect(link.intents.isEmpty)
         await store.stop()
     }
+
+    // MARK: Reply from a notification (#438)
+
+    /// A reply declines the request it answers, as a composer send does (#930), to the agent holding it.
+    @Test(.timeLimit(.minutes(1)))
+    func aReplySendsAPromptDecliningThePendingRequestToItsAgent() async throws {
+        let session = Self.waiting()
+        let (store, link) = await connected(session) { _ in .accepted }
+        let result = try await store.replyToPending(session: session.id, requestID: "req-1", text: "use files")
+        #expect(result == .sent)
+        #expect(link.intents == [
+            .agentPrompt(AgentPromptParams(agentID: session.agents[1].id, text: "use files", declining: "req-1")),
+        ])
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aReplyToARequestNoLongerPendingSendsNothing() async throws {
+        let session = Self.waiting()
+        let (store, link) = await connected(session) { _ in .accepted }
+        #expect(try await store.replyToPending(session: session.id, requestID: "req-old", text: "x") == .stale)
+        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "ghost"), requestID: "req-1", text: "x") == .stale)
+        #expect(link.intents.isEmpty)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func anEmptyReplySendsNothing() async throws {
+        let session = Self.waiting()
+        let (store, link) = await connected(session) { _ in .accepted }
+        #expect(try await store.replyToPending(session: session.id, requestID: "req-1", text: "  \n") == .stale)
+        #expect(link.intents.isEmpty)
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aReplyBeforeTheWelcomeSaysNotLoaded() async throws {
+        let store = DaemonStore(connector: ScriptedConnector(), sleep: SleepGate().sleeper)
+        #expect(try await store.replyToPending(session: SessionID(host: Fixtures.host, local: "s"), requestID: "req-1", text: "x") == .notLoaded)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aReplyTheDaemonNoLongerFindsIsStaleAndOtherFailuresThrow() async throws {
+        let session = Self.waiting()
+        let (gone, _) = await connected(session) { _ in .failure(ProtocolError(code: .notFound, message: "gone")) }
+        #expect(try await gone.replyToPending(session: session.id, requestID: "req-1", text: "x") == .stale)
+        await gone.stop()
+        let (bad, _) = await connected(session) { _ in .failure(ProtocolError(code: .invalidRequest, message: "bad")) }
+        await #expect(throws: ProtocolError.self) { try await bad.replyToPending(session: session.id, requestID: "req-1", text: "x") }
+        await bad.stop()
+        let (odd, _) = await connected(session) { _ in .session(session) }
+        await #expect(throws: ClientError.self) { try await odd.replyToPending(session: session.id, requestID: "req-1", text: "x") }
+        await odd.stop()
+    }
 }

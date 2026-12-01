@@ -127,6 +127,16 @@ import Testing
         #expect(NotificationText.make(gone).body == "Approval needed: a tool")
     }
 
+    /// #438: a wait on a question says the agent's own question; a plain wait still says "Waiting for you."
+    @Test func aQuestionSaysItsOwnWording() {
+        let question = PendingRequestSummary(requestID: "q1", kind: .question, tool: "AskUserQuestion", detail: " Which store? ")
+        let notification = HostNotification(id: "n", sessionID: Self.session().id, kind: .waiting)
+        let facts = NotificationText.Facts(notification, session: Self.session(pending: question), projectName: "", hostName: nil)
+        #expect(NotificationText.make(facts).body == "Which store?")
+        let plain = NotificationText.Facts(notification, session: Self.session(), projectName: "", hostName: nil)
+        #expect(NotificationText.make(plain).body == "Waiting for you.")
+    }
+
     @Test func stoppedSaysTheExitMessage() {
         let notification = HostNotification(id: "n", sessionID: Self.session().id, kind: .stopped)
         let facts = NotificationText.Facts(notification, session: Self.session(exit: "crashed"), projectName: "", hostName: nil)

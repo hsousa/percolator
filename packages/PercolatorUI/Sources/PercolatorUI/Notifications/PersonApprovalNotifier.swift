@@ -26,8 +26,16 @@ public struct PersonApprovalNotificationContent: Equatable, Sendable {
 
     public static func identifier(host: HostRef, id: String) -> String { "\(host.rawValue)|person|\(id)" }
 
-    /// What a click hands back (`NotificationClick.personApproval`).
-    public var userInfo: [String: String] { [NotificationClick.personApprovalKey: id, NotificationClick.hostKey: host.rawValue] }
+    /// What a click (or Allow Once / Deny) hands back (`NotificationClick.personApproval`), marked live (#438).
+    public var userInfo: [String: String] {
+        [
+            NotificationClick.personApprovalKey: id, NotificationClick.hostKey: host.rawValue,
+            NotificationContent.liveKey: NotificationReconcile.Live.person.rawValue,
+        ]
+    }
+
+    /// Allow Once / Deny (#438); a client that answers only in its armed sheet (the Mac) posts without it.
+    public var categoryIdentifier: String { NotificationAction.personCategory }
 
     public static func make(from request: PersonApprovalRequest, host: HostRef, hostName: String?) -> PersonApprovalNotificationContent {
         PersonApprovalNotificationContent(

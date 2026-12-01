@@ -50,7 +50,7 @@ import Testing
         #expect(content.subtitle == "Studio")
         #expect(content.title == "Approval needed: Change remote access")
         #expect(content.body == "Asked from a program on this Mac, outside the Percolator app. Open Percolator to answer.")
-        #expect(content.userInfo == [NotificationClick.personApprovalKey: "a", NotificationClick.hostKey: "remote:studio"])
+        #expect(content.userInfo == [NotificationClick.personApprovalKey: "a", NotificationClick.hostKey: "remote:studio", "live": "person"])
         #expect(NotificationContent.isIdentifier(content.identifier, of: Self.studio))
     }
 

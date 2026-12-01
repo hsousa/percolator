@@ -22,7 +22,8 @@ public struct NotificationText: Equatable, Sendable {
         public var projectName: String
         /// The host's name for a remote host (prefixes the title); nil for This Mac.
         public var hostName: String?
-        /// `stopped`: the exit message; `waiting` on an approval: the request's short detail.
+        /// `stopped`: the exit message; `waiting` on an approval: the request's short detail; `waiting` on a question
+        /// (#438): the question's own wording.
         public var detail: String?
         /// `waiting` on an approval: its tool.
         public var tool: String?
@@ -60,9 +61,12 @@ public struct NotificationText: Equatable, Sendable {
             let pending = notification.approval.flatMap { approval in
                 session.agents.first { $0.id == approval.agent }?.pendingRequest.flatMap { $0.requestID == approval.request ? $0 : nil }
             }
+            // A wait on a question (#438): its own wording.
+            let question = notification.kind == .waiting && notification.approval == nil
+                ? session.firstPendingRequest.flatMap { $0.request.kind == .question ? $0.request : nil } : nil
             let detail: String? = switch notification.kind {
             case .stopped: session.agents.lazy.compactMap { $0.lastExit?.message }.first
-            case .waiting: pending?.detail
+            case .waiting: pending?.detail ?? question?.detail
             case .finished, .limitReached, .limitReset, .terminal, .browserApproval, .reportedDone, .reportedBlocked, .reportedFailed,
                 .reportedHandoff: nil
             }
@@ -86,7 +90,7 @@ public struct NotificationText: Equatable, Sendable {
         if let hostName = facts.hostName { title = "\(hostName) · \(title)" }
         let body: String = switch facts.kind {
         case .waiting where facts.hasApproval: approvalBody(tool: facts.tool ?? String(localized: "a tool"), detail: facts.detail)
-        case .waiting: String(localized: "Waiting for you.")
+        case .waiting: questionBody(facts.detail)
         case .finished: String(localized: "Finished.")
         case .stopped: facts.detail ?? String(localized: "Stopped.")
         case .limitReached: limitBody(kind: facts.limitKind, resetsAt: facts.resetsAt, now: now, locale: locale, timeZone: timeZone)
@@ -107,6 +111,14 @@ public struct NotificationText: Equatable, Sendable {
         }
         let short = detail.count > 120 ? String(detail.prefix(120)) + "…" : detail
         return String(localized: "Approval needed: \(tool) · \(short)")
+    }
+
+    /// The agent's own question (#438), else "Waiting for you.".
+    public static func questionBody(_ question: String?) -> String {
+        guard let question = question?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
+            return String(localized: "Waiting for you.")
+        }
+        return question
     }
 
     /// "Blocked: Needs the key", or "Blocked." without a summary. The summary is the daemon's trimmed one-liner.

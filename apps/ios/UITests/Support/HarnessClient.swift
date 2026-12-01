@@ -49,6 +49,16 @@ struct FixtureSpec: Encodable {
         case todos
         /// #926: one background command (`cmd1`) left running, then "Started the build in the background.".
         case backgroundTask
+        /// #438: a Bash approval (`touch made-by-bash.txt`) waiting on the answer. Sent with `HarnessClient.prompt`
+        /// once the app is linked (notifications are live only).
+        case approval
+
+        var prompt: String {
+            switch self {
+            case .approval: "Ask the phone for approval"
+            default: rawValue
+            }
+        }
     }
 }
 
@@ -135,6 +145,15 @@ struct HarnessClient {
         request.timeoutInterval = 120
         let data = try await send(request, expecting: 200)
         return try JSONDecoder().decode(BrowserOutcome.self, from: data)
+    }
+
+    /// Sends `text` to `session`'s agent (#438); returns once the daemon took it (the turn runs on).
+    func prompt(_ fixture: Fixture, session: String, text: String) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/prompt"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["session": session, "text": text])
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
     }
 
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {

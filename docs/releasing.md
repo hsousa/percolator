@@ -117,6 +117,44 @@ yet. The versioned zip and DMG keep the default caching: a version is never publ
 creates the annotated tag `mac/<version>` on the shipped commit and asks before pushing it (without a terminal it
 prints `git push origin mac/<version>` instead).
 
+## dSYMs (crash symbolication)
+
+Right after the export and its checks, `scripts/release.sh` runs `scripts/dsyms release`: it takes the archive's
+`dSYMs/` (the app, the menu bar helper, and those `apps/mac/Scripts/embed-daemon.sh` and `embed-browser-host.sh` put
+beside them with `dsymutil`: `percolatord`, `percolator-pty-helper`, `percolator-mcp`, `percolator-sim-worker`,
+`xcslot`, the browser host and its helper apps), refuses unless every executable or dylib in the app outside a
+`.framework` has a dSYM with its UUID (and unless `dwarfdump` reads the app's own executable), and keeps
+`build/dsyms/Percolator-<build>.dSYMs.zip` (with a `uuids.txt` manifest; the work dir is wiped by the next run of the
+version, this folder isn't). Frameworks are third-party and not kept: Sparkle, and CEF (its symbols are the
+`_release_symbols` download of the version in `scripts/browser-host/cef/VERSION`).
+
+dSYMs are not secret: they are GitHub releases of this repo. Their debug info names the releasing Mac's build paths
+(user name, checkout, DerivedData), as the shipped binaries' own strings already do; the source is public. No
+`-debug-prefix-map`: a home folder map hides DerivedData's clang module files from `dsymutil` (Xcode runs it with no
+extra flags: one warning per module, type info lost), and a checkout-only one still leaves both in compile-dir and
+module paths. Never pass a secret as a compiler flag: every `-D` define is recorded in the debug info.
+
+With `--publish` it marks the build's zip pending and uploads every pending zip (never a dry run's): one release per
+build, tag `build-<build>` on the built commit (push it first: an unknown commit is refused and the zip stays
+pending), never marked latest, asset `Percolator-<build>.dSYMs.zip`. The upload is checked against the SHA-256 digest
+GitHub lists for the asset; an asset already there with that digest is not sent again, one with another digest (or
+half uploaded) is replaced; 5xx, 429 and network errors are retried (5 attempts, growing waits), anything else (signed
+out of `gh`) fails at once. A failed upload only warns: the zip stays pending in `build/dsyms` and the next release, or
+`scripts/dsyms upload`, sends it. A verified upload is marked `<zip>.uploaded`. The upload runs before notarization, so
+a publish that fails later has still uploaded its dSYMs (harmless: a rebuild of that build replaces them).
+
+To symbolicate a crash report of build N (`CFBundleVersion`):
+
+```bash
+scripts/dsyms fetch N              # -> ~/Library/Developer/Percolator/dSYMs/Percolator-N.dSYMs, prints the UUIDs
+```
+
+Spotlight indexes dSYMs by UUID there, so Console and `lldb` find them; `atos -o <dSYM>/Contents/Resources/DWARF/<binary>
+-l <load address> <addresses>` takes the path. The fetch is checked against the listed digest too.
+
+Shipped binaries are not stripped beyond Xcode's defaults (`STRIP_INSTALLED_PRODUCT` for the app and menu bar helper in
+an archive); the SwiftPM helpers and the browser host keep their symbol tables.
+
 ## What an update does
 
 Sparkle checks the appcast (it asks the person on second launch whether to check automatically; the app menu has

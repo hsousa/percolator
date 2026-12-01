@@ -59,6 +59,16 @@ source "$scripts/lock.sh"
 browser_host_lock "$root/helpers/browser-host/out/.lock"
 source_app="$("$scripts/build.sh" ${build_args[@]+"${build_args[@]}"})"
 stamp="$(cat "$root/helpers/browser-host/out/.stamp")"
+# Release (dwarf-with-dsym): the host's and its helpers' dSYMs beside the app's, so an archive keeps them (#720).
+if [[ "${DEBUG_INFORMATION_FORMAT:-}" == dwarf-with-dsym && -n "${DWARF_DSYM_FOLDER_PATH:-}" ]]; then
+  dsyms="$root/helpers/browser-host/out/dSYMs"
+  [[ -d "$dsyms" ]] || { echo "error: no browser host dSYMs in $dsyms (scripts/browser-host/build.sh --release)" >&2; exit 1; }
+  mkdir -p "$DWARF_DSYM_FOLDER_PATH"
+  for dsym in "$dsyms"/*.dSYM; do
+    rm -rf "$DWARF_DSYM_FOLDER_PATH/$(basename "$dsym")"
+    ditto "$dsym" "$DWARF_DSYM_FOLDER_PATH/$(basename "$dsym")"
+  done
+fi
 if [[ -d "$destination" && -f "$copied" && "$(cat "$copied")" == "$stamp" ]]; then
   echo "embedded browser host up to date: $destination" >&2
   exit 0

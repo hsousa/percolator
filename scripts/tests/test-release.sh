@@ -182,6 +182,12 @@ echo "generate_keys $*" >> "$STUB_LOG"
 echo "${STUB_KEYCHAIN_KEY-testPublicKey=}"
 STUB
 
+cat > "$bin/dsyms" << 'STUB'
+#!/usr/bin/env bash
+echo "dsyms $* | kept in $PERCOLATOR_DSYMS_DIR" >> "$STUB_LOG"
+[[ -z "${STUB_DSYMS_FAIL:-}" ]] || { echo "error: no dSYM for percolatord" >&2; exit 1; }
+STUB
+
 for tool in spctl wrangler; do
   printf '#!/usr/bin/env bash\necho "%s $*" >> "$STUB_LOG"\n' "$tool" > "$bin/$tool"
 done
@@ -239,7 +245,7 @@ run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls
   env STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \
     XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" \
     HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler" \
-    ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
+    DSYMS="$bin/dsyms" ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
 }
 
@@ -317,6 +323,10 @@ check "the dmg, zip and appcast are in build/release/<version>" $?
 listing=$(unzip -l "$dist/updates/Percolator-26.2.zip")
 grep -q 'Percolator.app/Contents/Info.plist' <<< "$listing"
 check "the zip holds Percolator.app" $?
+grep -q "^dsyms release $dist/Percolator.xcarchive $dist/export/Percolator.app $build | kept in $repo/build/dsyms\$" "$work/log"
+check "a dry run keeps the archive's dSYMs in the root's build/dsyms without uploading them" $?
+in_order '^xcodebuild -exportArchive' '^dsyms release' '^xcrun notarytool submit'
+check "the dSYMs are kept after the export, before notarization" $?
 
 run -- --version 26.2 --publish
 check "a publish run exits 0" $((status == 0 ? 0 : 1))
@@ -337,6 +347,8 @@ check "Percolator.dmg is uploaded with no-cache" $?
 check "the versioned archives keep the default caching" $?
 grep -q "^wrangler r2 object put percolator-releases/Percolator-26.2.zip --file $dist/updates/Percolator-26.2.zip" "$work/log"
 check "the zip upload names its file" $?
+grep -q "^dsyms release $dist/Percolator.xcarchive $dist/export/Percolator.app $build --upload | " "$work/log"
+check "a publish run uploads the dSYMs" $?
 cmp -s <(public 26.2) "$dist/updates/Percolator-26.2.md"; check "the appcast notes are the public text" $?
 ! grep -q -e INTERNAL -e 'sidebar' -e '(#' "$dist/updates/Percolator-26.2.md"; check "no INTERNAL section or issue refs in the appcast notes" $?
 grep -q -e '^## NEW' -e 'Browser tabs' "$dist/updates/Percolator-26.2.md"; check "the appcast notes hold the NEW section" $?
@@ -360,7 +372,7 @@ cat > "$work/tty-run" << SH
 #!/usr/bin/env bash
 export STUB_LOG="$work/log" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \\
   XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \\
-  SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler"
+  SECURITY="$bin/security" CURL="$bin/curl" WRANGLER="$bin/wrangler" DSYMS="$bin/dsyms"
 exec "$script" --version 26.2 --publish
 SH
 chmod +x "$work/tty-run"
@@ -556,6 +568,9 @@ make_repo
 
 stops "a codesign --verify failure on the app" "verify failed for Percolator.app" STUB_VERIFY_FAIL=Percolator.app
 grep -q -i 'invalid signature' "$work/out"; check "the verify failure is shown" $?
+stops "an archive missing a dSYM" "dSYMs can't be kept" STUB_DSYMS_FAIL=1
+! grep -q '^xcrun notarytool submit' "$work/log" && grep -q 'no dSYM for percolatord' "$work/out"
+check "a missing dSYM stops before notarization, saying which" $?
 stops "a codesign --verify failure on a helper" "verify failed for percolatord" STUB_VERIFY_FAIL=percolatord
 stops "a helper without the hardened runtime" "hardened runtime" STUB_NO_RUNTIME=percolator-pty-helper
 grep -q 'percolator-pty-helper' "$work/out"; check "the runtime refusal names the helper" $?

@@ -1,0 +1,1 @@
+INTERNAL mac: Kept every release's dSYMs as GitHub releases for symbolicating crash reports. (#720)

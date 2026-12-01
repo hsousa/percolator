@@ -4,7 +4,7 @@
 # (lock.sh). Raw clang, no Xcode project; CEF's CMake builds
 # only the wrapper library (fetch-cef.sh).
 #   build.sh            Debug (-O0 -g)
-#   build.sh --release  Release (-O2)
+#   build.sh --release  Release (-O2 -g), dSYMs of the host and its helpers in out/dSYMs (#720, scripts/dsyms)
 # Skips everything when nothing that goes into the app changed (stamp: sources, plist template, entitlements, these
 # scripts, cef/VERSION, config, build id, signing mode). Prints the app path on stdout, progress on stderr.
 # BUILD_ID (CFBundleVersion) = <short sha of the last commit touching helpers/browser-host>-<CEF version>.
@@ -64,7 +64,7 @@ rm -f "$stamp"
 
 case "$config" in
   debug) opt=(-O0 -g) ;;
-  release) opt=(-O2) ;;
+  release) opt=(-O2 -g) ;;
 esac
 # NDEBUG in both: the wrapper is a Release build and CEF's headers switch DCHECK code on it.
 common=(-arch arm64 -mmacosx-version-min=$min -DNDEBUG "${opt[@]}" -Wall -Wextra -Werror -fexceptions
@@ -93,7 +93,7 @@ plist() { # name executable bundle-id background-key
       -e "s|@SHORT_VERSION@|1.0|g" -e "s|@BUILD_ID@|$build_id|g" -e "s|@MIN_SYSTEM@|$min|g" "$host/Info.plist.in"
 }
 
-rm -rf "$app"
+rm -rf "$app" "$out/dSYMs"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 frameworks=(-framework AppKit -framework QuartzCore -framework CoreGraphics -framework VideoToolbox -framework CoreMedia
             -framework CoreVideo -framework ImageIO -framework Security)
@@ -113,6 +113,15 @@ for suffix in "" " (GPU)" " (Plugin)" " (Renderer)"; do
   kind="$(printf %s "$suffix" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')"
   plist "$hname" "$hname" "$bundle_id.helper${kind:+.$kind}" LSUIElement > "$h/Contents/Info.plist"
 done
+
+# Release: the executables' DWARF lives in obj-release/, which the next build replaces; keep it as dSYMs (before
+# signing, which doesn't change the UUIDs they match by). embed-browser-host.sh puts them beside the app's.
+if [ "$config" = release ]; then
+  mkdir -p "$out/dSYMs"
+  while IFS= read -r -d '' exe; do
+    dsymutil "$exe" -o "$out/dSYMs/$(basename "$exe").dSYM" >&2
+  done < <(find "$app/Contents/MacOS" "$app/Contents/Frameworks"/*.app/Contents/MacOS -type f -print0)
+fi
 
 "$here/sign.sh" "$app" >&2
 echo "$want" > "$stamp"

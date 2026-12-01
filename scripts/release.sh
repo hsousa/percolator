@@ -11,7 +11,7 @@
 # the public part is embedded in the appcast. The version must be greater than every one in the live appcast.
 #
 # Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY,
-# CURL, WRANGLER, GIT, SPARKLE_BIN), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR and PERCOLATOR_NOTARY_PROFILE
+# CURL, WRANGLER, GIT, SPARKLE_BIN, DSYMS = scripts/dsyms), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR and PERCOLATOR_NOTARY_PROFILE
 # (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
@@ -56,6 +56,7 @@ done
 
 # Helpers (version, notes) come from this script's own directory; the tags and notes they read are root's.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
+DSYMS=${DSYMS:-$here/dsyms}
 export PERCOLATOR_RELEASE_ROOT=$root GIT
 # shellcheck source=release-notes/lib.sh
 source "$here/release-notes/lib.sh"
@@ -289,6 +290,13 @@ plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }
 [[ $(plist_value CFBundleShortVersionString) == "$version" ]] ||
   die "CFBundleShortVersionString is '$(plist_value CFBundleShortVersionString)', expected $version"
 [[ $(plist_value CFBundleVersion) == "$build" ]] || die "CFBundleVersion is '$(plist_value CFBundleVersion)', expected $build"
+
+# dSYMs (#720): every binary's, checked by UUID and kept in build/dsyms before notarization; --publish also uploads
+# them to the private symbols repo (a failed upload only warns: the next one sends it). docs/releasing.md.
+step "Keeping the dSYMs"
+dsyms_args=(release "$work/Percolator.xcarchive" "$app" "$build")
+((publish)) && dsyms_args+=(--upload)
+PERCOLATOR_DSYMS_DIR=${PERCOLATOR_DSYMS_DIR:-$root/build/dsyms} "$DSYMS" "${dsyms_args[@]}" || die "the archive's dSYMs can't be kept (scripts/dsyms)"
 
 # 5. Notarize, staple, DMG
 notarize() { # notarize <file>

@@ -43,6 +43,18 @@ fi
 contents="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH"
 mkdir -p "$contents/Helpers" "$contents/Library/LaunchAgents"
 for product in "${executables[@]}" xcslot; do
+  # Release (dwarf-with-dsym): each helper's dSYM beside the app's, so an archive keeps it (scripts/dsyms, #720). The
+  # SwiftPM binary only maps to its object files' DWARF, which the next build replaces.
+  # An unchanged binary keeps its dSYM (same UUIDs): no dsymutil on every incremental build.
+  if [[ "${DEBUG_INFORMATION_FORMAT:-}" == dwarf-with-dsym && -n "${DWARF_DSYM_FOLDER_PATH:-}" ]]; then
+    dsym="$DWARF_DSYM_FOLDER_PATH/$product.dSYM"
+    binary_uuids=$(dwarfdump --uuid "$bin/$product" | awk '{print $2}')
+    if [[ ! -d "$dsym" || "$(dwarfdump --uuid "$dsym" 2> /dev/null | awk '{print $2}')" != "$binary_uuids" ]]; then
+      mkdir -p "$DWARF_DSYM_FOLDER_PATH"
+      rm -rf "$dsym"
+      dsymutil "$bin/$product" -o "$dsym"
+    fi
+  fi
   cp -f "$bin/$product" "$contents/Helpers/$product"
   if [[ "${CODE_SIGNING_ALLOWED:-NO}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
     codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "${sign_options[@]}" "$contents/Helpers/$product"

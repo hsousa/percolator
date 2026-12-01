@@ -1,17 +1,22 @@
 # Releasing Percolator
 
 Percolator ships outside the Mac App Store (the sandbox blocks what the daemon does): a Developer ID signed, notarized
-app with the hardened runtime, updated in place by [Sparkle 2](https://sparkle-project.org). Archives and the appcast
-live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are made from the developer's Mac with
-`scripts/release.sh`; there is no CI. Design: `docs/superpowers/specs/2026-10-30-release-distribution-design.md`.
+app with the hardened runtime, updated in place by [Sparkle 2](https://sparkle-project.org). Releases are cut on the
+developer's Mac (or by an agent there) with `scripts/release.sh mac`; CI only tests (#1143). Each release is a GitHub
+Release of this repo, tag `mac/<version>`, holding every file it ships. The Mac and iOS apps release independently;
+compatibility is the protocol window (ADR 0036), not the app versions.
 
 | | |
 |---|---|
 | Appcast (baked into every build, never changes) | `https://percolator.updates.butitworks.com/appcast.xml` |
-| Archives | `https://percolator.updates.butitworks.com/Percolator-<version>.zip` / `.dmg` |
 | First-install link (always the latest DMG) | `https://percolator.updates.butitworks.com/Percolator.dmg` |
-| R2 bucket | `percolator-releases`, objects at the bucket root |
+| Where both lead | `https://github.com/hsousa/percolator/releases/latest/download/<file>` (302 from the Worker `percolator-updates`) |
+| Release assets | `Percolator-<v>.zip`, `Percolator-<v>.dmg`, `Percolator.dmg`, `appcast.xml`, `Percolator-<build>.dSYMs.zip` |
 | Team | `THP5S299RN` |
+
+The hostname is only a redirect (no storage behind it), so hosting can move without stranding an installed copy: every
+build keeps checking the feed URL it was built with. Never let `percolator.updates.butitworks.com/appcast.xml` stop
+answering.
 
 ## One-time setup
 
@@ -24,14 +29,36 @@ live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are m
    xcrun notarytool store-credentials percolator-notary --apple-id <apple id> --team-id THP5S299RN
    ```
 
-   (`PERCOLATOR_NOTARY_PROFILE` picks another profile name.)
-3. **Cloudflare.** Create the R2 bucket `percolator-releases`, connect the custom domain
-   `percolator.updates.butitworks.com` to it (R2 > bucket > Settings > Custom Domains), and sign in the CLI:
-   `wrangler login`. The hostname belongs to Percolator alone, so `updates.butitworks.com` stays free for other apps.
-   Another domain (e.g. `updates.percolator.<tld>`) can be connected to the same bucket later and serves the same paths:
-   ship a build whose `PERCOLATOR_FEED_URL` uses it, but never detach this one, since every installed build before that
-   keeps checking it.
-4. **Sparkle signing key.** Fetch Sparkle into the release packages dir (`scripts/release.sh` refuses to run before
+   (`PERCOLATOR_NOTARY_PROFILE` picks another profile name.) Nothing secret is in the repo or the script's output.
+3. **GitHub CLI.** `gh auth login` with a token that can write releases and dispatch workflows on `hsousa/percolator`
+   (`gh auth status`).
+4. **Redirect Worker** `percolator-updates` (Cloudflare account of `butitworks.com`, deployed with `wrangler deploy`
+   from a folder outside the repo holding the two files below), attached to `percolator.updates.butitworks.com` as a
+   Workers **Custom Domain**: that gives the two-level hostname its own certificate (the zone's free one covers only
+   `*.butitworks.com`; a plain proxied DNS record there fails the TLS handshake). Check:
+   `curl -sI https://percolator.updates.butitworks.com/appcast.xml` = 302 to `…/releases/latest/download/appcast.xml`.
+
+   ```js
+   // worker.js
+   const files = new Set(["/appcast.xml", "/Percolator.dmg"]);
+   export default {
+     fetch(request) {
+       const { pathname } = new URL(request.url);
+       if (!files.has(pathname)) return new Response("Not found\n", { status: 404 });
+       return Response.redirect(`https://github.com/hsousa/percolator/releases/latest/download${pathname}`, 302);
+     },
+   };
+   ```
+
+   ```jsonc
+   // wrangler.jsonc
+   { "name": "percolator-updates", "main": "worker.js", "compatibility_date": "2026-11-01", "workers_dev": false,
+     "routes": [{ "pattern": "percolator.updates.butitworks.com", "custom_domain": true }] }
+   ```
+
+   302, not 301: a cached permanent redirect would outlive a hosting move. Never delete the Worker or detach its domain
+   while any installed build may still check the feed.
+5. **Sparkle signing key.** Fetch Sparkle into the release packages dir (`scripts/release.sh` refuses to run before
    the key exists, so do it by hand), then generate the EdDSA key pair with Sparkle's tool:
 
    ```bash
@@ -47,101 +74,110 @@ live in Cloudflare R2 behind `percolator.updates.butitworks.com`. Releases are m
    `generate_keys -x sparkle-private-key.txt` (store the file in your password manager, then delete it). Losing it means
    no installed copy can verify a new update until a key rotation is shipped by hand. Put the printed public key in
    `apps/mac/Config/Percolator.xcconfig` as `PERCOLATOR_SU_PUBLIC_KEY = <key>` (the unconditional line `scripts/release.sh`
-   reads) and commit it (it is public). Until it is set, Release builds
-   have no updater and `scripts/release.sh` refuses to run.
+   reads) and commit it (it is public). Until it is set, Release builds have no updater and `scripts/release.sh`
+   refuses to run.
 
 ## Versions and release notes
 
-- **Version** = `YY.N` per platform (`26.1`, `26.2`, …; the first release of a new year restarts at `.1`). The source of truth is
-  the annotated git tags `mac/26.1` (later `ios/26.1`): `scripts/release-version.sh mac` prints the next one, and
-  `scripts/release.sh` uses it unless `--version` is given. Nothing is bumped after a release; `Config/Project.xcconfig`'s
-  `MARKETING_VERSION` is a dev placeholder that the script overrides. The build number stays the commit count.
+- **Version** = `YY.N` per app (`26.1`, `26.2`, …; the first release of a new year restarts at `.1`), `YY.N.P` for a
+  patch (`26.2.1`, P >= 1). Tags `mac/<version>` (later `ios/<version>`, #440) are the source of truth:
+  `scripts/release-version.sh mac` prints the next `YY.N`, used unless `--version` is given. The release commit writes
+  the version into `apps/mac/Config/Project.xcconfig`'s `MARKETING_VERSION` (exactly one unconditional line), so the
+  tagged commit builds the version it claims; between releases it keeps the last one.
+- **Build number** (`CFBundleVersion`) = the commit count of the release commit on `main` (`git rev-list --count`),
+  shared by Mac and iOS, above every published build.
 - **Notes** are fragments, one file per change: `release-notes/next/<issue>.txt`, each line
   `TYPE platforms: Sentence. (#N)` (`NEW` / `FIXED` / `INTERNAL`; platforms `mac`, `ios` or `mac,ios`; none = every
   platform in `release-notes/platforms`). Write one with `/ptr:release-note <issue>` or
   `scripts/release-notes/create.sh <type> [--platform mac,ios] "<note>" <ref>`. Rules: a sub-issue of a feature is
   `INTERNAL` and the feature gets one `NEW` when it ships; a `FIXED` for an unshipped feature is folded into its `NEW`;
   fixes of one kind merge into one line with several refs; one sentence, past tense, under 100 characters.
-- **Compile** before releasing: `scripts/release-notes/compile.sh mac 26.1` writes `release-notes/mac/26.1.md`
-  (NEW / FIXED / INTERNAL) from every line listing `mac`, removes `mac` from those lines and deletes a fragment
-  once no platform is left (a both-platform note survives until iOS has taken it too). Commit the result.
-  `scripts/release-notes/read.sh mac 26.1 [private]` prints the public text (no INTERNAL, no `(#N)`).
+- **Compile**: the release compiles them (`scripts/release-notes/compile.sh mac <v>`): `release-notes/mac/<v>.md`
+  (NEW / FIXED / INTERNAL) from every line listing `mac`, which loses `mac`; a fragment goes once no platform is left.
+  `scripts/release-notes/read.sh mac <v> [private]` prints the public text (no INTERNAL, no `(#N)`): the appcast's
+  and the GitHub Release's notes.
 
 ## Making a release
 
 ```bash
-scripts/release-version.sh mac                    # the version about to ship, e.g. 26.2
-scripts/release-notes/compile.sh mac 26.2         # then commit release-notes/
-scripts/release.sh                                # or: scripts/release.sh --version 26.2
+scripts/release.sh mac                    # the next version; or --version 26.2 / 26.2.1
+scripts/release.sh mac --dry-run          # every gate and the whole build, then the release commit and tag are dropped
 ```
 
-This builds and checks everything without uploading anything to R2 (it does upload the app and the DMG to Apple's
-notary service, as notarization needs): the archive (signed with Developer ID at build
-time, helpers included), the export, `codesign --verify --deep --strict` on the app and every helper, the browser
-host's framework and helper apps included (every `*.app` in its `Contents/Frameworks`; hardened runtime on, no
-`get-task-allow`; each CEF helper keeps exactly the entitlements `scripts/browser-host/sign.sh` gave it, so an export
-that dropped one fails here instead of crashing the shipped browser), `get-task-allow` stated false on the app and
-the menu bar helper (`apps/mac/Release.entitlements`: the daemon's person check requires it, #542), the Info.plist's feed, key and version,
-notarization and stapling of the app and the DMG,
-`spctl`, and the new `appcast.xml` (the live one fetched, the new item added and signed with the Keychain key). The
-output is in `build/release/<version>/`. The appcast item embeds the public notes (`Percolator-<version>.md`).
+1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: #440); origin's tags fetched first
+   (the next version counts them); a clean tree; HEAD level with `origin/main`; the version greater than every `mac/*` tag and than the live appcast's (fetched
+   through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;
+   the Sparkle key line, the Developer ID identity, the notary profile; the **protocol window** (ADR 0036): HEAD's
+   `ProtocolVersion.minimumPeer` must be a frozen number (not `current`), no higher than the newest `ios/*` tag's
+   `current`, and if it rose since the newest `mac/*` tag, an `ios/*` tag speaking at least that version must be 90 or
+   more days old (TestFlight builds expire after 90 days); the values are read from each tag's `ProtocolVersion.swift`.
+   **CI green for HEAD**: a completed `CI` run on `main` for this commit whose `test` job passed (a nightly whose head
+   is this commit counts); otherwise the script dispatches `CI` on `main` (`gh workflow run`), waits for it (and for
+   any other run of the commit still going: the nightly cancels it by concurrency), and refuses unless a `test` job
+   passed. While the repo is private CI skips its tests (#313), so nothing can be
+   released; a dry run only warns.
+2. **Notes review.** The release compiles the notes (unless an earlier run left them compiled), refuses any fragment
+   still listing `mac`, and prints the public text. With a terminal it asks: edit `release-notes/mac/<v>.md` if needed,
+   then type `ok` (anything else stops, notes kept). Without one (an agent) it stops with **exit 3**, the notes
+   compiled and uncommitted: the agent opens the file in a tab for the person, waits for an explicit OK (edits
+   allowed), then runs `scripts/release.sh mac --version <v> --notes-approved`. `--notes-approved` is refused unless
+   compiled notes are waiting; a waiting state allows only what the compile left (the new notes file, fragments
+   rewritten or deleted): no new fragment, no other change. Committed notes (compiled by hand earlier) are frozen
+   already: no question, and an uncommitted edit to them is refused. A release needs at least one note: a patch that
+   only re-signs gets an `INTERNAL mac` fragment. To abandon:
+   `git checkout -- release-notes && git clean -fd release-notes`.
+3. **Release commit + tag**, local only: `chore: release Percolator <v> for Mac` (the xcconfig version and the
+   notes), annotated tag `mac/<v>`.
+4. **Build** the tagged commit: archive (Developer ID at build time, helpers included), export, `codesign --verify
+   --deep --strict` on the app and every helper, the browser host's framework and helper apps included (every `*.app`
+   in its `Contents/Frameworks`; hardened runtime on, no `get-task-allow`; each CEF helper keeps exactly the
+   entitlements `scripts/browser-host/sign.sh` gave it), `get-task-allow` stated false on the app and the menu bar
+   helper (#542), the Info.plist's feed, key, version and build, the Keychain's EdDSA key equal to the xcconfig's (read
+   right after the archive, before notarization), the dSYMs (below), notarization and stapling of the app and the DMG,
+   `spctl`, and `appcast.xml` (this release's item only, `--maximum-versions 1`, its enclosure at
+   `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, the public notes embedded).
+   Output in `build/release/<v>/`; `assets/` holds the five files, `assets.sha256` their digests, `built` the commit.
+   **Any failure drops the release commit and tag** (the compiled notes stay in the tree, the xcconfig is restored).
+5. **Push** `main` and the tag in one atomic push. Rejected while `origin/main` hasn't moved: the commit and tag stay,
+   re-run. `origin/main` moved: they are dropped; release again from the new `main`.
+6. **Draft** GitHub Release `mac/<v>` (title `Percolator <v>`, the public notes), then **upload** every asset it lacks
+   as complete: judged from the release's asset list (state `uploaded`, the built SHA-256 as GitHub's `digest`), never
+   from an exit status; a half upload or another digest is replaced; 5xx, 429 and network errors retried with growing
+   waits (5 attempts), anything else (signed out of `gh`) fails at once. The create itself is never retried blindly (a
+   failed create that GitHub made anyway is found and used: one release per tag).
+7. **Publish** it as latest; the script checks GitHub's latest release is it.
 
-- **Notes gate.** It refuses unless `release-notes/mac/<version>.md` exists and no fragment in `release-notes/next/`
-  still lists `mac`. An INTERNAL-only release embeds no notes.
-- **Versions never repeat or go back.** Before building anything, the script fetches the live appcast and refuses a
-  version not greater than every one in it, or a build number not greater than every build in it. The build number is
-  the commit count on the current branch (`git rev-list --count HEAD`), so it must grow from release to release:
-  release from `main`, after the commits of the previous release.
-- **The Keychain key must match.** Right after the archive (which fetches Sparkle), the script reads the public key of
-  the Keychain's EdDSA key (`generate_keys -p`) and stops before the export and notarization unless it is
-  `Config/Percolator.xcconfig`'s `PERCOLATOR_SU_PUBLIC_KEY`.
-- **Clean tree.** The git tree must be completely clean (the compiled notes are committed first), and the tag
-  `mac/<version>` must not exist yet.
-- **Browser host (CEF).** The archive builds `Contents/Helpers/Percolator Browser Host.app` (#322) from the CEF
-  distribution pinned in `scripts/browser-host/cef/VERSION`, fetched by `scripts/browser-host/fetch-cef.sh` into
-  `~/Library/Caches/percolator/cef` (135 MB download, once per CEF version): an archive needs the network or a warm
-  cache, and fails without it. The host makes the app ~330 MB bigger; notarization covers its nested helper apps and
-  framework (each signed inside out with the hardened runtime and a secure timestamp, `scripts/browser-host/sign.sh`).
-- **Older items.** `generate_appcast` keeps the newest existing items, up to its `--maximum-versions` default (3 per
-  branch), and drops older ones. That is all Sparkle needs: any older install still updates to the newest item.
+**Publish never rebuilds.** A re-run of a tagged version (`scripts/release.sh mac` with HEAD on the tag, or
+`--version <v>`) checks `build/release/<v>/` against `built` and `assets.sha256`, pushes if needed, uploads only what's
+missing and publishes; an already published release is left alone. No verified build of the tag = refused (drop an
+unpushed tag and release again). `--dry-run` runs every gate (CI only warns, no notes question) and the whole build,
+then drops the release commit and tag; its build can't be published.
 
-When the output looks right, publish:
+**First public release** (#313, #1142): freeze the protocol floor before it. Set `ProtocolVersion.minimumPeer` to the
+number `current` has (the script refuses `= current`), keep `ProtocolFloorGoldens`' set for that version (freeze one
+per `docs/internals/protocol.md` if `current` moved past the last set), commit, then release.
 
-```bash
-scripts/release.sh --publish
-```
-
-It rebuilds and uploads the zip, the DMG, the DMG again as `Percolator.dmg` (no-cache: it changes with every
-release), and finally `appcast.xml` (no-cache), so no client ever sees an appcast naming an archive that isn't uploaded
-yet. The versioned zip and DMG keep the default caching: a version is never published twice. After the upload it
-creates the annotated tag `mac/<version>` on the shipped commit and asks before pushing it (without a terminal it
-prints `git push origin mac/<version>` instead).
+The archive builds `Contents/Helpers/Percolator Browser Host.app` (#322) from the CEF distribution pinned in
+`scripts/browser-host/cef/VERSION`, fetched by `scripts/browser-host/fetch-cef.sh` into
+`~/Library/Caches/percolator/cef` (135 MB download, once per CEF version): an archive needs the network or a warm
+cache. The host makes the app ~330 MB bigger; notarization covers its nested helper apps and framework.
 
 ## dSYMs (crash symbolication)
 
-Right after the export and its checks, `scripts/release.sh` runs `scripts/dsyms release`: it takes the archive's
-`dSYMs/` (the app, the menu bar helper, and those `apps/mac/Scripts/embed-daemon.sh` and `embed-browser-host.sh` put
-beside them with `dsymutil`: `percolatord`, `percolator-pty-helper`, `percolator-mcp`, `percolator-sim-worker`,
-`xcslot`, the browser host and its helper apps), refuses unless every executable or dylib in the app outside a
-`.framework` has a dSYM with its UUID (and unless `dwarfdump` reads the app's own executable), and keeps
-`build/dsyms/Percolator-<build>.dSYMs.zip` (with a `uuids.txt` manifest; the work dir is wiped by the next run of the
-version, this folder isn't). Frameworks are third-party and not kept: Sparkle, and CEF (its symbols are the
+After the export's checks, `scripts/release.sh` runs `scripts/dsyms collect`: it takes the archive's `dSYMs/` (the app,
+the menu bar helper, and those `apps/mac/Scripts/embed-daemon.sh` and `embed-browser-host.sh` put beside them with
+`dsymutil`: `percolatord`, `percolator-pty-helper`, `percolator-mcp`, `percolator-sim-worker`, `xcslot`, the browser
+host and its helper apps), refuses unless every executable or dylib in the app outside a `.framework` has a dSYM with
+its UUID (and unless `dwarfdump` reads the app's own executable), and keeps `build/dsyms/Percolator-<build>.dSYMs.zip`
+(with a `uuids.txt` manifest). That zip is an asset of the release (`Percolator-<build>.dSYMs.zip` on `mac/<v>`): no
+other tag or release. Frameworks are third-party and not kept: Sparkle, and CEF (its symbols are the
 `_release_symbols` download of the version in `scripts/browser-host/cef/VERSION`).
 
-dSYMs are not secret: they are GitHub releases of this repo. Their debug info names the releasing Mac's build paths
-(user name, checkout, DerivedData), as the shipped binaries' own strings already do; the source is public. No
+dSYMs are not secret (public by decision): their debug info names the releasing Mac's build paths (user name,
+checkout, DerivedData), as the shipped binaries' own strings already do; the source is public. No
 `-debug-prefix-map`: a home folder map hides DerivedData's clang module files from `dsymutil` (Xcode runs it with no
 extra flags: one warning per module, type info lost), and a checkout-only one still leaves both in compile-dir and
 module paths. Never pass a secret as a compiler flag: every `-D` define is recorded in the debug info.
-
-With `--publish` it marks the build's zip pending and uploads every pending zip (never a dry run's): one release per
-build, tag `build-<build>` on the built commit (push it first: an unknown commit is refused and the zip stays
-pending), never marked latest, asset `Percolator-<build>.dSYMs.zip`. The upload is checked against the SHA-256 digest
-GitHub lists for the asset; an asset already there with that digest is not sent again, one with another digest (or
-half uploaded) is replaced; 5xx, 429 and network errors are retried (5 attempts, growing waits), anything else (signed
-out of `gh`) fails at once. A failed upload only warns: the zip stays pending in `build/dsyms` and the next release, or
-`scripts/dsyms upload`, sends it. A verified upload is marked `<zip>.uploaded`. The upload runs before notarization, so
-a publish that fails later has still uploaded its dSYMs (harmless: a rebuild of that build replaces them).
 
 To symbolicate a crash report of build N (`CFBundleVersion`):
 
@@ -149,8 +185,9 @@ To symbolicate a crash report of build N (`CFBundleVersion`):
 scripts/dsyms fetch N              # -> ~/Library/Developer/Percolator/dSYMs/Percolator-N.dSYMs, prints the UUIDs
 ```
 
+It finds the release holding `Percolator-N.dSYMs.zip`, checks the download against the listed digest and unzips it.
 Spotlight indexes dSYMs by UUID there, so Console and `lldb` find them; `atos -o <dSYM>/Contents/Resources/DWARF/<binary>
--l <load address> <addresses>` takes the path. The fetch is checked against the listed digest too.
+-l <load address> <addresses>` takes the path.
 
 Shipped binaries are not stripped beyond Xcode's defaults (`STRIP_INSTALLED_PRODUCT` for the app and menu bar helper in
 an archive); the SwiftPM helpers and the browser host keep their symbol tables.
@@ -158,17 +195,17 @@ an archive); the SwiftPM helpers and the browser host keep their symbol tables.
 ## What an update does
 
 Sparkle checks the appcast (it asks the person on second launch whether to check automatically; the app menu has
-Check for Updates…), downloads the zip, verifies its EdDSA signature and the Developer ID signature, replaces the app
-and relaunches it. The daemon keeps running the old binary until the new app connects: the protocol-version mismatch
-flow then replaces it on its own when nothing runs in it, or the banner asks first (live terminals and agents restart).
-The Debug app (Percolator Dev) has no feed and never updates.
+Check for Updates…), follows the redirect to the latest release's `appcast.xml`, downloads the zip from that release,
+verifies its EdDSA signature and the Developer ID signature, replaces the app and relaunches it. A daemon inside the
+new build's protocol window keeps running and is replaced silently when idle; one below the floor gets the banner
+(ADR 0036). The Debug app (Percolator Dev) has no feed and never updates.
 
 ## Checking a release by hand
 
-- On a clean Mac (or a fresh user account), download `Percolator.dmg`, drag the app to Applications and open it: no
-  Gatekeeper warning.
-- With an older published version installed, publish a newer one and choose Check for Updates…: Sparkle offers it and
-  installs it, and the app relaunches on the new version.
+- On a clean Mac (or a fresh user account), download `https://percolator.updates.butitworks.com/Percolator.dmg`, drag
+  the app to Applications and open it: no Gatekeeper warning.
+- With an older published version installed, publish a newer one and choose Check for Updates…: Sparkle offers it
+  through the redirect, installs it, and the app relaunches on the new version.
 
 ## iOS
 
@@ -223,7 +260,7 @@ no provider flag, the account has one).
    id `234826U52B`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives outside the repo at
    `~/.appstoreconnect/private_keys/AuthKey_234826U52B.p8` (mode 0600; the default lookup path of
    `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The same
-   key serves `notarytool` for CI (#207). Locally it is the `asc` profile `percolator` (`asc --profile percolator …`;
+   key can serve `notarytool` too. Locally it is the `asc` profile `percolator` (`asc --profile percolator …`;
    not the default profile). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and
    create a new key.
 

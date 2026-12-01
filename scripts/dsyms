@@ -1,24 +1,19 @@
 #!/usr/bin/env bash
-# Keep every release's dSYMs off this Mac (#720), as GitHub releases of hsousa/percolator: one per build (tag
-# build-<build> on the built commit, never marked latest), asset Percolator-<build>.dSYMs.zip. Not secret: the source is
-# public, and the build paths they name (user name, checkout) are no more than the shipped binaries already carry.
-# Symbolication: docs/releasing.md.
+# Keep every release's dSYMs off this Mac (#720): scripts/release.sh attaches Percolator-<build>.dSYMs.zip to the app's
+# GitHub release (mac/<version>, #207). Not secret: the source is public, and the build paths they name (user name,
+# checkout) are no more than the shipped binaries already carry. Symbolication: docs/releasing.md.
 #
 # Usage:
 #   scripts/dsyms collect <xcarchive> <app> <build>   zip the archive's dSYMs as build/dsyms/Percolator-<build>.dSYMs.zip,
 #                                                    refusing unless every executable or dylib outside a .framework in
 #                                                    <app> has its dSYM
-#   scripts/dsyms upload [<build>...]                upload those builds' kept zips (default: every pending one)
-#   scripts/dsyms release <xcarchive> <app> <build> [--upload]
-#                                                    collect, then (--upload) mark it pending and upload every pending
-#                                                    zip; a failed upload only warns: the next upload sends it. Dry-run
-#                                                    zips (no --upload) are never pending
-#   scripts/dsyms fetch <build> [<dir>]              download, check and unzip one build's dSYMs into <dir>
-#                                                    (default ~/Library/Developer/Percolator/dSYMs, Spotlight-indexed)
-# Uploads are checked against the SHA-256 digest GitHub lists for the asset; an asset already there with that digest is
-# skipped, one with another digest (or a half upload) replaced. 5xx, 429 and network errors are retried.
+#   scripts/dsyms fetch <build> [<dir>]              download, check and unzip one build's dSYMs from the release that
+#                                                    holds them into <dir> (default ~/Library/Developer/Percolator/dSYMs,
+#                                                    Spotlight-indexed)
+# A fetch is checked against the SHA-256 digest GitHub lists for the asset. 5xx, 429 and network errors are retried
+# (scripts/github-release.sh).
 #
-# Env: GH, GIT, XCRUN, DITTO, SHASUM, PERCOLATOR_SYMBOLS_REPO, PERCOLATOR_RELEASE_ROOT (the built checkout), PERCOLATOR_DSYMS_DIR (kept zips, default <root>/build/dsyms),
+# Env: GH, XCRUN, DITTO, SHASUM, PERCOLATOR_SYMBOLS_REPO, PERCOLATOR_DSYMS_DIR (kept zips, default <root>/build/dsyms),
 # PERCOLATOR_DSYMS_ATTEMPTS (5), PERCOLATOR_DSYMS_SLEEP (the command waiting between attempts; scripts/tests stubs it).
 set -euo pipefail
 export NO_COLOR=1
@@ -28,17 +23,17 @@ repo=${PERCOLATOR_SYMBOLS_REPO:-hsousa/percolator}
 kept=${PERCOLATOR_DSYMS_DIR:-$root/build/dsyms}
 attempts=${PERCOLATOR_DSYMS_ATTEMPTS:-5}
 GH=${GH:-gh}
-GIT=${GIT:-git}
 XCRUN=${XCRUN:-xcrun}
 DITTO=${DITTO:-ditto}
 SHASUM=${SHASUM:-shasum}
-SLEEP=${PERCOLATOR_DSYMS_SLEEP:-sleep}
+gh_attempts=$attempts
+gh_sleep=${PERCOLATOR_DSYMS_SLEEP:-sleep}
+# shellcheck source=github-release.sh
+source "$root/scripts/github-release.sh"
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,23s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,17s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 asset() { echo "Percolator-$1.dSYMs.zip"; }
-tag() { echo "build-$1"; }
-sha256() { "$SHASUM" -a 256 "$1" | cut -d' ' -f1; }
 check_build() { [[ "$1" =~ ^[0-9]+$ ]] || die "a build is the commit count, got '$1'"; }
 
 # uuids <path>: "<UUID> <arch>" per slice of a Mach-O or dSYM; nothing for a file that isn't one.
@@ -46,37 +41,8 @@ uuids() {
   "$XCRUN" dwarfdump --uuid "$1" 2> /dev/null | sed -n 's/^UUID: \([0-9A-Fa-f-]*\) (\([^)]*\)).*/\1 \2/p' || true
 }
 
-# gh_retry <command...>: run it, retrying 5xx, 429 and network failures; anything else (another 4xx, not signed in, a
-# missing file) fails at once. Output on stdout; the last failure's message on stderr. Exit 4 = a 404, 1 = a failure.
-gh_retry() {
-  local try out err status=0
-  err=$(mktemp)
-  for ((try = 1; ; try++)); do
-    status=0
-    out=$("$@" 2> "$err") || status=$?
-    if ((status == 0)); then rm -f "$err"; printf '%s' "$out"; return 0; fi
-    if grep -q 'HTTP 404' "$err"; then rm -f "$err"; return 4; fi
-    grep -q -i -E 'HTTP (5[0-9][0-9]|429)|timeout|timed out|connection (reset|refused|closed)|could not resolve|no such host|unexpected EOF|TLS handshake|broken pipe|network is unreachable' "$err" || break
-    ((try < attempts)) || break
-    echo "  retrying in $((1 << try)) s: $(tail -1 "$err")" >&2
-    "$SLEEP" $((1 << try))
-  done
-  cat "$err" >&2
-  rm -f "$err"
-  return 1
-}
-
-# remote_digest <build>: "<state> <digest>" of the build's asset ("sha256:<hex>"), nothing when the release has none.
-# Exit 4 = no release for the build.
-remote_digest() {
-  local name
-  name=$(asset "$1")
-  gh_retry "$GH" api "repos/$repo/releases/tags/$(tag "$1")" \
-    --jq ".assets[] | select(.name == \"$name\") | \"\\(.state) \\(.digest // \"\")\""
-}
-
 collect() { # collect <xcarchive> <app> <build>
-  local archive=$1 app=$2 build=$3 dsyms binary name missing= zip main= commit
+  local archive=$1 app=$2 build=$3 dsyms binary name missing= zip main=
   check_build "$build"
   dsyms="$archive/dSYMs"
   [[ -d "$dsyms" ]] || die "no dSYMs in $archive"
@@ -113,84 +79,24 @@ collect() { # collect <xcarchive> <app> <build>
   "$DITTO" "$dsyms" "$staging/Percolator-$build.dSYMs"
   mv "$have" "$staging/Percolator-$build.dSYMs/uuids.txt"
   "$DITTO" -c -k --keepParent "$staging/Percolator-$build.dSYMs" "$partial"
-  rm -f "$zip.uploaded" "$zip.pending" "$zip.commit"
   mv -f "$partial" "$zip"
-  # The commit built, for the release's tag (outside a git checkout: none, and GitHub tags the default branch).
-  commit=$("$GIT" -C "${PERCOLATOR_RELEASE_ROOT:-$root}" rev-parse HEAD 2> /dev/null) || commit=
-  [[ -z "$commit" ]] || echo "$commit" > "$zip.commit"
   echo "kept $zip"
 }
 
-upload_one() { # upload_one <build>: 0 uploaded and verified, 1 failed
-  local build=$1 zip name want state digest status=0 listed target=()
-  zip="$kept/$(asset "$build")"
-  [[ ! -s "$zip.commit" ]] || target=(--target "$(cat "$zip.commit")")
-  name=$(asset "$build")
-  [[ -f "$zip" ]] || { echo "error: no kept dSYMs for build $build ($zip)" >&2; return 1; }
-  want=$(sha256 "$zip")
-  if [[ -f "$zip.uploaded" && "$(cat "$zip.uploaded")" == "$want" ]]; then echo "build $build: already uploaded"; return 0; fi
-  listed=$(remote_digest "$build") || status=$?
-  if ((status == 4)); then
-    # Never "latest": the repo's latest release is the app's (#207). An unpushed commit fails (422): it stays pending.
-    gh_retry "$GH" release create "$(tag "$build")" --repo "$repo" ${target[@]+"${target[@]}"} --latest=false \
-      --title "Percolator build $build (dSYMs)" --notes "Debug symbols of Percolator build $build: scripts/dsyms fetch $build" \
-      > /dev/null || {
-      # A concurrent or earlier half-done create: it exists now, carry on.
-      remote_digest "$build" > /dev/null || { echo "error: can't create release $(tag "$build") in $repo" >&2; return 1; }
-    }
-    listed=
-  elif ((status != 0)); then
-    echo "error: can't read release $(tag "$build") in $repo" >&2; return 1
-  fi
-  read -r state digest <<< "$listed" || true
-  if [[ "$state" == uploaded && "$digest" == "sha256:$want" ]]; then
-    echo "build $build: $name already in $repo"
-  else
-    echo "build $build: uploading $name to $repo"
-    gh_retry "$GH" release upload "$(tag "$build")" "$zip" --repo "$repo" --clobber > /dev/null ||
-      { echo "error: uploading $name failed" >&2; return 1; }
-    listed=$(remote_digest "$build") || { echo "error: can't read back $name" >&2; return 1; }
-    read -r state digest <<< "$listed" || true
-    [[ "$state" == uploaded && "$digest" == "sha256:$want" ]] || {
-      echo "error: $name in $repo has digest '${digest:-none}' ($state), expected sha256:$want" >&2; return 1
-    }
-  fi
-  echo "$want" > "$zip.uploaded"
-  rm -f "$zip.pending"
-}
-
-upload() { # upload [<build>...]: no build = every pending one (a release's whose upload hasn't succeeded yet)
-  local builds=("$@") failed=0 marker base
-  if ((${#builds[@]} == 0)); then
-    shopt -s nullglob
-    for marker in "$kept"/Percolator-*.dSYMs.zip.pending; do
-      base=$(basename "$marker"); base=${base#Percolator-}; builds+=("${base%.dSYMs.zip.pending}")
-    done
-    shopt -u nullglob
-    ((${#builds[@]})) || { echo "no pending dSYMs in $kept"; return 0; }
-  fi
-  # Errors return (never die): `release --upload` turns a failed upload into a warning.
-  command -v "$GH" > /dev/null || { echo "error: $GH not found" >&2; return 1; }
-  for build in "${builds[@]}"; do
-    if [[ ! "$build" =~ ^[0-9]+$ ]]; then echo "error: a build is the commit count, got '$build'" >&2; failed=1; continue; fi
-    upload_one "$build" || failed=1
-  done
-  return "$failed"
-}
-
 fetch() { # fetch <build> [<dir>]
-  local build=$1 dir=${2:-$HOME/Library/Developer/Percolator/dSYMs} name listed state digest got
+  local build=$1 dir=${2:-$HOME/Library/Developer/Percolator/dSYMs} name listed tag state digest got
   check_build "$build"
   name=$(asset "$build")
   command -v "$GH" > /dev/null || die "$GH not found"
-  listed=$(remote_digest "$build") || die "no release $(tag "$build") in $repo"
-  read -r state digest <<< "$listed" || true
+  listed=$(gh_release_with_asset "$repo" "$name") || die "can't list the releases of $repo"
+  [[ -n "$listed" ]] || die "no release in $repo holds $name"
+  read -r tag state digest <<< "$listed" || true
   [[ "$state" == uploaded && "$digest" == sha256:* ]] || die "$repo has no complete $name"
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT # (global: the trap runs after this function returns)
-  gh_retry "$GH" release download "$(tag "$build")" --repo "$repo" --pattern "$name" --dir "$tmp" > /dev/null ||
+  gh_retry "$GH" release download "$tag" --repo "$repo" --pattern "$name" --dir "$tmp" > /dev/null ||
     die "downloading $name failed"
-  got=$(sha256 "$tmp/$name")
+  got=$(gh_sha256 "$tmp/$name")
   [[ "$digest" == "sha256:$got" ]] || die "$name has SHA-256 $got, but $repo lists $digest"
   mkdir -p "$dir"
   rm -rf "${dir:?}/Percolator-$build.dSYMs"
@@ -203,16 +109,7 @@ fetch() { # fetch <build> [<dir>]
 command=$1; shift
 case "$command" in
   collect) (($# == 3)) || die "usage: dsyms collect <xcarchive> <app> <build>"; collect "$@" ;;
-  upload) upload "$@" ;;
-  release)
-    (($# == 3 || $# == 4)) || die "usage: dsyms release <xcarchive> <app> <build> [--upload]"
-    [[ $# == 3 || "$4" == --upload ]] || die "unknown option $4"
-    collect "$1" "$2" "$3"
-    if (($# == 4)); then
-      touch "$kept/$(asset "$3").pending"
-      upload || echo "warning: dSYMs not uploaded; they stay in $kept and the next 'scripts/dsyms upload' (or release) sends them" >&2
-    fi ;;
   fetch) (($# == 1 || $# == 2)) || die "usage: dsyms fetch <build> [<dir>]"; fetch "$@" ;;
   -h | --help) usage ;;
-  *) die "unknown command $command (collect, upload, release, fetch)" ;;
+  *) die "unknown command $command (collect, fetch)" ;;
 esac

@@ -21,6 +21,11 @@ require_platform() {
   die "unknown platform '$1' (known: $(platforms | tr '\n' ' ' | sed 's/ $//'))"
 }
 
+# require_version <version>: die unless it is YY.N or a patch YY.N.P (P >= 1).
+require_version() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+(\.[1-9][0-9]*)?$ ]] || die "version must be YY.N or YY.N.P (P >= 1), got '$1'"
+}
+
 # list_has <comma-list> <platform>
 list_has() { [[ ",$1," == *",$2,"* ]]; }
 

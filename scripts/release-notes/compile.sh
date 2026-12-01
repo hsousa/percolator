@@ -15,7 +15,7 @@ source "$here/lib.sh"
 platform=$1
 require_platform "$platform"
 version=${2:-$("$here/../release-version.sh" "$platform")}
-[[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] || die "version must be YY.N, got '$version'"
+require_version "$version"
 
 out="$notes_dir/$platform/$version.md"
 [[ ! -e "$out" ]] || die "release notes for $platform $version already exist: $out"

@@ -167,6 +167,9 @@ fresh
 note 13 "NEW: X. (#13)"
 run "$compile" watch 26.1; [[ $? -ne 0 ]] && out_has "unknown platform"; check "compile: unknown platform refused" $?
 run "$compile" mac 26; [[ $? -ne 0 ]] && out_has "version must be"; check "compile: bad version refused" $?
+run "$compile" mac 26.1.0; [[ $? -ne 0 ]] && out_has "YY.N.P"; check "compile: patch 0 refused" $?
+run "$compile" mac 26.1.2; [[ $? -eq 0 && -f "$repo/release-notes/mac/26.1.2.md" ]]; check "compile: a patch version YY.N.P" $?
+note 13 "NEW: X. (#13)"
 run "$compile"; [[ $? -ne 0 ]]; check "compile: missing platform refused" $?
 note 14 "BOGUS: X. (#14)"
 run "$compile" mac 26.1; [[ $? -ne 0 && ! -e "$repo/release-notes/mac/26.1.md" ]]; check "compile: unknown type errors, writes nothing" $?
@@ -245,6 +248,10 @@ run "$read_sh" mac 26.1 public; [[ $? -ne 0 ]] && out_has "private"; check "read
 run "$read_sh" mac; [[ $? -ne 0 ]]; check "read: missing version refused" $?
 run "$read_sh" watch 26.1; [[ $? -ne 0 ]] && out_has "unknown platform"; check "read: unknown platform refused" $?
 run "$read_sh" mac ../../x; [[ $? -ne 0 ]] && out_has "version must be"; check "read: path-like version refused" $?
+mkdir -p "$repo/release-notes/mac"; printf '## FIXED\n- Patched. (#5)\n' > "$repo/release-notes/mac/26.3.1.md"
+run "$read_sh" mac 26.3.1; out_is "## FIXED
+- Patched."; check "read: a patch version YY.N.P" $?
+run "$read_sh" mac 26.3.1.1; [[ $? -ne 0 ]] && out_has "version must be"; check "read: four parts refused" $?
 
 # --- strip-refs.sh ---
 printf 'A thing. (#1)\nB. (#1, #22)\nC (not a ref)\nD (#5) mid\nE.  (#7)  \n' | "$scripts/release-notes/strip-refs.sh" > "$work/out"

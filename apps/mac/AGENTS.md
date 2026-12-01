@@ -71,5 +71,5 @@ Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper)
 - Sheet buttons arm 1 s after each appearance, Return = Deny, Escape ignored; one window presents a request (others rely on the notification). Clear = "cookies and storage", never "all site data".
 - Read `docs/internals/mac-app.md` before changing the site or person (#492) approval sheet or its window, the unverified banner, Settings > Browser sites, or the remote inspector.
 
-## Release (#114, #264)
-- `scripts/release.sh`; read `docs/releasing.md` (gates, `YY.N` versions, notes) first. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~5 min).
+## Release (#114, #264, #207)
+- `scripts/release.sh mac`: read `docs/releasing.md` first. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~5 min).

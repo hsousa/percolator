@@ -13,7 +13,7 @@ source "$here/lib.sh"
 platform=$1 version=$2 mode=${3:-}
 [[ -z "$mode" || "$mode" == private ]] || die "third argument must be 'private', got '$mode'"
 require_platform "$platform"
-[[ "$version" =~ ^[0-9]+\.[0-9]+$ ]] || die "version must be YY.N, got '$version'"
+require_version "$version"
 
 file="$notes_dir/$platform/$version.md"
 [[ -f "$file" ]] || die "no release notes for $platform $version at $file"

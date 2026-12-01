@@ -169,6 +169,13 @@ private enum PreviewFixture {
         await preview.stop()
     }
 
+    /// Only a workspace file holds the session's diff (#1158): nothing outside the workspace can be in it.
+    @Test func onlyAWorkspaceFileFollowsTheDiff() {
+        #expect(PreviewTab.followsDiff("docs/spec.md"))
+        #expect(!PreviewTab.followsDiff("/tmp/cv.pdf"))
+        #expect(!PreviewTab.followsDiff("~/notes.md"))
+    }
+
     @Test func revealInFilesIsOnlyForWorkspaceFiles() async {
         let store = await Self.connectedStore()
         let actions = PreviewActions(store: store, scene: SceneModel(), session: Self.session.id, onThisMac: true)

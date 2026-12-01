@@ -32,26 +32,38 @@ public struct FilePreviewSurface: View {
     /// cards, web links through the system; nil files: file links do nothing.
     let linkPreviewer: LinkPreviewer?
     let files: TranscriptFiles?
+    /// The session's diff (#1158): a changed workspace file offers File | Changes; nil offers none.
+    let diff: (any DiffSource)?
+    /// Used when the caller passes no `mode`.
+    @State private var ownMode = FilePreviewPresentation.Mode.file
+    private let externalMode: Binding<FilePreviewPresentation.Mode>?
     @State private var showsSource = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
-        preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil
+        preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
+        diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil
     ) {
         self.preview = preview
         self.onThisMac = onThisMac
         self.actions = actions
         self.linkPreviewer = linkPreviewer
         self.files = files
+        self.diff = diff
+        externalMode = mode
     }
 
     private var path: String { preview.key.path }
 
+    private var mode: Binding<FilePreviewPresentation.Mode> { externalMode ?? $ownMode }
+
     public var body: some View {
         let kind = preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
         let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted)
+        let changes = FilePreviewPresentation.changes(path: path, summary: diff?.summary)
+        let shown = FilePreviewPresentation.shownMode(mode.wrappedValue, changes: changes)
         VStack(spacing: 0) {
-            toolbarView(toolbar)
+            toolbarView(toolbar, offersChanges: changes != nil, shown: shown)
             if let notLive = FilePreviewPresentation.notLiveText(preview.phase) {
                 Text(verbatim: notLive)
                     .font(.caption)
@@ -63,14 +75,34 @@ public struct FilePreviewSurface: View {
                     .transition(.opacity)
             }
             Divider()
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .top) {
-                    if preview.isDeleted, preview.failure == nil { deletedBanner.transition(.move(edge: .top).combined(with: .opacity)) }
+            // The file's view stays in the tree under Changes, hidden: removing it would lose its scroll offset, PDF
+            // page and image zoom on the way back.
+            ZStack {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .top) {
+                        if preview.isDeleted, preview.failure == nil {
+                            deletedBanner.transition(.move(edge: .top).combined(with: .opacity))
+                        }
+                    }
+                    .opacity(shown == .file ? 1 : 0)
+                    .allowsHitTesting(shown == .file)
+                    .accessibilityHidden(shown != .file)
+                if shown == .changes, let diff, let changes {
+                    DiffFileChangesView(source: diff, file: changes)
+                        .background(.background)
+                        .transition(.opacity)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // A file that stops changing is back on File for good: changing again later doesn't jump to its diff.
+        .onChange(of: changes != nil) { _, has in
+            if !has { mode.wrappedValue = .file }
         }
         .background(.background)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: preview.isDeleted)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: changes != nil)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: FilePreviewPresentation.notLiveText(preview.phase))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preview-surface")
@@ -125,7 +157,7 @@ public struct FilePreviewSurface: View {
         .accessibilityIdentifier("preview-deleted-banner")
     }
 
-    private func toolbarView(_ toolbar: FilePreviewPresentation.Toolbar) -> some View {
+    private func toolbarView(_ toolbar: FilePreviewPresentation.Toolbar, offersChanges: Bool, shown: FilePreviewPresentation.Mode) -> some View {
         HStack(spacing: Spacing.m) {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: toolbar.name)
@@ -143,7 +175,22 @@ public struct FilePreviewSurface: View {
                 }
             }
             Spacer(minLength: Spacing.m)
-            if toolbar.sourceToggle {
+            if offersChanges {
+                Picker(selection: Binding(get: { shown }, set: { new in
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { mode.wrappedValue = new }
+                })) {
+                    Text("File", bundle: .module).tag(FilePreviewPresentation.Mode.file)
+                    Text("Changes", bundle: .module).tag(FilePreviewPresentation.Mode.changes)
+                } label: {
+                    Text("Show", bundle: .module)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("preview-mode")
+                .transition(.opacity)
+            }
+            if toolbar.sourceToggle, shown == .file {
                 Toggle(isOn: $showsSource) {
                     Label { Text("Source", bundle: .module) } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
                 }

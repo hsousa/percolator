@@ -151,4 +151,48 @@ import PercolatorProtocol
         #expect(P.notLiveText(.reconnecting) != nil)
         #expect(P.notLiveText(.notLive("Too many files followed at once"))?.contains("Too many files followed at once") == true)
     }
+
+    // MARK: File | Changes (#1158)
+
+    static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+
+    static func diff(_ files: DiffFileSummary...) -> DiffSummary {
+        DiffSummary(sessionID: session, revision: 1, base: "HEAD", files: files, truncated: false)
+    }
+
+    static func changed(_ path: String, binary: Bool = false, tooLarge: Bool = false) -> DiffFileSummary {
+        DiffFileSummary(path: path, status: .modified, additions: 1, deletions: 1, isBinary: binary, tooLarge: tooLarge, hash: "h")
+    }
+
+    /// Only a workspace file the session's diff lists can switch to its changes.
+    @Test func changesAreOfferedOnlyForAWorkspaceFileTheDiffLists() {
+        let summary = Self.diff(Self.changed("Sources/a.swift"), Self.changed("b.png", binary: true))
+        #expect(P.changes(path: "Sources/a.swift", summary: summary) == Self.changed("Sources/a.swift"))
+        #expect(P.changes(path: "b.png", summary: summary)?.isBinary == true)
+        #expect(P.changes(path: "Sources/other.swift", summary: summary) == nil)
+        #expect(P.changes(path: "Sources/a.swift", summary: nil) == nil)
+        #expect(P.changes(path: "Sources/a.swift", summary: Self.diff()) == nil)
+        // Absolute and home paths are outside the workspace: never in its diff, even under the same relative name.
+        #expect(P.changes(path: "/Sources/a.swift", summary: Self.diff(Self.changed("/Sources/a.swift"))) == nil)
+        #expect(P.changes(path: "~/Sources/a.swift", summary: Self.diff(Self.changed("~/Sources/a.swift"))) == nil)
+    }
+
+    /// Changes shows only while the file has changes; a file that stops changing shows itself.
+    @Test func changesFallBackToTheFileOnceItHasNone() {
+        let file = Self.changed("a.swift")
+        #expect(P.shownMode(.changes, changes: file) == .changes)
+        #expect(P.shownMode(.changes, changes: nil) == .file)
+        #expect(P.shownMode(.file, changes: file) == .file)
+        #expect(P.shownMode(.file, changes: nil) == .file)
+    }
+
+    /// The Changes body: hunks (or an image's before/after) unless the daemon sent none for the file.
+    @Test func theChangesBodyFollowsTheDiffCardRules() {
+        #expect(P.changesBody(Self.changed("a.swift")) == .card)
+        #expect(P.changesBody(Self.changed("a.png", binary: true)) == .card)
+        #expect(P.changesBody(Self.changed("a.zip", binary: true)) == .binarySize)
+        #expect(P.changesBody(Self.changed("a.swift", tooLarge: true)) == .tooLarge)
+        // Too large wins over binary, as on the Diff tab.
+        #expect(P.changesBody(Self.changed("a.png", binary: true, tooLarge: true)) == .tooLarge)
+    }
 }

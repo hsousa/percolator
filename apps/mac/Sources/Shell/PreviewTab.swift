@@ -5,13 +5,17 @@ import PercolatorUI
 import SwiftUI
 
 /// A file preview tab (#476, ADR 0004): holds the file's shared `FilePreviewSession` (`HostScope.filePreviews`) while on
-/// screen and draws `FilePreviewSurface`. A tab whose entry the session lacks (closing) draws nothing.
+/// screen and draws `FilePreviewSurface`. A tab whose entry the session lacks (closing) draws nothing. A workspace file
+/// also holds the session's shared `DiffSession` (#1158): a changed one offers File | Changes.
 struct PreviewTab: View {
     let tabID: PreviewTabID
     let session: Session
     let scene: SceneModel
     let host: HostScope
     @State private var lease: Lease?
+    @State private var diff: SessionLease<DiffSession>?
+    /// File or Changes (#1158), per tab while it shows; a new file starts at File.
+    @State private var mode = FilePreviewPresentation.Mode.file
     /// Open in Default App is offered (#522): asked again whenever the file changes.
     @State private var opensInDefaultApp = false
     /// The rendered Markdown's links (#521), one per tab like an agent surface's (identity-compared).
@@ -33,7 +37,7 @@ struct PreviewTab: View {
             if let lease {
                 FilePreviewSurface(
                     preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
-                    linkPreviewer: linkPreviewer, files: files
+                    linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode
                 )
             }
         }
@@ -49,7 +53,7 @@ struct PreviewTab: View {
             if files == nil { files = host.transcriptFiles(scene: scene, session: session.id) }
             acquire()
         }
-        .onChange(of: path) { release(); acquire() }
+        .onChange(of: path) { release(); mode = .file; acquire() }
         // Unarchived while shown: the daemon ended (or refused) the watch while archived; follow again.
         .onChange(of: session.status) { old, new in Self.statusChanged(from: old, to: new, preview: lease?.preview) }
         .onDisappear { release() }
@@ -65,13 +69,21 @@ struct PreviewTab: View {
         guard lease == nil, let path else { return }
         let key = FilePreviewKey(session: session.id, path: path)
         lease = Lease(key: key, preview: host.filePreviews.acquire(key))
+        if Self.followsDiff(path) { diff = SessionLease.acquire(session.id, from: host.diffSessions) }
     }
+
+    /// Only a workspace file can be in the session's diff.
+    static func followsDiff(_ path: String) -> Bool { FilePreviewPresentation.isWorkspacePath(path) }
 
     private func release() {
         guard let lease else { return }
         host.filePreviews.release(lease.key)
         self.lease = nil
         opensInDefaultApp = false
+        if let held = diff {
+            diff = nil
+            held.release()
+        }
     }
 
     /// What the Open in Default App check is keyed by: where the file is (a workspace root may arrive late), its

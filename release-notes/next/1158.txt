@@ -1,0 +1,1 @@
+INTERNAL: A Preview tab of a changed file switches between the file and its changes, shown as the Diff tab's card. (#1158)

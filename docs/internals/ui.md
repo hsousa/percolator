@@ -70,6 +70,7 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 ## Files preview tab (`Files/Preview/`, #476)
 
 - All rules pure in `FilePreviewPresentation`: kind = magic bytes over extension, text by extension; placeholders `preview-placeholder-<reason>`; toolbar: Open in Default App only This Mac, not failed or gone (host `actions` decide the rest), Save… only remote, Reveal in Files only workspace-relative paths; `keptOffset`/`keptPage`.
+- File | Changes (#1158): segmented `preview-mode` only while `FilePreviewPresentation.changes` finds the file (workspace path listed in the session's `DiffSource`; host leases `diffSessions` for workspace paths). Changes = `DiffFileChangesView` (`preview-changes`, header `preview-changes-header`): one card, body `DiffCardBody` (hunks, image before/after) or a note (`preview-changes-note`) per `changesBody` (too large, non-image binary). `shownMode`: a file that stops changing shows File and the mode resets to File (no jump back on a later change); the file's view stays in the tree under Changes, hidden (scroll, PDF page, zoom kept); Source toggle only in File. Mode per tab (`PreviewTab` `@State`, File on a new path).
 - `FileTextView` shared with the Files tab (`idPrefix`). PDF = `PDFPreviewView` (+iOS twin) over `PDFPreviewCoordinator` (replaces the document only on new bytes, keeps the page); id set on the `PDFView`, never the wrapper. Image zoom = `SimulatorZoom` rules.
 
 ## Diff tab (`Diff/`, #1152)

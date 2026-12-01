@@ -154,6 +154,145 @@ import Testing
         await preview.stop()
     }
 
+    /// A diff listing `files`; records each `load`.
+    final class Diff: DiffSource {
+        var summary: DiffSummary?
+        let phase = DiffPhase.live
+        let files: [String: DiffFile] = [:]
+        let failure: String? = nil
+        var loads: [String] = []
+        var blobs: [String] = []
+
+        init(_ files: [DiffFileSummary]) {
+            summary = DiffSummary(sessionID: FilePreviewSurfaceTests.session, revision: 1, base: "HEAD", files: files, truncated: false)
+        }
+
+        func load(_ path: String) async { loads.append(path) }
+        func blob(_ path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob? {
+            blobs.append(path)
+            return nil
+        }
+    }
+
+    /// Changes (#1158) draws the file's diff card, which loads its hunks; File, or a file the diff doesn't list, loads none.
+    @Test(arguments: [
+        (FilePreviewPresentation.Mode.changes, "a.swift", ["a.swift"]),
+        (.file, "a.swift", []),
+        (.changes, "other.swift", []),
+    ])
+    func changesLoadTheFilesHunks(mode: FilePreviewPresentation.Mode, path: String, loads: [String]) async {
+        let diff = Diff([DiffFileSummary(path: "a.swift", status: .modified, additions: 1, deletions: 0, hash: "h1")])
+        let source = Source(.text("let a = 1\n", truncated: false, size: 10))
+        let preview = FilePreviewSession(key: FilePreviewKey(session: Self.session, path: path), source: { source })
+        preview.start()
+        let hosting = NSHostingView(rootView: FilePreviewSurface(
+            preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+            diff: diff, mode: .constant(mode)
+        ).frame(width: 600, height: 400))
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.show()
+        defer { window.close() }
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return preview.content != nil })
+        if loads.isEmpty {
+            #expect(await staysFalse(for: .milliseconds(200)) { hosting.layoutSubtreeIfNeeded(); return !diff.loads.isEmpty })
+        } else {
+            #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return diff.loads == loads })
+        }
+        await preview.stop()
+    }
+
+    /// Changes of a file the daemon sent no hunks for (#1158): a non-image binary asks only its sizes, a too large file
+    /// asks nothing; neither loads hunks.
+    @Test(arguments: [
+        (DiffFileSummary(path: "data.bin", status: .modified, additions: 0, deletions: 0, isBinary: true, hash: "h1"), ["data.bin"]),
+        (DiffFileSummary(path: "huge.txt", status: .modified, additions: 9, deletions: 9, tooLarge: true, hash: "h2"), []),
+    ])
+    func changesWithoutHunksSayWhy(file: DiffFileSummary, blobs: [String]) async {
+        let diff = Diff([file])
+        let source = Source(.binary(size: 4))
+        let preview = FilePreviewSession(key: FilePreviewKey(session: Self.session, path: file.path), source: { source })
+        preview.start()
+        let hosting = NSHostingView(rootView: FilePreviewSurface(
+            preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+            diff: diff, mode: .constant(.changes)
+        ).frame(width: 600, height: 400))
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.show()
+        defer { window.close() }
+        if blobs.isEmpty {
+            #expect(await staysFalse(for: .milliseconds(200)) { hosting.layoutSubtreeIfNeeded(); return !diff.blobs.isEmpty })
+        } else {
+            #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return Set(diff.blobs) == Set(blobs) })
+        }
+        #expect(diff.loads.isEmpty)
+        await preview.stop()
+    }
+
+    /// The mode a host holds, as `PreviewTab`'s `@State` would. Read and written on the main thread only (the hosted view's).
+    final class ModeBox: @unchecked Sendable {
+        var mode: FilePreviewPresentation.Mode
+        init(_ mode: FilePreviewPresentation.Mode) { self.mode = mode }
+        var binding: Binding<FilePreviewPresentation.Mode> { Binding(get: { self.mode }, set: { self.mode = $0 }) }
+    }
+
+    /// File -> Changes -> File keeps the file's view (#1158): a PDF stays the same view, on its page.
+    @Test func switchingToChangesAndBackKeepsTheFilesView() async {
+        let data = Self.pdf(pages: 3)
+        let diff = Diff([DiffFileSummary(path: "cv.pdf", status: .modified, additions: 0, deletions: 0, isBinary: true, hash: "h1")])
+        let source = Source(.image(data, type: "application/pdf", size: Int64(data.count)))
+        let preview = FilePreviewSession(key: FilePreviewKey(session: Self.session, path: "cv.pdf"), source: { source })
+        preview.start()
+        func surface(_ mode: FilePreviewPresentation.Mode) -> AnyView {
+            AnyView(FilePreviewSurface(
+                preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+                diff: diff, mode: .constant(mode)
+            ).frame(width: 600, height: 400))
+        }
+        let hosting = NSHostingView(rootView: surface(.file))
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.show()
+        defer { window.close() }
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return self.views(PDFView.self, in: hosting).first?.document != nil })
+        let shown = views(PDFView.self, in: hosting).first
+        hosting.rootView = surface(.changes)
+        hosting.layoutSubtreeIfNeeded()
+        await runMainLoop(for: 0.05)
+        hosting.rootView = surface(.file)
+        hosting.layoutSubtreeIfNeeded()
+        await runMainLoop(for: 0.05)
+        #expect(views(PDFView.self, in: hosting).first === shown)
+        await preview.stop()
+    }
+
+    /// A file that stops changing goes back to File for good (#1158): changing again later doesn't jump to its diff.
+    @Test func aFileThatStopsChangingReturnsToFile() async {
+        let summary = DiffFileSummary(path: "a.swift", status: .modified, additions: 1, deletions: 0, hash: "h1")
+        let diff = Diff([summary])
+        let box = ModeBox(.changes)
+        let source = Source(.text("let a = 1\n", truncated: false, size: 10))
+        let preview = FilePreviewSession(key: FilePreviewKey(session: Self.session, path: "a.swift"), source: { source })
+        preview.start()
+        func surface() -> AnyView {
+            AnyView(FilePreviewSurface(
+                preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+                diff: diff, mode: box.binding
+            ).frame(width: 600, height: 400))
+        }
+        let hosting = NSHostingView(rootView: surface())
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.show()
+        defer { window.close() }
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return diff.loads == ["a.swift"] })
+        diff.summary?.files = []
+        hosting.rootView = surface()
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return box.mode == .file })
+        await preview.stop()
+    }
+
     @Test func aReloadedPDFKeepsItsPageClampedToTheNewOne() {
         let view = PDFView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
         let coordinator = PDFPreviewCoordinator()

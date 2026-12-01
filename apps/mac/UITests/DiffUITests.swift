@@ -192,4 +192,25 @@ final class DiffUITests: PercolatorUITestCase {
         XCTAssertTrue(name.waitForExistence(timeout: 10), "Open didn't show a Preview tab")
         waitForLabel(name, containing: "README.md")
     }
+
+    /// A changed file's Preview tab switches between the file and its diff card (#1158).
+    func testAPreviewOfAChangedFileSwitchesToItsChanges() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
+        launchApp()
+        openDiff()
+        let open = element("diff-card-open-README.md")
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        open.click()
+        let picker = element("preview-mode")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "A changed file's preview offers no File | Changes")
+        // Segments expose no ids (macOS 27): taken by title.
+        picker.radioButtons["Changes"].click()
+        let changes = element("preview-changes")
+        XCTAssertTrue(changes.waitForExistence(timeout: 10), "Changes didn't show the file's diff")
+        XCTAssertTrue(changes.staticTexts["changed"].waitForExistence(timeout: 10), "The diff card shows no hunk")
+        picker.radioButtons["File"].click()
+        XCTAssertTrue(waitGone(changes), "File didn't go back to the file")
+        XCTAssertTrue(element("preview-name").exists)
+    }
 }

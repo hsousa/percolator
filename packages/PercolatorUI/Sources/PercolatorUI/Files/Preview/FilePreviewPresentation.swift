@@ -180,6 +180,37 @@ public enum FilePreviewPresentation {
         return URL(filePath: workspaceRoot, directoryHint: .isDirectory).appending(path: path).path(percentEncoded: false)
     }
 
+    // MARK: File | Changes (#1158)
+
+    /// What a preview tab of a changed file shows: the file, or its diff.
+    public enum Mode: Hashable, Sendable {
+        case file, changes
+    }
+
+    /// The Changes body: the shared diff card (hunks, an image's before/after), else why the daemon sent no hunks.
+    public enum ChangesBody: Equatable, Sendable {
+        case card, binarySize, tooLarge
+    }
+
+    /// The file's entry in its session's diff, when the tab offers File | Changes: only a workspace file the diff lists
+    /// (absolute and `~/` files are outside the workspace, whatever the diff holds).
+    public static func changes(path: String, summary: DiffSummary?) -> DiffFileSummary? {
+        guard isWorkspacePath(path) else { return nil }
+        return summary?.files.first { $0.path == path }
+    }
+
+    /// The mode drawn: Changes only while the file has some (the surface then puts the asked mode back to File).
+    public static func shownMode(_ requested: Mode, changes: DiffFileSummary?) -> Mode {
+        changes == nil ? .file : requested
+    }
+
+    /// Mirrors the Diff tab's cards (`DiffCollapseRule`): too large has no hunks, a non-image binary only its size.
+    public static func changesBody(_ file: DiffFileSummary) -> ChangesBody {
+        if file.tooLarge { return .tooLarge }
+        if file.isBinary && !DiffBlobPresentation.isImage(path: file.path) { return .binarySize }
+        return .card
+    }
+
     // MARK: Image
 
     /// The image fitted (never enlarged past its pixel size) and centred in `area` less `inset` on each side: the zoom's

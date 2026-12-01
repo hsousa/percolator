@@ -48,7 +48,7 @@ struct DiffCardHeader: View {
                     .lineLimit(1)
                     .truncationMode(.head)
             }
-            counts.layoutPriority(1)
+            DiffCardCounts(source: source, file: file).layoutPriority(1)
             Spacer(minLength: Spacing.s)
             if isCollapsed, let reason {
                 Text(verbatim: reason.label)
@@ -91,9 +91,14 @@ struct DiffCardHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-card-\(file.path)")
     }
+}
 
-    @ViewBuilder
-    private var counts: some View {
+/// A card's +/− counts; a binary's size change (#1153), or "binary" for an image (its card shows both sides).
+struct DiffCardCounts: View {
+    let source: any DiffSource
+    let file: DiffFileSummary
+
+    var body: some View {
         if file.isBinary && !DiffBlobPresentation.isImage(path: file.path) {
             DiffBinarySize(source: source, summary: file)
         } else if file.isBinary {

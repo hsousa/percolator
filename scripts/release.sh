@@ -28,6 +28,8 @@ ci_workflow=${PERCOLATOR_CI_WORKFLOW:-CI}
 ci_polls=${PERCOLATOR_RELEASE_CI_POLLS:-40}
 now=${PERCOLATOR_RELEASE_NOW:-$(date +%s)}
 release_root="$root/build/release"
+archives="$release_root/archives" # earlier releases' zips, generate_appcast's delta sources (#1145)
+delta_count=3
 proto=packages/PercolatorProtocol/Sources/PercolatorProtocol/ProtocolVersion.swift
 
 XCODEBUILD=${XCODEBUILD:-xcodebuild}
@@ -364,6 +366,53 @@ else
   done <<< "$(published version)"
 fi
 
+# Delta sources (#1145): the zips of the newest $delta_count published Mac releases below this one, kept in a cache
+# across releases (only what's missing or changed is downloaded; checked by the asset's SHA-256). generate_appcast
+# makes a delta from each. A release without its zip, or a failed download, gives no delta (installs of it take the
+# full zip); a release list that can't be read stops here, before the build.
+step "Fetching the last $delta_count Mac releases' zips (delta sources)"
+listed=$(gh_retry "$GH" api "repos/$repo/releases?per_page=100" --paginate \
+  --jq '.[] | select(.draft | not) | select(.tag_name | startswith("mac/")) | "\(.tag_name) \(.id)"') ||
+  die "can't list the releases of $repo (gh auth status?)"
+earlier=() # "<version> <id>", newest first
+while read -r t id; do
+  v=${t#mac/}
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] && version_gt "$version" "$v" || continue
+  for ((i = 0; i < ${#earlier[@]}; i++)); do version_gt "$v" "${earlier[i]%% *}" && break; done
+  earlier=(${earlier[@]+"${earlier[@]:0:i}"} "$v $id" ${earlier[@]+"${earlier[@]:i}"})
+done <<< "$listed"
+mkdir -p "$archives"
+delta_sources=()
+for entry in ${earlier[@]+"${earlier[@]:0:delta_count}"}; do
+  read -r v id <<< "$entry"
+  name="Percolator-$v.zip"
+  state= digest=
+  read -r _ state digest <<< "$(gh_release_assets "$repo" "$id" | awk -v n="$name" '$1 == n' | head -1)" || true
+  if [[ "$state" != uploaded || "$digest" != sha256:* ]]; then
+    echo "warning: no delta from $v: mac/$v has no complete $name with a digest" >&2; continue
+  fi
+  if [[ ! -f "$archives/$name" || "sha256:$(gh_sha256 "$archives/$name")" != "$digest" ]]; then
+    rm -rf "$archives/.partial" "$archives/$name"
+    mkdir -p "$archives/.partial"
+    if ! gh_retry "$GH" release download "mac/$v" --repo "$repo" --pattern "$name" --dir "$archives/.partial" --clobber > /dev/null; then
+      echo "warning: no delta from $v: downloading $name failed" >&2; continue
+    fi
+    if [[ "sha256:$(gh_sha256 "$archives/.partial/$name")" != "$digest" ]]; then
+      echo "warning: no delta from $v: the downloaded $name isn't the published one ($digest)" >&2; continue
+    fi
+    mv "$archives/.partial/$name" "$archives/$name"
+    echo "  fetched $name"
+  else
+    echo "  cached $name"
+  fi
+  delta_sources+=("$name")
+done
+rm -rf "$archives/.partial"
+for f in "$archives"/*.zip; do # only the current sources stay (each is ~330 MB)
+  [[ -f "$f" ]] || continue
+  [[ " ${delta_sources[*]-} " == *" $(basename "$f") "* ]] || rm -f "$f"
+done
+
 # CI green for HEAD: a CI run on main for this commit whose `test` job passed (a nightly of the same head counts). Else
 # dispatch CI on main and wait for it. A dry run only warns.
 ci_green() { # ci_green <sha>: 0 green, 1 not, 2 can't tell
@@ -652,25 +701,35 @@ step "Checking Gatekeeper"
 
 # Appcast: this release's item only, its enclosure at this release's download URL (the redirect serves the latest
 # release's appcast.xml, so any older install updates straight to it).
+# The earlier releases' zips sit beside this one: generate_appcast makes a delta from each (its delta enclosures at the
+# same prefix: the deltas are assets of this release). Only the files the manifest names are uploaded.
 step "Making the appcast"
-appcast_args=(--download-url-prefix "https://github.com/$repo/releases/download/$tag/" --maximum-versions 1)
+stage() { ln -f "$1" "$2" 2> /dev/null || cp -f "$1" "$2"; } # (a copy across volumes)
+for name in ${delta_sources[@]+"${delta_sources[@]}"}; do stage "$archives/$name" "$updates/$name"; done
+appcast_args=(--download-url-prefix "https://github.com/$repo/releases/download/$tag/" --maximum-versions 1
+  --maximum-deltas "$delta_count")
 if [[ -n "$public_notes" ]]; then
   printf '%s\n' "$public_notes" > "$updates/Percolator-$version.md"
   appcast_args+=(--embed-release-notes)
 fi
 "$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates"
 [[ -f "$updates/appcast.xml" ]] || die "generate_appcast made no appcast.xml"
+deltas=$(cd "$updates" && find . -maxdepth 1 -type f -name '*.delta' | sed 's|^\./||' | LC_ALL=C sort)
+echo "Deltas: $(grep -c . <<< "$deltas" || true) (from ${#delta_sources[@]} earlier releases)"
 
 # The assets exactly as verified, with their SHA-256: publishing (now or on a re-run) uploads these, never a rebuild.
 assets="$work/assets"
 mkdir -p "$assets"
-stage() { ln -f "$1" "$2" 2> /dev/null || cp -f "$1" "$2"; } # (a copy across volumes)
 stage "$zip" "$assets/Percolator-$version.zip"
 stage "$dmg" "$assets/Percolator-$version.dmg"
 stage "$dmg" "$assets/Percolator.dmg"
 stage "$updates/appcast.xml" "$assets/appcast.xml"
 stage "$dsyms_zip" "$assets/Percolator-$build.dSYMs.zip"
-for name in "Percolator-$version.zip" "Percolator-$version.dmg" Percolator.dmg appcast.xml "Percolator-$build.dSYMs.zip"; do
+while IFS= read -r name; do [[ -z "$name" ]] || stage "$updates/$name" "$assets/$name"; done <<< "$deltas"
+{
+  printf '%s\n' "Percolator-$version.zip" "Percolator-$version.dmg" Percolator.dmg appcast.xml "Percolator-$build.dSYMs.zip"
+  [[ -z "$deltas" ]] || printf '%s\n' "$deltas"
+} | while IFS= read -r name; do
   echo "$(gh_sha256 "$assets/$name") $name"
 done > "$work/assets.sha256"
 echo "$release_commit" > "$work/built"

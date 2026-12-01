@@ -174,12 +174,26 @@ case "${STUB_CURL:-ok}" in
 esac
 STUB
 
+# As Sparkle 2's: a delta to the newest zip from each older one, newest first, up to --maximum-deltas; then
+# (--maximum-versions 1) the older zips that were no delta source moved to old_updates/ (sources stay).
 cat > "$sparkle/generate_appcast" << 'STUB'
 #!/usr/bin/env bash
 dir="${*: -1}"
 existing=no; [[ -f "$dir/appcast.xml" ]] && existing=yes
 echo "generate_appcast $* | files: $(ls "$dir" | LC_ALL=C sort | tr '\n' ' ')| existing=$existing" >> "$STUB_LOG"
 echo '<rss><channel><item>new</item></channel></rss>' > "$dir/appcast.xml"
+args=("$@") max=5
+for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --maximum-deltas ]] && max=${args[i + 1]}; done
+versions=$(cd "$dir" && ls Percolator-*.zip | sed -e 's/^Percolator-//' -e 's/\.zip$//' | sort -t. -k1,1n -k2,2n -k3,3n)
+newest=$(tail -1 <<< "$versions")
+made=0
+for v in $(sed '$d' <<< "$versions" | tail -r); do
+  if ((made < max)); then
+    echo "delta $v -> $newest" > "$dir/Percolator$newest-$v.delta"; made=$((made + 1))
+  else
+    mkdir -p "$dir/old_updates"; mv "$dir/Percolator-$v.zip" "$dir/old_updates/"
+  fi
+done
 STUB
 
 cat > "$sparkle/generate_keys" << 'STUB'
@@ -197,6 +211,8 @@ STUB
 # STUB_CREATE=after: the create makes the draft but fails. STUB_UPLOAD_FAIL="<n> <message>": the first n uploads fail.
 # STUB_UPLOAD_DIE_ON=<name>: that asset's upload leaves a half ("starter") asset and fails for good.
 # STUB_DIGEST: the digest listed for every asset. STUB_LIST_LAG=<n>: the n listings after a create miss the new draft.
+# STUB_LIST_FAIL: listing the releases fails. STUB_DOWNLOAD_FAIL / STUB_DOWNLOAD_CORRUPT=<name>: that asset's download
+# fails / writes other bytes.
 cat > "$bin/gh" << 'STUB'
 #!/usr/bin/env bash
 echo "gh $*" >> "$STUB_LOG"
@@ -228,6 +244,7 @@ case "$1 $2" in
     [[ -s "$STORE/latest" ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     release_json "$STORE/rel/$(cat "$STORE/latest")" | filter ;;
   "api repos/"*/releases\?*)
+    [[ -z "${STUB_LIST_FAIL:-}" ]] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
     lag=$(cat "$STORE/lag" 2> /dev/null || echo 0)
     if ((lag > 0)); then echo $((lag - 1)) > "$STORE/lag"; echo '[]' | filter; exit 0; fi
     json='[' sep=
@@ -256,6 +273,12 @@ case "$1 $2" in
       head -c 3 "$4" > "$d/assets/$name"; echo starter > "$d/assets/$name.state"; echo "interrupted" >&2; exit 1
     fi
     rm -f "$d/assets/$name.state"; cp "$4" "$d/assets/$name" ;;
+  "release download")
+    d=$(find_tag "$3"); [[ -n "$d" ]] || { echo "release not found" >&2; exit 1; }
+    name=$(option --pattern)
+    [[ "${STUB_DOWNLOAD_FAIL:-}" != "$name" ]] || { echo "HTTP 403: Forbidden" >&2; exit 1; }
+    [[ -f "$d/assets/$name" ]] || { echo "no assets match the file pattern" >&2; exit 1; }
+    if [[ "${STUB_DOWNLOAD_CORRUPT:-}" == "$name" ]]; then echo corrupt > "$(option --dir)/$name"; else cp "$d/assets/$name" "$(option --dir)/"; fi ;;
   "run list")
     [[ "${STUB_CI:-green}" == broken ]] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
     runs='[' sep=
@@ -540,6 +563,80 @@ run STUB_CREATE=before -- mac --version 26.2
 check "a failed create stops after the push; a re-run creates it" $?
 run -- mac
 ((status == 0)) && no_archive && [[ "$(releases)" == 1 && "$(cat "$(rel)/draft")" == false ]]; check "... and the re-run publishes it" $?
+
+# Deltas (#1145): the last 3 published Mac releases' zips, fetched into a cache (only what's missing, checked by
+# digest), are generate_appcast's delta sources; the deltas are assets of this release
+seed_release() { # seed_release <tag> [draft] [no-zip]: a release already on GitHub
+  local d v=${1#*/}
+  d="$store/rel/$(($(ls "$store/rel" | wc -l) + 1))"
+  mkdir -p "$d/assets"; echo "$1" > "$d/tag"; echo "${2:-false}" > "$d/draft"
+  [[ "${3:-}" == no-zip ]] || echo "zip of $v" > "$d/assets/Percolator-$v.zip"
+  echo "dmg of $v" > "$d/assets/Percolator-$v.dmg"
+}
+rel_of() { local d; for d in "$store"/rel/*; do [[ "$(cat "$d/tag")" == "$1" ]] && echo "$d"; done; }
+downloads() { grep '^gh release download' "$work/log" | sed 's/^gh release download \([^ ]*\) .*/\1/' | LC_ALL=C sort | tr '\n' ' '; }
+cache="$repo/build/release/archives"
+make_repo
+for t in mac/25.1 mac/25.2 mac/25.3 mac/25.4; do seed_release "$t"; done
+seed_release mac/25.5 true
+seed_release ios/25.9
+run -- mac --version 26.2
+check "a release with earlier ones exits 0" $((status == 0 ? 0 : 1))
+[[ "$(downloads)" == "mac/25.2 mac/25.3 mac/25.4 " ]] && grep -q '^gh release download mac/25.4 --repo owner/app --pattern Percolator-25.4.zip ' "$work/log"
+check "the zips of the 3 newest published Mac releases are fetched (no draft, no other app, not older)" $?
+in_order '^gh release download' '^xcodebuild archive' '^generate_appcast'
+check "they're fetched before the build" $?
+grep -q '^generate_appcast.*--maximum-deltas 3 ' "$work/log" &&
+  grep -q '^generate_appcast.*| files: Percolator-25.2.zip Percolator-25.3.zip Percolator-25.4.zip Percolator-26.2.md Percolator-26.2.zip |' "$work/log"
+check "generate_appcast makes up to 3 deltas from them" $?
+r=$(rel_of mac/26.2)
+[[ "$(ls "$r/assets" | grep -c '\.delta$')" == 3 ]] && cmp -s "$r/assets/Percolator26.2-25.2.delta" "$repo/build/release/26.2/updates/Percolator26.2-25.2.delta" &&
+  ! ls "$r/assets" | grep -q -e '^Percolator-25' -e old_updates
+check "the deltas are uploaded to this release, the old zips aren't" $?
+grep -q ' Percolator26.2-25.4.delta$' "$repo/build/release/26.2/assets.sha256"; check "the deltas are in the verified manifest" $?
+[[ "$(ls "$cache" | tr '\n' ' ')" == "Percolator-25.2.zip Percolator-25.3.zip Percolator-25.4.zip " ]] &&
+  cmp -s "$cache/Percolator-25.3.zip" "$(rel_of mac/25.3)/assets/Percolator-25.3.zip"
+check "the fetched zips stay cached, intact after generate_appcast" $?
+echo stale > "$cache/Percolator-25.1.zip"
+echo tampered >> "$cache/Percolator-25.3.zip"
+run -- mac --version 26.3 --dry-run
+((status == 0)) && [[ "$(downloads)" == "mac/25.3 mac/26.2 " ]]
+check "a later release fetches only what the cache lacks or holds changed" $?
+[[ "$(ls "$cache" | tr '\n' ' ')" == "Percolator-25.3.zip Percolator-25.4.zip Percolator-26.2.zip " ]] &&
+  cmp -s "$cache/Percolator-25.3.zip" "$(rel_of mac/25.3)/assets/Percolator-25.3.zip"
+check "the cache keeps only the last 3, the changed one replaced" $?
+
+make_repo
+seed_release mac/25.3 false no-zip; seed_release mac/25.4; seed_release mac/25.5
+run STUB_DOWNLOAD_FAIL=Percolator-25.4.zip -- mac --version 26.2 --dry-run
+((status == 0)) && grep -q 'no delta from 25.3: mac/25.3 has no complete Percolator-25.3.zip' "$work/out" &&
+  grep -q 'no delta from 25.4: downloading Percolator-25.4.zip failed' "$work/out"
+check "a release without its zip or a failed download gives no delta, with a warning" $?
+[[ "$(ls "$repo/build/release/26.2/assets" | grep '\.delta$')" == Percolator26.2-25.5.delta &&
+  "$(ls "$cache" | tr '\n' ' ')" == "Percolator-25.5.zip " ]]
+check "... the rest still give theirs, and nothing broken is cached" $?
+rm -rf "$cache"
+run STUB_DOWNLOAD_CORRUPT=Percolator-25.5.zip -- mac --version 26.2 --dry-run
+((status == 0)) && grep -q "no delta from 25.5: the downloaded Percolator-25.5.zip isn't the published one" "$work/out" &&
+  [[ "$(ls "$cache" | tr '\n' ' ')" == "Percolator-25.4.zip " ]] &&
+  [[ "$(ls "$repo/build/release/26.2/assets" | grep '\.delta$')" == Percolator26.2-25.4.delta ]]
+check "a download with another digest gives no delta and isn't cached" $?
+
+make_repo
+seed_release mac/25.4
+run STUB_UPLOAD_DIE_ON=Percolator26.2-25.4.delta -- mac --version 26.2
+r=$(rel_of mac/26.2)
+((status != 0)) && [[ "$(cat "$r/draft")" == true ]]; check "a failed delta upload leaves the release a draft" $?
+run -- mac
+((status == 0)) && no_archive && [[ "$(cat "$r/draft")" == false ]] &&
+  grep -q '^gh release upload mac/26.2 .*/Percolator26.2-25.4.delta --repo' "$work/log" &&
+  cmp -s "$r/assets/Percolator26.2-25.4.delta" "$repo/build/release/26.2/assets/Percolator26.2-25.4.delta"
+check "... and the re-run sends the delta, then publishes" $?
+
+make_repo
+run STUB_LIST_FAIL=1 -- mac --version 26.2
+((status != 0)) && no_archive && no_push && grep -q "can't list the releases of owner/app" "$work/out"
+check "a release list that can't be read stops before the build" $?
 
 # Resume never rebuilds: no verified build, or a changed asset, is refused
 make_repo

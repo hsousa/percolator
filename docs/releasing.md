@@ -11,7 +11,7 @@ compatibility is the protocol window (ADR 0036), not the app versions.
 | Appcast (baked into every build, never changes) | `https://percolator.updates.butitworks.com/appcast.xml` |
 | First-install link (always the latest DMG) | `https://percolator.updates.butitworks.com/Percolator.dmg` |
 | Where both lead | `https://github.com/hsousa/percolator/releases/latest/download/<file>` (302 from the Worker `percolator-updates`) |
-| Release assets | `Percolator-<v>.zip`, `Percolator-<v>.dmg`, `Percolator.dmg`, `appcast.xml`, `Percolator-<build>.dSYMs.zip` |
+| Release assets | `Percolator-<v>.zip`, `Percolator-<v>.dmg`, `Percolator.dmg`, `appcast.xml`, `Percolator-<build>.dSYMs.zip`, a `Percolator<build>-<old build>.delta` per delta source |
 | Team | `THP5S299RN` |
 
 The hostname is only a redirect (no storage behind it), so hosting can move without stranding an installed copy: every
@@ -116,6 +116,11 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    any other run of the commit still going: the nightly cancels it by concurrency), and refuses unless a `test` job
    passed. While the repo is private CI skips its tests (#313), so nothing can be
    released; a dry run only warns.
+   **Delta sources** (#1145): the newest 3 published (non-draft) `mac/*` GitHub Releases below this version; each one's
+   `Percolator-<v>.zip` is downloaded into `build/release/archives/` unless already there with the asset's SHA-256
+   `digest` (the cache keeps only the current 3, ~330 MB each). A release without that asset, a failed download or
+   another digest gives no delta (a warning; installs of it take the full zip); a release list that can't be read
+   stops the release.
 2. **Notes review.** The release compiles the notes (unless an earlier run left them compiled), refuses any fragment
    still listing `mac`, and prints the public text. With a terminal it asks: edit `release-notes/mac/<v>.md` if needed,
    then type `ok` (anything else stops, notes kept). Without one (an agent) it stops with **exit 3**, the notes
@@ -135,8 +140,10 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    helper (#542), the Info.plist's feed, key, version and build, the Keychain's EdDSA key equal to the xcconfig's (read
    right after the archive, before notarization), the dSYMs (below), notarization and stapling of the app and the DMG,
    `spctl`, and `appcast.xml` (this release's item only, `--maximum-versions 1`, its enclosure at
-   `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, the public notes embedded).
-   Output in `build/release/<v>/`; `assets/` holds the five files, `assets.sha256` their digests, `built` the commit.
+   `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, the public notes embedded;
+   the delta sources' zips sit beside this one, so `generate_appcast --maximum-deltas 3` makes a delta from each, its
+   enclosure at the same release prefix; the old zips stay in `updates/`, never uploaded).
+   Output in `build/release/<v>/`; `assets/` holds the five files plus the deltas, `assets.sha256` their digests, `built` the commit.
    **Any failure drops the release commit and tag** (the compiled notes stay in the tree, the xcconfig is restored).
 5. **Push** `main` and the tag in one atomic push. Rejected while `origin/main` hasn't moved: the commit and tag stay,
    re-run. `origin/main` moved: they are dropped; release again from the new `main`.
@@ -196,7 +203,8 @@ an archive); the SwiftPM helpers and the browser host keep their symbol tables.
 
 Sparkle checks the appcast (it asks the person on second launch whether to check automatically; the app menu has
 Check for Updates…), follows the redirect to the latest release's `appcast.xml`, downloads the zip from that release,
-verifies its EdDSA signature and the Developer ID signature, replaces the app and relaunches it. A daemon inside the
+verifies its EdDSA signature and the Developer ID signature (an install of one of the last 3 releases downloads
+its delta instead and applies it, falling back to the zip if that fails), replaces the app and relaunches it. A daemon inside the
 new build's protocol window keeps running and is replaced silently when idle; one below the floor gets the banner
 (ADR 0036). The Debug app (Percolator Dev) has no feed and never updates.
 
@@ -206,6 +214,9 @@ new build's protocol window keeps running and is replaced silently when idle; on
   the app to Applications and open it: no Gatekeeper warning.
 - With an older published version installed, publish a newer one and choose Check for Updates…: Sparkle offers it
   through the redirect, installs it, and the app relaunches on the new version.
+- Deltas (#1145): with the previous release installed, Check for Updates…: Console (process `Autoupdate`/`Percolator`,
+  search `delta`) shows the `.delta` downloaded and applied, not the zip; from a release two back the update still
+  succeeds (its delta or the full zip).
 
 ## iOS
 

@@ -201,10 +201,12 @@ import Testing
     @Test func theAppShowsTheGooseWorld() throws {
         let goose = try Self.world().goose
         let source = DemoFiles.app(goose)
-        #expect(source.contains("Text(\"\(goose.alarm)\")"))
-        #expect(source.contains("Button(\"\(goose.snooze)\")"))
-        #expect(source.contains("Button(\"\(goose.awake)\")"))
-        #expect(source.contains("@State private var honk = \(goose.honkLevel).0"))
+        #expect(source.contains("static let alarm = \"\(goose.alarm)\""))
+        #expect(source.contains("static let snooze = \"\(goose.snooze)\""))
+        #expect(source.contains("static let awake = \"\(goose.awake)\""))
+        #expect(source.contains("static let honkLevel = \(goose.honkLevel).0"))
+        #expect(!source.contains("{{"))
+        #expect(source.contains("HonkEngine.maxHonk"))
         #expect(DemoFiles.swiftLiteral("a \"b\" \\") == "a \\\"b\\\" \\\\")
     }
 

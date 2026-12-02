@@ -41,55 +41,16 @@ enum DemoFiles {
         return files
     }
 
-    /// Three screens: the alarm (time, honk level, Snooze / I'm up), the snooze shame, the good morning.
+    /// The Goose Alarm app (#1199): an alarm list with a next-honk header, the add/edit sheet, the full-screen ringing
+    /// alarm (Snooze / I'm up, the snooze-shame and good-morning states) and a Shame tab; a vector goose, SF Symbols,
+    /// system colors (light and dark). Static and deterministic: no network, fixed 9:41 clock (`now`), no animation.
+    /// `HonkEngine.maxHonk` is the honk scale, the line a session's turn edits.
     static func app(_ goose: DemoWorld.Goose) -> String {
-        """
-        import SwiftUI
-        import UIKit
-
-        @main
-        struct GooseAlarmApp: App {
-            var body: some Scene { WindowGroup { AlarmView() } }
-        }
-
-        enum Screen { case alarm, snoozed, awake }
-
-        struct AlarmView: View {
-            @State private var screen = Screen.alarm
-            @State private var honk = \(goose.honkLevel).0
-
-            var body: some View {
-                VStack(spacing: 24) {
-                    switch screen {
-                    case .alarm:
-                        Text("\(swiftLiteral(goose.alarm))").font(.system(size: 96, weight: .bold, design: .rounded)).monospacedDigit()
-                        if let goose = UIImage(named: "goose.png") {
-                            Image(uiImage: goose).resizable().scaledToFit().frame(width: 160, height: 160)
-                        }
-                        VStack(spacing: 8) {
-                            Text("Honk level \\(Int(honk)) of \\(HonkEngine.maxHonk)").font(.headline)
-                            Slider(value: $honk, in: 0...Double(HonkEngine.maxHonk), step: 1).tint(.orange)
-                        }
-                        .padding(.horizontal, 32)
-                        HStack(spacing: 16) {
-                            Button("\(swiftLiteral(goose.snooze))") { screen = .snoozed }.buttonStyle(.bordered)
-                            Button("\(swiftLiteral(goose.awake))") { screen = .awake }.buttonStyle(.borderedProminent)
-                        }
-                        .controlSize(.large).tint(.orange)
-                    case .snoozed:
-                        Text("The goose is disappointed.").font(.title.bold())
-                        Button("\(swiftLiteral(goose.awake))") { screen = .awake }.buttonStyle(.borderedProminent).tint(.orange)
-                    case .awake:
-                        Text("Good morning.").font(.largeTitle.bold())
-                        Button("Back") { screen = .alarm }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.orange.opacity(0.08))
-            }
-        }
-
-        """
+        appSource
+            .replacingOccurrences(of: "{{ALARM}}", with: swiftLiteral(goose.alarm))
+            .replacingOccurrences(of: "{{SNOOZE}}", with: swiftLiteral(goose.snooze))
+            .replacingOccurrences(of: "{{AWAKE}}", with: swiftLiteral(goose.awake))
+            .replacingOccurrences(of: "{{HONK}}", with: "\(goose.honkLevel).0")
     }
 
     /// A Swift string literal's contents for `text`.

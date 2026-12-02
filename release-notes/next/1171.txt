@@ -1,0 +1,1 @@
+NEW mac: Find and replace in a file's preview tab with the standard find bar (Replace All is one undo step), and go to a line with ⌘L: the command palette opens on ":", type a line (and :column) and press Return. (#1171)

@@ -135,6 +135,8 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored private var asyncRows: [PaletteRow] = []
     /// The query each pushed page replaced, restored on pop.
     @ObservationIgnored private var savedQueries: [String] = []
+    /// The root shows a plugin's own query syntax rows (`directSection`): no daemon is asked.
+    @ObservationIgnored private var showsDirect = false
     /// The root row whose action pushed the shown pages: the pick `onUsed` reports once a page row runs or a form
     /// submits (page rows aren't root rows; a push backed out of is no pick).
     @ObservationIgnored private var pushedFrom: String?
@@ -524,6 +526,12 @@ public struct PaletteFooter: Sendable {
             sections = ranked.isEmpty ? [] : [PaletteResultSection(section: section, rows: dedup(ranked.map { PaletteRow(item: $0.element, match: $0.match) }))]
             return
         }
+        showsDirect = false
+        if let direct = directSection {
+            showsDirect = true
+            sections = direct.rows.isEmpty ? [] : [direct]
+            return
+        }
         let known = orderedSections
         let isEmptyState = query.isEmpty && scope == nil
         let instant = { (item: PaletteItem) in known.contains { $0.id == item.section && !$0.isAsync } }
@@ -558,6 +566,19 @@ public struct PaletteFooter: Sendable {
         sections = result
     }
 
+    /// The rows a plugin's own query syntax asks for (`PalettePlugin.directItems`), at the root only: shown alone.
+    private var directSection: PaletteResultSection? {
+        guard page == nil, scope == nil, !query.isEmpty else { return nil }
+        for plugin in plugins {
+            guard let items = plugin.directItems(for: query, in: context) else { continue }
+            let id = items.first?.section ?? plugin.id
+            let section = plugin.sections.first { $0.id == id } ?? PaletteSection(id: id, title: "", order: 0)
+            let rows = dedup(items.map { PaletteRow(item: $0, match: PaletteMatch(tier: .all, offsets: [])) })
+            return PaletteResultSection(section: section, rows: rows)
+        }
+        return nil
+    }
+
     private func dedup(_ rows: [PaletteRow]) -> [PaletteRow] {
         var seen = Set<String>()
         return rows.filter { seen.insert($0.id).inserted }
@@ -586,7 +607,7 @@ public struct PaletteFooter: Sendable {
     /// arrives after the next keystroke.
     private func startSearch() {
         let asked = Set(orderedSections.filter(\.isAsync).map(\.id))
-        guard page == nil, !query.isEmpty, !asked.isEmpty else { return }
+        guard page == nil, !query.isEmpty, !asked.isEmpty, !showsDirect else { return }
         let generation = generation, query = query, context = context.searching(in: scope?.id), clock = clock, debounce = debounce
         let asyncPlugins = plugins.filter { $0.sections.contains { asked.contains($0.id) } }
         let jobs = context.targetHosts.flatMap { host in asyncPlugins.map { PaletteSearchJob(plugin: $0, host: host) } }

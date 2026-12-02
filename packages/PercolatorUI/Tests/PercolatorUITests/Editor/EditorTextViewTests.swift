@@ -250,6 +250,138 @@ import Testing
         #expect(color != nil && color != NSColor.textColor, "`let` is a keyword")
         await stand.close()
     }
+
+    // MARK: Find and go to line (#1171)
+
+    /// What the text view's find client does for Replace All: asks once for every match, then (if allowed) replaces
+    /// each and says done.
+    private func finderReplace(_ stand: Stand, _ ranges: [NSRange], with text: String) {
+        let values = ranges.map { NSValue(range: $0) }
+        guard stand.textView.shouldChangeText(inRanges: values, replacementStrings: ranges.map { _ in text }),
+              let storage = stand.textView.textStorage else { return }
+        storage.beginEditing()
+        for range in ranges.reversed() { storage.replaceCharacters(in: range, with: text) }
+        storage.endEditing()
+        stand.textView.didChangeText()
+    }
+
+    /// The tab records focus (⌘L / Edit ▸ Find follow it): every gain of first responder reports.
+    @Test func gainingFirstResponderReportsFocus() async {
+        let stand = await stand("abc")
+        var gains = 0
+        stand.textView.onFocusGained = { gains += 1 }
+        stand.window.makeFirstResponder(nil)
+        #expect(gains == 0)
+        stand.window.makeFirstResponder(stand.textView)
+        #expect(gains == 1)
+        await stand.close()
+    }
+
+    @Test func theEditorHasTheNativeFindBar() async {
+        let stand = await stand("abc")
+        #expect(stand.textView.usesFindBar)
+        #expect(stand.textView.isIncrementalSearchingEnabled)
+        await stand.close()
+    }
+
+    @Test func replaceAllIsOneBatchAndOneUndoStep() async {
+        let stand = await stand("a x b x c x")
+        finderReplace(stand, [NSRange(location: 2, length: 1), NSRange(location: 6, length: 1), NSRange(location: 10, length: 1)],
+                      with: "yy")
+        #expect(stand.shown == "a yy b yy c yy")
+        #expect(await stand.daemonText() == "a yy b yy c yy")
+        #expect(await stand.source.edits == [[TextOp(offset: 2, length: 1, text: "yy"), TextOp(offset: 7, length: 1, text: "yy"),
+                                               TextOp(offset: 12, length: 1, text: "yy")]], "one batch to the daemon")
+        stand.textView.undo(nil)
+        #expect(stand.shown == "a x b x c x", "one undo step")
+        await stand.close()
+    }
+
+    /// The replaced lines are painted again (the highlighter never marks them styled against the old storage).
+    @Test func replaceAllKeepsTheReplacedTextHighlighted() async {
+        let stand = await stand("let a = 1\nlet b = 2\n")
+        _ = await waitUntil { stand.document.highlighter.isReady }
+        stand.coordinator.highlightsChanged()
+        finderReplace(stand, [NSRange(location: 0, length: 3), NSRange(location: 10, length: 3)], with: "var")
+        #expect(stand.shown == "var a = 1\nvar b = 2\n")
+        _ = await waitUntil { stand.document.highlighter.isReady }
+        stand.coordinator.highlightsChanged()
+        for offset in [0, 10] {
+            let color = stand.textView.textStorage?.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? NSColor
+            #expect(color != nil && color != NSColor.textColor, "`var` at \(offset) is a keyword")
+        }
+        await stand.close()
+    }
+
+    /// Edit ▸ Find goes to the editor's own text view, even while the find bar's field is typed in (its field editor
+    /// is the first responder then); replace only while editable.
+    @Test func findActionsGoToTheEditorsTextView() async {
+        let stand = await stand("abc abc")
+        #expect(stand.coordinator.find(.show))
+        #expect(stand.coordinator.find(.showReplace))
+        stand.textView.isEditable = false
+        #expect(!stand.coordinator.find(.showReplace), "a read-only editor offers no replace")
+        #expect(stand.coordinator.find(.show), "but finds")
+        stand.coordinator.detach()
+        #expect(!stand.coordinator.find(.show), "no view: nothing to drive")
+        await stand.close()
+    }
+
+    /// A replacement with a line break gets the file's own ending, like typing does.
+    @Test func replaceAllWritesTheFilesLineEnding() async {
+        let stand = await stand("a;b;c", lineEnding: .crlf)
+        finderReplace(stand, [NSRange(location: 1, length: 1), NSRange(location: 3, length: 1)], with: "\n")
+        #expect(stand.shown == "a\r\nb\r\nc")
+        #expect(await stand.daemonText() == "a\r\nb\r\nc")
+        await stand.close()
+    }
+
+    @Test func replacingOneMatchIsAnOrdinaryEdit() async {
+        let stand = await stand("a x b")
+        finderReplace(stand, [NSRange(location: 2, length: 1)], with: "yy")
+        #expect(await stand.daemonText() == "a yy b")
+        #expect(await stand.source.edits == [[TextOp(offset: 2, length: 1, text: "yy")]])
+        await stand.close()
+    }
+
+    /// The buffer refused the batch (read-only meanwhile): nothing changes in the view.
+    @Test func aRefusedReplaceAllLeavesTheText() async {
+        let source = FakeEditorSource(text: "x x", editable: false, reason: .noWritePermission)
+        let stand = Stand(source: source, sessionID: sessionID)
+        stand.session.start()
+        #expect(await waitUntil { stand.session.phase == .open && stand.shown == "x x" })
+        stand.textView.isEditable = true
+        finderReplace(stand, [NSRange(location: 0, length: 1), NSRange(location: 2, length: 1)], with: "y")
+        #expect(stand.shown == "x x")
+        #expect(await source.edits.isEmpty)
+        await stand.close()
+    }
+
+    /// A read-only preview finds but never offers replace.
+    @Test func aReadOnlyEditorFindsWithoutReplace() async {
+        let stand = await stand("abc")
+        func item(_ action: NSTextFinder.Action) -> NSMenuItem {
+            let item = NSMenuItem(title: "", action: #selector(NSTextView.performTextFinderAction(_:)), keyEquivalent: "")
+            item.tag = action.rawValue
+            return item
+        }
+        #expect(stand.textView.validateUserInterfaceItem(item(.showReplaceInterface)))
+        stand.textView.isEditable = false
+        #expect(!stand.textView.validateUserInterfaceItem(item(.showReplaceInterface)))
+        #expect(stand.textView.validateUserInterfaceItem(item(.showFindInterface)))
+        await stand.close()
+    }
+
+    @Test func goToLineMovesTheCaretAndScrollsToIt() async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let stand = await stand(text)
+        stand.document.goTo(EditorGoToLine.Request(line: 300, column: 3))
+        let location = (text as NSString).range(of: "line 300\n").location + 2
+        #expect(stand.caret == NSRange(location: location, length: 0))
+        stand.textView.layoutSubtreeIfNeeded()
+        #expect(stand.scroll.contentView.bounds.minY > 0, "scrolled down to line 300")
+        await stand.close()
+    }
 }
 
 /// A menu item stand-in for validation.

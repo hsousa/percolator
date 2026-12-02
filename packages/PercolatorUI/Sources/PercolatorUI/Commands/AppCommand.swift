@@ -38,9 +38,13 @@ public struct CommandShortcut: Hashable, Sendable {
     }
 }
 
-/// When a command's shortcut is live: ⌘T is New Terminal, or New Browser Tab while a browser tab has focus.
+/// When a command's shortcut is live: ⌘T is New Terminal, or New Browser Tab while a browser tab has focus; ⌘L is Open
+/// Location in a browser tab, Go to Line in a text preview (#1171).
 public enum ShortcutScope: Hashable, Sendable {
-    case always, browserFocused, notBrowserFocused, agentFocused
+    case always, browserFocused, notBrowserFocused, agentFocused, editorFocused
+
+    /// What can have focus in a window: one at a time.
+    private enum Focus: CaseIterable { case browser, agent, editor, other }
 
     public func applies(in context: CommandContext) -> Bool {
         switch self {
@@ -48,14 +52,23 @@ public enum ShortcutScope: Hashable, Sendable {
         case .browserFocused: context.browserFocused
         case .notBrowserFocused: !context.browserFocused
         case .agentFocused: context.agentFocused
+        case .editorFocused: context.editorFocused
         }
     }
 
-    /// Some context has both live.
+    private var focuses: Set<Focus> {
+        switch self {
+        case .always: Set(Focus.allCases)
+        case .browserFocused: [.browser]
+        case .notBrowserFocused: [.agent, .editor, .other]
+        case .agentFocused: [.agent]
+        case .editorFocused: [.editor]
+        }
+    }
+
+    /// Some context has both live (an agent or editor tab is not a browser tab, so each is live with `.notBrowserFocused`).
     func overlaps(_ other: ShortcutScope) -> Bool {
-        // An agent tab is not a browser tab, so `.agentFocused` and `.notBrowserFocused` are live together.
-        self == .always || other == .always || self == other
-            || Set([self, other]) == [.agentFocused, .notBrowserFocused]
+        !focuses.isDisjoint(with: other.focuses)
     }
 }
 
@@ -66,6 +79,8 @@ public struct CommandContext: Hashable, Sendable {
     public var browserFocused: Bool
     /// An agent tab has focus (⌘F searches its transcript).
     public var agentFocused: Bool
+    /// A text preview's editor tab has focus (⌘L goes to a line, ⌘F is its find bar).
+    public var editorFocused: Bool
     public var canOpenPageExternally: Bool
     public var canToggleWebInspector: Bool
     /// The session has an agent whose provider runs background tasks (the Tasks tab, #865).
@@ -87,7 +102,8 @@ public struct CommandContext: Hashable, Sendable {
     public init(
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
         quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false,
-        canGoBack: Bool = false, canGoForward: Bool = false, canCycleSessions: Bool = false, agentFocused: Bool = false
+        canGoBack: Bool = false, canGoForward: Bool = false, canCycleSessions: Bool = false, agentFocused: Bool = false,
+        editorFocused: Bool = false
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
@@ -102,6 +118,7 @@ public struct CommandContext: Hashable, Sendable {
         self.canGoForward = canGoForward
         self.canCycleSessions = canCycleSessions
         self.agentFocused = agentFocused
+        self.editorFocused = editorFocused
     }
 }
 
@@ -117,6 +134,10 @@ public struct CommandContext: Hashable, Sendable {
     func renameSession()
     /// Opens the palette scoped to the focused agent's transcript.
     func searchTranscript()
+    /// Opens the palette on `:` for the focused text preview (#1171).
+    func goToLine()
+    /// Drives the focused text preview's find bar (#1171).
+    func find(_ action: EditorFindAction)
     func newTerminal()
     func newBrowserTab()
     func newSimulatorTab()
@@ -144,6 +165,13 @@ public enum AppMenu: Hashable, Sendable {
     /// File's new-item group.
     case file
     case session
+    /// Edit ▸ Find (#1171): the app has no stock text-editing commands.
+    case find
+}
+
+/// What Edit ▸ Find asks of an editor's find bar (#1171); each host maps it to its own (Mac: `NSTextFinder.Action`).
+public enum EditorFindAction: Hashable, Sendable {
+    case show, showReplace, next, previous, useSelection
 }
 
 /// A menu and the divider-separated group within it (groups in ascending order, commands in registration order).

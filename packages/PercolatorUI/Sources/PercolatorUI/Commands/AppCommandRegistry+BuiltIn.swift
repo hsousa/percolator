@@ -3,7 +3,7 @@ import Foundation
 extension AppCommandRegistry {
     /// The app's commands, in menu order (File's new-item group, then the Session menu).
     public static let builtIn: AppCommandRegistry = {
-        do { return try AppCommandRegistry(fileCommands + sessionCommands) } catch {
+        do { return try AppCommandRegistry(fileCommands + sessionCommands + findCommands) } catch {
             fatalError("built-in commands conflict: \(error)")
         }
     }()
@@ -39,6 +39,11 @@ extension AppCommandRegistry {
                 id: "search-transcript", title: text("Search Transcript…"), symbol: "text.magnifyingglass",
                 shortcut: CommandShortcut("f"), shortcutScope: .agentFocused, menu: menu(0), inPalette: false,
                 accessibilityID: "menu-search-transcript", isEnabled: { $0.agentFocused }, run: { $0.searchTranscript() }),
+            // Not a palette row: typing `:` there is (#1171). ⌘L is Open Location's in a browser tab.
+            AppCommand(
+                id: "go-to-line", title: text("Go to Line…"), keywords: ["line", "jump"], symbol: "arrow.right.to.line",
+                shortcut: CommandShortcut("l"), shortcutScope: .editorFocused, menu: menu(0), inPalette: false,
+                accessibilityID: "menu-go-to-line", isEnabled: { $0.editorFocused }, run: { $0.goToLine() }),
             // Not a palette row: "This Session" lists Rename Session… (the same step).
             AppCommand(
                 id: "rename-session", title: text("Rename Session…"), keywords: ["name", "branch"], symbol: "pencil", menu: menu(1),
@@ -66,7 +71,8 @@ extension AppCommandRegistry {
                 menu: menu(1), isEnabled: { $0.canOpenTasks }, run: { $0.openTasks() }),
             AppCommand(
                 id: "open-location", title: text("Open Location"), keywords: ["url", "address"], symbol: "link",
-                shortcut: CommandShortcut("l"), menu: menu(2), isEnabled: browser) { $0.openLocation() },
+                shortcut: CommandShortcut("l"), shortcutScope: .browserFocused, menu: menu(2), isEnabled: browser
+            ) { $0.openLocation() },
             AppCommand(
                 id: "reload-page", title: text("Reload Page"), symbol: "arrow.clockwise", shortcut: CommandShortcut("r"),
                 menu: menu(2), isEnabled: browser) { $0.reloadPage() },
@@ -110,6 +116,22 @@ extension AppCommandRegistry {
                 shortcut: CommandShortcut("[", [.command, .shift]), menu: menu(5), isEnabled: { $0.hasWindow && $0.canCycleSessions },
                 run: { $0.cycleSession(-1) }),
         ] + (1 ... 9).map(quickSwitch)
+    }
+
+    /// Edit ▸ Find (#1171): the focused text preview's find bar. ⌘F is Search Transcript's in an agent tab.
+    private static var findCommands: [AppCommand] {
+        let entries: [(String, String.LocalizationValue, CommandShortcut, EditorFindAction)] = [
+            ("find", "Find…", CommandShortcut("f"), .show),
+            ("find-and-replace", "Find and Replace…", CommandShortcut("f", [.command, .option]), .showReplace),
+            ("find-next", "Find Next", CommandShortcut("g"), .next),
+            ("find-previous", "Find Previous", CommandShortcut("g", [.command, .shift]), .previous),
+            ("use-selection-for-find", "Use Selection for Find", CommandShortcut("e"), .useSelection),
+        ]
+        return entries.map { id, title, shortcut, action in
+            AppCommand(
+                id: id, title: text(title), shortcut: shortcut, shortcutScope: .editorFocused, menu: MenuPlacement(.find, group: 0),
+                inPalette: false, accessibilityID: "menu-\(id)", isEnabled: { $0.editorFocused }, run: { $0.find(action) })
+        }
     }
 
     /// ⌘1–9: the nth session the sidebar shows, named after it. Not palette rows: the Sessions section lists sessions.

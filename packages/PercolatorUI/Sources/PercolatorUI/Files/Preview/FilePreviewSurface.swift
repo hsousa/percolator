@@ -37,6 +37,8 @@ public struct FilePreviewSurface: View {
     /// The file's editor (#1170): while its buffer is held the text (or Markdown source) is edited in place; nil, or a
     /// buffer the daemon can't hold, keeps the read-only preview.
     let editor: EditorDocument?
+    /// The editor took keyboard focus (the host records the tab's focus, #1171).
+    let onEditorFocus: (@MainActor () -> Void)?
     /// Used when the caller passes no `mode`.
     @State private var ownMode = FilePreviewPresentation.Mode.file
     private let externalMode: Binding<FilePreviewPresentation.Mode>?
@@ -45,7 +47,8 @@ public struct FilePreviewSurface: View {
 
     public init(
         preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
-        diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil
+        diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil,
+        onEditorFocus: (@MainActor () -> Void)? = nil
     ) {
         self.preview = preview
         self.onThisMac = onThisMac
@@ -54,6 +57,7 @@ public struct FilePreviewSurface: View {
         self.files = files
         self.diff = diff
         self.editor = editor
+        self.onEditorFocus = onEditorFocus
         externalMode = mode
     }
 
@@ -159,7 +163,7 @@ public struct FilePreviewSurface: View {
     private func textBody(_ text: String, truncated: Bool, idPrefix: String) -> some View {
         #if os(macOS)
         if editing, let editor {
-            EditorTextView(document: editor, isEditable: editor.session.canEdit)
+            EditorTextView(document: editor, isEditable: editor.session.canEdit, onFocusGained: onEditorFocus)
         } else {
             FileTextView(text: text, truncated: truncated, path: path, idPrefix: idPrefix)
         }

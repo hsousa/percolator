@@ -40,7 +40,8 @@ struct PreviewTab: View {
             if let lease {
                 FilePreviewSurface(
                     preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
-                    linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode, editor: lease.editor
+                    linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode, editor: lease.editor,
+                    onEditorFocus: { [scene, session, tabID] in scene.setFocus(.preview(tabID), in: session) }
                 )
             }
         }
@@ -74,6 +75,7 @@ struct PreviewTab: View {
         let editor = FilePreviewPresentation.opensEditor(path: path)
             ? EditorDocument(session: host.editorSessions.acquire(key), language: DiffPresentation.language(forPath: path)) : nil
         lease = Lease(key: key, preview: host.filePreviews.acquire(key), editor: editor)
+        if let editor { scene.setEditor(editor, for: tabID) }
         if Self.followsDiff(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions) }
     }
 
@@ -84,6 +86,7 @@ struct PreviewTab: View {
         guard let lease else { return }
         host.filePreviews.release(lease.key)
         if let editor = lease.editor {
+            scene.removeEditor(editor, for: tabID)
             editor.close()
             host.editorSessions.release(lease.key)
         }

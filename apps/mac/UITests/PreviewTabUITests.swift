@@ -200,4 +200,56 @@ final class PreviewTabUITests: PercolatorUITestCase {
             (try? String(contentsOf: file, encoding: .utf8)) == "outside\nedited" ? true : nil
         }
     }
+
+    /// #1171: ⌥⌘F shows the native find bar with replace; Replace All is one edit (one ⌘Z takes it back). ⌘L opens the
+    /// palette on `:`; `3:2` + Return moves the caret there.
+    func testReplaceAllIsOneEditAndCommandLGoesToALine() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let file = seed.repo.appending(path: "words.txt")
+        let original = "alpha\nbeta alpha\ngamma alpha\n"
+        try original.write(to: file, atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        _ = try await openPreview("words.txt", in: seed.root.id)
+        let editor = element("preview-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), "the text file didn't open in the editor")
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Saved"))
+        editor.click()
+
+        // Find and replace: the find bar's search field, its replace field, Replace All.
+        editor.typeKey("f", modifierFlags: [.command, .option])
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "⌥⌘F showed no find bar")
+        search.click()
+        search.typeText("alpha")
+        let replace = app.textFields.matching(NSPredicate(format: "placeholderValue CONTAINS[c] 'replace'")).firstMatch
+        XCTAssertTrue(replace.waitForExistence(timeout: 5), "the find bar has no replace field")
+        replace.click()
+        replace.typeText("omega")
+        let all = app.buttons["All"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 5), "no Replace All button")
+        all.click()
+        _ = try await daemon.poll("Replace All reached the file", timeout: .seconds(15)) {
+            (try? String(contentsOf: file, encoding: .utf8)) == "omega\nbeta omega\ngamma omega\n" ? true : nil
+        }
+        editor.click()
+        editor.typeKey("z", modifierFlags: .command)
+        _ = try await daemon.poll("one undo took every replacement back", timeout: .seconds(15)) {
+            (try? String(contentsOf: file, encoding: .utf8)) == original ? true : nil
+        }
+
+        // Go to line: ⌘L in the editor is the palette on ":", never Open Location.
+        editor.click()
+        editor.typeKey("l", modifierFlags: .command)
+        let field = element("palette-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "⌘L opened no palette")
+        XCTAssertEqual(field.value as? String, ":")
+        field.typeText("3:2")
+        XCTAssertTrue(element("palette-row-go-to-line").waitForExistence(timeout: 5), "no Go to line row")
+        field.typeKey(.return, modifierFlags: [])
+        waitUntilGone("palette-field")
+        XCTAssertTrue(wait(element("preview-status-position"), toRead: "Ln 3, Col 2"), "the caret didn't move to line 3")
+    }
 }

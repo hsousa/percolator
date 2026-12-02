@@ -127,6 +127,17 @@ final class SceneModel {
         state.setFilesState(value, for: session)
     }
     var errorMessage: String?
+    /// The text-preview editors this window shows, by tab, held by `PreviewTab` while it holds one: Go to Line (#1171)
+    /// acts on the focused tab's.
+    private(set) var editors: [PreviewTabID: EditorDocument] = [:]
+
+    func setEditor(_ document: EditorDocument, for tab: PreviewTabID) { editors[tab] = document }
+
+    /// `document` left its tab (a newer one for the tab stays).
+    func removeEditor(_ document: EditorDocument, for tab: PreviewTabID) {
+        if editors[tab] === document { editors[tab] = nil }
+    }
+
     /// A tab close that asks first (`TabCloseConfirmation`): an agent tab.
     var closeConfirmation: TabCloseConfirmation?
     /// A way into New Session was taken (#866): the window opens its palette on the draft (`RootView`), then clears it.

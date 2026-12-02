@@ -38,6 +38,10 @@ struct SessionCommands: Commands {
         CommandGroup(replacing: .newItem) {
             CommandMenuItems(registry: registry, menu: .file, target: target)
         }
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            Menu("Find") { CommandMenuItems(registry: registry, menu: .find, target: target) }
+        }
         CommandMenu("Session") {
             CommandMenuItems(registry: registry, menu: .session, target: target)
         }

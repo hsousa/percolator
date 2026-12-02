@@ -171,7 +171,16 @@ struct SceneActions {
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
             quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
             canRenameSession: canRenameSession, canGoBack: scene.canGoBack, canGoForward: scene.canGoForward,
-            canCycleSessions: scene.canCycleSessions, agentFocused: focusedAgent != nil)
+            canCycleSessions: scene.canCycleSessions, agentFocused: focusedAgent != nil, editorFocused: focusedEditor != nil)
+    }
+
+    /// The text preview whose tab has focus and shows its editor (#1171: not rendered Markdown, a loading or too-large
+    /// file): its editor and file name.
+    var focusedEditor: (document: EditorDocument, name: String)? {
+        guard let session = current, case .preview(let id)? = scene.focusedSurface(in: session), let document = scene.editors[id],
+              document.host != nil,
+              let path = session.previewTabs?.first(where: { $0.id == id })?.path else { return nil }
+        return (document, FilePreviewPresentation.name(path))
     }
 
     /// The agent whose tab has focus.
@@ -224,6 +233,17 @@ struct SceneActions {
         guard let actions, actions.focusedAgent != nil else { return }
         PaletteLauncher.toggle(
             app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, scope: TranscriptsPalettePlugin.agentScope)
+    }
+
+    /// ⌘L in a text preview (#1171): the palette on `:` (its Go to line row acts on that editor).
+    func goToLine() {
+        guard let actions, actions.focusedEditor != nil else { return }
+        PaletteLauncher.toggle(app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, query: ":")
+    }
+
+    /// Edit ▸ Find (#1171): the focused editor's find bar.
+    func find(_ action: EditorFindAction) {
+        (actions?.focusedEditor?.document.host as? EditorTextCoordinator)?.find(action)
     }
 
     func renameSession() { actions?.renameSession() }

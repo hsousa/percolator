@@ -15,6 +15,8 @@ import Testing
     func toggleCommandPalette() { entries.append("toggleCommandPalette") }
     func renameSession() { entries.append("renameSession") }
     func searchTranscript() { entries.append("searchTranscript") }
+    func goToLine() { entries.append("goToLine") }
+    func find(_ action: EditorFindAction) { entries.append("find \(action)") }
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
@@ -39,6 +41,8 @@ extension CommandContext {
     static let window = CommandContext(hasWindow: true)
     static let session = CommandContext(hasWindow: true, hasSession: true)
     static let browser = CommandContext(hasWindow: true, hasSession: true, browserFocused: true)
+    static let editor = CommandContext(hasWindow: true, hasSession: true, editorFocused: true)
+    static let agent = CommandContext(hasWindow: true, hasSession: true, agentFocused: true)
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct AppCommandRegistryTests {
@@ -65,7 +69,7 @@ extension CommandContext {
     @Test func theSessionMenuKeepsItsItemsShortcutsAndDividers() {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
-            ["Command Palette… ⌘K", "Search Transcript… ⌘F"],
+            ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Go to Line… ⌘L"],
             ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
@@ -89,6 +93,53 @@ extension CommandContext {
         let log = CommandLog()
         command.run(log)
         #expect(log.entries == ["searchTranscript"])
+    }
+
+    /// ⌘L (#1171): Go to Line in a focused text preview, Open Location in a focused browser tab, neither elsewhere.
+    @Test(arguments: [(CommandContext.editor, "go-to-line"), (.browser, "open-location"), (.session, ""), (.agent, "")])
+    func commandLFollowsTheFocusedTab(context: CommandContext, live: String) throws {
+        for id in ["go-to-line", "open-location"] {
+            let command = try command(id)
+            #expect(command.isEnabled(context) == (id == live), "\(id)")
+            #expect((registry.activeShortcut(for: command, in: context) != nil) == (id == live), "\(id)")
+        }
+        #expect(try !command("go-to-line").inPalette, "typing : in the palette is its row")
+        let log = CommandLog()
+        try command("go-to-line").run(log)
+        #expect(log.entries == ["goToLine"])
+    }
+
+    /// The editor's find bar (#1171): Edit ▸ Find's chords, live only in a focused text preview; ⌘F there is Find, in an
+    /// agent tab Search Transcript.
+    @Test func theFindMenuDrivesTheEditorsFindBar() throws {
+        let groups = registry.menu(.find).map { $0.map { "\($0.title(.editor)) \($0.shortcut?.displayText ?? "-")" } }
+        #expect(groups == [["Find… ⌘F", "Find and Replace… ⌥⌘F", "Find Next ⌘G", "Find Previous ⇧⌘G", "Use Selection for Find ⌘E"]])
+        let ids = ["find", "find-and-replace", "find-next", "find-previous", "use-selection-for-find"]
+        for id in ids {
+            let command = try command(id)
+            #expect(command.isEnabled(.editor) && !command.isEnabled(.agent) && !command.isEnabled(.browser) && !command.isEnabled(.session))
+            #expect(registry.activeShortcut(for: command, in: .editor) != nil)
+            #expect(registry.activeShortcut(for: command, in: .agent) == nil)
+            #expect(!command.inPalette)
+        }
+        #expect(registry.activeShortcut(for: try command("search-transcript"), in: .agent)?.displayText == "⌘F")
+        let log = CommandLog()
+        for id in ids { try command(id).run(log) }
+        #expect(log.entries == ["find show", "find showReplace", "find next", "find previous", "find useSelection"])
+    }
+
+    /// A text preview is neither a browser nor an agent tab: ⌘F there is the find bar's, never Search Transcript's.
+    @Test func anEditorShortcutCollidesOnlyWithScopesLiveInAnEditor() {
+        func make(_ id: String, _ scope: ShortcutScope) -> AppCommand {
+            AppCommand(id: id, title: id, shortcut: CommandShortcut("f"), shortcutScope: scope) { _ in }
+        }
+        #expect(throws: AppCommandRegistry.Conflict.self) {
+            _ = try AppCommandRegistry([make("a", .editorFocused), make("b", .notBrowserFocused)])
+        }
+        #expect(throws: AppCommandRegistry.Conflict.self) { _ = try AppCommandRegistry([make("a", .always), make("b", .editorFocused)]) }
+        #expect(throws: Never.self) { _ = try AppCommandRegistry([make("a", .editorFocused), make("b", .browserFocused)]) }
+        #expect(throws: Never.self) { _ = try AppCommandRegistry([make("a", .editorFocused), make("b", .agentFocused)]) }
+        #expect(registry.activeShortcut(for: registry.command("search-transcript")!, in: .editor) == nil)
     }
 
     /// An agent tab isn't a browser tab: one chord can't mean both there.
@@ -130,6 +181,11 @@ extension CommandContext {
     @Test func aFocusedBrowserEnablesThePageCommands() {
         let page: Set = ["open-location", "reload-page", "copy-page-url"]
         #expect(enabled(in: .browser) == enabled(in: .session).union(page))
+    }
+
+    @Test func aFocusedEditorEnablesGoToLineAndFind() {
+        #expect(enabled(in: .editor) == enabled(in: .session).union(
+            ["go-to-line", "find", "find-and-replace", "find-next", "find-previous", "use-selection-for-find"]))
     }
 
     @Test func flagsGateTheirOwnCommands() throws {
@@ -184,7 +240,7 @@ extension CommandContext {
         #expect(registry.activeShortcut(for: browser, in: .browser)?.displayText == "⌘T")
     }
 
-    @Test(arguments: [CommandContext(), .window, .session, .browser])
+    @Test(arguments: [CommandContext(), .window, .session, .browser, .editor, .agent])
     func noTwoCommandsShareAShortcutInAFocusScope(context: CommandContext) {
         let active = registry.commands.compactMap { registry.activeShortcut(for: $0, in: context) }
         #expect(active.count == Set(active).count)

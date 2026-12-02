@@ -96,6 +96,8 @@ import UIKit
 
     // Unsupported on iOS (`supported`): never called.
     func searchTranscript() {}
+    func goToLine() {}
+    func find(_ action: EditorFindAction) {}
     func openLocation() {}
     func reloadPage() {}
     func copyPageURL() {}

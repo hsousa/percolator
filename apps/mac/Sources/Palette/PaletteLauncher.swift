@@ -17,8 +17,11 @@ import SwiftUI
     /// The recents under `-UITesting` (never the developer's defaults).
     private static var testRecents = PaletteRecents()
 
-    /// `target` = the window's commands (its context is read as the palette opens); `scope` opens inside it (⌘F).
-    static func toggle(app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget, scope: String? = nil) {
+    /// `target` = the window's commands (its context is read as the palette opens); `scope` opens inside it (⌘F), `query`
+    /// typed in it (⌘L's `:`, #1171).
+    static func toggle(
+        app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget, scope: String? = nil, query: String = ""
+    ) {
         guard let window = window ?? NSApp.keyWindow else { return }
         PalettePresenter.shared.toggle(over: window) {
             let connected = app.scopes.filter { scope in
@@ -36,6 +39,7 @@ import SwiftUI
             let model = PaletteModel(
                 plugins: plugins(app: app, scene: scene, target: target), context: context, usage: recents.usage(at: .now),
                 recents: recents.ids, scope: scope)
+            model.query = query
             model.onUsed = { id in
                 recents.record(id, at: .now)
                 if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }
@@ -168,6 +172,7 @@ import SwiftUI
             HostsPalettePlugin(actions: actions),
             FilesPalettePlugin(source: source, actions: actions),
             TranscriptsPalettePlugin(source: source, actions: actions),
+            GoToLinePalettePlugin(document: target.actions?.focusedEditor?.document, name: target.actions?.focusedEditor?.name ?? ""),
         ]
         return (app.options.isUITesting ? [UITestPalettePlugin(scene: scene)] : []) + builtIn
     }

@@ -79,6 +79,21 @@ public final class EditorDocument {
         return true
     }
 
+    /// The person replaced several ranges at once (the find bar's Replace All, #1171): `ops` in order, each against the
+    /// text the ones before it left (`EditorReplaceAll`). One edit: one op batch to the daemon, one undo step; the caret
+    /// goes after the last replacement. False: the session refused it, nothing changed.
+    @discardableResult
+    public func edit(_ ops: [TextOp]) -> Bool {
+        guard let last = ops.last else { return true }
+        guard session.edit(ops, coalescing: false, from: observer) else { return false }
+        for op in ops { applyToMirror(op) }
+        lastEdit = nil
+        selection = EditorSelection(location: last.offset + last.text.utf16.count)
+        noteEdit()
+        host?.highlightsChanged()
+        return true
+    }
+
     /// The view's selection moved. `byPerson`: a click or arrow key (not the caret following an edit) ends the undo step.
     public func select(_ selection: EditorSelection, byPerson: Bool) {
         let clamped = Self.clamped(selection, length: text.length)
@@ -88,6 +103,16 @@ public final class EditorDocument {
             lastEdit = nil
         }
         self.selection = clamped
+    }
+
+    /// Go to line (#1171): the caret at `request` (clamped), which the view selects and scrolls to. Ends the undo step
+    /// like a click.
+    public func goTo(_ request: EditorGoToLine.Request) {
+        let target = EditorGoToLine.target(request, lines: lines, text: text)
+        session.breakUndoCoalescing()
+        lastEdit = nil
+        selection = EditorSelection(location: target.location)
+        host?.select(selection)
     }
 
     public func undo() { step(session.undo()) }

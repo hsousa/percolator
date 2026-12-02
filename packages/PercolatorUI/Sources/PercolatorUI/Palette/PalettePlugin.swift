@@ -337,6 +337,9 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
     func recentItems(in context: PaletteContext) -> [PaletteItem]
     /// `query`'s results on `host`, for the plugin's async sections.
     func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem]
+    /// Rows a query in this plugin's own syntax asks for (`:120` = go to line, #1171): at the root, the first plugin
+    /// answering non-nil has its rows shown alone, unmatched, and no daemon is asked. Nil = not this plugin's syntax.
+    func directItems(for query: String, in context: PaletteContext) -> [PaletteItem]?
 }
 
 public extension PalettePlugin {
@@ -345,4 +348,5 @@ public extension PalettePlugin {
     func emptyStateItems(in context: PaletteContext) -> [PaletteItem] { [] }
     func recentItems(in context: PaletteContext) -> [PaletteItem] { items(in: context) }
     func asyncItems(matching query: String, on host: HostRef, in context: PaletteContext) async -> [PaletteItem] { [] }
+    func directItems(for query: String, in context: PaletteContext) -> [PaletteItem]? { nil }
 }

@@ -12,10 +12,13 @@ import SwiftUI
 public struct EditorTextView: NSViewRepresentable {
     let document: EditorDocument
     let isEditable: Bool
+    /// The view became first responder: the host records the tab's focus (⌘L, Edit ▸ Find follow it, #1171).
+    let onFocusGained: (@MainActor () -> Void)?
 
-    public init(document: EditorDocument, isEditable: Bool) {
+    public init(document: EditorDocument, isEditable: Bool, onFocusGained: (@MainActor () -> Void)? = nil) {
         self.document = document
         self.isEditable = isEditable
+        self.onFocusGained = onFocusGained
     }
 
     public func makeCoordinator() -> EditorTextCoordinator { EditorTextCoordinator() }
@@ -24,6 +27,7 @@ public struct EditorTextView: NSViewRepresentable {
         let (scroll, textView) = EditorNSTextView.makeScrollable()
         context.coordinator.attach(textView, scroll: scroll, document: document)
         textView.isEditable = isEditable
+        textView.onFocusGained = onFocusGained
         return scroll
     }
 
@@ -33,6 +37,7 @@ public struct EditorTextView: NSViewRepresentable {
             coordinator.attach(textView, scroll: scroll, document: document)
         }
         coordinator.textView?.isEditable = isEditable
+        coordinator.textView?.onFocusGained = onFocusGained
     }
 
     public static func dismantleNSView(_ scroll: NSScrollView, coordinator: EditorTextCoordinator) {
@@ -172,9 +177,56 @@ public struct EditorTextView: NSViewRepresentable {
 
     // MARK: The person's edits
 
+    /// Several ranges at once (the find bar's Replace All, #1171) are one edit: one op batch,
+    /// one undo step, applied to the view here first (the text view's own replacing is refused), then handed to the
+    /// document (refused: the view goes back to its text). One range is an ordinary edit.
+    public func textView(_ textView: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        guard ranges.count > 1, !applying, let replacementStrings else {
+            guard let range = ranges.first?.rangeValue else { return true }
+            return shouldChange(textView, in: range, replacementString: replacementStrings?.first)
+        }
+        guard !textView.hasMarkedText(), let document, let storage = textView.textStorage,
+              let view = textView as? EditorNSTextView else { return false }
+        _ = view.takeTyping()
+        let ending = document.session.lineEnding
+        let replacements = replacementStrings.map { EditorTyping.normalized($0, to: ending) ?? $0 }
+        let ops = EditorReplaceAll.ops(ranges: ranges.map(\.rangeValue), replacements: replacements, in: storage.string as NSString)
+        guard !ops.isEmpty else { return false }
+        applying = true
+        storage.beginEditing()
+        for op in ops {
+            storage.replaceCharacters(in: NSRange(location: op.offset, length: op.length), with: attributed(op.text))
+        }
+        storage.endEditing()
+        applying = false
+        guard document.edit(ops) else {
+            reload()
+            return false
+        }
+        // One caret after the last replacement, as AppKit leaves it (a text view holds one insertion point).
+        applying = true
+        textView.setSelectedRange(NSRange(location: document.selection.location, length: 0))
+        applying = false
+        textView.needsDisplay = true
+        scroll?.verticalRulerView?.needsDisplay = true
+        return false
+    }
+
+    /// Edit ▸ Find (#1171): `action` on this editor's own text view (never the first responder: while the find bar's
+    /// field is typed in, its field editor is). False when the view can't take it now (no view, replace while read-only).
+    @discardableResult
+    public func find(_ action: EditorFindAction) -> Bool {
+        guard let textView, document != nil else { return false }
+        let item = NSMenuItem(title: "", action: #selector(NSTextView.performTextFinderAction(_:)), keyEquivalent: "")
+        item.tag = action.textFinderAction.rawValue
+        guard textView.validateUserInterfaceItem(item) else { return false }
+        textView.performTextFinderAction(item)
+        return true
+    }
+
     /// Every edit of the person's (typing, paste, delete, drag, each step of a composition) asks here first, with its exact
     /// range and text: recorded for the next commit (the storage's own edited range is widened to whole paragraphs).
-    public func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+    private func shouldChange(_ textView: NSTextView, in range: NSRange, replacementString text: String?) -> Bool {
         guard !applying, let text else { return true }
         if !textView.hasMarkedText(), let document, let normalized = EditorTyping.normalized(text, to: document.session.lineEnding) {
             // A typed Return or pasted text gets the file's line ending (ADR 0038): typed again, normalized.
@@ -230,9 +282,24 @@ public struct EditorTextView: NSViewRepresentable {
     }
 }
 
+extension EditorFindAction {
+    /// The find bar's action for it.
+    var textFinderAction: NSTextFinder.Action {
+        switch self {
+        case .show: .showFindInterface
+        case .showReplace: .showReplaceInterface
+        case .next: .nextMatch
+        case .previous: .previousMatch
+        case .useSelection: .setSearchString
+        }
+    }
+}
+
 /// The editor's text view: plain text, no smart substitutions, undo through the document, the caret line washed.
 public final class EditorNSTextView: NSTextView {
     weak var document: EditorDocument?
+    /// Called on every gain of first responder (click, tab, restore).
+    var onFocusGained: (@MainActor () -> Void)?
     /// The pending edit is one keystroke (joins the typing undo step).
     private var typing = false
 
@@ -244,7 +311,9 @@ public final class EditorNSTextView: NSTextView {
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = false
-        textView.usesFindBar = false
+        // The native find bar (#1171): ⌘F, ⌥⌘F replace (only while editable), ⌘G/⇧⌘G, ⌘E; Replace All is one edit.
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticTextReplacementEnabled = false
@@ -288,6 +357,12 @@ public final class EditorNSTextView: NSTextView {
     func takeTyping() -> Bool {
         defer { typing = false }
         return typing
+    }
+
+    override public func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { onFocusGained?() }
+        return became
     }
 
     override public func insertText(_ string: Any, replacementRange: NSRange) {

@@ -1,3 +1,4 @@
+import AppKit
 import PercolatorUI
 import SwiftUI
 
@@ -27,7 +28,15 @@ struct PaletteView: View {
                     .transition(.identity)
             }
         }
-        .onAppear { Task { @MainActor in fieldFocused = true } }
+        .onAppear {
+            Task { @MainActor in
+                fieldFocused = true
+                // An opening query (⌘L's `:`, #1171) gets the caret after it, never selected (typing would replace it).
+                guard !model.query.isEmpty else { return }
+                await Task.yield()
+                NSApp.sendAction(#selector(NSResponder.moveToEndOfDocument(_:)), to: nil, from: nil)
+            }
+        }
         .onChange(of: model.actionList != nil) { _, shown in
             if !shown { Task { @MainActor in fieldFocused = true } }
         }

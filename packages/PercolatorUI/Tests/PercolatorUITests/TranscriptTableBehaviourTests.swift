@@ -162,6 +162,13 @@ import Testing
 
     // MARK: Live resize
 
+    /// Whether the step started the rows in view itself (`layOutNow`), not left them to the request queue. Not whether they
+    /// were done within its budget (#1176): in a full run other suites' work holds the global queue's threads waiting for
+    /// main, which the step blocks, so its builds may only start once it gave up.
+    static func stepLaysOutTheRowsInView(_ coordinator: TranscriptTableCoordinator, since starts: Int) -> Bool {
+        coordinator.layoutStore.nowStarts > starts
+    }
+
     /// During a live resize a width change notes only the rows around the viewport; the resize ending notes them all,
     /// and the first visible row stays put throughout.
     @Test func aLiveResizeNotesTheWindowsRowsThenTheRest() async throws {
@@ -175,13 +182,13 @@ import Testing
             #expect(abs(after - before) <= Spacing.m, "\(label): the first visible row moved from \(before) to \(after)", sourceLocation: sourceLocation)
         }
         coordinator.liveResizeOverride = true
-        coordinator.core.resizeStepBudget = .seconds(5)
         coordinator.counters = .init()
+        let starts = coordinator.layoutStore.nowStarts
         probe.model.width = 600
         await probe.settle()
         let during = coordinator.counters.widthNotedRows
         #expect(during > 0 && during < table.numberOfRows / 2, "the resize step noted \(during) of \(table.numberOfRows) rows")
-        #expect(coordinator.counters.layoutsNow > 0, "the rows in view laid out in the step itself, not as landings")
+        #expect(Self.stepLaysOutTheRowsInView(coordinator, since: starts), "the step lays out the rows in view itself, not by request")
         expectAnchored("during the resize")
         coordinator.liveResizeOverride = false
         coordinator.counters = .init()
@@ -198,16 +205,16 @@ import Testing
         let probe = try await Self.unpinnedProbe()
         let table = try #require(probe.table)
         let coordinator = try #require(probe.coordinator)
-        coordinator.core.resizeStepBudget = .seconds(5)
         probe.model.panesResizing = true
         await probe.settle()
         #expect(coordinator.isInLiveResize)
         coordinator.counters = .init()
+        let starts = coordinator.layoutStore.nowStarts
         probe.model.width = 600
         await probe.settle()
         let during = coordinator.counters.widthNotedRows
         #expect(during > 0 && during < table.numberOfRows / 2, "the drag step noted \(during) of \(table.numberOfRows) rows")
-        #expect(coordinator.counters.layoutsNow > 0)
+        #expect(Self.stepLaysOutTheRowsInView(coordinator, since: starts))
         coordinator.counters = .init()
         probe.model.panesResizing = false
         await probe.settle()

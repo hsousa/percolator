@@ -377,17 +377,22 @@ import Testing
 
         /// Runs the run loop until `condition` holds and the list's scroll position and size have held still for several
         /// passes (an update can take a few: SwiftUI's transaction, the table's reload, the bottom anchor's scroll), or a
-        /// generous cap. Suspends between passes (`runMainLoop`): other main-actor tests and this one's tasks run meanwhile (#452).
+        /// generous cap on passes with `condition` holding: one that doesn't hold yet (layouts still landing in a loaded
+        /// run, #1176) is waited for, the suite's time limit catching one that never does. Suspends between passes
+        /// (`runMainLoop`): other main-actor tests and this one's tasks run meanwhile (#452).
         func settle(until condition: () -> Bool = { true }) async {
             var last: [CGFloat] = []
             var stable = 0
-            for _ in 0 ..< 100 {
+            var passes = 0
+            while passes < 100 {
                 host.layoutSubtreeIfNeeded()
                 await runMainLoop(for: 0.03)
                 if Task.isCancelled { return }
                 let visible = scrollView?.documentVisibleRect ?? .zero
                 let now = [visible.minY, visible.height, scrollView?.documentView?.frame.height ?? 0, CGFloat(table?.numberOfRows ?? 0)]
-                stable = now == last && condition() ? stable + 1 : 0
+                let holds = condition()
+                if holds { passes += 1 }
+                stable = now == last && holds ? stable + 1 : 0
                 last = now
                 if stable >= 8 { return }
             }

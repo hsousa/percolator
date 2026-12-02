@@ -1,0 +1,1 @@
+INTERNAL: Fixed flaky transcript live-resize tests in loaded full UI runs. (#1176)

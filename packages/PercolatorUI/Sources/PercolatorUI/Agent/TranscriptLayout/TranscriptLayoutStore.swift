@@ -74,6 +74,8 @@ import Synchronization
 
     /// Rows laid out (including results dropped as stale).
     private(set) var rowBuilds = 0
+    /// Rows `layOutNow` started (done within its budget or landing after it).
+    private(set) var nowStarts = 0
     /// Pieces laid out.
     var pieceBuilds: Int { pieces.builds }
     /// Pieces kept.
@@ -125,6 +127,7 @@ import Synchronization
             }
         }
         guard !jobs.isEmpty else { return [] }
+        nowStarts += jobs.count
         let done = startNow(jobs, waiting: budget)
         var built = Set<String>()
         for (job, layout) in done where builtNow(job, layout, skipping: key) {

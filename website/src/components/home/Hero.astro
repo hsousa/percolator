@@ -1,0 +1,185 @@
+---
+import { downloadURL, url } from '../../site';
+---
+
+<section class="hero container" aria-labelledby="hero-title">
+  <div class="title">
+    <p class="eyebrow">A native Mac home for coding agents</p>
+    <h1 id="hero-title">
+      Let it <em
+        ><span class="bubbles" aria-hidden="true"><i></i><i></i><i></i></span>brew</em
+      >.
+    </h1>
+  </div>
+  <div class="pitch">
+    <p class="lede">
+      Start Claude Code or Codex in a session of its own, with a terminal, diff, browser and simulator beside it. Review,
+      steer, approve. Go get a coffee.
+    </p>
+    <div class="ctas">
+      <a class="download" href={downloadURL}>Download for Mac</a>
+      <a class="tour" href={url('#tour')}>Take the tour <span aria-hidden="true">→</span></a>
+    </div>
+    <p class="caption">Free · macOS 27 or later · iPhone app coming soon</p>
+  </div>
+</section>
+
+<style>
+  .hero {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: var(--space-12);
+    align-items: end;
+    padding-top: 72px;
+  }
+
+  .eyebrow {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    color: var(--accent-text);
+    margin: 0;
+  }
+
+  h1 {
+    /* Two columns from 800 px: the title shares the row. One column below: it gets the full width. "Let it brew." is
+       about 5.3 em wide, so 14vw keeps it on one line down to 320 px. */
+    font-size: clamp(3rem, 8.4vw, 7rem);
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+    font-weight: 800;
+    white-space: nowrap;
+    margin: 14px 0 0;
+  }
+
+  h1 em {
+    position: relative;
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-style: italic;
+    color: var(--accent-text);
+    letter-spacing: -0.02em;
+  }
+
+  /* Three bubbles rise beside "brew", echoing the icon's "p". The column is clipped to the word's own height (the
+     baseline to just under the cap line), so a bubble can never drift up over the eyebrow. */
+  .bubbles {
+    position: absolute;
+    left: -0.3em;
+    bottom: 0.22em;
+    width: 0.22em;
+    height: 0.72em;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .bubbles i {
+    position: absolute;
+    bottom: 0;
+    left: 0.02em;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #e9fffb 0 18%, #5fd3c9 40%, #1b8a86 100%);
+    opacity: 0;
+    animation: rise 3.6s ease-in infinite;
+  }
+
+  .bubbles i:nth-child(1) {
+    width: 0.16em;
+    height: 0.16em;
+  }
+
+  .bubbles i:nth-child(2) {
+    width: 0.12em;
+    height: 0.12em;
+    left: 0.04em;
+    animation-delay: 1.2s;
+  }
+
+  .bubbles i:nth-child(3) {
+    width: 0.09em;
+    height: 0.09em;
+    left: 0.055em;
+    animation-delay: 2.4s;
+  }
+
+  @keyframes rise {
+    0% {
+      transform: translateY(0);
+      opacity: 0;
+    }
+    15%,
+    70% {
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(-0.55em);
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bubbles i {
+      animation: none !important;
+      opacity: 1;
+    }
+
+    .bubbles i:nth-child(2) {
+      transform: translateY(-0.24em);
+    }
+
+    .bubbles i:nth-child(3) {
+      transform: translateY(-0.46em);
+    }
+  }
+
+  .lede {
+    font-size: 1.3rem;
+    line-height: 1.42;
+    color: var(--text-secondary);
+    margin: 0;
+  }
+
+  .ctas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) 20px;
+    margin-top: var(--space-6);
+  }
+
+  .download {
+    display: inline-flex;
+    align-items: center;
+    padding: 13px 20px;
+    border-radius: 12px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font-weight: 600;
+  }
+
+  .download:hover {
+    text-decoration: none;
+    opacity: 0.88;
+  }
+
+  .tour {
+    font-weight: 500;
+  }
+
+  .caption {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    margin: var(--space-3) 0 0;
+  }
+
+  @media (max-width: 800px) {
+    .hero {
+      grid-template-columns: 1fr;
+      gap: var(--space-8);
+      padding-top: var(--space-12);
+    }
+
+    h1 {
+      font-size: min(14vw, 6rem);
+    }
+  }
+</style>

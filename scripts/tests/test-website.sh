@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for website/scripts/check-links.mjs (scripts/website.sh build's internal link check) on fixture dist trees.
+# Tests for website/scripts/check-links.mjs (scripts/website.sh build's internal link check) on fixture dist trees,
+# and the design rules over website/src.
 # Needs node on PATH (any version the checker's plain ESM runs on). Run: scripts/tests/test-website.sh
 set -uo pipefail
 
@@ -68,6 +69,28 @@ expect_fail "a dist without 404.html fails (not_found_handling: 404-page)" "$d" 
 
 node "$checker" "$work/does-not-exist" > "$work/out" 2>&1
 [[ $? -eq 2 ]]; check "a missing dist exits 2" $?
+
+# Design rules over website/src (#1178, #1184): no all-caps labels (sentence case, never `text-transform: uppercase`),
+# and every file that animates (`@keyframes`) also says what happens under `prefers-reduced-motion`.
+design_rules() { # design_rules <src dir>: prints each violation, returns 1 if any
+  local bad=0 file
+  if grep -rlE 'text-transform:[[:space:]]*uppercase' "$1"; then bad=1; fi
+  while IFS= read -r file; do
+    grep -q 'prefers-reduced-motion' "$file" || { echo "$file: @keyframes without a prefers-reduced-motion rule"; bad=1; }
+  done < <(grep -rl '@keyframes' "$1")
+  return $bad
+}
+
+design_rules "$here/../../website/src" > "$work/out" 2>&1
+check "website/src keeps the design rules (no uppercase labels, reduced motion beside every animation)" $?
+
+mkdir -p "$work/rules-caps" "$work/rules-motion"
+printf '.eyebrow { font-family: ui-monospace; text-transform: uppercase; }\n' > "$work/rules-caps/a.css"
+design_rules "$work/rules-caps" > "$work/out" 2>&1
+[[ $? -eq 1 ]] && grep -q 'a.css' "$work/out"; check "an uppercase label fails the design rules" $?
+printf '<style>@keyframes rise { to { opacity: 1 } }</style>\n' > "$work/rules-motion/b.astro"
+design_rules "$work/rules-motion" > "$work/out" 2>&1
+[[ $? -eq 1 ]] && grep -q 'b.astro' "$work/out"; check "an animation without a reduced-motion rule fails the design rules" $?
 
 [[ $failures -eq 0 ]] || { echo "$failures failure(s)"; exit 1; }
 echo "all passed"

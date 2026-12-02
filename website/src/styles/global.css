@@ -29,7 +29,7 @@ main {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: none;
 }
 
@@ -92,14 +92,14 @@ p {
   gap: var(--space-2);
   padding: 10px 20px;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--button-bg);
   color: var(--on-accent);
   font-weight: 600;
   font-size: 0.95rem;
 }
 
 .button:hover {
-  background: var(--accent-strong);
+  background: var(--button-bg-hover);
   text-decoration: none;
 }
 

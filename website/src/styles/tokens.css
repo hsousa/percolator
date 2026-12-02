@@ -24,6 +24,15 @@
   --accent-strong: var(--teal-700);
   --accent-soft: var(--teal-50);
   --on-accent: #ffffff;
+  /* Text-size accent and filled buttons: teal-600 on white is 4.1:1, below WCAG AA for body text. */
+  --accent-text: var(--teal-700);
+  --button-bg: var(--teal-700);
+  --button-bg-hover: var(--teal-900);
+  --ink: #0b1a1c;
+  --on-ink: #ffffff;
+  --band: #eef5f4;
+  --card: #ffffff;
+  --card-ring: rgba(10, 50, 50, 0.07);
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -56,5 +65,13 @@
     --accent-strong: var(--teal-200);
     --accent-soft: var(--teal-900);
     --on-accent: var(--roast-950);
+    --accent-text: var(--teal-400);
+    --button-bg: var(--teal-400);
+    --button-bg-hover: var(--teal-200);
+    --ink: var(--teal-400);
+    --on-ink: var(--roast-950);
+    --band: #0a1c1f;
+    --card: #102a2d;
+    --card-ring: rgba(255, 255, 255, 0.05);
   }
 }

@@ -1,0 +1,553 @@
+---
+import '../../styles/mac-ui.css';
+
+// Feature cards. Each crop is an HTML stand-in for a crop of a real capture (#1185); the crops are decorative
+// (aria-hidden): the card's heading and text carry the meaning.
+---
+
+<section class="band" id="features" aria-labelledby="features-title">
+  <div class="container">
+    <h2 id="features-title">Built around the agent,<br />not bolted on.</h2>
+    <p class="sub">
+      Everything an agent touches sits in the same window, so you can see what it ran, what it changed and what it's
+      looking at.
+    </p>
+    <div class="bento">
+      <article class="card wide side">
+        <div class="text">
+          <h3>A worktree for every idea.</h3>
+          <p>
+            Each session gets its own branch, checkout, terminals and layout. Agents split off child sessions for side
+            quests, and the sidebar keeps the family together.
+          </p>
+        </div>
+        <div class="crop sessions mac-ui" aria-hidden="true">
+          <div class="group">Definitely Shipping in 2027</div>
+          <div class="project"><i style="background:#f2b230"></i>Goose Alarm</div>
+          <div class="session"><span>⌂</span>Goose Alarm</div>
+          <div class="session selected"><span>⑂</span>louder-honk<em class="spinner"></em></div>
+          <div class="session child"><span>↳</span>snooze-shame<b class="badge">Approve</b></div>
+          <div class="session"><span>⑂</span>apple-watch-flap<em class="unread"></em></div>
+          <div class="project"><i style="background:#5b8def"></i>Pigeon Post API</div>
+          <div class="session"><span>⑂</span>pigeon-limits<b class="badge question">Question</b></div>
+        </div>
+      </article>
+
+      <article class="card narrow">
+        <h3>The agents you already pay for.</h3>
+        <p>Runs your own Claude Code and Codex, on your own accounts.</p>
+        <div class="crop menu mac-ui" aria-hidden="true">
+          <div class="item on"><span class="icon">✳</span>Claude Code<em>✓</em></div>
+          <div class="item"><span class="icon">❋</span>Codex</div>
+          <div class="separator"></div>
+          <div class="item dim">Default for new sessions…</div>
+        </div>
+      </article>
+
+      <article class="card half">
+        <h3>Read it before it ships.</h3>
+        <p>A diff for every session: all its work, just what's uncommitted, or one commit. Images show before and after.</p>
+        <div class="crop diff mac-ui" aria-hidden="true">
+          <div class="file"><b>HonkEngine.swift</b><span class="add">+42</span><span class="del">−3</span></div>
+          <div class="line del"><i>27</i>−    let maxHonk = 10</div>
+          <div class="line add"><i>27</i>+    let maxHonk = 11 // obviously</div>
+          <div class="line add"><i>28</i>+    honk.escalate(after: snoozes)</div>
+          <div class="file"><b>goose.png</b><span>Modified</span></div>
+          <div class="images">
+            <figure><span class="small">🪿</span><figcaption>Before</figcaption></figure>
+            <figure><span class="big">🪿</span><figcaption>After</figcaption></figure>
+          </div>
+        </div>
+      </article>
+
+      <article class="card half">
+        <h3>Agents check their own work.</h3>
+        <p>A real browser and iOS simulator in the window. The agent clicks around; you can watch or take over.</p>
+        <div class="crop browser mac-ui" aria-hidden="true">
+          <div class="url"><span>‹ ›</span><b>localhost:5173/check-in</b></div>
+          <div class="page">
+            <div class="site">🌿 Plant Therapist</div>
+            <div class="ask">How is the fern feeling today?</div>
+            <div class="moods"><u>Thriving</u><u class="hit">Dramatic</u><u>Crispy</u></div>
+            <i class="cursor"></i>
+          </div>
+        </div>
+      </article>
+
+      <article class="card narrow">
+        <h3>Builds take turns.</h3>
+        <p>Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.</p>
+        <div class="crop queue mac-ui" aria-hidden="true">
+          <div class="title">Build queue</div>
+          <div class="job"><span>Goose Alarm · test</span><b>Running</b></div>
+          <div class="progress"><i></i></div>
+          <div class="job"><span>Pigeon Post API · build</span><em>Next</em></div>
+          <div class="job"><span>Sock Ledger · test</span><em>Third</em></div>
+        </div>
+      </article>
+
+      <article class="card wide side">
+        <div class="text">
+          <h3>Every Mac you own, from any of them.</h3>
+          <p>
+            A small daemon runs on each Mac. Pair them once over an end-to-end encrypted link, and the Mac mini under the
+            desk is a click away.
+          </p>
+        </div>
+        <div class="crop menu hosts mac-ui" aria-hidden="true">
+          <div class="item on"><span class="icon">💻</span>This MacBook Pro<em>✓</em></div>
+          <div class="item"><span class="icon">🖥</span>Studio Mac<em class="ok">● Connected</em></div>
+          <div class="item"><span class="icon">🗄</span>mini-under-the-desk<em class="ok">● Connected</em></div>
+          <div class="separator"></div>
+          <div class="item dim">Pair a Mac…</div>
+        </div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<style>
+  .band {
+    background: var(--band);
+    padding: var(--space-24) 0;
+    margin-top: 110px;
+    scroll-margin-top: 56px;
+  }
+
+  h2 {
+    font-size: clamp(2rem, 4.8vw, 3.375rem);
+    line-height: 1.06;
+    letter-spacing: -0.025em;
+    margin: 0 0 14px;
+  }
+
+  .sub {
+    font-size: 1.25rem;
+    color: var(--text-secondary);
+    max-width: 640px;
+    margin: 0 0 44px;
+  }
+
+  .bento {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: var(--space-4);
+  }
+
+  .card {
+    background: var(--card);
+    border-radius: var(--radius-l);
+    padding: 28px;
+    min-height: 250px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px var(--card-ring);
+  }
+
+  .wide {
+    grid-column: span 4;
+  }
+
+  .narrow {
+    grid-column: span 2;
+  }
+
+  .half {
+    grid-column: span 3;
+  }
+
+  .side {
+    flex-direction: row;
+    align-items: center;
+    gap: 28px;
+  }
+
+  .side .text {
+    flex: 1;
+  }
+
+  h3 {
+    font-size: 1.5rem;
+    line-height: 1.16;
+    letter-spacing: -0.015em;
+    margin: 8px 0;
+  }
+
+  .card p {
+    color: var(--text-secondary);
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .crop {
+    margin-top: 22px;
+    background: var(--ui-bg);
+    border-radius: var(--radius-m);
+    box-shadow: var(--ui-shadow);
+    overflow: hidden;
+  }
+
+  .side .crop {
+    flex: 0 0 46%;
+    margin-top: 0;
+  }
+
+  u {
+    text-decoration: none;
+  }
+
+  /* Sessions */
+  .sessions {
+    background: var(--ui-side);
+    padding: 12px 10px;
+  }
+
+  .group {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ui-mute);
+    margin: 2px 6px 6px;
+  }
+
+  .project {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    font-weight: 600;
+    padding: 4px 6px;
+  }
+
+  .project i {
+    width: 13px;
+    height: 13px;
+    border-radius: 4px;
+  }
+
+  .session {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    padding: 4px 6px 4px 18px;
+    border-radius: 6px;
+    color: var(--ui-text-2);
+  }
+
+  .session span {
+    color: var(--ui-mute);
+    font-size: 11px;
+    width: 12px;
+  }
+
+  .session.selected {
+    background: var(--ui-select);
+  }
+
+  .session.child {
+    padding-left: 32px;
+  }
+
+  .session em,
+  .session b {
+    margin-left: auto;
+  }
+
+  /* Menus (providers, hosts) */
+  .menu {
+    padding: 6px;
+    margin-top: auto;
+  }
+
+  .narrow .menu {
+    margin-top: 22px;
+  }
+
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 10px;
+    border-radius: 6px;
+  }
+
+  .item.on {
+    background: var(--ui-blue);
+    color: #fff;
+  }
+
+  .item em {
+    margin-left: auto;
+    font-style: normal;
+    font-size: 12px;
+  }
+
+  .item .ok {
+    color: var(--ui-green);
+  }
+
+  .item.dim {
+    color: var(--ui-mute);
+    font-size: 12px;
+  }
+
+  .icon {
+    width: 16px;
+    text-align: center;
+  }
+
+  .separator {
+    height: 1px;
+    background: var(--ui-line);
+    margin: 4px 8px;
+  }
+
+  /* Diff */
+  .file {
+    display: flex;
+    gap: 10px;
+    padding: 8px 12px;
+    background: var(--ui-pane);
+    border-bottom: 0.5px solid var(--ui-line);
+    font-size: 12px;
+  }
+
+  .file b {
+    margin-right: auto;
+    font-weight: 600;
+  }
+
+  .file span {
+    color: var(--ui-mute);
+  }
+
+  .file .add {
+    color: var(--ui-green);
+  }
+
+  .file .del {
+    color: var(--ui-red);
+  }
+
+  .line {
+    padding: 0 12px;
+    white-space: pre;
+    font: 12px/1.6 ui-monospace, 'SF Mono', Menlo, monospace;
+    overflow: hidden;
+  }
+
+  .line i {
+    display: inline-block;
+    width: 24px;
+    color: var(--ui-mute);
+    font-style: normal;
+  }
+
+  .line.add {
+    background: var(--ui-add);
+  }
+
+  .line.del {
+    background: var(--ui-del);
+  }
+
+  .images {
+    display: flex;
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .images figure {
+    position: relative;
+    flex: 1;
+    margin: 0;
+    height: 84px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    background: repeating-conic-gradient(var(--ui-fill) 0 25%, var(--ui-bg) 0 50%) 0 0 / 14px 14px;
+    box-shadow: inset 0 0 0 0.5px var(--ui-line);
+  }
+
+  .images .small {
+    font-size: 26px;
+  }
+
+  .images .big {
+    font-size: 52px;
+  }
+
+  .images figcaption {
+    position: absolute;
+    bottom: 4px;
+    left: 6px;
+    font-size: 10px;
+    color: var(--ui-mute);
+  }
+
+  /* Browser */
+  .url {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 7px 10px;
+    background: var(--ui-pane);
+    border-bottom: 0.5px solid var(--ui-line);
+    font-size: 12px;
+    color: var(--ui-mute);
+  }
+
+  .url b {
+    flex: 1;
+    background: var(--ui-bg);
+    border-radius: 6px;
+    padding: 3px 8px;
+    color: var(--ui-text-2);
+    font-weight: 400;
+    box-shadow: inset 0 0 0 0.5px var(--ui-line);
+  }
+
+  /* The page in the browser is a website: it keeps its own light look in dark mode. */
+  .page {
+    position: relative;
+    padding: 18px;
+    background: linear-gradient(180deg, #f3faf3, #fff);
+    color: #1d1d1f;
+  }
+
+  .site {
+    font-weight: 700;
+    color: #2d6a3e;
+  }
+
+  .ask {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 8px 0 12px;
+  }
+
+  .moods {
+    display: flex;
+    gap: 8px;
+  }
+
+  .moods u {
+    border: 1px solid #cfe3d2;
+    border-radius: 20px;
+    padding: 5px 12px;
+    font-size: 12px;
+    background: #fff;
+  }
+
+  .moods u.hit {
+    background: #2d6a3e;
+    color: #fff;
+    border-color: #2d6a3e;
+  }
+
+  .cursor {
+    position: absolute;
+    left: 150px;
+    top: 96px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: rgba(47, 179, 172, 0.35);
+    box-shadow: 0 0 0 2px #2fb3ac;
+    animation: tap 2.4s ease-in-out infinite;
+  }
+
+  @keyframes tap {
+    0%,
+    60%,
+    100% {
+      transform: scale(1);
+    }
+    70% {
+      transform: scale(0.7);
+    }
+  }
+
+  /* Build queue */
+  .queue {
+    padding: 10px 14px;
+  }
+
+  .title {
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  .job {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 0;
+    font-size: 12px;
+  }
+
+  .job b {
+    color: var(--ui-green);
+    font-weight: 500;
+  }
+
+  .job em {
+    color: var(--ui-mute);
+    font-style: normal;
+  }
+
+  .progress {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--ui-tile);
+    overflow: hidden;
+  }
+
+  .progress i {
+    display: block;
+    height: 100%;
+    background: #2fb3ac;
+    transform-origin: 0 0;
+    animation: progress 4s ease-in-out infinite alternate;
+  }
+
+  @keyframes progress {
+    from {
+      transform: scaleX(0.15);
+    }
+    to {
+      transform: scaleX(0.85);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cursor,
+    .progress i {
+      animation: none !important;
+    }
+
+    .progress i {
+      transform: scaleX(0.4);
+    }
+  }
+
+  @media (max-width: 900px) {
+    .bento {
+      grid-template-columns: 1fr;
+    }
+
+    .wide,
+    .narrow,
+    .half {
+      grid-column: auto;
+    }
+
+    .side {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .side .crop {
+      flex: none;
+      margin-top: 22px;
+    }
+  }
+</style>

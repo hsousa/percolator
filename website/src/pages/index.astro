@@ -1,62 +1,14 @@
 ---
 import Base from '../layouts/Base.astro';
-import { downloadURL, url } from '../site';
+import Hero from '../components/home/Hero.astro';
+import ProductWindow from '../components/home/ProductWindow.astro';
+import Features from '../components/home/Features.astro';
+import Pocket from '../components/home/Pocket.astro';
 ---
 
 <Base>
-  <section class="hero">
-    <div class="container">
-      <img class="icon" src={url('favicon-192.png')} alt="" width="96" height="96" />
-      <h1>Let it <em>brew</em>.</h1>
-      <p class="lede prose">
-        Percolator is a native Mac IDE for coding agents. Projects, sessions, terminals and git in one window, with
-        your agents working in the background.
-      </p>
-      <p><a class="button" href={downloadURL}>Download for Mac</a></p>
-      <p class="note">Requires macOS 27.</p>
-    </div>
-  </section>
-
-  <section id="features" class="section">
-    <div class="container">
-      <h2>Features</h2>
-      <p class="prose">More on what it does is on its way.</p>
-    </div>
-  </section>
-
-  <section id="iphone" class="section">
-    <div class="container">
-      <h2>iPhone</h2>
-      <p class="prose">An iPhone app to follow your sessions and answer your agents is coming soon.</p>
-    </div>
-  </section>
+  <Hero />
+  <ProductWindow />
+  <Features />
+  <Pocket />
 </Base>
-
-<style>
-  .hero {
-    padding: var(--space-24) 0 var(--space-16);
-  }
-
-  .icon {
-    display: block;
-    margin-bottom: var(--space-6);
-  }
-
-  h1 em {
-    font-family: var(--font-serif);
-    font-style: italic;
-    font-weight: 600;
-    color: var(--accent);
-  }
-
-  .note {
-    color: var(--text-secondary);
-    font-size: 0.85rem;
-  }
-
-  .section {
-    padding: var(--space-16) 0;
-    border-top: 1px solid var(--border);
-    scroll-margin-top: 56px;
-  }
-</style>

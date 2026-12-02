@@ -9,7 +9,8 @@ export default defineConfig({
   base: '/percolator',
   trailingSlash: 'always',
   outDir: './dist/percolator',
-  build: { format: 'directory' },
+  // Stylesheets inlined: a few KB per page, and no render-blocking request before first paint.
+  build: { format: 'directory', inlineStylesheets: 'always' },
   output: 'static',
   devToolbar: { enabled: false },
 });

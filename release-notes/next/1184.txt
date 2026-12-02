@@ -1,0 +1,1 @@
+INTERNAL: Built the website's home page to the A2 · Brewed design: "Let it brew." hero, a product window that replays an agent turn, feature cards and the iPhone section, light and dark, Lighthouse 100. (#1184)

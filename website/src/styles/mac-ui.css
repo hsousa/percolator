@@ -1,0 +1,96 @@
+/* Colours of the HTML stand-ins for app captures (hero window, feature card crops, lock screen): macOS system colours,
+   light and dark, a shade deeper where the system one misses 4.5:1 on its background (Lighthouse audits the stand-ins'
+   text even though they are aria-hidden). They go once the capture script (#1185) supplies real images. */
+.mac-ui {
+  --ui-bg: #ffffff;
+  --ui-side: #ececf0;
+  --ui-bar: #fafafa;
+  --ui-pane: #f5f5f7;
+  --ui-text: #1d1d1f;
+  --ui-text-2: #3a3a3c;
+  --ui-mute: #5f5f64;
+  --ui-line: rgba(0, 0, 0, 0.1);
+  --ui-fill: #f0f0f2;
+  --ui-tile: #e8e8ed;
+  --ui-ask: #fffaf0;
+  --ui-blue: #0062cc;
+  --ui-select: rgba(0, 122, 255, 0.16);
+  --ui-green: #1d7533;
+  --ui-red: #d70015;
+  --ui-orange: #c76a00;
+  --ui-indigo: #5856d6;
+  --ui-add: #e7f6ea;
+  --ui-del: #fdecec;
+  --ui-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 12px 30px -12px rgba(10, 50, 50, 0.25);
+  color: var(--ui-text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  letter-spacing: 0;
+  text-align: left;
+}
+
+@media (prefers-color-scheme: dark) {
+  .mac-ui {
+    --ui-bg: #1e1e1e;
+    --ui-side: #2a2a2d;
+    --ui-bar: #252527;
+    --ui-pane: #202022;
+    --ui-text: #ececee;
+    --ui-text-2: #d1d1d6;
+    --ui-mute: #98989d;
+    --ui-line: rgba(255, 255, 255, 0.1);
+    --ui-fill: #2c2c2e;
+    --ui-tile: #3a3a3c;
+    --ui-ask: #2f2a1f;
+    --ui-blue: #0a6ad8;
+    --ui-select: rgba(10, 132, 255, 0.3);
+    --ui-green: #30d158;
+    --ui-red: #ff6961;
+    --ui-orange: #ff9f0a;
+    --ui-indigo: #7d7aff;
+    --ui-add: #12331d;
+    --ui-del: #3d1a1a;
+    --ui-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 12px 30px -12px rgba(0, 0, 0, 0.6);
+  }
+}
+
+/* Status glyphs shared by the window's sidebar and the sessions crop. */
+.mac-ui .spinner {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--ui-blue) 25%, transparent);
+  border-top-color: var(--ui-blue);
+  animation: mac-ui-spin 1s linear infinite;
+}
+
+.mac-ui .unread {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-blue);
+}
+
+.mac-ui .badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  border-radius: 8px;
+  padding: 1px 6px;
+  background: #b25e00;
+}
+
+.mac-ui .badge.question {
+  background: #5856d6;
+}
+
+@keyframes mac-ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mac-ui .spinner {
+    animation: none !important;
+  }
+}

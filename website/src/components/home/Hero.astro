@@ -42,29 +42,55 @@ const version = latestVersion('mac');
 </section>
 
 <script>
-  // Randomised bubbles: four, each in its own horizontal lane (so two never overlap), re-rolled (size, spot in the lane,
-  // speed) every time it finishes a rise. Skipped under reduced motion (the static quartet stays); paused off screen.
+  // Randomised bubbles: four, each in its own horizontal lane (so two never overlap). Each rise is one Web Animation;
+  // only when it has finished (bubble invisible) does the bubble get a new size, spot in its lane and speed, and a new
+  // rise starts. Never re-time a running CSS animation: changing its duration jumps its progress (#1203). Skipped under
+  // reduced motion (the static quartet stays); paused off screen.
   const column = document.querySelector<HTMLElement>('.bubbles');
   if (column && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const lanes = 4;
     const lane = 0.09; // em; lane width, a bubble (max .09em) always fits inside its own
-    const roll = (bubble: HTMLElement, index: number) => {
+    const keyframes: Keyframe[] = [
+      { transform: 'translateY(0)', opacity: 0, easing: 'ease-in' },
+      { opacity: 1, offset: 0.15 },
+      { opacity: 1, offset: 0.6 },
+      { transform: 'translateY(-0.7em)', opacity: 0 },
+    ];
+    const running = new Set<Animation>();
+    let visible = true;
+    const rise = (bubble: HTMLElement, index: number, delay = 0) => {
       const size = 0.05 + Math.random() * 0.04;
       bubble.style.setProperty('--s', `${size}em`);
       bubble.style.setProperty('--x', `${0.02 + index * lane + Math.random() * (lane - size)}em`);
-      bubble.style.setProperty('--d', `${3.4 + Math.random() * 1.6}s`);
+      const animation = bubble.animate(keyframes, {
+        duration: 3400 + Math.random() * 1600,
+        delay,
+        fill: 'backwards',
+      });
+      running.add(animation);
+      if (!visible) animation.pause();
+      animation.onfinish = () => {
+        running.delete(animation);
+        animation.cancel();
+        rise(bubble, index);
+      };
     };
+    column.classList.add('live');
     column.replaceChildren();
     for (let index = 0; index < lanes; index++) {
       const bubble = document.createElement('i');
-      roll(bubble, index);
-      // Staggered start: neighbouring lanes begin a quarter apart, so the column is never one clump.
-      bubble.style.setProperty('--dl', `${-(index * 1.1 + Math.random() * 0.4)}s`);
-      bubble.addEventListener('animationiteration', () => roll(bubble, index));
       column.append(bubble);
+      // Staggered start: neighbouring lanes begin about a quarter apart, so the column is never one clump.
+      rise(bubble, index, -(index * 1100 + Math.random() * 400));
     }
     new IntersectionObserver((entries) => {
-      for (const entry of entries) column.classList.toggle('offscreen', !entry.isIntersecting);
+      for (const entry of entries) {
+        visible = entry.isIntersecting;
+        for (const animation of running) {
+          if (visible) animation.play();
+          else animation.pause();
+        }
+      }
     }).observe(column);
   }
 </script>
@@ -107,7 +133,7 @@ const version = latestVersion('mac');
   /* Bubbles rise in the clear space right of the headline's full stop, echoing the icon's "p". They sit over no glyph
      and are clipped at the top only (the cap line, so they never reach the eyebrow); the sides and bottom are open, so
      nothing gets a hard edge. Each bubble's size (--s), position (--x, in its own lane), duration (--d) and delay
-     (--dl) are variables: the markup carries a fixed fallback, the script re-rolls them on every rise. */
+     (--dl) are variables: the markup carries a fixed CSS-animated fallback; the script drives each rise itself. */
   .stop {
     position: relative;
   }
@@ -134,8 +160,9 @@ const version = latestVersion('mac');
     animation: rise var(--d, 3.6s) ease-in var(--dl, 0s) infinite;
   }
 
-  .bubbles.offscreen :global(i) {
-    animation-play-state: paused;
+  /* With script, each rise is a Web Animation (Hero script); the CSS loop is the no-JS fallback only. */
+  .bubbles.live :global(i) {
+    animation: none;
   }
 
   @keyframes rise {

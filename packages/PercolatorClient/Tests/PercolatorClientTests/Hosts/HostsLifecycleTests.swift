@@ -3,8 +3,9 @@ import Testing
 import PercolatorProtocol
 @testable import PercolatorClient
 
-/// A mobile client's connections (#428): closed in the background, back with a fresh hello snapshot in the foreground,
-/// reconnected at once when the network path changes.
+/// A mobile client's connections (#428): kept open in the background, reporting `background` (#1196), checked and
+/// reported `active` in the foreground; a link lost in the background is parked until the foreground; reconnected at once
+/// when the network path changes.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct HostsLifecycleTests {
     @MainActor private final class Fixture {
         let harness = HostsStoreTests.Harness()
@@ -13,11 +14,12 @@ import PercolatorProtocol
         let host: RemoteHost
         let hosts: HostsStore
         let lifecycle: HostsLifecycle
+        let clock = ManualClock()
 
         init() throws {
             host = try harness.registry.add(name: "A", url: HostFixtures.url("a"))
             hosts = HostsStore(local: nil, registry: harness.registry, sleep: harness.gate.sleeper, connectorFactory: harness.box.factory)
-            lifecycle = HostsLifecycle(hosts: hosts, paths: paths.stream, wakes: wakes.stream)
+            lifecycle = HostsLifecycle(hosts: hosts, paths: paths.stream, wakes: wakes.stream, reportsPresence: true, clock: clock)
         }
 
         var connector: WaitingConnector { harness.box.connector(host.id) }
@@ -41,31 +43,147 @@ import PercolatorProtocol
         if case .blocked = store.connection { true } else { false }
     }
 
+    /// The presence reports `link` carried, in order.
+    private func reports(_ link: ScriptedLink) -> [ClientActivityState] {
+        DaemonStoreActivityTests.sent(link).map(\.state)
+    }
+
+    /// #1196: the background keeps the link and tells the host; the foreground checks the same link and says `active`,
+    /// with no new connect.
     @Test(.timeLimit(.minutes(1)))
-    func backgroundClosesAndForegroundResyncsFromANewHello() async throws {
+    func backgroundKeepsTheLinkAndForegroundChecksIt() async throws {
         let fixture = try Fixture()
-        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", sessions: [HostFixtures.session("old", host: "a")], seq: 3))
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3))
         fixture.connector.enqueue(first)
         fixture.lifecycle.start()
         await waitUntil { isConnected(fixture.store) }
+        await fixture.store.activitySettled()
+        #expect(reports(first) == [.active])
 
         await fixture.lifecycle.enterBackground()
         #expect(fixture.lifecycle.inBackground)
-        #expect(fixture.store.link == nil)
-        #expect(first.closed)
+        #expect(!first.closed)
+        #expect(isConnected(fixture.store))
+        #expect(reports(first) == [.active, .background], "the background is reported before it returns")
 
-        let second = ScriptedLink(welcome: HostFixtures.welcome(host: "a", sessions: [HostFixtures.session("new", host: "a")], seq: 9))
-        fixture.connector.enqueue(second)
         fixture.lifecycle.enterForeground()
         #expect(!fixture.lifecycle.inBackground)
+        #expect(await waitFor { first.checkCount == 1 })
+        await fixture.store.activitySettled()
+        #expect(reports(first) == [.active, .background, .active])
+        #expect(!first.closed)
+        #expect(fixture.connector.attempts == 1, "no new connect")
+        await fixture.cleanUp()
+    }
+
+    /// A kept host that doesn't answer the background report (a half-dead link) holds the background only
+    /// `reportWait`: past it the parked hosts' stops and the app's background time aren't held up.
+    @Test(.timeLimit(.minutes(1)))
+    func anUnansweredBackgroundReportHoldsTheBackgroundOnlyBriefly() async throws {
+        let fixture = try Fixture()
+        let hold = Hold()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3), beforeAnswering: { request in
+            if case .clientActivity(let params) = request, params.state == .background { await hold.arrive() }
+        })
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        await fixture.store.activitySettled()
+
+        let background = Task { await fixture.lifecycle.enterBackground() }
+        // Released on cancellation too: a time limit must be able to end an `enterBackground` that never returns.
+        await withTaskCancellationHandler {
+            await hold.arrived()
+            await fixture.clock.waitForSleepers()
+            fixture.clock.advance(by: HostsLifecycle.reportWait)
+            await background.value
+        } onCancel: {
+            hold.release()
+        }
+        #expect(reports(first) == [.active, .background])
+        hold.release()
+        await fixture.cleanUp()
+    }
+
+    /// A link that died while the app was suspended is found on return and redialled at once; the new link hears `active`.
+    @Test(.timeLimit(.minutes(1)))
+    func aLinkFoundDeadOnReturnIsRedialled() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3))
+        first.answersChecks = false
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        await fixture.lifecycle.enterBackground()
+
+        let second = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 9))
+        fixture.connector.enqueue(second)
+        fixture.lifecycle.enterForeground()
         await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 9 }
-        #expect(fixture.store.sessions.map(\.name) == ["new"])
+        #expect(first.closed)
+        await fixture.store.activitySettled()
+        #expect(reports(second) == [.active])
+        await fixture.cleanUp()
+    }
+
+    /// A link lost while in the background (the host's limit, a network change) is never redialled there: the host is
+    /// parked and the foreground starts it again.
+    @Test(.timeLimit(.minutes(1)))
+    func aLinkLostInTheBackgroundIsParkedUntilTheForeground() async throws {
+        let fixture = try Fixture()
+        let first = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 3))
+        fixture.connector.enqueue(first)
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        await fixture.lifecycle.enterBackground()
+
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 9)))
+        first.drop()
+        // `connection` first: `isRunning` alone is not observed.
+        await waitUntil { fixture.store.connection == .connecting && !fixture.store.isRunning }
+        await fixture.hosts.connection(for: fixture.host.ref)?.idle()
+        #expect(fixture.connector.attempts == 1, "no redial in the background")
+
+        fixture.lifecycle.enterForeground()
+        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 9 }
+        await fixture.cleanUp()
+    }
+
+    /// A host not connected when the app leaves (still dialling, backing off) is parked: nothing dials in the background.
+    @Test(.timeLimit(.minutes(1)))
+    func aHostNotConnectedAtTheBackgroundIsParked() async throws {
+        let fixture = try Fixture()
+        fixture.connector.enqueue(failure: URLError(.cannotConnectToHost))
+        fixture.lifecycle.start()
+        await waitUntil { fixture.store.connection == .reconnecting(attempt: 1) }
+        await fixture.lifecycle.enterBackground()
+        #expect(!fixture.store.isRunning)
+
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
+        fixture.lifecycle.enterForeground()
+        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 2 }
+        await fixture.cleanUp()
+    }
+
+    /// A host paired while the app is in front hears it is in use once it connects.
+    @Test(.timeLimit(.minutes(1)))
+    func aHostAddedLaterHearsThePresence() async throws {
+        let fixture = try Fixture()
+        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 1)))
+        fixture.lifecycle.start()
+        await waitUntil { isConnected(fixture.store) }
+        let other = try fixture.hosts.addHost(name: "B", url: HostFixtures.url("b"))
+        let link = ScriptedLink(welcome: HostFixtures.welcome(host: "b", seq: 1))
+        fixture.harness.box.connector(try #require(other.remote).id).enqueue(link)
+        let store = other.store
+        await waitUntil { isConnected(store) }
+        await store.activitySettled()
+        #expect(reports(link) == [.active])
         await fixture.cleanUp()
     }
 
     /// A scene phase handler can't await: `sceneEnteredBackground` marks the background before it returns, so a
-    /// foreground right after (before the links finish closing) still starts them again, never leaving every host
-    /// stopped in the foreground.
+    /// foreground right after (before the background report went out) leaves the host in use, never backgrounded.
     @Test(.timeLimit(.minutes(1)))
     func aForegroundRightAfterABackgroundStartsTheHostsAgain() async throws {
         let fixture = try Fixture()
@@ -76,13 +194,13 @@ import PercolatorProtocol
 
         let closing = fixture.lifecycle.sceneEnteredBackground()
         #expect(fixture.lifecycle.inBackground)
-        let second = ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 9))
-        fixture.connector.enqueue(second)
         fixture.lifecycle.enterForeground()
         await closing.value
         #expect(!fixture.lifecycle.inBackground)
-        #expect(first.closed)
-        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 9 }
+        #expect(!first.closed)
+        #expect(isConnected(fixture.store))
+        await fixture.store.activitySettled()
+        #expect(reports(first).last == .active, "the foreground's report is the last word")
         await fixture.cleanUp()
     }
 
@@ -331,7 +449,7 @@ import PercolatorProtocol
         await waitUntil { fixture.lifecycle.handledPaths == 2 }
         await fixture.hosts.connection(for: fixture.host.ref)?.idle()
         #expect(fixture.connector.attempts == attempts)
-        #expect(fixture.store.link == nil)
+        #expect(fixture.store.link != nil, "the kept link is left as it is")
         await fixture.cleanUp()
     }
 
@@ -386,6 +504,8 @@ import PercolatorProtocol
         fixture.connector.enqueue(link)
         let hold = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
         await waitUntil { isConnected(fixture.store) }
+        await fixture.store.activitySettled()
+        #expect(reports(link) == [.background], "an answer's link never counts as the app in front")
         await hold.release()
         #expect(link.closed)
         #expect(fixture.store.link == nil)
@@ -437,8 +557,8 @@ import PercolatorProtocol
         await fixture.cleanUp()
     }
 
-    /// Answered from a banner in the foreground, then the app went to the background at once: the answer's link stays
-    /// until it is released (else the ack is lost), and is closed then.
+    /// Answered from a banner in the foreground, then the app went to the background at once: the link stays through
+    /// the release too (a kept link, #1196), and the foreground finds it.
     @Test(.timeLimit(.minutes(1)))
     func aHeldLinkOutlivesTheAppGoingToTheBackground() async throws {
         let fixture = try Fixture()
@@ -449,13 +569,13 @@ import PercolatorProtocol
         let hold = try #require(fixture.lifecycle.holdLink(fixture.host.ref))
         await fixture.lifecycle.enterBackground()
         #expect(isConnected(fixture.store))
-        #expect(!link.closed)
         await hold.release()
-        #expect(link.closed)
+        #expect(!link.closed)
 
-        fixture.connector.enqueue(ScriptedLink(welcome: HostFixtures.welcome(host: "a", seq: 2)))
         fixture.lifecycle.enterForeground()
-        await waitUntil { isConnected(fixture.store) && fixture.store.lastSeq == 2 }
+        #expect(await waitFor { link.checkCount == 1 })
+        #expect(isConnected(fixture.store))
+        #expect(fixture.connector.attempts == 1)
         await fixture.cleanUp()
     }
 

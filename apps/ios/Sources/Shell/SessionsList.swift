@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The shown host's projects and sessions (#434), as the Mac sidebar lists them: one host at a time (the host button
 /// switches), the daemon's order and groups, the same row views. A host that isn't connected shows its state instead
-/// of its last-known sessions. Title = host name, subtitle = its status line.
+/// of its sessions, unless it dials back in after this scene showed them (they stay, live again once it connects).
+/// Title = host name, subtitle = its status line.
 struct SessionsList: View {
     let host: HostConnection
     let hosts: HostsStore
@@ -15,6 +16,8 @@ struct SessionsList: View {
     let device: String
     /// The list shows beside its detail. The shell says so: a split view's sidebar column reports a compact size class.
     let besideDetail: Bool
+    /// The host's state replaces its sessions (the shell's rule: a host dialling back in keeps the list it showed).
+    let showsState: Bool
     /// A project header's `+` (#1083): New Session on that project.
     let newSession: (ProjectID) -> Void
     /// The row menu's Rename…, Fork… and Archive (#1084, the shell's palette).
@@ -39,7 +42,7 @@ struct SessionsList: View {
     var body: some View {
         let header = HostHeaderModel(host)
         Group {
-            if header.state.replacesContent {
+            if showsState {
                 HostStateContent(host: host, hosts: hosts, state: header.state, device: device)
             } else {
                 list(conflict: conflictText(header.state))

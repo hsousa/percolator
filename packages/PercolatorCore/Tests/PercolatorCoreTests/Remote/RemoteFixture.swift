@@ -66,7 +66,8 @@ struct RemoteFixture {
     }
 
     /// The hello deadlines run on `clock` (15 s each by default); the gate's send timeout on `sendClock`, so a test of the
-    /// deadlines counts their sleepers only. `beforeAdmission` runs before a remote connection's
+    /// deadlines counts their sleepers only; the server's own timers (stream stops, a backgrounded phone's limit) on
+    /// `serverClock`. `beforeAdmission` runs before a remote connection's
     /// device is recorded on it. `bind`/`port` are the configuration the service starts with; `makeHostKey` defaults to
     /// `HostKeyStore` under the temp directory. `serverHandler` replaces `handler` as what the server routes to (a real
     /// `RequestHandler`, say); `handler` then records nothing.
@@ -87,7 +88,7 @@ struct RemoteFixture {
         simulatorLanes: SimulatorLanes? = nil, simulatorStates: (any SimulatorStateSubscribing)? = nil,
         browserMedia: BrowserMedia? = nil, videoStreams: VideoStreamIDs? = nil,
         serverHandler: (any RequestHandling)? = nil, persons: PersonConnections? = nil,
-        sendClock: any Clock<Duration> = ContinuousClock(),
+        sendClock: any Clock<Duration> = ContinuousClock(), serverClock: any Clock<Duration> = ContinuousClock(),
         pushRelays: @escaping @Sendable () -> [String] = { [PushRelay.defaultOrigin] }
     ) async throws {
         temp = try TempDir()
@@ -124,7 +125,8 @@ struct RemoteFixture {
             socketPath: temp.url.appending(path: "d.sock"), handler: serverHandler ?? handler, hub: hub, conversations: conversations, terminals: terminals,
             diffs: diffs, files: files, ports: ports, slots: slots, notifications: notifications, remote: remote, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates,
-            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, persons: persons, beforeAdmission: seam
+            browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, persons: persons, clock: serverClock,
+            beforeAdmission: seam
         )
     }
 

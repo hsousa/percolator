@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import PercolatorProtocol
 
 /// The network as a mobile client cares about it: reachable over which interfaces.
 public enum NetworkPath: Equatable, Sendable {
@@ -10,9 +11,12 @@ public enum NetworkPath: Equatable, Sendable {
 }
 
 /// Drives a mobile client's host connections (#428, ADR 0002):
-/// - background: every link closed cleanly; foreground: those hosts start again (each store resyncs from its new hello
-///   snapshot). A host refused for good (`.blocked`: changed key, denied pairing) is left as it is, so coming back
-///   never asks it again: it waits for the person.
+/// - background (#1196): a connected link stays open (iOS suspends it) and its host hears `background` (it pushes again
+///   and tolerates the silence, closing the link after its limit); every other host is stopped (parked). A kept link
+///   lost in the background is parked too: nothing dials there. Foreground: every kept link is checked (a dead one is
+///   redialled at once), the parked hosts start again, and every host hears `active`. A host refused for good
+///   (`.blocked`: changed key, denied pairing) is left as it is, so coming back never asks it again: it waits for the
+///   person. Presence is reported only with `reportsPresence` (iOS; the Mac's reporter owns it there).
 /// - network: an interface the links may be bound to went away -> every remote reconnects at once (skipping backoff);
 ///   the network back after an outage -> every remote not connected reconnects at once. A host that is blocked or
 ///   showing a pairing code is never torn down by either. The first path seen is only the baseline.
@@ -22,6 +26,8 @@ public enum NetworkPath: Equatable, Sendable {
 ///   remote waiting to redial (`reconnectNow`).
 @MainActor @Observable
 public final class HostsLifecycle {
+    /// How long `enterBackground` waits for the kept hosts to take the `background` report.
+    public static let reportWait: Duration = .seconds(2)
     public private(set) var inBackground = false
     /// Paths received so far (lets tests wait for one).
     private(set) var handledPaths = 0
@@ -34,8 +40,12 @@ public final class HostsLifecycle {
 
     @ObservationIgnored private weak var hosts: HostsStore?
     @ObservationIgnored private var seen = Seen.nothing
-    /// The hosts `enterBackground` stopped (the ones `enterForeground` starts).
+    /// The hosts stopped for the background (the ones `enterForeground` starts).
     @ObservationIgnored private var parked: [HostRef] = []
+    /// Each kept link's watch for its loss in the background.
+    @ObservationIgnored private var keptWatches: [HostRef: Task<Void, Never>] = [:]
+    @ObservationIgnored private let reportsPresence: Bool
+    @ObservationIgnored private let clock: any Clock<Duration>
     /// Background answers under way per host (`holdLink`).
     @ObservationIgnored private var holds: [HostRef: Int] = [:]
     @ObservationIgnored private var pathTask: Task<Void, Never>?
@@ -43,8 +53,13 @@ public final class HostsLifecycle {
 
     /// `wakes`: one element each time the machine woke from sleep (the Mac app; iOS has none, its foreground
     /// reconnects instead).
-    public init(hosts: HostsStore, paths: AsyncStream<NetworkPath>, wakes: AsyncStream<Void> = AsyncStream { $0.finish() }) {
+    public init(
+        hosts: HostsStore, paths: AsyncStream<NetworkPath>, wakes: AsyncStream<Void> = AsyncStream { $0.finish() },
+        reportsPresence: Bool = false, clock: any Clock<Duration> = ContinuousClock()
+    ) {
+        self.clock = clock
         self.hosts = hosts
+        self.reportsPresence = reportsPresence
         wakeTask = Task { [weak self] in
             for await _ in wakes {
                 guard let self, !Task.isCancelled else { return }
@@ -62,12 +77,14 @@ public final class HostsLifecycle {
     isolated deinit {
         pathTask?.cancel()
         wakeTask?.cancel()
+        for watch in keptWatches.values { watch.cancel() }
     }
 
     /// Starts every host (launch). Launched in the background (#1130: iOS woke the app for a notification action or a
     /// silent push, no scene) it starts none: every host is parked as `enterBackground` leaves them, so the foreground
     /// starts them and a background answer holds only its own host's link (`holdLink`).
     public func start(inBackground: Bool = false) {
+        report(inBackground ? .background : .active)
         guard inBackground else {
             hosts?.startAll()
             return
@@ -76,54 +93,111 @@ public final class HostsLifecycle {
         parked = hosts?.hosts.map(\.ref) ?? []
     }
 
-    /// One notification answer's use of `ref`'s link (#1130). In the background the link is started for it and closed
-    /// again by the last release (the daemon then never holds a half-open phone link, which would count the phone as
-    /// in the foreground and hold back its pushes); the foreground starts it as usual. In the foreground, or once the
+    private func report(_ state: ClientActivityState) {
+        guard reportsPresence else { return }
+        hosts?.presence = ClientActivityParams(state: state)
+    }
+
+    /// One notification answer's use of `ref`'s link (#1130). In the background a parked host's link is started for it
+    /// (reporting `background`) and closed again by the last release; a kept link is just used. The foreground starts
+    /// it as usual. In the foreground, or once the
     /// app came back meanwhile, a hold changes nothing. nil: no such host, or one that is blocked or awaiting pairing
     /// (never dialled unasked).
     public func holdLink(_ ref: HostRef) -> HostLinkHold? {
         guard let connection = hosts?.connection(for: ref), !Self.isBlocked(connection) else { return nil }
         if case .awaitingPairing = connection.status { return nil }
         holds[ref, default: 0] += 1
-        if inBackground { connection.start() }
+        if inBackground, parked.contains(ref) { connection.start() }
         return HostLinkHold { [weak self] in await self?.release(ref) }
     }
 
     private func release(_ ref: HostRef) async {
         let left = (holds[ref] ?? 1) - 1
         holds[ref] = left > 0 ? left : nil
-        guard left <= 0, inBackground, let connection = hosts?.connection(for: ref) else { return }
+        guard left <= 0, inBackground, parked.contains(ref), let connection = hosts?.connection(for: ref) else { return }
         await connection.stop().value
     }
 
-    /// Closes every host's link but a blocked one's (the state stays visible) or one a notification answer holds (closed
-    /// by its release). Returns once they are closed.
+    /// Keeps every connected link (its host hears `background`) and stops every other host but a blocked one (the state
+    /// stays visible) or one a notification answer holds (stopped by its release). Returns once the kept hosts took the
+    /// report (at most `reportWait`: a half-dead link must not hold the app's background time) and the stops are done.
     public func enterBackground() async {
         guard !inBackground, let hosts else { return }
         inBackground = true
+        report(.background)
         let unblocked = hosts.hosts.filter { !Self.isBlocked($0) }
-        parked = unblocked.map(\.ref)
-        // A link a notification answer holds stays until its last release closes it (#1130).
-        let stopping = unblocked.filter { holds[$0.ref] == nil }
+        let kept = unblocked.filter { Self.isConnected($0) }
+        parked = unblocked.filter { !Self.isConnected($0) }.map(\.ref)
+        for connection in kept { watch(connection) }
+        // A link a notification answer holds stays until its last release stops it (#1130).
+        let stopping = unblocked.filter { !Self.isConnected($0) && holds[$0.ref] == nil }
         // Every stop asked for before any is awaited: an `enterForeground` meanwhile comes after all of them.
         let stops = stopping.map { $0.stop() }
+        await reportsSettled(kept.map(\.store))
         for stop in stops { await stop.value }
+    }
+
+    /// Returns once every store's queued reports ran, or after `reportWait`.
+    private func reportsSettled(_ stores: [DaemonStore]) async {
+        guard !stores.isEmpty else { return }
+        let (done, continuation) = AsyncStream.makeStream(of: Void.self)
+        let settling = Task {
+            for store in stores { await store.activitySettled() }
+            continuation.yield()
+        }
+        let timer = Task { [clock] in
+            try? await clock.sleep(for: Self.reportWait)
+            continuation.yield()
+        }
+        for await _ in done { break }
+        timer.cancel()
+        settling.cancel()
+    }
+
+    /// Parks a kept link's host once its link is lost in the background (the host's limit closed it, the network
+    /// changed): the store would otherwise redial while suspended.
+    private func watch(_ connection: HostConnection) {
+        let ref = connection.ref
+        keptWatches[ref]?.cancel()
+        keptWatches[ref] = Task { [weak self] in
+            for await connected in Observations({ Self.isConnected(connection) || Self.isBlocked(connection) }) {
+                guard let self, !Task.isCancelled, self.inBackground else { return }
+                guard !connected else { continue }
+                self.keptWatches[ref] = nil
+                if !self.parked.contains(ref) { self.parked.append(ref) }
+                if self.holds[ref] == nil { connection.stop() }
+                return
+            }
+        }
     }
 
     /// `enterBackground` from a synchronous caller (a scene phase handler). Runs at once up to its first suspension, so
     /// `inBackground` is set before this returns: an `enterForeground` right after starts the hosts again (a plain `Task`
-    /// would run later and stop every host while in the foreground). The task ends once the links are closed.
+    /// would run later and stop every host while in the foreground). The task ends once the reports went out and the
+    /// parked hosts stopped.
     @discardableResult
     public func sceneEnteredBackground() -> Task<Void, Never> {
         Task.immediate { await self.enterBackground() }
     }
 
-    /// Starts the hosts `enterBackground` stopped; otherwise nothing changes.
+    /// Tells every host the app is in use, checks every kept link (a dead one is redialled at once) and starts the parked
+    /// hosts; otherwise nothing changes.
     public func enterForeground() {
         guard inBackground else { return }
         inBackground = false
+        report(.active)
+        for watch in keptWatches.values { watch.cancel() }
+        keptWatches = [:]
         let refs = parked
         parked = []
+        for connection in hosts?.remotes ?? [] where !refs.contains(connection.ref) && !Self.isBlocked(connection) {
+            if Self.isConnected(connection) {
+                Self.check(connection)
+            } else if connection.store.isRunning {
+                // A kept link lost just before the return, its watch not run yet: redial now, not after the backoff.
+                connection.store.reconnectNow()
+            }
+        }
         for ref in refs { hosts?.connection(for: ref)?.start() }
     }
 
@@ -195,6 +269,10 @@ public final class HostsLifecycle {
             if !includingConnected, case .connected = connection.store.connection { continue }
             connection.reconnect()
         }
+    }
+
+    private static func isConnected(_ connection: HostConnection) -> Bool {
+        if case .connected = connection.store.connection { true } else { false }
     }
 
     private static func isBlocked(_ connection: HostConnection) -> Bool {

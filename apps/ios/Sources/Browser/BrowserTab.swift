@@ -289,7 +289,8 @@ private struct BrowserTabToolbar: View {
 
 /// The page as video (#317 on the Mac): holds a `HostScope.browserMedia` lease for `key` while shown, taken once the
 /// view has a size (the budget is its backing pixels), from the first non-zero geometry and again on every appear.
-/// Never sends `browser.geometry`: a remote viewer doesn't resize the page. A blank tab shows the dev servers.
+/// Never sends `browser.geometry`: a remote viewer doesn't resize the page. A blank tab shows the dev servers. The lease
+/// goes once `VideoGrace` ends (the app stayed in the background, #1196) and comes back with it.
 private struct BrowserTabMedia: View {
     let key: BrowserTabKey
     let session: Session
@@ -298,6 +299,7 @@ private struct BrowserTabMedia: View {
     let restartRequests: Int
     let report: @MainActor (String) -> Void
     @Environment(\.displayScale) private var displayScale
+    @Environment(VideoGrace.self) private var grace: VideoGrace?
     @State private var lease: SessionLease<BrowserMediaSession>?
     @State private var size: CGSize = .zero
     @State private var viewport = BrowserRemoteViewport()
@@ -325,18 +327,25 @@ private struct BrowserTabMedia: View {
         })
         .onAppear { attachIfNeeded() }
         .onChange(of: restartRequests) { lease?.session.start() }  // no-op while running
+        .onChange(of: grace?.live ?? true) { _, live in
+            if live { attachIfNeeded() } else { detach() }
+        }
         .onDisappear {
             restarts.cancel()
             keyboardShown = false
-            guard let lease else { return }
-            self.lease = nil
-            lease.release()
-            if scope.browserMedia.existing(key) == nil { scope.browserMediaDecoders.forget(key) }
+            detach()
         }
     }
 
+    private func detach() {
+        guard let lease else { return }
+        self.lease = nil
+        lease.release()
+        if scope.browserMedia.existing(key) == nil { scope.browserMediaDecoders.forget(key) }
+    }
+
     private func attachIfNeeded() {
-        guard lease == nil, size.width > 0, size.height > 0 else { return }
+        guard lease == nil, grace?.live ?? true, size.width > 0, size.height > 0 else { return }
         scope.browserMediaDecoders.setBudget(BrowserMediaDecoders.maxPixels(size: size, scale: displayScale), for: key)
         lease = SessionLease.acquire(key, from: scope.browserMedia)
     }

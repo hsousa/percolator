@@ -268,6 +268,10 @@ public final class WebSocketTransport: FrameTransport, @unchecked Sendable {
         connection.send(content: Data(), contentContext: context, isComplete: true, completion: .idempotent)
     }
 
+    public func tolerateSilence(_ tolerated: Bool) {
+        state.withLock { $0.liveness.toleratesSilence = tolerated }
+    }
+
     /// Pings the peer and waits `LinkLiveness.probeDeadline` for any sign of life. False, with the transport ended by
     /// `WebSocketTransportError.silent`, when nothing arrives (or the transport already ended). A cancelled caller
     /// gets true: nothing was learned.

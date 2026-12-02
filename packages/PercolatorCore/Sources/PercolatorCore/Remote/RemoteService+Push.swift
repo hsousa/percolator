@@ -41,9 +41,15 @@ extension RemoteService {
         if await devices.recordPushDelivery(delivery, id: deviceID, relayID: relayID) { await publishDevices() }
     }
 
-    /// The ids of the devices with a live adopted connection (a phone in the foreground).
+    /// The ids of the devices with a live adopted connection (`Device.connected`).
     nonisolated func connectedDeviceIDs() -> Set<String> {
         connectedDevicesProvider()?() ?? []
+    }
+
+    /// The ids of the devices with a live adopted connection that hasn't reported `background` (#1196): a phone in the
+    /// foreground, which pushes skip.
+    nonisolated func foregroundDeviceIDs() -> Set<String> {
+        foregroundDevicesProvider()?() ?? []
     }
 
     /// Drops device `deviceID`'s registration (none: nothing to do).

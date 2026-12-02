@@ -247,6 +247,10 @@ public final class SecureTransport: FrameTransport, @unchecked Sendable {
         await base.checkAlive()
     }
 
+    public func tolerateSilence(_ tolerated: Bool) {
+        base.tolerateSilence(tolerated)
+    }
+
     /// The device on top was admitted (#525): lifts the unread-byte cap here and the base's message and unread caps.
     /// A no-op over a base that never caps (a dialled or local connection).
     public func admit() {

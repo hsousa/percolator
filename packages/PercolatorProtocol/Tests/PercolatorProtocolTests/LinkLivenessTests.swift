@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Network
+import Synchronization
 import Testing
 @testable import PercolatorProtocol
 
@@ -35,6 +36,19 @@ import Testing
         _ = liveness.tick(readerHeldUp: false)
         for _ in 0..<10 { #expect(liveness.tick(readerHeldUp: true) == .ping) }
         // Resumed: the deadline starts over, two more silent intervals are needed.
+        #expect(liveness.tick(readerHeldUp: false) == .ping)
+        #expect(liveness.tick(readerHeldUp: false) == .ping)
+        #expect(liveness.tick(readerHeldUp: false) == .dead)
+    }
+
+    /// #1196: a suspended phone can't answer; while silence is tolerated it never kills the link, and once it isn't the
+    /// deadline starts over (two more silent intervals).
+    @Test func toleratedSilenceNeverKillsAndTheDeadlineStartsOverAfter() {
+        var liveness = LinkLiveness()
+        _ = liveness.tick(readerHeldUp: false)
+        liveness.toleratesSilence = true
+        for _ in 0..<40 { #expect(liveness.tick(readerHeldUp: false) == .ping) }
+        liveness.toleratesSilence = false
         #expect(liveness.tick(readerHeldUp: false) == .ping)
         #expect(liveness.tick(readerHeldUp: false) == .ping)
         #expect(liveness.tick(readerHeldUp: false) == .dead)
@@ -135,6 +149,29 @@ private final class SilentPeer: @unchecked Sendable {
         await #expect(throws: (any Error).self) { try await client.send(probe) }
     }
 
+    /// #1196: told to tolerate silence (a backgrounded phone), the transport outlives a silent peer; turned off, it ends
+    /// after the usual silent intervals.
+    @Test func toleratedSilenceKeepsTheLinkUpUntilTurnedOff() async throws {
+        let clock = ManualClock()
+        let (client, peer) = try await silentPair(clock: clock)
+        defer { peer.stop() }
+        client.tolerateSilence(true)
+        await clock.waitForSleepers()
+        for _ in 0..<6 {
+            clock.advance(by: LinkLiveness.interval)
+            await clock.waitForSleepers()
+        }
+        try await client.send(probe)
+        client.tolerateSilence(false)
+        for _ in 0..<2 {
+            clock.advance(by: LinkLiveness.interval)
+            await clock.waitForSleepers()
+        }
+        try await client.send(probe)
+        clock.advance(by: LinkLiveness.interval)
+        #expect(await endError(of: client) as? WebSocketTransportError == .silent)
+    }
+
     @Test func anAnsweringPeerKeepsTheLinkUp() async throws {
         let clock = ManualClock()
         let (client, server, listener) = try await answeringPair(clock: clock)
@@ -211,11 +248,17 @@ private final class SilentPeer: @unchecked Sendable {
 private struct CheckedBase: FrameTransport {
     let inner: MemoryTransport
     let alive: Bool
+    let tolerated = ToleratedLog()
     var frames: AsyncThrowingStream<Frame, any Error> { inner.frames }
     func start() async throws { try await inner.start() }
     func send(_ frame: Frame) async throws { try await inner.send(frame) }
     func cancel() { inner.cancel() }
     func checkAlive() async -> Bool { alive }
+    func tolerateSilence(_ tolerated: Bool) { self.tolerated.values.withLock { $0.append(tolerated) } }
+}
+
+private final class ToleratedLog: Sendable {
+    let values = Mutex<[Bool]>([])
 }
 
 @Suite(.timeLimit(.minutes(1))) struct CheckAliveForwardingTests {
@@ -231,6 +274,22 @@ private struct CheckedBase: FrameTransport {
         let (b, _) = MemoryTransport.pair()
         let live = SecureTransport(base: CheckedBase(inner: b, alive: true), role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
         #expect(await live.checkAlive())
+    }
+
+    @Test func secureTransportForwardsToleratedSilenceToItsBase() {
+        let (a, _) = MemoryTransport.pair()
+        let base = CheckedBase(inner: a, alive: true)
+        let secure = SecureTransport(base: base, role: .initiator, staticKey: Curve25519.KeyAgreement.PrivateKey())
+        secure.tolerateSilence(true)
+        secure.tolerateSilence(false)
+        #expect(base.tolerated.values.withLock { $0 } == [true, false])
+    }
+
+    /// Transports that can't go silent ignore the tolerance (the protocol's default).
+    @Test func aTransportThatCantGoSilentIgnoresTolerance() async {
+        let (a, _) = MemoryTransport.pair()
+        a.tolerateSilence(true)
+        #expect(await a.checkAlive())
     }
 
     @Test func anEndedWebSocketTransportIsNotAlive() async throws {

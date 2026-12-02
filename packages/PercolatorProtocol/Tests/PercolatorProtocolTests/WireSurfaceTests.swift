@@ -553,6 +553,7 @@ import Testing
         165: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         166: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         167: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        168: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -678,6 +679,7 @@ import Testing
         165: ["mac", "ios", "cli", "test", "tool"],
         166: ["mac", "ios", "cli", "test", "tool"],
         167: ["mac", "ios", "cli", "test", "tool"],
+        168: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -800,6 +802,7 @@ import Testing
         165: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         166: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         167: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        168: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1339,6 +1342,7 @@ import Testing
         165: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         166: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         167: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        168: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1532,5 +1536,6 @@ extension WireSurfaceTests {
         165: [64, 96, 96],
         166: [64, 96, 96],
         167: [64, 96, 96],
+        168: [64, 96, 96],
     ]
 }

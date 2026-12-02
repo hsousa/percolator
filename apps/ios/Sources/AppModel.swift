@@ -40,6 +40,10 @@ final class AppModel {
     let routes = PendingRoutes()
     /// What each foreground scene shows (#728): each host's store reports its share as `session.visible`.
     @ObservationIgnored private let shown = ViewingWindows()
+    /// Live video (browser, simulator tabs) for `VideoGrace.away` after the app leaves (#1196), fed from the scene phase.
+    @ObservationIgnored let videoGrace = VideoGrace()
+    /// Background time held while the video grace runs.
+    @ObservationIgnored private var videoAssertion: BackgroundAssertion?
 
     /// `launchedInBackground`: iOS woke the app with no scene (a notification action, a silent push, #1130): no host
     /// connects until the foreground; a background answer holds only its own host's link.
@@ -65,7 +69,8 @@ final class AppModel {
                 try hosts.addHost(link: PairingLink.parse(link))
             }
             if options.startsDemo { Self.startDemo(on: hosts) }
-            let lifecycle = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths())
+            // Links stay open in the background, each host told so (#1196).
+            let lifecycle = HostsLifecycle(hosts: hosts, paths: NetworkPathMonitor.paths(), reportsPresence: true)
             self.lifecycle = lifecycle
             deviceNames = names
             phase = .ready(hosts, flavor)
@@ -125,14 +130,20 @@ final class AppModel {
         for host in hosts.hosts { host.store.setVisibleSessions(shown.sessions(on: host.ref)) }
     }
 
-    /// The app's aggregate scene phase: background closes every link, active starts them again.
+    /// The app's aggregate scene phase: background keeps connected links (each host hears `background`) and parks the
+    /// rest; active checks the kept links and starts the parked hosts (#1196). Video follows `videoGrace`.
     func scenePhaseChanged(to phase: ScenePhase) {
+        switch phase {
+        case .background: startVideoGrace()
+        case .active: endVideoGrace()
+        default: break
+        }
         guard let lifecycle else { return }
         switch phase {
         case .background:
-            // Background time so the links close cleanly before iOS suspends the app (else the daemon sees half-open
-            // sockets until they time out).
-            let assertion = BackgroundAssertion(name: "Close host links")
+            // Background time so every host hears `background` (it pushes to the phone again) and the parked hosts'
+            // links close cleanly before iOS suspends the app.
+            let assertion = BackgroundAssertion(name: "Report background to hosts")
             let closing = lifecycle.sceneEnteredBackground()
             Task {
                 await closing.value
@@ -152,14 +163,43 @@ final class AppModel {
     }
 }
 
+extension AppModel {
+    /// The grace runs under background time (a suspended app's timer can't fire): it ends when iOS's time runs out, and
+    /// the time is given back a moment after the video stopped (the tabs' detaches go out), or at once when the app is
+    /// back.
+    fileprivate func startVideoGrace() {
+        let grace = videoGrace
+        grace.setForeground(false)
+        videoAssertion?.end()
+        let assertion = BackgroundAssertion(name: "Video grace") { grace.endNow() }
+        videoAssertion = assertion
+        Task { [weak self] in
+            for await live in Observations({ grace.live }) where !live { break }
+            try? await Task.sleep(for: .seconds(1))
+            assertion.end()
+            if self?.videoAssertion === assertion { self?.videoAssertion = nil }
+        }
+    }
+
+    fileprivate func endVideoGrace() {
+        videoGrace.setForeground(true)
+        videoAssertion?.end()
+        videoAssertion = nil
+    }
+}
+
 /// A `UIApplication` background task, ended once: by its owner or when iOS's time runs out.
 @MainActor
 private final class BackgroundAssertion {
     private var id = UIBackgroundTaskIdentifier.invalid
 
-    init(name: String) {
+    /// `onExpire` runs when iOS's time runs out, before the task ends.
+    init(name: String, onExpire: @escaping @MainActor () -> Void = {}) {
         id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            MainActor.assumeIsolated { self?.end() }
+            MainActor.assumeIsolated {
+                onExpire()
+                self?.end()
+            }
         }
     }
 

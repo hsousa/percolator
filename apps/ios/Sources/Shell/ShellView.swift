@@ -29,8 +29,13 @@ struct ShellView: View {
     /// The pairing sheet while it is up, presented by its own `sheet(item:)` (one model per presentation: a new pairing
     /// starts fresh; SwiftUI keeps the dismissed one for the animation).
     @State private var pairing: PairingSheetModel?
-    /// Regular width shows the list beside the detail (the person may still hide it); compact ignores it.
-    @State private var columns = NavigationSplitViewVisibility.all
+    /// Regular width shows the list beside the detail unless the person hid it; compact ignores it. Kept per scene and
+    /// written only by the person at regular width while active: a background snapshot or a compact pass (a foldable)
+    /// never collapses it.
+    @SceneStorage("sidebarHidden") private var sidebarHidden = false
+    /// The host whose content this scene showed last (nil while it shows a host state): it stays up while that host's store
+    /// dials back in (`HostStateModel.replacesContent(showedContent:connection:)`), e.g. back from the background.
+    @State private var contentHost: HostRef?
     /// The palette while it is up (#1082): a sheet at compact width, a floating panel at regular.
     @State private var palette: PalettePresentation?
     /// A palette action's refusal outside the workspace (archive, host defaults).
@@ -71,7 +76,7 @@ struct ShellView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: columns) {
             sidebar
                 .toolbar { toolbar }
         } detail: {
@@ -164,6 +169,9 @@ struct ShellView: View {
         }
         .onChange(of: liveAgents) { _, live in drafts.prune(live) }
         .onChange(of: scenePhase) { _, phase in if phase != .active { drafts.flush() } }
+        .onChange(of: ShownContent(host: shown?.ref, replaces: shownReplacesContent), initial: true) { _, shown in
+            contentHost = shown.replaces ? nil : shown.host
+        }
         // Keyed on the hosts' stores too: a replaced store (new route, re-pairing) starts empty and needs the set again.
         .onChange(of: ShownReport(session: shownSession, stores: hosts.hosts.map { ObjectIdentifier($0.store) }), initial: true) { _, report in
             app.setShown(sceneID, report.session, hosts: hosts)
@@ -219,6 +227,24 @@ struct ShellView: View {
         }
     }
 
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { sidebarHidden ? .detailOnly : .all }, set: { new in
+            guard scenePhase == .active, sizeClass == .regular else { return }
+            sidebarHidden = new == .detailOnly
+        })
+    }
+
+    private struct ShownContent: Equatable {
+        let host: HostRef?
+        let replaces: Bool
+    }
+
+    /// The shown host's state replaces its content here (a host dialling back in keeps what this scene showed).
+    private var shownReplacesContent: Bool {
+        guard let host = shown else { return false }
+        return HostStateModel(host).replacesContent(showedContent: contentHost == host.ref, connection: host.store.connection)
+    }
+
     private struct ShownReport: Equatable {
         let session: HostSession?
         let stores: [ObjectIdentifier]
@@ -226,7 +252,7 @@ struct ShellView: View {
 
     /// The session this scene shows while it is in the foreground (#728): its git summary refreshes first.
     private var shownSession: HostSession? {
-        guard scenePhase != .background, let host = shown, let id = scene.selectedSession, !HostStateModel(host).replacesContent
+        guard scenePhase != .background, let host = shown, let id = scene.selectedSession, !shownReplacesContent
         else { return nil }
         return HostSession(host: host.ref, session: id)
     }
@@ -245,7 +271,7 @@ struct ShellView: View {
         if let host = shown {
             SessionsList(
                 host: host, hosts: hosts, icons: app.scopes?.scope(for: host.ref)?.projectIcons, scene: pickingScene,
-                device: UIDevice.current.model, besideDetail: sizeClass != .compact,
+                device: UIDevice.current.model, besideDetail: sizeClass != .compact, showsState: shownReplacesContent,
                 newSession: { openNewSession(in: $0) }, menu: sessionMenu(on: host.ref),
                 addProject: { group in
                     if let page = IOSPaletteActions(shell: paletteShell).addProject(on: host.ref, group: group) { openPalette(on: page) }
@@ -266,8 +292,8 @@ struct ShellView: View {
 
     @ViewBuilder private var detail: some View {
         if let host = shown, let id = scene.selectedProject, let project = host.store.projects.first(where: { $0.id == id }) {
-            let state = HostStateModel(host)
-            if state.replacesContent {
+            if shownReplacesContent {
+                let state = HostStateModel(host)
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {
@@ -275,9 +301,10 @@ struct ShellView: View {
                     .id(project.id)
             }
         } else if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
-            let state = HostStateModel(host)
-            if state.replacesContent {
-                // Its host isn't connected: never the last-known session (the list shows the host's state).
+            if shownReplacesContent {
+                // Its host isn't connected: no last-known session (the list shows the host's state), unless the store is
+                // dialling back in after this scene showed it (`shownReplacesContent`).
+                let state = HostStateModel(host)
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {

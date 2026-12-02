@@ -612,7 +612,7 @@ public final class Daemon: Sendable {
                 return (state.snapshot.sessions, state.snapshot.projects, sites, state.seq)
             },
             registrations: { await devices.pushRegistrations() },
-            connected: { remote.connectedDeviceIDs() }, relays: remote.pushRelays,
+            connected: { remote.foregroundDeviceIDs() }, relays: remote.pushRelays,
             forget: { [weak remote] device, relayID in await remote?.forgetPush(device: device, relayID: relayID) },
             record: { [weak remote] device, relayID, delivery in
                 await remote?.recordPushDelivery(delivery, device: device, relayID: relayID)

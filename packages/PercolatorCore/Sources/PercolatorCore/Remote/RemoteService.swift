@@ -94,6 +94,8 @@ actor RemoteService {
     private nonisolated let reconfigurer = Mutex<(@Sendable (ResolvedRemote) async -> Void)?>(nil)
     /// Set by `DaemonServer`: the ids of the devices with a live adopted connection (`Device.connected`).
     private nonisolated let connectedDevices = Mutex<(@Sendable () -> Set<String>)?>(nil)
+    /// The connected devices whose app is in front (`DaemonServer.foregroundDeviceIDs`, #1196).
+    private nonisolated let foregroundDevices = Mutex<(@Sendable () -> Set<String>)?>(nil)
     /// Runs `publishStatus` after each pairing or invitation notice (the coordinators are made before `self` exists).
     private nonisolated let statusRelay: StatusRelay
     /// The `remote.status` last published, so an unchanged status isn't published again.
@@ -203,6 +205,14 @@ actor RemoteService {
 
     nonisolated func connectedDevicesProvider() -> (@Sendable () -> Set<String>)? {
         connectedDevices.withLock { $0 }
+    }
+
+    nonisolated func onForegroundDevices(_ provider: @escaping @Sendable () -> Set<String>) {
+        foregroundDevices.withLock { $0 = provider }
+    }
+
+    nonisolated func foregroundDevicesProvider() -> (@Sendable () -> Set<String>)? {
+        foregroundDevices.withLock { $0 }
     }
 
     nonisolated func onReconfigure(_ reconfigure: @escaping @Sendable (ResolvedRemote) async -> Void) {

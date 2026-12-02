@@ -153,7 +153,7 @@ import PercolatorClient
             handler: HelloRecorder(), hub: EventHub(), conversations: nil, terminals: nil, diffs: nil, files: nil, ports: nil,
             notifications: nil, activity: nil, slots: nil, sessions: nil, attachments: nil, simulatorLanes: nil, simulatorStates: nil,
             browserMedia: nil, videoStreams: nil, connectionID: UUID(), streamStopTimeout: .seconds(1), clock: ContinuousClock(),
-            kind: .remote(source: "peer"), remote: nil, toolTokens: nil, persons: persons, deviceID: { "device" }
+            kind: .remote(source: "peer"), remote: nil, toolTokens: nil, persons: persons, deviceID: { "device" }, backgrounded: { _ in }
         )
         let hello = Hello(protocolVersion: ProtocolVersion.current, clientKind: .ios, personTicket: Self.ticket)
         let first = try Envelope.request(id: 1, .hello(hello)).frame()

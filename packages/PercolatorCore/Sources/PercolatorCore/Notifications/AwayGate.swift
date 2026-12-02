@@ -101,7 +101,8 @@ final class AwayGate: PushRoutingGate {
             return idleFor >= ClientActivityRules.activeStaleAfter && idleFor >= settings.awayAfter
         case .locked where settings.lockCountsAsAway && needsYou:
             return true
-        case .locked, .idle:
+        // `background` is a phone's report (never kept): a Mac sending it reads as idle.
+        case .locked, .idle, .background:
             return idleFor >= settings.awayAfter
         }
     }

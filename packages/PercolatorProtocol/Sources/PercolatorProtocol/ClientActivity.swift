@@ -9,6 +9,9 @@ public enum ClientActivityState: String, Codable, CaseIterable, Sendable {
     case idle
     /// The screen is locked.
     case locked
+    /// The app went to the background (iOS, #1196): its link stays open while it is suspended, but the person isn't
+    /// looking at it. Added in 163.
+    case background
 }
 
 /// `client.activity`: what a client reports about the person in front of it (#1127) -> `.accepted`. Mac clients send it

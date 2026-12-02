@@ -42,7 +42,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 ## Hosts: connecting
 
 - Routes race (`RouteRace`, #428): next route starts `routeStagger` (300 ms, injected clock) after the previous or at once on a failure; first key-checked route says hello (final), every other attempt cancelled/closed with no hello. Tests about per-route outcomes pass a long stagger (deterministic order).
-- `HostsLifecycle` (mobile): background stops every host but `.blocked` ones; foreground starts those (new hello snapshot; a blocked host is never asked again). Path (first = baseline, ignored in background): an interface gone -> `reconnect` every remote; back after `.unsatisfied` -> only those not connected. Never a `.blocked` or `.awaitingPairing` host. An added interface changes nothing.
+- `HostsLifecycle` (mobile, #1196): background keeps every connected link (hosts hear `background` via `HostsStore.presence`, awaited before it returns) and stops (parks) every other host but `.blocked` ones; a kept link lost in the background is parked (watched with `Observations`), never redialled there. Foreground: `active`, every kept link `checkLink`ed (dead -> redial at once), parked hosts started (new hello snapshot; a blocked host is never asked again). `holdLink` starts/stops only a parked host. Path (first = baseline, ignored in background): an interface gone -> `reconnect` every remote; back after `.unsatisfied` -> only those not connected. Never a `.blocked` or `.awaitingPairing` host. An added interface changes nothing.
 - `RouteKind`/`RouteProbe` (#433): advisory pre-pair reachability = TCP connect only (nothing sent), timeout on an injected clock; never gates a connect.
 
 ## Host names (#974)

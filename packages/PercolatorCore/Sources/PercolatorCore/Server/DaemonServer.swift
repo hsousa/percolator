@@ -36,6 +36,9 @@ public final class DaemonServer: @unchecked Sendable {
     /// is stuck on a peer that stopped reading (`FramedConnection.send` ignores cancellation), so the connection is
     /// cancelled, which fails that send.
     static let streamStopTimeout: Duration = .seconds(5)
+    /// How long a phone's link may stay open after it reported `background` (#1196): past it the daemon closes it, and the
+    /// phone redials when it comes back.
+    static let backgroundLinkLimit: Duration = .seconds(10 * 60)
 
     private let socketPath: URL
     private let handler: any RequestHandling
@@ -80,6 +83,10 @@ public final class DaemonServer: @unchecked Sendable {
         var deviceID: String?
         /// A local connection's peer process, read at accept (#500).
         let peer: PeerProcess?
+        /// The client reported `background` (#1196): not in the foreground set, its silence tolerated.
+        var backgrounded = false
+        /// Closes the connection once it stayed backgrounded for `backgroundLinkLimit`.
+        var backgroundLimit: Task<Void, Never>?
     }
     private var connections: [UUID: Connection] = [:]
 
@@ -121,6 +128,7 @@ public final class DaemonServer: @unchecked Sendable {
         remote?.onDisconnect { [weak self] deviceID in self?.disconnect(deviceID: deviceID) }
         remote?.onDisconnectAll { [weak self] in self?.disconnectRemote() }
         remote?.onConnectedDevices { [weak self] in self?.connectedDeviceIDs() ?? [] }
+        remote?.onForegroundDevices { [weak self] in self?.foregroundDeviceIDs() ?? [] }
     }
 
     public func start() async throws {
@@ -159,6 +167,7 @@ public final class DaemonServer: @unchecked Sendable {
         }
         listener?.cancel()
         for entry in live {
+            entry.backgroundLimit?.cancel()
             entry.task.cancel()
             entry.transport.cancel()
         }
@@ -202,12 +211,15 @@ public final class DaemonServer: @unchecked Sendable {
                         await beforeAdmission?(deviceID)
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
                     },
-                    deviceID: { [weak self] in self?.lock.withLock { self?.connections[id]?.deviceID } }
+                    deviceID: { [weak self] in self?.lock.withLock { self?.connections[id]?.deviceID } },
+                    backgrounded: { [weak self] backgrounded in self?.setBackgrounded(backgrounded, connection: id) }
                 )
                 // Unregistered after `serve` has released the limiter ticket, so the status published below counts it
                 // gone. `stop()` unregisters every connection itself (nothing is published then: the daemon is going away).
                 guard let self else { return }
-                let deviceID = lock.withLock { connections.removeValue(forKey: id)?.deviceID }
+                let removed = lock.withLock { connections.removeValue(forKey: id) }
+                removed?.backgroundLimit?.cancel()
+                let deviceID = removed?.deviceID
                 if deviceID != nil { await remote?.connectionsChanged() }
             }
             connections[id] = Connection(transport: transport, task: task, kind: kind, peer: peer)
@@ -230,6 +242,43 @@ public final class DaemonServer: @unchecked Sendable {
     /// The devices with at least one live admitted connection (`Device.connected`).
     func connectedDeviceIDs() -> Set<String> {
         lock.withLock { Set(connections.values.compactMap(\.deviceID)) }
+    }
+
+    /// The devices with a live admitted connection that hasn't reported `background` (#1196): the app is in front of the
+    /// person, so pushes skip it.
+    func foregroundDeviceIDs() -> Set<String> {
+        lock.withLock { Set(connections.values.filter { !$0.backgrounded }.compactMap(\.deviceID)) }
+    }
+
+    /// A client's `background` report (true) or any other report (false) (#1196). Backgrounded: out of the foreground
+    /// set, its transport tolerates silence (the app is suspended), and it is closed after `backgroundLinkLimit`; each
+    /// `background` report starts the limit over. Any other report undoes all of it.
+    private func setBackgrounded(_ backgrounded: Bool, connection id: UUID) {
+        let limit: Task<Void, Never>? = backgrounded ? Task { [clock, weak self] in
+            guard (try? await clock.sleep(for: Self.backgroundLinkLimit)) != nil else { return }
+            self?.closeBackgrounded(connection: id)
+        } : nil
+        let transport: (any FrameTransport)? = lock.withLock {
+            guard let entry = connections[id] else { return nil }
+            // Cancelled under the lock: a limit that already woke checks under it too, so it never closes a link a newer
+            // report extended.
+            entry.backgroundLimit?.cancel()
+            connections[id]?.backgrounded = backgrounded
+            connections[id]?.backgroundLimit = limit
+            return entry.transport
+        }
+        guard let transport else {
+            limit?.cancel()
+            return
+        }
+        transport.tolerateSilence(backgrounded)
+    }
+
+    private func closeBackgrounded(connection id: UUID) {
+        let entry = lock.withLock { connections[id].flatMap { $0.backgrounded && !Task.isCancelled ? $0 : nil } }
+        guard let entry else { return }
+        entry.task.cancel()
+        entry.transport.cancel()
     }
 
     /// Closes every live connection admitted as `deviceID` (the device was revoked). Its tasks end on their own.
@@ -319,14 +368,15 @@ public final class DaemonServer: @unchecked Sendable {
         streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
         kind: ConnectionKind = .local, peer: PeerProcess? = nil, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
-        deviceID: @escaping @Sendable () -> String? = { nil }
+        deviceID: @escaping @Sendable () -> String? = { nil },
+        backgrounded: @escaping @Sendable (Bool) -> Void = { _ in }
     ) async {
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, activity: activity, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
-            persons: persons, deviceID: deviceID, peerPID: peer?.pid
+            persons: persons, deviceID: deviceID, backgrounded: backgrounded, peerPID: peer?.pid
         )
         switch kind {
         case .local:
@@ -1064,6 +1114,7 @@ public final class DaemonServer: @unchecked Sendable {
                     case .clientActivity(let params):
                         // Memory only, dropped with the connection (#1127).
                         if let clientKind { served.activity?.heard(params, kind: clientKind, connection: connectionID) }
+                        served.backgrounded(params.state == .background)
                         try await send(.accepted, id: id, on: connection)
                         continue
                     case .agentPrompt where clientKind == .ios:

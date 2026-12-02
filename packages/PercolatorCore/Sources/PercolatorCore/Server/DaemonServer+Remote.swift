@@ -43,6 +43,8 @@ extension DaemonServer {
         let persons: PersonConnections?
         /// The paired device this connection was admitted as (nil: local, or not yet admitted).
         let deviceID: @Sendable () -> String?
+        /// Marks the connection backgrounded (true) or not (#1196): see `DaemonServer.setBackgrounded`.
+        let backgrounded: @Sendable (Bool) -> Void
         /// The local peer's pid read at accept, for the log only (#561); nil for remote or adopted connections.
         var peerPID: Int32?
     }

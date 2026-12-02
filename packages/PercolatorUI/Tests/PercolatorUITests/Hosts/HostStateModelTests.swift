@@ -51,6 +51,23 @@ import Testing
         }
     }
 
+    @Test func shownContentStaysOnlyWhileTheFirstAttemptRuns() {
+        let connecting = HostStateModel.offline(attempt: 0, name: "S")
+        // Back from the background: the last-known content stays while the store dials.
+        #expect(!connecting.replacesContent(showedContent: true, connection: .connecting))
+        // Nothing shown yet: the state shows.
+        #expect(connecting.replacesContent(showedContent: false, connection: .connecting))
+        // A lost link's first redial (a kept link found dead on return, #1196) keeps it too.
+        #expect(!HostStateModel.offline(attempt: 1, name: "S").replacesContent(showedContent: true, connection: .reconnecting(attempt: 1)))
+        // The daemon quit, or a redial failed: the state (with Retry) replaces it.
+        #expect(connecting.replacesContent(showedContent: true, connection: .stopped))
+        #expect(HostStateModel.offline(attempt: 2, name: "S").replacesContent(showedContent: true, connection: .reconnecting(attempt: 2)))
+        // A state the person must act on replaces it anyway.
+        #expect(HostStateModel.hostKeyChanged(name: "S").replacesContent(showedContent: true, connection: .connecting))
+        #expect(HostStateModel.awaitingApproval(code: "1", name: "S").replacesContent(showedContent: true, connection: .connecting))
+        #expect(!HostStateModel.none.replacesContent(showedContent: false, connection: .connected(daemonVersion: "1")))
+    }
+
     @Test func eachStateOffersTheActionsThatCanFixIt() {
         #expect(HostStateModel.offline(attempt: 2, name: "S").actions == [.retry, .edit, .remove])
         #expect(HostStateModel.awaitingApproval(code: "1", name: "S").actions == [.edit, .remove])

@@ -80,6 +80,20 @@ public enum HostStateModel: Equatable, Sendable {
         }
     }
 
+    /// `replacesContent` for a view that may already show this host's content (`showedContent`), `connection` the host
+    /// store's state: while the store makes its first attempt (`.connecting`: a restart) or the first redial of a lost
+    /// link (`.reconnecting(attempt: 1)`: a kept link found dead on return, #1196) the last-known content stays, updated
+    /// live once the link is back, and the status line says what is going on. A failed redial (`attempt` > 1), a quit
+    /// daemon (`.stopped`) or a state the person must act on replaces it.
+    public func replacesContent(showedContent: Bool, connection: DaemonStore.Connection) -> Bool {
+        guard replacesContent else { return false }
+        guard showedContent, case .offline = self else { return true }
+        switch connection {
+        case .connecting, .reconnecting(attempt: 1): return false
+        default: return true
+        }
+    }
+
     public var actions: [Action] {
         switch self {
         case .none, .hostIDConflict: []

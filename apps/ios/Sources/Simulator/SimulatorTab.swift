@@ -41,6 +41,8 @@ private struct SimulatorTabContent: View {
     /// The window Save…'s share sheet goes over (an iPad may show several).
     @State private var window = WindowBox()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Video stops once the app stayed in the background past its grace (#1196), and comes back with it.
+    @Environment(VideoGrace.self) private var grace: VideoGrace?
 
     var body: some View {
         // A stable container: the lifecycle modifiers must sit on a view that exists before the controller does.
@@ -62,9 +64,12 @@ private struct SimulatorTabContent: View {
         .onAppear {
             let made = controller ?? makeController()
             controller = made
-            made.show(udid: udid)
+            if grace?.live ?? true { made.show(udid: udid) }
         }
-        .onChange(of: udid) { _, new in controller?.show(udid: new) }
+        .onChange(of: udid) { _, new in if grace?.live ?? true { controller?.show(udid: new) } }
+        .onChange(of: grace?.live ?? true) { _, live in
+            if live { controller?.show(udid: udid) } else { controller?.hide() }
+        }
         .onDisappear { controller?.hide() }
         .onChange(of: controller?.flashes) { _, _ in
             guard !reduceMotion else { return }

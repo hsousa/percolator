@@ -57,6 +57,20 @@ import PercolatorProtocol
         #expect(again.isAway(for: .finished), "the phone in the foreground")
     }
 
+    /// #1196: a phone going to the background isn't using it.
+    @Test func aPhoneInTheBackgroundIsNotUsingThePhone() async throws {
+        let gate = Self.gate()
+        gate.heard(ClientActivityParams(state: .active), kind: .mac, connection: UUID())
+        let (temp, server) = try await Self.start(gate)
+        defer { temp.remove() }
+        defer { await server.stop() }
+        var phone = try await EnvelopeClient.connect(to: temp.url.appending(path: "d.sock"), kind: .ios)
+        defer { phone.connection.cancel() }
+        try await phone.send(1, .clientActivity(ClientActivityParams(state: .background)))
+        guard case .response(1, .accepted)? = try await phone.next() else { Issue.record("expected accepted"); return }
+        #expect(!gate.isAway(for: .finished), "the Mac is in use and the phone isn't")
+    }
+
     @Test func aReportFromAnotherClientKindIsAcceptedAndIgnored() async throws {
         let gate = Self.gate()
         let (temp, server) = try await Self.start(gate)

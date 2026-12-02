@@ -397,6 +397,15 @@ public final class HostsStore {
         }
     }
 
+    /// What every remote host hears about this client's presence (`client.activity`, #1196): applied to each remote
+    /// store, and to every store made from now on. Nil: nothing is reported from here (the Mac's reporter owns it).
+    public var presence: ClientActivityParams? {
+        didSet {
+            guard let presence, presence != oldValue else { return }
+            for connection in remotes { connection.store.setActivity(presence) }
+        }
+    }
+
     /// A client without a local daemon (iOS): only the registry's remotes, saying hello as `clientKind` under the
     /// person's chosen `deviceName`.
     public convenience init(
@@ -599,8 +608,9 @@ public final class HostsStore {
         let id = host.id
         let connection = HostConnection(
             ref: host.ref, name: host.name, remote: host, lookUp: { [registry] in registry.host(id) },
-            makeStore: { [registry, makeRemoteStore] connector in
+            makeStore: { [registry, makeRemoteStore, weak self] connector in
                 let store = makeRemoteStore(connector)
+                if let presence = self?.presence { store.setActivity(presence) }
                 // A removed host or a read-only file keeps the old name.
                 store.hostNameReported = { [weak registry] name in try? registry?.reportName(id, name) }
                 return store

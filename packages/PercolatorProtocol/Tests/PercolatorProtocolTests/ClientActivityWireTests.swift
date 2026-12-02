@@ -36,6 +36,12 @@ import Testing
         #expect(throws: (any Error).self) { try decode(ClientActivityParams.self, text) }
     }
 
+    /// 168 (#1196): a phone going to the background reports `background`.
+    @Test func statesIncludeBackground() throws {
+        #expect(ClientActivityState.allCases.map(\.rawValue) == ["active", "idle", "locked", "background"])
+        #expect(try decode(ClientActivityParams.self, #"{"state":"background"}"#).state.rawValue == "background")
+    }
+
     @Test func timings() {
         #expect(ClientActivityRules.idleAfter == .seconds(30))
         #expect(ClientActivityRules.refreshEvery == .seconds(60))

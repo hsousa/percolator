@@ -13,10 +13,15 @@ public protocol FrameTransport: Sendable {
     /// Whether the peer still answers (#842): pings it and waits `LinkLiveness.probeDeadline` for any sign of life. False
     /// means the link is silently dead and the transport has ended. Local and test transports can't go silent: true.
     func checkAlive() async -> Bool
+    /// Whether the liveness watchdog ignores the peer's silence (#1196: a phone that reported `background` is suspended
+    /// and can't answer pings). Off again, the silent deadline starts over. Transports that can't go silent ignore it.
+    func tolerateSilence(_ tolerated: Bool)
 }
 
 extension FrameTransport {
     public func checkAlive() async -> Bool { true }
+
+    public func tolerateSilence(_ tolerated: Bool) {}
 
     public var maxPayloadLength: Int { FrameCodec.maxFrameLength - 1 }
 }

@@ -18,6 +18,10 @@ public struct LinkLiveness: Sendable, Equatable {
         case dead
     }
 
+    /// The peer is known to be suspended (a phone reported `background`, #1196): silence never counts. Turned off, the
+    /// deadline starts over.
+    public var toleratesSilence = false
+
     private var heardSinceTick = true
     private var silentTicks = 0
 
@@ -31,13 +35,14 @@ public struct LinkLiveness: Sendable, Equatable {
     /// One interval passed. `readerHeldUp`: our own reader isn't receiving (a handshake pause), so the silence is ours,
     /// not the peer's: it never counts and the deadline starts over.
     public mutating func tick(readerHeldUp: Bool) -> Verdict {
-        if heardSinceTick || readerHeldUp {
+        let excused = readerHeldUp || toleratesSilence
+        if heardSinceTick || excused {
             silentTicks = 0
         } else {
             silentTicks += 1
         }
-        // A held-up reader leaves the next interval a fresh start, as if something had just been heard.
-        heardSinceTick = readerHeldUp
+        // An excused interval leaves the next one a fresh start, as if something had just been heard.
+        heardSinceTick = excused
         return silentTicks >= Self.silentTickLimit ? .dead : .ping
     }
 }

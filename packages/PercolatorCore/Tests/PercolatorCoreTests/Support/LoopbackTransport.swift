@@ -7,6 +7,8 @@ final class LoopbackTransport: FrameTransport, Sendable {
     private struct State {
         var started = 0
         var cancelled = 0
+        /// Every `tolerateSilence` call, in order.
+        var tolerated: [Bool] = []
         var peer: LoopbackTransport?
         /// `holdSends()`: sends wait here, as on a socket whose peer stopped reading, until `cancel()` fails them.
         var holding = false
@@ -33,6 +35,10 @@ final class LoopbackTransport: FrameTransport, Sendable {
     }
 
     var startCount: Int { state.withLock { $0.started } }
+    /// Whether silence is tolerated now (the last `tolerateSilence`; false before any).
+    var toleratesSilence: Bool { state.withLock { $0.tolerated.last ?? false } }
+
+    func tolerateSilence(_ tolerated: Bool) { state.withLock { $0.tolerated.append(tolerated) } }
     var cancelCount: Int { state.withLock { $0.cancelled } }
 
     func start() async throws { state.withLock { $0.started += 1 } }

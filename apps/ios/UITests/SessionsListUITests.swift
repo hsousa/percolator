@@ -234,6 +234,26 @@ final class SessionsListUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(element(app, "session.detail").exists)
     }
 
+    /// Back from the background (regular width, a session open): the links closed and dial again, but the list, the
+    /// open session and the shown sidebar stay up meanwhile, never the host's "Connecting…" state.
+    func testComingBackFromTheBackgroundKeepsTheShownContent() async throws {
+        let app = try await launchListing()
+        element(app, "session-row-feature").tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        app.buttons["debug.sizeClass"].tap()
+        XCTAssertTrue(element(app, "session-row-fix").waitForExistence(timeout: 10))
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackgroundSuspended, timeout: 30) || app.state == .runningBackground)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        XCTAssertTrue(element(app, "session-row-fix").exists, "the sidebar collapsed or the list gave way to the host state")
+        XCTAssertTrue(element(app, "session.detail").exists, "the open session gave way to the host state")
+        XCTAssertFalse(element(app, "host-state").exists)
+        XCTAssertTrue(hostStatus(app, containing: "Connected · 3 sessions").waitForExistence(timeout: 30), "it never reconnected")
+        XCTAssertTrue(element(app, "session-row-fix").exists)
+    }
+
     func testTheSelectionSurvivesASizeClassChange() async throws {
         let app = try await launchListing()
         element(app, "session-row-feature").tap()

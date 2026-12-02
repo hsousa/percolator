@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { supportEmail } from '../site';
+---
+
+<Base title="Privacy" description="How Percolator handles your data.">
+  <section class="page">
+    <div class="container prose">
+      <h1>Privacy</h1>
+      <p class="lede">The full privacy policy is on its way.</p>
+      <p>Questions in the meantime: <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
+    </div>
+  </section>
+</Base>

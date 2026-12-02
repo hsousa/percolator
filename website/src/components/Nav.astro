@@ -1,0 +1,97 @@
+---
+import { downloadURL, nav, siteName, url } from '../site';
+---
+
+<a class="skip visually-hidden" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href={url()}>
+      <img src={url('favicon-192.png')} alt="" width="28" height="28" />
+      <span>{siteName}</span>
+    </a>
+    <nav aria-label="Main">
+      <ul>
+        {nav.map((item) => <li><a href={item.href}>{item.label}</a></li>)}
+        <li><a class="button" href={downloadURL}>Download</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<style>
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    min-height: 56px;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 1.05rem;
+  }
+
+  .brand:hover {
+    text-decoration: none;
+  }
+
+  .brand img {
+    border-radius: 7px;
+  }
+
+  ul {
+    display: flex;
+    align-items: center;
+    gap: var(--space-6);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.9rem;
+  }
+
+  ul a:not(.button) {
+    color: var(--text-secondary);
+  }
+
+  ul a:not(.button):hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .button {
+    padding: 6px 14px;
+  }
+
+  .skip:focus {
+    position: fixed;
+    top: var(--space-2);
+    left: var(--space-2);
+    width: auto;
+    height: auto;
+    clip: auto;
+    z-index: 20;
+    padding: var(--space-2) var(--space-4);
+    background: var(--bg);
+  }
+
+  @media (max-width: 640px) {
+    ul li:not(:last-child) {
+      display: none;
+    }
+  }
+</style>

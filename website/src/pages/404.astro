@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { url } from '../site';
+---
+
+<Base title="Not found">
+  <section class="page">
+    <div class="container prose">
+      <h1>Not found</h1>
+      <p class="lede">This page didn't brew.</p>
+      <p><a href={url()}>Back to Percolator</a></p>
+    </div>
+  </section>
+</Base>

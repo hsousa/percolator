@@ -1,0 +1,17 @@
+{
+  "name": "percolator-website",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "check-links": "node scripts/check-links.mjs dist"
+  },
+  "devDependencies": {
+    "astro": "7.4.14",
+    "wrangler": "4.170.0"
+  }
+}

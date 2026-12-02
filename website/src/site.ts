@@ -1,0 +1,35 @@
+// Site-wide constants. URLs come from `url()` so every internal link carries the base (`/percolator/`).
+
+export const siteName = 'Percolator';
+export const tagline = 'Let it brew.';
+export const description =
+  'A native Mac IDE for coding agents. Projects, sessions, terminals and git in one place, and an iPhone app to keep an eye on them.';
+export const supportEmail = 'hugo@butitworks.com';
+export const downloadURL = 'https://percolator.updates.butitworks.com/Percolator.dmg';
+
+// Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (website/AGENTS.md Analytics).
+export const analyticsToken = '';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+
+/** An internal URL under the site base: `url('privacy')` → `/percolator/privacy/`. */
+export function url(path = ''): string {
+  const trimmed = path.replace(/^\/+/, '');
+  if (trimmed === '' || trimmed.startsWith('#')) return base + trimmed;
+  // Files (favicon.png, og.png) keep their name; pages get the trailing slash `trailingSlash: 'always'` needs.
+  const isFile = /\.[a-z0-9]+$/i.test(trimmed);
+  return base + (isFile || trimmed.endsWith('/') ? trimmed : `${trimmed}/`);
+}
+
+export const nav = [
+  { label: 'Features', href: url('#features') },
+  { label: 'iPhone', href: url('#iphone') },
+  { label: 'Release notes', href: url('release-notes') },
+  { label: 'Support', href: url('support') },
+];
+
+export const footer = [
+  { label: 'Privacy', href: url('privacy') },
+  { label: 'Support', href: url('support') },
+  { label: 'Release notes', href: url('release-notes') },
+];

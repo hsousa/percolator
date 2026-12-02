@@ -1,0 +1,60 @@
+/* Design tokens. Palette sampled from resources/Percolator.icon (rendered): deep roast background, teal glass "p",
+   mint highlight. Light is the default; dark follows the system. */
+:root {
+  color-scheme: light dark;
+
+  --teal-50: #effbf8;
+  --teal-100: #d6f4ee;
+  --teal-200: #a9e6dc;
+  --teal-400: #4cc3b8;
+  --teal-500: #2fa9a1;
+  --teal-600: #1f8b85;
+  --teal-700: #17706c;
+  --teal-900: #0b3434;
+  --roast-800: #0e2225;
+  --roast-900: #071619;
+  --roast-950: #040e10;
+
+  --bg: #ffffff;
+  --bg-raised: #f5f8f8;
+  --text: #0c1a1c;
+  --text-secondary: #4b5d60;
+  --border: #dde6e6;
+  --accent: var(--teal-600);
+  --accent-strong: var(--teal-700);
+  --accent-soft: var(--teal-50);
+  --on-accent: #ffffff;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  --font-serif: ui-serif, 'New York', Georgia, 'Times New Roman', serif;
+
+  --radius-s: 8px;
+  --radius-m: 14px;
+  --radius-l: 22px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --content-width: 1080px;
+  --prose-width: 680px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--roast-950);
+    --bg-raised: var(--roast-900);
+    --text: #e8f2f1;
+    --text-secondary: #9db1b2;
+    --border: #1b3134;
+    --accent: var(--teal-400);
+    --accent-strong: var(--teal-200);
+    --accent-soft: var(--teal-900);
+    --on-accent: var(--roast-950);
+  }
+}

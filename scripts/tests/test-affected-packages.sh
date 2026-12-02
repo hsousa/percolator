@@ -103,8 +103,20 @@ expect "area agent docs (excluded from every target) -> guards only (#790)" "$g"
   packages/PercolatorUI/CLAUDE.md packages/PercolatorProtocol/AGENTS.md apps/mac/AGENTS.md apps/mac/UITests/CLAUDE.md \
   apps/ios/AGENTS.md helpers/browser-host/AGENTS.md
 expect "root agent doc -> guards (AGENTS.md size)" "$g" AGENTS.md docs/internals/xcslot.md
-expect "docs, release notes, commands -> nothing (no guard reads them, #838)" "" \
-  docs/internals/xcslot.md release-notes/next/1.txt .claude/commands/ptr/issue.md README.md
+expect "docs, commands -> nothing (no guard reads them, #838)" "" \
+  docs/internals/xcslot.md .claude/commands/ptr/issue.md README.md
+expect "website -> --website only (build + link check), never a Swift lane (#1179)" "--website" \
+  website/src/pages/index.astro website/package.json website/public/og.png
+expect "release notes -> --website (the release notes page)" "--website" release-notes/next/1.txt
+expect "website agent docs -> guards only" "$g" website/AGENTS.md website/CLAUDE.md
+printf 'checker="$here/../../website/scripts/check-links.mjs"\n' > "$repo/scripts/tests/test-w.sh"
+expect "website scripts -> --website + the script tests naming them" "--website scripts/tests/test-w.sh" \
+  website/scripts/check-links.mjs
+expect "other website files -> not those tests" "--website" website/src/site.ts
+printf 'run "$here/../website.sh"\n' > "$repo/scripts/tests/test-w.sh"
+expect "scripts/website.sh -> --website + its tests" "--website scripts/tests/test-w.sh" scripts/website.sh
+rm "$repo/scripts/tests/test-w.sh"
+expect "website + Mac app -> each lane, --website after the apps" "$g --mac --website" website/src/site.ts apps/mac/A.swift
 expect "several areas merge, each lane once, in order" \
   "PercolatorSlots PercolatorCore PercolatorClient PercolatorUI $g --host --mac --ios scripts/tests/test-a.sh scripts/tests/test-b.sh" \
   scripts/b.sh apps/mac/A.swift packages/PercolatorClient/X.swift helpers/browser-host/x.cc packages/PercolatorCore/Y.swift \
@@ -185,6 +197,8 @@ rebase_expect "main's Core tests vs branch's repo disk rules -> Core runs (RepoD
 rebase_expect "both in embed-daemon.sh -> Core (LaunchEffectsTests) and --mac run" "PercolatorCore $g --mac" \
   apps/mac/Scripts/embed-daemon.sh apps/mac/Scripts/embed-daemon.sh
 rebase_expect "no lane in common -> nothing" "" "$C" scripts/a.sh
+rebase_expect "both in the website -> --website" "--website" website/src/site.ts release-notes/next/1.txt
+rebase_expect "main's website vs branch's Core -> nothing" "" website/src/site.ts "$C"
 rebase_expect "only guard-read files in common -> guards" "$g" "$C" apps/ios/Sources/A.swift
 (cd "$repo" && "$script" --rebase "$base") > "$work/out" 2>&1
 check "--rebase without .. exits 2" $([[ $? -eq 2 ]]; echo $?)

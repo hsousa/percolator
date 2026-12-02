@@ -1,0 +1,14 @@
+---
+import Base from '../layouts/Base.astro';
+import { supportEmail } from '../site';
+---
+
+<Base title="Support" description="Get help with Percolator.">
+  <section class="page">
+    <div class="container prose">
+      <h1>Support</h1>
+      <p class="lede">Something not working, or a question about Percolator?</p>
+      <p>Email <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
+    </div>
+  </section>
+</Base>

@@ -24,20 +24,20 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorCore/Sources/PercolatorCore/<Area>/`: `Remote`, `Agents` (+`Providers/Codex`, `Attachments`), `Config`, `Git`, `Diff`, `Disk`, `Sessions`, `Accounts`, `Terminals`, `MenuBar`, `Files`, `LinkPreviews`, `Slots`, `Icons`, `Ports`, `Notifications`, `Person`, `Browser`, `Simulators`
   - `packages/PercolatorCore/Sources/PercolatorStore/` database
   - `.../PercolatorMCPKit/` `percolator-mcp` (agent tools MCP server); `.../PercolatorSimWorkerKit/` `percolator-sim-worker`
-  - `helpers/browser-host/` CEF browser host (only non-Swift code: Obj-C++/C++20)
+  - `helpers/browser-host/` CEF browser host, `website/` marketing site (Astro): the only non-Swift trees
   - `docs/internals/testing.md` (time limits, clocks, uncancellable waits), `docs/internals/github.md` (labels, board ids)
 
 ## Build & Test
 
 ```bash
-scripts/test.sh 2>&1 | xcsift -f toon -E                      # all packages + browser host; check the exit code (xcsift can't parse C++)
+scripts/test.sh 2>&1 | xcsift -f toon -E   # all packages + browser host; check the exit code (xcsift can't parse C++)
 scripts/test.sh PercolatorCore --filter Config 2>&1 | xcsift -f toon -E   # one package, optionally filtered
-scripts/test.sh --host            # browser host C++ tests; plain text: read `<suite>: N checks, M failures` + exit code
+scripts/test.sh --host   # browser host C++ tests; plain text: read `<suite>: N checks, M failures` + exit code
 scripts/affected-packages.sh   # verify lanes; a package lane = diff-coverage.sh <Pkg> (exit 1 uncovered, 2 failed)
 swift build --package-path packages/PercolatorCore && swift run --package-path packages/PercolatorCore percolatord   # also builds percolator-pty-helper
 scripts/build.sh [--release] [--ios]   # Mac app; --ios: iOS app (simulator)
 scripts/test.sh --mac|--ios|--ui-ios   # app-hosted unit tests; iOS lanes: apps/ios/AGENTS.md
-scripts/test.sh --ui              # UI tests: apps/mac/UITests/AGENTS.md
+scripts/test.sh --ui   # UI tests: apps/mac/UITests/AGENTS.md
 scripts/release.sh mac|ios [--version <v>] [--dry-run]   # docs/releasing.md
 ```
 

@@ -1,0 +1,14 @@
+// Static assets only, no Worker script (website/AGENTS.md Hosting). Same Cloudflare account as butitworks.com.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "percolator-website",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page",
+    "html_handling": "force-trailing-slash"
+  },
+  "routes": [{ "pattern": "butitworks.com/percolator*", "zone_name": "butitworks.com" }],
+  "workers_dev": false,
+  "preview_urls": false
+}

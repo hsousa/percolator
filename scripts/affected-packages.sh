@@ -28,12 +28,15 @@
 #                        xcodebuild test builds the same app). Each build lane is dropped when its
 #                        full lane (PercolatorUI, --ios, --mac) is printed.
 #   --mac --ios          scripts/test.sh lanes
+#   --website            `scripts/website.sh build` (Astro build, zero warnings, internal link check): website/,
+#                        release-notes/ (the release notes page), scripts/website.sh; never a Swift lane (#1179)
 #   scripts/tests/<t>.sh a script test to run
 # --rebase prints the lanes both sides print (`all` = every lane of the other side; a build lane and its full lane are
 # one lane), each at compile level unless both sides touched that code: <Package> when both touched its dir (or a file
 # its tests read: .percolator.json/.gitignore, apps/mac/Scripts -> Core; app projects, workspace -> ProjectFormatCheck), else
 # build:<Package> (`scripts/test.sh <Package> --build`); --mac / --ios when both touched the app, else build:--mac /
-# build:--ios; guards, --host and script tests as they are. Order: packages, guards, --host, Mac, iOS, script tests.
+# build:--ios; guards, --host, --website and script tests as they are. Order: packages, guards, --host, Mac, iOS,
+# website, script tests.
 # Exit: 0, 2 usage error or a failing git call (never an empty "nothing affected").
 set -euo pipefail
 
@@ -47,7 +50,7 @@ while [[ $# -gt 0 ]]; do
     --rebase) range="$2"; mode=rebase; shift 2 ;;
     --) mode=paths; shift; break ;;
     --guards-filter) echo "$guards_filter"; exit 0 ;;
-    -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
     *) echo "affected-packages: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -67,14 +70,17 @@ packages=(PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient Per
 # lanes <paths, one per line>: the lanes for these paths, one per line (the output described above, minus --rebase).
 lanes() {
   local path name cold gc_test package
-  local lane_all=0 lane_guards=0 lane_host=0 lane_mac=0 lane_ios=0 build_ui=0 build_ios=0 build_mac=0
+  local lane_all=0 lane_guards=0 lane_host=0 lane_mac=0 lane_ios=0 lane_website=0 build_ui=0 build_ios=0 build_mac=0
   local hit=" " script_tests=" "
   add() { local p; for p in "$@"; do [[ "$hit" == *" $p "* ]] || hit="$hit$p "; done; }
-  add_tests_naming() { # the script tests that run scripts/<name> ("../<name>" or "scripts/<name>" in them); "" = all
-    local test name=$1
+  add_tests_naming() { # the script tests that run scripts/<name> ("../<name>" or "scripts/<name>" in them); "" = all;
+    # with a second argument, those naming that literal path instead
+    local test name=$1 pattern
+    pattern="(\.\./|scripts/)${name//./\\.}([^[:alnum:]_.-]|$)"
+    [[ $# -lt 2 ]] || pattern="${2//./\\.}([^[:alnum:]_.-]|$)"
     for test in "$root"/scripts/tests/test-*.sh; do
       [[ -f "$test" ]] || continue
-      [[ -z "$name" ]] || grep -qE "(\.\./|scripts/)${name//./\\.}([^[:alnum:]_.-]|$)" "$test" || continue
+      [[ -z "$name" ]] || grep -qE "$pattern" "$test" || continue
       test=${test#"$root"/}
       [[ "$script_tests" == *" $test "* ]] || script_tests="$script_tests$test "
     done
@@ -121,6 +127,10 @@ lanes() {
         add PercolatorCore
         gc_test="scripts/tests/test-gc.sh"
         [[ ! -f "$root/$gc_test" || "$script_tests" == *" $gc_test "* ]] || script_tests="$script_tests$gc_test " ;;
+      # The site (#1179): its own lane only; its scripts also run the script tests naming them (test-website.sh).
+      website/scripts/*) lane_website=1; add_tests_naming x "$path" ;;
+      website/*|release-notes/*) lane_website=1 ;;
+      scripts/website.sh) lane_website=1; add_tests_naming website.sh ;;
       scripts/tests/*/*) add_tests_naming "" ;;  # a helper shared by the script tests: all of them
       scripts/tests/*.sh)  # a deleted test is no lane
         [[ ! -f "$root/$path" || "$script_tests" == *" $path "* ]] || script_tests="$script_tests$path " ;;
@@ -141,6 +151,7 @@ lanes() {
   fi
   [[ $lane_mac -eq 1 ]] && echo --mac
   [[ $lane_ios -eq 1 ]] && echo --ios
+  [[ $lane_website -eq 1 ]] && echo --website
   [[ "$script_tests" == " " ]] || printf '%s\n' $script_tests | sort
   return 0
 }
@@ -194,6 +205,7 @@ if [[ $mode == rebase ]]; then
   shared --host && echo --host
   if shared --mac; then if both apps/mac; then echo --mac; else echo build:--mac; fi; fi
   if shared --ios; then if both apps/ios; then echo --ios; else echo build:--ios; fi; fi
+  shared --website && echo --website
   for lane in $main_keys; do [[ $lane != scripts/* ]] || ! shared "$lane" || echo "$lane"; done
   exit 0
 fi

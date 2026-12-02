@@ -23,6 +23,8 @@ struct PreviewTab: View {
     /// The rendered Markdown's links (#521), one per tab like an agent surface's (identity-compared).
     @State private var linkPreviewer: LinkPreviewer?
     @State private var files: TranscriptFiles?
+    /// Markdown's Source toggle, kept with the tab's place (#1222).
+    @State private var showsSource = false
 
     /// One file's lease: the tab's path may change only by closing and reopening (one tab per file), so a lease is keyed
     /// by the path it was taken for.
@@ -43,7 +45,8 @@ struct PreviewTab: View {
                     preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
                     linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode, editor: lease.editor,
                     onEditorFocus: { [scene, session, tabID] in scene.setFocus(.preview(tabID), in: session) },
-                    textOptions: textOptions(path: lease.key.path)
+                    textOptions: textOptions(path: lease.key.path), source: $showsSource,
+                    wantsFocus: scene.hasFocus(.preview(tabID), in: session)
                 )
             }
         }
@@ -88,6 +91,10 @@ struct PreviewTab: View {
         let language = PreviewLanguageMenu.resolve(app.previewTextOptions.language(tab: tabID.description, path: path), path: path)
         let editor = FilePreviewPresentation.opensEditor(path: path)
             ? EditorDocument(session: host.editorSessions.acquire(key), language: language) : nil
+        // Back where the tab was before it left the screen (another session shown, #1222).
+        let kept = scene.editorPlaces.recall(tab: tabID.description, path: path)
+        showsSource = kept.showsSource
+        if let editor, let place = kept.place { editor.restore(place) }
         lease = Lease(key: key, preview: host.filePreviews.acquire(key), editor: editor)
         if let editor { scene.setEditor(editor, for: tabID) }
         if Self.followsDiff(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions) }
@@ -98,6 +105,9 @@ struct PreviewTab: View {
 
     private func release() {
         guard let lease else { return }
+        scene.editorPlaces.store(
+            EditorTabPlace(place: lease.editor?.place, showsSource: showsSource), tab: tabID.description, path: lease.key.path
+        )
         host.filePreviews.release(lease.key)
         if let editor = lease.editor {
             scene.removeEditor(editor, for: tabID)

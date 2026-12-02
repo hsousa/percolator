@@ -23,6 +23,8 @@ import Testing
     func select(_ selection: EditorSelection) { self.selection = selection }
     func highlightsChanged() { restyles += 1 }
     func highlightsReset() { resets += 1 }
+    var tops: [Int] = []
+    func scroll(toTop location: Int) { tops.append(location) }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct EditorDocumentTests {
@@ -39,6 +41,21 @@ import Testing
         session.start()
         #expect(await waitUntil { session.phase == .open })
         return (session, source, document, host)
+    }
+
+    /// A tab shown again over an open document (#1222): the caret and top come back at once, the top a line start, both
+    /// clamped to the text; the view's scrolling then moves the top.
+    @Test func restoringOnAnOpenDocumentSelectsAndScrollsAtOnce() async {
+        let (session, _, document, host) = await open("one\ntwo\nthree\n")
+        document.restore(EditorViewPlace(selection: EditorSelection(location: 5, length: 2), topLocation: 6))
+        #expect(host.selection == EditorSelection(location: 5, length: 2))
+        #expect(host.tops == [4], "the start of line two")
+        #expect(document.place == EditorViewPlace(selection: EditorSelection(location: 5, length: 2), topLocation: 4))
+        document.restore(EditorViewPlace(selection: EditorSelection(location: 99), topLocation: 99))
+        #expect(document.place.selection == EditorSelection(location: 14) && host.tops.last == 14, "clamped to the end")
+        document.scrolled(toTop: 9)
+        #expect(document.place.topLocation == 8, "line three's start")
+        await session.stop()
     }
 
     @Test func pickingALanguageHighlightsInItAndPlainTextInNone() async {

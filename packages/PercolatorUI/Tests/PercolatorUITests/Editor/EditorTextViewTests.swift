@@ -435,6 +435,188 @@ import Testing
         #expect(stand.scroll.contentView.bounds.minY > 0, "scrolled down to line 300")
         await stand.close()
     }
+
+    // MARK: #1222
+
+    /// The gutter's separator never draws over what sits above the editor (the file header).
+    @Test func theGutterAndTheScrollViewClip() async throws {
+        let stand = await stand("abc")
+        #expect(stand.scroll.clipsToBounds)
+        #expect(try #require(stand.scroll.verticalRulerView).clipsToBounds)
+        await stand.close()
+    }
+
+    /// The first line the view has laid out at the clip's top, after its own viewport layout: its text location.
+    private static func topLine(_ stand: Stand) -> Int? {
+        guard let layout = stand.textView.textLayoutManager, let content = layout.textContentManager else { return nil }
+        let y = stand.scroll.contentView.bounds.minY - stand.textView.textContainerOrigin.y + 1
+        var found: Int?
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
+            guard fragment.layoutFragmentFrame.maxY > y else { return true }
+            found = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            return false
+        }
+        return found
+    }
+
+    /// Turning the editor on (Markdown's Source) puts the caret in it.
+    @Test func aFocusRequestMakesTheEditorFirstResponder() async {
+        let stand = await stand("abc")
+        stand.window.makeFirstResponder(nil)
+        stand.coordinator.requestFocus()
+        #expect(await waitUntil { stand.window.firstResponder === stand.textView })
+        await stand.close()
+    }
+
+    /// A request made before the view is in a window (SwiftUI makes it first) lands once it is.
+    @Test func aFocusRequestBeforeTheWindowWaitsForIt() async {
+        let stand = await stand("abc")
+        stand.coordinator.detach()
+        let (scroll, textView) = EditorNSTextView.makeScrollable()
+        scroll.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        let coordinator = EditorTextCoordinator()
+        coordinator.attach(textView, scroll: scroll, document: stand.document)
+        coordinator.requestFocus()
+        stand.window.makeFirstResponder(nil)
+        stand.window.contentView = scroll
+        #expect(await waitUntil { stand.window.firstResponder === textView })
+        coordinator.detach()
+        await stand.close()
+    }
+
+    /// Right-click: editing actions only, never AppKit's font, layout or substitution menus.
+    @Test func theContextMenuOffersOnlyEditing() async throws {
+        let stand = await stand("abc")
+        let event = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: NSPoint(x: 40, y: 40), modifierFlags: [], timestamp: 0,
+            windowNumber: stand.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        let menu = try #require(stand.textView.menu(for: event))
+        let actions = menu.items.filter { !$0.isSeparatorItem }.map(\.action)
+        #expect(actions == [#selector(NSText.cut(_:)), #selector(NSText.copy(_:)), #selector(NSText.paste(_:)), #selector(NSText.selectAll(_:))])
+        #expect(menu.items.allSatisfy { $0.submenu == nil })
+        #expect(!stand.textView.usesFontPanel)
+        #expect(!stand.textView.usesRuler)
+        await stand.close()
+    }
+
+    /// Scrolling records the first text location shown, for the tab's place.
+    @Test func theTopLocationFollowsScrolling() async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let stand = await stand(text)
+        #expect(stand.document.place.topLocation == 0)
+        stand.document.goTo(EditorGoToLine.Request(line: 300, column: 1))
+        stand.textView.layoutSubtreeIfNeeded()
+        let top = stand.document.place.topLocation
+        #expect(top > (text as NSString).range(of: "line 200\n").location, "near line 300, not the top")
+        #expect(top <= (text as NSString).range(of: "line 300\n").location, "line 300 is on screen")
+        await stand.close()
+    }
+
+    /// A tab shown again (another session, then back): its caret and scroll come back once the text has loaded.
+    @Test func aRestoredPlaceSelectsAndScrollsAfterTheLoad() async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 250\n").location
+        let caret = (text as NSString).range(of: "line 260\n").location + 3
+        let stand = Stand(text: text, lineEnding: .lf, sessionID: sessionID)
+        stand.document.restore(EditorViewPlace(selection: EditorSelection(location: caret), topLocation: top))
+        stand.session.start()
+        #expect(await waitUntil { stand.shown == text })
+        stand.textView.layoutSubtreeIfNeeded()
+        #expect(stand.caret == NSRange(location: caret, length: 0))
+        #expect(stand.document.place.topLocation == top, "line 250 at the top again")
+        // The text view's own layout and drawing pass leaves it there (no jump, #1222).
+        stand.textView.display()
+        await runMainLoop(for: 0.1)
+        #expect(stand.document.place.topLocation == top, "still line 250 after the view's own layout")
+        #expect(Self.topLine(stand) == top, "the line drawn at the top is line 250")
+        await stand.close()
+    }
+
+    /// While a restored top holds (until the person acts), text written above it moves it: a resize after an agent's
+    /// edit keeps the same line at the top.
+    @Test func aHeldTopMovesWithEditsAbove() async throws {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 250\n").location
+        let stand = await stand(text)
+        stand.document.restore(EditorViewPlace(selection: EditorSelection(location: top), topLocation: top))
+        try await stand.source.push([TextOp(offset: 0, length: 0, text: String(repeating: "new\n", count: 50))], session: sessionID)
+        #expect(await waitUntil { stand.shown.hasPrefix("new\n") })
+        stand.textView.setFrameSize(NSSize(width: stand.textView.frame.width, height: 400))
+        let shown = try #require(Self.topLine(stand))
+        #expect((stand.shown as NSString).substring(with: NSRange(location: shown, length: 8)) == "line 250",
+                "\((stand.shown as NSString).substring(with: NSRange(location: shown, length: 8))) clip \(stand.scroll.contentView.bounds.minY)")
+        await stand.close()
+    }
+
+    /// Dragging the scroller (a live scroll) lets go of a held top: the place follows the view again.
+    @Test func aLiveScrollReleasesAHeldTop() async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 250\n").location
+        let stand = await stand(text)
+        stand.document.restore(EditorViewPlace(selection: EditorSelection(location: top), topLocation: top))
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: stand.scroll)
+        stand.scroll.contentView.scroll(to: NSPoint(x: 0, y: 0))
+        stand.scroll.reflectScrolledClipView(stand.scroll.contentView)
+        #expect(stand.document.place.topLocation == 0, "back at the start")
+        await stand.close()
+    }
+
+    /// A wheel or trackpad scroll lets go of a held top too.
+    @Test func aWheelScrollReleasesAHeldTop() async throws {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 250\n").location
+        let stand = await stand(text)
+        stand.document.restore(EditorViewPlace(selection: EditorSelection(location: top), topLocation: top))
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 400, wheel2: 0, wheel3: 0))
+        stand.textView.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
+        stand.scroll.contentView.scroll(to: NSPoint(x: 0, y: 0))
+        stand.scroll.reflectScrolledClipView(stand.scroll.contentView)
+        #expect(stand.document.place.topLocation == 0, "the place follows the view again")
+        await stand.close()
+    }
+
+    @Test func aLocationMapsThroughOps() {
+        let ops = [TextOp(offset: 0, length: 0, text: "abc"), TextOp(offset: 10, length: 4, text: "x")]
+        #expect(EditorTextCoordinator.mapped(0, through: ops) == 0, "at an insert's offset: stays before it")
+        #expect(EditorTextCoordinator.mapped(5, through: ops) == 8, "after the insert, before the replace")
+        #expect(EditorTextCoordinator.mapped(9, through: [TextOp(offset: 8, length: 4, text: "x")]) == 8, "inside a replaced range")
+        #expect(EditorTextCoordinator.mapped(20, through: [TextOp(offset: 8, length: 4, text: "x")]) == 17, "after a replaced range")
+    }
+
+    /// The same with the file already loaded (another window holds it): restored as the view attaches.
+    @Test func aRestoredPlaceOnALoadedFileAppliesAtAttach() async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 120\n").location
+        let stand = await stand(text)
+        let document = EditorDocument(session: stand.session, language: "swift")
+        document.restore(EditorViewPlace(selection: EditorSelection(location: top + 2, length: 3), topLocation: top))
+        let (scroll, textView) = EditorNSTextView.makeScrollable()
+        scroll.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        stand.window.contentView = scroll
+        let coordinator = EditorTextCoordinator()
+        coordinator.attach(textView, scroll: scroll, document: document)
+        textView.layoutSubtreeIfNeeded()
+        #expect(textView.selectedRange() == NSRange(location: top + 2, length: 3))
+        #expect(document.place.topLocation == top)
+        textView.display()
+        await runMainLoop(for: 0.1)
+        #expect(document.place.topLocation == top, "no jump once the view lays itself out")
+        coordinator.detach()
+        document.close()
+        await stand.close()
+    }
+
+    /// A place past the end (the file shrank meanwhile) is clamped.
+    @Test func aRestoredPlacePastTheEndIsClamped() async {
+        let stand = Stand(text: "short", lineEnding: .lf, sessionID: sessionID)
+        stand.document.restore(EditorViewPlace(selection: EditorSelection(location: 900, length: 4), topLocation: 800))
+        stand.session.start()
+        #expect(await waitUntil { stand.shown == "short" })
+        #expect(stand.caret == NSRange(location: 5, length: 0))
+        #expect(stand.document.place.topLocation == 0)
+        await stand.close()
+    }
 }
 
 /// A menu item stand-in for validation.

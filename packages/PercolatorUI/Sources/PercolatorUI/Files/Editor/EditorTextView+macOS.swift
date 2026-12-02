@@ -16,11 +16,17 @@ public struct EditorTextView: NSViewRepresentable {
     let wraps: Bool
     /// The view became first responder: the host records the tab's focus (⌘L, Edit ▸ Find follow it, #1171).
     let onFocusGained: (@MainActor () -> Void)?
+    /// Raised by the host to put the caret in the editor (Source turned on, #1222); a new value focuses once.
+    let focusRequest: Int
 
-    public init(document: EditorDocument, isEditable: Bool, wraps: Bool = true, onFocusGained: (@MainActor () -> Void)? = nil) {
+    public init(
+        document: EditorDocument, isEditable: Bool, wraps: Bool = true, focusRequest: Int = 0,
+        onFocusGained: (@MainActor () -> Void)? = nil
+    ) {
         self.document = document
         self.isEditable = isEditable
         self.wraps = wraps
+        self.focusRequest = focusRequest
         self.onFocusGained = onFocusGained
     }
 
@@ -32,7 +38,14 @@ public struct EditorTextView: NSViewRepresentable {
         textView.isEditable = isEditable
         textView.onFocusGained = onFocusGained
         context.coordinator.setWraps(wraps)
+        focusIfRequested(context.coordinator)
         return scroll
+    }
+
+    private func focusIfRequested(_ coordinator: EditorTextCoordinator) {
+        guard focusRequest != coordinator.handledFocusRequest else { return }
+        coordinator.handledFocusRequest = focusRequest
+        coordinator.requestFocus()
     }
 
     public func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -43,6 +56,7 @@ public struct EditorTextView: NSViewRepresentable {
         coordinator.textView?.isEditable = isEditable
         coordinator.textView?.onFocusGained = onFocusGained
         coordinator.setWraps(wraps)
+        focusIfRequested(coordinator)
     }
 
     public static func dismantleNSView(_ scroll: NSScrollView, coordinator: EditorTextCoordinator) {
@@ -60,6 +74,15 @@ public struct EditorTextView: NSViewRepresentable {
     private var applying = false
     private var boundsObserver: NSObjectProtocol?
     private var frameObserver: NSObjectProtocol?
+    /// A restored top waiting for the view to be sized.
+    private var pendingTop: Int?
+    /// A restored top held until the person scrolls, clicks or types: the text view resizes itself to TextKit's height
+    /// estimates after the scroll (a shrink clamps the clip back to the start), so each resize scrolls there again.
+    private var restoringTop: Int?
+    private var resizeObserver: NSObjectProtocol?
+    private var liveScrollObserver: NSObjectProtocol?
+    /// `settle` is scrolling (its own resize must not re-enter it).
+    private var settling = false
 
     func attach(_ textView: EditorNSTextView, scroll: NSScrollView, document: EditorDocument) {
         detach()
@@ -75,14 +98,38 @@ public struct EditorTextView: NSViewRepresentable {
         boundsObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.highlightsChanged() }
+            MainActor.assumeIsolated {
+                self?.highlightsChanged()
+                self?.recordTop()
+            }
         }
         scroll.contentView.postsFrameChangedNotifications = true
         frameObserver = NotificationCenter.default.addObserver(
             forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.fillPane() }
+            MainActor.assumeIsolated {
+                self?.fillPane()
+                if let self, let top = self.pendingTop { self.scroll(toTop: top) }
+            }
         }
+        textView.postsFrameChangedNotifications = true
+        resizeObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: textView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                        guard let self, !self.settling, let top = self.restoringTop else { return }
+                self.settle(top)
+            }
+        }
+        liveScrollObserver = NotificationCenter.default.addObserver(
+            forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.personScrolled() }
+        }
+        textView.onScrollWheel = { [weak self] in self?.personScrolled() }
+        // A view shown again (Source toggled, the tab back on screen) opens where the document was.
+        let top = document.place.topLocation
+        if top > 0 { self.scroll(toTop: top) }
     }
 
     func detach() {
@@ -90,16 +137,106 @@ public struct EditorTextView: NSViewRepresentable {
         boundsObserver = nil
         if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
         frameObserver = nil
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+        if let liveScrollObserver { NotificationCenter.default.removeObserver(liveScrollObserver) }
+        liveScrollObserver = nil
+        textView?.onScrollWheel = nil
+        pendingTop = nil
+        restoringTop = nil
         if document?.host === self { document?.host = nil }
         document = nil
         textView?.document = nil
         tracker.reset()
     }
 
+    /// The last `EditorTextView.focusRequest` acted on.
+    var handledFocusRequest = 0
+
+    /// Puts the caret in this editor (Markdown's Source turned on, #1222): first responder now, or once the view is in a
+    /// window. Never during a SwiftUI update (focus reports change the scene's state).
+    public func requestFocus() {
+        guard let textView else { return }
+        guard textView.window != nil else {
+            textView.focusesInWindow = true
+            return
+        }
+        Task { @MainActor [weak textView] in
+            guard let textView, let window = textView.window else { return }
+            window.makeFirstResponder(textView)
+        }
+    }
+
+    /// The first text location shown, reported to the document (the tab's place, #1222).
+    private func recordTop() {
+        guard !applying, pendingTop == nil, restoringTop == nil, let textView, let document, let scroll, let layout = textView.textLayoutManager,
+              let content = layout.textContentManager else { return }
+        let y = scroll.contentView.bounds.minY - textView.textContainerOrigin.y + 1
+        guard let fragment = layout.textLayoutFragment(for: CGPoint(x: 0, y: max(0, y))) else { return }
+        document.scrolled(toTop: content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location))
+    }
+
     // MARK: EditorTextHost
+
+    public func scroll(toTop location: Int) {
+        // Not sized yet (SwiftUI makes the view before laying it out): lines would wrap at width 0. Done once sized.
+        if let clip = scroll?.contentView, clip.frame.width <= 0 || clip.frame.height <= 0 {
+            pendingTop = location
+            return
+        }
+        pendingTop = nil
+        restoringTop = location
+        settle(location)
+    }
+
+    /// `location` after `ops`: text inserted or removed before it moves it; inside a replaced range it goes to the start.
+    static func mapped(_ location: Int, through ops: [TextOp]) -> Int {
+        ops.reduce(location) { location, op in
+            if location <= op.offset { return location }
+            if location < op.offset + op.length { return op.offset }
+            return location + op.text.utf16.count - op.length
+        }
+    }
+
+    /// The person moved the view: a restored top no longer holds it.
+    private func personScrolled() {
+        guard restoringTop != nil else { return }
+        restoringTop = nil
+        recordTop()
+    }
+
+    /// Scrolls `location`'s line to the top.
+    private func settle(_ location: Int) {
+        guard let textView, let scroll, let layout = textView.textLayoutManager, let content = layout.textContentManager else { return }
+        settling = true
+        defer { settling = false }
+        let location = min(location, (textView.string as NSString).length)
+        guard let target = content.location(content.documentRange.location, offsetBy: location) else { return }
+        // TextKit 2 frames past the laid-out lines are estimates that later layout moves (a scroll to one landed lines
+        // off, then jumped on screen and left lines above it undrawn): lay out exactly up to the target, scroll once.
+        // Through the target's own line (a range ending at it leaves that line's frame an estimate).
+        let end = content.location(target, offsetBy: 1) ?? target
+        if let upTo = NSTextRange(location: content.documentRange.location, end: end) { layout.ensureLayout(for: upTo) }
+        guard let fragment = layout.textLayoutFragment(for: target) else { return }
+        let y = fragment.layoutFragmentFrame.minY + textView.textContainerOrigin.y
+        let clip = scroll.contentView
+        // The frame follows TextKit's height estimate, often short of the target: room for it at the top, as far as the
+        // text below reaches (laid out exactly: near the end of the file the clip stops lower, never on blank space).
+        let below = CGRect(x: 0, y: fragment.layoutFragmentFrame.minY, width: textView.frame.width, height: clip.bounds.height)
+        layout.ensureLayout(for: below)
+        let bottom = layout.usageBoundsForTextContainer.maxY + 2 * textView.textContainerOrigin.y
+        let needed = min(y + clip.bounds.height, max(bottom, clip.bounds.height))
+        if textView.frame.height < needed { textView.setFrameSize(NSSize(width: textView.frame.width, height: needed)) }
+        let maxY = max(0, textView.frame.height - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(0, min(y, maxY))))
+        scroll.reflectScrolledClipView(clip)
+        highlightsChanged()
+    }
 
     public func apply(_ ops: [TextOp], selection: EditorSelection) {
         guard let textView, let storage = textView.textStorage else { return }
+        // A held top moves with the text (an agent writing above it), so the next resize keeps the same line.
+        if let top = restoringTop { restoringTop = Self.mapped(top, through: ops) }
         if textView.hasMarkedText() || !tracker.isEmpty { return recompose(selection: selection) }
         // The scroll offset stays as it is (replacing characters never scrolls; TextKit 2's estimated frames make a
         // paragraph anchor unreliable).
@@ -112,7 +249,10 @@ public struct EditorTextView: NSViewRepresentable {
         storage.endEditing()
         textView.setSelectedRange(NSRange(location: selection.location, length: selection.length))
         applying = false
-        if let offset, let scroll, scroll.contentView.bounds.origin != offset {
+        if let top = restoringTop {
+            // A held top keeps its line at the top (the old offset now shows other text).
+            settle(top)
+        } else if let offset, let scroll, scroll.contentView.bounds.origin != offset {
             scroll.contentView.scroll(to: offset)
             scroll.reflectScrolledClipView(scroll.contentView)
         }
@@ -143,6 +283,8 @@ public struct EditorTextView: NSViewRepresentable {
     public func select(_ selection: EditorSelection) {
         guard let textView else { return }
         let range = NSRange(location: selection.location, length: selection.length)
+        // Go to line, find: the view follows the selection now, not a restored top.
+        restoringTop = nil
         applying = true
         textView.setSelectedRange(range)
         applying = false
@@ -165,6 +307,18 @@ public struct EditorTextView: NSViewRepresentable {
         }
         storage.endEditing()
         applying = false
+        for restyle in restyles { relayout(restyle.range) }
+    }
+
+    /// Lays `range` out again at once after a colour change. TextKit 2 drops the layout of any edited range, colours
+    /// included, and estimates it until the next viewport layout: lines then moved under a restored top and the view drew
+    /// from below it, leaving blank lines (#1222). Colours never change metrics, so this puts back what was there.
+    private func relayout(_ range: Range<Int>) {
+        guard let layout = textView?.textLayoutManager, let content = layout.textContentManager,
+              let start = content.location(content.documentRange.location, offsetBy: range.lowerBound),
+              let end = content.location(start, offsetBy: range.count), let textRange = NSTextRange(location: start, end: end)
+        else { return }
+        layout.ensureLayout(for: textRange)
     }
 
     public func highlightsReset() {
@@ -172,6 +326,8 @@ public struct EditorTextView: NSViewRepresentable {
         applying = true
         storage.addAttribute(.foregroundColor, value: NSColor.textColor, range: NSRange(location: 0, length: storage.length))
         applying = false
+        // Everything was re-estimated: exact again down to what is shown (#1222).
+        if let visible = visibleRange() { relayout(0 ..< min(visible.upperBound, storage.length)) }
         highlightsChanged()
     }
 
@@ -239,6 +395,8 @@ public struct EditorTextView: NSViewRepresentable {
     /// one undo step, applied to the view here first (the text view's own replacing is refused), then handed to the
     /// document (refused: the view goes back to its text). One range is an ordinary edit.
     public func textView(_ textView: NSTextView, shouldChangeTextInRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
+        // The person types: the view follows the caret, a restored top lets go.
+        if !applying { personScrolled() }
         guard ranges.count > 1, !applying, let replacementStrings else {
             guard let range = ranges.first?.rangeValue else { return true }
             return shouldChange(textView, in: range, replacementString: replacementStrings?.first)
@@ -320,6 +478,12 @@ public struct EditorTextView: NSViewRepresentable {
         guard let textView else { return }
         textView.needsDisplay = true
         scroll?.verticalRulerView?.needsDisplay = true
+        // The person moved the caret (click, arrows). AppKit may report a change of ours late, after `applying`: one
+        // that matches the document's selection is not the person's.
+        if !applying, let selected = document?.selection,
+           textView.selectedRange() != NSRange(location: selected.location, length: selected.length) {
+            personScrolled()
+        }
         // The caret following an edit (or a composition) is reported by `commit`.
         guard !applying, tracker.isEmpty, !textView.hasMarkedText() else { return }
         let range = textView.selectedRange()
@@ -358,6 +522,10 @@ public final class EditorNSTextView: NSTextView {
     weak var document: EditorDocument?
     /// Called on every gain of first responder (click, tab, restore).
     var onFocusGained: (@MainActor () -> Void)?
+    /// A focus request came before the view was in a window: taken when it lands in one.
+    var focusesInWindow = false
+    /// The person scrolled with a wheel or trackpad (a restored top stops holding the view).
+    var onScrollWheel: (@MainActor () -> Void)?
     /// The pending edit is one keystroke (joins the typing undo step).
     private var typing = false
 
@@ -368,6 +536,9 @@ public final class EditorNSTextView: NSTextView {
         let textView = EditorNSTextView(usingTextLayoutManager: true)
         textView.isRichText = false
         textView.importsGraphics = false
+        // No font panel or text ruler (#1222): the editor's font is fixed.
+        textView.usesFontPanel = false
+        textView.usesRuler = false
         textView.allowsUndo = false
         // The native find bar (#1171): ⌘F, ⌥⌘F replace (only while editable), ⌘G/⇧⌘G, ⌘E; Replace All is one edit.
         textView.usesFindBar = true
@@ -395,6 +566,7 @@ public final class EditorNSTextView: NSTextView {
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.setAccessibilityIdentifier("preview-editor")
         let scroll = NSScrollView()
+        scroll.clipsToBounds = true
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = false
@@ -415,6 +587,38 @@ public final class EditorNSTextView: NSTextView {
     func takeTyping() -> Bool {
         defer { typing = false }
         return typing
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard focusesInWindow, window != nil else { return }
+        focusesInWindow = false
+        Task { @MainActor [weak self] in
+            guard let self, let window = self.window else { return }
+            window.makeFirstResponder(self)
+        }
+    }
+
+    override public func scrollWheel(with event: NSEvent) {
+        onScrollWheel?()
+        super.scrollWheel(with: event)
+    }
+
+    /// Right-click (#1222): editing only. AppKit's default offers Font (panel, colours), Layout Orientation, Spelling,
+    /// Substitutions, Transformations, Speech, AutoFill: changes this plain-text editor neither wants nor keeps.
+    override public func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        func item(_ title: String, _ action: Selector) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        item(String(localized: "Cut", bundle: #bundle), #selector(cut(_:)))
+        item(String(localized: "Copy", bundle: #bundle), #selector(copy(_:)))
+        item(String(localized: "Paste", bundle: #bundle), #selector(paste(_:)))
+        menu.addItem(.separator())
+        item(String(localized: "Select All", bundle: #bundle), #selector(selectAll(_:)))
+        return menu
     }
 
     override public func becomeFirstResponder() -> Bool {
@@ -500,6 +704,8 @@ final class EditorGutterView: NSRulerView {
         super.init(scrollView: scrollView, orientation: .verticalRuler)
         clientView = textView
         ruleThickness = 36
+        // AppKit views don't clip by default: the ruler's separator ran up over the file header (#1222).
+        clipsToBounds = true
     }
 
     @available(*, unavailable)

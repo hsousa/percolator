@@ -130,6 +130,9 @@ final class SceneModel {
     /// The text-preview editors this window shows, by tab, held by `PreviewTab` while it holds one: Go to Line (#1171)
     /// acts on the focused tab's.
     private(set) var editors: [PreviewTabID: EditorDocument] = [:]
+    /// Where each preview tab's editor was while the tab is off screen (#1222): `PreviewTab` stores it on release and
+    /// restores it on acquire.
+    let editorPlaces = EditorPlaceMemory()
 
     func setEditor(_ document: EditorDocument, for tab: PreviewTabID) { editors[tab] = document }
 

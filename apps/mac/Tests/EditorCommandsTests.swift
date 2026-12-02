@@ -55,6 +55,7 @@ import Testing
         func select(_ selection: EditorSelection) {}
         func highlightsChanged() {}
         func highlightsReset() {}
+        func scroll(toTop location: Int) {}
     }
 
     private let host = Host()

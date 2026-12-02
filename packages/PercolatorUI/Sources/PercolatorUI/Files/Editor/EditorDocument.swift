@@ -15,6 +15,8 @@ public protocol EditorTextHost: AnyObject {
     func highlightsChanged()
     /// The language changed (#1172): every colour shown is wrong; plain text everywhere, then `highlightsChanged`.
     func highlightsReset()
+    /// Scroll so the line holding `location` (UTF-16) is the first shown (a restored place, #1222).
+    func scroll(toTop location: Int)
 }
 
 /// One editor view's side of an `EditorSession` (#1170): the text as the view shows it (`text`, UTF-16), its line index,
@@ -46,6 +48,10 @@ public final class EditorDocument {
     @ObservationIgnored private var lastEdit: TextOp?
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private var saveTimer: Task<Void, Never>?
+    /// The first text location shown (a line start; the view reports it as it scrolls, #1222).
+    @ObservationIgnored private var topLocation = 0
+    /// A place to restore once the text has loaded.
+    @ObservationIgnored private var pendingPlace: EditorViewPlace?
 
     public init(session: EditorSession, language: String?, clock: any Clock<Duration> = ContinuousClock()) {
         self.session = session
@@ -131,15 +137,55 @@ public final class EditorDocument {
         host?.select(selection)
     }
 
+    // MARK: Place (#1222)
+
+    /// Where the view is (the tab keeps it while off screen).
+    public var place: EditorViewPlace { EditorViewPlace(selection: selection, topLocation: topLocation) }
+
+    /// The view scrolled: `location` (UTF-16) is the first text shown.
+    public func scrolled(toTop location: Int) {
+        guard pendingPlace == nil else { return }
+        topLocation = lineStart(location)
+    }
+
+    /// Put the view back at `place` (the tab shown again): at once when the text is here, else once it has loaded.
+    /// Clamped to the text then (the file may have changed meanwhile).
+    public func restore(_ place: EditorViewPlace) {
+        guard session.phase == .open else {
+            pendingPlace = place
+            return
+        }
+        apply(place)
+        // Read first: selecting scrolls the caret into view, and that scroll reports a top of its own.
+        let top = topLocation
+        host?.select(selection)
+        host?.scroll(toTop: top)
+    }
+
+    private func apply(_ place: EditorViewPlace) {
+        pendingPlace = nil
+        selection = Self.clamped(place.selection, length: text.length)
+        topLocation = lineStart(place.topLocation)
+    }
+
+    /// The start of the line holding `location` (clamped to the text).
+    private func lineStart(_ location: Int) -> Int {
+        lines.start(ofLine: lines.line(at: max(0, min(location, text.length))))
+    }
+
     // MARK: Session changes
 
     private func received(_ change: EditorTextChange) {
         let mapped = change.origin == .loaded ? EditorSelection(location: 0) : selection.mapped(through: change.ops)
         for op in change.ops { applyToMirror(op) }
         selection = Self.clamped(mapped, length: text.length)
+        let restoring = change.origin == .loaded ? pendingPlace : nil
+        if let restoring { apply(restoring) }
+        let top = topLocation
         if change.origin == .loaded || change.origin == .rebased { lastEdit = nil }
         foreignChanges += 1
         host?.apply(change.ops, selection: selection)
+        if restoring != nil { host?.scroll(toTop: top) }
         if change.origin == .loaded { loadHighlighting() } else { host?.highlightsChanged() }
     }
 

@@ -293,6 +293,89 @@ import Testing
         await preview.stop()
     }
 
+    /// A tab shown again with the window's focus (another session, then back, #1222) puts the caret in its editor; one
+    /// without it leaves focus alone.
+    @Test(arguments: [true, false]) func theEditorTakesFocusOnlyWhenTheTabHoldsIt(wantsFocus: Bool) async {
+        let key = FilePreviewKey(session: Self.session, path: "a.swift")
+        let source = Source(.text("let a = 1\n", truncated: false, size: 10))
+        let preview = FilePreviewSession(key: key, source: { source })
+        let editorSource = FakeEditorSource(text: "let a = 1\n")
+        let session = EditorSession(key: key, source: { editorSource })
+        let editor = EditorDocument(session: session, language: "swift")
+        preview.start()
+        session.start()
+        let hosting = NSHostingView(rootView: FilePreviewSurface(
+            preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+            editor: editor, wantsFocus: wantsFocus
+        ).frame(width: 600, height: 400))
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.showKey()
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return self.views(EditorNSTextView.self, in: hosting).first?.string == "let a = 1\n" })
+        if wantsFocus {
+            #expect(await waitFor { window.firstResponder is EditorNSTextView })
+        } else {
+            #expect(await staysFalse(for: .milliseconds(200)) { window.firstResponder is EditorNSTextView })
+        }
+        editor.close()
+        await session.stop()
+        await preview.stop()
+        window.close()
+    }
+
+    /// A tab shown again (another session, then back, #1222): its editor opens at the kept place, the restored line at
+    /// the top, in the real SwiftUI surface (sized after the view is made).
+    @Test(arguments: [false, true]) func theEditorOpensAtTheKeptPlace(loadedFirst: Bool) async {
+        let text = (1 ... 400).map { "line \($0)" }.joined(separator: "\n")
+        let top = (text as NSString).range(of: "line 250\n").location
+        let key = FilePreviewKey(session: Self.session, path: "a.swift")
+        let source = Source(.text(text, truncated: false, size: Int64(text.utf8.count)))
+        let preview = FilePreviewSession(key: key, source: { source })
+        let editorSource = FakeEditorSource(text: text)
+        let session = EditorSession(key: key, source: { editorSource })
+        preview.start()
+        if loadedFirst {
+            session.start()
+            #expect(await waitFor { session.phase == .open })
+        }
+        let editor = EditorDocument(session: session, language: "swift")
+        editor.restore(EditorViewPlace(selection: EditorSelection(location: top + 2), topLocation: top))
+        if !loadedFirst { session.start() }
+        let hosting = NSHostingView(rootView: FilePreviewSurface(
+            preview: preview, onThisMac: true, actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil),
+            editor: editor
+        ).frame(width: 600, height: 400))
+        let window = TestWindow(width: 600, height: 400)
+        window.contentView = hosting
+        window.showKey()
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return self.views(EditorNSTextView.self, in: hosting).first?.string == text })
+        for _ in 0 ..< 10 {
+            hosting.layoutSubtreeIfNeeded()
+            hosting.display()
+            await runMainLoop(for: 0.02)
+        }
+        #expect(editor.place.topLocation == top, "line 250 at the top: \(editor.place.topLocation)")
+        // What the view laid out to draw starts at or above the line at the top: no blank lines over it.
+        let textView = views(EditorNSTextView.self, in: hosting).first
+        let viewport = textView?.textLayoutManager?.textViewportLayoutController.viewportRange
+        let content = textView?.textLayoutManager?.textContentManager
+        let drawnFrom = viewport.flatMap { range in content.map { $0.offset(from: $0.documentRange.location, to: range.location) } }
+        #expect(drawnFrom.map { $0 <= top } == true, "drawn from \(String(describing: drawnFrom)), top \(top)")
+        // And the line at the clip's top really is line 250 (the place itself holds the restored top until the person acts).
+        var shownTop: Int?
+        if let textView, let layout = textView.textLayoutManager, let content, let clip = textView.enclosingScrollView?.contentView {
+            let y = clip.bounds.minY - textView.textContainerOrigin.y + 1
+            shownTop = layout.textLayoutFragment(for: CGPoint(x: 0, y: y)).map {
+                content.offset(from: content.documentRange.location, to: $0.rangeInElement.location)
+            }
+        }
+        #expect(shownTop == top, "shown from \(String(describing: shownTop))")
+        editor.close()
+        await session.stop()
+        await preview.stop()
+        window.close()
+    }
+
     @Test func aReloadedPDFKeepsItsPageClampedToTheNewOne() {
         let view = PDFView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
         let coordinator = PDFPreviewCoordinator()

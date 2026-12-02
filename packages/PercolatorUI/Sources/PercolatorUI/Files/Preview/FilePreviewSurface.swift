@@ -42,6 +42,8 @@ public struct FilePreviewSurface: View {
     /// The tab's language and Wrap Lines (#1172, the host keeps them per tab); nil offers neither (the path's language,
     /// no wrap).
     let textOptions: TextOptions?
+    /// The tab holds the window's remembered focus as it appears (a session shown again): the editor takes the caret.
+    let wantsFocus: Bool
 
     /// A text preview's language pop-up and wrap toggle, at the right end of its status strip (#1172).
     public struct TextOptions {
@@ -56,14 +58,23 @@ public struct FilePreviewSurface: View {
     /// Used when the caller passes no `mode`.
     @State private var ownMode = FilePreviewPresentation.Mode.file
     private let externalMode: Binding<FilePreviewPresentation.Mode>?
-    @State private var showsSource = false
+    /// Used when the caller passes no `source`.
+    @State private var ownShowsSource = false
+    private let externalSource: Binding<Bool>?
+    /// +1 each time the person turns Source on: the editor takes the caret (#1222).
+    @State private var editorFocusRequest = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// `source`: Markdown's Source toggle, when the host keeps it (the tab's place, #1222). `wantsFocus`: the tab holds
+    /// the window's focus as it appears.
     public init(
         preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
         diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil,
-        onEditorFocus: (@MainActor () -> Void)? = nil, textOptions: TextOptions? = nil
+        onEditorFocus: (@MainActor () -> Void)? = nil, textOptions: TextOptions? = nil, source: Binding<Bool>? = nil,
+        wantsFocus: Bool = false
     ) {
+        externalSource = source
+        self.wantsFocus = wantsFocus
         self.preview = preview
         self.onThisMac = onThisMac
         self.actions = actions
@@ -79,6 +90,18 @@ public struct FilePreviewSurface: View {
     private var path: String { preview.key.path }
 
     private var mode: Binding<FilePreviewPresentation.Mode> { externalMode ?? $ownMode }
+
+    private var sourceBinding: Binding<Bool> { externalSource ?? $ownShowsSource }
+
+    private var showsSource: Bool { sourceBinding.wrappedValue }
+
+    /// The Source toggle: turning it on asks the editor for the caret.
+    private var sourceToggle: Binding<Bool> {
+        Binding(get: { sourceBinding.wrappedValue }, set: { on in
+            if on, !sourceBinding.wrappedValue { editorFocusRequest += 1 }
+            sourceBinding.wrappedValue = on
+        })
+    }
 
     /// The editor's state for the strip and notice rules.
     private var editorState: EditorPresentation.Editor? {
@@ -153,6 +176,8 @@ public struct FilePreviewSurface: View {
         .onChange(of: changes != nil) { _, has in
             if !has { mode.wrappedValue = .file }
         }
+        // Back on screen with the window's focus (#1222): the editor asks for it once shown.
+        .onAppear { if wantsFocus { editorFocusRequest += 1 } }
         .background(.background)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: changes != nil)
@@ -202,7 +227,10 @@ public struct FilePreviewSurface: View {
     private func textBody(_ text: String, truncated: Bool, idPrefix: String) -> some View {
         #if os(macOS)
         if editing, let editor {
-            EditorTextView(document: editor, isEditable: editor.session.canEdit, wraps: wraps, onFocusGained: onEditorFocus)
+            EditorTextView(
+                document: editor, isEditable: editor.session.canEdit, wraps: wraps, focusRequest: editorFocusRequest,
+                onFocusGained: onEditorFocus
+            )
         } else {
             readOnlyText(text, truncated: truncated, idPrefix: idPrefix)
         }
@@ -287,7 +315,7 @@ public struct FilePreviewSurface: View {
                 .transition(.opacity)
             }
             if toolbar.sourceToggle, shown == .file {
-                Toggle(isOn: $showsSource) {
+                Toggle(isOn: sourceToggle) {
                     Label { Text("Source", bundle: .module) } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
                 }
                 .toggleStyle(.button)

@@ -15,6 +15,7 @@ import Testing
         func select(_ selection: EditorSelection) { selected.append(selection) }
         func highlightsChanged() {}
         func highlightsReset() {}
+        func scroll(toTop location: Int) {}
     }
 
     private func open(_ text: String) async -> (EditorSession, EditorDocument, Host) {

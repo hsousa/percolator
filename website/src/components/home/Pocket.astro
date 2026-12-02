@@ -2,6 +2,12 @@
 import Capture from '../Capture.astro';
 
 // iPhone (coming soon): the real app on the demo (#1185 capture: a child session's git push waiting for Allow).
+const shots = [
+  { name: 'iphone-sessions', caption: 'Every session, one glance', alt: 'The session list on iPhone, each agent with its status' },
+  { name: 'iphone-agent', caption: 'Follow the transcript', alt: 'An agent transcript on iPhone' },
+  { name: 'iphone-approval', caption: 'Allow or deny a push', alt: 'An approval waiting for Allow on iPhone' },
+  { name: 'iphone-question', caption: 'Answer its question', alt: 'An agent question waiting for an answer on iPhone' },
+];
 ---
 
 <section class="pocket container" id="iphone" aria-labelledby="iphone-title">
@@ -13,20 +19,56 @@ import Capture from '../Capture.astro';
       notification or the app, and the agent carries on.
     </p>
   </div>
-  <div class="iphone" data-reveal style="--reveal-delay:0.15s">
-    <Capture name="iphone-approval" alt="" width={300} sizes="300px" />
-  </div>
+  <ul class="shots" data-reveal style="--reveal-delay:0.15s" tabindex="0" aria-label="iPhone screenshots, scroll sideways">
+    {
+      shots.map((s) => (
+        <li>
+          <div class="iphone">
+            <Capture name={s.name} alt={s.alt} width={260} sizes="260px" />
+          </div>
+          <p>{s.caption}</p>
+        </li>
+      ))
+    }
+  </ul>
 </section>
 
 <style>
   .pocket {
-    display: grid;
-    grid-template-columns: 1.1fr 1fr;
-    gap: 60px;
-    align-items: center;
     padding-top: 110px;
     padding-bottom: 110px;
     scroll-margin-top: 56px;
+  }
+
+  .shots {
+    list-style: none;
+    margin: 48px 0 0;
+    padding: 24px 12px 40px;
+    display: flex;
+    gap: 40px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 12px;
+    overscroll-behavior-x: contain;
+  }
+
+  .shots:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+
+  .shots li {
+    flex: 0 0 auto;
+    scroll-snap-align: center;
+    margin-inline: auto;
+  }
+
+  .shots p {
+    text-align: center;
+    margin: 22px 0 0;
+    color: var(--text-secondary);
+    font-size: 1rem;
   }
 
   .eyebrow {
@@ -51,7 +93,7 @@ import Capture from '../Capture.astro';
   }
 
   .iphone {
-    width: 300px;
+    width: 260px;
     margin: 0 auto;
     border-radius: 52px;
     overflow: hidden;
@@ -68,17 +110,8 @@ import Capture from '../Capture.astro';
 
   @media (max-width: 800px) {
     .pocket {
-      grid-template-columns: 1fr;
-      gap: var(--space-12);
       padding-top: 80px;
       padding-bottom: 80px;
-    }
-  }
-
-  @media (max-width: 360px) {
-    .iphone {
-      transform: scale(0.9);
-      transform-origin: 50% 0;
     }
   }
 </style>

@@ -10,7 +10,10 @@
       { "name": "mac-hosts", "from": "hosts-screen", "rect": [68, 483, 244, 206] }
     ],
     "ios": [
-      { "name": "iphone-approval", "from": "approval", "scale": 3 }
+      { "name": "iphone-sessions", "from": "sessions", "scale": 3 },
+      { "name": "iphone-agent", "from": "agent", "scale": 3 },
+      { "name": "iphone-approval", "from": "approval", "scale": 3 },
+      { "name": "iphone-question", "from": "question", "scale": 3 }
     ]
   },
   "appStore": {

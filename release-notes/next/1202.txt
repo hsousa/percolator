@@ -1,0 +1,1 @@
+INTERNAL: The website's iPhone section shows four screens (sessions, transcript, approval, question) in a scroll-snap strip. (#1202)

@@ -4,7 +4,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
 
 - Specs: `docs/superpowers/specs/2026-10-16-percolator-v1-design.md`, `.../2026-10-16-percolator-design-system.md`. `docs/superpowers/{specs,plans}` = frozen history: read only when an issue points there, never add files.
 - Decisions (#389): routine issues = issue text + tests, no spec/plan file. Design-heavy work ends in decisions + sub-issues. Hard-to-reverse architectural decisions get an ADR in `docs/adr/` (`template.md`, index `README.md`, numbered, never rewritten, supersede with a new one). Everything else lives in the issue and AGENTS.md invariants. Commit messages and docs never cite plan/spec files.
-- macOS 27+/iOS 27+. Swift 6.4, Swift 6 mode, complete strict concurrency, zero warnings.
+- macOS 27+/iOS 26+. Swift 6.4, Swift 6 mode, complete strict concurrency, zero warnings.
 
 ## Doc rules (read before editing any AGENTS.md)
 

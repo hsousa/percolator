@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "PercolatorClient",
-    platforms: [.macOS("27.0"), .iOS("27.0")],
+    platforms: [.macOS("27.0"), .iOS("26.0")],
     products: [
         .library(name: "PercolatorClient", targets: ["PercolatorClient"]),
         .library(name: "PercolatorDemo", targets: ["PercolatorDemo"]),

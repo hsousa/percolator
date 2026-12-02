@@ -21,13 +21,14 @@ import PercolatorProtocol
 /// enqueued) at `maxStrikes`: without it the lane's consecutive-failure counter would be reset by every keyframe's
 /// synchronous `.enqueued` and its restart (epoch + 1, which `configure` answers by clearing the strikes) would never
 /// fire for a decoder that keeps failing.
+/// iOS 26 (no receiver API) feeds each layer through `LegacyRendererFeed` (the renderer's own enqueue/status/flush).
 /// `init` is main-actor (`AVSampleBufferDisplayLayer` is UI-actor); configure/decode run anywhere, one at a time (the
 /// lane serialises them).
 public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     public let displayLayer: AVSampleBufferDisplayLayer
-    /// 27 path: the layer's renderer attached to a synchronizer; its receiver enqueues (non-deprecated API).
+    /// The layers' renderers attached to one synchronizer; each layer is fed through its `LaneFeed`.
     private let synchronizer = AVSampleBufferRenderSynchronizer()
-    private let receiver: AVSampleBufferVideoRenderer.Receiver
+    private let receiver: any LaneFeed
     private let lock = NSLock()
     // Guarded by `lock`.
     private var format: CMVideoFormatDescription?
@@ -44,7 +45,7 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     /// `setMirroring(true)`, from the next keyframe on (a delta alone can't decode); its failures never touch the main
     /// layer's strikes (it just waits for the next keyframe).
     public let mirrorLayer: AVSampleBufferDisplayLayer
-    private let mirrorReceiver: AVSampleBufferVideoRenderer.Receiver
+    private let mirrorReceiver: any LaneFeed
 
     private struct MirrorState {
         var on = false
@@ -68,10 +69,21 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     @MainActor public init() {
         displayLayer = AVSampleBufferDisplayLayer()
         displayLayer.videoGravity = .resizeAspect
-        receiver = synchronizer.sampleBufferReceiver(adding: displayLayer.sampleBufferRenderer)
         mirrorLayer = AVSampleBufferDisplayLayer()
         mirrorLayer.videoGravity = .resizeAspect
-        mirrorReceiver = synchronizer.sampleBufferReceiver(adding: mirrorLayer.sampleBufferRenderer)
+        receiver = Self.feed(displayLayer.sampleBufferRenderer, synchronizer)
+        mirrorReceiver = Self.feed(mirrorLayer.sampleBufferRenderer, synchronizer)
+    }
+
+    private static func feed(_ renderer: AVSampleBufferVideoRenderer,
+                             _ synchronizer: AVSampleBufferRenderSynchronizer) -> any LaneFeed {
+        #if os(iOS)
+        guard #available(iOS 27, *) else {
+            synchronizer.addRenderer(renderer)
+            return LegacyRendererFeed(renderer: renderer)
+        }
+        #endif
+        return ReceiverFeed(receiver: synchronizer.sampleBufferReceiver(adding: renderer))
     }
 
     /// Feeds `mirrorLayer` (from the next keyframe) or stops (its image is dropped with the next decode). Any thread.
@@ -99,7 +111,7 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         if hooked {
             outcome = .enqueued
         } else if let sample = makeSampleBuffer(frame) {
-            outcome = Self.outcome(mirrorReceiver.enqueueImmediately(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)))
+            outcome = mirrorReceiver.enqueue(sample)
         } else {
             outcome = .cancelled
         }
@@ -120,8 +132,8 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
             mirror.started = false
         }
         // The lane awaits each call before the next: the receiver is never used concurrently.
-        await receiver.flush(removingDisplayedImage: false)
-        await mirrorReceiver.flush(removingDisplayedImage: false)
+        await receiver.flushKeepingImage()
+        await mirrorReceiver.flushKeepingImage()
     }
 
     public func decode(_ frame: SimulatorEncodedFrame) async -> Bool {
@@ -138,7 +150,7 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         if let hook = lock.withLock({ enqueueHook }) {
             outcome = hook(frame.keyframe)
         } else {
-            outcome = Self.outcome(receiver.enqueueImmediately(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)))
+            outcome = receiver.enqueue(sample)
         }
         lock.withLock {
             lastResult = outcome
@@ -161,15 +173,6 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         }
         feedMirror(frame)
         return true
-    }
-
-    private static func outcome(_ result: AVSampleBufferVideoRenderer.Receiver.EnqueueResult) -> Outcome {
-        switch result {
-        case .enqueued: .enqueued
-        case .enqueuedWithDecodeFailures: .decodeFailures
-        case .cancelledDueToFlush, .cancelledDueToFlushRequiredToResume, .cancelledDueToError: .cancelled
-        @unknown default: .cancelled
-        }
     }
 
     // MARK: Test seams
@@ -270,3 +273,51 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         return status == noErr ? made : nil
     }
 }
+
+/// One layer's enqueue path (used by one `LaneDecoder` call at a time).
+private protocol LaneFeed {
+    func enqueue(_ sample: sending CMSampleBuffer) -> LaneDecoder.Outcome
+    func flush()
+    func flushKeepingImage() async
+}
+
+/// macOS/iOS 27: the synchronizer's receiver (the renderer's own enqueue/status/flush are deprecated in 27).
+@available(macOS 27, iOS 27, *)
+private struct ReceiverFeed: LaneFeed {
+    let receiver: AVSampleBufferVideoRenderer.Receiver
+
+    func enqueue(_ sample: sending CMSampleBuffer) -> LaneDecoder.Outcome {
+        switch receiver.enqueueImmediately(CMReadySampleBuffer<CMSampleBuffer.DynamicContent>(unsafeBuffer: sample)) {
+        case .enqueued: .enqueued
+        case .enqueuedWithDecodeFailures: .decodeFailures
+        case .cancelledDueToFlush, .cancelledDueToFlushRequiredToResume, .cancelledDueToError: .cancelled
+        @unknown default: .cancelled
+        }
+    }
+
+    func flush() { receiver.flush() }
+
+    func flushKeepingImage() async { await receiver.flush(removingDisplayedImage: false) }
+}
+
+#if os(iOS)
+/// iOS 26: the renderer's own API. Decoding failures surface as `.failed` status (asynchronously, like the receiver's
+/// `enqueuedWithDecodeFailures`, on a later enqueue).
+private struct LegacyRendererFeed: LaneFeed {
+    let renderer: AVSampleBufferVideoRenderer
+
+    func enqueue(_ sample: sending CMSampleBuffer) -> LaneDecoder.Outcome {
+        if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { return .decodeFailures }
+        renderer.enqueue(sample)
+        return renderer.status == .failed ? .decodeFailures : .enqueued
+    }
+
+    func flush() { renderer.flush() }
+
+    func flushKeepingImage() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            renderer.flush(removingDisplayedImage: false) { done.resume() }
+        }
+    }
+}
+#endif

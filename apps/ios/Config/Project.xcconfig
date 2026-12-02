@@ -2,7 +2,7 @@
 // Flavor values use [config=Debug|Release] conditionals. A `//` inside a value starts a comment: write `/$()/`.
 
 SDKROOT = iphoneos
-IPHONEOS_DEPLOYMENT_TARGET = 27.0
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
 
 SWIFT_VERSION = 6.0
 SWIFT_STRICT_CONCURRENCY = complete

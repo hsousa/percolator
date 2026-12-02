@@ -1,0 +1,1 @@
+NEW ios: The iOS app now runs on iOS 26, so older iPads can use it. (#1215)

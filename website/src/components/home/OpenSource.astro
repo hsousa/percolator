@@ -1,0 +1,104 @@
+---
+import { buildFromSourceURL, contributingURL, issuesURL, licenseURL, repoURL, url } from '../../site';
+
+// Open source (#1197): what it means here, stated plainly. Facts only: MIT LICENSE, CONTRIBUTING.md, GitHub issues.
+---
+
+<section class="oss container" id="open-source" aria-labelledby="oss-title">
+  <p class="eyebrow">Open source</p>
+  <h2 id="oss-title">Read it. Build it. Change it.</h2>
+  <p class="sub">
+    Percolator is MIT licensed and developed in the open. The apps, the background service and the protocol between
+    them are all in one repository.
+  </p>
+  <ul>
+    <li>
+      <h3>Read the code</h3>
+      <p>
+        See what runs on your Mac and what your phone talks to. There is no analytics in the apps; the
+        <a href={url('privacy')}>privacy page</a> says what leaves your Mac and the code lets you check.
+      </p>
+    </li>
+    <li>
+      <h3>Build it yourself</h3>
+      <p>Clone it and build with the scripts in the repo. <a href={buildFromSourceURL}>Build from source</a>.</p>
+    </li>
+    <li>
+      <h3>Contribute</h3>
+      <p>
+        Issues and pull requests are welcome; it is maintained by one person, so replies are best effort. Start with
+        <a href={contributingURL}>CONTRIBUTING</a>, and report problems in <a href={issuesURL}>GitHub issues</a>.
+      </p>
+    </li>
+  </ul>
+  <p class="links">
+    <a href={repoURL}>Source on GitHub</a> · <a href={licenseURL}>MIT license</a>
+  </p>
+</section>
+
+<style>
+  .oss {
+    padding-top: 40px;
+    padding-bottom: 110px;
+    scroll-margin-top: 56px;
+  }
+
+  .eyebrow {
+    font-size: 1.0625rem;
+    font-weight: 600;
+    color: var(--accent-text);
+    margin: 0;
+  }
+
+  h2 {
+    font-size: clamp(2rem, 4.8vw, 3.375rem);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    margin: 14px 0 0;
+  }
+
+  .sub {
+    font-size: 1.2rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+    max-width: 40em;
+    margin: var(--space-4) 0 0;
+  }
+
+  ul {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--space-8);
+    list-style: none;
+    margin: var(--space-8) 0 0;
+    padding: 0;
+  }
+
+  h3 {
+    font-size: 1.1rem;
+    margin: 0 0 var(--space-2);
+  }
+
+  li p {
+    margin: 0;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .links {
+    margin: var(--space-8) 0 0;
+    font-weight: 500;
+  }
+
+  @media (max-width: 800px) {
+    .oss {
+      padding-bottom: 72px;
+    }
+
+    ul {
+      grid-template-columns: 1fr;
+      gap: var(--space-6);
+    }
+  }
+</style>

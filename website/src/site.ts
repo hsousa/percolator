@@ -7,6 +7,11 @@ export const description =
 export const supportEmail = 'hugo@butitworks.com';
 /** The privacy page's "Last updated" date: change it with any change to what the policy says. */
 export const privacyUpdated = { iso: '2026-12-02', label: 'December 2, 2026' };
+export const repoURL = 'https://github.com/hsousa/percolator';
+export const licenseURL = `${repoURL}/blob/main/LICENSE`;
+export const buildFromSourceURL = `${repoURL}#build-and-run`;
+export const contributingURL = `${repoURL}/blob/main/CONTRIBUTING.md`;
+export const issuesURL = `${repoURL}/issues`;
 export const downloadURL = 'https://percolator.updates.butitworks.com/Percolator.dmg';
 
 // Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (website/AGENTS.md Analytics).
@@ -28,10 +33,14 @@ export const nav = [
   { label: 'iPhone', href: url('#iphone') },
   { label: 'Release notes', href: url('release-notes') },
   { label: 'Support', href: url('support') },
+  { label: 'GitHub', href: repoURL },
 ];
 
 export const footer = [
   { label: 'Privacy', href: url('privacy') },
   { label: 'Support', href: url('support') },
   { label: 'Release notes', href: url('release-notes') },
+  { label: 'MIT license', href: licenseURL },
+  { label: 'GitHub', href: repoURL },
+  { label: 'Build from source', href: buildFromSourceURL },
 ];

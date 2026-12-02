@@ -1,0 +1,1 @@
+INTERNAL: The website states Percolator is open source on the home page and drops the nav Download button. (#1197)

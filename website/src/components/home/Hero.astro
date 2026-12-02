@@ -1,5 +1,5 @@
 ---
-import { downloadURL, url } from '../../site';
+import { downloadURL, repoURL, url } from '../../site';
 import { latestVersion } from '../../../scripts/release-notes.mjs';
 
 // The newest compiled Mac version at build time (#1181); the link stays the stable Percolator.dmg.
@@ -23,9 +23,10 @@ const version = latestVersion('mac');
     <div class="ctas">
       <a class="download" href={downloadURL}>Download for Mac</a>
       <a class="tour" href={url('#tour')}>Take the tour <span aria-hidden="true">→</span></a>
+      <a class="tour" href={repoURL}>Source on GitHub</a>
     </div>
     <p class="caption">
-      Free · {version && <a href={`${url('release-notes')}#${version}`}>v{version}</a>}{version && ' · '}macOS 27 or
+      Open source (MIT) · {version && <a href={`${url('release-notes')}#${version}`}>v{version}</a>}{version && ' · '}macOS 27 or
       later · iPhone app coming soon
     </p>
   </div>

@@ -1,5 +1,5 @@
 ---
-import { downloadURL, nav, siteName, url } from '../site';
+import { nav, siteName, url } from '../site';
 ---
 
 <a class="skip visually-hidden" href="#main">Skip to content</a>
@@ -12,7 +12,6 @@ import { downloadURL, nav, siteName, url } from '../site';
     <nav aria-label="Main">
       <ul>
         {nav.map((item) => <li><a href={item.href}>{item.label}</a></li>)}
-        <li><a class="button" href={downloadURL}>Download</a></li>
       </ul>
     </nav>
   </div>
@@ -64,17 +63,13 @@ import { downloadURL, nav, siteName, url } from '../site';
     font-size: 0.9rem;
   }
 
-  ul a:not(.button) {
+  ul a {
     color: var(--text-secondary);
   }
 
-  ul a:not(.button):hover {
+  ul a:hover {
     color: var(--text);
     text-decoration: none;
-  }
-
-  .button {
-    padding: 6px 14px;
   }
 
   .skip:focus {

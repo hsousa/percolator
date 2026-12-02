@@ -76,6 +76,13 @@ private actor FakeFixtures: FixtureProvider {
         looks.append((udid, look))
         if let failure { throw failure }
     }
+
+    var pushes: [(String, SimulatorPush)] = []
+
+    func push(udid: String, _ push: SimulatorPush) async throws {
+        pushes.append((udid, push))
+        if let failure { throw failure }
+    }
 }
 
 private struct Boom: Error, CustomStringConvertible {
@@ -354,10 +361,56 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(try JSONDecoder().decode(SimulatorLook.self, from: Data(#"{"appearance":"light","clearsStatusBar":true}"#.utf8)) == reset)
     }
 
+    /// #1214: an iOS capture run posts a real notification to its own simulator's app (the runner can't run simctl).
+    @Test func pushReachesTheSimulatorAndIsChecked() async throws {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let udid = "0B2E1C5A-1D2F-4A57-9E3B-2C7D8F9A0B1C"
+        let body = #"{"bundleID":"com.butitworks.percolator.ios.debug","title":"Demo · Goose Alarm","body":"Approval needed: Bash","category":"approval","threadID":"t1"}"#
+        let sent = await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/push", body: Data(body.utf8)))
+        #expect(sent.status == 204)
+        #expect(await fixtures.pushes.map(\.0) == [udid])
+        #expect(await fixtures.pushes.map(\.1) == [SimulatorPush(
+            bundleID: "com.butitworks.percolator.ios.debug", title: "Demo · Goose Alarm", body: "Approval needed: Bash", category: "approval",
+            threadID: "t1")])
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/simulators/booted/push", body: Data(body.utf8))).status == 400)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/push", body: Data("x".utf8))).status == 400)
+        for bad in [#"{"bundleID":"","title":"t","body":"b"}"#, #"{"bundleID":"com.x; rm","title":"t","body":"b"}"#,
+                    #"{"bundleID":"com.x","title":"","body":""}"#] {
+            #expect(await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/push", body: Data(bad.utf8))).status == 400)
+        }
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/simulators/\(udid)/push")).status == 405)
+        #expect(await fixtures.pushes.count == 1)
+        await fixtures.fail(with: Boom())
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/push", body: Data(body.utf8)))
+        #expect(failed.status == 500)
+        #expect(error(failed) == "the daemon exploded")
+    }
+
+    /// A plain `aps` alert: no `mutable-content`, so the app's service extension (which opens sealed relay pushes) stays
+    /// out and iOS shows the words as given, with the category's actions.
+    @Test func aPushIsAPlainAlertWithTheAppsCategory() throws {
+        let push = SimulatorPush(bundleID: "com.x.app", title: "T", body: "B", category: "approval", threadID: "t1")
+        let payload = try #require(try JSONSerialization.jsonObject(with: push.payload()) as? [String: Any])
+        let aps = try #require(payload["aps"] as? [String: Any])
+        #expect(aps["alert"] as? [String: String] == ["title": "T", "body": "B"])
+        #expect(aps["category"] as? String == "approval")
+        #expect(aps["thread-id"] as? String == "t1")
+        #expect(aps["mutable-content"] == nil)
+        #expect(payload.count == 1)
+        let bare = SimulatorPush(bundleID: "com.x.app", title: "T", body: "")
+        let bareAPS = try #require((try JSONSerialization.jsonObject(with: bare.payload()) as? [String: Any])?["aps"] as? [String: Any])
+        #expect(bareAPS["category"] == nil)
+        #expect(bareAPS["thread-id"] == nil)
+        #expect(push.simctlCommand(udid: "U", payloadPath: "/tmp/p.json") == ["simctl", "push", "U", "com.x.app", "/tmp/p.json"])
+        // Past APNs' 4 KB the push is refused before simctl.
+        #expect(SimulatorPush(bundleID: "com.x.app", title: "T", body: String(repeating: "x", count: 4100)).problem != nil)
+    }
+
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),
                       ("DELETE", "/daemons/a/b", 404), ("GET", "/", 404), ("GET", "/daemons/f1/browser-open", 405), ("GET", "/daemons/f1/prompt", 405),
                       ("GET", "/daemons/f1/person-gate", 405), ("DELETE", "/daemons/f1/person-ask", 405),
-                      ("POST", "/daemons/f1/other", 404)])
+                      ("POST", "/daemons/f1/other", 404), ("POST", "/simulators/0B2E1C5A-1D2F-4A57-9E3B-2C7D8F9A0B1C/other", 404)])
     func otherRoutesAreRefused(method: String, path: String, status: Int) async {
         let fixtures = FakeFixtures()
         let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: method, path: path))

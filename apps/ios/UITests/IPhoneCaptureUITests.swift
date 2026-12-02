@@ -3,7 +3,8 @@ import XCTest
 /// The website's and App Store's iPhone captures (#1185), run by `scripts/capture-marketing.sh` only
 /// (`TEST_RUNNER_PERCOLATOR_CAPTURE=1`; skipped in the UI lane). The demo (#485, #1183: the shared demo world) with its
 /// bar hidden (`-PercolatorDemoScreenshot`), in light and dark; each state is attached as `ios-<state>-<appearance>.png`
-/// (kept on success). The harness sets this simulator's status bar (9:41) and appearance (`look`).
+/// (kept on success). The harness sets this simulator's status bar (9:41) and appearance (`look`) and posts its real
+/// pushes (`push`, #1214).
 @MainActor
 final class IPhoneCaptureUITests: XCTestCase {
     private var harness: HarnessClient!
@@ -32,6 +33,9 @@ final class IPhoneCaptureUITests: XCTestCase {
             XCTAssertTrue(element(app, "session-row-Raise the Honk Limit to 11").waitForExistence(timeout: 20), app.debugDescription)
             settle(2)
             capture("sessions", appearance)
+            // #1214: a real approval push over the list, pressed and held: iOS's own expanded notification with the
+            // actions the app registers (Allow, Deny, Reply), never a recreation.
+            try await captureApprovalNotification(app, appearance)
             app.terminate()
 
             // One launch per session: a fresh demo shows each one's turn and waiting card as first opened.
@@ -56,6 +60,45 @@ final class IPhoneCaptureUITests: XCTestCase {
             capture("question", appearance)
             app.terminate()
         }
+    }
+
+    /// The Debug flavor's id (`Config/Flavor.xcconfig`): the capture run builds Debug.
+    private static let bundleID = "com.butitworks.percolator.ios.debug"
+
+    /// The approval push in the daemon's words (`NotificationText`: "<host> · <project> · <session>", "Approval needed:
+    /// <tool> · <detail>") for the demo's waiting session, category `approval` (`NotificationCategories`).
+    private func captureApprovalNotification(_ app: XCUIApplication, _ appearance: String) async throws {
+        allowNotifications(app)
+        try await harness.push(
+            udid: udid, bundleID: Self.bundleID, title: "Demo · Goose Alarm · Shame the Snooze Button",
+            body: "Approval needed: Bash · git push origin shame-the-snooze-button", category: "approval",
+            threadID: "capture-approval-\(appearance)")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let banner = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Shame the Snooze Button")).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 15), springboard.debugDescription)
+        banner.press(forDuration: 1.2)
+        XCTAssertTrue(springboard.buttons["Allow"].waitForExistence(timeout: 10), springboard.debugDescription)
+        settle(1.5)
+        capture("approval-notification", appearance)
+        // Closes the expanded notification (the next launch starts clean).
+        XCUIDevice.shared.press(.home)
+    }
+
+    /// Notifications allowed once per simulator (Settings ▸ Notifications, then the system prompt): a push to an app
+    /// that wasn't allowed shows nothing.
+    private func allowNotifications(_ app: XCUIApplication) {
+        element(app, "shell.settings").tap()
+        let action = element(app, "settings.notifications.action")
+        XCTAssertTrue(action.waitForExistence(timeout: 10), app.debugDescription)
+        if action.label == "Allow Notifications" {
+            action.tap()
+            let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+            XCTAssertTrue(allow.waitForExistence(timeout: 10))
+            allow.tap()
+        }
+        element(app, "settings.done").tap()
+        settle(1)
     }
 
     private func launch() -> XCUIApplication {

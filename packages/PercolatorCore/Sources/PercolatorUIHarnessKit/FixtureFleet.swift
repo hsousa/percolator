@@ -17,6 +17,8 @@ public protocol FixtureProvider: Sendable {
     func personAsk(_ id: String) async throws -> FixturePersonOutcome?
     /// Sets a simulator's status bar (9:41) and appearance (#1185, iOS captures); throws when `simctl` fails.
     func look(udid: String, _ look: SimulatorLook) async throws
+    /// Posts a notification to an app on a simulator (#1214, iOS captures); throws when `simctl` fails.
+    func push(udid: String, _ push: SimulatorPush) async throws
 }
 
 /// Every fixture daemon one harness runs, by id. A start that fails leaves nothing behind (process and home); `stopAll`
@@ -100,6 +102,14 @@ public actor FixtureFleet: FixtureProvider {
         for command in look.simctlCommands(udid: udid) {
             _ = try await DemoSimulator.run(["/usr/bin/xcrun"] + command)
         }
+    }
+
+    /// `/usr/bin/xcrun simctl push` with the payload in a temporary file (removed after).
+    public func push(udid: String, _ push: SimulatorPush) async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "harness-push-\(UUID().uuidString).json")
+        try push.payload().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        _ = try await DemoSimulator.run(["/usr/bin/xcrun"] + push.simctlCommand(udid: udid, payloadPath: file.path))
     }
 
     public func personAsk(_ id: String) async throws -> FixturePersonOutcome? {

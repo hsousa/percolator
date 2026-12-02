@@ -1,45 +1,33 @@
 ---
 import Capture from '../Capture.astro';
-import { url } from '../../site';
 
-// iPhone showcase (#1210): one framed iPhone, three stories picked from the list beside it. Each story = a real
-// capture (#1185) plus, for a request, the push it arrives as. The banner is text, not a capture: its title/body are
-// the daemon's own wording (`NotificationText`: "<host> · <project> · <session>", "Approval needed: <tool> · <detail>",
-// a question's own text) for the demo sessions the captures show. Picking is radio inputs (works without JS, arrow
-// keys move between stories); scripts/pocket.ts only auto-advances while the section is on screen.
+// iPhone showcase (#1210): one framed iPhone, three stories picked from the list beside it. Each story is one real
+// full-screen capture (#1185), so what the phone shows and where is iOS's own (#1214): Approve = a real push to the demo
+// app pressed and held (the system's expanded notification and its action list: the app's `approval` category),
+// Answer = the question in the app, Glance = the session list. Picking is radio inputs (works without JS, arrow keys move
+// between stories); scripts/pocket.ts only auto-advances while the section is on screen.
 interface Story {
   id: string;
   title: string;
   text: string;
   capture: string;
   alt: string;
-  push?: { title: string; body: string; actions: string[] };
 }
 
 const stories: Story[] = [
   {
     id: 'approve',
     title: 'Approve',
-    text: 'A git push waits for you. Allow or deny it right from the notification, even with the app closed.',
-    capture: 'iphone-approval',
-    alt: 'An agent on iPhone asking to run git push, with Deny and Allow buttons',
-    push: {
-      title: 'Demo · Goose Alarm · Shame the Snooze Button',
-      body: 'Approval needed: Bash · git push origin shame-the-snooze-button',
-      actions: ['Allow', 'Deny', 'Reply'],
-    },
+    text: 'A git push waits for you. Press and hold the notification to allow or deny it, without opening the app.',
+    capture: 'iphone-notification',
+    alt: 'An iPhone notification asking to approve a git push, held open with Allow, Deny and Reply',
   },
   {
     id: 'answer',
     title: 'Answer',
-    text: 'When an agent asks a question, pick an option or reply in a few words, and it carries on.',
+    text: 'Tap a question\'s notification and it is waiting: pick an option or reply in a few words, and the agent carries on.',
     capture: 'iphone-question',
     alt: 'An agent question on iPhone: refund or retry a lost pigeon delivery',
-    push: {
-      title: 'Demo · Pigeon Post API · Lost Pigeon Delivery Limits',
-      body: 'When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?',
-      actions: ['Reply'],
-    },
   },
   {
     id: 'glance',
@@ -49,7 +37,6 @@ const stories: Story[] = [
     alt: 'The session list on iPhone, each agent with its status',
   },
 ];
-const icon = url('mark-64.webp');
 ---
 
 <section class="pocket container" id="iphone" aria-labelledby="iphone-title">
@@ -90,23 +77,6 @@ const icon = url('mark-64.webp');
           <span class="island" aria-hidden="true" />
         </div>
       </div>
-      {
-        stories
-          .filter((s) => s.push)
-          .map((s) => (
-            <div class={`push push-${s.id}`} aria-hidden="true">
-              <img src={icon} alt="" width="38" height="38" loading="lazy" decoding="async" />
-              <div class="push-text">
-                <p class="push-head">
-                  <strong>{s.push!.title}</strong>
-                  <span>now</span>
-                </p>
-                <p class="push-body">{s.push!.body}</p>
-                <p class="push-actions">{s.push!.actions.map((a) => <span>{a}</span>)}</p>
-              </div>
-            </div>
-          ))
-      }
     </div>
   </div>
 </section>
@@ -323,100 +293,7 @@ const icon = url('mark-64.webp');
     background: #000;
   }
 
-  /* The push: frosted, floating over the phone's top and past its left edge, dropping in after the screen changes. */
-  .push {
-    position: absolute;
-    z-index: 2;
-    /* Over the screen's empty lower half (--at = fraction of the screen height), past the phone's left edge. */
-    top: calc(var(--lift) + var(--pad) + var(--at) * (var(--phone) - 2 * var(--pad)) * 2.1727);
-    left: calc(50% - var(--phone) / 2 - 48px);
-    width: 340px;
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
-    padding: 13px 16px 14px 13px;
-    border-radius: 24px;
-    background: rgba(250, 252, 252, 0.82);
-    backdrop-filter: blur(24px) saturate(1.6);
-    -webkit-backdrop-filter: blur(24px) saturate(1.6);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.1),
-      0 18px 40px -12px rgba(8, 40, 42, 0.35),
-      0 4px 10px rgba(8, 40, 42, 0.06);
-    color: #0c1a1c;
-    opacity: 0;
-    transform: translateY(-22px) scale(0.96);
-    transition:
-      opacity 0.35s ease,
-      transform 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.15);
-    pointer-events: none;
-  }
-
-  .push img {
-    flex: none;
-    width: 38px;
-    height: 38px;
-    border-radius: 9px;
-  }
-
-  .push-text {
-    min-width: 0;
-    font-size: 0.875rem;
-    line-height: 1.3;
-  }
-
-  .push p {
-    margin: 0;
-  }
-
-  .push-head {
-    display: flex;
-    gap: 8px;
-    justify-content: space-between;
-  }
-
-  .push-head strong {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 600;
-  }
-
-  .push-head span {
-    flex: none;
-    color: #5c6b6d;
-  }
-
-  .push-body {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-
-  .push-actions {
-    display: flex;
-    gap: 6px;
-    margin-top: 10px !important;
-  }
-
-  .push-actions span {
-    flex: 1;
-    max-width: 96px;
-    padding: 5px 0;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.06);
-    text-align: center;
-    font-weight: 600;
-    font-size: 0.8125rem;
-  }
-
-  .push-actions span:first-child {
-    background: #0a6cdb;
-    color: #fff;
-  }
-
-  /* The chosen story: its screen shows, its push (if any) drops in a beat later. No JS: the first is checked. */
+  /* The chosen story's screen shows. No JS: the first is checked. */
   .showcase:has(input[value='approve']:checked) .shot-approve,
   .showcase:has(input[value='answer']:checked) .shot-answer,
   .showcase:has(input[value='glance']:checked) .shot-glance {
@@ -424,22 +301,6 @@ const icon = url('mark-64.webp');
     visibility: visible;
     transform: none;
     transition-delay: 0s;
-  }
-
-  /* Each push sits where its capture is empty (approval card ends at 51 %, the question's at 60 %). */
-  .push-approve {
-    --at: 0.58;
-  }
-
-  .push-answer {
-    --at: 0.63;
-  }
-
-  .showcase:has(input[value='approve']:checked) .push-approve,
-  .showcase:has(input[value='answer']:checked) .push-answer {
-    opacity: 1;
-    transform: none;
-    transition-delay: 0.35s;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -450,26 +311,6 @@ const icon = url('mark-64.webp');
         inset 0 0 0 3px #0b0b0c,
         0 30px 60px -18px rgba(0, 0, 0, 0.7),
         0 70px 120px -40px rgba(0, 0, 0, 0.6);
-    }
-
-    .push {
-      background: rgba(40, 46, 48, 0.78);
-      color: #f2f6f6;
-      box-shadow:
-        0 0 0 0.5px rgba(255, 255, 255, 0.12),
-        0 18px 40px -12px rgba(0, 0, 0, 0.7);
-    }
-
-    .push-head span {
-      color: #9aa8aa;
-    }
-
-    .push-actions span {
-      background: rgba(255, 255, 255, 0.1);
-    }
-
-    .push-actions span:first-child {
-      background: #1a82f7;
     }
   }
 
@@ -511,18 +352,6 @@ const icon = url('mark-64.webp');
 
     .screen {
       border-radius: 42px;
-    }
-
-    .push {
-      left: calc(50% - var(--phone) / 2 - 28px);
-      width: 316px;
-    }
-  }
-
-  @media (max-width: 520px) {
-    .push {
-      left: 14px;
-      width: calc(100% - 28px);
     }
   }
 </style>

@@ -45,6 +45,8 @@ public struct HarnessResponse: Equatable, Sendable {
 /// - `POST /simulators/<udid>/look` (`SimulatorLook` JSON) → 204 once the simulator shows 9:41 and that appearance
 ///   (#1185, iOS captures; any canonical udid: the token holder names its own simulator); 400 bad udid or body;
 ///   500 simctl failed
+/// - `POST /simulators/<udid>/push` (`SimulatorPush` JSON) → 204 once `simctl push` delivered it to the app (#1214, iOS
+///   captures); 400 bad udid or body; 500 simctl failed
 /// Anything else: 404 (unknown path) or 405 (known path, other method).
 public struct HarnessRouter: Sendable {
     let fixtures: any FixtureProvider
@@ -80,7 +82,9 @@ public struct HarnessRouter: Sendable {
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
-        case (_, 3, "simulators") where parts[2] == "look":
+        case ("POST", 3, "simulators") where parts[2] == "push":
+            return await push(String(parts[1]), request.body)
+        case (_, 3, "simulators") where ["look", "push"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case (_, 1, "daemons"), (_, 2, "daemons"):
             return .error(405, "\(request.method) \(path)")
@@ -148,6 +152,23 @@ public struct HarnessRouter: Sendable {
         if let problem = look.problem { return .error(400, problem) }
         do {
             try await fixtures.look(udid: udid, look)
+            return HarnessResponse(status: 204)
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func push(_ udid: String, _ body: Data) async -> HarnessResponse {
+        guard SimulatorLook.isUDID(udid) else { return .error(400, "not a simulator udid: \(udid)") }
+        let push: SimulatorPush
+        do {
+            push = try JSONDecoder().decode(SimulatorPush.self, from: body)
+        } catch {
+            return .error(400, "invalid push JSON: \(error)")
+        }
+        if let problem = push.problem { return .error(400, problem) }
+        do {
+            try await fixtures.push(udid: udid, push)
             return HarnessResponse(status: 204)
         } catch {
             return .error(500, String(describing: error))

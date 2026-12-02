@@ -198,6 +198,18 @@ struct HarnessClient {
         _ = try await send(request, expecting: 204)
     }
 
+    /// A real notification for `bundleID` on this simulator (#1214, `SimulatorPush`): iOS shows `title`/`body` with
+    /// `category`'s actions as the app registered them.
+    func push(udid: String, bundleID: String, title: String, body: String, category: String, threadID: String) async throws {
+        var request = URLRequest(url: base.appending(path: "simulators/\(udid)/push"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode([
+            "bundleID": bundleID, "title": title, "body": body, "category": category, "threadID": threadID,
+        ])
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
+    }
+
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {
         var request = request
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

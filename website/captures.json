@@ -11,7 +11,7 @@
     ],
     "ios": [
       { "name": "iphone-sessions", "from": "sessions", "scale": 3 },
-      { "name": "iphone-approval", "from": "approval", "scale": 3 },
+      { "name": "iphone-notification", "from": "approval-notification", "scale": 3 },
       { "name": "iphone-question", "from": "question", "scale": 3 }
     ]
   },

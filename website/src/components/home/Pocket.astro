@@ -1,37 +1,119 @@
 ---
 import Capture from '../Capture.astro';
+import { url } from '../../site';
 
-// iPhone (coming soon): the real app on the demo (#1185 capture: a child session's git push waiting for Allow).
-const shots = [
-  { name: 'iphone-sessions', caption: 'Every session, one glance', alt: 'The session list on iPhone, each agent with its status' },
-  { name: 'iphone-agent', caption: 'Follow the transcript', alt: 'An agent transcript on iPhone' },
-  { name: 'iphone-approval', caption: 'Allow or deny a push', alt: 'An approval waiting for Allow on iPhone' },
-  { name: 'iphone-question', caption: 'Answer its question', alt: 'An agent question waiting for an answer on iPhone' },
+// iPhone showcase (#1210): one framed iPhone, three stories picked from the list beside it. Each story = a real
+// capture (#1185) plus, for a request, the push it arrives as. The banner is text, not a capture: its title/body are
+// the daemon's own wording (`NotificationText`: "<host> · <project> · <session>", "Approval needed: <tool> · <detail>",
+// a question's own text) for the demo sessions the captures show. Picking is radio inputs (works without JS, arrow
+// keys move between stories); scripts/pocket.ts only auto-advances while the section is on screen.
+interface Story {
+  id: string;
+  title: string;
+  text: string;
+  capture: string;
+  alt: string;
+  push?: { title: string; body: string; actions: string[] };
+}
+
+const stories: Story[] = [
+  {
+    id: 'approve',
+    title: 'Approve',
+    text: 'A git push waits for you. Allow or deny it right from the notification, even with the app closed.',
+    capture: 'iphone-approval',
+    alt: 'An agent on iPhone asking to run git push, with Deny and Allow buttons',
+    push: {
+      title: 'Demo · Goose Alarm · Shame the Snooze Button',
+      body: 'Approval needed: Bash · git push origin shame-the-snooze-button',
+      actions: ['Allow', 'Deny', 'Reply'],
+    },
+  },
+  {
+    id: 'answer',
+    title: 'Answer',
+    text: 'When an agent asks a question, pick an option or reply in a few words, and it carries on.',
+    capture: 'iphone-question',
+    alt: 'An agent question on iPhone: refund or retry a lost pigeon delivery',
+    push: {
+      title: 'Demo · Pigeon Post API · Lost Pigeon Delivery Limits',
+      body: 'When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?',
+      actions: ['Reply'],
+    },
+  },
+  {
+    id: 'glance',
+    title: 'Glance',
+    text: 'Every session at a glance: what each agent is doing, and which ones are waiting on you.',
+    capture: 'iphone-sessions',
+    alt: 'The session list on iPhone, each agent with its status',
+  },
 ];
+const icon = url('mark-64.webp');
 ---
 
 <section class="pocket container" id="iphone" aria-labelledby="iphone-title">
-  <div data-reveal>
-    <p class="eyebrow">iPhone · coming soon</p>
-    <h2 class="section-title" id="iphone-title">Step away.<br />Answer from your pocket.</h2>
-    <p class="section-sub">
-      When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted. Answer from the
-      notification or the app, and the agent carries on.
-    </p>
+  <div class="showcase" data-pocket>
+    <div class="copy">
+      <div data-reveal>
+        <p class="eyebrow">iPhone · coming soon</p>
+        <h2 class="section-title" id="iphone-title">Step away.<br />Answer from your pocket.</h2>
+        <p class="section-sub">
+          When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted.
+        </p>
+      </div>
+      <fieldset class="stories" data-reveal style="--reveal-delay:0.1s">
+        <legend class="visually-hidden">Show on the iPhone</legend>
+        {
+          stories.map((s, i) => (
+            <label class="story">
+              <input type="radio" name="pocket-story" value={s.id} checked={i === 0} />
+              <span class="story-title">{s.title}</span>
+              <span class="story-text"><span>{s.text}</span></span>
+              <span class="story-progress" aria-hidden="true" />
+            </label>
+          ))
+        }
+      </fieldset>
+    </div>
+
+    <div class="stage" data-reveal style="--reveal-delay:0.15s">
+      <div class="iphone">
+        <div class="screen">
+          {
+            stories.map((s) => (
+              <div class={`shot shot-${s.id}`}>
+                <Capture name={s.capture} alt={s.alt} width={318} sizes="(min-width: 900px) 318px, 270px" />
+              </div>
+            ))
+          }
+          <span class="island" aria-hidden="true" />
+        </div>
+      </div>
+      {
+        stories
+          .filter((s) => s.push)
+          .map((s) => (
+            <div class={`push push-${s.id}`} aria-hidden="true">
+              <img src={icon} alt="" width="38" height="38" loading="lazy" decoding="async" />
+              <div class="push-text">
+                <p class="push-head">
+                  <strong>{s.push!.title}</strong>
+                  <span>now</span>
+                </p>
+                <p class="push-body">{s.push!.body}</p>
+                <p class="push-actions">{s.push!.actions.map((a) => <span>{a}</span>)}</p>
+              </div>
+            </div>
+          ))
+      }
+    </div>
   </div>
-  <ul class="shots" data-reveal style="--reveal-delay:0.15s" tabindex="0" aria-label="iPhone screenshots, scroll sideways">
-    {
-      shots.map((s) => (
-        <li>
-          <div class="iphone">
-            <Capture name={s.name} alt={s.alt} width={260} sizes="260px" />
-          </div>
-          <p>{s.caption}</p>
-        </li>
-      ))
-    }
-  </ul>
 </section>
+
+<script>
+  import '../../scripts/pocket';
+</script>
 
 <style>
   .pocket {
@@ -40,63 +122,407 @@ const shots = [
     scroll-margin-top: 56px;
   }
 
-  .shots {
-    list-style: none;
-    margin: 48px 0 0;
-    padding: 24px 12px 40px;
-    display: flex;
-    gap: 40px;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scroll-padding-inline: 12px;
-    overscroll-behavior-x: contain;
+  .showcase {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: clamp(40px, 6vw, 88px);
+    align-items: center;
   }
 
-  .shots:focus-visible {
-    outline: 2px solid var(--accent-text);
-    outline-offset: 2px;
-    border-radius: 12px;
+  /* Story picker: a list under hairlines; the chosen one reads full strength with its text, the rest are titles. */
+  .stories {
+    border: 0;
+    margin: 44px 0 0;
+    padding: 0;
+    min-width: 0;
   }
 
-  .shots li {
-    flex: 0 0 auto;
-    scroll-snap-align: center;
-    margin-inline: auto;
+  .story {
+    position: relative;
+    display: block;
+    padding: 18px 0 18px 22px;
+    border-top: 1px solid var(--border);
+    cursor: pointer;
   }
 
-  .shots p {
-    text-align: center;
-    margin: 22px 0 0;
+  .story:last-of-type {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .story input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .story-title {
+    display: block;
+    font-size: 1.375rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     color: var(--text-secondary);
-    font-size: 1rem;
+    transition:
+      color 0.3s,
+      margin 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .story:hover .story-title {
+    color: var(--text);
+  }
+
+  .story-text {
+    display: grid;
+    grid-template-rows: 0fr;
+    color: var(--text-secondary);
+    font-size: 1.0625rem;
+    line-height: 1.45;
+    max-width: 30em;
+    opacity: 0;
+    transition:
+      grid-template-rows 0.45s cubic-bezier(0.2, 0.7, 0.2, 1),
+      opacity 0.3s;
+    overflow: hidden;
+  }
+
+  .story-text > span {
+    min-height: 0;
+  }
+
+  .story:has(input:checked) .story-title {
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+
+  .story:has(input:checked) .story-text {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+
+  .story-text > span {
+    overflow: hidden;
+  }
+
+  .story:has(input:focus-visible) {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 4px;
+    border-radius: 6px;
+  }
+
+  /* Left rule: the chosen story's, filling while autoplay waits to move on (pocket.ts advances on animationend). */
+  .story::before,
+  .story-progress {
+    position: absolute;
+    left: 0;
+    top: 18px;
+    bottom: 18px;
+    width: 3px;
+    border-radius: 2px;
+    content: '';
+  }
+
+  .story:has(input:checked)::before {
+    background: var(--border-strong);
+  }
+
+  .story-progress {
+    transform-origin: top;
+    transform: scaleY(0);
+  }
+
+  .story:has(input:checked) .story-progress {
+    background: var(--accent);
+    transform: none;
+  }
+
+  :global(.pocket-autoplay) .story:has(input:checked) .story-progress {
+    animation: pocket-fill 6.5s linear both;
+  }
+
+  :global(.pocket-paused) .story-progress {
+    animation-play-state: paused !important;
+  }
+
+  @keyframes pocket-fill {
+    from {
+      transform: scaleY(0);
+    }
+
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  /* Stage: the feature cards' tinted stage (#1209); the phone rises from its bottom edge and is cut by it. */
+  .stage {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    --phone: 340px;
+    --pad: 11px;
+    --lift: 64px;
+    height: 700px;
+    padding-top: var(--lift);
+    border-radius: 28px;
+    background: var(--stage);
+    box-shadow: inset 0 0 0 1px var(--card-ring);
+    overflow: hidden;
   }
 
   .iphone {
-    width: 260px;
-    margin: 0 auto;
-    border-radius: 52px;
-    overflow: hidden;
+    position: relative;
+    flex: none;
+    width: var(--phone);
+    height: max-content;
+    padding: var(--pad);
+    border-radius: 60px;
+    background: linear-gradient(160deg, #3a3d40 0%, #1b1c1e 40%, #2b2d30 100%);
     box-shadow:
-      0 0 0 9px #1d1d1f,
-      0 30px 60px -20px rgba(0, 0, 0, 0.4);
+      inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+      inset 0 0 0 3px #0b0b0c,
+      0 2px 4px rgba(0, 0, 0, 0.08),
+      0 30px 60px -18px rgba(8, 40, 42, 0.35),
+      0 70px 120px -40px rgba(8, 40, 42, 0.35);
   }
 
-  .iphone :global(img) {
+  .screen {
+    position: relative;
+    display: grid;
+    border-radius: 49px;
+    overflow: hidden;
+    background: #000;
+    /* Clips the screens' corners on Safari while they transform. */
+    isolation: isolate;
+  }
+
+  .shot {
+    grid-area: 1 / 1;
+    opacity: 0;
+    /* Hidden ones leave the accessibility tree too (only the chosen screen's alt is read); after the fade out. */
+    visibility: hidden;
+    transform: scale(1.035);
+    transition:
+      opacity 0.55s cubic-bezier(0.2, 0.7, 0.2, 1),
+      transform 0.8s cubic-bezier(0.2, 0.7, 0.2, 1),
+      visibility 0s linear 0.55s;
+  }
+
+  .shot :global(img) {
     display: block;
     width: 100%;
     height: auto;
   }
 
-  /* Wide screens: all four phones fit with no scroll; below this the strip scrolls and snaps. */
-  @media (min-width: 1100px) {
-    .shots {
-      gap: 32px;
-      justify-content: center;
+  .island {
+    position: absolute;
+    top: 3.3%;
+    left: 50%;
+    width: 30%;
+    aspect-ratio: 126 / 37;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: #000;
+  }
+
+  /* The push: frosted, floating over the phone's top and past its left edge, dropping in after the screen changes. */
+  .push {
+    position: absolute;
+    z-index: 2;
+    /* Over the screen's empty lower half (--at = fraction of the screen height), past the phone's left edge. */
+    top: calc(var(--lift) + var(--pad) + var(--at) * (var(--phone) - 2 * var(--pad)) * 2.1727);
+    left: calc(50% - var(--phone) / 2 - 48px);
+    width: 340px;
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 13px 16px 14px 13px;
+    border-radius: 24px;
+    background: rgba(250, 252, 252, 0.82);
+    backdrop-filter: blur(24px) saturate(1.6);
+    -webkit-backdrop-filter: blur(24px) saturate(1.6);
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.1),
+      0 18px 40px -12px rgba(8, 40, 42, 0.35),
+      0 4px 10px rgba(8, 40, 42, 0.06);
+    color: #0c1a1c;
+    opacity: 0;
+    transform: translateY(-22px) scale(0.96);
+    transition:
+      opacity 0.35s ease,
+      transform 0.6s cubic-bezier(0.2, 0.9, 0.25, 1.15);
+    pointer-events: none;
+  }
+
+  .push img {
+    flex: none;
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+  }
+
+  .push-text {
+    min-width: 0;
+    font-size: 0.875rem;
+    line-height: 1.3;
+  }
+
+  .push p {
+    margin: 0;
+  }
+
+  .push-head {
+    display: flex;
+    gap: 8px;
+    justify-content: space-between;
+  }
+
+  .push-head strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+
+  .push-head span {
+    flex: none;
+    color: #5c6b6d;
+  }
+
+  .push-body {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .push-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px !important;
+  }
+
+  .push-actions span {
+    flex: 1;
+    max-width: 96px;
+    padding: 5px 0;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.06);
+    text-align: center;
+    font-weight: 600;
+    font-size: 0.8125rem;
+  }
+
+  .push-actions span:first-child {
+    background: #0a6cdb;
+    color: #fff;
+  }
+
+  /* The chosen story: its screen shows, its push (if any) drops in a beat later. No JS: the first is checked. */
+  .showcase:has(input[value='approve']:checked) .shot-approve,
+  .showcase:has(input[value='answer']:checked) .shot-answer,
+  .showcase:has(input[value='glance']:checked) .shot-glance {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition-delay: 0s;
+  }
+
+  /* Each push sits where its capture is empty (approval card ends at 51 %, the question's at 60 %). */
+  .push-approve {
+    --at: 0.58;
+  }
+
+  .push-answer {
+    --at: 0.63;
+  }
+
+  .showcase:has(input[value='approve']:checked) .push-approve,
+  .showcase:has(input[value='answer']:checked) .push-answer {
+    opacity: 1;
+    transform: none;
+    transition-delay: 0.35s;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .iphone {
+      background: linear-gradient(160deg, #4a4e52 0%, #232528 40%, #3a3d41 100%);
+      box-shadow:
+        inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+        inset 0 0 0 3px #0b0b0c,
+        0 30px 60px -18px rgba(0, 0, 0, 0.7),
+        0 70px 120px -40px rgba(0, 0, 0, 0.6);
     }
 
-    .iphone {
-      width: 214px;
+    .push {
+      background: rgba(40, 46, 48, 0.78);
+      color: #f2f6f6;
+      box-shadow:
+        0 0 0 0.5px rgba(255, 255, 255, 0.12),
+        0 18px 40px -12px rgba(0, 0, 0, 0.7);
+    }
+
+    .push-head span {
+      color: #9aa8aa;
+    }
+
+    .push-actions span {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .push-actions span:first-child {
+      background: #1a82f7;
     }
   }
 
+  /* Reduced motion: no fill (pocket.ts doesn't autoplay either); changes are instant (global rule). */
+  @media (prefers-reduced-motion: reduce) {
+    .story-progress {
+      animation: none !important;
+    }
+  }
+
+  /* Narrow: header, then the stage, then the picker below it. */
+  @media (max-width: 899px) {
+    .showcase {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+
+    .copy {
+      display: contents;
+    }
+
+    .stage {
+      order: 1;
+      margin-top: 44px;
+      --phone: 290px;
+      --pad: 10px;
+      --lift: 48px;
+      height: calc(var(--lift) + var(--phone) * 1.8);
+    }
+
+    .stories {
+      order: 2;
+      margin-top: 28px;
+    }
+
+    .iphone {
+      border-radius: 52px;
+    }
+
+    .screen {
+      border-radius: 42px;
+    }
+
+    .push {
+      left: calc(50% - var(--phone) / 2 - 28px);
+      width: 316px;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .push {
+      left: 14px;
+      width: calc(100% - 28px);
+    }
+  }
 </style>

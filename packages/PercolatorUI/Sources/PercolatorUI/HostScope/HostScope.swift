@@ -30,6 +30,9 @@ public final class HostScope {
     public let portsSessions: PortsSessionRegistry
     /// One per previewed file (#476): two windows on one preview share its watch.
     public let filePreviews: FilePreviewRegistry
+    /// One editor buffer per edited file (#1170, ADR 0038): two windows on one file share its edits; no warm capacity (the
+    /// last release closes the buffer, the daemon saves on it).
+    public let editorSessions: EditorSessionRegistry
     /// One `SimulatorSession` per (session, device), shared by every window showing it; no warm capacity: the last
     /// release detaches the device at once.
     public let simulatorSessions: SimulatorSessionRegistry
@@ -111,6 +114,7 @@ public final class HostScope {
         filesSessions = FilesSessionRegistry(store: store)
         portsSessions = PortsSessionRegistry(store: store)
         filePreviews = FilePreviewRegistry(store: store)
+        editorSessions = EditorSessionRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
         let decoders = BrowserMediaDecoders()

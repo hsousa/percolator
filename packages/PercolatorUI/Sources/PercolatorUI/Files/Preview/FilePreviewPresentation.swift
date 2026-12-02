@@ -35,6 +35,11 @@ public enum FilePreviewPresentation {
         }
     }
 
+    /// The renderer of a file the editor holds (#1170: its buffer is text): Markdown by extension, else text.
+    public static func editedKind(path: String) -> Kind {
+        markdownExtensions.contains(fileExtension(path)) ? .markdown : .text
+    }
+
     /// The bytes' kind by signature, else the daemon's MIME type.
     static func kind(magic data: Data, type: String) -> Kind {
         let head = [UInt8](data.prefix(16))
@@ -99,6 +104,10 @@ public enum FilePreviewPresentation {
         default: return .placeholder(binary(size: content.size))
         }
     }
+
+    /// A preview tab opens the file's editor too (#1170): anything but an image or PDF by extension (the daemon answers
+    /// read-only for what it can't hold).
+    public static func opensEditor(path: String) -> Bool { !isImageOrPDF(path) }
 
     static func isImageOrPDF(_ path: String) -> Bool {
         let ext = fileExtension(path)

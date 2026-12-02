@@ -20,7 +20,8 @@ How parts of `apps/mac` work, per feature. Read on demand; rules for every chang
 
 ## Preview tab (#476)
 - `PreviewActions`: Open in Default App = This Mac, `DefaultAppPolicy` allow-list only (below), Save… = `fullBytes()` into an `NSSavePanel` sheet on the clicked window (remote), Reveal in Files Tab = `ClientSceneState` `revealing` + one-shot `SceneModel.filesReveals` the open Files tab consumes.
-- Ids `preview-surface|toolbar|name|path|source-toggle|copy-path|reveal-files|open-default|save|markdown|source-text|text|pdf|image|zoom-in|zoom-out|zoom-fit|deleted-banner|not-live|loading|retry|mode|changes|changes-header|changes-note`, `preview-placeholder-<reason>`.
+- Ids `preview-surface|toolbar|name|path|source-toggle|copy-path|reveal-files|open-default|save|markdown|source-text|text|pdf|image|zoom-in|zoom-out|zoom-fit|deleted-banner|not-live|loading|retry|mode|changes|changes-header|changes-note|editor|notice|notice-text|edit-anyway|status-strip|status-position|status-save|status-line-ending|status-encoding`, `preview-placeholder-<reason>`.
+- Editor (#1170): a non-image/PDF path also leases `host.editorSessions` + its own `EditorDocument` (closed before release); rules: `ui.md` Editor.
 - File | Changes (#1158): a workspace file's `PreviewTab` also leases `host.diffSessions` while on screen (`followsDiff`); mode `@State`, back to File on a new path. Rules: `ui.md` Files preview tab.
 
 ## Unavailable provider (#457)

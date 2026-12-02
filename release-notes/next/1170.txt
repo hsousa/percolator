@@ -1,0 +1,1 @@
+NEW mac: Edit text files in their preview tab: type, undo and redo, and Percolator saves to disk a moment later. A status strip shows the line and column, the save state, line endings and encoding; a bar explains when a file is read-only, with Edit Anyway for files outside the workspace. (#1170)

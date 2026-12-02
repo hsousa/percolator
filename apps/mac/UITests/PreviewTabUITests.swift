@@ -51,11 +51,11 @@ final class PreviewTabUITests: PercolatorUITestCase {
         try "# Spec\n\nSecond draft\n".write(to: file, atomically: true, encoding: .utf8)
         XCTAssertTrue(text("Second draft", in: markdown).waitForExistence(timeout: 15), "the preview didn't follow the change")
 
-        // Source toggle: the highlighted source, then rendered again.
+        // Source toggle: the source in the editor (#1170), then rendered again.
         element("preview-source-toggle").click()
-        let source = element("preview-source-text")
+        let source = element("preview-editor")
         XCTAssertTrue(source.waitForExistence(timeout: 10), "Source didn't show the file's text")
-        XCTAssertTrue(text("# Spec", in: source).waitForExistence(timeout: 5))
+        XCTAssertTrue(((source.value as? String) ?? "").contains("# Spec"), "the editor doesn't hold the source")
         element("preview-source-toggle").click()
         XCTAssertTrue(markdown.waitForExistence(timeout: 10))
 
@@ -101,5 +101,103 @@ final class PreviewTabUITests: PercolatorUITestCase {
         XCTAssertTrue(ask.buttons["Cancel"].exists && ask.buttons["Open"].exists)
         app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(ask), "Escape didn't cancel")
+    }
+
+    /// Text of `element` as XCUITest reads it (label for plain text, value for selectable text).
+    private func shown(_ element: XCUIElement) -> String {
+        (element.value as? String).flatMap { $0.isEmpty ? nil : $0 } ?? element.label
+    }
+
+    private func wait(_ element: XCUIElement, toRead text: String, timeout: TimeInterval = 15) -> Bool {
+        let reads = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@ OR value == %@", text, text), object: element)
+        return XCTWaiter().wait(for: [reads], timeout: timeout) == .completed
+    }
+
+    /// #1170 (ADR 0038): a workspace file's preview tab is its editor: typed text reaches the file through autosave and
+    /// the status strip says Saved.
+    func testATypedEditIsAutosavedAndTheStripSaysSaved() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let file = seed.repo.appending(path: "notes.txt")
+        try "first line\n".write(to: file, atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        _ = try await openPreview("notes.txt", in: seed.root.id)
+        let editor = element("preview-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), "the text file didn't open in the editor")
+        XCTAssertTrue(element("preview-status-strip").waitForExistence(timeout: 5), "no status strip")
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Saved"))
+        XCTAssertEqual(shown(element("preview-status-line-ending")), "LF")
+        XCTAssertEqual(shown(element("preview-status-encoding")), "UTF-8")
+        XCTAssertFalse(element("preview-notice").exists, "a workspace file is editable: no notice")
+
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("typed here")
+        let typed = file
+        _ = try await daemon.poll("the edit reached the file", timeout: .seconds(15)) {
+            let text = try? String(contentsOf: typed, encoding: .utf8)
+            return text == "first line\ntyped here" ? true : nil
+        }
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Saved"), "the strip never settled on Saved")
+        XCTAssertTrue(wait(element("preview-status-position"), toRead: "Ln 2, Col 11"))
+
+        // Undo through the Edit menu's shortcut takes the typing back, and that is saved too.
+        editor.typeKey("z", modifierFlags: .command)
+        _ = try await daemon.poll("the undo reached the file", timeout: .seconds(15)) {
+            let text = try? String(contentsOf: typed, encoding: .utf8)
+            return text == "first line\n" ? true : nil
+        }
+    }
+
+    /// #1170: a file outside the workspace (one the agent named, so in the session's read scope) shows the notice bar
+    /// and stays read-only until Edit Anyway.
+    func testAFileOutsideTheWorkspaceIsReadOnlyUntilEditAnyway() async throws {
+        let outside = FileManager.default.temporaryDirectory.appending(path: "percolator-outside-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: outside) }
+        let file = outside.appending(path: "elsewhere.txt")
+        try "outside\n".write(to: file, atomically: true, encoding: .utf8)
+        // The agent's reply names the file (ADR 0004: a touched path).
+        let reply = "Look at `\(file.path)`."
+        try installFakeClaude(turn: """
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+        {"type":"assistant","message":{"id":"msg_touch","role":"assistant","content":[{"type":"text","text":"\(reply)"}]},"parent_tool_use_id":null}
+        {"type":"result","subtype":"success","is_error":false,"result":"\(reply)","duration_ms":1,"total_cost_usd":0}
+
+        """)
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent()
+        let (client, _) = try await daemon.connect()
+        try await client.prompt("hello", to: seed.root.agents[0].id)
+        await client.close()
+        // The reply lands in the transcript, then the path is in the read scope.
+        let session = seed.root.id
+        _ = try await daemon.poll("the agent's reply made the file readable", timeout: .seconds(20)) {
+            (try? await self.openPreview(file.path, in: session)) != nil ? true : nil
+        }
+
+        let notice = element("preview-notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "no notice bar for a file outside the workspace")
+        XCTAssertTrue(text("Outside this session's workspace", in: notice).exists)
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Read-only"))
+        let editor = element("preview-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.click()
+        editor.typeText("nope")
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "outside\n", "a read-only file took a keystroke")
+
+        element("preview-edit-anyway").click()
+        XCTAssertTrue(waitGone(notice), "the notice stayed after Edit Anyway")
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Saved"))
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("edited")
+        _ = try await daemon.poll("the unlocked edit reached the file", timeout: .seconds(15)) {
+            (try? String(contentsOf: file, encoding: .utf8)) == "outside\nedited" ? true : nil
+        }
     }
 }

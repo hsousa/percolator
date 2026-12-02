@@ -1,0 +1,425 @@
+#if os(macOS)
+import AppKit
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// The Mac editor (#1170, ADR 0038): a TextKit 2 `NSTextView` showing an `EditorDocument` (iOS twin: #1173, same
+/// document). Monospaced 12 pt, a line-number gutter, a faint accent wash over the caret's line (all of it, wrapped
+/// parts included), system selection colour. Edits go to the document as ops (`EditorEditTracker`: IME composition = one
+/// op once committed), everything else the document reports is applied in place keeping the selection where the
+/// transform puts it and the scroll offset. Undo/redo go through the document (the editor model's own-edit stack).
+public struct EditorTextView: NSViewRepresentable {
+    let document: EditorDocument
+    let isEditable: Bool
+
+    public init(document: EditorDocument, isEditable: Bool) {
+        self.document = document
+        self.isEditable = isEditable
+    }
+
+    public func makeCoordinator() -> EditorTextCoordinator { EditorTextCoordinator() }
+
+    public func makeNSView(context: Context) -> NSScrollView {
+        let (scroll, textView) = EditorNSTextView.makeScrollable()
+        context.coordinator.attach(textView, scroll: scroll, document: document)
+        textView.isEditable = isEditable
+        return scroll
+    }
+
+    public func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        if coordinator.document !== document, let textView = coordinator.textView {
+            coordinator.attach(textView, scroll: scroll, document: document)
+        }
+        coordinator.textView?.isEditable = isEditable
+    }
+
+    public static func dismantleNSView(_ scroll: NSScrollView, coordinator: EditorTextCoordinator) {
+        coordinator.detach()
+    }
+}
+
+/// Binds one `EditorNSTextView` to its `EditorDocument` (the document's `EditorTextHost`).
+@MainActor public final class EditorTextCoordinator: NSObject, NSTextViewDelegate, EditorTextHost {
+    private(set) weak var textView: EditorNSTextView?
+    private weak var scroll: NSScrollView?
+    private(set) var document: EditorDocument?
+    private var tracker = EditorEditTracker()
+    /// The storage is being changed from the document (not by the person): no ops.
+    private var applying = false
+    private var boundsObserver: NSObjectProtocol?
+
+    func attach(_ textView: EditorNSTextView, scroll: NSScrollView, document: EditorDocument) {
+        detach()
+        self.textView = textView
+        self.scroll = scroll
+        self.document = document
+        textView.delegate = self
+        textView.document = document
+        (scroll.verticalRulerView as? EditorGutterView)?.document = document
+        document.host = self
+        reload()
+        scroll.contentView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.highlightsChanged() }
+        }
+    }
+
+    func detach() {
+        if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
+        boundsObserver = nil
+        if document?.host === self { document?.host = nil }
+        document = nil
+        textView?.document = nil
+        tracker.reset()
+    }
+
+    // MARK: EditorTextHost
+
+    public func apply(_ ops: [TextOp], selection: EditorSelection) {
+        guard let textView, let storage = textView.textStorage else { return }
+        if textView.hasMarkedText() || !tracker.isEmpty { return recompose(selection: selection) }
+        // The scroll offset stays as it is (replacing characters never scrolls; TextKit 2's estimated frames make a
+        // paragraph anchor unreliable).
+        let offset = scroll?.contentView.bounds.origin
+        applying = true
+        storage.beginEditing()
+        for op in ops where op.offset + op.length <= storage.length {
+            storage.replaceCharacters(in: NSRange(location: op.offset, length: op.length), with: attributed(op.text))
+        }
+        storage.endEditing()
+        textView.setSelectedRange(NSRange(location: selection.location, length: selection.length))
+        applying = false
+        if let offset, let scroll, scroll.contentView.bounds.origin != offset {
+            scroll.contentView.scroll(to: offset)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        textView.needsDisplay = true
+        scroll?.verticalRulerView?.needsDisplay = true
+    }
+
+    /// Text from elsewhere landed while a composition was up: the view holds composed text the document never had, so
+    /// the ops can't go in at their offsets. The composition is dropped, the document's text (the ops in) shown, and the
+    /// composed text typed again at the mapped caret, after this change finished: one edit of the person's, as committed.
+    private func recompose(selection: EditorSelection) {
+        guard let textView, let storage = textView.textStorage else { return }
+        let string = storage.string as NSString
+        let composed = tracker.take(length: storage.length) { string.substring(with: NSRange($0)) }?.text ?? ""
+        applying = true
+        textView.inputContext?.discardMarkedText()
+        textView.unmarkText()
+        applying = false
+        reload()
+        guard !composed.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self, let textView = self.textView, let document = self.document else { return }
+            let range = NSRange(location: document.selection.location, length: document.selection.length)
+            textView.insertText(composed, replacementRange: range)
+        }
+    }
+
+    public func select(_ selection: EditorSelection) {
+        guard let textView else { return }
+        let range = NSRange(location: selection.location, length: selection.length)
+        applying = true
+        textView.setSelectedRange(range)
+        applying = false
+        textView.scrollRangeToVisible(range)
+        textView.needsDisplay = true
+    }
+
+    public func highlightsChanged() {
+        guard let textView, let document, let storage = textView.textStorage, let visible = visibleRange() else { return }
+        let restyles = document.restyle(visible: visible)
+        guard !restyles.isEmpty else { return }
+        applying = true
+        storage.beginEditing()
+        for restyle in restyles where restyle.range.upperBound <= storage.length {
+            storage.addAttribute(.foregroundColor, value: NSColor.textColor, range: NSRange(restyle.range))
+            for span in restyle.spans {
+                guard let color = EditorNSTextView.color(for: span.kind), span.range.upperBound <= storage.length else { continue }
+                storage.addAttribute(.foregroundColor, value: color, range: NSRange(span.range))
+            }
+        }
+        storage.endEditing()
+        applying = false
+    }
+
+    /// The whole text and selection from the document (first show, an edit the model refused, a composition overtaken).
+    private func reload() {
+        guard let textView, let storage = textView.textStorage, let document else { return }
+        let offset = scroll?.contentView.bounds.origin
+        applying = true
+        storage.setAttributedString(attributed(document.text as String))
+        textView.setSelectedRange(NSRange(location: document.selection.location, length: document.selection.length))
+        applying = false
+        tracker.reset()
+        if let offset, let scroll, scroll.contentView.bounds.origin != offset {
+            scroll.contentView.scroll(to: offset)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        // The storage lost every colour: paint the visible lines again.
+        document.invalidateHighlights()
+        highlightsChanged()
+    }
+
+    private func attributed(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: EditorNSTextView.baseAttributes)
+    }
+
+    // MARK: The person's edits
+
+    /// Every edit of the person's (typing, paste, delete, drag, each step of a composition) asks here first, with its exact
+    /// range and text: recorded for the next commit (the storage's own edited range is widened to whole paragraphs).
+    public func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString text: String?) -> Bool {
+        guard !applying, let text else { return true }
+        if !textView.hasMarkedText(), let document, let normalized = EditorTyping.normalized(text, to: document.session.lineEnding) {
+            // A typed Return or pasted text gets the file's line ending (ADR 0038): typed again, normalized.
+            textView.insertText(normalized, replacementRange: range)
+            return false
+        }
+        let inserted = (text as NSString).length
+        let length = (textView.textStorage?.length ?? 0) - range.length + inserted
+        tracker.record(range: range.location ..< (range.location + inserted), delta: inserted - range.length, length: length)
+        return true
+    }
+
+    public func textDidChange(_ notification: Notification) { commit() }
+
+    /// Hands the edits since the last commit to the document as one op, unless a composition is still marked.
+    private func commit() {
+        guard let textView, let storage = textView.textStorage, let document, !textView.hasMarkedText() else { return }
+        let typing = textView.takeTyping()
+        let string = storage.string as NSString
+        guard let op = tracker.take(length: storage.length, slice: { string.substring(with: NSRange($0)) }) else { return }
+        if document.edit(op, typing: typing) {
+            let range = textView.selectedRange()
+            document.select(EditorSelection(location: range.location, length: range.length), byPerson: false)
+            textView.needsDisplay = true
+            scroll?.verticalRulerView?.needsDisplay = true
+        } else {
+            // Refused (read-only now, too large): the text goes back to the document's, after this edit finished.
+            Task { @MainActor [weak self] in self?.reload() }
+        }
+    }
+
+    public func textViewDidChangeSelection(_ notification: Notification) {
+        guard let textView else { return }
+        textView.needsDisplay = true
+        scroll?.verticalRulerView?.needsDisplay = true
+        // The caret following an edit (or a composition) is reported by `commit`.
+        guard !applying, tracker.isEmpty, !textView.hasMarkedText() else { return }
+        let range = textView.selectedRange()
+        document?.select(EditorSelection(location: range.location, length: range.length), byPerson: true)
+    }
+
+    // MARK: Geometry
+
+    /// The UTF-16 range laid out on screen (plus what TextKit lays out around it).
+    private func visibleRange() -> Range<Int>? {
+        guard let textView, let layout = textView.textLayoutManager, let content = layout.textContentManager,
+              let viewport = layout.textViewportLayoutController.viewportRange else { return nil }
+        let start = content.offset(from: content.documentRange.location, to: viewport.location)
+        let end = content.offset(from: content.documentRange.location, to: viewport.endLocation)
+        // A screenful around it too: scrolling a little never shows plain text first.
+        let margin = max(2_000, end - start)
+        return max(0, start - margin) ..< (end + margin)
+    }
+}
+
+/// The editor's text view: plain text, no smart substitutions, undo through the document, the caret line washed.
+public final class EditorNSTextView: NSTextView {
+    weak var document: EditorDocument?
+    /// The pending edit is one keystroke (joins the typing undo step).
+    private var typing = false
+
+    static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    static let baseAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textColor]
+
+    static func makeScrollable() -> (NSScrollView, EditorNSTextView) {
+        let textView = EditorNSTextView(usingTextLayoutManager: true)
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.allowsUndo = false
+        textView.usesFindBar = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.isAutomaticSpellingCorrectionEnabled = false
+        textView.isContinuousSpellCheckingEnabled = false
+        textView.isGrammarCheckingEnabled = false
+        textView.isAutomaticLinkDetectionEnabled = false
+        textView.smartInsertDeleteEnabled = false
+        textView.writingToolsBehavior = .none
+        textView.font = font
+        textView.textColor = .textColor
+        textView.typingAttributes = baseAttributes
+        textView.drawsBackground = true
+        textView.backgroundColor = .textBackgroundColor
+        textView.textContainerInset = NSSize(width: 4, height: 6)
+        textView.textContainer?.widthTracksTextView = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.setAccessibilityIdentifier("preview-editor")
+        let scroll = NSScrollView()
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.documentView = textView
+        let gutter = EditorGutterView(scrollView: scroll, textView: textView)
+        scroll.verticalRulerView = gutter
+        scroll.hasVerticalRuler = true
+        scroll.rulersVisible = true
+        return (scroll, textView)
+    }
+
+    static func color(for kind: HighlightKind) -> NSColor? {
+        HighlightedText.syntaxColor(for: kind).map(AppKitTranscriptColours.dynamic)
+    }
+
+    /// Whether the edit being committed was one keystroke; reading it resets it.
+    func takeTyping() -> Bool {
+        defer { typing = false }
+        return typing
+    }
+
+    override public func insertText(_ string: Any, replacementRange: NSRange) {
+        let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
+        typing = (text as NSString).length == 1
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    override public func deleteBackward(_ sender: Any?) {
+        typing = true
+        super.deleteBackward(sender)
+    }
+
+    override public func deleteForward(_ sender: Any?) {
+        typing = true
+        super.deleteForward(sender)
+    }
+
+    // MARK: Undo (the document's, never the text view's own)
+
+    @objc func undo(_ sender: Any?) { document?.undo() }
+    @objc func redo(_ sender: Any?) { document?.redo() }
+
+    override public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(undo(_:)): document.map { $0.session.canEdit && $0.session.canUndo } ?? false
+        case #selector(redo(_:)): document.map { $0.session.canEdit && $0.session.canRedo } ?? false
+        default: super.validateUserInterfaceItem(item)
+        }
+    }
+
+    // MARK: Caret line
+
+    override public func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard let line = caretLineRect() else { return }
+        NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+        line.intersection(rect).fill()
+    }
+
+    /// The caret's whole line (every wrapped part) across the full width; nil with a selection.
+    func caretLineRect() -> NSRect? {
+        let selected = selectedRange()
+        guard selected.length == 0, let layout = textLayoutManager, let content = layout.textContentManager,
+              let location = content.location(content.documentRange.location, offsetBy: selected.location) else { return nil }
+        let fragment = layout.textLayoutFragment(for: location)
+            ?? (selected.location > 0 ? content.location(location, offsetBy: -1).flatMap { layout.textLayoutFragment(for: $0) } : nil)
+        guard let fragment else { return nil }
+        var frame = fragment.layoutFragmentFrame
+        // The caret after a final line break sits on the extra line below the last paragraph.
+        let text = string as NSString
+        if selected.location == text.length, selected.location > 0,
+           [0x0A, 0x0D].contains(text.character(at: selected.location - 1)),
+           let extra = fragment.textLineFragments.last {
+            frame.origin.y = frame.maxY
+            frame.size.height = extra.typographicBounds.height
+        }
+        return NSRect(x: bounds.minX, y: frame.minY + textContainerOrigin.y, width: bounds.width, height: frame.height)
+    }
+
+    override public func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        needsDisplay = true
+    }
+}
+
+/// Line numbers beside the editor: one per line (a wrapped line's other parts have none), the caret's line in the
+/// primary colour, the rest tertiary.
+final class EditorGutterView: NSRulerView {
+    weak var document: EditorDocument? {
+        didSet { needsDisplay = true }
+    }
+    private weak var editor: EditorNSTextView?
+
+    init(scrollView: NSScrollView, textView: EditorNSTextView) {
+        editor = textView
+        super.init(scrollView: scrollView, orientation: .verticalRuler)
+        clientView = textView
+        ruleThickness = 36
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isFlipped: Bool { true }
+
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let editor, let document, let layout = editor.textLayoutManager, let content = layout.textContentManager,
+              let viewport = layout.textViewportLayoutController.viewportRange else { return }
+        let lines = document.lines
+        let digits = max(3, String(lines.lineCount).count)
+        let thickness = ceil(CGFloat(digits) * 7.5 + 14)
+        if abs(ruleThickness - thickness) > 0.5 {
+            ruleThickness = thickness
+            return
+        }
+        let caretLine = lines.line(at: editor.selectedRange().location)
+        let origin = convert(NSPoint.zero, from: editor)
+        var drawnLast = -1
+        layout.enumerateTextLayoutFragments(from: viewport.location, options: [.ensuresLayout]) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            let y = frame.minY + editor.textContainerOrigin.y + origin.y
+            if y > bounds.maxY { return false }
+            let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+            let line = lines.line(at: offset)
+            if line != drawnLast {
+                drawnLast = line
+                draw(line, current: line == caretLine, top: y, height: fragment.textLineFragments.first?.typographicBounds.height ?? frame.height)
+            }
+            return true
+        }
+        // A text ending in a line break has an empty last line below the last paragraph.
+        let length = lines.length
+        if lines.lineCount > 1, lines.start(ofLine: lines.lineCount - 1) == length,
+           let end = content.location(content.documentRange.location, offsetBy: max(0, length - 1)),
+           let last = layout.textLayoutFragment(for: end) {
+            let frame = last.layoutFragmentFrame
+            let height = last.textLineFragments.last?.typographicBounds.height ?? 15
+            draw(lines.lineCount - 1, current: caretLine == lines.lineCount - 1, top: frame.maxY + editor.textContainerOrigin.y + origin.y,
+                 height: height)
+        }
+    }
+
+    private func draw(_ line: Int, current: Bool, top: CGFloat, height: CGFloat) {
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: Self.font, .foregroundColor: current ? NSColor.labelColor : NSColor.tertiaryLabelColor,
+        ]
+        let label = NSAttributedString(string: String(line + 1), attributes: attributes)
+        let size = label.size()
+        label.draw(at: NSPoint(x: ruleThickness - size.width - 6, y: top + (height - size.height) / 2))
+    }
+}
+#endif

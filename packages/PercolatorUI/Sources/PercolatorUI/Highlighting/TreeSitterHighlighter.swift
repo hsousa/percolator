@@ -14,11 +14,16 @@ public struct TreeSitterHighlighter: CodeHighlighter {
               let tree = parser.parse(code), let root = tree.rootNode
         else { return [] }
 
-        let length = code.utf16.count
         let cursor = grammar.query.execute(node: root, in: tree)
         let context = Predicate.Context(textProvider: code.predicateTextProvider)
+        return Self.spans(cursor.resolve(with: context), length: code.utf16.count)
+    }
+
+    /// Spans of `matches`' captures within `length` UTF-16 units, outer ranges first (the editor's range-limited queries
+    /// share it, #1170).
+    static func spans<Matches: Sequence>(_ matches: Matches, length: Int) -> [HighlightSpan] where Matches.Element == QueryMatch {
         var spans: [(span: HighlightSpan, pattern: Int)] = []
-        for match in cursor.resolve(with: context) {
+        for match in matches {
             for capture in match.captures {
                 guard let name = capture.name, let kind = Self.kind(forCapture: name) else { continue }
                 let range = capture.range

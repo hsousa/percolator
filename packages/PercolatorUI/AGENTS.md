@@ -64,7 +64,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Per-agent state: `ComposerModel` (#792; edits via its `Target`, never `onChange`). Draft: `ComposerDraft` (host-owned, per window+agent); field text IS `draft.text` (#395); `seedDraft` sets an existing draft too. Decisions pure in `ComposerAttachmentFlow`; Max 20 attachments; `/...` sends ignore them.
 - Drop/paste: Mac `ComposerDropTarget` overlay, never SwiftUI `dropDestination`; iOS `ComposerDropDelegate` on the capsule, never an overlay. Read `docs/internals/composer.md` Drop and paste before changing either.
 - New slash command: add to `SlashCommandPlan`/`SlashCommandRouter` (pure), native name+details in `SlashNativeDetails` (localized), closure through `AgentSurfaceView`; nil closure/toolbar -> sent as prompt. `/model` accepts unlisted full ids (`SlashSettingsResolver.isFullModelID`, Claude only). Provider details from `DaemonStore.slashCommandDetails(for:)`, not persisted (missing entry = no footer).
-- Slash popover (`SlashCommandPopover`, rules pure in `SlashPopoverRules`/`SlashPopoverPlacement`/`SlashAnchorRules`): token rules live there. Picks only complete (`/name `), NEVER run (#1112); Return on an `.exact` row sends. Order (#824) and `maxVisibleRows`: `docs/internals/composer.md` Slash order. A send counts a run only per `SlashCommandPlan.usedCommand` (native unless rejected, or a command `known` lists) via `onSlashCommandUsed`.
+- Slash popover (`SlashCommandPopover`): rules pure in `SlashPopoverRules`/`SlashPopoverPlacement`/`SlashAnchorRules`. Picks NEVER run (#1112). Read `docs/internals/composer.md` Slash popover before changing picks, Return, order or run counts.
 - Bubble (#1071) = field + `ComposerToolbar` row, rules: `ComposerToolbarLadder`/`LiveStatus`, settings chip #1072 (`ui.md`). Popover context commands #935 failures -> `AgentSurfaceState.toast`.
 
 ## Capability-driven UI (#222)
@@ -89,13 +89,14 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Diff tab (#1152): views take `any DiffSource`, never `DiffSession`; `docs/internals/ui.md` Diff tab.
 - Everything shown is pure `FilePresentation` (sidebar/body/header); tree selection via `FileTreeModel.choose`. Folder rows are `.selectionDisabled` (click toggles via tap; ↑/↓ skip folders); row ids `files-row-<path>` (truncation notes use `files-truncated-<dir>` so no entry name collides).
 - Preview tab (`Files/Preview/`, #476): all rules pure in `FilePreviewPresentation`; PDF id on the `PDFView`, never the wrapper. Read `docs/internals/ui.md` Files preview before changing kinds, toolbar actions or PDF/image views.
+- Editor (`Files/Editor/`, #1170): one `EditorDocument` per view over the shared `EditorSession`; views edit/undo only through it. Read `docs/internals/ui.md` Editor before changing op mapping, highlighting, strip or notices.
 
 ## Simulator (`Simulator/`)
 - `RingReader` is the app's copy of Core `FrameRing`: keep both in step, constants shared via Protocol `SimulatorRingLayout`. Size checks use `>=` never `==` (macOS page-rounds). Never create/unlink; `shm_open` via dlsym (2-arg).
 - Frames never rotated by renderer or ring header (worker writes 0): rotation = `pictureDegrees(deviceState)` only, shared by picture, device group, touch layer.
 - Device group (`SimulatorDeviceGroup`): always ONE `SimulatorFramedScreen` (a rebuild resets ring/video, touch layer, focus); touch layer outside the group, mapped only through pure `SimulatorHitMap` (inverse of the drawing).
 - Read `docs/internals/ui.md` Simulator before changing zoom, ids, overlay priority, the screenshot toast, the device group or touch mapping.
-- Fold (#292): drawn screen = `SimulatorFold.target`, sequenced by `SimulatorFoldDriver`, lit != drawn = `pending` (input gated). Read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror, pending, `RingRenderer` or the iOS twins.
+- Fold (#292): read `docs/internals/simulator-picture.md` before changing zoom, fold drawing, bends, the mirror, pending, `RingRenderer` or the iOS twins.
 - Overlays only via `SimulatorOverlay.make`; attachFailed from an explicit `attachError`, never `attachment == nil`. Screenshot toast rules pure in `SimulatorToastFullResolution`, never truncated.
 - iOS (#294): `SimulatorTabController` shared (app bits: `SimulatorScreenshotPlatform`); UIKit twins `*+iOS.swift` (lane only); touch = `RemoteViewer/TouchGestureTracker` (every lane viewer's; no source types).
 

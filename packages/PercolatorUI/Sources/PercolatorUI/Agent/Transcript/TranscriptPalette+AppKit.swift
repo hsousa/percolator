@@ -69,7 +69,7 @@ enum AppKitTranscriptColours {
         }
     }
 
-    private static func dynamic(_ color: AppearanceColor) -> NSColor {
+    static func dynamic(_ color: AppearanceColor) -> NSColor {
         func make(_ rgb: RGB) -> NSColor {
             NSColor(srgbRed: Double(rgb.red) / 255, green: Double(rgb.green) / 255, blue: Double(rgb.blue) / 255, alpha: 1)
         }

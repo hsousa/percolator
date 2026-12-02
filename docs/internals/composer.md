@@ -45,6 +45,8 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 - New uploads use `Hooks.imageSize()`; `attachStored(StoredAttachment)` carries source + size.
 
 ## Slash popover
+
+- Token rules live in `SlashPopoverRules`/`SlashPopoverPlacement`/`SlashAnchorRules`. Picks only complete (`/name `), NEVER run (#1112); Return on an `.exact` row sends. Order (#824) and `maxVisibleRows`: Slash order below. A send counts a run only per `SlashCommandPlan.usedCommand` (native unless rejected, or a command `known` lists) via `onSlashCommandUsed`.
 - Drawn by `SlashPopoverLayer` via `.overlayPreferenceValue` at GLOBAL frames minus the layer origin. An `Anchor`/`proxy[anchor]` gave a wrong x.
 - The anchor (`ComposerAnchor`) must match the same offset AND the same text before it, else `.pending` (draw nothing).
 - The side depends on geometry only (preferred height = max possible), so typing never flips it.

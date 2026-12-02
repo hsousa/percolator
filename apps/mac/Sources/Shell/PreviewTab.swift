@@ -6,7 +6,8 @@ import SwiftUI
 
 /// A file preview tab (#476, ADR 0004): holds the file's shared `FilePreviewSession` (`HostScope.filePreviews`) while on
 /// screen and draws `FilePreviewSurface`. A tab whose entry the session lacks (closing) draws nothing. A workspace file
-/// also holds the session's shared `DiffSession` (#1158): a changed one offers File | Changes.
+/// also holds the session's shared `DiffSession` (#1158): a changed one offers File | Changes. A text file also holds its
+/// shared `EditorSession` (#1170, `HostScope.editorSessions`) with this tab's own `EditorDocument`: edited in place.
 struct PreviewTab: View {
     let tabID: PreviewTabID
     let session: Session
@@ -27,6 +28,8 @@ struct PreviewTab: View {
     private struct Lease {
         let key: FilePreviewKey
         let preview: FilePreviewSession
+        /// This tab's view of the file's editor buffer; nil for an image or PDF.
+        let editor: EditorDocument?
     }
 
     private var path: String? { session.previewTabs?.first { $0.id == tabID }?.path }
@@ -37,7 +40,7 @@ struct PreviewTab: View {
             if let lease {
                 FilePreviewSurface(
                     preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
-                    linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode
+                    linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode, editor: lease.editor
                 )
             }
         }
@@ -68,7 +71,9 @@ struct PreviewTab: View {
     private func acquire() {
         guard lease == nil, let path else { return }
         let key = FilePreviewKey(session: session.id, path: path)
-        lease = Lease(key: key, preview: host.filePreviews.acquire(key))
+        let editor = FilePreviewPresentation.opensEditor(path: path)
+            ? EditorDocument(session: host.editorSessions.acquire(key), language: DiffPresentation.language(forPath: path)) : nil
+        lease = Lease(key: key, preview: host.filePreviews.acquire(key), editor: editor)
         if Self.followsDiff(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions) }
     }
 
@@ -78,6 +83,10 @@ struct PreviewTab: View {
     private func release() {
         guard let lease else { return }
         host.filePreviews.release(lease.key)
+        if let editor = lease.editor {
+            editor.close()
+            host.editorSessions.release(lease.key)
+        }
         self.lease = nil
         opensInDefaultApp = false
         if let held = diff {

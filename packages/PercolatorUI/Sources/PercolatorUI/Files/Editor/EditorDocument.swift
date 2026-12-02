@@ -1,0 +1,167 @@
+import Foundation
+import Observation
+import PercolatorClient
+import PercolatorProtocol
+
+/// What an editor document drives: the host's text view (AppKit now, UIKit later). Called on the main actor, never
+/// while the view is reporting an edit.
+@MainActor
+public protocol EditorTextHost: AnyObject {
+    /// Apply `ops` (in order) to the shown text, then select `selection`. The scroll position stays.
+    func apply(_ ops: [TextOp], selection: EditorSelection)
+    /// Select `selection` (undo/redo landed).
+    func select(_ selection: EditorSelection)
+    /// The highlighter has colours to paint (`EditorDocument.restyle(visible:)`).
+    func highlightsChanged()
+}
+
+/// One editor view's side of an `EditorSession` (#1170): the text as the view shows it (`text`, UTF-16), its line index,
+/// selection and highlighting, the strip's save timer. The view reports the person's edits (`edit`), the document hands
+/// them to the session and applies everything else the session reports to the view. Two windows on one file = two
+/// documents over one session. Platform-free: both hosts use it, tests drive it without a view.
+@MainActor @Observable
+public final class EditorDocument {
+    /// What the daemon's autosave of the last edit is given before the strip says Saved: its 1 s debounce plus the write.
+    public static let saveSettle: Duration = .milliseconds(1500)
+
+    public let session: EditorSession
+    public private(set) var lines: EditorLineIndex
+    public private(set) var selection = EditorSelection(location: 0)
+    /// The person edited the file in this view.
+    public private(set) var editedHere = false
+    /// An edit from this view may still be on its way to disk (`saveSettle` since the last one).
+    public private(set) var savePending = false
+    /// +1 per text change from elsewhere (load, another window, the agent, disk): the rendered Markdown keeps its scroll
+    /// offset across them. Never the view's own edits (a keystroke must not wake that body).
+    public private(set) var foreignChanges = 0
+    /// The shown text; changed only by `apply` (session changes) and `edit` (the view's own).
+    @ObservationIgnored public let text: NSMutableString
+    @ObservationIgnored public let highlighter: EditorHighlighter
+    @ObservationIgnored public weak var host: (any EditorTextHost)?
+    @ObservationIgnored private var observer: EditorObserverID?
+    @ObservationIgnored private var lastEdit: TextOp?
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private var saveTimer: Task<Void, Never>?
+
+    public init(session: EditorSession, language: String?, clock: any Clock<Duration> = ContinuousClock()) {
+        self.session = session
+        self.clock = clock
+        text = NSMutableString(string: session.text)
+        lines = EditorLineIndex(session.text)
+        highlighter = EditorHighlighter(language: language)
+        observer = session.observe { [weak self] change in self?.received(change) }
+        loadHighlighting()
+    }
+
+    /// Stops following the session (the view went away).
+    public func close() {
+        if let observer { session.removeObserver(observer) }
+        observer = nil
+        saveTimer?.cancel()
+        saveTimer = nil
+        highlighter.cancel()
+        host = nil
+    }
+
+    // MARK: The view's edits
+
+    /// The person changed the view's text by `op` (against `text`). `typing`: one typed character or deletion (joins the
+    /// last undo step when it continues it). False: the session refused it; the view must put `text` back.
+    @discardableResult
+    public func edit(_ op: TextOp, typing: Bool) -> Bool {
+        let coalescing = typing && EditorTyping.coalesces(op, after: lastEdit)
+        guard session.edit([op], coalescing: coalescing, from: observer) else { return false }
+        applyToMirror(op)
+        lastEdit = typing ? op : nil
+        selection = EditorSelection(location: op.offset + op.text.utf16.count)
+        noteEdit()
+        host?.highlightsChanged()
+        return true
+    }
+
+    /// The view's selection moved. `byPerson`: a click or arrow key (not the caret following an edit) ends the undo step.
+    public func select(_ selection: EditorSelection, byPerson: Bool) {
+        let clamped = Self.clamped(selection, length: text.length)
+        // After an edit `selection` is the caret it left: the view reporting that same caret continues the step.
+        if byPerson, clamped != self.selection {
+            session.breakUndoCoalescing()
+            lastEdit = nil
+        }
+        self.selection = clamped
+    }
+
+    public func undo() { step(session.undo()) }
+    public func redo() { step(session.redo()) }
+
+    private func step(_ landed: EditorSelection?) {
+        lastEdit = nil
+        guard let landed else { return }
+        selection = Self.clamped(landed, length: text.length)
+        noteEdit()
+        host?.select(selection)
+    }
+
+    // MARK: Session changes
+
+    private func received(_ change: EditorTextChange) {
+        let mapped = change.origin == .loaded ? EditorSelection(location: 0) : selection.mapped(through: change.ops)
+        for op in change.ops { applyToMirror(op) }
+        selection = Self.clamped(mapped, length: text.length)
+        if change.origin == .loaded || change.origin == .rebased { lastEdit = nil }
+        foreignChanges += 1
+        host?.apply(change.ops, selection: selection)
+        if change.origin == .loaded { loadHighlighting() } else { host?.highlightsChanged() }
+    }
+
+    private func applyToMirror(_ op: TextOp) {
+        let before = lines
+        text.replaceCharacters(in: NSRange(location: op.offset, length: op.length), with: op.text)
+        lines.apply(op) { [text] range in
+            var buffer = [unichar](repeating: 0, count: range.count)
+            text.getCharacters(&buffer, range: NSRange(location: range.lowerBound, length: range.count))
+            return buffer
+        }
+        highlighter.apply(op, before: before, after: lines, text: text)
+    }
+
+    // MARK: Highlighting
+
+    /// Colours for the lines of `visible` (UTF-16) not painted yet.
+    public func restyle(visible: Range<Int>) -> [EditorHighlighter.Restyle] {
+        let clamped = max(0, min(visible.lowerBound, text.length)) ..< max(0, min(visible.upperBound, text.length))
+        return highlighter.restyle(visible: clamped, lines: lines, text: text)
+    }
+
+    /// Every line is painted again on the next `restyle` (the view's text was replaced whole and lost its colours).
+    public func invalidateHighlights() { highlighter.invalidate() }
+
+    private func loadHighlighting() {
+        guard highlighter.highlights, text.length > 0 else { return }
+        highlighter.load({ [weak self] in (self?.text as String?) ?? "" }, ready: { [weak self] in self?.host?.highlightsChanged() })
+    }
+
+    // MARK: Save state
+
+    private func noteEdit() {
+        editedHere = true
+        savePending = true
+        saveTimer?.cancel()
+        saveTimer = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.saveSettle) } catch { return }
+            self?.savePending = false
+        }
+    }
+
+    /// The strip's text for this view.
+    public var strip: EditorPresentation.Strip {
+        EditorPresentation.strip(
+            editor: EditorPresentation.Editor(session, editedHere: editedHere), savePending: savePending, selection: selection,
+            lines: lines, bom: session.hasBOM, fallback: session.lineEnding
+        )
+    }
+
+    private static func clamped(_ selection: EditorSelection, length: Int) -> EditorSelection {
+        let location = max(0, min(selection.location, length))
+        return EditorSelection(location: location, length: max(0, min(selection.length, length - location)))
+    }
+}

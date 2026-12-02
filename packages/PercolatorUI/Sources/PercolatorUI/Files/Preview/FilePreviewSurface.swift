@@ -34,6 +34,9 @@ public struct FilePreviewSurface: View {
     let files: TranscriptFiles?
     /// The session's diff (#1158): a changed workspace file offers File | Changes; nil offers none.
     let diff: (any DiffSource)?
+    /// The file's editor (#1170): while its buffer is held the text (or Markdown source) is edited in place; nil, or a
+    /// buffer the daemon can't hold, keeps the read-only preview.
+    let editor: EditorDocument?
     /// Used when the caller passes no `mode`.
     @State private var ownMode = FilePreviewPresentation.Mode.file
     private let externalMode: Binding<FilePreviewPresentation.Mode>?
@@ -42,7 +45,7 @@ public struct FilePreviewSurface: View {
 
     public init(
         preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
-        diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil
+        diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil
     ) {
         self.preview = preview
         self.onThisMac = onThisMac
@@ -50,6 +53,7 @@ public struct FilePreviewSurface: View {
         self.linkPreviewer = linkPreviewer
         self.files = files
         self.diff = diff
+        self.editor = editor
         externalMode = mode
     }
 
@@ -57,9 +61,21 @@ public struct FilePreviewSurface: View {
 
     private var mode: Binding<FilePreviewPresentation.Mode> { externalMode ?? $ownMode }
 
+    /// The editor's state for the strip and notice rules.
+    private var editorState: EditorPresentation.Editor? {
+        editor.map { EditorPresentation.Editor($0.session, editedHere: $0.editedHere) }
+    }
+
+    /// The editor shows the file (its buffer is held).
+    private var editing: Bool { editorState?.showsEditor == true }
+
     public var body: some View {
-        let kind = preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
+        let kind = editing ? FilePreviewPresentation.editedKind(path: path)
+            : preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
         let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted)
+        let notice = EditorPresentation.notice(
+            editor: editorState, deleted: preview.isDeleted && preview.failure == nil, size: preview.content?.size, showsText: shownText != nil
+        )
         let changes = FilePreviewPresentation.changes(path: path, summary: diff?.summary)
         let shown = FilePreviewPresentation.shownMode(mode.wrappedValue, changes: changes)
         VStack(spacing: 0) {
@@ -74,17 +90,16 @@ public struct FilePreviewSurface: View {
                     .accessibilityIdentifier("preview-not-live")
                     .transition(.opacity)
             }
+            if let notice {
+                EditorNoticeBar(notice: notice) { editor?.session.unlock() }
+                    .transition(.opacity)
+            }
             Divider()
             // The file's view stays in the tree under Changes, hidden: removing it would lose its scroll offset, PDF
             // page and image zoom on the way back.
             ZStack {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .top) {
-                        if preview.isDeleted, preview.failure == nil {
-                            deletedBanner.transition(.move(edge: .top).combined(with: .opacity))
-                        }
-                    }
                     .opacity(shown == .file ? 1 : 0)
                     .allowsHitTesting(shown == .file)
                     .accessibilityHidden(shown != .file)
@@ -95,34 +110,80 @@ public struct FilePreviewSurface: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let text = shownText, shown == .file {
+                Divider()
+                statusStrip(text: text)
+            }
         }
         // A file that stops changing is back on File for good: changing again later doesn't jump to its diff.
         .onChange(of: changes != nil) { _, has in
             if !has { mode.wrappedValue = .file }
         }
         .background(.background)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: preview.isDeleted)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: changes != nil)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: FilePreviewPresentation.notLiveText(preview.phase))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preview-surface")
     }
 
+    /// What the body shows: the editor's text while it holds the buffer, else the preview's. Only the rendered Markdown
+    /// reads the editor's text (the editor view has its own): a keystroke must not run this body.
+    private var shownBody: FilePreviewPresentation.Body {
+        if editing, let editor {
+            guard FilePreviewPresentation.editedKind(path: path) == .markdown else { return .text("", truncated: false) }
+            return .markdown(showsSource ? "" : editor.session.text, truncated: false)
+        }
+        return FilePreviewPresentation.body(path: path, content: preview.content, failure: preview.failure)
+    }
+
+    /// The text of a text or Markdown body (the strip shows under those only).
+    private var shownText: String? {
+        switch shownBody {
+        case .text(let text, _), .markdown(let text, _): text
+        default: nil
+        }
+    }
+
+    @ViewBuilder
+    private func statusStrip(text: String) -> some View {
+        if editing, let editor {
+            EditorStatusStrip(strip: editor.strip)
+        } else {
+            ReadOnlyStatusStrip(text: text, editor: editorState, bom: editor?.session.hasBOM ?? false)
+        }
+    }
+
+    /// The text body: the editor while it holds the buffer (macOS; iOS #1173 keeps the preview), else the preview's lines.
+    @ViewBuilder
+    private func textBody(_ text: String, truncated: Bool, idPrefix: String) -> some View {
+        #if os(macOS)
+        if editing, let editor {
+            EditorTextView(document: editor, isEditable: editor.session.canEdit)
+        } else {
+            FileTextView(text: text, truncated: truncated, path: path, idPrefix: idPrefix)
+        }
+        #else
+        FileTextView(text: text, truncated: truncated, path: path, idPrefix: idPrefix)
+        #endif
+    }
+
     @ViewBuilder
     private var content: some View {
-        switch FilePreviewPresentation.body(path: path, content: preview.content, failure: preview.failure) {
+        switch shownBody {
         case .loading:
             DelayedProgressView().accessibilityIdentifier("preview-loading")
         case let .markdown(text, truncated):
             if showsSource {
-                FileTextView(text: text, truncated: truncated, path: path, idPrefix: "preview-source")
+                textBody(text, truncated: truncated, idPrefix: "preview-source")
             } else {
-                MarkdownPreviewView(text: text, truncated: truncated, revision: preview.revision)
+                // Text from elsewhere keeps the offset: the editor's while it holds the buffer, else the preview's.
+                MarkdownPreviewView(text: text, truncated: truncated, revision: editing ? editor?.foreignChanges ?? 0 : preview.revision)
                     .linkPreviews(linkPreviewer, files: files, item: path)
                     .overlay { LinkHoverBubbleLayer(hover: linkPreviewer?.hover) }
             }
         case let .text(text, truncated):
-            FileTextView(text: text, truncated: truncated, path: path, idPrefix: "preview")
+            textBody(text, truncated: truncated, idPrefix: "preview")
         case .pdf(let data):
             PDFPreviewView(data: data, label: FilePreviewPresentation.name(path))
         case let .image(data, size):
@@ -140,21 +201,6 @@ public struct FilePreviewSurface: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(placeholder.id)
         }
-    }
-
-    private var deletedBanner: some View {
-        Label {
-            Text("This file was deleted. Showing what it held last.", bundle: .module)
-        } icon: {
-            Image(systemName: "trash")
-        }
-        .font(.callout)
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.s)
-        .background(.regularMaterial, in: Capsule())
-        .padding(Spacing.m)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("preview-deleted-banner")
     }
 
     private func toolbarView(_ toolbar: FilePreviewPresentation.Toolbar, offersChanges: Bool, shown: FilePreviewPresentation.Mode) -> some View {
@@ -273,5 +319,19 @@ private struct MarkdownPreviewView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preview-markdown")
+    }
+}
+
+/// The strip of a read-only preview (no editor buffer): no caret, line ending from the shown text.
+private struct ReadOnlyStatusStrip: View {
+    let text: String
+    let editor: EditorPresentation.Editor?
+    /// The file's BOM when its buffer said (a refused or still-opening one), else none known.
+    let bom: Bool
+
+    var body: some View {
+        EditorStatusStrip(strip: EditorPresentation.strip(
+            editor: editor, savePending: false, selection: nil, lines: EditorLineIndex(text), bom: bom
+        ))
     }
 }

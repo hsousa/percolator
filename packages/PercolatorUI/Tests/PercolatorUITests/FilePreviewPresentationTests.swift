@@ -48,6 +48,17 @@ import PercolatorProtocol
         #expect(P.kind(path: path, content: content) == expected)
     }
 
+    /// #1170: a held buffer is text; Markdown keeps its rendered view (source edited behind the toggle).
+    @Test func anEditedFileIsMarkdownOrText() {
+        #expect(P.editedKind(path: "docs/README.md") == .markdown)
+        #expect(P.editedKind(path: "Sources/a.swift") == .text)
+        #expect(P.editedKind(path: "Makefile") == .text)
+        #expect(P.toolbar(path: "a.md", kind: P.editedKind(path: "a.md"), onThisMac: true).sourceToggle)
+        #expect(P.opensEditor(path: "notes.txt"))
+        #expect(!P.opensEditor(path: "shot.PNG"))
+        #expect(!P.opensEditor(path: "doc.pdf"))
+    }
+
     @Test func bodyFollowsTheKind() {
         #expect(P.body(path: "a.md", content: Self.text("# A", truncated: true), failure: nil) == .markdown("# A", truncated: true))
         #expect(P.body(path: "a.swift", content: Self.text("x"), failure: nil) == .text("x", truncated: false))

@@ -1,0 +1,88 @@
+import SwiftUI
+
+/// The strip at the bottom of every text preview (#1170): caret position, save state, line ending, encoding, then
+/// `accessories` (the language pop-up and wrap toggle, #1172). What it says is `EditorPresentation.strip`.
+public struct EditorStatusStrip<Accessories: View>: View {
+    let strip: EditorPresentation.Strip
+    let accessories: Accessories
+
+    public init(strip: EditorPresentation.Strip, @ViewBuilder accessories: () -> Accessories = { EmptyView() }) {
+        self.strip = strip
+        self.accessories = accessories()
+    }
+
+    public var body: some View {
+        HStack(spacing: Spacing.l) {
+            if let position = strip.position {
+                Text(verbatim: position).monospacedDigit().accessibilityIdentifier("preview-status-position")
+            }
+            if let save = strip.save {
+                Text(verbatim: save.text)
+                    .foregroundStyle(saveStyle)
+                    .accessibilityIdentifier("preview-status-save")
+            }
+            Spacer(minLength: Spacing.m)
+            Text(verbatim: strip.lineEnding).accessibilityIdentifier("preview-status-line-ending")
+            Text(verbatim: strip.encoding).accessibilityIdentifier("preview-status-encoding")
+            accessories
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.xs)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("preview-status-strip")
+    }
+
+    private var saveStyle: AnyShapeStyle {
+        if case .cantSave = strip.save { AnyShapeStyle(Color.statusWaiting) } else { AnyShapeStyle(.secondary) }
+    }
+}
+
+/// The full-width tinted bar under a preview's toolbar (#1170): why the file can't be edited, that it was deleted, or
+/// that it is outside the workspace (with Edit Anyway). What it says is `EditorPresentation.notice`.
+public struct EditorNoticeBar: View {
+    let notice: EditorPresentation.Notice
+    let editAnyway: () -> Void
+
+    public init(notice: EditorPresentation.Notice, editAnyway: @escaping () -> Void) {
+        self.notice = notice
+        self.editAnyway = editAnyway
+    }
+
+    public var body: some View {
+        HStack(spacing: Spacing.m) {
+            Group {
+                if let symbol = notice.symbol {
+                    Label { Text(verbatim: notice.text) } icon: { Image(systemName: symbol) }
+                } else {
+                    Text(verbatim: notice.text)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(notice.id)
+            if notice.editAnyway {
+                Button(String(localized: "Edit Anyway", bundle: #bundle), action: editAnyway)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("preview-edit-anyway")
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, Spacing.m)
+        .padding(.vertical, Spacing.s)
+        .frame(maxWidth: .infinity)
+        .background(tint.opacity(0.14))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("preview-notice")
+    }
+
+    private var tint: Color {
+        switch notice.tint {
+        case .info: .accentColor
+        case .warning: .statusWaiting
+        }
+    }
+}

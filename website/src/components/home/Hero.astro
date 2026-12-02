@@ -10,11 +10,10 @@ const version = latestVersion('mac');
   <div class="title">
     <p class="eyebrow">A native Mac home for coding agents</p>
     <h1 id="hero-title">
-      Let it <em
-        ><span class="bubbles" aria-hidden="true"
-          ><i style="--s:.16em;--x:.04em;--dl:0s"></i><i style="--s:.12em;--x:.12em;--dl:1.2s"></i><i style="--s:.09em;--x:.07em;--dl:2.4s"></i></span
-        >brew</em
-      >.
+      Let it <em>brew</em><span class="stop">.<span class="bubbles" aria-hidden="true"
+          ><i style="--s:.09em;--x:.02em;--dl:0s"></i><i style="--s:.07em;--x:.11em;--dl:-1s"></i><i style="--s:.08em;--x:.2em;--dl:-2s"></i><i style="--s:.06em;--x:.29em;--dl:-3s"></i></span
+        ></span
+      >
     </h1>
   </div>
   <div class="pitch">
@@ -35,23 +34,25 @@ const version = latestVersion('mac');
 </section>
 
 <script>
-  // Randomised bubbles: more of them, each re-rolled (size, column position, speed) every time it finishes a rise, so
-  // the column never repeats. Skipped under reduced motion (the static trio stays); paused while off screen.
+  // Randomised bubbles: four, each in its own horizontal lane (so two never overlap), re-rolled (size, spot in the lane,
+  // speed) every time it finishes a rise. Skipped under reduced motion (the static quartet stays); paused off screen.
   const column = document.querySelector<HTMLElement>('.bubbles');
   if (column && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const width = 0.22;
-    const roll = (bubble: HTMLElement) => {
-      const size = 0.06 + Math.random() * 0.1;
+    const lanes = 4;
+    const lane = 0.09; // em; lane width, a bubble (max .09em) always fits inside its own
+    const roll = (bubble: HTMLElement, index: number) => {
+      const size = 0.05 + Math.random() * 0.04;
       bubble.style.setProperty('--s', `${size}em`);
-      bubble.style.setProperty('--x', `${Math.random() * (width - size)}em`);
-      bubble.style.setProperty('--d', `${2.8 + Math.random() * 3}s`);
+      bubble.style.setProperty('--x', `${0.02 + index * lane + Math.random() * (lane - size)}em`);
+      bubble.style.setProperty('--d', `${3.4 + Math.random() * 1.6}s`);
     };
     column.replaceChildren();
-    for (let index = 0; index < 6; index++) {
+    for (let index = 0; index < lanes; index++) {
       const bubble = document.createElement('i');
-      roll(bubble);
-      bubble.style.setProperty('--dl', `${Math.random() * 3}s`);
-      bubble.addEventListener('animationiteration', () => roll(bubble));
+      roll(bubble, index);
+      // Staggered start: neighbouring lanes begin a quarter apart, so the column is never one clump.
+      bubble.style.setProperty('--dl', `${-(index * 1.1 + Math.random() * 0.4)}s`);
+      bubble.addEventListener('animationiteration', () => roll(bubble, index));
       column.append(bubble);
     }
     new IntersectionObserver((entries) => {
@@ -96,17 +97,21 @@ const version = latestVersion('mac');
     letter-spacing: -0.02em;
   }
 
-  /* Bubbles rise beside "brew", echoing the icon's "p". The column is clipped to the word's own height (the baseline
-     to just under the cap line), so a bubble can never drift up over the eyebrow. Each bubble's size (--s), column
-     position (--x), duration (--d) and delay (--dl) are variables: the markup carries a fixed fallback trio, the script
-     below re-rolls them at random on every rise. */
+  /* Bubbles rise in the clear space right of the headline's full stop, echoing the icon's "p". They sit over no glyph
+     and are clipped at the top only (the cap line, so they never reach the eyebrow); the sides and bottom are open, so
+     nothing gets a hard edge. Each bubble's size (--s), position (--x, in its own lane), duration (--d) and delay
+     (--dl) are variables: the markup carries a fixed fallback, the script re-rolls them on every rise. */
+  .stop {
+    position: relative;
+  }
+
   .bubbles {
     position: absolute;
-    left: -0.3em;
+    left: 0.04em;
     bottom: 0.22em;
-    width: 0.22em;
+    width: 0.4em;
     height: 0.72em;
-    overflow: hidden;
+    clip-path: inset(0 -1em -1em -1em);
     pointer-events: none;
   }
 
@@ -132,11 +137,11 @@ const version = latestVersion('mac');
       opacity: 0;
     }
     15%,
-    70% {
+    60% {
       opacity: 1;
     }
     100% {
-      transform: translateY(-0.55em);
+      transform: translateY(-0.7em);
       opacity: 0;
     }
   }
@@ -149,11 +154,15 @@ const version = latestVersion('mac');
     }
 
     .bubbles :global(i):nth-child(2) {
-      transform: translateY(-0.24em);
+      transform: translateY(-0.2em);
     }
 
     .bubbles :global(i):nth-child(3) {
-      transform: translateY(-0.46em);
+      transform: translateY(-0.4em);
+    }
+
+    .bubbles :global(i):nth-child(4) {
+      transform: translateY(-0.55em);
     }
   }
 

@@ -65,7 +65,7 @@ public actor FixtureFleet: FixtureProvider {
         do {
             try await daemon.prepareDemo(world)
             _ = try await daemon.start(timeout: startupTimeout)
-            let info = try await daemon.seedDemo(world, options: options)
+            let info = try await daemon.seedDemo(world, options: options, remoteTimeout: startupTimeout)
             daemons[info.id] = daemon
             return info
         } catch {

@@ -53,6 +53,7 @@ final class MarketingCaptureUITests: XCTestCase {
                 attachLogs(home: info.home, appearance: appearance)
                 stopScene()
             }
+            try pairRemotes(info.remotes ?? [])
             try captureStates(appearance: appearance)
         }
     }
@@ -69,8 +70,15 @@ final class MarketingCaptureUITests: XCTestCase {
             var name: String
         }
 
+        struct Remote: Decodable {
+            var name: String
+            var link: String
+        }
+
         var home: String
         var sessions: [Session]
+        /// #1195: the world's remote hosts (a daemon each), paired from their invitations before the captures.
+        var remotes: [Remote]?
     }
 
     private func bootScene() throws -> SceneInfo {
@@ -144,6 +152,54 @@ final class MarketingCaptureUITests: XCTestCase {
         app.launch()
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), "the app did not come to the foreground")
+    }
+
+    // MARK: Remote hosts
+
+    /// Pairs each remote as the person would (File > Add Host…, its invitation link, its name), then shows This Mac
+    /// again: the host switcher lists them connected.
+    private func pairRemotes(_ remotes: [SceneInfo.Remote]) throws {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 30))
+        guard !remotes.isEmpty else { return }
+        let local = element("host-button")
+        XCTAssertTrue(local.waitForExistence(timeout: 30), "no host button")
+        let localName = try XCTUnwrap(local.value as? String, "the host button names no host")
+        for remote in remotes {
+            app.menuBars.menuBarItems["File"].click()
+            let item = app.menuItems["Add Host…"]
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "no Add Host… menu item")
+            item.click()
+            let picker = element("add-host-mode")
+            XCTAssertTrue(picker.waitForExistence(timeout: 10), "no Add Host sheet")
+            let radio = picker.radioButtons["Invitation link"]
+            let segment = radio.exists ? radio : picker.buttons["Invitation link"]
+            XCTAssertTrue(segment.waitForExistence(timeout: 5), "no Invitation link segment")
+            segment.click()
+            let field = element("add-host-link")
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.click()
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(remote.link, forType: .string)
+            app.typeKey("v", modifierFlags: .command)
+            XCTAssertTrue(element("add-host-preview").waitForExistence(timeout: 10), "\(remote.name): no link preview")
+            let name = element("add-host-name")
+            XCTAssertTrue(name.waitForExistence(timeout: 5))
+            name.click()
+            app.typeKey("a", modifierFlags: .command)
+            name.typeText(remote.name)
+            app.buttons["add-host-connect"].click()
+            XCTAssertTrue(element("add-host-cancel").waitForNonExistence(timeout: 30), "\(remote.name): the sheet didn't close once paired")
+        }
+        // The sheet closes once a host is paired and connected, and the window then shows it: back to This Mac.
+        local.click()
+        XCTAssertTrue(element("host-popover").waitForExistence(timeout: 5), "no host popover")
+        let row = element("host-row-\(localName)")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no row for \(localName)")
+        row.click()
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", localName), object: local)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "the window didn't switch back to \(localName)")
+        XCTAssertTrue(element("session-row-Raise the Honk Limit to 11").waitForExistence(timeout: 30), "This Mac's sessions didn't come back")
     }
 
     // MARK: States

@@ -7,6 +7,8 @@ final class DemoRuntime: @unchecked Sendable {
     var slotJobs: [FixtureSlotJob] = []
     var pageServer: DemoPageServer?
     var simulator: DemoSimulator?
+    /// #1195: a daemon per remote host of the world, the Mac app pairs with each (`DemoSceneInfo.remotes`).
+    var remotes: [FixtureDaemon] = []
 
     func stop() async {
         for job in slotJobs {
@@ -16,6 +18,8 @@ final class DemoRuntime: @unchecked Sendable {
         slotJobs = []
         pageServer?.stop()
         pageServer = nil
+        for remote in remotes { await remote.stop() }
+        remotes = []
         await simulator?.delete()
         simulator = nil
     }
@@ -53,11 +57,25 @@ public struct DemoSceneInfo: Codable, Equatable, Sendable {
     public var slotJobIDs: [String]
     public var pageURL: String?
     public var simulatorUDID: String?
+    /// #1195: the world's remote hosts in world order, each a running daemon with an invitation the Mac app pairs from.
+    public var remotes: [Remote]?
+
+    public struct Remote: Codable, Equatable, Sendable {
+        public var name: String
+        /// An invitation link (`PairingLink`) to the remote's loopback listener; good for 5 minutes.
+        public var link: String
+
+        public init(name: String, link: String) {
+            self.name = name
+            self.link = link
+        }
+    }
 
     public init(
         id: String, home: String, hostID: String, sessions: [FixtureInfo.SessionInfo], slotJobIDs: [String], pageURL: String? = nil,
-        simulatorUDID: String? = nil
+        simulatorUDID: String? = nil, remotes: [Remote]? = nil
     ) {
+        self.remotes = remotes
         self.id = id
         self.home = home
         self.hostID = hostID
@@ -88,7 +106,7 @@ extension FixtureDaemon {
 
     /// Seeds `world`: its turns, one repo per project, the projects (tinted, grouped), every session with its turn (a
     /// child through its parent agent's `session.spawn`), seen unless `unread`, the diff session's edits left uncommitted,
-    /// the terminal, the build queue, the remote hosts, then the browser page and simulator per `options`.
+    /// the terminal, the build queue, the browser page and simulator per `options`, then the remote hosts (#1195).
     /// Before `start` (#1213): the config, the turns and the providers' answers are in place and the catalog probes on,
     /// so the startup probe reads both providers from the fakes.
     func prepareDemo(_ world: DemoWorld) throws {
@@ -101,8 +119,8 @@ extension FixtureDaemon {
         catalogProbes = true
     }
 
-    /// After `prepareDemo` and `start`.
-    func seedDemo(_ world: DemoWorld, options: DemoSceneOptions) async throws -> DemoSceneInfo {
+    /// After `prepareDemo` and `start`. `remoteTimeout`: each remote host's daemon start.
+    func seedDemo(_ world: DemoWorld, options: DemoSceneOptions, remoteTimeout: Duration = .seconds(30)) async throws -> DemoSceneInfo {
         let runtime = DemoRuntime()
         demo = runtime
         var repos: [String: URL] = [:]
@@ -125,13 +143,46 @@ extension FixtureDaemon {
                 slotHome: home.appending(path: "xcslot", directoryHint: .isDirectory), worktree: checkout.path, project: project.name,
                 label: job.label, lines: job.lines, admitted: job.state == .running))
         }
-        try await MainActor.run { try Self.writeHosts(world.hosts.remotes, into: self.home) }
         if options.browser { try await openPage(world, runtime: runtime, ids: ids) }
         if options.simulator { try await openSimulator(world, runtime: runtime, ids: ids, checkouts: checkouts) }
+        // Last: an invitation lasts 5 minutes, and the simulator build above takes minutes in a VM.
+        let remotes = try await startRemotes(world, runtime: runtime, timeout: remoteTimeout)
         return DemoSceneInfo(
             id: id, home: home.path, hostID: hostID,
             sessions: world.sessions.compactMap { session in ids[session.name].map { .init(id: $0.description, name: session.name) } },
-            slotJobIDs: runtime.slotJobs.map(\.id), pageURL: runtime.pageServer?.url, simulatorUDID: runtime.simulator?.udid)
+            slotJobIDs: runtime.slotJobs.map(\.id), pageURL: runtime.pageServer?.url, simulatorUDID: runtime.simulator?.udid,
+            remotes: remotes)
+    }
+
+    /// #1195: a daemon per remote host of the world (its home beside this one's), each with an invitation the Mac app
+    /// pairs from, so the host switcher lists them connected. Held by `runtime` before it starts: a failed start is
+    /// still torn down with the scene.
+    private func startRemotes(_ world: DemoWorld, runtime: DemoRuntime, timeout: Duration) async throws -> [DemoSceneInfo.Remote] {
+        var remotes: [DemoSceneInfo.Remote] = []
+        for name in world.hosts.remotes {
+            let remote = try FixtureDaemon(binary: binary, homeRoot: home.deletingLastPathComponent())
+            runtime.remotes.append(remote)
+            remotes.append(.init(name: name, link: try await remote.startAsDemoRemote(named: name, timeout: timeout)))
+        }
+        return remotes
+    }
+
+    /// Runs this daemon as a remote host named `name` (config `host.name`; nothing seeded) and returns an invitation link.
+    func startAsDemoRemote(named name: String, timeout: Duration) async throws -> String {
+        let claude = home.appending(path: "claude-stub").path
+        guard var config = try JSONSerialization.jsonObject(with: Data(Self.configJSON(claude: claude).utf8)) as? [String: Any] else {
+            throw FixtureError.unexpectedResponse("config")
+        }
+        config["host"] = ["name": name]
+        try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys]).write(to: home.appending(path: "config.json"))
+        try await start(timeout: timeout)
+        return try await withClient { client in
+            switch try await client.request(.invitationCreate) {
+            case .invitation(let invitation): return invitation.link
+            case .failure(let error): throw error
+            default: throw FixtureError.unexpectedResponse("invitation.create")
+            }
+        }
     }
 
     /// `home/repos/<name>` with `DemoFiles.repo` committed.
@@ -326,15 +377,6 @@ extension FixtureDaemon {
                 }
             }
             throw FixtureError.unexpectedResponse("the terminal ended before it showed its lines")
-        }
-    }
-
-    /// The world's remote hosts in `<home>/hosts.json` (`-UITesting` reads it), on routes nothing answers.
-    @MainActor static func writeHosts(_ names: [String], into home: URL) throws {
-        let registry = HostRegistry(file: home.appending(path: "hosts.json"), secrets: InMemorySecretStore())
-        for (index, name) in names.enumerated() {
-            guard let url = URL(string: "ws://demo-host-\(index + 1).invalid:7480") else { continue }
-            try registry.add(name: name, url: url)
         }
     }
 

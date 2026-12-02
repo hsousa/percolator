@@ -346,15 +346,6 @@ import Testing
         #expect(real["PERCOLATOR_HOME"] == "/tmp/h")
     }
 
-    @Test @MainActor func theRemoteHostsAreSavedForTheMacApp() throws {
-        let temp = try TempDir()
-        defer { temp.remove() }
-        try FixtureDaemon.writeHosts(["Studio Mac", "mini-under-the-desk"], into: temp.url)
-        let registry = HostRegistry(file: temp.url.appending(path: "hosts.json"), secrets: InMemorySecretStore())
-        #expect(registry.hosts.map(\.name) == ["Studio Mac", "mini-under-the-desk"])
-        #expect(registry.loadProblem == nil)
-    }
-
     @Test func aQueuedSlotJobHasNoAdmission() throws {
         let temp = try TempDir()
         defer { temp.remove() }

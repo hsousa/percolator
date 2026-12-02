@@ -31,7 +31,7 @@ actor FixtureDaemon {
     let id: String
     let home: URL
     let hostID: String
-    private let binary: URL
+    let binary: URL
     private var process: Process?
     /// `FixtureSpec.slotJob` (#708) once seeded; stopped with the daemon.
     private var slotJob: FixtureSlotJob?

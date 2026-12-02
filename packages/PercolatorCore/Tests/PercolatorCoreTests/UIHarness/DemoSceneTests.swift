@@ -102,15 +102,32 @@ import Testing
         #expect(claude.models.contains { $0.resolvedModel == claude.model && $0.value != "default" })
         await store.stop()
 
-        // The remote hosts the Mac app lists.
-        let registry = HostRegistry(file: URL(fileURLWithPath: info.home).appending(path: "hosts.json"), secrets: InMemorySecretStore())
-        #expect(registry.hosts.map(\.name) == world.hosts.remotes)
+        // #1195: each remote host is a running daemon named as the world names it, with an invitation on its loopback
+        // listener the Mac app pairs from (connected, not an offline `hosts.json` entry).
+        let remotes = try #require(info.remotes)
+        #expect(remotes.map(\.name) == world.hosts.remotes)
+        #expect(!FileManager.default.fileExists(atPath: URL(fileURLWithPath: info.home).appending(path: "hosts.json").path))
+        let remoteDaemons = await daemon.demo?.remotes ?? []
+        #expect(remoteDaemons.count == world.hosts.remotes.count)
+        var remotePIDs: [Int32] = []
+        var remoteHomes: [String] = []
+        for (remote, fixture) in zip(remotes, remoteDaemons) {
+            let link = try PairingLink.parse(remote.link)
+            #expect(link.hostName == remote.name)
+            #expect(!link.urls.isEmpty && link.urls.allSatisfy { $0.hasPrefix("ws://127.0.0.1:") }, "\(link.urls)")
+            #expect(await fixture.isRunning)
+            if let pid = await fixture.processIdentifier { remotePIDs.append(pid) }
+            remoteHomes.append(await fixture.home.path)
+        }
+        #expect(Set(remoteHomes).count == remoteHomes.count && !remoteHomes.contains(info.home))
 
         let owners = await daemon.demo?.slotJobs.map(\.owner.processIdentifier) ?? []
         #expect(owners.count == world.slotJobs.count)
         #expect(await fleet.stop(info.id))
         #expect(!FileManager.default.fileExists(atPath: info.home), "the home outlived the scene")
         for owner in owners { #expect(kill(owner, 0) != 0, "a job's owner outlived the scene") }
+        for home in remoteHomes { #expect(!FileManager.default.fileExists(atPath: home), "a remote's home outlived the scene") }
+        for pid in remotePIDs { #expect(kill(pid, 0) != 0, "a remote daemon outlived the scene") }
     }
 
     /// The page is served on loopback and open in its session's tab; the stop ends the server.
@@ -154,11 +171,10 @@ import Testing
             "--daemon", try FixtureFleetTests.daemon().path, "--home-root", temp.url.path, "--no-simulator", "--no-browser",
         ])
         let root = temp.url
+        let homes = 1 + (try DemoWorld.load().hosts.remotes.count)
         try await command.run {
-            // The stop arrives while the scene is still seeding: its hosts file is among the last things written.
-            let seeded = await TerminalProbe.eventually {
-                FixtureFleetTests.homes(in: root).contains { FileManager.default.fileExists(atPath: root.appending(path: "\($0)/hosts.json").path) }
-            }
+            // The stop arrives while the scene is still seeding: the remote hosts' daemons are the last things made.
+            let seeded = await TerminalProbe.eventually { FixtureFleetTests.homes(in: root).count == homes }
             #expect(seeded, "the scene seeds while the command listens")
         }
         #expect(FixtureFleetTests.homes(in: temp.url).isEmpty)

@@ -1,0 +1,1 @@
+IMPROVED ios: The demo now shows the same made-up world as the website: Goose Alarm mid-turn with its test run in the terminal, a child session waiting to push, a question about lost pigeons and finished sessions to catch up on, in grouped, tinted projects. (#1183)

@@ -20,7 +20,7 @@ import PercolatorProtocol
         #expect(hosts.hosts.map(\.ref) == [HostsStore.demoRef])
         #expect(hosts.demo === demo)
         #expect(harness.registry.hosts.isEmpty)
-        #expect(demo.store.sessions.count == 3)
+        #expect(demo.store.sessions.count == 9)
         #expect(hosts.startDemo(connector: DemoConnector(clock: ManualClock()), name: "Demo") === demo)
         await hosts.stopAll()
     }

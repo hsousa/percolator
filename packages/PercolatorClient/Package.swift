@@ -21,6 +21,8 @@ let package = Package(
         .target(
             name: "PercolatorDemo",
             dependencies: ["PercolatorClient", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")],
+            // A byte copy of `fixtures/demo-world.json` (#1183): an app can't read the checkout; `DemoWorldTests` checks the copy.
+            resources: [.copy("Resources/demo-world.json")],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .testTarget(name: "PercolatorClientTests", dependencies: ["PercolatorClient", "PercolatorDemo", .product(name: "PercolatorProtocol", package: "PercolatorProtocol")], plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),

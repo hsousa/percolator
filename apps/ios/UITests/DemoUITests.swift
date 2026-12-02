@@ -1,7 +1,7 @@
 import XCTest
 
-/// The demo (#485): no host, no fixture daemon. "See a Demo" opens the app against the stand-in daemon in this process;
-/// the waiting agent's approval is answered and its turn finishes; a real pairing is one tap from the bar.
+/// The demo (#485, #1183: the shared demo world): no host, no fixture daemon. "See a Demo" opens the app against the stand-in daemon in this process;
+/// the `snooze-shame` agent's `git push` approval is answered and its turn finishes; a real pairing is one tap from the bar.
 final class DemoUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -21,15 +21,15 @@ final class DemoUITests: PercolatorCompanionUITestCase {
         demo.tap()
 
         XCTAssertTrue(element(app, "demo.bar").waitForExistence(timeout: 15), app.debugDescription)
-        let waiting = element(app, "session-row-Add dark mode")
+        let waiting = element(app, "session-row-snooze-shame")
         XCTAssertTrue(waiting.waitForExistence(timeout: 15), app.debugDescription)
         waiting.tap()
 
         let allow = element(app, "approval-allow")
         XCTAssertTrue(allow.waitForExistence(timeout: 15), app.debugDescription)
         allow.tap()
-        // The agent builds, then says so; the card is gone.
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "The build passes")).firstMatch
+        // The push goes through, the agent says so; the card is gone.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "went through")).firstMatch
             .waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertFalse(allow.exists)
     }

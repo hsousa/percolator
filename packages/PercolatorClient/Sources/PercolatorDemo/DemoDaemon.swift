@@ -14,6 +14,9 @@ actor DemoDaemon {
     private let clock: any Clock<Duration>
     private var projects: [Project]
     private var sessions: [Session]
+    private let sidebar: SidebarLayout
+    /// The approval or question each waiting agent shows, until answered.
+    private var requests: [AgentID: PermissionRequest] = [:]
     private var conversations: [AgentID: Conversation] = [:]
     private var agentSeq: [AgentID: UInt64] = [:]
     private var subscribed: Set<AgentID> = []
@@ -23,16 +26,23 @@ actor DemoDaemon {
     private var terminalOffset: [TerminalID: UInt64] = [:]
     private var transport: DemoTransport?
     private var inbox: Task<Void, Never>?
-    /// The canned reply each agent is waiting on (one at a time: a second prompt joins it).
-    private var replying: [AgentID: Task<Void, Never>] = [:]
+    /// The canned reply each agent is waiting on (one at a time: a second prompt joins it); the id tells a replaced reply
+    /// from the current one.
+    private var replying: [AgentID: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// The mid-turn step each running agent is on: its result lands when the turn ends.
+    private var openSteps: [AgentID: (toolUseID: String, result: String)] = [:]
 
     private init(fixtures: DemoFixtures, clock: any Clock<Duration>) {
         self.fixtures = fixtures
         self.clock = clock
         projects = fixtures.projects()
         sessions = fixtures.sessions()
+        sidebar = fixtures.sidebar()
         for session in sessions {
             for agent in session.agents { conversations[agent.id] = fixtures.conversation(for: agent.id) }
+            guard let agent = session.agents.first else { continue }
+            requests[agent.id] = fixtures.request(forSession: session.name)
+            openSteps[agent.id] = fixtures.openStep(forSession: session.name)
         }
     }
 
@@ -53,7 +63,7 @@ actor DemoDaemon {
 
     func stop() {
         inbox?.cancel()
-        for task in replying.values { task.cancel() }
+        for reply in replying.values { reply.task.cancel() }
         transport?.finish()
     }
 
@@ -105,7 +115,7 @@ actor DemoDaemon {
             return .accepted
         case .agentPrompt(let params): return try prompt(params)
         case .agentRespond(let params): return try respond(params)
-        case .agentInterrupt: return .accepted
+        case .agentInterrupt(let target): return try interrupt(target.agentID)
         case .sessionMarkSeen(let target): return .session(try markSeen(target.sessionID))
         case .sessionVisible(let params): return visibleSessions(params.sessionIDs)
         case .terminalSubscribe(let params): return try subscribe(params)
@@ -113,7 +123,9 @@ actor DemoDaemon {
             terminalStream[target.terminalID] = nil
             return .accepted
         case .terminalResize: return .accepted
-        case .notificationsSubscribe, .sidebarApply: return .accepted
+        case .notificationsSubscribe: return .accepted
+        // Nothing moves: the layout stays the world's.
+        case .sidebarApply: return .sidebarLayout(sidebar)
         case .deviceList: return .devices([])
         case .remoteStatus: return .remoteStatus(RemoteStatus(enabled: false, listening: [], failure: nil, connections: 0))
         default: throw DemoRefusal.error
@@ -131,7 +143,7 @@ actor DemoDaemon {
     private func welcome() -> Welcome {
         Welcome(
             protocolVersion: ProtocolVersion.current, daemonVersion: "demo", hostID: DemoFixtures.hostID,
-            snapshot: Snapshot(projects: projects, sessions: sessions, accounts: [], usage: [:]),
+            snapshot: Snapshot(projects: projects, sessions: sessions, sidebar: sidebar),
             seq: eventSeq, epoch: "demo"
         )
     }
@@ -201,27 +213,33 @@ actor DemoDaemon {
 
     private func respond(_ params: AgentRespondParams) throws(ProtocolError) -> Response {
         let agent = params.agentID
-        let session = sessions[try sessionIndex(ofAgent: agent)]
-        guard session.agents.first(where: { $0.id == agent })?.pendingRequest?.requestID == params.requestID else {
+        _ = try sessionIndex(ofAgent: agent)
+        guard let request = requests[agent], request.id == params.requestID else {
             throw ProtocolError(code: .notFound, message: "That request is no longer pending.")
         }
-        let allowed: Bool
         switch params.decision {
-        case .allow, .answers: allowed = true
-        case .deny: allowed = false
+        case .allow where request.questions != nil, .answers where request.questions == nil:
+            throw ProtocolError(code: .invalidRequest, message: "That answer doesn't fit the request.")
+        default: break
         }
-        conversationEvent(agent, .permissionResolved(PermissionResolution(requestID: params.requestID, outcome: allowed ? .allowed : .denied)))
+        requests[agent] = nil
+        let outcome: PermissionResolution.Outcome
+        switch params.decision {
+        case .allow: outcome = .allowed
+        case .answers: outcome = .answered
+        case .deny: outcome = .denied
+        }
+        conversationEvent(agent, .permissionResolved(PermissionResolution(requestID: params.requestID, outcome: outcome)))
         update(agent: agent) { agent, session in
             agent.pendingRequest = nil
             agent.turn = .running
             session.status = .running
         }
-        if allowed {
-            conversationEvent(agent, .toolResult(ToolResult(toolUseID: "tool-theme", content: "Build complete! (4.2s)", isError: false, truncated: false)))
-            reply(agent, saying: "The build passes: the dark theme compiles and follows the system appearance.", endingTurn: true)
-        } else {
-            reply(agent, saying: "Understood, I won't build. The theme changes are in place whenever you want to check them.", endingTurn: true)
+        let (result, reply) = DemoFixtures.aftermath(of: request, params.decision)
+        if let result, let toolUseID = request.toolUseID {
+            conversationEvent(agent, .toolResult(ToolResult(toolUseID: toolUseID, content: result, isError: false, truncated: false)))
         }
+        self.reply(agent, saying: reply, endingTurn: true)
         return .accepted
     }
 
@@ -229,15 +247,19 @@ actor DemoDaemon {
     /// someone is looking.
     private func reply(_ agent: AgentID, saying text: String, endingTurn: Bool) {
         let clock = clock
-        replying[agent] = Task { [weak self] in
+        let id = UUID()
+        replying[agent]?.task.cancel()
+        replying[agent] = (id, Task { [weak self] in
             try? await clock.sleep(for: Self.replyDelay)
             guard !Task.isCancelled else { return }
-            await self?.complete(agent, saying: text, endingTurn: endingTurn)
-        }
+            await self?.complete(agent, reply: id, saying: text, endingTurn: endingTurn)
+        })
     }
 
-    private func complete(_ agent: AgentID, saying text: String, endingTurn: Bool) {
+    private func complete(_ agent: AgentID, reply id: UUID, saying text: String, endingTurn: Bool) {
+        guard replying[agent]?.id == id else { return }
         replying[agent] = nil
+        if endingTurn { finishOpenStep(agent, interrupted: false) }
         conversationEvent(agent, .assistantBlocks(AssistantBlocks(messageID: UUID().uuidString, parentToolUseID: nil, startIndex: 0, blocks: [.text(text)], sentAt: Date())))
         guard endingTurn else { return }
         conversationEvent(agent, .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1000, costUSD: nil, endedAt: Date())))
@@ -248,6 +270,30 @@ actor DemoDaemon {
             session.unread = !watching
             session.lastActivityAt = Date()
         }
+    }
+
+    private func finishOpenStep(_ agent: AgentID, interrupted: Bool) {
+        guard let step = openSteps.removeValue(forKey: agent) else { return }
+        conversationEvent(agent, .toolResult(ToolResult(
+            toolUseID: step.toolUseID, content: interrupted ? "Interrupted." : step.result, isError: interrupted, truncated: false
+        )))
+    }
+
+    /// Stop ends a running turn at once (its open step interrupted, a canned reply dropped); a waiting or idle agent is left as is.
+    private func interrupt(_ agent: AgentID) throws(ProtocolError) -> Response {
+        let session = sessions[try sessionIndex(ofAgent: agent)]
+        guard session.agents.first(where: { $0.id == agent })?.turn == .running else { return .accepted }
+        replying.removeValue(forKey: agent)?.task.cancel()
+        finishOpenStep(agent, interrupted: true)
+        conversationEvent(agent, .turnCompleted(TurnResult(
+            isError: false, subtype: "error_during_execution", text: nil, durationMs: 1000, costUSD: nil, endedAt: Date()
+        )))
+        update(agent: agent) { agent, session in
+            agent.turn = nil
+            session.status = .idle
+            session.lastActivityAt = Date()
+        }
+        return .accepted
     }
 
     // MARK: Seen
@@ -276,7 +322,7 @@ actor DemoDaemon {
         return info
     }
 
-    private var scrollback: Data { Data(DemoFixtures.scrollback.joined().utf8) }
+    private var scrollback: Data { Data(fixtures.scrollback.joined().utf8) }
 
     private func subscribe(_ params: TerminalSubscribeParams) throws(ProtocolError) -> Response {
         let info = try terminal(params.terminalID)

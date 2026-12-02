@@ -60,6 +60,9 @@ struct HostFooterRow: View {
                     rowLabel(row)
                 }
                 .buttonStyle(.plain)
+                // The popover opens with its first row focused: its ring read as a selection ring around the current
+                // host (the checkmark already marks that one).
+                .focusEffectDisabled()
                 .accessibilityIdentifier("host-row-\(row.name)")
                 .accessibilityValue(row.isSelected ? "selected" : "")
             }

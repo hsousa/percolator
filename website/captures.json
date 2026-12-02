@@ -2,12 +2,12 @@
   "site": {
     "mac": [
       { "name": "mac-window", "from": "hero" },
-      { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 320] },
-      { "name": "mac-agents", "from": "hero", "rect": [0, 636, 260, 124] },
-      { "name": "mac-diff", "from": "diff", "rect": [770, 56, 510, 504] },
-      { "name": "mac-browser", "from": "browser", "rect": [770, 56, 510, 504] },
-      { "name": "mac-queue", "from": "queue", "rect": [0, 496, 260, 264] },
-      { "name": "mac-hosts", "from": "hosts-screen", "rect": [64, 484, 252, 196] }
+      { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 386] },
+      { "name": "mac-agents", "from": "hero", "rect": [4, 644, 252, 112] },
+      { "name": "mac-diff", "from": "diff", "rect": [770, 56, 510, 528] },
+      { "name": "mac-browser", "from": "browser", "rect": [770, 56, 510, 528] },
+      { "name": "mac-queue", "from": "queue", "rect": [4, 490, 252, 266] },
+      { "name": "mac-hosts", "from": "hosts-screen", "rect": [68, 483, 244, 206] }
     ],
     "ios": [
       { "name": "iphone-approval", "from": "approval", "scale": 3 }

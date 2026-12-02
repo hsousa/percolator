@@ -376,6 +376,10 @@ import PercolatorProtocol
             .filesReadRange(FileRangeParams(sessionID: rig.mine.id, path: "a", offset: 0, length: 1)),
             .filesWatch(FilePathParams(sessionID: rig.mine.id, path: "a")),
             .filesUnwatch(FilePathParams(sessionID: rig.mine.id, path: "a")),
+            // #1168, ADR 0038: editing is the person's, even its own session's files (agents edit with their own tools).
+            .editorOpen(EditorOpenParams(sessionID: rig.mine.id, path: "a")),
+            .editorEdit(EditorEditParams(sessionID: rig.mine.id, bufferID: "b", epoch: "e", baseRevision: 0, ops: [])),
+            .editorClose(EditorBufferTarget(sessionID: rig.mine.id, bufferID: "b")),
             // #475: allowed in its own session only (`PreviewTabRequestTests`).
             .previewOpen(PreviewOpenParams(sessionID: rig.other.id, path: "a")),
             .accountList,
@@ -472,7 +476,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 181
+    static let kindCount = 184
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -659,6 +663,9 @@ import PercolatorProtocol
         case .filesReadRange: 133
         case .filesWatch: 134
         case .filesUnwatch: 135
+        case .editorOpen: 181
+        case .editorEdit: 182
+        case .editorClose: 183
         case .personApprovalAnswer: 136
         case .previewOpen: 137
         case .daemonCancelDrain: 138

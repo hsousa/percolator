@@ -228,8 +228,12 @@
 /// 166: diff scopes (#1154): `diff.subscribe|unsubscribe` take `DiffSubscribeParams` (`scope`, `DiffScope`), `diff.commit`
 ///     (`DiffCommitParams`) -> `diffSummary`, `DiffSummary.scope|commit|commits|commitsTruncated` (`DiffCommit`),
 ///     `DiffFileParams|DiffBlobParams.scope|commit`, `Session.startHead` (all optional)
+/// 167: editor buffers (#1168, ADR 0038): `editor.open` (`EditorOpenParams`) -> `editorOpened` (`EditorOpened`,
+///     `EditorBuffer`, `EditorReadOnlyReason`, `EditorLineEnding`), `editor.edit` (`EditorEditParams`) -> `editorEdited`
+///     (`EditorEdited`), `editor.close` (`EditorBufferTarget`) -> `.accepted`; envelopes `editor.ops` (`EditorOps`, `TextOp`)
+///     and `editor.state` (`EditorState`)
 public enum ProtocolVersion {
-    public static let current = 166
+    public static let current = 167
     /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
     /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
     public static let minimumPeer = current

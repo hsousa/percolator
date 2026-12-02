@@ -1,6 +1,7 @@
 import Foundation
 import os
 import PercolatorProtocol
+import Synchronization
 
 /// What `files.*` needs from the daemon; implemented by `FileService`. Tests script their own.
 protocol FilesServing: Sendable {
@@ -20,6 +21,12 @@ protocol FilesServing: Sendable {
     func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String
     /// `browser.open` `path` (ADR 0022): the `file://` URL of an existing regular file, no read scope.
     func browserFileURL(_ session: SessionID, path: String) async throws -> String
+    /// `editor.open` (#1168, ADR 0038): the file's buffer, held for the caller until `editorClose` or its pushes end.
+    func editorOpen(_ params: EditorOpenParams) async throws -> EditorHold
+    /// `editor.edit`: the revision the edit became.
+    func editorEdit(_ params: EditorEditParams, holder: UInt64) async throws -> Int
+    /// `editor.close` (or the connection gone): returns once the last holder's flush landed.
+    func editorClose(_ target: EditorBufferTarget, holder: UInt64) async
 }
 
 extension FilesServing {
@@ -38,6 +45,16 @@ extension FilesServing {
     func browserFileURL(_ session: SessionID, path: String) async throws -> String {
         throw ProtocolError(code: .invalidRequest, message: "Local files aren't available")
     }
+
+    func editorOpen(_ params: EditorOpenParams) async throws -> EditorHold {
+        throw ProtocolError(code: .invalidRequest, message: "Editing isn't available")
+    }
+
+    func editorEdit(_ params: EditorEditParams, holder: UInt64) async throws -> Int {
+        throw ProtocolError(code: .invalidRequest, message: "Editing isn't available")
+    }
+
+    func editorClose(_ target: EditorBufferTarget, holder: UInt64) async {}
 }
 
 /// `files.list`, `files.read`, `files.search`, `files.subscribe` (#226): one session's workspace, read-only, every path
@@ -99,6 +116,8 @@ actor FileService: FilesServing {
     private let home: String
     /// `files.watch`'s per-file follows.
     private let followers: FileFollowers
+    /// `editor.*`'s buffers (#1168).
+    let editors: EditorBuffers
 
     /// `checkIgnoreTimeout`, `maxListed`, `lister` and `reader` are test seams (slow git, a small cap, a hung volume); the
     /// defaults list through `DirectoryLister.listConfined` (no symlink in any component) and read through `FileReader`.
@@ -111,8 +130,9 @@ actor FileService: FilesServing {
         reader: @escaping @Sendable (URL, String) throws -> FileContent = { try FileReader.content(at: $0, path: $1) },
         touched: @escaping @Sendable (SessionID) async -> Set<String> = { _ in [] },
         home: String = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
-        followers: FileFollowers = FileFollowers()
+        followers: FileFollowers = FileFollowers(), editors: EditorBuffers = EditorBuffers()
     ) {
+        self.editors = editors
         self.touched = touched
         self.home = home
         self.followers = followers
@@ -309,6 +329,59 @@ actor FileService: FilesServing {
         return events
     }
 
+    // MARK: Edit (#1168, ADR 0038)
+
+    func editorOpen(_ params: EditorOpenParams) async throws -> EditorHold {
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        let (timeout, clock, path) = (timeout, clock, params.path)
+        let hold = try await explaining(path) {
+            let target = try await editTarget(params.sessionID, path: path)
+            followArchives()
+            // The first read under the same deadline as `files.read` (a hung volume, an unanswered privacy prompt).
+            return try await editors.open(
+                session: params.sessionID, url: target.url, path: path, inside: target.inside, unlock: params.unlock == true,
+                load: { try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) { try EditorDisk.read(target.url, path: path) } }
+            )
+        }
+        // Archived between the scope check and the open (which `followArchives` would have missed): end it now.
+        if await store.session(params.sessionID).map({ $0.status == .archived }) ?? true { await editors.end(session: params.sessionID) }
+        return hold
+    }
+
+    func editorEdit(_ params: EditorEditParams, holder: UInt64) async throws -> Int {
+        try await editors.edit(params, holder: holder)
+    }
+
+    func editorClose(_ target: EditorBufferTarget, holder: UInt64) async {
+        await editors.close(target, holder: holder)
+    }
+
+    /// `readable`'s URL, and whether it is inside the workspace (outside: read-only until unlocked). A file whose own name
+    /// is a symlink (`lstat` on the name as written, parent folders canonical) is refused: its target is edited by opening
+    /// the target. Symlinked folders on the way are fine.
+    private func editTarget(_ sessionID: SessionID, path: String) async throws -> (url: URL, inside: Bool) {
+        let root = try await resolve(sessionID).root
+        let home = self.home
+        let lexical: String, inside: Bool
+        if path.hasPrefix("/") || path.hasPrefix("~/") {
+            let absolute = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+                try Confinement.resolve(absolute: path, in: root, home: home)
+            }
+            (lexical, inside) = (absolute.lexical, absolute.inside)
+        } else {
+            (lexical, inside) = (root.path(percentEncoded: false) + "/" + Confinement.normalized(path), true)
+        }
+        let url = try await readable(sessionID, path: path)
+        let isLink = try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+            var info = stat()
+            return lstat(Confinement.parentCanonicalized(lexical).path(percentEncoded: false), &info) == 0 && info.st_mode & S_IFMT == S_IFLNK
+        }
+        guard !isLink else {
+            throw ProtocolError(code: .invalidRequest, message: "A symlink can't be edited; open the file it points to")
+        }
+        return (url, inside)
+    }
+
     // MARK: Read scope (ADR 0004)
 
     /// The URL `path` names, if this session may read it: workspace-relative (`Confinement`), or absolute / `~/…` and
@@ -428,6 +501,26 @@ actor FileService: FilesServing {
     }
 
     static let privacyMessage = "macOS needs permission for Percolator to open this file."
+
+    /// Whether `work` finished within `timeout`; past it the caller goes on and `work` finishes on its own.
+    static func finishes(_ work: Task<Void, Never>, within timeout: Duration, clock: any Clock<Duration>) async -> Bool {
+        let waiter = Mutex<CheckedContinuation<Bool, Never>?>(nil)
+        let timer = Mutex<Task<Void, Never>?>(nil)
+        return await withCheckedContinuation { continuation in
+            waiter.withLock { $0 = continuation }
+            timer.withLock {
+                $0 = Task {
+                    do { try await clock.sleep(for: timeout) } catch { return }
+                    waiter.withLock { $0.take() }?.resume(returning: false)
+                }
+            }
+            Task {
+                await work.value
+                timer.withLock { $0 }?.cancel()
+                waiter.withLock { $0.take() }?.resume(returning: true)
+            }
+        }
+    }
 
     // MARK: Search
 
@@ -643,10 +736,11 @@ actor FileService: FilesServing {
     private func endIfFollowed(_ sessionID: SessionID) async {
         if subscriptions[sessionID] != nil { end(sessionID) }
         await followers.end(session: sessionID)
+        await editors.end(session: sessionID)
     }
 
     private func endArchivedOrGone() async {
-        for sessionID in Set(subscriptions.keys).union(await followers.sessions()) {
+        for sessionID in Set(subscriptions.keys).union(await followers.sessions()).union(await editors.sessions()) {
             let current = await store.session(sessionID)
             if current == nil || current?.status == .archived { await endIfFollowed(sessionID) }
         }
@@ -654,6 +748,12 @@ actor FileService: FilesServing {
 
     func shutdown() async {
         shuttingDown = true
+        // Unsaved edits reach disk before anything else stops (drain), within the deadline: a write stuck on a hung volume
+        // is left to finish on its own thread instead of holding the daemon's stop.
+        let editors = editors
+        if await !Self.finishes(Task { await editors.shutdown() }, within: .seconds(timeout), clock: clock) {
+            Self.logger.error("Saving open editor buffers timed out at shutdown")
+        }
         archives?.cancel()
         archives = nil
         for sessionID in Array(subscriptions.keys) { end(sessionID) }

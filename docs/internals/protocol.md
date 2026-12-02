@@ -50,7 +50,15 @@ Every `NWConnection` to a 127/8 or `::1` literal (prod and tests) pins its local
 
 ## Text OT (#1167, ADR 0038)
 
+- `apply` refuses out of bounds and split surrogates; `validate` also a split `\r\n`. `transform` refuses fields > `maxUnits`, out-of-order edits > `maxUnorderedOps`; one author id per writer. Undo = `invert`, then `transform` through each later edit with its author.
 - Inside, each edit composes into one retain/insert/delete component op over the base text (canonical: runs merged, insert before an adjacent delete, no trailing retain; past its end an op retains the rest), the two are transformed with the one-server rule, then turned back into left-to-right replace ops.
 - Why `apply` allows a CRLF split: base `"\rX\n"`, B deletes `X`, A inserts `Y` before `\n`; A' lands between `\r` and `\n` of B's result, and both orders still give `"\rY\n"`. Surrogate pairs can't split that way (ops only add/remove whole scalars), so `apply` refuses those.
 - Ties: inserts at one offset order by author (UTF-8 bytes), then by inserted text (UTF-16 units), so equal authors still converge; an insert inside the other edit's deleted range survives (the delete splits around it).
 - `diff`: lines (split after `\n`) by Myers with common prefix/suffix trimmed, then each changed run of lines by grapheme clusters compared by exact UTF-16 units (canonically equal clusters still differ). Edit budget `min(1000, max(16, 20M / (n + m)))` bounds time and the D^2 trace; past it the run is replaced whole, still exact.
+
+## Editor (167, #1168, ADR 0038)
+
+- `editor.open{sessionID, path, unlock?}` -> `editorOpened{editable, reason?, buffer?}`; no `buffer` = never held (too large, binary, not UTF-8): the client keeps a read-only preview. `buffer.text` has every line ending as on disk, BOM stripped (`bom`); `lineEnding` = the file's most common one, which the client inserts for new lines (the daemon never rewrites ops). `author` = this holder's id (daemon-assigned, never from the client). `unlock` (only `true` sent, malformed fails the request) = the person's "Edit anyway" for an outside file, for every holder.
+- `editor.edit{bufferID, epoch, baseRevision, ops}` -> `editorEdited{revision}`. The edit's own `editor.ops` push may arrive before or after its answer; a holder sees every revision once, in order. `notFound`: unknown buffer, other epoch, not held by this connection, or base older than the daemon's kept history: reopen and rebase. `invalidRequest`: read-only, bad ops, base ahead, text past `EditorLimits.maxBytes`.
+- `editor.state` = editability change, or `closed: true` (session ended, daemon stopping, holder fell behind): reopen. `editor.close` -> `.accepted` once the last holder's flush landed.
+- Tolerant: unknown `reason` -> `.unknown`, unknown `lineEnding` -> `.lf`, malformed `bom`/`closed`/`reason` -> nil.

@@ -124,6 +124,9 @@ import Testing
         case .filesReadRange: "files.readRange"
         case .filesWatch: "files.watch"
         case .filesUnwatch: "files.unwatch"
+        case .editorOpen: "editor.open"
+        case .editorEdit: "editor.edit"
+        case .editorClose: "editor.close"
         case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -266,6 +269,8 @@ import Testing
         case .fileContent: "fileContent"
         case .fileSearch: "fileSearch"
         case .fileChunk: "fileChunk"
+        case .editorOpened: "editorOpened"
+        case .editorEdited: "editorEdited"
         case .previewTab: "previewTab"
         case .accounts: "accounts"
         case .account: "account"
@@ -341,6 +346,8 @@ import Testing
         case .slotTimeline: "slots.timeline"
         case .filesChanged: "files"
         case .fileChanged: "file"
+        case .editorOps: "editor.ops"
+        case .editorState: "editor.state"
         case .ports: "ports"
         case .simulator: "simulator"
         case .notification: "notification"
@@ -545,6 +552,7 @@ import Testing
         164: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         165: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         166: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        167: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -669,6 +677,7 @@ import Testing
         164: ["mac", "ios", "cli", "test", "tool"],
         165: ["mac", "ios", "cli", "test", "tool"],
         166: ["mac", "ios", "cli", "test", "tool"],
+        167: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -790,6 +799,7 @@ import Testing
         164: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         165: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         166: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        167: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -892,6 +902,9 @@ import Testing
             .filesReadRange(FileRangeParams(sessionID: session.id, path: "a", offset: 0, length: 1)),
             .filesWatch(FilePathParams(sessionID: session.id, path: "a")),
             .filesUnwatch(FilePathParams(sessionID: session.id, path: "a")),
+            .editorOpen(EditorOpenParams(sessionID: session.id, path: "a")),
+            .editorEdit(EditorEditParams(sessionID: session.id, bufferID: "b", epoch: "e", baseRevision: 0, ops: [])),
+            .editorClose(EditorBufferTarget(sessionID: session.id, bufferID: "b")),
             .previewOpen(PreviewOpenParams(sessionID: session.id, path: "a")),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
@@ -1041,6 +1054,8 @@ import Testing
             .diffBlob(DiffBlob(sessionID: session.id, path: "a", side: .current, size: 0, data: Data())),
             .fileListing(FileListing(entries: [])), .fileContent(.binary(size: 0)), .fileSearch(FileSearchResult(paths: [], truncated: false)),
             .fileChunk(FileChunk(data: Data(), total: 0, version: "v")),
+            .editorOpened(EditorOpened(editable: false, reason: .binary, buffer: nil)),
+            .editorEdited(EditorEdited(revision: 1)),
             .previewTab(PreviewTab(id: PreviewTabID(host: session.id.host, local: "p"), path: "a")),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
@@ -1101,6 +1116,8 @@ import Testing
             .slotTimeline(SlotTimelineWireTests.delta),
             .filesChanged(FilesChanged(sessionID: session.id, dirs: [""])),
             .fileChanged(FileChanged(sessionID: session.id, path: "a", change: .modified)),
+            .editorOps(EditorOps(sessionID: session.id, bufferID: "b", epoch: "e", revision: 1, ops: [], author: .disk)),
+            .editorState(EditorState(sessionID: session.id, bufferID: "b", epoch: "e", editable: true)),
             .ports(PortsSnapshot(sessionID: session.id, servers: [])),
             .simulator(SimulatorState(sessionID: session.id, devices: [], attached: [])),
             .notification(NotificationsWireTests.sample),
@@ -1321,6 +1338,7 @@ import Testing
         164: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         165: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         166: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        167: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1513,5 +1531,6 @@ extension WireSurfaceTests {
         164: [64, 96, 96],
         165: [64, 96, 96],
         166: [64, 96, 96],
+        167: [64, 96, 96],
     ]
 }

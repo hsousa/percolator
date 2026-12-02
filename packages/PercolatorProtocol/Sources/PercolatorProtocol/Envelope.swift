@@ -175,6 +175,12 @@ public enum Request: Sendable, Equatable {
     case filesWatch(FilePathParams)
     /// Added in 86 (#474). Result: .accepted.
     case filesUnwatch(FilePathParams)
+    /// A file's editor buffer (ADR 0038). Added in 167 (#1168). Result: .editorOpened.
+    case editorOpen(EditorOpenParams)
+    /// Added in 167 (#1168). Result: .editorEdited.
+    case editorEdit(EditorEditParams)
+    /// Added in 167 (#1168). Result: .accepted.
+    case editorClose(EditorBufferTarget)
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
@@ -410,6 +416,9 @@ public enum Request: Sendable, Equatable {
         case .filesReadRange: "files.readRange"
         case .filesWatch: "files.watch"
         case .filesUnwatch: "files.unwatch"
+        case .editorOpen: "editor.open"
+        case .editorEdit: "editor.edit"
+        case .editorClose: "editor.close"
         case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
@@ -592,6 +601,9 @@ public enum Request: Sendable, Equatable {
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
         case .filesReadRange(let params): try container.encode(params, forKey: key)
         case .filesWatch(let params), .filesUnwatch(let params): try container.encode(params, forKey: key)
+        case .editorOpen(let params): try container.encode(params, forKey: key)
+        case .editorEdit(let params): try container.encode(params, forKey: key)
+        case .editorClose(let params): try container.encode(params, forKey: key)
         case .previewOpen(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
@@ -756,6 +768,9 @@ public enum Request: Sendable, Equatable {
         case "files.readRange": .filesReadRange(try container.decode(FileRangeParams.self, forKey: key))
         case "files.watch": .filesWatch(try container.decode(FilePathParams.self, forKey: key))
         case "files.unwatch": .filesUnwatch(try container.decode(FilePathParams.self, forKey: key))
+        case "editor.open": .editorOpen(try container.decode(EditorOpenParams.self, forKey: key))
+        case "editor.edit": .editorEdit(try container.decode(EditorEditParams.self, forKey: key))
+        case "editor.close": .editorClose(try container.decode(EditorBufferTarget.self, forKey: key))
         case "preview.open": .previewOpen(try container.decode(PreviewOpenParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
@@ -946,6 +961,10 @@ public enum Response: Sendable, Equatable {
     case fileSearch(FileSearchResult)
     /// files.readRange's answer. Added in 86 (#474).
     case fileChunk(FileChunk)
+    /// Added in 167 (#1168).
+    case editorOpened(EditorOpened)
+    /// Added in 167 (#1168).
+    case editorEdited(EditorEdited)
     /// preview.open's answer: the tab showing the file. Added in 88 (#475).
     case previewTab(PreviewTab)
     case accounts([Account])
@@ -1041,6 +1060,8 @@ public enum Response: Sendable, Equatable {
         case .fileContent(let value): try put("fileContent", value)
         case .fileSearch(let value): try put("fileSearch", value)
         case .fileChunk(let value): try put("fileChunk", value)
+        case .editorOpened(let value): try put("editorOpened", value)
+        case .editorEdited(let value): try put("editorEdited", value)
         case .previewTab(let value): try put("previewTab", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
@@ -1123,6 +1144,8 @@ public enum Response: Sendable, Equatable {
         case "fileContent": .fileContent(try container.decode(FileContent.self, forKey: key))
         case "fileSearch": .fileSearch(try container.decode(FileSearchResult.self, forKey: key))
         case "fileChunk": .fileChunk(try container.decode(FileChunk.self, forKey: key))
+        case "editorOpened": .editorOpened(try container.decode(EditorOpened.self, forKey: key))
+        case "editorEdited": .editorEdited(try container.decode(EditorEdited.self, forKey: key))
         case "previewTab": .previewTab(try container.decode(PreviewTab.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
@@ -1387,6 +1410,10 @@ public enum Envelope: Sendable, Equatable {
     case filesChanged(FilesChanged)
     /// A followed file changed, pushed to connections that sent `files.watch` for it. Added in 86 (#474).
     case fileChanged(FileChanged)
+    /// Ops applied to a buffer, pushed to every connection holding it (`editor.open`). Added in 167 (#1168).
+    case editorOps(EditorOps)
+    /// A held buffer's editability changed or it ended for this connection. Added in 167 (#1168).
+    case editorState(EditorState)
     /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
     case ports(PortsSnapshot)
     /// A session's simulator devices and attached-device state, pushed to connections subscribed with `simulator.subscribe`;
@@ -1452,6 +1479,10 @@ extension Envelope: Codable {
             self = .filesChanged(try container.decode(FilesChanged.self, forKey: .payload))
         case "file":
             self = .fileChanged(try container.decode(FileChanged.self, forKey: .payload))
+        case "editor.ops":
+            self = .editorOps(try container.decode(EditorOps.self, forKey: .payload))
+        case "editor.state":
+            self = .editorState(try container.decode(EditorState.self, forKey: .payload))
         case "ports":
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         case "simulator":
@@ -1516,6 +1547,12 @@ extension Envelope: Codable {
         case let .fileChanged(change):
             try container.encode("file", forKey: .type)
             try container.encode(change, forKey: .payload)
+        case let .editorOps(ops):
+            try container.encode("editor.ops", forKey: .type)
+            try container.encode(ops, forKey: .payload)
+        case let .editorState(state):
+            try container.encode("editor.state", forKey: .type)
+            try container.encode(state, forKey: .payload)
         case let .ports(snapshot):
             try container.encode("ports", forKey: .type)
             try container.encode(snapshot, forKey: .payload)

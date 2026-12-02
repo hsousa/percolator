@@ -901,6 +901,8 @@ public actor DaemonClient {
         case let .simulator(state): deliverSimulator(state)
         case let .browserMediaEnded(ended): endBrowserMedia(ended)
         case let .connectionNonce(nonce): receiveNonce(nonce.nonce)
+        // Editor pushes (#1168): no client model holds a buffer yet.
+        case .editorOps, .editorState: break
         case .request: break
         }
     }

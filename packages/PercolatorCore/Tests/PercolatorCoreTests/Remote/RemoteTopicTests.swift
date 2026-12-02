@@ -110,6 +110,9 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionA, sha: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.diffFile(DiffFileParams(sessionID: Self.sessionA, path: "a", commit: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        // #1168: editing a session's files needs its topic too.
+        expectRefused(try await peer.request(.editorOpen(EditorOpenParams(sessionID: Self.sessionA, path: "a.md"))))
+        expectRefused(try await peer.request(.editorEdit(EditorEditParams(sessionID: Self.sessionA, bufferID: "b", epoch: "e", baseRevision: 0, ops: []))))
         #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
         #expect(await rig.terminals.attached == 0)

@@ -379,6 +379,7 @@ public final class DaemonServer: @unchecked Sendable {
         var diffStreams: [DiffStreamKey: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
         var fileWatches = FileWatchStreams()
+        let editorHolds = EditorHolds()
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
         var simulatorStreams: [SessionID: Task<Void, Never>] = [:]
         // The `notifications.subscribe` subscription, its pump and request chain; host-level, one per connection.
@@ -422,6 +423,7 @@ public final class DaemonServer: @unchecked Sendable {
             timelineStreams.cancelAll()
             for task in filesStreams.values { task.cancel() }
             fileWatches.cancelAll()
+            editorHolds.cancelAll()
             for task in portsStreams.values { task.cancel() }
             for task in simulatorStreams.values { task.cancel() }
             notificationsFollow.cancel()
@@ -684,6 +686,7 @@ public final class DaemonServer: @unchecked Sendable {
                             Self.standIn(for: DiffStreamKey(session, .uncommitted), in: &diffStreams), Self.standIn(for: session, in: &filesStreams),
                             Self.standIn(for: session, in: &portsStreams), Self.standIn(for: session, in: &simulatorStreams)
                         ].compactMap { $0 } + fileWatches.stop(session: session)
+                        if let releasing = Self.releaseEditors(of: session, holds: editorHolds, files: files) { stopping.append(releasing) }
                         for terminal in terminalSessions.filter({ $0.value == session }).keys {
                             terminalSessions[terminal] = nil
                             let removed = terminalStreams.filter { $0.value.terminal == terminal }
@@ -994,6 +997,41 @@ public final class DaemonServer: @unchecked Sendable {
                         continue
                     case .filesUnwatch(let params):
                         fileWatches.unwatch(params, requestID: id, on: connection)
+                        continue
+                    case .editorOpen(let params):
+                        // #1168: a remote edits a session's files only once it holds that session's topic.
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        guard let files else {
+                            try await send(.failure(ProtocolError(code: .invalidRequest, message: "Files aren't available")), id: id, on: connection)
+                            continue
+                        }
+                        // Off the read loop (it reads the file); the hold is in `editorHolds` before the answer goes out.
+                        let generation = editorHolds.generation(of: params.sessionID)
+                        Task { await Self.openEditor(params, requestID: id, files: files, holds: editorHolds, generation: generation, on: connection) }
+                        continue
+                    case .editorEdit(let params):
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        // On the read loop: a connection's edits apply in the order sent (the service never does I/O here).
+                        let response: Response
+                        if let files, let holder = editorHolds.holder(EditorHolds.Key(session: params.sessionID, bufferID: params.bufferID)) {
+                            do {
+                                response = .editorEdited(EditorEdited(revision: try await files.editorEdit(params, holder: holder)))
+                            } catch {
+                                response = .failure(error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error)))
+                            }
+                        } else {
+                            response = .failure(ProtocolError(code: .notFound, message: "This file isn't open for editing"))
+                        }
+                        try await send(response, id: id, on: connection)
+                        continue
+                    case .editorClose(let target):
+                        _ = Self.closeEditor(target, requestID: id, files: files, holds: editorHolds, on: connection)
                         continue
                     case .portsSubscribe(let target):
                         if kind.isRemote, !topics.contains(target.sessionID) {

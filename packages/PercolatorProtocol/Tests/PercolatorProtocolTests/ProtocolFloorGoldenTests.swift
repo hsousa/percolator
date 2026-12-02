@@ -10,7 +10,7 @@ import Testing
 enum ProtocolFloorGoldens {
     /// Request envelopes by floor.
     static let requests: [Int: [String]] = [
-        166: [
+        167: [
             #"{"id":1,"method":"hello","params":{"clientKind":"test","protocolVersion":0},"type":"req"}"#,
             #"{"id":2,"method":"project.add","params":{"path":"/"},"type":"req"}"#,
             #"{"id":3,"method":"host.browse","params":{"path":"/"},"type":"req"}"#,
@@ -192,12 +192,15 @@ enum ProtocolFloorGoldens {
             #"{"id":179,"method":"browser.inspector.open","params":{"tabID":"h:b"},"type":"req"}"#,
             #"{"id":180,"method":"browser.inspector.close","params":{"tabID":"h:b"},"type":"req"}"#,
             #"{"id":181,"method":"person.approval.answer","params":{"allow":true,"id":"r"},"type":"req"}"#,
+            #"{"id":182,"method":"editor.open","params":{"path":"a","sessionID":"h:s"},"type":"req"}"#,
+            #"{"id":183,"method":"editor.edit","params":{"baseRevision":0,"bufferID":"b","epoch":"e","ops":[{"length":0,"offset":0,"text":"x"}],"sessionID":"h:s"},"type":"req"}"#,
+            #"{"id":184,"method":"editor.close","params":{"bufferID":"b","sessionID":"h:s"},"type":"req"}"#,
         ],
     ]
 
     /// `Hello` and `Welcome` (minimal) by floor.
-    static let hellos: [Int: String] = [166: #"{"clientKind":"ios","minimumPeer":166,"protocolVersion":166}"#]
-    static let welcomes: [Int: String] = [166: #"{"daemonVersion":"1","hostID":"h","protocolVersion":166,"seq":0,"snapshot":{"accounts":[],"projects":[],"sessions":[]}}"#]
+    static let hellos: [Int: String] = [167: #"{"clientKind":"ios","minimumPeer":167,"protocolVersion":167}"#]
+    static let welcomes: [Int: String] = [167: #"{"daemonVersion":"1","hostID":"h","protocolVersion":167,"seq":0,"snapshot":{"accounts":[],"projects":[],"sessions":[]}}"#]
 }
 
 @Suite(.timeLimit(.minutes(1))) struct ProtocolFloorGoldenTests {

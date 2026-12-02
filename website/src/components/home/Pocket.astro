@@ -108,6 +108,18 @@ const shots = [
     height: auto;
   }
 
+  /* Wide screens: all four phones fit with no scroll; below this the strip scrolls and snaps. */
+  @media (min-width: 1100px) {
+    .shots {
+      gap: 32px;
+      justify-content: center;
+    }
+
+    .iphone {
+      width: 214px;
+    }
+  }
+
   @media (max-width: 800px) {
     .pocket {
       padding-top: 80px;

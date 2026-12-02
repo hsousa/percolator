@@ -21,31 +21,31 @@ import Capture from '../Capture.astro';
             quests, and the sidebar keeps the family together.
           </p>
         </div>
-        <div class="crop"><Capture name="mac-sessions" alt="" width={380} /></div>
+        <div class="crop" style="--cw:380px"><Capture name="mac-sessions" alt="" width={380} /></div>
       </article>
 
       <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
         <h3>The agents you already pay for.</h3>
         <p>Runs your own Claude Code and Codex, on your own accounts.</p>
-        <div class="crop"><Capture name="mac-agents" alt="" width={360} /></div>
+        <div class="crop" style="--cw:360px"><Capture name="mac-agents" alt="" width={360} /></div>
       </article>
 
       <article class="card half" data-reveal style="--reveal-delay:0.16s">
         <h3>Read it before it ships.</h3>
         <p>A diff for every session: all its work, just what's uncommitted, or one commit. Images show before and after.</p>
-        <div class="crop"><Capture name="mac-diff" alt="" width={560} /></div>
+        <div class="crop" style="--cw:560px"><Capture name="mac-diff" alt="" width={560} /></div>
       </article>
 
       <article class="card half" data-reveal style="--reveal-delay:0.00s">
         <h3>Agents check their own work.</h3>
         <p>A real browser and iOS simulator in the window. The agent clicks around; you can watch or take over.</p>
-        <div class="crop"><Capture name="mac-browser" alt="" width={560} /></div>
+        <div class="crop" style="--cw:560px"><Capture name="mac-browser" alt="" width={560} /></div>
       </article>
 
       <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
         <h3>Builds take turns.</h3>
         <p>Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.</p>
-        <div class="crop"><Capture name="mac-queue" alt="" width={360} /></div>
+        <div class="crop" style="--cw:360px"><Capture name="mac-queue" alt="" width={360} /></div>
       </article>
 
       <article class="card wide side" data-reveal style="--reveal-delay:0.16s">
@@ -56,7 +56,7 @@ import Capture from '../Capture.astro';
             sidebar, over an end-to-end encrypted connection.
           </p>
         </div>
-        <div class="crop"><Capture name="mac-hosts" alt="" width={380} /></div>
+        <div class="crop" style="--cw:380px"><Capture name="mac-hosts" alt="" width={380} /></div>
       </article>
     </div>
   </div>
@@ -191,6 +191,13 @@ import Capture from '../Capture.astro';
     .side .crop {
       flex: none;
       padding-top: 22px;
+    }
+
+    /* One column: never upscale a crop past its design width (it is a UI detail, not a banner). */
+    .crop {
+      width: 100%;
+      max-width: var(--cw);
+      margin-inline: auto;
     }
   }
 </style>

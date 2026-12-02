@@ -49,6 +49,7 @@ h3 {
   font-family: var(--font-display);
   line-height: 1.1;
   letter-spacing: -0.02em;
+  text-wrap: balance;
   margin: 0 0 var(--space-4);
 }
 

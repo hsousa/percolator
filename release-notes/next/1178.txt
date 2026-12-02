@@ -1,0 +1,1 @@
+INTERNAL: Fixed website phone-width footer overflow and desktop iPhone strip. (#1178)

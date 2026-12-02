@@ -69,6 +69,13 @@ private actor FakeFixtures: FixtureProvider {
         if let failure { throw failure }
         return known.contains(id) ? personOutcome : nil
     }
+
+    var looks: [(String, SimulatorLook)] = []
+
+    func look(udid: String, _ look: SimulatorLook) async throws {
+        looks.append((udid, look))
+        if let failure { throw failure }
+    }
 }
 
 private struct Boom: Error, CustomStringConvertible {
@@ -309,6 +316,42 @@ private struct Boom: Error, CustomStringConvertible {
         let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/\(route)"))
         #expect(failed.status == 500)
         #expect(error(failed) == "the daemon exploded")
+    }
+
+    /// #1185: an iOS capture run asks for 9:41 and an appearance on its own simulator (the runner can't run simctl).
+    @Test func lookReachesTheSimulatorAndIsChecked() async throws {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let udid = "0B2E1C5A-1D2F-4A57-9E3B-2C7D8F9A0B1C"
+        let set = await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/look", body: Data(#"{"appearance":"dark"}"#.utf8)))
+        #expect(set.status == 204)
+        #expect(await fixtures.looks.map(\.0) == [udid])
+        #expect(await fixtures.looks.map(\.1) == [SimulatorLook(appearance: "dark")])
+        let badUDID = await router.handle(HarnessRequest(method: "POST", path: "/simulators/booted/look", body: Data(#"{"appearance":"dark"}"#.utf8)))
+        #expect(badUDID.status == 400)
+        let badLook = await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/look", body: Data(#"{"appearance":"sepia"}"#.utf8)))
+        #expect(badLook.status == 400)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/look", body: Data("x".utf8))).status == 400)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/simulators/\(udid)/look")).status == 405)
+        #expect(await fixtures.looks.count == 1)
+        await fixtures.fail(with: Boom())
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/simulators/\(udid)/look", body: Data(#"{"appearance":"light"}"#.utf8)))
+        #expect(failed.status == 500)
+        #expect(error(failed) == "the daemon exploded")
+    }
+
+    @Test func aLookIsTheStatusBarAt941AndTheAppearance() throws {
+        let udid = "0B2E1C5A-1D2F-4A57-9E3B-2C7D8F9A0B1C"
+        #expect(SimulatorLook(appearance: "light").simctlCommands(udid: udid) == [
+            ["simctl", "status_bar", udid, "override", "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
+             "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100"],
+            ["simctl", "ui", udid, "appearance", "light"],
+        ])
+        // The capture's teardown: the real status bar back, light.
+        let reset = SimulatorLook(appearance: "light", clearsStatusBar: true)
+        #expect(reset.simctlCommands(udid: udid) == [["simctl", "status_bar", udid, "clear"], ["simctl", "ui", udid, "appearance", "light"]])
+        #expect(try JSONDecoder().decode(SimulatorLook.self, from: Data(#"{"appearance":"dark"}"#.utf8)) == SimulatorLook(appearance: "dark"))
+        #expect(try JSONDecoder().decode(SimulatorLook.self, from: Data(#"{"appearance":"light","clearsStatusBar":true}"#.utf8)) == reset)
     }
 
     @Test(arguments: [("GET", "/daemons", 405), ("PUT", "/daemons/f1", 405), ("POST", "/health", 405), ("GET", "/nope", 404),

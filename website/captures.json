@@ -1,0 +1,20 @@
+{
+  "site": {
+    "mac": [
+      { "name": "mac-window", "from": "hero" },
+      { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 320] },
+      { "name": "mac-agents", "from": "hero", "rect": [0, 636, 260, 124] },
+      { "name": "mac-diff", "from": "diff", "rect": [770, 56, 510, 504] },
+      { "name": "mac-browser", "from": "browser", "rect": [770, 56, 510, 504] },
+      { "name": "mac-queue", "from": "queue", "rect": [0, 496, 260, 264] },
+      { "name": "mac-hosts", "from": "hosts-screen", "rect": [64, 484, 252, 196] }
+    ],
+    "ios": [
+      { "name": "iphone-approval", "from": "approval", "scale": 3 }
+    ]
+  },
+  "appStore": {
+    "mac": ["hero-screen-light", "diff-screen-light", "browser-screen-light", "hero-screen-dark"],
+    "ios": ["sessions-light", "agent-light", "approval-light", "question-light", "sessions-dark"]
+  }
+}

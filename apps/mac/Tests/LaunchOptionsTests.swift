@@ -22,6 +22,15 @@ import Testing
         #expect(LaunchOptions(arguments: ["Percolator", "-UITesting", "-PercolatorUITestAttachFile"], environment: [:]).uiTestAttachFile == nil)
     }
 
+    /// `-PercolatorDarkAppearance` (#1185, marketing captures): dark whatever the system's, only in a UI-test launch.
+    @Test func theDarkAppearanceSeamNeedsAUITestLaunch() {
+        #if DEBUG
+        #expect(LaunchOptions(arguments: ["Percolator", "-UITesting", "-PercolatorDarkAppearance"], environment: [:]).forcesDarkAppearance)
+        #endif
+        #expect(!LaunchOptions(arguments: ["Percolator", "-PercolatorDarkAppearance"], environment: [:]).forcesDarkAppearance)
+        #expect(!LaunchOptions(arguments: ["Percolator", "-UITesting"], environment: [:]).forcesDarkAppearance)
+    }
+
     /// Only a launch whose socket is the LaunchAgent's daemon asks its rendezvous (#489).
     @Test func onlyTheAgentsOwnDaemonIsAskedForAPersonTicket() {
         #expect(LaunchOptions(arguments: ["Percolator"], environment: [:]).fetchesPersonTicket)

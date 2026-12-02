@@ -340,9 +340,10 @@ done <<< "$rules"
 [[ $ignored_all -eq 0 ]]; status=$?; cp "$work/ignored" "$work/out" 2> /dev/null || : > "$work/out"
 check "disk.disposable: every declared glob is git-ignored (the daemon deletes nothing else)" $status
 keeps() { jq -rs --arg dir "$1" '[.[] | select(.glob | startswith($dir)) | .keep] | unique | join(",")' <<< "$rules"; }
-[[ $(keeps .build/vm-results/) == "$RETENTION_VM_RESULTS_DEFAULT" && $(keeps .build/perf/) == "$RETENTION_PERF_DEFAULT" ]]
-status=$?; echo "vm $(keeps .build/vm-results/) perf $(keeps .build/perf/)" > "$work/out"
-check "disk.disposable: vm-results and perf keep counts are retention.sh's defaults" $status
+[[ $(keeps .build/vm-results/) == "$RETENTION_VM_RESULTS_DEFAULT" && $(keeps .build/perf/) == "$RETENTION_PERF_DEFAULT" \
+  && $(keeps .build/capture/) == "$RETENTION_CAPTURE_DEFAULT" ]]
+status=$?; echo "vm $(keeps .build/vm-results/) perf $(keeps .build/perf/) capture $(keeps .build/capture/)" > "$work/out"
+check "disk.disposable: vm-results, perf and capture keep counts are retention.sh's defaults" $status
 ! jq -r .glob <<< "$rules" | grep -Eq '(^|/)\.build/(vm-derived|perf/DerivedData)(/|$)|^\.build/(arm64|x86_64)|\*\*'
 check "disk.disposable: never the VM lane's DerivedData, perf's DerivedData, a plain build; no **" $?
 

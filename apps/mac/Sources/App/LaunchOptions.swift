@@ -13,6 +13,9 @@ struct LaunchOptions: Equatable, Sendable {
     /// `-PercolatorUITestAttachFile <path>` (with `-UITesting` only, #130): the composer's Add Files… attaches this file
     /// without the open panel.
     var uiTestAttachFile: URL?
+    /// `-PercolatorDarkAppearance` (with `-UITesting` only, #1185): the app is dark whatever the system's appearance, so
+    /// the marketing captures get both from one VM (the `-AppleInterfaceStyle` argument doesn't reach `NSApp`).
+    var forcesDarkAppearance = false
 
     /// Whether the app registers the LaunchAgent at launch.
     var registersDaemon: Bool { !skipDaemonRegistration && !isUnitTesting }
@@ -40,6 +43,7 @@ struct LaunchOptions: Equatable, Sendable {
         if isUITesting, let flag = arguments.firstIndex(of: "-PercolatorUITestAttachFile"), flag + 1 < arguments.count {
             uiTestAttachFile = URL(fileURLWithPath: arguments[flag + 1])
         }
+        forcesDarkAppearance = isUITesting && arguments.contains("-PercolatorDarkAppearance")
         #endif
     }
 }

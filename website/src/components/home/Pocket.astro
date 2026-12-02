@@ -1,9 +1,7 @@
 ---
-import '../../styles/mac-ui.css';
-import { url } from '../../site';
+import Capture from '../Capture.astro';
 
-// iPhone (coming soon): lock-screen notifications as the app sends them (NotificationCategories: an approval offers
-// Allow, Deny and Reply; a question Reply; a finished turn none).
+// iPhone (coming soon): the real app on the demo (#1185 capture: a child session's git push waiting for Allow).
 ---
 
 <section class="pocket container" id="iphone" aria-labelledby="iphone-title">
@@ -12,28 +10,11 @@ import { url } from '../../site';
     <h2 id="iphone-title">Step away.<br />Answer from your pocket.</h2>
     <p class="sub">
       When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted. Answer from the
-      lock screen and the agent carries on.
+      notification or the app, and the agent carries on.
     </p>
   </div>
-  <div class="iphone mac-ui" aria-hidden="true">
-    <div class="island"></div>
-    <div class="clock">9:41</div>
-    <div class="note">
-      <div class="app"><img src={url('mark-64.webp')} alt="" width="16" height="16" />Percolator<span>now</span></div>
-      <b>Goose Alarm › snooze-shame</b>
-      <div>Run <code>git push origin snooze-shame</code>?</div>
-      <div class="actions"><u>Deny</u><u class="primary">Allow</u></div>
-    </div>
-    <div class="note">
-      <div class="app"><img src={url('mark-64.webp')} alt="" width="16" height="16" />Percolator<span>4m ago</span></div>
-      <b>Pigeon Post API › pigeon-limits</b>
-      <div>When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?</div>
-    </div>
-    <div class="note">
-      <div class="app"><img src={url('mark-64.webp')} alt="" width="16" height="16" />Percolator<span>12m ago</span></div>
-      <b>Plant Therapist</b>
-      <div>Finished. The fern's feelings are now persisted.</div>
-    </div>
+  <div class="iphone">
+    <Capture name="iphone-approval" alt="" width={300} sizes="300px" />
   </div>
 </section>
 
@@ -69,91 +50,20 @@ import { url } from '../../site';
     margin: 0;
   }
 
-  /* The lock screen keeps its own wallpaper in both appearances, like a photo of a phone. */
   .iphone {
-    position: relative;
     width: 300px;
-    height: 620px;
     margin: 0 auto;
-    padding: 64px 14px;
     border-radius: 52px;
-    background: linear-gradient(160deg, #2f6f72, #17474b 55%, #0b2326);
+    overflow: hidden;
     box-shadow:
       0 0 0 9px #1d1d1f,
       0 30px 60px -20px rgba(0, 0, 0, 0.4);
-    color: #1d1d1f;
   }
 
-  .island {
-    position: absolute;
-    top: 14px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 90px;
-    height: 26px;
-    border-radius: 14px;
-    background: #000;
-  }
-
-  .clock {
-    text-align: center;
-    font-size: 64px;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.95);
-    letter-spacing: -2px;
-    margin-bottom: 28px;
-  }
-
-  .note {
-    background: rgba(245, 245, 247, 0.86);
-    -webkit-backdrop-filter: blur(20px);
-    backdrop-filter: blur(20px);
-    border-radius: 20px;
-    padding: 12px 14px;
-    margin-bottom: 8px;
-    line-height: 1.35;
-  }
-
-  .app {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    color: #48484a;
-    margin-bottom: 3px;
-  }
-
-  .app img {
-    border-radius: 4px;
-  }
-
-  .app span {
-    margin-left: auto;
-  }
-
-  code {
-    font: 12px ui-monospace, Menlo, monospace;
-  }
-
-  .actions {
-    display: flex;
-    gap: 6px;
-    margin-top: 9px;
-  }
-
-  u {
-    flex: 1;
-    text-align: center;
-    text-decoration: none;
-    background: rgba(0, 0, 0, 0.07);
-    border-radius: 10px;
-    padding: 6px;
-    font-weight: 500;
-  }
-
-  u.primary {
-    background: #0062cc;
-    color: #fff;
+  .iphone :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 
   @media (max-width: 800px) {

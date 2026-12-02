@@ -15,6 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launchWork: (@MainActor () -> Void)?
     private var launchWorkTaken = false
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Before any window exists, so the first frame is already dark (#1185).
+        if LaunchOptions().forcesDarkAppearance { NSApp.appearance = NSAppearance(named: .darkAqua) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         didFinishLaunching = true
         // Quick Look files an earlier launch left (a crash skips the quit cleanup).

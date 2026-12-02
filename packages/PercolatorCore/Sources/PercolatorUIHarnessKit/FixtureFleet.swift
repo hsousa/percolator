@@ -15,6 +15,8 @@ public protocol FixtureProvider: Sendable {
     func personGate(_ id: String) async throws -> Bool
     /// A plain local client asks for a person-only change (#1141); nil when no running fixture has that id.
     func personAsk(_ id: String) async throws -> FixturePersonOutcome?
+    /// Sets a simulator's status bar (9:41) and appearance (#1185, iOS captures); throws when `simctl` fails.
+    func look(udid: String, _ look: SimulatorLook) async throws
 }
 
 /// Every fixture daemon one harness runs, by id. A start that fails leaves nothing behind (process and home); `stopAll`
@@ -90,6 +92,13 @@ public actor FixtureFleet: FixtureProvider {
         guard let daemon = daemons[id] else { return false }
         try await daemon.restartWithPersonGate(timeout: startupTimeout)
         return true
+    }
+
+    /// `/usr/bin/xcrun` directly (never the shims: a status bar and an appearance, no queue).
+    public func look(udid: String, _ look: SimulatorLook) async throws {
+        for command in look.simctlCommands(udid: udid) {
+            _ = try await DemoSimulator.run(["/usr/bin/xcrun"] + command)
+        }
     }
 
     public func personAsk(_ id: String) async throws -> FixturePersonOutcome? {

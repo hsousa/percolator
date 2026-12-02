@@ -61,6 +61,12 @@ for product in "${executables[@]}" xcslot; do
   fi
 done
 
+# Debug: the UI harness (packages/PercolatorCore percolator-ui-harness, built above) beside the app, never inside it,
+# so a Mac UI run in the VM (products only, not .build) can boot the demo scene (#1185, MarketingCaptureUITests).
+if [[ "$swift_configuration" == debug ]]; then
+  cp -f "$bin/percolator-ui-harness" "$BUILT_PRODUCTS_DIR/percolator-ui-harness"
+fi
+
 plist="$contents/Library/LaunchAgents/$PERCOLATOR_DAEMON_LABEL.plist"
 # percolatord runs the menu bar helper from this path, relative to its own directory (Contents/Helpers) since the
 # bundle's location isn't known here (#110). The MachService `<label>.person` is the person rendezvous (ADR 0005, #489):

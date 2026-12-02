@@ -1,0 +1,1 @@
+INTERNAL: One script regenerates every website and App Store image from the real apps on the demo world (retina Mac captures in the UI-test VM, iPhone in the simulator); the home page now shows only real captures. (#1185)

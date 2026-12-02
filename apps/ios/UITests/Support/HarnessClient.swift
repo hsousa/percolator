@@ -183,6 +183,21 @@ struct HarnessClient {
         return try JSONDecoder().decode(PersonOutcome.self, from: data)
     }
 
+    /// This simulator (`SIMULATOR_UDID`) at 9:41 with full bars, in `appearance` (`light`/`dark`): the marketing
+    /// captures (#1185; the runner can't run simctl).
+    /// `clearsStatusBar`: the real status bar back (teardown).
+    func look(udid: String, appearance: String, clearsStatusBar: Bool = false) async throws {
+        struct Look: Encodable {
+            var appearance: String
+            var clearsStatusBar: Bool
+        }
+        var request = URLRequest(url: base.appending(path: "simulators/\(udid)/look"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(Look(appearance: appearance, clearsStatusBar: clearsStatusBar))
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
+    }
+
     private func send(_ request: URLRequest, expecting status: Int) async throws -> Data {
         var request = request
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")

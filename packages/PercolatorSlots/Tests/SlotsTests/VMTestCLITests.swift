@@ -49,6 +49,7 @@ enum FakeVM {
             [ -e "$d/slow-delete" ] && sleep 1
             rm "$d/vms/$2" ;;
           rename) [ -e "$d/rename-fails" ] && exit 1; mv "$d/vms/$2" "$d/vms/$3" ;;
+          set) [ -f "$d/vms/$2" ] || exit 1 ;;
           exec)
             shift
             [ "$1" = -i ] && shift
@@ -230,6 +231,7 @@ enum FakeVM {
         let calls = fixture.lines("calls")
         #expect(calls.contains { $0.hasPrefix("clone xcslot-golden-27C5001 xcslot-run-vm") })
         #expect(calls.contains { $0.hasPrefix("run xcslot-run-vm") && $0.contains("--no-graphics") })
+        #expect(!calls.contains { $0.hasPrefix("set ") }, "no XCSLOT_VM_DISPLAY: the image's display")
         let folder = try #require(fixture.list(fixture.results).first)
         let out = fixture.results.appending(path: folder)
         #expect(fixture.list(out) == ["results.xcresult", "ui.log"])
@@ -242,6 +244,25 @@ enum FakeVM {
         for label in ["xcodebuild build-for-testing App", "boot xcodebuild test App", "test xcodebuild test App", "vm xcodebuild test App"] {
             #expect(history.contains(label), "no run labelled \(label)")
         }
+    }
+
+    @Test func theDisplayKnobSetsTheCloneBeforeItBoots() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(env: ["XCSLOT_VM_DISPLAY": "1440x900pt"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        let calls = fixture.lines("calls")
+        let set = try #require(calls.firstIndex { $0.hasPrefix("set xcslot-run-vm") && $0.hasSuffix(" --display 1440x900pt") })
+        let clone = try #require(calls.firstIndex { $0.hasPrefix("clone ") })
+        let run = try #require(calls.firstIndex { $0.hasPrefix("run ") })
+        #expect(clone < set && set < run)
+    }
+
+    @Test func anInvalidDisplayIsANoteAndTheImagesOwn() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run(env: ["XCSLOT_VM_DISPLAY": "huge"])
+        #expect(result.status == 0, "\(result.job.stderr)")
+        #expect(!fixture.lines("calls").contains { $0.hasPrefix("set ") })
+        #expect(result.job.stderr.contains("xcslot: ignoring XCSLOT_VM_DISPLAY=huge (want <W>x<H>[pt|px])"))
     }
 
     @Test func aGitCheckoutShipsItsRootWithoutIgnoredFiles() async throws {

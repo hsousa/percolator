@@ -95,6 +95,7 @@ struct VMStage {
             image = try holdImage()
             cloned = true
             try step("clone", [options.tart, "clone", options.image, clone])
+            try setDisplay()
             try boot(scratch)
             try checkXcode()
             try copyIn(scratch)
@@ -116,6 +117,18 @@ struct VMStage {
         }
         prune()
         return steps.interrupted.map { 128 + $0 } ?? status
+    }
+
+    /// `XCSLOT_VM_DISPLAY` (#1185): the clone's screen, set before it boots (e.g. `1440x900pt` = a 2880×1800 Scale-2 screen
+    /// for retina captures). Invalid = a note and the image's own display, never a failure.
+    private func setDisplay() throws(Failure) {
+        switch VMPlan.display(environment["XCSLOT_VM_DISPLAY"]) {
+        case .unset: return
+        case .invalid:
+            Console.error("xcslot: ignoring XCSLOT_VM_DISPLAY=\(environment["XCSLOT_VM_DISPLAY"] ?? "") (want <W>x<H>[pt|px])")
+        case .set(let display):
+            try step("display", [options.tart, "set", clone, "--display", display])
+        }
     }
 
     private func attempt(_ step: String, _ body: () throws -> Void) throws(Failure) {

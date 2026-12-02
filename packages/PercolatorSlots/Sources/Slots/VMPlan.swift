@@ -18,6 +18,23 @@ public enum VMPlan {
         return !build.isEmpty && build.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } ? build : nil
     }
 
+    public enum Display: Equatable, Sendable {
+        case unset, set(String), invalid
+    }
+
+    /// `XCSLOT_VM_DISPLAY` (#1185): the clone's `tart set --display` (`<W>x<H>[pt|px]`, 1...16384 each; `pt` on a macOS
+    /// guest is a Scale-2 screen, e.g. `1440x900pt` = 2880×1800 pixels). Unset or empty = the image's own.
+    public static func display(_ value: String?) -> Display {
+        guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return .unset }
+        var size = Substring(value)
+        if size.hasSuffix("pt") || size.hasSuffix("px") { size = size.dropLast(2) }
+        let sides = size.split(separator: "x", omittingEmptySubsequences: false)
+        let valid = sides.count == 2 && sides.allSatisfy { side in
+            side.count <= 5 && side.allSatisfy { $0.isASCII && $0.isNumber } && (Int(side).map { (1...16384).contains($0) } ?? false)
+        }
+        return valid ? .set(value) : .invalid
+    }
+
     /// Arguments of the host `xcodebuild build-for-testing`.
     public static func hostBuildArguments(_ build: [String], derivedData: String) -> [String] {
         var arguments: [String] = []

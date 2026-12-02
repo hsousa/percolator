@@ -1,0 +1,48 @@
+---
+import { getImage } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+// A real product capture (#1185): `src/assets/captures/<name>-light.webp` and `-dark.webp`, written by
+// scripts/capture-marketing.sh (never by hand). Rendered as one <picture>: AVIF then WebP, dark via
+// prefers-color-scheme, `widths` for srcset (CSS pixels × 1 and × 2 of the largest box it fills).
+interface Props {
+  name: string;
+  alt: string;
+  /** Largest CSS width the image is shown at; srcset gets 1x and 2x of it (capped at the source). */
+  width: number;
+  sizes?: string;
+  class?: string;
+  loading?: 'lazy' | 'eager';
+}
+
+const { name, alt, width, sizes = `${width}px`, class: className, loading = 'lazy' } = Astro.props;
+const files = import.meta.glob<{ default: ImageMetadata }>('../assets/captures/*.webp', { eager: true });
+const source = (appearance: string) => {
+  const file = files[`../assets/captures/${name}-${appearance}.webp`];
+  if (!file) throw new Error(`missing capture ${name}-${appearance}.webp (run scripts/capture-marketing.sh)`);
+  return file.default;
+};
+const light = source('light');
+const dark = source('dark');
+const widths = [width, width * 2].filter((w, i, all) => w <= light.width && all.indexOf(w) === i);
+if (widths.length === 0) widths.push(light.width);
+
+async function srcset(src: ImageMetadata, format: 'avif' | 'webp') {
+  const image = await getImage({ src, widths, format, quality: format === 'avif' ? 60 : 80 });
+  return image.srcSet.attribute;
+}
+
+const sources = [
+  { media: '(prefers-color-scheme: dark)', type: 'image/avif', srcset: await srcset(dark, 'avif') },
+  { media: '(prefers-color-scheme: dark)', type: 'image/webp', srcset: await srcset(dark, 'webp') },
+  { type: 'image/avif', srcset: await srcset(light, 'avif') },
+  { type: 'image/webp', srcset: await srcset(light, 'webp') },
+];
+const fallback = await getImage({ src: light, width: widths[0], format: 'webp', quality: 80 });
+const height = Math.round((light.height / light.width) * widths[0]);
+---
+
+<picture class={className}>
+  {sources.map((s) => <source media={s.media} type={s.type} srcset={s.srcset} sizes={sizes} />)}
+  <img src={fallback.src} alt={alt} width={widths[0]} height={height} loading={loading} decoding="async" />
+</picture>

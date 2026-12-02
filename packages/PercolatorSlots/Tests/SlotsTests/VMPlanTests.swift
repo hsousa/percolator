@@ -70,6 +70,18 @@ import Testing
         #expect(script == "export TEST_RUNNER_A='1\n2'\nexport TEST_RUNNER_B='it'\\''s'\nexport XCSLOT_DISABLE='1'\n")
     }
 
+    @Test func displayKnobTakesTartResolutionsOnly() {
+        #expect(VMPlan.display(nil) == .unset)
+        #expect(VMPlan.display("") == .unset)
+        #expect(VMPlan.display("1440x900pt") == .set("1440x900pt"))
+        #expect(VMPlan.display("1920x1080px") == .set("1920x1080px"))
+        #expect(VMPlan.display("1680x1050") == .set("1680x1050"))
+        #expect(VMPlan.display(" 1440x900pt\n") == .set("1440x900pt"))
+        for bad in ["1440", "x900", "1440x", "0x900pt", "1440x900em", "1440x900pt;rm", "-1440x900", "99999x900", "1440X900"] {
+            #expect(VMPlan.display(bad) == .invalid, "\(bad)")
+        }
+    }
+
     @Test func copyRootsThatAreNotACheckoutAreRefused() {
         #expect(VMPlan.refusedCopyRoot("/", home: "/Users/a") != nil)
         #expect(VMPlan.refusedCopyRoot("/Users/a", home: "/Users/a/") != nil)

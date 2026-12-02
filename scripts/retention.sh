@@ -3,8 +3,10 @@
 # .percolator.json disk.disposable mirrors them (#807; tests/test-gc.sh checks the counts match).
 #   PERCOLATOR_VM_RESULTS_KEEP  newest .build/vm-results folders kept (the old test-vm.sh lane, gone in #1011; default 5)
 #   PERCOLATOR_PERF_KEEP        newest perf.sh runs whose .xcresult/.trace stay in .build/perf (default 5)
+#   PERCOLATOR_CAPTURE_KEEP     newest capture-marketing.sh run folders kept in .build/capture (#1185; default 3)
 RETENTION_VM_RESULTS_DEFAULT=5
 RETENTION_PERF_DEFAULT=5
+RETENTION_CAPTURE_DEFAULT=3
 
 # retention_keep <env name> <default>: prints the count; a value that is not an integer >= 1 fails with a message.
 retention_keep() {
@@ -68,6 +70,7 @@ stale_vm_results() {
   return 0
 }
 stale_perf_runs() { stale_stamped "$1" "$2" .xcresult .trace .trace.log; }
+stale_capture_runs() { stale_stamped "$1" "$2"; }
 
 # prune_stale: removes the paths on stdin (one per line).
 prune_stale() {

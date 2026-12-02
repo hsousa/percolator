@@ -7,7 +7,7 @@ scripts/test.sh --ui -only-testing:PercolatorMacUITests/SidebarUITests 2>&1 | xc
 scripts/test.sh --ui 2>&1 | xcsift -f toon -E                                                       # the whole UI lane
 ```
 
-Without the image (or Tart) the UI side runs on this screen only where that is allowed: `XCSLOT_UI_SCREEN=1` for the run, else the daemon's choice for the project (agents never by default), else `.percolator.json` `uiTests.screen`. This repo sets `"screen": false`, so `XCSLOT_UI_SCREEN=1 scripts/test.sh --ui …` is how the person runs it locally. Inside a guest by hand, `XCSLOT_DISABLE=1` runs locally there and never routes again. Results land in `<worktree>/.build/xcslot-vm/results/<stamp>-<slot>/` (newest 5 kept, `XCSLOT_VM_RESULTS_KEEP`); exit codes are xcslot's (`packages/PercolatorSlots/AGENTS.md`).
+Without the image (or Tart) the UI side runs on this screen only where that is allowed: `XCSLOT_UI_SCREEN=1` for the run, else the daemon's choice for the project (agents never by default), else `.percolator.json` `uiTests.screen`. This repo sets `"screen": false`, so `XCSLOT_UI_SCREEN=1 scripts/test.sh --ui …` is how the person runs it locally. Inside a guest by hand, `XCSLOT_DISABLE=1` runs locally there and never routes again. Results land in `<worktree>/.build/xcslot-vm/results/<stamp>-<slot>/` (newest 5 kept, `XCSLOT_VM_RESULTS_KEEP`); exit codes are xcslot's (`packages/PercolatorSlots/AGENTS.md`). The clone's screen is the image's (1024×768 pt) unless `XCSLOT_VM_DISPLAY=<W>x<H>[pt|px]` sets it for the run (`1440x900pt` = a 2880×1800 retina screen; `scripts/capture-marketing.sh` uses it).
 
 ## Building images with `xcslot vm image`
 

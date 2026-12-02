@@ -14,6 +14,7 @@
     {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.xcresult", "keep": 5},
     {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace", "keep": 5},
     {"glob": ".build/perf/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.trace.log", "keep": 5},
+    {"glob": ".build/capture/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*", "keep": 3},
     {"glob": ".build/bench/*/work", "olderThanDays": 1},
     {"glob": "packages/*/.build/coverage", "olderThanDays": 14},
     {"glob": "packages/*/.build/index-build", "olderThanDays": 14},

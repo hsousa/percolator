@@ -29,7 +29,7 @@ struct FilesTab: View {
             guard files == nil else { return }
             let lease = SessionLease.acquire(session.id, from: host.filesSessions)
             files = lease
-            diff = SessionLease.acquire(session.id, from: host.diffSessions)
+            diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions)
             let made = Self.makeModel(files: lease.session, scene: scene, session: session.id)
             model = made
             // A Reveal in Files Tab that opened this tab is in the restored state already (`WorkspaceActions.revealInFiles`).

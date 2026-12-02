@@ -45,7 +45,7 @@ import PercolatorClient
         let session = try await rig.session(client)
         try GitFixture.write("hello\nthere\n", to: "README.md", in: rig.repo)
 
-        guard case let .diffSummary(summary) = try await client.request(.diffSubscribe(SessionTarget(sessionID: session.id))) else {
+        guard case let .diffSummary(summary) = try await client.request(.diffSubscribe(DiffSubscribeParams(sessionID: session.id))) else {
             Issue.record("expected diffSummary"); return
         }
         #expect(summary.files.map(\.path) == ["README.md"])
@@ -55,7 +55,7 @@ import PercolatorClient
         }
         #expect(file.hunks.count == 1)
 
-        #expect(try await client.request(.diffUnsubscribe(SessionTarget(sessionID: session.id))) == .accepted)
+        #expect(try await client.request(.diffUnsubscribe(DiffSubscribeParams(sessionID: session.id))) == .accepted)
     }
 
     /// #1153: both sides' bytes come back through the daemon's gated git runner and the workspace read.
@@ -92,7 +92,7 @@ import PercolatorClient
         defer { Task { await client.close() } }
         let plain = try await rig.session(client, folder: folder)
 
-        guard case let .failure(error) = try await client.request(.diffSubscribe(SessionTarget(sessionID: plain.id))) else {
+        guard case let .failure(error) = try await client.request(.diffSubscribe(DiffSubscribeParams(sessionID: plain.id))) else {
             Issue.record("expected failure"); return
         }
         #expect(error.code == .notAGitRepo)
@@ -110,7 +110,7 @@ import PercolatorClient
         defer { Task { await rig.teardown() } }
         let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
         let session = try await rig.session(client)
-        let target = SessionTarget(sessionID: session.id)
+        let target = DiffSubscribeParams(sessionID: session.id)
 
         guard case .diffSummary = try await client.request(.diffSubscribe(target)) else { Issue.record("expected diffSummary"); return }
         #expect(await rig.daemon.diffs.watchCount() == 1)
@@ -121,5 +121,45 @@ import PercolatorClient
         #expect(await rig.daemon.diffs.watchCount() == 1)
         await client.close()
         #expect(await waitFor { await rig.daemon.diffs.watchCount() == 0 })
+    }
+
+    /// #1154: one connection follows a session's two scopes at once (two windows), and a listed commit answers with its
+    /// own summary through the daemon.
+    @Test(.timeLimit(.minutes(1)))
+    func bothScopesStreamSideBySideAndACommitAnswers() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.teardown() } }
+        let (client, _) = try await DaemonClient.connect(socketPath: rig.paths.socket, clientKind: .test)
+        defer { Task { await client.close() } }
+        let session = try await rig.session(client)
+        try await GitFixture.commitFile("Committed.txt", in: rig.repo)
+        try GitFixture.write("dirty\n", to: "README.md", in: rig.repo)
+
+        guard case let .diffSummary(whole) = try await client.request(.diffSubscribe(DiffSubscribeParams(sessionID: session.id))),
+              case let .diffSummary(uncommitted) = try await client.request(
+                  .diffSubscribe(DiffSubscribeParams(sessionID: session.id, scope: .uncommitted))
+              ) else {
+            Issue.record("expected diffSummary"); return
+        }
+        #expect(whole.files.map(\.path) == ["Committed.txt", "README.md"])
+        #expect(uncommitted.files.map(\.path) == ["README.md"])
+        #expect(await rig.daemon.diffs.watchCount() == 2)
+        let sha = try #require(whole.commits?.first?.sha)
+
+        guard case let .diffSummary(commit) = try await client.request(.diffCommit(DiffCommitParams(sessionID: session.id, sha: sha))),
+              case let .diffFile(file) = try await client.request(.diffFile(DiffFileParams(sessionID: session.id, path: "Committed.txt", commit: sha))),
+              case let .failure(narrow) = try await client.request(
+                  .diffFile(DiffFileParams(sessionID: session.id, path: "Committed.txt", scope: .uncommitted))
+              ) else {
+            Issue.record("expected a commit summary, its file and a refusal"); return
+        }
+        #expect(commit.commit == sha)
+        #expect(commit.files.map(\.path) == ["Committed.txt"])
+        #expect(file.hunks.count == 1)
+        #expect(narrow.code == .notFound)
+
+        // Unsubscribing one scope leaves the other.
+        #expect(try await client.request(.diffUnsubscribe(DiffSubscribeParams(sessionID: session.id, scope: .uncommitted))) == .accepted)
+        #expect(await waitFor { await rig.daemon.diffs.watchCount() == 1 })
     }
 }

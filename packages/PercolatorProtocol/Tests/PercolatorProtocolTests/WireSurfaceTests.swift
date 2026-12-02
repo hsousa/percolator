@@ -115,6 +115,7 @@ import Testing
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
         case .diffBlob: "diff.blob"
+        case .diffCommit: "diff.commit"
         case .filesList: "files.list"
         case .filesRead: "files.read"
         case .filesSearch: "files.search"
@@ -543,6 +544,7 @@ import Testing
         163: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         164: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         165: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        166: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -666,6 +668,7 @@ import Testing
         163: ["mac", "ios", "cli", "test", "tool"],
         164: ["mac", "ios", "cli", "test", "tool"],
         165: ["mac", "ios", "cli", "test", "tool"],
+        166: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -786,6 +789,7 @@ import Testing
         163: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         164: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         165: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        166: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -875,10 +879,11 @@ import Testing
             .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: 1)),
             .terminalUnsubscribe(terminalTarget),
-            .diffSubscribe(SessionTarget(sessionID: session.id)),
-            .diffUnsubscribe(SessionTarget(sessionID: session.id)),
+            .diffSubscribe(DiffSubscribeParams(sessionID: session.id)),
+            .diffUnsubscribe(DiffSubscribeParams(sessionID: session.id)),
             .diffFile(DiffFileParams(sessionID: session.id, path: "a")),
             .diffBlob(DiffBlobParams(sessionID: session.id, path: "a", side: .base)),
+            .diffCommit(DiffCommitParams(sessionID: session.id, sha: String(repeating: "a", count: 40))),
             .filesList(FilePathParams(sessionID: session.id, path: "")),
             .filesRead(FilePathParams(sessionID: session.id, path: "a")),
             .filesSearch(FileSearchParams(sessionID: session.id, query: "a")),
@@ -1315,6 +1320,7 @@ import Testing
         163: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         164: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         165: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        166: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1506,5 +1512,6 @@ extension WireSurfaceTests {
         163: [64, 96, 96],
         164: [64, 96, 96],
         165: [64, 96, 96],
+        166: [64, 96, 96],
     ]
 }

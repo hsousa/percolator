@@ -804,10 +804,30 @@ public struct SessionTarget: Codable, Hashable, Sendable {
 public struct DiffFileParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var path: String
+    /// Which live diff (nil = `session`). Added in 166 (#1154).
+    public var scope: DiffScope?
+    /// A commit from the session's `commits` instead of a live diff; never with `scope`. Added in 166 (#1154).
+    public var commit: String?
 
-    public init(sessionID: SessionID, path: String) {
+    public init(sessionID: SessionID, path: String, scope: DiffScope? = nil, commit: String? = nil) {
         self.sessionID = sessionID
         self.path = path
+        self.scope = scope
+        self.commit = commit
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, path, scope, commit }
+
+    /// Strict: an unknown scope, a malformed commit id or both set fail the request.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        path = try container.decode(String.self, forKey: .path)
+        scope = try container.decodeIfPresent(DiffScope.self, forKey: .scope)
+        commit = try container.decodeDiffCommit(forKey: .commit)
+        guard scope == nil || commit == nil else {
+            throw DecodingError.dataCorruptedError(forKey: .commit, in: container, debugDescription: "A scope or a commit, not both")
+        }
     }
 }
 

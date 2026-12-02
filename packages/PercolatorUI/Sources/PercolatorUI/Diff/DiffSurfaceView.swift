@@ -15,7 +15,20 @@ public struct DiffSurfaceView: View {
         }
     }
 
+    /// The session's commits for the scope menu (#1154).
+    public struct Scopes: Equatable {
+        public var commits: [DiffCommit]
+        public var truncated: Bool
+
+        public init(commits: [DiffCommit], truncated: Bool) {
+            self.commits = commits
+            self.truncated = truncated
+        }
+    }
+
     let source: any DiffSource
+    /// Nil: no scope menu (the host can't switch sources, or the session's commits aren't known yet).
+    let scopes: Scopes?
     let actions: Actions
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
@@ -28,12 +41,14 @@ public struct DiffSurfaceView: View {
     @FocusState private var cardsFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// `state`: the window's review state for this session; nil keeps it in the view.
+    /// `state`: the window's review state for this session (its `scope` is what the menu picks; the host shows that
+    /// scope's `source`); nil keeps it in the view.
     public init(
-        source: any DiffSource, state: Binding<DiffReviewState>? = nil, actions: Actions = Actions(), wantsFocus: Bool = false,
-        onFocusGained: (() -> Void)? = nil
+        source: any DiffSource, scopes: Scopes? = nil, state: Binding<DiffReviewState>? = nil, actions: Actions = Actions(),
+        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil
     ) {
         self.source = source
+        self.scopes = scopes
         externalState = state
         self.actions = actions
         self.wantsFocus = wantsFocus
@@ -44,13 +59,22 @@ public struct DiffSurfaceView: View {
         Group {
             switch source.phase {
             case .unavailable(let reason):
-                DiffUnavailable(title: "No Diff", symbol: "plusminus.circle", description: Text(verbatim: reason))
-                    .accessibilityIdentifier("diff-unavailable")
+                VStack(spacing: 0) {
+                    scopeBar
+                    DiffUnavailable(title: "No Diff", symbol: "plusminus.circle", description: Text(verbatim: reason))
+                        .accessibilityIdentifier("diff-unavailable")
+                }
             case .loading where source.summary == nil:
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    scopeBar
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             default:
                 content
             }
+        }
+        .onChange(of: scopes?.commits, initial: true) { _, commits in
+            if let commits { state.wrappedValue.keepCommits(commits) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .contain)
@@ -63,15 +87,19 @@ public struct DiffSurfaceView: View {
     private var content: some View {
         let files = source.summary?.files ?? []
         if files.isEmpty {
-            DiffUnavailable(title: "No Changes", symbol: "checkmark.circle", description: baseDescription)
-                .accessibilityIdentifier("diff-empty")
+            // The menu stays: an empty Uncommitted scope must be able to go back to the session's commits.
+            VStack(spacing: 0) {
+                scopeBar
+                DiffUnavailable(title: "No Changes", symbol: "checkmark.circle", description: baseDescription)
+                    .accessibilityIdentifier("diff-empty")
+            }
         } else {
             let tree = DiffTree(files: files)
             let order = tree.filePaths
             let byPath = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             VStack(spacing: 0) {
                 DiffBar(
-                    files: files, base: source.summary?.base, state: state, width: width,
+                    files: files, base: source.summary?.base, scopes: scopes, state: state, width: width,
                     onNextNotViewed: { reveal(state.wrappedValue.nextNotViewed(after: spy.current, order: order, files: files)) }
                 )
                 Divider()
@@ -249,6 +277,21 @@ public struct DiffSurfaceView: View {
     private func resettle(_ proxy: ScrollViewProxy) {
         guard let target = spy.nextSettlePass() else { return }
         proxy.scrollTo(target, anchor: .top)
+    }
+
+    /// The scope menu alone, over a diff with no cards.
+    @ViewBuilder
+    private var scopeBar: some View {
+        if let scopes {
+            HStack {
+                DiffScopeMenu(choice: state.scope, commits: scopes.commits, truncated: scopes.truncated)
+                Spacer(minLength: 0)
+            }
+            .font(.callout)
+            .padding(.horizontal, Spacing.m)
+            .padding(.vertical, Spacing.s)
+            Divider()
+        }
     }
 
     private var baseDescription: Text? {

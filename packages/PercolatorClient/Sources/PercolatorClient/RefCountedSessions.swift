@@ -15,6 +15,7 @@ extension FollowingSession {
 }
 
 extension DiffSession: FollowingSession {}
+extension CommitDiffSource: FollowingSession {}
 extension AgentSession: FollowingSession {}
 extension FilesSession: FollowingSession {}
 extension PortsSession: FollowingSession {}
@@ -101,6 +102,13 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
         while warm.count > warmCapacity { evict(warm.removeFirst()) }
     }
 
+    /// Stops every warm session (the host stopped): none is shown, so none should keep following.
+    public func stopWarm() {
+        let keys = warm
+        warm.removeAll()
+        for key in keys { evict(key) }
+    }
+
     private func evict(_ key: Key) {
         guard let entry = entries.removeValue(forKey: key) else { return }
         stop(key, entry.session)
@@ -137,12 +145,26 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
     }
 }
 
-public typealias DiffSessionRegistry = RefCountedSessions<SessionID, DiffSession>
+public typealias DiffSessionRegistry = RefCountedSessions<DiffSessionKey, DiffSession>
 
-extension RefCountedSessions where Key == SessionID, Session == DiffSession {
+extension RefCountedSessions where Key == DiffSessionKey, Session == DiffSession {
     /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore) {
-        self.init { DiffSession(session: $0, source: { store.client }, topic: SessionTopic(store, session: $0)) }
+        self.init { key in
+            DiffSession(session: key.session, scope: key.scope, source: { store.client }, topic: SessionTopic(store, session: key.session))
+        }
+    }
+}
+
+public typealias CommitDiffRegistry = RefCountedSessions<CommitDiffKey, CommitDiffSource>
+
+extension RefCountedSessions where Key == CommitDiffKey, Session == CommitDiffSource {
+    /// One commit's diff per key, fetched from `store`'s current connection while its topic is held (#1154). A few stay
+    /// warm, so flipping between commits in the menu doesn't fetch them again.
+    public convenience init(store: DaemonStore) {
+        self.init(warmCapacity: 4) { key in
+            CommitDiffSource(session: key.session, sha: key.sha, source: { store.client }, topic: SessionTopic(store, session: key.session))
+        }
     }
 }
 

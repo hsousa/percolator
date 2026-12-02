@@ -15,9 +15,18 @@ final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
     private var _followCalls = 0
     private var _fileCalls: [String] = []
     private var _unsubscribes = 0
+    private var _followScopes: [DiffScope] = []
+    private var _unsubscribeScopes: [DiffScope] = []
+    private var _fileTargets: [DiffTarget] = []
+    private var _blobTargets: [DiffTarget] = []
+    private var _commitCalls: [String] = []
+    /// `diffCommit` answers in order; none left is a lost connection.
+    private var commitAnswers: [Result<DiffSummary, any Error>] = []
     private var heldFirstFile = false
     private var releaseFirstFile: CheckedContinuation<Void, Never>?
     var fileResults: [String: DiffFile] = [:]
+    /// When set, every `diffFile` fails with it.
+    var fileError: (any Error)?
     /// `diffBlob` answers by "<side>:<path>"; a missing key is `notFound`.
     var blobResults: [String: DiffBlob] = [:]
     private var _blobCalls: [String] = []
@@ -31,10 +40,17 @@ final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
     var followCalls: Int { lock.withLock { _followCalls } }
     var fileCalls: [String] { lock.withLock { _fileCalls } }
     var unsubscribes: Int { lock.withLock { _unsubscribes } }
+    var followScopes: [DiffScope] { lock.withLock { _followScopes } }
+    var unsubscribeScopes: [DiffScope] { lock.withLock { _unsubscribeScopes } }
+    var fileTargets: [DiffTarget] { lock.withLock { _fileTargets } }
+    var blobTargets: [DiffTarget] { lock.withLock { _blobTargets } }
+    var commitCalls: [String] { lock.withLock { _commitCalls } }
+    func enqueueCommit(_ answer: Result<DiffSummary, any Error>) { lock.withLock { commitAnswers.append(answer) } }
 
-    func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+    func follow(diff: SessionID, scope: DiffScope) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
         let answer: Answer? = lock.withLock {
             _followCalls += 1
+            _followScopes.append(scope)
             return answers.isEmpty ? nil : answers.removeFirst()
         }
         switch answer {
@@ -44,27 +60,44 @@ final class FakeDiffConnection: DiffConnection, @unchecked Sendable {
         }
     }
 
-    func diffFile(session: SessionID, path: String) async throws -> DiffFile {
+    func diffFile(session: SessionID, path: String, target: DiffTarget) async throws -> DiffFile {
         let hold: Bool = lock.withLock {
             _fileCalls.append(path)
+            _fileTargets.append(target)
             defer { heldFirstFile = false }
             return heldFirstFile
         }
-        let result = lock.withLock { fileResults[path] }
+        let (result, error) = lock.withLock { (fileResults[path], fileError) }
         if hold { await withCheckedContinuation { c in lock.withLock { releaseFirstFile = c } } }
+        if let error { throw error }
         guard let file = result else { throw ProtocolError(code: .notFound, message: "No changes in \(path)") }
         return file
     }
 
-    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool, target: DiffTarget) async throws -> DiffBlob {
         let key = "\(side.rawValue):\(path)"
         let result: DiffBlob? = lock.withLock {
             _blobCalls.append(sizeOnly ? key + "#size" : key)
+            _blobTargets.append(target)
             return blobResults[key]
         }
         guard let result else { throw ProtocolError(code: .notFound, message: "No such side") }
         return sizeOnly ? DiffBlob(sessionID: session, path: path, side: side, size: result.size, data: nil) : result
     }
 
-    func unsubscribe(diff: SessionID) async throws { lock.withLock { _unsubscribes += 1 } }
+    func diffCommit(session: SessionID, sha: String) async throws -> DiffSummary {
+        let answer: Result<DiffSummary, any Error>? = lock.withLock {
+            _commitCalls.append(sha)
+            return commitAnswers.isEmpty ? nil : commitAnswers.removeFirst()
+        }
+        guard let answer else { throw ClientError.connectionClosed }
+        return try answer.get()
+    }
+
+    func unsubscribe(diff: SessionID, scope: DiffScope) async throws {
+        lock.withLock {
+            _unsubscribes += 1
+            _unsubscribeScopes.append(scope)
+        }
+    }
 }

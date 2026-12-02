@@ -69,7 +69,7 @@ struct PreviewTab: View {
         guard lease == nil, let path else { return }
         let key = FilePreviewKey(session: session.id, path: path)
         lease = Lease(key: key, preview: host.filePreviews.acquire(key))
-        if Self.followsDiff(path) { diff = SessionLease.acquire(session.id, from: host.diffSessions) }
+        if Self.followsDiff(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions) }
     }
 
     /// Only a workspace file can be in the session's diff.

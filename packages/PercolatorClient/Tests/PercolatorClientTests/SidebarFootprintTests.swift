@@ -84,7 +84,7 @@ import PercolatorProtocol
             "id", "projectID", "name", "workspace", "status", "agents", "createdAt", "lastActivityAt", "unread", "git", "outcome", "parentID", "plan",
         ]
         let notShown: Set = [
-            "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "xcode", "spawnGrant",
+            "terminals", "layout", "accountID", "namePending", "retitle", "browserTabs", "simulatorTabs", "previewTabs", "xcode", "spawnGrant", "startHead",
         ]
         let fields = Set(Mirror(reflecting: Fixtures.session("e", in: Self.alpha)).children.compactMap(\.label))
         #expect(fields == inFootprint.union(notShown))

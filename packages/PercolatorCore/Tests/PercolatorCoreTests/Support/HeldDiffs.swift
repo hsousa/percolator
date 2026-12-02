@@ -10,6 +10,8 @@ actor HeldDiffs: DiffSubscribing {
     private var callWaiters: [CheckedContinuation<Void, Never>] = []
     private(set) var calls = 0
     private(set) var ended = 0
+    /// Each subscribe's scope, in order (#1154).
+    private(set) var scopes: [DiffScope] = []
     private var feeds: [AsyncStream<DiffSummary>.Continuation] = []
 
     func hold() { held = true }
@@ -47,8 +49,9 @@ actor HeldDiffs: DiffSubscribing {
         DiffSummary(sessionID: session, revision: revision, base: "HEAD", files: [], truncated: false)
     }
 
-    func subscribe(_ session: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+    func subscribe(_ session: SessionID, scope: DiffScope) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
         calls += 1
+        scopes.append(scope)
         callWaiters.forEach { $0.resume() }
         callWaiters = []
         if held { await withCheckedContinuation { releaseWaiters.append($0) } }
@@ -58,12 +61,16 @@ actor HeldDiffs: DiffSubscribing {
         return (Self.summary(session), stream)
     }
 
-    func file(_ session: SessionID, path: String) async throws -> DiffFile {
+    func file(_ session: SessionID, path: String, target: DiffTarget) async throws -> DiffFile {
         throw ProtocolError(code: .notFound, message: "No changes in \(path)")
     }
 
-    func blob(_ session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+    func blob(_ session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool, target: DiffTarget) async throws -> DiffBlob {
         throw ProtocolError(code: .notFound, message: "No changes in \(path)")
+    }
+
+    func commit(_ session: SessionID, sha: String) async throws -> DiffSummary {
+        throw ProtocolError(code: .notFound, message: "No commit \(sha)")
     }
 
     private func streamEnded() { ended += 1 }

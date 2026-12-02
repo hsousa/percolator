@@ -1,6 +1,17 @@
 import Foundation
 import PercolatorProtocol
 
+/// A connection's diff stream: one per session and scope (#1154).
+struct DiffStreamKey: Hashable {
+    let session: SessionID
+    let scope: DiffScope
+
+    init(_ session: SessionID, _ scope: DiffScope) {
+        self.session = session
+        self.scope = scope
+    }
+}
+
 /// `diff.subscribe` streaming of `DaemonServer`.
 extension DaemonServer {
     /// One `diff.subscribe`: waits for the stream (or unsubscribe) it replaces, subscribes (off the read loop: the first
@@ -10,7 +21,7 @@ extension DaemonServer {
     /// Cancelled (replaced, unsubscribed) before it answers, it lets go of any subscription and answers with a failure, so
     /// the client's request isn't left waiting and no summary of a stream nobody follows goes out.
     static func followDiff(
-        _ session: SessionID, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
+        _ key: DiffStreamKey, requestID: UInt64, replacing previous: Task<Void, Never>?, diffs: any DiffSubscribing,
         on connection: any FrameTransport
     ) async {
         // The replaced stream must be fully done before the answer goes out, or one of its pushes could land after it.
@@ -22,7 +33,7 @@ extension DaemonServer {
         }
         let subscription: (summary: DiffSummary, events: AsyncStream<DiffSummary>)
         do {
-            subscription = try await diffs.subscribe(session)
+            subscription = try await diffs.subscribe(key.session, scope: key.scope)
         } catch {
             let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
             do { try await send(.failure(failure), id: requestID, on: connection) } catch { connection.cancel() }

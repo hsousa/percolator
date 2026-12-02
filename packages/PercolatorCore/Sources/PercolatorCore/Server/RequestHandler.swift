@@ -307,11 +307,20 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
-                return .diffFile(try await diffs.file(params.sessionID, path: params.path))
+                return .diffFile(try await diffs.file(
+                    params.sessionID, path: params.path, target: DiffTarget(scope: params.scope, commit: params.commit)
+                ))
             case .diffBlob(let params):
                 // A remote's topic is checked by `DaemonServer` first (#1153).
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
-                return .diffBlob(try await diffs.blob(params.sessionID, path: params.path, side: params.side, sizeOnly: params.sizeOnly == true))
+                return .diffBlob(try await diffs.blob(
+                    params.sessionID, path: params.path, side: params.side, sizeOnly: params.sizeOnly == true,
+                    target: DiffTarget(scope: params.scope, commit: params.commit)
+                ))
+            case .diffCommit(let params):
+                // A remote's topic is checked by `DaemonServer` first (#1154).
+                guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
+                return .diffSummary(try await diffs.commit(params.sessionID, sha: params.sha))
             case .filesList, .filesRead, .filesSearch, .filesReadRange:
                 return try await routeFiles(request)
             case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:

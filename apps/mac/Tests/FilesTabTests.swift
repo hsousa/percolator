@@ -136,12 +136,17 @@ import Testing
         let model = SceneModel()
         let opened = LayoutLink.opening([.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)], in: Self.tabbed)
         let actions = FilesTab.actions(store: store, scene: model, session: Self.session.id, onThisMac: true)
+        // #1154: a window left on another scope comes back to Session, where the Files marks' changes are.
+        var shown = DiffReviewState()
+        shown.scope = .uncommitted
+        model.diffReviews[Self.session.id] = shown
         actions.openInDiff("README.md")
         // Diff is side's only tab in `opened`, so its selection reads diff at once: wait for the request instead.
         #expect(await HostScopeFixtures.eventually { !link.applied.isEmpty && model.state.selection(in: opened).side == .diff })
         // #666: beside the transcript, showing the collapsed side region.
         #expect(link.applied == [[.openTab(.diff, in: .side, at: nil), .setCollapsed(.side, false)]])
         #expect(model.diffReviews[Self.session.id]?.scrollTarget == "README.md")
+        #expect(model.diffReviews[Self.session.id]?.scope == .session)
         await store.stop()
     }
 

@@ -18,10 +18,10 @@ import Testing
     final class Connection: DiffConnection, @unchecked Sendable {
         let files: [DiffFileSummary]
         init(_ files: [DiffFileSummary]) { self.files = files }
-        func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+        func follow(diff: SessionID, scope: DiffScope) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
             (DiffSummary(sessionID: diff, revision: 1, base: "HEAD", files: files, truncated: false), AsyncStream { _ in })
         }
-        func diffFile(session: SessionID, path: String) async throws -> DiffFile {
+        func diffFile(session: SessionID, path: String, target: DiffTarget) async throws -> DiffFile {
             let hash = files.first { $0.path == path }?.hash ?? ""
             let text = path == "package.json" ? DiffLayoutTests.longLine : "line"
             return DiffFile(sessionID: session, path: path, hash: hash, isBinary: false, tooLarge: false, hunks: [
@@ -33,10 +33,13 @@ import Testing
                 ]),
             ])
         }
-        func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob {
+        func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool, target: DiffTarget) async throws -> DiffBlob {
             throw ProtocolError(code: .notFound, message: "No such side")
         }
-        func unsubscribe(diff: SessionID) async throws {}
+        func unsubscribe(diff: SessionID, scope: DiffScope) async throws {}
+        func diffCommit(session: SessionID, sha: String) async throws -> DiffSummary {
+            throw ProtocolError(code: .notFound, message: "No commit")
+        }
     }
 
     static func summary(_ path: String, status: DiffFileStatus = .modified) -> DiffFileSummary {
@@ -277,6 +280,43 @@ import Testing
             host.layoutSubtreeIfNeeded()
             return scrollViews(in: host).contains { ($0.documentView?.frame.width ?? 0) > $0.bounds.width + 1 }
         })
+    }
+
+    // MARK: Scope menu (#1154)
+
+    @Test func aChosenCommitThatLeftTheListSendsTheTabBackToTheSession() async throws {
+        let session = start([Self.summary("a.txt")])
+        defer { Task { await session.stop() } }
+        let box = ReviewBox()
+        box.review.scope = .commit(String(repeating: "f", count: 40))
+        let commit = DiffCommit(sha: String(repeating: "a", count: 40), subject: "Add a")
+        let view = DiffSurfaceView(source: session, scopes: .init(commits: [commit], truncated: true), state: Binding(get: { [box] in box.review }, set: { [box] in box.review = $0 }))
+        let (_, window) = await render(view, width: 900, height: 400) { _ in session.files["a.txt"] != nil }
+        defer { window.close() }
+        #expect(box.review.scope == .session)
+    }
+
+    @Test func anEmptyOrUnavailableDiffStillLaysOutTheMenu() async throws {
+        let empty = start([])
+        defer { Task { await empty.stop() } }
+        let box = ReviewBox()
+        box.review.scope = .uncommitted
+        let scopes = DiffSurfaceView.Scopes(commits: [DiffCommit(sha: String(repeating: "a", count: 40), subject: "Add a")], truncated: false)
+        let (host, window) = await render(DiffSurfaceView(source: empty, scopes: scopes, state: Binding(get: { [box] in box.review }, set: { [box] in box.review = $0 })), width: 700, height: 400) { _ in
+            empty.phase == .live
+        }
+        defer { window.close() }
+        #expect(host.fittingSize.height > 0)
+        // A listed choice is kept.
+        #expect(box.review.scope == .uncommitted)
+
+        let gone = CommitDiffSource(session: Self.session, sha: String(repeating: "b", count: 40), source: { Connection([]) })
+        gone.start()
+        defer { Task { await gone.stop() } }
+        let (_, other) = await render(DiffSurfaceView(source: gone, scopes: scopes), width: 700, height: 400) { _ in
+            if case .unavailable = gone.phase { true } else { false }
+        }
+        other.close()
     }
 }
 #endif

@@ -21,7 +21,10 @@ public final class HostScope {
     public let trust: TrustCenter
     /// One `AgentSession` per agent, shared by every window showing it.
     public let agentSessions: AgentSessionRegistry
+    /// One `DiffSession` per session and scope (#1154), shared by every window showing it.
     public let diffSessions: DiffSessionRegistry
+    /// One commit's diff per session and commit (#1154), shared by every window showing it.
+    public let commitDiffs: CommitDiffRegistry
     /// One `FilesSession` per session, shared by every window showing its Files tab.
     public let filesSessions: FilesSessionRegistry
     public let portsSessions: PortsSessionRegistry
@@ -104,6 +107,7 @@ public final class HostScope {
         trust = TrustCenter(store: store)
         agentSessions = AgentSessionRegistry(store: store, warmCapacity: Self.warmSessions)
         diffSessions = DiffSessionRegistry(store: store)
+        commitDiffs = CommitDiffRegistry(store: store)
         filesSessions = FilesSessionRegistry(store: store)
         portsSessions = PortsSessionRegistry(store: store)
         filePreviews = FilePreviewRegistry(store: store)
@@ -208,6 +212,7 @@ public final class HostScope {
         providersWatch?.cancel()
         providersWatch = nil
         slotLinger.stop()
+        commitDiffs.stopWarm()
         transcriptLayouts.removeAll()
         let slots = slots
         Task { await slots.stop() }

@@ -225,8 +225,11 @@
 /// 164: `history.read` (`HistoryReadParams`) -> `historyRead` (`HistoryReadPage`, `HistoryReadEntry`, `HistoryReadTool`,
 ///     `HistoryReadRole`), `HistorySearchHit.sessionName|projectName|archived` (optional) (#1150, ADR 0037)
 /// 165: `diff.blob` (`DiffBlobParams`, `DiffBlobSide`) -> `diffBlob` (`DiffBlob`) (#1153)
+/// 166: diff scopes (#1154): `diff.subscribe|unsubscribe` take `DiffSubscribeParams` (`scope`, `DiffScope`), `diff.commit`
+///     (`DiffCommitParams`) -> `diffSummary`, `DiffSummary.scope|commit|commits|commitsTruncated` (`DiffCommit`),
+///     `DiffFileParams|DiffBlobParams.scope|commit`, `Session.startHead` (all optional)
 public enum ProtocolVersion {
-    public static let current = 165
+    public static let current = 166
     /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
     /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
     public static let minimumPeer = current

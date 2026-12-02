@@ -15,6 +15,24 @@ final class DiffUITests: PercolatorUITestCase {
         return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }
 
+    /// Picks `title` in the scope menu (#1154): a live scope by its exact title, a commit by its subject (its title is
+    /// `<short sha> <subject>`). Its items are toggles, which XCUITest reads by title only; the lookup stays inside the
+    /// menu (the app's own Session menu has items with "Session" in them).
+    private func chooseScope(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let menu = element("diff-scope-menu")
+        XCTAssertTrue(menu.waitForExistence(timeout: 10), file: file, line: line)
+        menu.click()
+        let item = menu.descendants(matching: .menuItem).matching(NSPredicate(format: "title == %@ OR title ENDSWITH %@", title, " \(title)")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no \(title) in the scope menu", file: file, line: line)
+        item.click()
+    }
+
+    private func commit(_ message: String, in repo: URL) throws {
+        try daemon.git(["add", "-A"], in: repo)
+        try daemon.git(
+            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", message], in: repo)
+    }
+
     private func waitForLabel(_ element: XCUIElement, containing text: String, file: StaticString = #filePath, line: UInt = #line) {
         // A plain Text exposes its string as `value`, a Button's as `label`.
         let expectation = XCTNSPredicateExpectation(
@@ -142,14 +160,13 @@ final class DiffUITests: PercolatorUITestCase {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let icon = seed.repo.appending(path: "icon.png")
         try Self.png(width: 32, height: 20).write(to: icon)
-        try daemon.git(["add", "icon.png"], in: seed.repo)
-        try daemon.git(
-            ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "icon"],
-            in: seed.repo)
+        try commit("icon", in: seed.repo)
         try Self.png(width: 64, height: 48).write(to: icon)
         try Data([0x00, 0xFF, 0x01, 0xFE, 0x00]).write(to: seed.repo.appending(path: "blob.bin"))
         launchApp()
         openDiff()
+        // The icon was committed after the session started: against HEAD it has a Before side.
+        chooseScope("Uncommitted")
 
         let before = element("diff-image-caption-base-icon.png")
         XCTAssertTrue(before.waitForExistence(timeout: 15), "the image card has no Before side")
@@ -212,5 +229,48 @@ final class DiffUITests: PercolatorUITestCase {
         picker.radioButtons["File"].click()
         XCTAssertTrue(waitGone(changes), "File didn't go back to the file")
         XCTAssertTrue(element("preview-name").exists)
+    }
+
+    /// #1154: the Session scope shows the session's commits with its uncommitted work, Uncommitted only the latter, and a
+    /// commit picked in the menu only its own changes.
+    func testTheScopeMenuSwitchesBetweenSessionUncommittedAndACommit() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try "feature\n".write(to: seed.repo.appending(path: "Feature.txt"), atomically: true, encoding: .utf8)
+        try commit("Add the feature", in: seed.repo)
+        try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
+        launchApp()
+        openDiff()
+        let feature = element("diff-card-Feature.txt")
+        let readme = element("diff-card-README.md")
+        XCTAssertTrue(feature.waitForExistence(timeout: 15), "the Session scope misses the committed file")
+        XCTAssertTrue(readme.waitForExistence(timeout: 10))
+        let named = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title == 'Session'"), object: element("diff-scope-menu"))
+        XCTAssertEqual(XCTWaiter().wait(for: [named], timeout: 10), .completed, "the scope menu doesn't name the Session scope")
+
+        chooseScope("Uncommitted")
+        XCTAssertTrue(waitGone(feature), "Uncommitted still shows the committed file")
+        XCTAssertTrue(readme.waitForExistence(timeout: 10))
+
+        chooseScope("Add the feature")
+        XCTAssertTrue(feature.waitForExistence(timeout: 15), "the commit's own file is missing")
+        XCTAssertTrue(waitGone(readme), "the commit shows uncommitted work")
+
+        chooseScope("Session")
+        XCTAssertTrue(readme.waitForExistence(timeout: 15))
+        XCTAssertTrue(feature.waitForExistence(timeout: 10))
+    }
+
+    /// #1154: an empty Uncommitted scope keeps the menu, so the session's commits stay one pick away.
+    func testAnEmptyScopeKeepsTheMenu() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try "feature\n".write(to: seed.repo.appending(path: "Feature.txt"), atomically: true, encoding: .utf8)
+        try commit("Add the feature", in: seed.repo)
+        launchApp()
+        openDiff()
+        XCTAssertTrue(element("diff-card-Feature.txt").waitForExistence(timeout: 15))
+        chooseScope("Uncommitted")
+        XCTAssertTrue(element("diff-empty").waitForExistence(timeout: 10))
+        chooseScope("Session")
+        XCTAssertTrue(element("diff-card-Feature.txt").waitForExistence(timeout: 15))
     }
 }

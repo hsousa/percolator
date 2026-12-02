@@ -138,7 +138,7 @@ final class RemoteFixtureConnector: DaemonConnecting, Sendable {
         let files = FilesSessionRegistry(store: rig.store)
         let agents = AgentSessionRegistry(store: rig.store)
         let terminals = TerminalSessionRegistry(store: rig.store)
-        let diff = diffs.acquire(Self.sessionA)
+        let diff = diffs.acquire(DiffSessionKey(Self.sessionA))
         let tree = files.acquire(Self.sessionA)
         let agent = agents.acquire(Self.agentA)
         let terminal = terminals.acquire(Self.terminalA)
@@ -166,7 +166,7 @@ final class RemoteFixtureConnector: DaemonConnecting, Sendable {
     @Test func aDiffAloneJoinsItsTopic() async throws {
         let rig = try await Rig.make()
         rig.store.start()
-        let diff = DiffSessionRegistry(store: rig.store).acquire(Self.sessionA)
+        let diff = DiffSessionRegistry(store: rig.store).acquire(DiffSessionKey(Self.sessionA))
         #expect(await eventually { diff.phase == .live })
         // Joined before subscribing: the daemon never had to refuse (a refuse, re-join, retry would also end live).
         #expect(rig.connector.refusals == 0)
@@ -229,7 +229,7 @@ final class RemoteFixtureConnector: DaemonConnecting, Sendable {
         #expect(await eventually { isConnected(rig.store) })
         let diffs = DiffSessionRegistry(store: rig.store)
         let files = FilesSessionRegistry(store: rig.store)
-        let diff = diffs.acquire(Self.sessionA)
+        let diff = diffs.acquire(DiffSessionKey(Self.sessionA))
         let tree = files.acquire(Self.sessionA)
         #expect(await eventually { diff.phase == .live && tree.phase == .live })
         // Joined before subscribing: the daemon never had to refuse (a refuse, re-join, retry would also end live).

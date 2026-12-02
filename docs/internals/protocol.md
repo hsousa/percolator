@@ -30,3 +30,8 @@
 - Hand-written coding `{kind, <kind>: payload}`: unknown kind / missing payload fails decode.
 - `BrowserNativeAnswer` exactly one of `index` (-1 dismissed)/`paths`/`allow` (person's choice; `false` = Chromium DENY remembered per origin)/`dismiss` (must be true; every automatic refusal, page may ask again).
 - `BrowserGeometryParams.x/y` both or neither, |v| <= 1e6.
+
+## Diff
+
+- `diff.blob` (165, #1153, `Diff.swift`): `{sessionID, path, side: base|current, sizeOnly?}` -> `diffBlob{size, data?}`; params strict; data nil over `DiffBlob.maxBytes` (= `AttachmentLimits.maxReadBytes`) or `sizeOnly`, malformed data decodes nil; missing side = `notFound`. Session-scoped (remote topic), tools denied. `DiffBlobWireTests`.
+- Diff scopes (166, #1154, `Diff.swift`): `diff.subscribe|unsubscribe` take `DiffSubscribeParams{sessionID, scope?}` (nil = `session`, same JSON as `SessionTarget`), `DiffSummary.scope` (nil = session) routes pushes per scope; `commits` (newest first, <= `DiffCommit.maxListed` 50, bad entries dropped) + `commitsTruncated` (only true); `diff.commit{sessionID, sha}` -> `diffSummary` with `commit`; `diff.file|blob` `scope?`/`commit?` (both = decode fails). A sha on the wire = `DiffCommit.isValidSHA` (40/64 lowercase hex), strict in requests, nil in models (`Session.startHead`). `DiffTarget` = the Swift-side pair. Session-scoped (remote topic), `diff.commit` tools denied. `DiffScopeWireTests`.

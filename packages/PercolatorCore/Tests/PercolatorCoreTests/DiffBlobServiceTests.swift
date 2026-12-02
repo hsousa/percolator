@@ -77,7 +77,8 @@ private final class GitRecorder: CommandRunning {
         }
 
         func blob(_ path: String, _ side: DiffBlobSide, sizeOnly: Bool = false) async throws -> DiffBlob {
-            try await service.blob(session.id, path: path, side: side, sizeOnly: sizeOnly)
+            // Against HEAD, as these files are committed after the session started (#1154: its Session scope starts earlier).
+            try await service.blob(session.id, path: path, side: side, sizeOnly: sizeOnly, target: .live(.uncommitted))
         }
 
         func expectRefused(_ path: String, _ side: DiffBlobSide, _ code: ProtocolError.Code) async {
@@ -166,7 +167,7 @@ private final class GitRecorder: CommandRunning {
         try rig.write(Self.before, to: "big.bin")
         try rig.write(Self.after, to: "small.bin")
         // A Diff tab is open: the watch holds the summary and its base.
-        let (_, events) = try await rig.service.subscribe(rig.session.id)
+        let (_, events) = try await rig.service.subscribe(rig.session.id, scope: .uncommitted)
         defer { withExtendedLifetime(events) {} }
 
         rig.git.reset()
@@ -185,7 +186,7 @@ private final class GitRecorder: CommandRunning {
         try rig.write(Self.before, to: "icon.png")
         try await GitFixture.commitAll("icon", in: rig.f.repo)
         try rig.write(Self.after, to: "icon.png")
-        let (summary, events) = try await rig.service.subscribe(rig.session.id)
+        let (summary, events) = try await rig.service.subscribe(rig.session.id, scope: .uncommitted)
         let hash = try #require(summary.files.first { $0.path == "icon.png" }).hash
 
         // Amend HEAD's icon without touching the workspace file.
@@ -246,7 +247,9 @@ private final class GitRecorder: CommandRunning {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         do {
-            _ = try await rig.service.blob(SessionID(host: ManagerFixture.host, local: "nope"), path: "a", side: .base, sizeOnly: false)
+            _ = try await rig.service.blob(
+                SessionID(host: ManagerFixture.host, local: "nope"), path: "a", side: .base, sizeOnly: false, target: .live(.session)
+            )
             Issue.record("expected notFound")
         } catch let error as ProtocolError {
             #expect(error.code == .notFound)

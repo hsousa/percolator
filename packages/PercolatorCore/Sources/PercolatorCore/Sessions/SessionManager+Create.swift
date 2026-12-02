@@ -101,6 +101,10 @@ extension SessionManager {
             }
         }
 
+        var isRoot: Bool {
+            if case .root = self { true } else { false }
+        }
+
         /// Making it runs a checkout (`git worktree add`): the slow step a `.creating` session covers (#667).
         var needsCheckout: Bool {
             switch self {
@@ -285,6 +289,8 @@ extension SessionManager {
         let pendingAttachments = try await checkPendingCreate(params, in: project.id)
         let plan = try await planWorkspace(project: project, slug: naming.slug, request: params.workspace, config: config, reserve: true)
 
+        // Where a root session's Diff tab Session scope starts (#1154); nil outside git or without commits.
+        let startHead = plan.isRoot && project.isGitRepository ? await startHead(of: projectURL) : nil
         let timestamp = now()
         var agent = Agent(id: params.agentID ?? AgentID(host: hostID), conversationID: nil, previousConversationIDs: [], provider: provider)
         agent.settings = settings
@@ -300,7 +306,8 @@ extension SessionManager {
             accountID: accountID,
             // Pending only when something will name it (no namer: `PERCOLATOR_AUTONAME=0`, or tests).
             namePending: naming.autoNaming && namer != nil ? true : nil,
-            parentID: parentID
+            parentID: parentID,
+            startHead: startHead
         )
         // A fresh id: never busy. Held until the session is ready, so an archive, prompt or terminal is refused meanwhile.
         try await beginOperation(on: session.id)
@@ -364,6 +371,13 @@ extension SessionManager {
         }
         await agents.refreshProviders()
         return SessionCreated(session: await store.session(session.id) ?? session, promptError: promptError)
+    }
+
+    /// The checkout's `HEAD` commit, a root session's `startHead` (#1154); nil without commits or on any git failure (the
+    /// session then diffs from `HEAD`, as before).
+    func startHead(of checkout: URL) async -> String? {
+        guard let commit = try? await worktrees.headCommit(of: checkout), DiffCommit.isValidSHA(commit) else { return nil }
+        return commit
     }
 
     /// The project's default provider while it is registered and can run here, else nil: a request that names no provider

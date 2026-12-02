@@ -54,7 +54,13 @@ public actor DaemonClient {
         var confirmed = false
         var held: DiffSummary?
     }
-    private var diffStreams: [SessionID: DiffSubscription] = [:]
+    /// One stream per session and scope (#1154): a window may follow a session's Session scope while another follows its
+    /// Uncommitted one.
+    private struct DiffStreamKey: Hashable {
+        let session: SessionID
+        let scope: DiffScope
+    }
+    private var diffStreams: [DiffStreamKey: DiffSubscription] = [:]
     /// The one slot-queue subscription (`DaemonClient+Slots.swift`).
     var slotStream: SlotSubscription?
     /// `slots.follow` streams by job id (`DaemonClient+SlotTimeline.swift`).
@@ -450,24 +456,25 @@ public actor DaemonClient {
 
     // MARK: Diffs
 
-    /// Follows `session`'s diff: its current summary, then a new one each time its content changes. The stream keeps only
-    /// the newest unread summary, so a slow consumer never falls behind. It ends on `unsubscribe(diff:)`, when the
-    /// connection closes or when a newer subscribe replaces it.
-    public func subscribe(diff session: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+    /// Follows `session`'s diff in `scope`: its current summary, then a new one each time its content changes. The stream
+    /// keeps only the newest unread summary, so a slow consumer never falls behind. It ends on `unsubscribe(diff:scope:)`,
+    /// when the connection closes or when a newer subscribe of the same session and scope replaces it.
+    public func subscribe(diff session: SessionID, scope: DiffScope = .session) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
         if closed { throw ClientError.connectionClosed }
+        let key = DiffStreamKey(session: session, scope: scope)
         let (stream, continuation) = AsyncStream.makeStream(of: DiffSummary.self, bufferingPolicy: .bufferingNewest(1))
         // Registered before the request so a push right behind the response isn't missed.
-        diffStreams.updateValue(DiffSubscription(continuation: continuation), forKey: session)?.continuation.finish()
+        diffStreams.updateValue(DiffSubscription(continuation: continuation), forKey: key)?.continuation.finish()
         let response: Response
         do {
-            response = try await request(.diffSubscribe(SessionTarget(sessionID: session)))
+            response = try await request(.diffSubscribe(DiffSubscribeParams(sessionID: session, scope: scope == .session ? nil : scope)))
         } catch {
-            dropDiff(session, continuation)
+            dropDiff(key, continuation)
             throw error
         }
         switch response {
         case .diffSummary(let summary):
-            guard var current = diffStreams[session], current.continuation == continuation else {
+            guard var current = diffStreams[key], current.continuation == continuation else {
                 continuation.finish() // replaced or ended while the response was in flight
                 return (summary, stream)
             }
@@ -475,47 +482,48 @@ public actor DaemonClient {
             current.confirmed = true
             let held = current.held
             current.held = nil
-            diffStreams[session] = current
+            diffStreams[key] = current
             if let held { deliverDiff(held) }
             return (summary, stream)
         case .failure(let error):
-            dropDiff(session, continuation)
+            dropDiff(key, continuation)
             throw error
         default:
-            dropDiff(session, continuation)
+            dropDiff(key, continuation)
             throw ClientError.unexpectedResponse
         }
     }
 
-    public func unsubscribe(diff session: SessionID) async throws {
-        diffStreams.removeValue(forKey: session)?.continuation.finish()
-        try await expectAccepted(.diffUnsubscribe(SessionTarget(sessionID: session)))
+    public func unsubscribe(diff session: SessionID, scope: DiffScope = .session) async throws {
+        diffStreams.removeValue(forKey: DiffStreamKey(session: session, scope: scope))?.continuation.finish()
+        try await expectAccepted(.diffUnsubscribe(DiffSubscribeParams(sessionID: session, scope: scope == .session ? nil : scope)))
     }
 
-    /// One changed file's hunks. Fails with `notFound` once the file has no changes.
-    public func diffFile(session: SessionID, path: String) async throws -> DiffFile {
-        switch try await request(.diffFile(DiffFileParams(sessionID: session, path: path))) {
+    /// One changed file's hunks in `target`'s diff. Fails with `notFound` once the file has no changes there.
+    public func diffFile(session: SessionID, path: String, target: DiffTarget = .live(.session)) async throws -> DiffFile {
+        switch try await request(.diffFile(DiffFileParams(sessionID: session, path: path, scope: target.scope, commit: target.commit))) {
         case .diffFile(let file): return file
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }
     }
 
-    private func dropDiff(_ session: SessionID, _ continuation: AsyncStream<DiffSummary>.Continuation) {
+    private func dropDiff(_ key: DiffStreamKey, _ continuation: AsyncStream<DiffSummary>.Continuation) {
         continuation.finish()
-        if let current = diffStreams[session], current.continuation == continuation { diffStreams[session] = nil }
+        if let current = diffStreams[key], current.continuation == continuation { diffStreams[key] = nil }
     }
 
     private func deliverDiff(_ summary: DiffSummary) {
-        guard var subscription = diffStreams[summary.sessionID] else { return }
+        let key = DiffStreamKey(session: summary.sessionID, scope: summary.scope ?? .session)
+        guard var subscription = diffStreams[key] else { return }
         guard subscription.confirmed else {
             if summary.revision > (subscription.held?.revision ?? 0) { subscription.held = summary }
-            diffStreams[summary.sessionID] = subscription
+            diffStreams[key] = subscription
             return
         }
         guard summary.revision > subscription.revision else { return }
         subscription.revision = summary.revision
-        diffStreams[summary.sessionID] = subscription
+        diffStreams[key] = subscription
         subscription.continuation.yield(summary)
     }
 

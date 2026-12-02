@@ -480,6 +480,10 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     /// A daemon-set grant: this session's plans are approved without asking (`PlanApproval.allow`, most specific layer).
     /// Set only by the daemon (a scheduled run, #383), never by a request. Added in 152 (#1069).
     public var spawnGrant: PlanApproval?
+    /// A root session's `HEAD` commit when it was created (#1154): its Diff tab's Session scope starts there. Nil for a
+    /// worktree session (its base ref's merge-base), a repository without commits, or a session made before 166. Set only
+    /// by the daemon; anything but a full commit id (`DiffCommit.isValidSHA`) decodes nil. Added in 166.
+    public var startHead: String?
 
     public init(
         id: SessionID,
@@ -504,7 +508,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         parentID: SessionID? = nil,
         xcode: String? = nil,
         plan: SpawnPlan? = nil,
-        spawnGrant: PlanApproval? = nil
+        spawnGrant: PlanApproval? = nil,
+        startHead: String? = nil
     ) {
         self.id = id
         self.projectID = projectID
@@ -529,11 +534,12 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.xcode = xcode
         self.plan = plan
         self.spawnGrant = spawnGrant
+        self.startHead = startHead
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, outcome, parentID, xcode, plan, spawnGrant
+            simulatorTabs, previewTabs, outcome, parentID, xcode, plan, spawnGrant, startHead
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -563,6 +569,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         // A `spawnBudget` (123-151, ADR 0023) is ignored.
         plan = (try? container.decodeIfPresent(SpawnPlan.self, forKey: .plan)) ?? nil
         spawnGrant = (try? container.decodeIfPresent(PlanApproval.self, forKey: .spawnGrant)) ?? nil
+        startHead = ((try? container.decodeIfPresent(String.self, forKey: .startHead)) ?? nil).flatMap { DiffCommit.isValidSHA($0) ? $0 : nil }
     }
 }
 

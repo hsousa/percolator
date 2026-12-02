@@ -72,9 +72,9 @@ public struct DiffFileKey: Hashable, Sendable {
     }
 }
 
-/// One window's review of one session's diff (#1152): navigator shown, Wrap Lines, folded folders, cards collapsed or
-/// expanded by hand and Viewed marks (both keyed by path and hash, so an edit resets them), and a file to scroll to.
-/// Lives in the window's scene model, never on the daemon. Pure.
+/// One window's review of one session's diff (#1152): the scope shown (#1154), navigator shown, Wrap Lines, folded
+/// folders, cards collapsed or expanded by hand and Viewed marks (both per scope, keyed by path and hash, so an edit
+/// resets them), and a file to scroll to. Lives in the window's scene model, never on the daemon. Pure.
 public struct DiffReviewState: Equatable, Sendable {
     public enum NavigatorMode: Equatable, Sendable {
         case hidden
@@ -94,9 +94,26 @@ public struct DiffReviewState: Equatable, Sendable {
     public var collapsedFolders: Set<String> = []
     /// A file to bring into view (Open in Diff, a navigator pick, ⌥↓); the surface clears it once scrolled.
     public var scrollTarget: String?
-    /// true: expanded by hand; false: collapsed by hand.
-    private var handSet: [DiffFileKey: Bool] = [:]
-    private var viewed: Set<DiffFileKey> = []
+    /// What the tab shows (#1154); the marks below are the shown scope's.
+    public var scope: DiffScopeChoice = .session
+    private var marks: [DiffScopeChoice: Marks] = [:]
+
+    /// One scope's hand-set cards and Viewed marks.
+    private struct Marks: Equatable, Sendable {
+        /// true: expanded by hand; false: collapsed by hand.
+        var handSet: [DiffFileKey: Bool] = [:]
+        var viewed: Set<DiffFileKey> = []
+    }
+
+    private var handSet: [DiffFileKey: Bool] {
+        get { marks[scope]?.handSet ?? [:] }
+        set { marks[scope, default: Marks()].handSet = newValue }
+    }
+
+    private var viewed: Set<DiffFileKey> {
+        get { marks[scope]?.viewed ?? [] }
+        set { marks[scope, default: Marks()].viewed = newValue }
+    }
 
     public init(wrapLines: Bool = false) {
         self.wrapLines = wrapLines
@@ -156,11 +173,29 @@ public struct DiffReviewState: Equatable, Sendable {
         return nil
     }
 
-    /// Drops marks of files that changed or left the diff.
+    /// Drops the shown scope's marks of files that changed or left its diff.
     public mutating func prune(keeping files: [DiffFileSummary]) {
+        guard marks[scope] != nil else { return }
         let live = Set(files.map(DiffFileKey.init))
         handSet = handSet.filter { live.contains($0.key) }
         viewed = viewed.intersection(live)
+    }
+
+    /// Open in Diff (Files tab, transcript): brings `path` into view on the Session scope, the one whose files the Files
+    /// marks and the transcript's edits are (#1154: another scope may not list it, and the target would be dropped).
+    public mutating func openInDiff(_ path: String) {
+        scope = .session
+        scrollTarget = path
+    }
+
+    /// The session's commits changed (#1154): marks of commits no longer listed go, and a chosen one that left the list
+    /// hands the tab back to the Session scope.
+    public mutating func keepCommits(_ commits: [DiffCommit]) {
+        let listed = Set(commits.map(\.sha))
+        marks = marks.filter { key, _ in
+            if case .commit(let sha) = key { listed.contains(sha) } else { true }
+        }
+        if case .commit(let sha) = scope, !listed.contains(sha) { scope = .session }
     }
 
     /// ⌥↓ / ⌥↑: the file `offset` away in `order`, nil past either end. From no (or an unknown) file: the first.

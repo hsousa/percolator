@@ -57,25 +57,108 @@ public struct DiffFileSummary: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// What a live diff covers (#1154). Nil on the wire = `session`. Strict in requests: an unknown value fails them.
+public enum DiffScope: String, Codable, Hashable, Sendable {
+    /// Since the session started: committed and uncommitted work. A worktree's merge-base with its base ref; a root
+    /// session's recorded start (`Session.startHead`), else `HEAD`.
+    case session
+    /// The working tree against `HEAD`.
+    case uncommitted
+}
+
+/// Which diff a file or blob read comes from (#1154): a live scope, or one commit of the session's list. Not on the wire
+/// itself: requests carry it as `scope`/`commit`.
+public enum DiffTarget: Hashable, Sendable {
+    case live(DiffScope)
+    case commit(String)
+
+    /// A request's `scope`/`commit` (the decoder refuses both together).
+    public init(scope: DiffScope?, commit: String?) {
+        self = commit.map(DiffTarget.commit) ?? .live(scope ?? .session)
+    }
+
+    /// The request's `scope`: nil for the default `session` and for a commit.
+    public var scope: DiffScope? {
+        if case .live(let scope) = self, scope != .session { scope } else { nil }
+    }
+
+    /// The request's `commit`.
+    public var commit: String? {
+        if case .commit(let sha) = self { sha } else { nil }
+    }
+}
+
+/// One commit made since the session's base (#1154): newest first in `DiffSummary.commits`.
+public struct DiffCommit: Codable, Hashable, Sendable, Identifiable {
+    /// Most commits a summary lists; `DiffSummary.commitsTruncated` says there were more.
+    public static let maxListed = 50
+
+    /// The full commit id (`isValidSHA`).
+    public var sha: String
+    /// The first line of its message, daemon-cleaned (`DeviceName.cleaned`).
+    public var subject: String
+
+    public var id: String { sha }
+
+    public init(sha: String, subject: String) {
+        self.sha = sha
+        self.subject = subject
+    }
+
+    /// A full lowercase commit id: 40 hex digits (SHA-1) or 64 (SHA-256 repositories). Nothing else names a commit on the
+    /// wire, so no revision syntax (`HEAD~1`, `a..b`, an option) can reach git through it.
+    public static func isValidSHA(_ sha: String) -> Bool {
+        (sha.utf8.count == 40 || sha.utf8.count == 64) && sha.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
+    }
+
+    private enum CodingKeys: String, CodingKey { case sha, subject }
+
+    /// Fails on a sha `isValidSHA` refuses (the summary drops that entry); a missing subject is empty.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sha = try container.decode(String.self, forKey: .sha)
+        guard Self.isValidSHA(sha) else {
+            throw DecodingError.dataCorruptedError(forKey: .sha, in: container, debugDescription: "Not a commit id")
+        }
+        subject = (try? container.decodeIfPresent(String.self, forKey: .subject)) ?? ""
+    }
+}
+
 /// A session's changed files as of `revision` (a per-session counter that only grows while the daemon runs).
 public struct DiffSummary: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var revision: UInt64
-    /// What the diff is against: the short merge-base id for a worktree, "HEAD" for a root session.
+    /// What the diff is against: a short commit id, "HEAD", or "empty" (no commits yet).
     public var base: String?
     public var files: [DiffFileSummary]
     /// The daemon cut the list at its file cap.
     public var truncated: Bool
+    /// The live scope this summary is of; nil = `session` (and every `diff.commit` answer). Added in 166 (#1154).
+    public var scope: DiffScope?
+    /// Set on a `diff.commit` answer: the commit whose changes these are (against its first parent). Added in 166.
+    public var commit: String?
+    /// The commits since the session's base, newest first, at most `DiffCommit.maxListed`; nil = none (and on a commit's
+    /// own summary). Malformed entries are dropped. Added in 166.
+    public var commits: [DiffCommit]?
+    /// More commits than `commits` lists; only `true` is sent. Added in 166.
+    public var commitsTruncated: Bool?
 
-    public init(sessionID: SessionID, revision: UInt64, base: String?, files: [DiffFileSummary], truncated: Bool) {
+    public init(
+        sessionID: SessionID, revision: UInt64, base: String?, files: [DiffFileSummary], truncated: Bool, scope: DiffScope? = nil,
+        commit: String? = nil, commits: [DiffCommit]? = nil, commitsTruncated: Bool = false
+    ) {
         self.sessionID = sessionID
         self.revision = revision
         self.base = base
         self.files = files
         self.truncated = truncated
+        self.scope = scope
+        self.commit = commit
+        self.commits = commits.flatMap { $0.isEmpty ? nil : $0 }
+        self.commitsTruncated = commitsTruncated ? true : nil
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, revision, base, files, truncated }
+    private enum CodingKeys: String, CodingKey { case sessionID, revision, base, files, truncated, scope, commit, commits, commitsTruncated }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,11 +167,73 @@ public struct DiffSummary: Codable, Hashable, Sendable {
         base = try container.decodeIfPresent(String.self, forKey: .base)
         files = try container.decodeIfPresent([DiffFileSummary].self, forKey: .files) ?? []
         truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
+        scope = (try? container.decodeIfPresent(DiffScope.self, forKey: .scope)) ?? nil
+        commit = ((try? container.decodeIfPresent(String.self, forKey: .commit)) ?? nil).flatMap { DiffCommit.isValidSHA($0) ? $0 : nil }
+        let listed = ((try? container.decodeIfPresent([LossyDiffCommit].self, forKey: .commits)) ?? nil)?.compactMap(\.value)
+        commits = listed.flatMap { $0.isEmpty ? nil : $0 }
+        commitsTruncated = (try? container.decodeIfPresent(Bool.self, forKey: .commitsTruncated)) == true ? true : nil
     }
 
-    /// Same base, files and truncation, ignoring `revision`: whether anything a person could see changed.
+    /// Same base, files, truncation and commits, ignoring `revision`: whether anything a person could see changed.
     public func sameContent(as other: DiffSummary) -> Bool {
-        base == other.base && files == other.files && truncated == other.truncated
+        base == other.base && files == other.files && truncated == other.truncated && commits == other.commits
+            && commitsTruncated == other.commitsTruncated
+    }
+}
+
+/// One `commits` entry that may not decode.
+private struct LossyDiffCommit: Decodable {
+    let value: DiffCommit?
+
+    init(from decoder: any Decoder) throws {
+        value = try? DiffCommit(from: decoder)
+    }
+}
+
+/// `diff.subscribe` / `diff.unsubscribe`: a session's live diff in one scope (nil = `session`). Same JSON as a
+/// `SessionTarget` when the scope is nil. Strict: an unknown scope fails the request. Scope added in 166 (#1154).
+public struct DiffSubscribeParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var scope: DiffScope?
+
+    public init(sessionID: SessionID, scope: DiffScope? = nil) {
+        self.sessionID = sessionID
+        self.scope = scope
+    }
+}
+
+/// `diff.commit`: one commit from the session's `commits` list, as a summary of its changes against its first parent (the
+/// empty tree for a root commit). A sha not in that list is `notFound`. Strict: a sha `DiffCommit.isValidSHA` refuses
+/// fails the request. Added in 166 (#1154). Result: `.diffSummary`.
+public struct DiffCommitParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var sha: String
+
+    public init(sessionID: SessionID, sha: String) {
+        self.sessionID = sessionID
+        self.sha = sha
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, sha }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        sha = try container.decode(String.self, forKey: .sha)
+        guard DiffCommit.isValidSHA(sha) else {
+            throw DecodingError.dataCorruptedError(forKey: .sha, in: container, debugDescription: "Not a commit id")
+        }
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// A request's optional `commit` (#1154): absent is nil, anything `DiffCommit.isValidSHA` refuses fails the request.
+    func decodeDiffCommit(forKey key: Key) throws -> String? {
+        guard let sha = try decodeIfPresent(String.self, forKey: key) else { return nil }
+        guard DiffCommit.isValidSHA(sha) else {
+            throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Not a commit id")
+        }
+        return sha
     }
 }
 
@@ -159,24 +304,46 @@ public struct DiffFile: Codable, Hashable, Sendable {
 public enum DiffBlobSide: String, Codable, Hashable, Sendable {
     /// The file at the diff's base (`oldPath` for a rename).
     case base
-    /// The file in the workspace now.
+    /// The file in the workspace now (in a commit's diff: the file in that commit).
     case current
 }
 
 /// `diff.blob`: one side of a file in the session's diff summary. A side the file has none of (an added file's base, a
 /// deleted file's current) is `notFound`. Strict: an unknown `side` fails the request. Added in 165 (#1153).
+/// `scope`/`commit` (166, #1154): which diff, as `DiffFileParams`.
 public struct DiffBlobParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var path: String
     public var side: DiffBlobSide
     /// True: answer the size only, no bytes (a binary row's size change). Omitted when false.
     public var sizeOnly: Bool?
+    public var scope: DiffScope?
+    public var commit: String?
 
-    public init(sessionID: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool = false) {
+    public init(
+        sessionID: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool = false, scope: DiffScope? = nil, commit: String? = nil
+    ) {
+        self.scope = scope
+        self.commit = commit
         self.sessionID = sessionID
         self.path = path
         self.side = side
         self.sizeOnly = sizeOnly ? true : nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, path, side, sizeOnly, scope, commit }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        path = try container.decode(String.self, forKey: .path)
+        side = try container.decode(DiffBlobSide.self, forKey: .side)
+        sizeOnly = try container.decodeIfPresent(Bool.self, forKey: .sizeOnly)
+        scope = try container.decodeIfPresent(DiffScope.self, forKey: .scope)
+        commit = try container.decodeDiffCommit(forKey: .commit)
+        guard scope == nil || commit == nil else {
+            throw DecodingError.dataCorruptedError(forKey: .commit, in: container, debugDescription: "A scope or a commit, not both")
+        }
     }
 }
 

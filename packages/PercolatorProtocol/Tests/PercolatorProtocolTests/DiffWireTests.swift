@@ -69,8 +69,8 @@ import Testing
         let project = ProjectID(host: Self.host, local: "p")
         let requests: [Request] = [
             .sessionMarkSeen(SessionTarget(sessionID: Self.session)),
-            .diffSubscribe(SessionTarget(sessionID: Self.session)),
-            .diffUnsubscribe(SessionTarget(sessionID: Self.session)),
+            .diffSubscribe(DiffSubscribeParams(sessionID: Self.session)),
+            .diffUnsubscribe(DiffSubscribeParams(sessionID: Self.session)),
             .diffFile(DiffFileParams(sessionID: Self.session, path: "A.swift")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .set(.string("#112233")))),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),

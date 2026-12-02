@@ -42,7 +42,7 @@ import PercolatorClient
         let session = try await rig.session(client)
 
         #expect(try await client.request(.filesSubscribe(SessionTarget(sessionID: session.id))) == .accepted)
-        guard case .diffSummary = try await client.request(.diffSubscribe(SessionTarget(sessionID: session.id))) else {
+        guard case .diffSummary = try await client.request(.diffSubscribe(DiffSubscribeParams(sessionID: session.id))) else {
             Issue.record("expected diffSummary"); return
         }
         #expect(await rig.daemon.files.watchCount() == 1)

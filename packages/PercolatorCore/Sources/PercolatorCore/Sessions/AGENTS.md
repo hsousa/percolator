@@ -15,6 +15,7 @@
 - A child's report, new request, crash or detach prompts its parent as `TurnKind.childEvent` (info-notice row, never a user message); events wait in memory, batch while the parent runs. Read `docs/internals/session-spawn.md` (Child events, Session messages #701) before changing delivery, wording, drops, the hop guard or held messages. `detachSession` calls `noteChildDetached`; any new code clearing `parentID` must too.
 
 ## Create (#667)
+- `Session.startHead` (#1154): a root session's HEAD at create (nil outside git/without commits); a fork into the root keeps a root source's, else records HEAD; worktrees none. Never changed after.
 - A checkout plan (`.newWorktree`/`.existingBranch`) is inserted `.creating` (planned workspace) before `git worktree add`, inside the per-project create slot; root/existing-worktree insert `.idle`. The new id's operation guard is held until the `.idle` upsert (archive/rename/terminal -> `sessionBusy`), released before the first prompt. Failed checkout -> `StateStore.removeSession` (`session.removed`, the ONLY session delete; drops memory + publishes even when the row delete fails). `reconcile` (startup only): `.creating` -> removed; its folder, if present, removed with the branch when `baseRef != nil` (folder exists = `-b` made the branch); no folder -> branch kept (may be the person's).
 
 ## Worktree pool (#748, ADR 0015)

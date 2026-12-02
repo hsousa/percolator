@@ -1,14 +1,16 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// The Diff tab's own bar (#1152, not the window toolbar): navigator toggle, `N files +A −D`, `compared with <base>`
-/// (dropped when narrow), `X of N viewed` (a click goes to the next file not viewed) and Wrap Lines (icon only when narrow).
+/// The Diff tab's own bar (#1152, not the window toolbar): navigator toggle, the scope menu (#1154), `N files +A −D`,
+/// `compared with <base>` (dropped when narrow), `X of N viewed` (a click goes to the next file not viewed) and Wrap Lines
+/// (icon only when narrow).
 struct DiffBar: View {
     /// Below this tab width the base is dropped and Wrap Lines shows as an icon.
     static let narrowWidth: CGFloat = 560
 
     let files: [DiffFileSummary]
     let base: String?
+    let scopes: DiffSurfaceView.Scopes?
     @Binding var state: DiffReviewState
     let width: CGFloat
     let onNextNotViewed: () -> Void
@@ -28,6 +30,10 @@ struct DiffBar: View {
             .help(Text(shown ? "Hide Files" : "Show Files", bundle: .module))
             .accessibilityLabel(Text(shown ? "Hide Files" : "Show Files", bundle: .module))
             .accessibilityIdentifier("diff-navigator-toggle")
+
+            if let scopes {
+                DiffScopeMenu(choice: $state.scope, commits: scopes.commits, truncated: scopes.truncated)
+            }
 
             Text(verbatim: DiffPresentation.fileCount(files.count))
                 .fontWeight(.semibold)

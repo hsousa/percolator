@@ -52,6 +52,12 @@ extension SessionManager {
             await discardForkWorktree(workspace, repository: projectURL)
             throw error
         }
+        // A fork into the root keeps its root source's start (the same work goes on); one from a worktree starts now (#1154).
+        let startHead: String? = switch (workspace, source.workspace) {
+        case (.root, .root): source.startHead
+        case (.root, _): await startHead(of: projectURL)
+        default: nil
+        }
         let timestamp = now()
         let forked = Agent(
             id: forkedID, conversationID: conversationID, previousConversationIDs: [], settings: agent.settings,
@@ -59,7 +65,7 @@ extension SessionManager {
         )
         let session = Session(
             id: SessionID(host: hostID), projectID: project.id, name: name, workspace: workspace, status: .idle, agents: [forked],
-            createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID, xcode: source.xcode
+            createdAt: timestamp, lastActivityAt: timestamp, accountID: source.accountID, xcode: source.xcode, startHead: startHead
         )
         // Before the insert publishes the fork: a prompt sent the moment it appears must find its open conversation.
         await agents.conversations.fork(

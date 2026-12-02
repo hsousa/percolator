@@ -43,14 +43,14 @@ private struct Rig {
 
 @Suite(.timeLimit(.minutes(1))) struct DiffServiceTests {
     /// #728: a watch shares its newest summary with `GitStatusService` from the subscribe on, and takes it back when the
-    /// last subscriber goes or the session is forgotten.
+    /// last subscriber goes or the session is forgotten. A root session's shared watch is its uncommitted one (#1154).
     @Test func aWatchSharesItsNewestSummaryUntilItEnds() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let session = try await rig.f.rootSession()
         var changes = rig.summaries.changes().makeAsyncIterator()
         do {
-            let (summary, events) = try await rig.service.subscribe(session.id)
+            let (summary, events) = try await rig.service.subscribe(session.id, scope: .uncommitted)
             #expect(rig.summaries.summary(session.id) == summary)
             #expect(await changes.next() == session.id)
 
@@ -65,7 +65,7 @@ private struct Rig {
         #expect(rig.summaries.summary(session.id) == nil)
         #expect(await changes.next() == session.id)
 
-        let (summary, kept) = try await rig.service.subscribe(session.id)
+        let (summary, kept) = try await rig.service.subscribe(session.id, scope: .uncommitted)
         #expect(rig.summaries.summary(session.id) == summary)
         await rig.service.forget([session.id])
         #expect(rig.summaries.summary(session.id) == nil)
@@ -143,7 +143,8 @@ private struct Rig {
         let (summary, _) = try await rig.service.subscribe(session.id)
         #expect(summary.sessionID == session.id)
         #expect(summary.revision == 1)
-        #expect(summary.base == "HEAD")
+        // A root session's Session scope starts at the HEAD it recorded (#1154).
+        #expect(summary.base == session.startHead.map { String($0.prefix(7)) })
         #expect(summary.files.map(\.path) == ["New.txt"])
     }
 

@@ -155,14 +155,15 @@ import PercolatorProtocol
         let source = FakeDiffConnection()
         let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
         source.enqueue(.stream(Self.summary(1, files: []), events))
-        let registry = DiffSessionRegistry { id in DiffSession(session: id, source: { source }, sleep: { _ in }) }
-        let first = registry.acquire(Self.session)
-        let second = registry.acquire(Self.session)
+        let registry = DiffSessionRegistry { key in DiffSession(session: key.session, scope: key.scope, source: { source }, sleep: { _ in }) }
+        let key = DiffSessionKey(Self.session)
+        let first = registry.acquire(key)
+        let second = registry.acquire(key)
         #expect(first === second)
-        #expect(registry.useCount(of: Self.session) == 2)
-        registry.release(Self.session)
-        #expect(registry.useCount(of: Self.session) == 1)
-        registry.release(Self.session)
+        #expect(registry.useCount(of: key) == 2)
+        registry.release(key)
+        #expect(registry.useCount(of: key) == 1)
+        registry.release(key)
         continuation.finish()
         _ = await waitFor { source.unsubscribes != 0 }
         #expect(source.unsubscribes == 1)
@@ -260,5 +261,38 @@ import PercolatorProtocol
         #expect(connection.blobCalls == ["base:a", "base:b", "base:a"])
         continuation.finish()
         await session.stop()
+    }
+
+    // MARK: Scopes (#1154)
+
+    @Test func anUncommittedSessionFollowsReadsAndLeavesItsOwnScope() async {
+        let source = FakeDiffConnection()
+        source.fileResults["a"] = Self.file("a", hash: "h1")
+        source.blobResults["current:a"] = DiffBlob(sessionID: Self.session, path: "a", side: .current, size: 1, data: Data([1]))
+        let (events, continuation) = AsyncStream.makeStream(of: DiffSummary.self)
+        source.enqueue(.stream(Self.summary(1, files: [("a", "h1")]), events))
+        let session = DiffSession(session: Self.session, scope: .uncommitted, source: { source }, sleep: { _ in })
+        session.start()
+        await waitUntil { session.phase == .live }
+        await session.load("a")
+        _ = try? await session.blob("a", side: .current, sizeOnly: false)
+        continuation.finish()
+        await session.stop()
+        #expect(source.followScopes == [.uncommitted])
+        #expect(source.fileTargets == [.live(.uncommitted)])
+        #expect(source.blobTargets == [.live(.uncommitted)])
+        #expect(source.unsubscribeScopes == [.uncommitted])
+    }
+
+    @Test func aRegistryKeepsOneSessionPerScope() {
+        let source = FakeDiffConnection()
+        let registry = DiffSessionRegistry { key in DiffSession(session: key.session, scope: key.scope, source: { source }, sleep: { _ in }) }
+        let whole = registry.acquire(DiffSessionKey(Self.session))
+        let uncommitted = registry.acquire(DiffSessionKey(Self.session, scope: .uncommitted))
+        #expect(whole !== uncommitted)
+        #expect(whole.scope == .session)
+        #expect(uncommitted.scope == .uncommitted)
+        registry.release(DiffSessionKey(Self.session))
+        registry.release(DiffSessionKey(Self.session, scope: .uncommitted))
     }
 }

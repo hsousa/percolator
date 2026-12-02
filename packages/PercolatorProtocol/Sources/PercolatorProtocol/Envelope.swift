@@ -151,11 +151,14 @@ public enum Request: Sendable, Equatable {
     case terminalResize(TerminalResizeParams)
     case terminalSubscribe(TerminalSubscribeParams)
     case terminalUnsubscribe(TerminalTarget)
-    case diffSubscribe(SessionTarget)
-    case diffUnsubscribe(SessionTarget)
+    /// `scope` added in 166 (#1154).
+    case diffSubscribe(DiffSubscribeParams)
+    case diffUnsubscribe(DiffSubscribeParams)
     case diffFile(DiffFileParams)
     /// One side of a changed file, size and bytes. Added in 165 (#1153). Result: .diffBlob.
     case diffBlob(DiffBlobParams)
+    /// One listed commit's changes. Added in 166 (#1154). Result: .diffSummary.
+    case diffCommit(DiffCommitParams)
     /// Added in 48 (#226). Result: .fileListing.
     case filesList(FilePathParams)
     /// Added in 48 (#226). Result: .fileContent.
@@ -398,6 +401,7 @@ public enum Request: Sendable, Equatable {
         case .diffUnsubscribe: "diff.unsubscribe"
         case .diffFile: "diff.file"
         case .diffBlob: "diff.blob"
+        case .diffCommit: "diff.commit"
         case .filesList: "files.list"
         case .filesRead: "files.read"
         case .filesSearch: "files.search"
@@ -582,6 +586,7 @@ public enum Request: Sendable, Equatable {
         case .diffUnsubscribe(let params): try container.encode(params, forKey: key)
         case .diffFile(let params): try container.encode(params, forKey: key)
         case .diffBlob(let params): try container.encode(params, forKey: key)
+        case .diffCommit(let params): try container.encode(params, forKey: key)
         case .filesList(let params), .filesRead(let params): try container.encode(params, forKey: key)
         case .filesSearch(let params): try container.encode(params, forKey: key)
         case .filesSubscribe(let params), .filesUnsubscribe(let params): try container.encode(params, forKey: key)
@@ -738,10 +743,11 @@ public enum Request: Sendable, Equatable {
         case "terminal.resize": .terminalResize(try container.decode(TerminalResizeParams.self, forKey: key))
         case "terminal.subscribe": .terminalSubscribe(try container.decode(TerminalSubscribeParams.self, forKey: key))
         case "terminal.unsubscribe": .terminalUnsubscribe(try container.decode(TerminalTarget.self, forKey: key))
-        case "diff.subscribe": .diffSubscribe(try container.decode(SessionTarget.self, forKey: key))
-        case "diff.unsubscribe": .diffUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
+        case "diff.subscribe": .diffSubscribe(try container.decode(DiffSubscribeParams.self, forKey: key))
+        case "diff.unsubscribe": .diffUnsubscribe(try container.decode(DiffSubscribeParams.self, forKey: key))
         case "diff.file": .diffFile(try container.decode(DiffFileParams.self, forKey: key))
         case "diff.blob": .diffBlob(try container.decode(DiffBlobParams.self, forKey: key))
+        case "diff.commit": .diffCommit(try container.decode(DiffCommitParams.self, forKey: key))
         case "files.list": .filesList(try container.decode(FilePathParams.self, forKey: key))
         case "files.read": .filesRead(try container.decode(FilePathParams.self, forKey: key))
         case "files.search": .filesSearch(try container.decode(FileSearchParams.self, forKey: key))

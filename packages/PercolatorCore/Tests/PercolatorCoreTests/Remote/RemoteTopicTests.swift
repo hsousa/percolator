@@ -102,11 +102,13 @@ actor FakeTerminals: TerminalAttaching {
 
         expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))))
         expectRefused(try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))))
-        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .base))))
+        expectRefused(try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionA, sha: String(repeating: "a", count: 40)))))
+        expectRefused(try await peer.request(.diffFile(DiffFileParams(sessionID: Self.sessionA, path: "a", commit: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
         #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
@@ -132,7 +134,7 @@ actor FakeTerminals: TerminalAttaching {
         guard case .terminalStream = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1))) else {
             Issue.record("expected terminalStream"); return
         }
-        guard case .diffSummary = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+        guard case .diffSummary = try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))) else {
             Issue.record("expected diffSummary"); return
         }
         #expect(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))) == .accepted)
@@ -147,6 +149,10 @@ actor FakeTerminals: TerminalAttaching {
         if case .failure(let blobError) = try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .current))) {
             #expect(blobError.code != .notSubscribed)
         }
+        // #1154: and so does `diff.commit`.
+        if case .failure(let commitError) = try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionA, sha: String(repeating: "a", count: 40)))) {
+            #expect(commitError.code != .notSubscribed)
+        }
         #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "/tmp/a.md"))) == .accepted)
         await rig.files.change("/tmp/a.md", .deleted)
         guard case .fileChanged(let fileChange)? = await peer.next() else { Issue.record("expected a file push"); return }
@@ -156,8 +162,9 @@ actor FakeTerminals: TerminalAttaching {
         #expect(ports.sessionID == Self.sessionA)
         // Another session stays closed.
         expectRefused(try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentB))))
-        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))))
+        expectRefused(try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionB))))
         expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionB, path: "a.png", side: .base))))
+        expectRefused(try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionB, sha: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionB))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionB))))
         await rig.f.finish()
@@ -170,7 +177,7 @@ actor FakeTerminals: TerminalAttaching {
         _ = try await peer.request(.sub(.session(Self.sessionA)))
         _ = try await peer.request(.agentSubscribe(AgentTarget(agentID: Self.agentA)))
         _ = try await peer.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminalA, streamID: 1)))
-        _ = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA)))
+        _ = try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA)))
         _ = try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA)))
         #expect(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))) == .accepted)
         _ = try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA)))
@@ -192,7 +199,7 @@ actor FakeTerminals: TerminalAttaching {
         guard case .response(let answered, _)? = await peer.next() else { Issue.record("expected the next envelope to be the answer"); return }
         #expect(answered == id)
         // And the topic is gone: subscribing is refused again.
-        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.portsSubscribe(SessionTarget(sessionID: Self.sessionA))))
@@ -206,12 +213,12 @@ actor FakeTerminals: TerminalAttaching {
         #expect(try await peer.request(.unsub(topic)) == .accepted) // never subscribed
         #expect(try await peer.request(.sub(topic)) == .accepted)
         #expect(try await peer.request(.sub(topic)) == .accepted)
-        guard case .diffSummary = try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+        guard case .diffSummary = try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))) else {
             Issue.record("expected diffSummary"); return
         }
         #expect(try await peer.request(.unsub(topic)) == .accepted)
         #expect(try await peer.request(.unsub(topic)) == .accepted)
-        expectRefused(try await peer.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await peer.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))))
         await rig.f.finish()
     }
 
@@ -221,15 +228,15 @@ actor FakeTerminals: TerminalAttaching {
         let first = try await rig.remote(key: key)
         let other = try await rig.remote(source: "10.0.0.2")
         #expect(try await first.request(.sub(.session(Self.sessionA))) == .accepted)
-        expectRefused(try await other.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await other.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))))
 
         // The same device reconnecting starts with no topics until it re-sends them.
         first.transport.cancel()
         #expect(await pollUntil { rig.f.server.connectionCount == 1 })
         let again = try await rig.remote(key: key)
-        expectRefused(try await again.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))))
+        expectRefused(try await again.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))))
         #expect(try await again.request(.sub(.session(Self.sessionA))) == .accepted)
-        guard case .diffSummary = try await again.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionA))) else {
+        guard case .diffSummary = try await again.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))) else {
             Issue.record("expected diffSummary"); return
         }
         await rig.f.finish()
@@ -267,7 +274,7 @@ actor FakeTerminals: TerminalAttaching {
         guard case .conversation = try await local.request(.agentSubscribe(AgentTarget(agentID: Self.agentA))) else {
             Issue.record("expected conversation"); return
         }
-        guard case .diffSummary = try await local.request(.diffSubscribe(SessionTarget(sessionID: Self.sessionB))) else {
+        guard case .diffSummary = try await local.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionB))) else {
             Issue.record("expected diffSummary"); return
         }
         #expect(try await local.request(.sub(.session(Self.sessionA))) == .accepted)

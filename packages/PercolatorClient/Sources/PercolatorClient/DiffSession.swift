@@ -2,28 +2,43 @@ import Foundation
 import Observation
 import PercolatorProtocol
 
-/// What `DiffSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
+/// What `DiffSession` and `CommitDiffSource` need from a daemon connection. `DaemonClient` is the real one; tests script
+/// their own.
 public protocol DiffConnection: Sendable {
-    func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>)
-    func diffFile(session: SessionID, path: String) async throws -> DiffFile
-    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob
-    func unsubscribe(diff: SessionID) async throws
+    func follow(diff: SessionID, scope: DiffScope) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>)
+    func diffFile(session: SessionID, path: String, target: DiffTarget) async throws -> DiffFile
+    func diffBlob(session: SessionID, path: String, side: DiffBlobSide, sizeOnly: Bool, target: DiffTarget) async throws -> DiffBlob
+    func diffCommit(session: SessionID, sha: String) async throws -> DiffSummary
+    func unsubscribe(diff: SessionID, scope: DiffScope) async throws
 }
 
 extension DaemonClient: DiffConnection {
-    public func follow(diff: SessionID) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
-        try await subscribe(diff: diff)
+    public func follow(diff: SessionID, scope: DiffScope) async throws -> (summary: DiffSummary, events: AsyncStream<DiffSummary>) {
+        try await subscribe(diff: diff, scope: scope)
     }
 }
 
-/// One session's diff as a view model: follows the daemon's summary stream, resubscribes after a lost connection, and
-/// fetches a file's hunks on demand (again when its hash changes). Share one per session (`DiffSessionRegistry`): a
-/// connection holds one diff subscription per session.
+/// A session's live diff in one scope (#1154), the key a `DiffSessionRegistry` shares it by.
+public struct DiffSessionKey: Hashable, Sendable {
+    public let session: SessionID
+    public let scope: DiffScope
+
+    public init(_ session: SessionID, scope: DiffScope = .session) {
+        self.session = session
+        self.scope = scope
+    }
+}
+
+/// One session's live diff in one scope as a view model: follows the daemon's summary stream, resubscribes after a lost
+/// connection, and fetches a file's hunks on demand (again when its hash changes). Share one per session and scope
+/// (`DiffSessionRegistry`): a connection holds one diff subscription per session and scope.
 @MainActor @Observable
 public final class DiffSession: DiffSource {
     public typealias Phase = DiffPhase
 
     public let sessionID: SessionID
+    /// What the diff covers (#1154): since the session started, or the work tree against `HEAD`.
+    public let scope: DiffScope
     public private(set) var summary: DiffSummary?
     public private(set) var phase: Phase = .loading
     /// Hunks fetched so far, by path; an entry is current only while its hash matches the summary's.
@@ -39,31 +54,24 @@ public final class DiffSession: DiffSource {
     /// The session's topic, held from the first subscribe until `stop` (#226).
     @ObservationIgnored private let hold: TopicHold
     /// Most cached blob bytes (#1153).
-    public static let defaultBlobBudget = 32 << 20
-    @ObservationIgnored private let blobBudget: Int
-    /// Blob answers by `BlobKey`, oldest first in `blobOrder`; only those whose file hash is still the summary's.
-    @ObservationIgnored private var blobs: [BlobKey: DiffBlob] = [:]
-    @ObservationIgnored private var blobOrder: [BlobKey] = []
-    @ObservationIgnored private var blobBytes = 0
+    public static let defaultBlobBudget = DiffBlobCache.defaultBudget
+    /// Blob answers whose file hash is still the summary's.
+    @ObservationIgnored private var blobs: DiffBlobCache
 
-    /// One cached answer: a size-only one never stands in for the bytes.
-    private struct BlobKey: Hashable {
-        let path: String
-        let hash: String
-        let side: DiffBlobSide
-        let sizeOnly: Bool
-    }
+    private var target: DiffTarget { .live(scope) }
 
     public init(
         session: SessionID,
+        scope: DiffScope = .session,
         source: @escaping @MainActor () -> (any DiffConnection)?,
         backoff: Backoff = .standard,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         topic: SessionTopic? = nil,
         blobBudget: Int = DiffSession.defaultBlobBudget
     ) {
-        self.blobBudget = blobBudget
+        blobs = DiffBlobCache(budget: blobBudget)
         sessionID = session
+        self.scope = scope
         provider = source
         self.backoff = backoff
         self.sleep = sleep
@@ -85,7 +93,7 @@ public final class DiffSession: DiffSource {
         await running?.value
         task = nil
         guard running != nil else { return }
-        if let source = provider() { try? await source.unsubscribe(diff: sessionID) }
+        if let source = provider() { try? await source.unsubscribe(diff: sessionID, scope: scope) }
         await hold.leave()
     }
 
@@ -99,7 +107,7 @@ public final class DiffSession: DiffSource {
         loading.insert(key)
         defer { loading.remove(key) }
         do {
-            let file = try await source.diffFile(session: sessionID, path: path)
+            let file = try await source.diffFile(session: sessionID, path: path, target: target)
             // Only keep what still belongs to the summary: it may have moved on while the request ran.
             guard summary?.files.first(where: { $0.path == path })?.hash == file.hash else { return }
             files[path] = file
@@ -117,38 +125,17 @@ public final class DiffSession: DiffSource {
     /// stay within `blobBudget` bytes (oldest dropped) and go when their file's hash changes.
     public func blob(_ path: String, side: DiffBlobSide, sizeOnly: Bool) async throws -> DiffBlob? {
         guard let hash = summary?.files.first(where: { $0.path == path })?.hash else { return nil }
-        let full = BlobKey(path: path, hash: hash, side: side, sizeOnly: false)
-        if let cached = blobs[full] { return sizeOnly ? Self.sizeOnly(cached) : cached }
-        let key = sizeOnly ? BlobKey(path: path, hash: hash, side: side, sizeOnly: true) : full
-        if let cached = blobs[key] { return cached }
+        if let cached = blobs.answer(path: path, hash: hash, side: side, sizeOnly: sizeOnly) { return cached }
         guard let source = provider() else { throw ClientError.connectionClosed }
         let answer: DiffBlob
         do {
-            answer = try await source.diffBlob(session: sessionID, path: path, side: side, sizeOnly: sizeOnly)
+            answer = try await source.diffBlob(session: sessionID, path: path, side: side, sizeOnly: sizeOnly, target: target)
         } catch let error as ProtocolError where error.code == .notFound {
             return nil
         }
         // Kept only while it still belongs to the summary: it may have moved on while the request ran.
-        if summary?.files.first(where: { $0.path == path })?.hash == hash { remember(answer, as: key) }
+        if summary?.files.first(where: { $0.path == path })?.hash == hash { blobs.remember(answer, hash: hash, sizeOnly: sizeOnly) }
         return answer
-    }
-
-    private static func sizeOnly(_ blob: DiffBlob) -> DiffBlob {
-        DiffBlob(sessionID: blob.sessionID, path: blob.path, side: blob.side, size: blob.size, data: nil)
-    }
-
-    private func remember(_ blob: DiffBlob, as key: BlobKey) {
-        let bytes = blob.data?.count ?? 0
-        guard bytes <= blobBudget, blobs[key] == nil else { return }
-        blobs[key] = blob
-        blobOrder.append(key)
-        blobBytes += bytes
-        while blobBytes > blobBudget, !blobOrder.isEmpty { forget(blobOrder[0]) }
-    }
-
-    private func forget(_ key: BlobKey) {
-        blobBytes -= blobs.removeValue(forKey: key)?.data?.count ?? 0
-        blobOrder.removeAll { $0 == key }
     }
 
     private func run() async {
@@ -159,7 +146,7 @@ public final class DiffSession: DiffSource {
             if Task.isCancelled { return }
             if let source = provider() {
                 do {
-                    let (first, events) = try await source.follow(diff: sessionID)
+                    let (first, events) = try await source.follow(diff: sessionID, scope: scope)
                     attempt = 0
                     apply(first)
                     phase = .live
@@ -187,7 +174,6 @@ public final class DiffSession: DiffSource {
         summary = next
         let live = Set(next.files.map(\.path))
         files = files.filter { live.contains($0.key) }
-        let hashes = Dictionary(next.files.map { ($0.path, $0.hash) }, uniquingKeysWith: { first, _ in first })
-        for key in blobOrder where hashes[key.path] != key.hash { forget(key) }
+        blobs.keep(next.files)
     }
 }

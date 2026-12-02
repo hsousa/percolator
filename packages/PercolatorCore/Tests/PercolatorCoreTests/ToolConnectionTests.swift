@@ -136,7 +136,7 @@ import PercolatorClient
         for request: Request in [
             .browserOpen(BrowserOpenParams(sessionID: rig.other.id, url: "")), .agentSubscribe(AgentTarget(agentID: scope.agentID)),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: TerminalID(host: ManagerFixture.host, local: "t"), streamID: 1)),
-            .diffSubscribe(SessionTarget(sessionID: rig.mine.id)), .sub(.session(rig.other.id)), .slotsSubscribe,
+            .diffSubscribe(DiffSubscribeParams(sessionID: rig.mine.id)), .sub(.session(rig.other.id)), .slotsSubscribe,
             .daemonShutdown(DaemonShutdownParams(restart: false)), .accountList, .pushUnregister, .pushTest(PushTestParams()),
             .clientActivity(ClientActivityParams(state: .active)),
             .pushRegister(PushRegisterParams(relay: PushRelay.defaultOrigin, id: "i", key: Data(count: 32).base64EncodedString(), kinds: [])),

@@ -2,10 +2,18 @@ import CryptoKit
 import Foundation
 import PercolatorProtocol
 
-/// What a diff is measured against: a revision git understands and a short label for the person.
+/// What a diff is measured against: a revision git understands and a short label for the person. `to` is the commit the
+/// diff ends at (one commit's own diff, #1154); nil = the work tree.
 struct DiffBase: Equatable, Sendable {
     let revision: String
     let label: String
+    var to: String?
+
+    init(revision: String, label: String, to: String? = nil) {
+        self.revision = revision
+        self.label = label
+        self.to = to
+    }
 }
 
 /// Runs git for a session's diff. Stateless: `DiffService` decides when to ask.
@@ -59,9 +67,10 @@ struct DiffComputer: Sendable {
     // MARK: Base
 
     /// A worktree session compares against the merge-base of `HEAD` and `baseRef` (so its committed work shows as well as
-    /// its uncommitted work); a root session against `HEAD`. Never throws: anything unresolvable falls back to `HEAD`,
-    /// and a repository without commits to the empty tree.
-    func base(workspace: URL, isWorktree: Bool, baseRef: String) async -> DiffBase {
+    /// its uncommitted work); a root session against the merge-base of `startHead` (where it started, #1154) and `HEAD`,
+    /// which is the start itself unless the checkout moved off it (reset, rebase, branch switch), else against `HEAD`.
+    /// Never throws: anything unresolvable falls back to `HEAD`, and a repository without commits to the empty tree.
+    func base(workspace: URL, isWorktree: Bool, baseRef: String, startHead: String? = nil) async -> DiffBase {
         guard let resolved = try? await read(["rev-parse", "--verify", "--quiet", "HEAD"], in: workspace) else {
             return DiffBase(revision: Self.emptyTree, label: "empty")
         }
@@ -69,9 +78,16 @@ struct DiffComputer: Sendable {
         // under an untouched file (amend, reset) changes that file's hash.
         let commit = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
         let head = DiffBase(revision: !commit.isEmpty && commit.allSatisfy(\.isHexDigit) ? commit : "HEAD", label: "HEAD")
-        // baseRef comes from config and branch names: never let it be read as an option.
-        guard isWorktree, !baseRef.isEmpty, !baseRef.hasPrefix("-"),
-              let output = try? await read(["merge-base", "HEAD", baseRef], in: workspace) else { return head }
+        // baseRef comes from config and branch names: never let it be read as an option. A start is a full commit id.
+        let other: String
+        if isWorktree {
+            guard !baseRef.isEmpty, !baseRef.hasPrefix("-") else { return head }
+            other = baseRef
+        } else {
+            guard let startHead, DiffCommit.isValidSHA(startHead) else { return head }
+            other = startHead
+        }
+        guard let output = try? await read(["merge-base", "HEAD", other], in: workspace) else { return head }
         let id = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return head }
         return DiffBase(revision: id, label: String(id.prefix(7)))
@@ -79,20 +95,24 @@ struct DiffComputer: Sendable {
 
     // MARK: Summary
 
+    /// The changed files from `base` to the work tree, or (`base.to`) to that commit: then nothing untracked counts and
+    /// nothing in the work tree is read.
     func summary(workspace: URL, base: DiffBase) async throws -> (files: [DiffFileSummary], truncated: Bool) {
         let common = ["diff", "-z", "-M", "--no-color", "--no-ext-diff", "--no-textconv"]
-        async let numstat = read(common + ["--numstat", base.revision, "--"], in: workspace)
-        async let nameStatus = read(common + ["--name-status", base.revision, "--"], in: workspace)
-        async let untracked = read(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace)
+        let range = [base.revision] + (base.to.map { [$0] } ?? []) + ["--"]
+        let tracksUntracked = base.to == nil
+        async let numstat = read(common + ["--numstat"] + range, in: workspace)
+        async let nameStatus = read(common + ["--name-status"] + range, in: workspace)
+        async let untracked = tracksUntracked ? read(["ls-files", "--others", "--exclude-standard", "-z"], in: workspace) : ""
         let (counts, statuses, others) = try await (numstat, nameStatus, untracked)
         // Stats every listed file and reads untracked ones: on the I/O queue, never a cooperative thread (#649).
         return try await BlockingIO.run {
-            summarize(counts: counts, statuses: statuses, others: others, workspace: workspace, base: base.revision)
+            summarize(counts: counts, statuses: statuses, others: others, workspace: workspace, base: base)
         }
     }
 
     private func summarize(
-        counts: String, statuses: String, others: String, workspace: URL, base: String
+        counts: String, statuses: String, others: String, workspace: URL, base: DiffBase
     ) -> (files: [DiffFileSummary], truncated: Bool) {
         let statusByPath = Dictionary(
             DiffParser.parseNameStatus(statuses).map { ($0.path, $0.status) }, uniquingKeysWith: { first, _ in first }
@@ -102,7 +122,11 @@ struct DiffComputer: Sendable {
             return DiffFileSummary(
                 path: entry.path, oldPath: entry.oldPath, status: status, additions: entry.additions, deletions: entry.deletions,
                 isBinary: entry.isBinary, tooLarge: entry.additions + entry.deletions > maxFileBytes / 40,
-                hash: Self.token(entry.path, status, entry.additions, entry.deletions, workspace.appending(path: entry.path), base: base)
+                // A commit's file never changes: no work-tree stat, the range alone keys it.
+                hash: Self.token(
+                    entry.path, status, entry.additions, entry.deletions, base.to == nil ? workspace.appending(path: entry.path) : nil,
+                    base: base.to.map { "\(base.revision)..\($0)" } ?? base.revision
+                )
             )
         }
         // Cut the combined, sorted list first so untracked files past the cap are never read. A trailing "/" is a nested
@@ -186,9 +210,9 @@ struct DiffComputer: Sendable {
     /// A tracked file's token includes the base it was measured against (#1153: a binary's counts are 0/0 whatever the base
     /// holds); an untracked file has none.
     private static func token(
-        _ path: String, _ status: DiffFileStatus, _ additions: Int, _ deletions: Int, _ url: URL, base: String?
+        _ path: String, _ status: DiffFileStatus, _ additions: Int, _ deletions: Int, _ url: URL?, base: String?
     ) -> String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let attributes = url.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path) }
         let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
         let size = attributes?[.size] as? Int ?? 0
         let text = "\(path)|\(status.rawValue)|\(additions)|\(deletions)|\(modified)|\(size)|\(base ?? "")"
@@ -204,7 +228,8 @@ struct DiffComputer: Sendable {
         var paths = [entry.path]
         if let old = entry.oldPath { paths.insert(old, at: 0) }
         let text = try await read(
-            ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", "--no-textconv", base.revision, "--"] + paths, in: workspace
+            ["diff", "-M", "-U3", "--no-color", "--no-ext-diff", "--no-textconv", base.revision] + (base.to.map { [$0] } ?? []) + ["--"] + paths,
+            in: workspace
         )
         guard text.utf8.count <= maxFileBytes else { return ([], false, true) }
         let parsed = DiffParser.parse(text)

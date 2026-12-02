@@ -376,7 +376,7 @@ public final class DaemonServer: @unchecked Sendable {
         var uploads = ConnectionUploads()
         var forwarding: Task<Void, Never>?
         var streams: [AgentID: AgentStream] = [:]
-        var diffStreams: [SessionID: Task<Void, Never>] = [:]
+        var diffStreams: [DiffStreamKey: Task<Void, Never>] = [:]
         var filesStreams: [SessionID: Task<Void, Never>] = [:]
         var fileWatches = FileWatchStreams()
         var portsStreams: [SessionID: Task<Void, Never>] = [:]
@@ -680,7 +680,8 @@ public final class DaemonServer: @unchecked Sendable {
                             stopping.append(standIn)
                         }
                         stopping += [
-                            Self.standIn(for: session, in: &diffStreams), Self.standIn(for: session, in: &filesStreams),
+                            Self.standIn(for: DiffStreamKey(session, .session), in: &diffStreams),
+                            Self.standIn(for: DiffStreamKey(session, .uncommitted), in: &diffStreams), Self.standIn(for: session, in: &filesStreams),
                             Self.standIn(for: session, in: &portsStreams), Self.standIn(for: session, in: &simulatorStreams)
                         ].compactMap { $0 } + fileWatches.stop(session: session)
                         for terminal in terminalSessions.filter({ $0.value == session }).keys {
@@ -819,19 +820,22 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")), id: id, on: connection)
                             continue
                         }
-                        let previous = diffStreams[target.sessionID]
+                        // One stream per session and scope (#1154): two windows on one session may show different scopes.
+                        let key = DiffStreamKey(target.sessionID, target.scope ?? .session)
+                        let previous = diffStreams[key]
                         previous?.cancel()
-                        diffStreams[target.sessionID] = Task {
-                            await followDiff(target.sessionID, requestID: id, replacing: previous, diffs: diffs, on: connection)
+                        diffStreams[key] = Task {
+                            await followDiff(key, requestID: id, replacing: previous, diffs: diffs, on: connection)
                         }
                         continue
                     case .diffUnsubscribe(let target):
                         // Off the read loop, like `agent.unsubscribe`: the stream may still be in its first git run, which
                         // cancelling doesn't shorten. Answered once the stream is done, so no push follows the answer; a later
                         // subscribe takes over from this task, so its summary follows the answer too.
-                        let previous = diffStreams[target.sessionID]
+                        let key = DiffStreamKey(target.sessionID, target.scope ?? .session)
+                        let previous = diffStreams[key]
                         previous?.cancel()
-                        diffStreams[target.sessionID] = Task {
+                        diffStreams[key] = Task {
                             await previous?.value
                             _ = try? await send(.accepted, id: id, on: connection)
                         }
@@ -870,6 +874,18 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                     case .diffBlob(let params):
                         // #1153: a remote reads a diff card's bytes only once it holds that session's topic.
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                    case .diffCommit(let params):
+                        // #1154: likewise a commit's diff.
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                    case .diffFile(let params) where params.commit != nil:
+                        // #1154: and a commit's hunks (a live scope's stay one-shot reads, as before).
                         if kind.isRemote, !topics.contains(params.sessionID) {
                             try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
                             continue

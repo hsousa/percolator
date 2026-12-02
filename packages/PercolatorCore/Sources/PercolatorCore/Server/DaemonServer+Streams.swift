@@ -15,7 +15,7 @@ extension DaemonServer {
 
     /// `unsub session:<id>`: cancels `streams[session]` and puts a stand-in in its place that ends once it does (a later
     /// subscribe takes over from the stand-in, like after an unsubscribe). nil: nothing was streaming.
-    static func standIn(for session: SessionID, in streams: inout [SessionID: Task<Void, Never>]) -> Task<Void, Never>? {
+    static func standIn<Key: Hashable>(for session: Key, in streams: inout [Key: Task<Void, Never>]) -> Task<Void, Never>? {
         guard let previous = streams[session] else { return nil }
         previous.cancel()
         let standIn = Task { await previous.value }

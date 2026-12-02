@@ -21,6 +21,20 @@ next_prompt() {
   return 1
 }
 while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
+# The demo scene (#1182, `DemoTurns`): the turn whose `<n>.prompt` the prompt line contains, in the nearest
+# `demo-turns` above the working directory (the session's checkout, under the fixture home; `HOME` is the person's).
+demo= turns= dir=$PWD
+while [[ $dir != / ]]; do [[ -d $dir/demo-turns ]] && { turns=$dir/demo-turns; break }; dir=${dir:h}; done
+for f in ${turns:-/nonexistent}/*.prompt(N); do [[ $input == *"$(<$f)"* ]] && { demo=${f:r}.jsonl; break }; done
+if [[ -n $demo ]]; then
+  if grep -q '"subtype":"can_use_tool"' $demo; then
+    sed '/"subtype":"can_use_tool"/q' $demo
+    while IFS= read -r input || exit 0; [[ $input != *'"type":"control_response"'* ]]; do :; done
+    sed '1,/"subtype":"can_use_tool"/d' $demo
+  else
+    cat -- $demo
+  fi
+else
 case $input in
   (*'Tell the phone a long story'*)
     # `.long` (#984): the thinking-and-tool turn's init, six 1 MB thinking items, 60 paragraphs, then the rest of it.
@@ -72,6 +86,7 @@ case $input in
       cat -- $fixtures/text-turn.jsonl
     fi ;;
 esac
+fi
 # Idle: accepts every later control request.
 while IFS= read -r input; do
   [[ $input == *'"type":"control_request"'* ]] && respond $input

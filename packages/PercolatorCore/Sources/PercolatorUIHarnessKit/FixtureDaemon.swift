@@ -41,6 +41,11 @@ actor FixtureDaemon {
     private var personGate = false
     /// `stop` ran: nothing starts again (a gated restart under way when the test's teardown stops the fixture).
     private var stopped = false
+    /// #1182: the daemon runs this Mac's real `simctl` and sim worker (the demo scene's simulator), never the fakes.
+    private(set) var realSimulator = false
+    func useRealSimulator() { realSimulator = true }
+    /// The demo scene's running parts (`DemoScene`), stopped with the daemon.
+    var demo: DemoRuntime?
 
     /// Creates the home and its files; nothing runs until `start()`.
     init(binary: URL, homeRoot: URL) throws {
@@ -105,8 +110,8 @@ actor FixtureDaemon {
 
     /// The daemon's whole environment: the throwaway home for state and `HOME` (no dotfiles of the real person), the
     /// DEBUG knobs that keep startup quiet, a throwaway build/test queue.
-    static func environment(home: URL) -> [String: String] {
-        [
+    static func environment(home: URL, realSimulator: Bool = false) -> [String: String] {
+        var environment = [
             "PERCOLATOR_HOME": home.path,
             "HOME": home.path,
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
@@ -126,6 +131,12 @@ actor FixtureDaemon {
             "PERCOLATOR_DEVICE_CHROME_ROOT": FixtureSimulator.chromeRoot(in: home).path,
             "PERCOLATOR_DEVICE_TYPES_ROOT": FixtureSimulator.typesRoot(in: home).path,
         ]
+        if realSimulator {
+            for key in ["PERCOLATOR_SIMCTL", "PERCOLATOR_SIM_WORKER", "PERCOLATOR_DEVICE_CHROME_ROOT", "PERCOLATOR_DEVICE_TYPES_ROOT"] {
+                environment[key] = nil
+            }
+        }
+        return environment
     }
 
     // MARK: Lifecycle
@@ -138,7 +149,7 @@ actor FixtureDaemon {
         guard !stopped else { throw FixtureError.stopped }
         let process = Process()
         process.executableURL = binary
-        var environment = Self.environment(home: home)
+        var environment = Self.environment(home: home, realSimulator: realSimulator)
         // A restart comes back on the port it bound before (`pinRemotePort`), never another one.
         if try pinRemotePort() { environment["PERCOLATOR_REMOTE_ANY_PORT"] = nil }
         if personGate { environment["PERCOLATOR_PERSON_GATE"] = "1" }
@@ -339,6 +350,10 @@ actor FixtureDaemon {
     /// SIGTERM, SIGKILL after `grace`, then the home is removed. Safe to repeat.
     func stop(grace: Duration = .seconds(10)) async {
         stopped = true
+        // Taken first: a second stop meanwhile (actor reentrancy) finds none to tear down again.
+        let runtime = demo
+        demo = nil
+        await runtime?.stop()
         if let slotJob {
             slotJob.stop()
             // Reaped before the home goes (a zombie still answers `kill(pid, 0)`).
@@ -380,7 +395,7 @@ actor FixtureDaemon {
         return !process.isRunning
     }
 
-    private func git(_ arguments: [String], in directory: URL) async throws {
+    func git(_ arguments: [String], in directory: URL) async throws {
         let result = try await OffPool.run { () throws -> (Int32, String) in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

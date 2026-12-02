@@ -21,6 +21,14 @@ private actor FakeFixtures: FixtureProvider {
             sessions: [.init(id: "ui-f1:s1", name: spec.project)], remotePort: 4242)
     }
 
+    var demos: [DemoSceneOptions] = []
+
+    func startDemo(_ options: DemoSceneOptions) async throws -> DemoSceneInfo {
+        demos.append(options)
+        if let failure { throw failure }
+        return DemoSceneInfo(id: "d1", home: "/tmp/pci-d1", hostID: "ui-d1", sessions: [.init(id: "ui-d1:s1", name: "Goose Alarm")], slotJobIDs: [])
+    }
+
     func stop(_ id: String) async -> Bool {
         stopped.append(id)
         return known.remove(id) != nil
@@ -70,6 +78,31 @@ private struct Boom: Error, CustomStringConvertible {
 @Suite(.timeLimit(.minutes(1))) struct HarnessRouterTests {
     private func error(_ response: HarnessResponse) -> String? {
         (try? JSONDecoder().decode([String: String].self, from: response.body))?["error"]
+    }
+
+    /// #1182: the demo scene, everything on by default.
+    @Test func postDemoStartsTheSceneWithItsOptions() async throws {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let response = await router.handle(HarnessRequest(method: "POST", path: "/daemons/demo"))
+        #expect(response.status == 200)
+        let info = try JSONDecoder().decode(DemoSceneInfo.self, from: response.body)
+        #expect(info.id == "d1" && info.home == "/tmp/pci-d1")
+        let off = await router.handle(HarnessRequest(method: "POST", path: "/daemons/demo", body: Data(#"{"simulator":false}"#.utf8)))
+        #expect(off.status == 200)
+        #expect(await fixtures.demos == [DemoSceneOptions(), DemoSceneOptions(simulator: false, browser: true)])
+    }
+
+    @Test func aDemoWithBadOptionsOrAFailedSeedIsRefused() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let bad = await router.handle(HarnessRequest(method: "POST", path: "/daemons/demo", body: Data(#"{"simulator":"yes"}"#.utf8)))
+        #expect(bad.status == 400)
+        #expect(await fixtures.demos.isEmpty)
+        await fixtures.fail(with: FixtureError.stopped)
+        let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/demo"))
+        #expect(failed.status == 500)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/demo")).status == 405)
     }
 
     @Test func healthAnswers() async {

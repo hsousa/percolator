@@ -152,6 +152,30 @@ import Testing
         await r.manager.waitForWorktreeCleanups(r.project.id)
     }
 
+    @Test func aRecycleFailingAfterItMadeTheBranchStillGetsANewSlotOnThatBranch() async throws {
+        let r = try await rig(repoConfig: #"{"worktrees": {"reuse": {"wipe": ["*.profraw"]}}}"#)
+        defer { r.f.temp.remove() }
+        let first = try await create(r, "first")
+        let slot = try url(first)
+        _ = try await archive(r, first)
+        // `switch -c second` succeeds; the wipe after it can't delete a file in a read-only folder.
+        let locked = slot.appending(path: ".build/locked")
+        try GitFixture.write("raw\n", to: ".build/locked/x.profraw", in: slot)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        let created: Result<Session, any Error>
+        do { created = .success(try await create(r, "second")) } catch { created = .failure(error) }
+        // The slot went to the trash (under the fixture's home) with the read-only folder: writable again, so it deletes.
+        let all = FileManager.default.enumerator(at: r.f.temp.url, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+        for folder in all where folder.lastPathComponent == "locked" {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        }
+        await r.manager.waitForWorktreeCleanups(r.project.id)
+        let second = try created.get()
+        let secondURL = try url(second)
+        #expect(secondURL.lastPathComponent == "ptr-02")
+        #expect(try await WorktreeService().currentBranch(worktree: secondURL) == "second")
+    }
+
     @Test func concurrentCreatesNeverShareASlot() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }

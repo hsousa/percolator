@@ -189,6 +189,7 @@ extension SessionManager {
                     throw error
                 } catch {
                     Self.logger.notice("Couldn't recycle \(directory.path, privacy: .public): \(String(describing: error), privacy: .public)")
+                    if let newBranch { await undoRecycledBranch(newBranch, in: directory, repository: repository) }
                     let slot = WorktreePoolSlot(path: directory.canonicalized.path, releasedAt: nil)
                     // Locked: back in the pool, given back free rather than held by a create that moved on.
                     if await !trashSlot(slot, project: project, reason: "Couldn't recycle") { unreserveSlot(directory, use: use, in: project.id) }
@@ -213,6 +214,16 @@ extension SessionManager {
             throw Self.checkoutError(error, branch: existingBranch)
         }
         return target
+    }
+
+    /// A recycle that failed after its `switch -c` made `branch` leaves it behind, and the fresh slot's `worktree add -b`
+    /// would then refuse it ("already exists"). The plan found no such branch while holding the project's create slot,
+    /// so one there now is the recycle's: detached from the failed slot (else `branch -D` refuses) and deleted. Best effort:
+    /// a slot too broken to detach keeps it, and the fresh add reports that.
+    private func undoRecycledBranch(_ branch: String, in directory: URL, repository: URL) async {
+        guard (try? await worktrees.branchExists(repository: repository, branch: branch)) == true else { return }
+        try? await worktrees.detach(directory)
+        try? await worktrees.deleteBranch(repository: repository, branch: branch, force: true)
     }
 
     /// A checkout failure as the create reports it: `branchCheckedOut` for an existing branch another worktree holds.

@@ -111,6 +111,69 @@ import PercolatorProtocol
         #expect(topics.calls.last == .unfollow(Self.session))
     }
 
+    // MARK: Save outcomes (#1204)
+
+    @Test func anOlderDaemonReportsNoSaveOutcome() async {
+        let (editor, daemon, _) = await opened("a")
+        #expect(editor.saveReport == nil)
+        insert(editor, "b", at: 1)
+        #expect(await converged(editor, daemon))
+        #expect(editor.saveReport == nil)
+        await editor.stop()
+    }
+
+    @Test func savedOnlyOnceTheDaemonHasTheConfirmedRevisionOnDisk() async throws {
+        let daemon = FakeEditorDaemon(session: Self.session, text: "a")
+        await daemon.reportSaves()
+        let editor = make(daemon, links: Links())
+        editor.start()
+        _ = await waitFor { editor.phase == .open }
+        #expect(editor.saveReport == EditorSaveReport(saved: true))
+
+        insert(editor, "b", at: 1)
+        #expect(editor.saveReport == EditorSaveReport(saved: false))
+        #expect(await converged(editor, daemon))
+        // Acknowledged is not on disk.
+        #expect(editor.saveReport == EditorSaveReport(saved: false))
+        await daemon.saved(revision: 1)
+        #expect(await waitFor { editor.saveReport == EditorSaveReport(saved: true) })
+
+        // Another holder's edit is unsaved too until the daemon says it is on disk.
+        try await daemon.foreignEdit([TextOp(offset: 0, length: 0, text: "x")], by: Self.other)
+        #expect(await waitFor { editor.text == "xab" })
+        #expect(editor.saveReport == EditorSaveReport(saved: false))
+        await daemon.saved(revision: 2)
+        #expect(await waitFor { editor.saveReport == EditorSaveReport(saved: true) })
+        await editor.stop()
+    }
+
+    @Test func aFailedWriteShowsUntilALaterOneLandsAndAReopenCarriesIt() async {
+        let daemon = FakeEditorDaemon(session: Self.session, text: "a")
+        await daemon.reportSaves()
+        let links = Links()
+        let editor = make(daemon, links: links)
+        editor.start()
+        _ = await waitFor { editor.phase == .open }
+        insert(editor, "b", at: 1)
+        #expect(await converged(editor, daemon))
+        await daemon.saved(revision: 0, failure: "the disk is full")
+        #expect(await waitFor { editor.saveReport == EditorSaveReport(saved: false, failure: "the disk is full") })
+
+        // A save push of another epoch changes nothing.
+        await daemon.inject(.saved(EditorSaved(sessionID: Self.session, bufferID: "b1", epoch: "old", revision: 1)), to: 1)
+        #expect(await staysFalse(for: .milliseconds(50)) { editor.saveReport?.failure == nil })
+
+        // Reconnected: the fresh buffer's outcome stands.
+        links.current = daemon.link(2)
+        await daemon.disconnect(1)
+        #expect(await waitFor { await daemon.opens.count == 2 && editor.phase == .open })
+        #expect(editor.saveReport == EditorSaveReport(saved: false, failure: "the disk is full"))
+
+        await daemon.saved(revision: 1)
+        #expect(await waitFor { editor.saveReport == EditorSaveReport(saved: true) })
+        await editor.stop()
+    }
+
     // MARK: Editing
 
     @Test func aLocalEditGoesToTheDaemonAndItsPushAcknowledgesIt() async {

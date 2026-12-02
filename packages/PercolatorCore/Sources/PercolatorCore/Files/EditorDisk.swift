@@ -69,6 +69,16 @@ enum EditorDisk {
         accessResult == 0 || ![EACCES, EPERM, EROFS].contains(code)
     }
 
+    /// Why a write failed with `code`, as the strip says it ("Can't save: <reason>", #1204): lower case, no path.
+    static func failureReason(_ code: Int32) -> String {
+        switch code {
+        case ENOSPC, EDQUOT: "the disk is full"
+        case EIO: "the disk reported an error"
+        case ENXIO, ENODEV, ESTALE: "the volume is gone"
+        default: String(cString: strerror(code)).lowercased()
+        }
+    }
+
     /// Writes `text` (with the BOM when `bom`) over the file in place, only if it is still the regular file stamped
     /// `expected`; then truncates to the new length. Never creates the file.
     static func write(_ url: URL, text: String, bom withBOM: Bool, expected: String?) -> Written {

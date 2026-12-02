@@ -80,6 +80,50 @@ import Testing
         #expect(try Self.decode(Envelope.self, Self.json(state)) == state)
     }
 
+    /// 169 (#1204): the save outcome push and the open's snapshot of it.
+    @Test func saveOutcomesArePinned() throws {
+        let saved = Envelope.editorSaved(EditorSaved(sessionID: Self.session, bufferID: "b", epoch: "e", revision: 5))
+        #expect(try Self.json(saved) == #"{"payload":{"bufferID":"b","epoch":"e","revision":5,"sessionID":"h:s"},"type":"editor.saved"}"#)
+        #expect(try Self.decode(Envelope.self, Self.json(saved)) == saved)
+        let failed = Envelope.editorSaved(EditorSaved(sessionID: Self.session, bufferID: "b", epoch: "e", revision: 4, failure: "the disk is full"))
+        #expect(try Self.json(failed) == #"{"payload":{"bufferID":"b","epoch":"e","failure":"the disk is full","revision":4,"sessionID":"h:s"},"type":"editor.saved"}"#)
+        #expect(try Self.decode(Envelope.self, Self.json(failed)) == failed)
+        let buffer = EditorBuffer(
+            bufferID: "b", epoch: "e", revision: 3, text: "", author: TextAuthor("c1"), lineEnding: .lf, savedRevision: 2, saveFailure: "the disk is full"
+        )
+        #expect(try Self.json(buffer) == #"{"author":"c1","bufferID":"b","epoch":"e","lineEnding":"lf","revision":3,"saveFailure":"the disk is full","savedRevision":2,"text":""}"#)
+        #expect(try Self.decode(EditorBuffer.self, Self.json(buffer)) == buffer)
+    }
+
+    @Test func saveOutcomesDecodeTolerant() throws {
+        // An older daemon's buffer: no outcome (the client derives the strip itself).
+        let older = try Self.decode(EditorBuffer.self, #"{"author":"c1","bufferID":"b","epoch":"e","lineEnding":"lf","revision":0,"text":""}"#)
+        #expect(older.savedRevision == nil)
+        #expect(older.saveFailure == nil)
+        let hostile = try Self.decode(
+            EditorBuffer.self, #"{"author":"c1","bufferID":"b","epoch":"e","revision":0,"saveFailure":7,"savedRevision":-1,"text":""}"#
+        )
+        #expect(hostile.savedRevision == nil)
+        #expect(hostile.saveFailure == nil)
+        let empty = try Self.decode(EditorSaved.self, #"{"bufferID":"b","epoch":"e","failure":"","revision":1,"sessionID":"h:s"}"#)
+        #expect(empty.failure == nil)
+        let wrong = try Self.decode(EditorSaved.self, #"{"bufferID":"b","epoch":"e","failure":["x"],"revision":1,"sessionID":"h:s"}"#)
+        #expect(wrong.failure == nil)
+        #expect(throws: (any Error).self) { try Self.decode(EditorSaved.self, #"{"bufferID":"b","epoch":"e","sessionID":"h:s"}"#) }
+        // A long reason is cut at a character, within the cap.
+        let long = String(repeating: "é", count: 200)
+        let cut = try #require(EditorSaved(sessionID: Self.session, bufferID: "b", epoch: "e", revision: 1, failure: long).failure)
+        #expect(cut.utf8.count <= EditorSaved.maxFailureBytes)
+        #expect(cut == String(repeating: "é", count: EditorSaved.maxFailureBytes / 2))
+        // The open's snapshot keeps the push's rules: one buffer reads the same on every client.
+        let snapshot = EditorBuffer(
+            bufferID: "b", epoch: "e", revision: 0, text: "", author: TextAuthor("c1"), lineEnding: .lf, savedRevision: -1, saveFailure: long
+        )
+        #expect(snapshot.savedRevision == nil)
+        #expect(snapshot.saveFailure == cut)
+        #expect(EditorBuffer(bufferID: "b", epoch: "e", revision: 0, text: "", author: TextAuthor("c1"), lineEnding: .lf, saveFailure: "").saveFailure == nil)
+    }
+
     @Test func lineEndingTexts() {
         #expect(EditorLineEnding.lf.text == "\n")
         #expect(EditorLineEnding.crlf.text == "\r\n")

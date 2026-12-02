@@ -41,6 +41,9 @@ actor FakeEditorDaemon {
     private(set) var edits: [EditorEditParams] = []
     /// nil: answers no buffer (a read-only preview).
     var holds = true
+    /// Save outcomes (#1204): nil = an older daemon that reports none.
+    private(set) var savedRevision: Int?
+    private(set) var saveFailure: String?
 
     init(session: SessionID, text: String) {
         self.session = session
@@ -81,6 +84,16 @@ actor FakeEditorDaemon {
     /// Another writer's edit (a second client, or `TextAuthor.disk`), applied like any.
     func foreignEdit(_ ops: [TextOp], base: Int? = nil, by author: TextAuthor) throws {
         _ = try apply(ops, base: base ?? revision, author: author)
+    }
+
+    /// Reports save outcomes from now on (a buffer on disk at `revision`), like a 169+ daemon.
+    func reportSaves(revision: Int = 0) { savedRevision = revision }
+
+    /// A save outcome pushed to every holder.
+    func saved(revision: Int, failure: String? = nil) {
+        savedRevision = revision
+        saveFailure = failure
+        push(.saved(EditorSaved(sessionID: session, bufferID: bufferID, epoch: epoch, revision: revision, failure: failure)))
     }
 
     /// Editability change pushed to every holder.
@@ -160,7 +173,10 @@ actor FakeEditorDaemon {
         nextHolder += 1
         let (stream, continuation) = AsyncStream.makeStream(of: EditorEvent.self)
         holders[link] = Holder(author: author, continuation: continuation)
-        let buffer = EditorBuffer(bufferID: bufferID, epoch: epoch, revision: revision, text: text, author: author, lineEnding: .lf)
+        let buffer = EditorBuffer(
+            bufferID: bufferID, epoch: epoch, revision: revision, text: text, author: author, lineEnding: .lf, savedRevision: savedRevision,
+            saveFailure: saveFailure
+        )
         return EditorOpening(opened: EditorOpened(editable: editable, reason: reason, buffer: buffer), events: stream)
     }
 

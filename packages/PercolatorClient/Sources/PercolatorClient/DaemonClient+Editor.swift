@@ -1,10 +1,11 @@
 import Foundation
 import PercolatorProtocol
 
-/// A held buffer's push (`editor.ops` / `editor.state`, ADR 0038).
+/// A held buffer's push (`editor.ops` / `editor.state` / `editor.saved`, ADR 0038).
 public enum EditorEvent: Sendable, Equatable {
     case ops(EditorOps)
     case state(EditorState)
+    case saved(EditorSaved)
 }
 
 /// `editor.open`'s answer, with the buffer's pushes when the daemon holds one for this connection (`opened.buffer`).
@@ -124,6 +125,9 @@ extension DaemonClient: EditorSource {
         case .state(let state):
             key = EditorStreamKey(session: state.sessionID, bufferID: state.bufferID)
             closes = state.closed == true
+        case .saved(let saved):
+            key = EditorStreamKey(session: saved.sessionID, bufferID: saved.bufferID)
+            closes = false
         }
         guard let continuation = editorStreams[key] else { return }
         if case .dropped = continuation.yield(event) {

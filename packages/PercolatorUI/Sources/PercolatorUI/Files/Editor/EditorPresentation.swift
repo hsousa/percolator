@@ -25,10 +25,12 @@ public enum EditorPresentation {
         public var droppedEdits: String?
         /// The person edited this file through this model (a later loss of editability is a failed save, not a notice).
         public var editedHere: Bool
+        /// The daemon's word on its autosave (#1204, `EditorSession.saveReport`); nil: derived from edits and the timer.
+        public var saveReport: EditorSaveReport?
 
         public init(
             phase: Phase, isEditable: Bool, readOnlyReason: EditorReadOnlyReason? = nil, canUnlock: Bool = false,
-            hasPendingEdits: Bool = false, droppedEdits: String? = nil, editedHere: Bool = false
+            hasPendingEdits: Bool = false, droppedEdits: String? = nil, editedHere: Bool = false, saveReport: EditorSaveReport? = nil
         ) {
             self.phase = phase
             self.isEditable = isEditable
@@ -37,6 +39,7 @@ public enum EditorPresentation {
             self.hasPendingEdits = hasPendingEdits
             self.droppedEdits = droppedEdits
             self.editedHere = editedHere
+            self.saveReport = saveReport
         }
 
         /// The editor view shows (the buffer is held, or was and comes back).
@@ -68,7 +71,7 @@ public enum EditorPresentation {
     }
 
     /// The strip under every text preview. `savePending`: the daemon's autosave of the last edit may not have landed yet
-    /// (`EditorSaveTracker`); `selection` nil without a caret; `bom` the file's BOM (`EditorSession.hasBOM`); `fallback`
+    /// (`EditorDocument.savePending`; only read when the daemon doesn't report saves, `Editor.saveReport` nil); `selection` nil without a caret; `bom` the file's BOM (`EditorSession.hasBOM`); `fallback`
     /// the line ending the editor reports for a text without breaks.
     public static func strip(
         editor: Editor?, savePending: Bool, selection: EditorSelection?, lines: EditorLineIndex, bom: Bool,
@@ -100,6 +103,11 @@ public enum EditorPresentation {
             case .noWritePermission: return .cantSave(String(localized: "no write permission", bundle: #bundle))
             default: return .readOnly
             }
+        }
+        // The daemon says what is on disk: Saved only then, and a failed write until a later one lands.
+        if let report = editor.saveReport {
+            if let failure = report.failure { return .cantSave(failure) }
+            return report.saved && !editor.hasPendingEdits ? .saved : .saving
         }
         return editor.hasPendingEdits || savePending ? .saving : .saved
     }
@@ -205,7 +213,8 @@ extension EditorPresentation.Editor {
         }
         self.init(
             phase: phase, isEditable: session.isEditable, readOnlyReason: session.readOnlyReason, canUnlock: session.canUnlock,
-            hasPendingEdits: session.hasPendingEdits, droppedEdits: session.droppedEdits?.message, editedHere: editedHere
+            hasPendingEdits: session.hasPendingEdits, droppedEdits: session.droppedEdits?.message, editedHere: editedHere,
+            saveReport: session.saveReport
         )
     }
 }

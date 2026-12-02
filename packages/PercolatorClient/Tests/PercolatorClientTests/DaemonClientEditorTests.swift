@@ -39,6 +39,8 @@ import PercolatorProtocol
                         try await reply(.editorOpened(EditorOpened(editable: true, buffer: buffer("b1"))))
                         try await push(.editorOps(ops("other", revision: 1)))
                         try await push(.editorOps(ops("b1", revision: 1)))
+                        try await push(.editorSaved(EditorSaved(sessionID: session, bufferID: "other", epoch: "e1", revision: 1)))
+                        try await push(.editorSaved(EditorSaved(sessionID: session, bufferID: "b1", epoch: "e1", revision: 1)))
                     case .editorOpen(let params) where params.path == "closing.txt":
                         try await reply(.editorOpened(EditorOpened(editable: true, buffer: buffer("b2"))))
                         try await push(.editorState(EditorState(sessionID: session, bufferID: "b2", epoch: "e1", editable: true, closed: true)))
@@ -72,7 +74,9 @@ import PercolatorProtocol
         let opening = try await client.openEditor(session: Self.session, path: "a.txt", unlock: false)
         #expect(opening.opened.buffer?.bufferID == "b1")
         let events = try #require(opening.events)
-        #expect(await firstElements(1, of: events) == [.ops(Self.ops("b1", revision: 1))])
+        #expect(await firstElements(2, of: events) == [
+            .ops(Self.ops("b1", revision: 1)), .saved(EditorSaved(sessionID: Self.session, bufferID: "b1", epoch: "e1", revision: 1)),
+        ])
         try await client.closeEditor(session: Self.session, bufferID: "b1")
         #expect(await client.editorStreams.isEmpty)
         #expect(peer.methods.withLock { $0 } == ["hello", "editor.open", "editor.close"])

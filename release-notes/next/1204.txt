@@ -1,0 +1,1 @@
+FIXED mac: The editor's status strip says Saved only once the file is on disk, and "Can't save" with the reason when a save fails (a full disk, a lost volume), retrying until it lands. (#1204)

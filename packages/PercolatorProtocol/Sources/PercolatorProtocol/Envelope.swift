@@ -1414,6 +1414,8 @@ public enum Envelope: Sendable, Equatable {
     case editorOps(EditorOps)
     /// A held buffer's editability changed or it ended for this connection. Added in 167 (#1168).
     case editorState(EditorState)
+    /// A held buffer's autosave outcome changed (on disk up to a revision, or a write failed). Added in 169 (#1204).
+    case editorSaved(EditorSaved)
     /// A session's discovered dev servers, pushed to connections subscribed with `ports.subscribe`. Added in 54 (#257).
     case ports(PortsSnapshot)
     /// A session's simulator devices and attached-device state, pushed to connections subscribed with `simulator.subscribe`;
@@ -1483,6 +1485,8 @@ extension Envelope: Codable {
             self = .editorOps(try container.decode(EditorOps.self, forKey: .payload))
         case "editor.state":
             self = .editorState(try container.decode(EditorState.self, forKey: .payload))
+        case "editor.saved":
+            self = .editorSaved(try container.decode(EditorSaved.self, forKey: .payload))
         case "ports":
             self = .ports(try container.decode(PortsSnapshot.self, forKey: .payload))
         case "simulator":
@@ -1553,6 +1557,9 @@ extension Envelope: Codable {
         case let .editorState(state):
             try container.encode("editor.state", forKey: .type)
             try container.encode(state, forKey: .payload)
+        case let .editorSaved(saved):
+            try container.encode("editor.saved", forKey: .type)
+            try container.encode(saved, forKey: .payload)
         case let .ports(snapshot):
             try container.encode("ports", forKey: .type)
             try container.encode(snapshot, forKey: .payload)

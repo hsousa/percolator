@@ -176,6 +176,29 @@ import Testing
         #expect(closed.closed == true, "\(closed)")
     }
 
+    /// #1204: the save outcome reaches the holder as `editor.saved`, after the ops it covers.
+    @Test func aSaveOutcomeIsPushedAsEditorSaved() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.remove() } }
+        let file = rig.f.repo.appending(path: "n.txt")
+        try Data("a".utf8).write(to: file)
+        var client = try await EnvelopeClient.connect(to: rig.socket)
+        defer { client.connection.cancel() }
+        var pushes: [Envelope] = []
+        try await client.send(1, .editorOpen(EditorOpenParams(sessionID: rig.session.id, path: "n.txt")))
+        guard case .editorOpened(let opened)? = try await Self.response(1, from: &client, pushes: &pushes), let buffer = opened.buffer else {
+            Issue.record("expected a buffer"); return
+        }
+        #expect(buffer.savedRevision == 0)
+
+        try Data("b".utf8).write(to: file)
+        await rig.files.editors.checkDisk(bufferID: buffer.bufferID)
+        guard case .editorOps(let ops)? = try await client.next() else { Issue.record("expected the disk's ops"); return }
+        #expect(ops.revision == 1)
+        guard case .editorSaved(let saved)? = try await client.next() else { Issue.record("expected the save outcome"); return }
+        #expect(saved == EditorSaved(sessionID: rig.session.id, bufferID: buffer.bufferID, epoch: buffer.epoch, revision: 1))
+    }
+
     @Test func withoutFilesOrEditingEditorOpenIsRefused() async throws {
         let temp = try TempDir()
         defer { temp.remove() }

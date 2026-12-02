@@ -894,8 +894,7 @@ public actor DaemonClient {
             }
         case let .stream(event):
             deliver(event, to: event.agentID)
-        case let .terminalNotice(notice):
-            receiveNotice(notice)
+        case let .terminalNotice(notice): receiveNotice(notice)
         case let .diff(summary): deliverDiff(summary)
         case let .slots(snapshot): deliverSlots(snapshot)
         case let .slotTimeline(delta): deliverSlotTimeline(delta)
@@ -908,6 +907,7 @@ public actor DaemonClient {
         case let .connectionNonce(nonce): receiveNonce(nonce.nonce)
         case let .editorOps(ops): deliverEditor(.ops(ops))
         case let .editorState(state): deliverEditor(.state(state))
+        case let .editorSaved(saved): deliverEditor(.saved(saved))
         case .request: break
         }
     }

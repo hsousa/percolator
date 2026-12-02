@@ -138,6 +138,8 @@ extension DaemonServer {
                 case .state(let state):
                     closed = closed || state.closed == true
                     try await connection.send(Envelope.editorState(state).frame())
+                case .saved(let saved):
+                    try await connection.send(Envelope.editorSaved(saved).frame())
                 }
             }
             guard !Task.isCancelled, !closed else { return }

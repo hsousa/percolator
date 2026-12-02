@@ -233,8 +233,9 @@
 ///     (`EditorEdited`), `editor.close` (`EditorBufferTarget`) -> `.accepted`; envelopes `editor.ops` (`EditorOps`, `TextOp`)
 ///     and `editor.state` (`EditorState`)
 /// 168: `ClientActivityState.background` (#1196: an iOS app's link kept open while it is suspended)
+/// 169: envelope `editor.saved` (`EditorSaved`), `EditorBuffer.savedRevision|saveFailure` (optional) (#1204)
 public enum ProtocolVersion {
-    public static let current = 168
+    public static let current = 169
     /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
     /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
     public static let minimumPeer = current

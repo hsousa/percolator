@@ -6,6 +6,7 @@ import PercolatorProtocol
 enum EditorPush: Sendable, Equatable {
     case ops(EditorOps)
     case state(EditorState)
+    case saved(EditorSaved)
 }
 
 /// `editor.open`'s outcome: the answer, and (when a buffer is held) the holder id and its pushes.
@@ -26,6 +27,8 @@ struct EditorHold: Sendable {
 /// overlap, and every step after an await re-finds its buffer by key and generation (a dropped buffer is never written).
 actor EditorBuffers {
     static let debounce: Duration = .seconds(1)
+    /// A failed write (disk full, volume gone) is tried again after this, edits or not (#1204).
+    static let retryAfterFailure: Duration = .seconds(10)
     /// Revisions kept for transforming late edits; an edit based before them is `notFound` (the client reopens).
     static let maxHistory = 256
     /// Pushes waiting for one holder; past it the holder is dropped (closed) and must reopen.
@@ -45,6 +48,11 @@ actor EditorBuffers {
         let author: TextAuthor
         /// Undoes `ops`: turns the text at `revision` back into the text at `revision - 1`.
         let inverse: [TextOp]
+    }
+
+    private struct SaveOutcome: Equatable {
+        let revision: Int
+        let failure: String?
     }
 
     private final class Buffer {
@@ -69,6 +77,13 @@ actor EditorBuffers {
         var diskReason: EditorReadOnlyReason?
         /// The editability last pushed.
         var publishedReason: EditorReadOnlyReason?
+        /// The newest revision known to be on disk (#1204).
+        var savedRevision = 0
+        /// Why the last write failed (`EditorDisk.failureReason`); nil once one lands. While set, a save writes even text
+        /// equal to `diskText` (the failed write may have cut the file short).
+        var saveFailure: String?
+        /// The save outcome last pushed.
+        var publishedSave = SaveOutcome(revision: 0, failure: nil)
         var holders: [UInt64: AsyncStream<EditorPush>.Continuation] = [:]
         var autosave: Task<Void, Never>?
         var io: Task<Void, Never>?
@@ -165,7 +180,7 @@ actor EditorBuffers {
         }
         let snapshot = EditorBuffer(
             bufferID: buffer.bufferID, epoch: buffer.epoch, revision: buffer.revision, text: buffer.text, author: Self.author(holder),
-            lineEnding: buffer.lineEnding, bom: buffer.bom
+            lineEnding: buffer.lineEnding, bom: buffer.bom, savedRevision: buffer.savedRevision, saveFailure: buffer.saveFailure
         )
         let reason = buffer.reason
         return EditorHold(opened: EditorOpened(editable: reason == nil, reason: reason, buffer: snapshot), holder: holder, pushes: stream)
@@ -277,6 +292,17 @@ actor EditorBuffers {
         )), to: buffer)
     }
 
+    /// Pushes the save outcome when it changed; text equal to the file (and no failed write) is on disk at its revision.
+    private func publishSaved(_ buffer: Buffer) {
+        if buffer.saveFailure == nil, buffer.text == buffer.diskText { buffer.savedRevision = buffer.revision }
+        let outcome = SaveOutcome(revision: buffer.savedRevision, failure: buffer.saveFailure)
+        guard outcome != buffer.publishedSave else { return }
+        buffer.publishedSave = outcome
+        push(.saved(EditorSaved(
+            sessionID: buffer.key.session, bufferID: buffer.bufferID, epoch: buffer.epoch, revision: outcome.revision, failure: outcome.failure
+        )), to: buffer)
+    }
+
     // MARK: Close
 
     /// `editor.close`: lets go of `holder`'s hold; the last holder's close waits for the flush, then drops the buffer.
@@ -343,9 +369,9 @@ actor EditorBuffers {
 
     // MARK: Autosave
 
-    private func scheduleAutosave(_ buffer: Buffer) {
+    private func scheduleAutosave(_ buffer: Buffer, after delay: Duration? = nil) {
         buffer.autosave?.cancel()
-        let key = buffer.key, generation = buffer.generation, clock = clock, delay = debounce
+        let key = buffer.key, generation = buffer.generation, clock = clock, delay = delay ?? debounce
         buffer.autosave = Task { [weak self] in
             do { try await clock.sleep(for: delay) } catch { return }
             await self?.autosaveDue(key, generation)
@@ -378,12 +404,14 @@ actor EditorBuffers {
         await task.value
     }
 
-    /// One save (on the I/O chain): only text differing from disk, only over the file last read. A file changed since is
-    /// merged first, then written (at most twice: a file changing on every attempt waits for the next autosave).
+    /// One save (on the I/O chain): only text differing from disk (or after a failed write), only over the file last
+    /// read. A file changed since is merged first, then written (at most twice: a file changing on every attempt waits for
+    /// the next autosave). Each outcome reaches the holders (`publishSaved`).
     private func save(_ key: Key, _ generation: UInt64) async {
         for _ in 0 ..< 2 {
-            guard let buffer = buffer(key, generation), buffer.text != buffer.diskText, buffer.diskReason == nil, buffer.writable else { return }
-            let (url, text, bom, expected) = (buffer.url, buffer.text, buffer.bom, buffer.stamp)
+            guard let buffer = buffer(key, generation), buffer.diskReason == nil, buffer.writable else { return }
+            guard buffer.text != buffer.diskText || buffer.saveFailure != nil else { return publishSaved(buffer) }
+            let (url, text, bom, expected, revision) = (buffer.url, buffer.text, buffer.bom, buffer.stamp, buffer.revision)
             saving += 1
             await beforeSave?()
             let writer = writer
@@ -394,6 +422,9 @@ actor EditorBuffers {
             case .written(let stamp):
                 current.diskText = text
                 current.stamp = stamp
+                current.saveFailure = nil
+                current.savedRevision = max(current.savedRevision, revision)
+                publishSaved(current)
                 return
             case .changed:
                 await readDisk(key, generation)
@@ -409,6 +440,9 @@ actor EditorBuffers {
             case let .failed(code, stamp):
                 // Maybe cut short (disk full): the file is ours, not an outside change; the next save rewrites it whole.
                 current.stamp = stamp ?? current.stamp
+                current.saveFailure = EditorDisk.failureReason(code)
+                publishSaved(current)
+                if current.autosave == nil, !current.closing { scheduleAutosave(current, after: Self.retryAfterFailure) }
                 Self.logger.error("Saving \(url.path, privacy: .private) failed: \(String(cString: strerror(code)), privacy: .public)")
                 return
             }
@@ -458,6 +492,7 @@ actor EditorBuffers {
             if current.text != current.diskText, current.reason == nil, current.autosave == nil { scheduleAutosave(current) }
         }
         publishState(current)
+        publishSaved(current)
     }
 
     /// The disk went from `diskText` to `disk`; the buffer's unsaved edits went from `diskText` to `text`: both kept.

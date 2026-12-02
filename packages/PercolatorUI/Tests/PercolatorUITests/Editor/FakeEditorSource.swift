@@ -15,9 +15,14 @@ actor FakeEditorSource: EditorSource {
     static let me = TextAuthor("c1")
 
     private let lineEnding: EditorLineEnding
+    /// Reports save outcomes (#1204) from the first revision; nil = an older daemon.
+    private let savedRevision: Int?
 
-    init(text: String, editable: Bool = true, reason: EditorReadOnlyReason? = nil, lineEnding: EditorLineEnding = .lf) {
+    init(
+        text: String, editable: Bool = true, reason: EditorReadOnlyReason? = nil, lineEnding: EditorLineEnding = .lf, reportsSaves: Bool = false
+    ) {
         self.lineEnding = lineEnding
+        savedRevision = reportsSaves ? 0 : nil
         self.text = text
         self.editable = editable
         self.reason = reason
@@ -27,7 +32,9 @@ actor FakeEditorSource: EditorSource {
         let (stream, continuation) = AsyncStream.makeStream(of: EditorEvent.self)
         self.continuation = continuation
         let editable = editable || unlock
-        let buffer = EditorBuffer(bufferID: "b", epoch: "e", revision: revision, text: text, author: Self.me, lineEnding: lineEnding)
+        let buffer = EditorBuffer(
+            bufferID: "b", epoch: "e", revision: revision, text: text, author: Self.me, lineEnding: lineEnding, savedRevision: savedRevision
+        )
         return EditorOpening(opened: EditorOpened(editable: editable, reason: editable ? nil : reason, buffer: buffer), events: stream)
     }
 
@@ -52,4 +59,9 @@ actor FakeEditorSource: EditorSource {
     }
 
     func refuse() { refuseEdits = true }
+
+    /// The daemon's save outcome push.
+    func saved(revision: Int, failure: String? = nil, session: SessionID) {
+        continuation?.yield(.saved(EditorSaved(sessionID: session, bufferID: "b", epoch: "e", revision: revision, failure: failure)))
+    }
 }

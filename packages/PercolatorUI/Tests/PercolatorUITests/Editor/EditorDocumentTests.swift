@@ -31,8 +31,8 @@ import Testing
     private let sessionID = SessionID(host: HostID(rawValue: "h"), local: "s")
 
     private func open(_ text: String, editable: Bool = true, reason: EditorReadOnlyReason? = nil,
-                      clock: ManualClock = ManualClock()) async -> (EditorSession, FakeEditorSource, EditorDocument, FakeHost) {
-        let source = FakeEditorSource(text: text, editable: editable, reason: reason)
+                      clock: ManualClock = ManualClock(), reportsSaves: Bool = false) async -> (EditorSession, FakeEditorSource, EditorDocument, FakeHost) {
+        let source = FakeEditorSource(text: text, editable: editable, reason: reason, reportsSaves: reportsSaves)
         // The session on the real clock (its `stop` bounds the farewell with it); only the document's save timer is manual.
         let session = EditorSession(key: FilePreviewKey(session: sessionID, path: "a.swift"), source: { source })
         let document = EditorDocument(session: session, language: "swift", clock: clock)
@@ -171,6 +171,25 @@ import Testing
         clock.advance(by: EditorDocument.saveSettle)
         #expect(await waitUntil { document.strip.save == .saved })
         #expect(document.strip.position == "Ln 1, Col 5")
+        await session.stop()
+    }
+
+    /// #1204: with a daemon reporting saves the strip says Saved only once the edit is on disk, and Can't save on a
+    /// failed write until a later one lands.
+    @Test func theStripFollowsTheDaemonsSaveOutcome() async {
+        let clock = ManualClock()
+        let (session, source, document, host) = await open("abc", clock: clock, reportsSaves: true)
+        #expect(document.strip.save == .saved)
+        host.text = "abcd"
+        document.edit(TextOp(offset: 3, length: 0, text: "d"), typing: true)
+        #expect(await waitUntil { !session.hasPendingEdits })
+        await clock.waitForSleepers(1)
+        clock.advance(by: EditorDocument.saveSettle)
+        #expect(await staysFalse(for: .milliseconds(50)) { document.strip.save == .saved }, "settled but not on disk")
+        await source.saved(revision: 0, failure: "the disk is full", session: sessionID)
+        #expect(await waitUntil { document.strip.save == .cantSave("the disk is full") })
+        await source.saved(revision: 1, session: sessionID)
+        #expect(await waitUntil { document.strip.save == .saved })
         await session.stop()
     }
 

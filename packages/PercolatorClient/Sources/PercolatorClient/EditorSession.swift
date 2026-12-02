@@ -50,6 +50,19 @@ public struct EditorTextChange: Sendable, Equatable {
     public let origin: Origin
 }
 
+/// The daemon's word on a buffer's autosave (#1204, `EditorSession.saveReport`).
+public struct EditorSaveReport: Equatable, Sendable {
+    /// Every edit this model made or received is on disk.
+    public var saved: Bool
+    /// Why the daemon's last write failed (daemon-worded, lower case); nil once a write lands.
+    public var failure: String?
+
+    public init(saved: Bool, failure: String? = nil) {
+        self.saved = saved
+        self.failure = failure
+    }
+}
+
 /// An observer of `EditorSession` changes (`observe`).
 public struct EditorObserverID: Hashable, Sendable {
     let raw: UInt64
@@ -103,6 +116,8 @@ public final class EditorSession {
     public private(set) var hasPendingEdits = false
     /// Set when local edits the daemon refused twice were dropped (the text went back to the daemon's).
     public private(set) var droppedEdits: ProtocolError?
+    /// What the daemon says of its autosave (#1204); nil when it doesn't say (an older daemon): hosts derive it.
+    public private(set) var saveReport: EditorSaveReport?
 
     /// Edits are taken now: the buffer is (or was, while reconnecting) editable.
     public var canEdit: Bool { (phase == .open || phase == .reconnecting) && isEditable }
@@ -135,6 +150,9 @@ public final class EditorSession {
     /// Bumped by each open: pushes and answers of an older hold change nothing.
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var confirmedRevision = 0
+    /// The newest revision the daemon says is on disk (`EditorSaved`); nil: it doesn't report saves.
+    @ObservationIgnored private var diskRevision: Int?
+    @ObservationIgnored private var saveFailure: String?
     /// The daemon's text at `confirmedRevision`.
     @ObservationIgnored private var confirmedText = ""
     @ObservationIgnored private var inFlight: [TextOp]?
@@ -304,6 +322,7 @@ public final class EditorSession {
         if queued.count > Self.maxQueuedOps { queued = TextOT.diff(from: queuedBase(), to: text) }
         transformStacks(through: ops, by: author)
         hasPendingEdits = true
+        refreshSaveReport()
         notify(EditorTextChange(ops: ops, origin: origin), skipping: observer)
     }
 
@@ -387,6 +406,7 @@ public final class EditorSession {
         queued = []
         text = confirmedText
         hasPendingEdits = false
+        refreshSaveReport()
         let ops = TextOT.diff(from: local, to: text)
         transformStacks(through: ops, by: .disk)
         refreshUndo()
@@ -417,7 +437,21 @@ public final class EditorSession {
             isEditable = state.editable
             readOnlyReason = state.editable ? nil : state.reason
             flush()
+        case .saved(let saved):
+            guard saved.epoch == held.epoch else { return }
+            delivered = true
+            diskRevision = max(diskRevision ?? saved.revision, saved.revision)
+            saveFailure = saved.failure
         }
+        refreshSaveReport()
+    }
+
+    /// Saved = nothing unacknowledged and the daemon has the confirmed revision on disk.
+    private func refreshSaveReport() {
+        let report = diskRevision.map {
+            EditorSaveReport(saved: !hasPendingEdits && $0 >= confirmedRevision, failure: saveFailure)
+        }
+        if report != saveReport { saveReport = report }
     }
 
     private func acknowledge(_ push: EditorOps) {
@@ -598,6 +632,9 @@ public final class EditorSession {
         queued = outgoing
         resending = !outgoing.isEmpty
         hasPendingEdits = !outgoing.isEmpty
+        diskRevision = buffer.savedRevision
+        saveFailure = buffer.saveFailure
+        refreshSaveReport()
         text = merged
         isEditable = opened.editable
         readOnlyReason = opened.editable ? nil : opened.reason

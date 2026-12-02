@@ -88,9 +88,14 @@ public struct EditorBuffer: Codable, Hashable, Sendable {
     public var lineEnding: EditorLineEnding
     /// The file starts with a UTF-8 BOM (kept on save). Only `true` is sent.
     public var bom: Bool?
+    /// The newest revision known to be on disk (`EditorSaved.revision`, 169, #1204). Nil: the daemon doesn't report saves.
+    public var savedRevision: Int?
+    /// Why the last write failed (`EditorSaved.failure`); nil when it didn't.
+    public var saveFailure: String?
 
     public init(
-        bufferID: String, epoch: String, revision: Int, text: String, author: TextAuthor, lineEnding: EditorLineEnding, bom: Bool? = nil
+        bufferID: String, epoch: String, revision: Int, text: String, author: TextAuthor, lineEnding: EditorLineEnding, bom: Bool? = nil,
+        savedRevision: Int? = nil, saveFailure: String? = nil
     ) {
         self.bufferID = bufferID
         self.epoch = epoch
@@ -99,9 +104,11 @@ public struct EditorBuffer: Codable, Hashable, Sendable {
         self.author = author
         self.lineEnding = lineEnding
         self.bom = bom == true ? true : nil
+        self.savedRevision = savedRevision.flatMap { $0 >= 0 ? $0 : nil }
+        self.saveFailure = EditorSaved.failure(saveFailure)
     }
 
-    private enum CodingKeys: String, CodingKey { case bufferID, epoch, revision, text, author, lineEnding, bom }
+    private enum CodingKeys: String, CodingKey { case bufferID, epoch, revision, text, author, lineEnding, bom, savedRevision, saveFailure }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +119,8 @@ public struct EditorBuffer: Codable, Hashable, Sendable {
         author = try container.decode(TextAuthor.self, forKey: .author)
         lineEnding = (try? container.decodeIfPresent(EditorLineEnding.self, forKey: .lineEnding)) ?? .lf
         bom = (try? container.decodeIfPresent(Bool.self, forKey: .bom)) == true ? true : nil
+        savedRevision = (try? container.decodeIfPresent(Int.self, forKey: .savedRevision)).flatMap { $0 >= 0 ? $0 : nil }
+        saveFailure = EditorSaved.failure(try? container.decodeIfPresent(String.self, forKey: .saveFailure))
     }
 }
 
@@ -220,5 +229,52 @@ public struct EditorState: Codable, Hashable, Sendable {
         editable = try container.decode(Bool.self, forKey: .editable)
         reason = try? container.decodeIfPresent(EditorReadOnlyReason.self, forKey: .reason)
         closed = (try? container.decodeIfPresent(Bool.self, forKey: .closed)) == true ? true : nil
+    }
+}
+
+/// Pushed (`editor.saved` envelope, 169, #1204) to every connection holding the buffer when its autosave outcome changes:
+/// after a write lands or fails, or a disk read leaves the text equal to the file. Rides the holder's stream in order with
+/// `editor.ops`, so `revision` never runs ahead of the ops a client has seen.
+public struct EditorSaved: Codable, Hashable, Sendable {
+    /// Daemon-worded reasons are cut here (display only).
+    public static let maxFailureBytes = 256
+
+    public var sessionID: SessionID
+    public var bufferID: String
+    public var epoch: String
+    /// The newest revision known to be on disk.
+    public var revision: Int
+    /// Why the last write failed (daemon-worded, lower case: "the disk is full"); nil once a write lands.
+    public var failure: String?
+
+    public init(sessionID: SessionID, bufferID: String, epoch: String, revision: Int, failure: String? = nil) {
+        self.sessionID = sessionID
+        self.bufferID = bufferID
+        self.epoch = epoch
+        self.revision = revision
+        self.failure = Self.failure(failure)
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, bufferID, epoch, revision, failure }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        bufferID = try container.decode(String.self, forKey: .bufferID)
+        epoch = try container.decode(String.self, forKey: .epoch)
+        revision = try container.decode(Int.self, forKey: .revision)
+        failure = Self.failure(try? container.decodeIfPresent(String.self, forKey: .failure))
+    }
+
+    /// Empty -> nil; longer than `maxFailureBytes` cut at a character.
+    static func failure(_ raw: String?) -> String? {
+        guard let raw, !raw.isEmpty else { return nil }
+        guard raw.utf8.count > maxFailureBytes else { return raw }
+        var cut = ""
+        for character in raw {
+            guard cut.utf8.count + String(character).utf8.count <= maxFailureBytes else { break }
+            cut.append(character)
+        }
+        return cut
     }
 }

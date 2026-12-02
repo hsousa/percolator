@@ -337,6 +337,7 @@ import Testing
         #expect(await rig.editors.bufferCount == 0)
         var pushes = try #require(held.pushes).makeAsyncIterator()
         _ = await pushes.next() // its own ops
+        guard case .saved? = await pushes.next() else { Issue.record("expected the save outcome (#1204)"); return }
         guard case .state(let state)? = await pushes.next() else { Issue.record("expected the closing state"); return }
         #expect(state.closed == true)
         #expect(await pushes.next() == nil)
@@ -614,6 +615,7 @@ import Testing
         #expect(await rig.editors.sessions().isEmpty)
         var pushes = try #require(hold.pushes).makeAsyncIterator()
         _ = await pushes.next()
+        guard case .saved? = await pushes.next() else { Issue.record("expected the save outcome (#1204)"); return }
         guard case .state(let state)? = await pushes.next() else { Issue.record("expected the closing state"); return }
         #expect(state.closed == true)
     }

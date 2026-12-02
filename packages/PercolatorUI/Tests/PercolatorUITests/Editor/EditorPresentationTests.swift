@@ -51,6 +51,28 @@ import Testing
         #expect(EditorPresentation.SaveState.saving.text == "Saving…")
     }
 
+    /// #1204: a daemon reporting saves decides Saved/Saving and Can't save; the client's own timer no longer does.
+    @Test func theDaemonsSaveReportDecidesTheStrip() {
+        var reported = Self.open
+        reported.saveReport = EditorSaveReport(saved: true)
+        #expect(strip(reported, pending: true).save == .saved, "on disk: the timer doesn't hold Saved back")
+        reported.saveReport = EditorSaveReport(saved: false)
+        #expect(strip(reported).save == .saving, "not on disk: never Saved, however long ago the edit was")
+        reported.saveReport = EditorSaveReport(saved: false, failure: "the disk is full")
+        #expect(strip(reported).save == .cantSave("the disk is full"))
+        reported.hasPendingEdits = true
+        #expect(strip(reported, pending: true).save == .cantSave("the disk is full"), "until a later write lands")
+        // What the client sees itself still comes first.
+        reported.droppedEdits = "The file changed"
+        #expect(strip(reported).save == .cantSave("The file changed"))
+        var deleted = Editor(phase: .open, isEditable: false, readOnlyReason: .deleted, editedHere: true)
+        deleted.saveReport = EditorSaveReport(saved: false, failure: "the disk is full")
+        #expect(strip(deleted).save == .cantSave("the file was deleted"))
+        var readOnly = Editor(phase: .open, isEditable: false, readOnlyReason: .outsideWorkspace)
+        readOnly.saveReport = EditorSaveReport(saved: true)
+        #expect(strip(readOnly).save == .readOnly)
+    }
+
     @Test func lineEndingIsTheFilesOrMixed() {
         #expect(strip(Self.open, text: "a\nb\n").lineEnding == "LF")
         #expect(strip(Self.open, text: "a\r\nb\r\n").lineEnding == "CRLF")

@@ -1,14 +1,169 @@
 ---
 import Base from '../layouts/Base.astro';
-import { supportEmail } from '../site';
+import { supportEmail, url } from '../site';
 ---
 
-<Base title="Support" description="Get help with Percolator.">
+<Base title="Support" description="Get help with Percolator: getting started, common questions and how to reach us.">
   <section class="page">
     <div class="container prose">
       <h1>Support</h1>
-      <p class="lede">Something not working, or a question about Percolator?</p>
-      <p>Email <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
+      <p class="lede">Something not working, or a question about Percolator? We read every message.</p>
+
+      <div class="card">
+        <h2 class="card-title">Email us</h2>
+        <p>
+          <a class="button" href={`mailto:${supportEmail}?subject=Percolator%20support`}>{supportEmail}</a>
+        </p>
+        <p class="card-note">
+          Say which Mac and iPhone you use, the Percolator version (Percolator › About Percolator) and what you saw. A
+          screenshot helps.
+        </p>
+      </div>
+
+      <h2 id="requirements">Requirements</h2>
+      <ul>
+        <li>A Mac with Apple silicon running macOS 27 or later.</li>
+        <li>For the iPhone app: iOS 27 or later.</li>
+        <li>
+          At least one coding agent installed and signed in on your Mac, such as Claude Code (<code>claude</code>) or
+          Codex (<code>codex</code>).
+        </li>
+      </ul>
+
+      <h2 id="getting-started">Getting started</h2>
+      <ol>
+        <li>
+          <strong>Install.</strong> Open the downloaded disk image and drag Percolator to Applications, then open it.
+          It starts its background service on its own and keeps itself up to date.
+        </li>
+        <li>
+          <strong>Add a project.</strong> Choose a folder (usually a git repository). Each new session runs an agent in
+          that folder, or in its own git worktree so several can work side by side.
+        </li>
+        <li>
+          <strong>Pair your iPhone.</strong> On the Mac, open Settings › Remote and choose Pair a Device…. In the
+          iPhone app, scan the code it shows. The phone then reaches that Mac whenever both are on a network you
+          allowed.
+        </li>
+        <li>
+          <strong>Add another Mac.</strong> In Settings › Hosts, choose Add Host… to see and drive the sessions of
+          another Mac running Percolator.
+        </li>
+      </ol>
+
+      <h2 id="questions">Common questions</h2>
+
+      <details id="agents-not-found">
+        <summary>Percolator says it can't find my agent</summary>
+        <p>
+          Percolator looks for each agent's command-line tool on your login shell's <code>PATH</code>. Check that
+          <code>claude</code> or <code>codex</code> runs in Terminal, then open Settings › Agents and choose Check
+          Again. If it's installed somewhere else, enter its full path there.
+        </p>
+      </details>
+
+      <details id="tailscale">
+        <summary>Pairing or connecting over Tailscale</summary>
+        <p>
+          The Mac accepts connections only on the networks you turn on. In Settings › Remote, check that Remote access
+          is on and that your Tailscale network is switched on under Network, and that Tailscale is connected on the
+          iPhone. If pairing still fails, check that both devices appear in your tailnet and pair again with a fresh
+          code.
+        </p>
+      </details>
+
+      <details id="notifications">
+        <summary>Notifications don't arrive on my iPhone</summary>
+        <p>
+          On the iPhone, open Settings › Notifications in Percolator: it shows whether notifications are allowed,
+          whether the phone is registered and the status of each Mac, with a button to send a test notification. On
+          the Mac, Settings › Remote lists your devices with the same test. Notifications are sent only while you're
+          away from your Macs, so a phone next to an active Mac stays quiet. Also check Focus modes and iOS Settings ›
+          Notifications › Percolator.
+        </p>
+      </details>
+
+      <details id="build-queue">
+        <summary>My build or test is waiting in the build queue</summary>
+        <p>
+          Percolator runs Xcode builds and tests from all your agents through one queue, so they don't fight over the
+          Mac. Open the queue from the status bar to see what's ahead of a job, stop it or run it next. Settings ›
+          Build queue sets how many run at once.
+        </p>
+      </details>
+
+      <details id="uninstall">
+        <summary>How do I uninstall Percolator?</summary>
+        <p>
+          Choose Quit Daemon… from Percolator's menu bar item, quit Percolator, then drag it from Applications to the
+          Trash; its background service and menu bar item go with it. To also remove your data, delete the <code>.percolator</code> folder in your home folder. On the
+          iPhone, delete the app; a Mac you paired it with lists it in Settings › Remote, where you can revoke it.
+        </p>
+      </details>
+
+      <h2 id="more">More</h2>
+      <ul>
+        <li><a href={url('release-notes')}>Release notes</a>: what changed in each version.</li>
+        <li><a href={url('privacy')}>Privacy</a>: what Percolator does and doesn't do with your data.</li>
+      </ul>
     </div>
   </section>
 </Base>
+
+<style>
+  .card {
+    margin: var(--space-8) 0 var(--space-12);
+    padding: var(--space-6);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    background: var(--bg-raised);
+  }
+
+  .card-title {
+    font-size: 1.4rem;
+    margin: 0 0 var(--space-4);
+  }
+
+  .card-note {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    margin: 0;
+  }
+
+  h2 {
+    font-size: 1.6rem;
+    margin-top: var(--space-12);
+  }
+
+  ul,
+  ol {
+    padding-left: var(--space-6);
+    margin: 0 0 var(--space-4);
+  }
+
+  li + li {
+    margin-top: var(--space-3);
+  }
+
+  details {
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-4) 0;
+  }
+
+  details:first-of-type {
+    border-top: 1px solid var(--border);
+  }
+
+  summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  details p {
+    margin: var(--space-3) 0 0;
+  }
+
+  code {
+    font-size: 0.9em;
+  }
+</style>

@@ -316,6 +316,20 @@ no provider flag, the account has one).
 - **Export compliance:** `ITSAppUsesNonExemptEncryption = NO` in the Info.plist. The Noise transport uses only Apple's
   CryptoKit (ChaCha20-Poly1305, X25519, SHA-256), i.e. the encryption within Apple's operating system; no proprietary
   or bundled crypto. Revisit if a non-Apple crypto library is ever added.
+- **Privacy** (#1180): Privacy Policy URL `https://butitworks.com/percolator/privacy/`, Support URL
+  `https://butitworks.com/percolator/support/`, set by `asc --profile percolator localizations update` (`--type app-info
+  … --privacy-policy-url`; the version localization `--support-url`: a new App Store version needs it again). App
+  Privacy answers (App Store Connect > App Privacy, or `asc web privacy pull|plan|apply|publish`: web session): data collected = **Identifiers › Device ID** only (the APNs
+  token + relay registration id the relay stores, ADR 0033), purpose App Functionality, **not linked** to the user, **not
+  used for tracking**; everything else "not collected" (transcripts, photos and files go only to the person's own Mac;
+  notification text reaches the relay sealed; the relay's rate-limit log of an IP is transient, not retained for
+  any use). Privacy manifests (`PrivacyInfo.xcprivacy`, synchronized folders copy them): app `Sources/` (Device ID as
+  above; required reasons UserDefaults CA92.1 + 1C8F.1 App Group, FileTimestamp C617.1 for PercolatorUI `RingReader`'s
+  `fstat`), `NotificationService/` (nothing collected, UserDefaults 1C8F.1), Mac `apps/mac/Sources/` (nothing
+  collected; UserDefaults CA92.1, FileTimestamp C617.1 + 3B52.1, SystemBootTime 35F9.1, DiskSpace 85F4.1 + E174.1 for
+  the embedded daemon). No tracking domains anywhere. A new required-reason API, data leaving the device for our
+  servers, or a change to the relay's storage → update the manifest, these answers and the privacy page
+  (`website/src/pages/privacy.astro`, its date in `website/src/site.ts`) together.
 - **Usage strings** (Info.plist):
   - `NSCameraUsageDescription`: "Percolator uses the camera to scan the pairing code shown on your Mac and to attach photos to agent messages."
   - `NSFaceIDUsageDescription`: "Percolator uses Face ID to unlock your paired hosts."

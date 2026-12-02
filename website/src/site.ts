@@ -5,6 +5,8 @@ export const tagline = 'Let it brew.';
 export const description =
   'A native Mac IDE for coding agents. Projects, sessions, terminals and git in one place, and an iPhone app to keep an eye on them.';
 export const supportEmail = 'hugo@butitworks.com';
+/** The privacy page's "Last updated" date: change it with any change to what the policy says. */
+export const privacyUpdated = { iso: '2026-12-02', label: 'December 2, 2026' };
 export const downloadURL = 'https://percolator.updates.butitworks.com/Percolator.dmg';
 
 // Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (website/AGENTS.md Analytics).

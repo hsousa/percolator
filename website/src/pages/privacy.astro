@@ -1,14 +1,159 @@
 ---
 import Base from '../layouts/Base.astro';
-import { supportEmail } from '../site';
+import { supportEmail, privacyUpdated } from '../site';
 ---
 
-<Base title="Privacy" description="How Percolator handles your data.">
+<Base title="Privacy" description="How Percolator handles your data: no account, no analytics in the apps, no tracking.">
   <section class="page">
     <div class="container prose">
       <h1>Privacy</h1>
-      <p class="lede">The full privacy policy is on its way.</p>
-      <p>Questions in the meantime: <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.</p>
+      <p class="lede">Percolator runs on your own Macs. Your code and conversations stay there.</p>
+      <p class="updated">Last updated <time datetime={privacyUpdated.iso}>{privacyUpdated.label}</time></p>
+
+      <ul class="summary" aria-label="In short">
+        <li>No account.</li>
+        <li>No analytics in the apps.</li>
+        <li>No tracking, no ads, nothing sold or shared.</li>
+        <li>Your iPhone talks to your Macs directly, encrypted end to end.</li>
+        <li>Notifications pass through our relay encrypted; it can't read them.</li>
+      </ul>
+
+      <h2 id="macs">On your Macs</h2>
+      <p>
+        The Percolator app runs a background service on each Mac (the daemon). It keeps your projects, sessions,
+        conversations, settings and backups in a folder in your home directory (<code>~/.percolator</code>), on that
+        Mac only. The built-in browser keeps its own profile (cookies, history, site permissions) there too. Nothing
+        in that folder is sent to us.
+      </p>
+
+      <h2 id="agents">Your coding agents</h2>
+      <p>
+        Percolator starts the coding agents you have installed, such as Claude Code or Codex, signed in to your own
+        accounts. What those agents send to their providers, and how the providers handle it, is governed by your
+        agreement with Anthropic or OpenAI. For small jobs such as naming a session, Percolator asks the same agents on
+        the same accounts, or Apple's on-device model if you choose it in settings. Percolator has no AI service of its
+        own and calls no provider directly.
+      </p>
+
+      <h2 id="iphone">iPhone and other Macs</h2>
+      <p>
+        The iPhone app and other Macs connect straight to your Macs over networks you allow (your local network, or
+        Tailscale). Each connection is encrypted with the Noise protocol using keys made when you pair; there is no
+        Percolator server in the path. Pairing keys stay in each device's keychain. Whether you're at your Mac or away
+        is worked out between your own devices and never leaves them.
+      </p>
+      <p>
+        The iPhone app uses the camera to scan a pairing code and, when you choose to, to take a photo to attach to a
+        message; photos and files you attach go only to your Mac. When Face ID unlocks your paired hosts, iOS checks
+        it; the app only learns whether it succeeded. The app keeps the list of hosts you paired, their keys and the device
+        name you choose, on the phone.
+      </p>
+
+      <h2 id="notifications">Notifications on your iPhone</h2>
+      <p>
+        If you turn notifications on, your iPhone registers with our push relay
+        (<code>push.butitworks.com</code>, run on Cloudflare), which forwards notifications to Apple's push service.
+        Your phone makes a separate encryption key for each Mac it's paired with and gives it only to that Mac. The Mac
+        encrypts every notification with that key (AES-256-GCM) before sending it, and only your phone can decrypt it.
+        The relay and Apple see ciphertext, never the text.
+      </p>
+      <p>The relay stores, per phone:</p>
+      <ul>
+        <li>the push token Apple assigned to the app on your phone,</li>
+        <li>a random registration id and a hash of a random secret,</li>
+        <li>which app and build it is for, and when it was registered and last used.</li>
+      </ul>
+      <p>
+        It forgets a phone after 60 days without use, or sooner when Apple reports the token is no longer valid (for
+        example after you delete the app). Turning notifications off stops your Macs sending to it. Its logs, kept briefly by Cloudflare, record events and registration ids, never
+        notification content or push tokens; a request refused for exceeding the rate limit is logged with its IP
+        address. We don't link any of this to you.
+      </p>
+
+      <h2 id="updates">Updates</h2>
+      <p>
+        The Mac app checks <code>percolator.updates.butitworks.com</code> for new versions. The request carries only
+        what any download does (the app version and your IP address); no system profile is sent.
+      </p>
+
+      <h2 id="network">Other network use</h2>
+      <ul>
+        <li>
+          <strong>Link previews.</strong> To show a preview of a link in a conversation, the daemon fetches the start
+          of that page from your Mac. You can turn this off with <code>linkPreviews.generic</code> in Percolator's
+          settings. GitHub links are previewed through your own <code>gh</code> command-line tool.
+        </li>
+        <li>
+          <strong>The browser.</strong> Pages you or your agents open in Percolator's browser are loaded from your Mac,
+          as in any browser.
+        </li>
+      </ul>
+
+      <h2 id="website">This website</h2>
+      <p>
+        This site uses Cloudflare Web Analytics, which counts page views without cookies and without tracking you
+        across sites. If you email us, we use your message only to answer it.
+      </p>
+
+      <h2 id="children">Children</h2>
+      <p>Percolator is a developer tool, not directed at children, and collects no personal data from anyone.</p>
+
+      <h2 id="changes">Changes</h2>
+      <p>
+        If this policy changes, the new version will be on this page with a new date above. A change that collects
+        more data will be called out in the release notes first.
+      </p>
+
+      <h2 id="contact">Contact</h2>
+      <p>
+        Questions, or a request about data the relay holds for your phone:
+        <a href={`mailto:${supportEmail}`}>{supportEmail}</a>.
+      </p>
     </div>
   </section>
 </Base>
+
+<style>
+  .updated {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+  }
+
+  .summary {
+    list-style: none;
+    margin: var(--space-8) 0 var(--space-12);
+    padding: var(--space-6);
+    border-radius: var(--radius-m);
+    background: var(--accent-soft);
+    font-weight: 600;
+  }
+
+  .summary li + li {
+    margin-top: var(--space-2);
+  }
+
+  .summary li::before {
+    content: '✓';
+    color: var(--accent);
+    margin-right: var(--space-3);
+  }
+
+  h2 {
+    font-size: 1.6rem;
+    margin-top: var(--space-12);
+  }
+
+  ul:not(.summary) {
+    padding-left: var(--space-6);
+    margin: 0 0 var(--space-4);
+  }
+
+  ul:not(.summary) li + li {
+    margin-top: var(--space-2);
+  }
+
+  code {
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
+  }
+</style>

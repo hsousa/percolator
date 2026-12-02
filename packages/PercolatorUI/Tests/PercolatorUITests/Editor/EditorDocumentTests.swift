@@ -10,6 +10,7 @@ import Testing
     var selection = EditorSelection(location: 0)
     var applied: [[TextOp]] = []
     var restyles = 0
+    var resets = 0
 
     init(_ text: String) { self.text = text }
 
@@ -21,6 +22,7 @@ import Testing
 
     func select(_ selection: EditorSelection) { self.selection = selection }
     func highlightsChanged() { restyles += 1 }
+    func highlightsReset() { resets += 1 }
 }
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct EditorDocumentTests {
@@ -37,6 +39,27 @@ import Testing
         session.start()
         #expect(await waitUntil { session.phase == .open })
         return (session, source, document, host)
+    }
+
+    @Test func pickingALanguageHighlightsInItAndPlainTextInNone() async {
+        let (session, _, document, host) = await open("let a = 1\n")
+        #expect(await waitUntil { document.highlighter.isReady })
+        #expect(!document.restyle(visible: 0 ..< 10).isEmpty)
+
+        document.setLanguage(nil)
+        #expect(host.resets == 1, "the view drops every colour")
+        #expect(document.language == nil && !document.highlighter.highlights)
+        #expect(document.restyle(visible: 0 ..< 10).isEmpty, "plain text: nothing to colour")
+
+        let restyled = host.restyles
+        document.setLanguage("py")
+        #expect(document.language == "python" && document.highlighter.highlights)
+        #expect(await waitUntil { document.highlighter.isReady && host.restyles > restyled }, "the new tree asks for a repaint")
+        #expect(!document.restyle(visible: 0 ..< 10).isEmpty)
+
+        document.setLanguage("python")
+        #expect(host.resets == 2, "the same language again changes nothing")
+        await session.stop()
     }
 
     @Test func theLoadedTextReachesTheViewWithTheCaretAtTheStart() async {

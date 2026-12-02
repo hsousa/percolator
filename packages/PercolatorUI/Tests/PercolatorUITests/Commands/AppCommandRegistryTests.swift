@@ -17,6 +17,7 @@ import Testing
     func searchTranscript() { entries.append("searchTranscript") }
     func goToLine() { entries.append("goToLine") }
     func find(_ action: EditorFindAction) { entries.append("find \(action)") }
+    func toggleWrapLines() { entries.append("toggleWrapLines") }
     func newTerminal() { entries.append("newTerminal") }
     func newBrowserTab() { entries.append("newBrowserTab") }
     func newSimulatorTab() { entries.append("newSimulatorTab") }
@@ -126,6 +127,24 @@ extension CommandContext {
         let log = CommandLog()
         for id in ids { try command(id).run(log) }
         #expect(log.entries == ["find show", "find showReplace", "find next", "find previous", "find useSelection"])
+    }
+
+    /// View ▸ Wrap Lines (#1172): no shortcut (⌥⌘W is Close All), live only while a text preview has focus, checked as
+    /// that tab wraps.
+    @Test func wrapLinesTogglesTheFocusedPreviewsWrap() throws {
+        let command = try command("wrap-lines")
+        #expect(registry.menu(.view).map { $0.map(\.id) } == [["wrap-lines"]])
+        #expect(command.title(.session) == "Wrap Lines" && command.shortcut == nil && !command.inPalette)
+        #expect(command.accessibilityID == "menu-wrap-lines")
+        let wrapping = CommandContext(hasWindow: true, hasSession: true, previewWraps: true)
+        let notWrapping = CommandContext(hasWindow: true, hasSession: true, previewWraps: false)
+        #expect(command.isEnabled(wrapping) && command.isEnabled(notWrapping))
+        #expect(!command.isEnabled(.session) && !command.isEnabled(.agent) && !command.isEnabled(.browser))
+        #expect(command.isChecked?(wrapping) == true && command.isChecked?(notWrapping) == false)
+        #expect(command.isChecked?(.session) == false)
+        let log = CommandLog()
+        command.run(log)
+        #expect(log.entries == ["toggleWrapLines"])
     }
 
     /// A text preview is neither a browser nor an agent tab: ⌘F there is the find bar's, never Search Transcript's.

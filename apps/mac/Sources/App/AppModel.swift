@@ -98,6 +98,8 @@ final class AppModel {
     var addHostRequest = false
     /// What a notification click, a session link or an invitation link asked the windows to show (`PendingRoutes`).
     let routes = PendingRoutes()
+    /// Each preview tab's language and Wrap Lines (#1172), in `defaults` (memory only under UI and hosted unit tests).
+    let previewTextOptions: PreviewTextOptions
     /// An opened invitation URL (`percolator://pair`, `percolator-dev` in Debug); the active window takes it
     /// (`takePendingInvitation()`) and shows Add Host in link mode with it, or Add Host open in Settings does.
     var pendingInvitation: String? { routes.invitation }
@@ -176,6 +178,7 @@ final class AppModel {
         self.defaults = defaults
         rememberedSettingsHost = defaults?.string(forKey: Self.settingsHostKey).flatMap(HostRef.init(rawValue:))
         vmScreenRunNoticeSeen = defaults?.bool(forKey: Self.vmScreenRunNoticeSeenKey) ?? false
+        previewTextOptions = PreviewTextOptions(defaults: defaults)
         messageReader = Self.makeMessageReader(options: options)
         let launcher: DaemonLauncher? = if options.registersDaemon {
             switch (service, launchctl) {

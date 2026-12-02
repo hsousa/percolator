@@ -252,4 +252,55 @@ final class PreviewTabUITests: PercolatorUITestCase {
         waitUntilGone("palette-field")
         XCTAssertTrue(wait(element("preview-status-position"), toRead: "Ln 3, Col 2"), "the caret didn't move to line 3")
     }
+
+    /// #1172: the strip's language pop-up ("Detected: …", then Plain Text and every language) and wrap toggle; View ▸
+    /// Wrap Lines flips the same tab's wrap.
+    func testTheLanguagePopUpAndWrapToggle() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try "let value = 1\n".write(to: seed.repo.appending(path: "main.swift"), atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        _ = try await openPreview("main.swift", in: seed.root.id)
+        let editor = element("preview-editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 15), "the Swift file didn't open in the editor")
+        let language = element("preview-language")
+        XCTAssertTrue(language.waitForExistence(timeout: 5), "no language pop-up in the strip")
+        XCTAssertTrue(wait(language, toRead: "Swift"), "the detected language isn't shown")
+
+        language.click()
+        let detected = app.menuItems["Detected: Swift"].firstMatch
+        XCTAssertTrue(detected.waitForExistence(timeout: 5), "no Detected row")
+        XCTAssertFalse(detected.isEnabled, "the Detected row is a label")
+        XCTAssertTrue(app.menuItems["Python"].firstMatch.exists, "a shipped language is missing")
+        app.menuItems["Plain Text"].firstMatch.click()
+        XCTAssertTrue(wait(language, toRead: "Plain Text"), "picking Plain Text didn't stick")
+
+        let wrap = element("preview-wrap")
+        XCTAssertTrue(wrap.waitForExistence(timeout: 5), "no wrap toggle in the strip")
+        let wrapped = isOn(wrap)
+        wrap.click()
+        XCTAssertTrue(waitFor { self.isOn(wrap) != wrapped }, "the strip's toggle didn't flip wrap")
+
+        // View ▸ Wrap Lines acts on the focused text preview: back to where it started.
+        editor.click()
+        app.menuBars.menuBarItems["View"].click()
+        let item = app.menuBars.menuItems["Wrap Lines"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "no View ▸ Wrap Lines")
+        XCTAssertTrue(item.isEnabled, "Wrap Lines is off with a text preview focused")
+        item.click()
+        XCTAssertTrue(waitFor { self.isOn(wrap) == wrapped }, "View ▸ Wrap Lines didn't flip the tab's wrap")
+        XCTAssertTrue(wait(language, toRead: "Plain Text"), "the language changed with wrap")
+    }
+
+    private func isOn(_ toggle: XCUIElement) -> Bool {
+        if let number = toggle.value as? NSNumber { return number.boolValue }
+        return (toggle.value as? String) == "1"
+    }
+
+    private func waitFor(timeout: TimeInterval = 5, _ condition: @escaping () -> Bool) -> Bool {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+        return XCTWaiter().wait(for: [done], timeout: timeout) == .completed
+    }
 }

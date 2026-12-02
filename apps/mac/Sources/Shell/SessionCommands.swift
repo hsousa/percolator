@@ -13,9 +13,11 @@ struct SessionCommands: Commands {
     private var actions: SceneActions? {
         scene.map { scene in
             let scope = app.shownScope(for: scene.selectedHost)
-            return SceneActions(scene: scene, store: scope.store, isRemote: scope.ref != .local) { [app] url in
+            var actions = SceneActions(scene: scene, store: scope.store, isRemote: scope.ref != .local) { [app] url in
                 if !app.options.isUITesting { NSWorkspace.shared.open(url) }
             }
+            actions.previewTextOptions = app.previewTextOptions
+            return actions
         }
     }
 
@@ -42,6 +44,9 @@ struct SessionCommands: Commands {
             Divider()
             Menu("Find") { CommandMenuItems(registry: registry, menu: .find, target: target) }
         }
+        CommandGroup(after: .toolbar) {
+            CommandMenuItems(registry: registry, menu: .view, target: target)
+        }
         CommandMenu("Session") {
             CommandMenuItems(registry: registry, menu: .session, target: target)
         }
@@ -59,11 +64,21 @@ private struct CommandMenuItems: View {
         ForEach(Array(registry.menu(menu).enumerated()), id: \.offset) { index, group in
             if index > 0 { Divider() }
             ForEach(group) { command in
-                Button(command.title(context)) { command.run(target) }
+                item(command, context: context)
                     .keyboardShortcut(registry.activeShortcut(for: command, in: context)?.keyboardShortcut)
                     .disabled(!command.isAvailable(in: context))
                     .accessibilityIdentifier(command.accessibilityID ?? "menu-command-\(command.id)")
             }
+        }
+    }
+
+    /// A checkmark command (`isChecked`) is a toggle; any other a button.
+    @ViewBuilder
+    private func item(_ command: AppCommand, context: CommandContext) -> some View {
+        if let isChecked = command.isChecked {
+            Toggle(command.title(context), isOn: Binding(get: { isChecked(context) }, set: { _ in command.run(target) }))
+        } else {
+            Button(command.title(context)) { command.run(target) }
         }
     }
 }

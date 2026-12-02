@@ -12,6 +12,7 @@ struct GeneralPane: View {
     @AppStorage(TerminalFontSetting.familyKey) private var terminalFontFamily = ""
     @AppStorage(TerminalFontSetting.sizeKey) private var terminalFontSize = TerminalFontSetting.defaultSize
     @AppStorage(ImageSizeSetting.storageKey) private var imageSize = ImageSizePreset.standard.rawValue
+    @AppStorage(PreviewTextOptions.wrapDefaultKey) private var previewWrapLines = PreviewTextOptions.wrapDefault
     /// Read once per pane: enumerating fonts is not free.
     @State private var installedFamilies = TerminalFontFamilyChoices.installedMonospacedFamilies()
 
@@ -130,6 +131,14 @@ struct GeneralPane: View {
                 Text("Terminal font")
             } footer: {
                 Text("Nerd Font and Powerline glyphs render without installing a patched font. This setting stays on this Mac.")
+            }
+            Section {
+                Toggle("Wrap lines", isOn: $previewWrapLines)
+                    .accessibilityIdentifier("settings-preview-wrap")
+            } header: {
+                Text("Text previews")
+            } footer: {
+                Text("Whether file previews wrap long lines. A tab whose Wrap Lines you switch keeps its own choice. This setting stays on this Mac.")
             }
             Section {
                 Picker("Send images at", selection: imageSizeBinding) {

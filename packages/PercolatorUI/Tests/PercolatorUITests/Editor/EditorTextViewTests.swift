@@ -251,6 +251,59 @@ import Testing
         await stand.close()
     }
 
+    // MARK: Language and wrap (#1172)
+
+    @Test func plainTextDropsEveryColourAndAnotherLanguagePaintsAgain() async {
+        let stand = await stand("let value = \"text\"\n")
+        _ = await waitUntil { stand.document.highlighter.isReady }
+        stand.coordinator.highlightsChanged()
+        func color(at offset: Int) -> NSColor? {
+            stand.textView.textStorage?.attribute(.foregroundColor, at: offset, effectiveRange: nil) as? NSColor
+        }
+        #expect(color(at: 0) != NSColor.textColor)
+        stand.document.setLanguage(nil)
+        #expect(color(at: 0) == NSColor.textColor && color(at: 12) == NSColor.textColor, "no colour left anywhere")
+        stand.document.setLanguage("swift")
+        #expect(await waitUntil { color(at: 0) != NSColor.textColor }, "the new tree paints the visible lines")
+        #expect(stand.shown == "let value = \"text\"\n", "the text never changes")
+        await stand.close()
+    }
+
+    @Test func wrapOffScrollsLongLinesSideways() async {
+        let long = String(repeating: "word ", count: 200)
+        let stand = await stand(long)
+        #expect(stand.textView.textContainer?.widthTracksTextView == true, "wraps by default")
+        stand.coordinator.setWraps(false)
+        #expect(stand.textView.textContainer?.widthTracksTextView == false)
+        #expect(stand.textView.isHorizontallyResizable && stand.scroll.hasHorizontalScroller)
+        #expect(await waitUntil {
+            stand.window.contentView?.layoutSubtreeIfNeeded()
+            return stand.textView.frame.width > stand.scroll.contentSize.width
+        }, "the line runs past the pane")
+        stand.coordinator.setWraps(true)
+        #expect(stand.textView.textContainer?.widthTracksTextView == true && !stand.scroll.hasHorizontalScroller)
+        #expect(stand.textView.frame.width <= stand.scroll.contentSize.width, "back inside the pane")
+        await stand.close()
+    }
+
+    /// Short lines with wrap off: the view still fills the pane (a click right of the text lands in it), and follows it
+    /// as it widens.
+    @Test func wrapOffWithShortLinesStillFillsThePane() async {
+        let stand = await stand("short\n")
+        stand.coordinator.setWraps(false)
+        let clip = stand.scroll.contentView
+        stand.window.contentView?.layoutSubtreeIfNeeded()
+        let narrow = EditorTextCoordinator.visibleWidth(of: clip)
+        #expect(narrow > 0 && stand.textView.frame.width >= narrow)
+        stand.window.setContentSize(NSSize(width: 640, height: 320))
+        #expect(await waitUntil {
+            stand.window.contentView?.layoutSubtreeIfNeeded()
+            let visible = EditorTextCoordinator.visibleWidth(of: clip)
+            return visible > narrow && stand.textView.frame.width >= visible
+        }, "the view grew with the pane")
+        await stand.close()
+    }
+
     // MARK: Find and go to line (#1171)
 
     /// What the text view's find client does for Replace All: asks once for every match, then (if allowed) replaces

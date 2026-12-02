@@ -39,6 +39,20 @@ public struct FilePreviewSurface: View {
     let editor: EditorDocument?
     /// The editor took keyboard focus (the host records the tab's focus, #1171).
     let onEditorFocus: (@MainActor () -> Void)?
+    /// The tab's language and Wrap Lines (#1172, the host keeps them per tab); nil offers neither (the path's language,
+    /// no wrap).
+    let textOptions: TextOptions?
+
+    /// A text preview's language pop-up and wrap toggle, at the right end of its status strip (#1172).
+    public struct TextOptions {
+        public var language: Binding<PreviewLanguageChoice>
+        public var wraps: Binding<Bool>
+
+        public init(language: Binding<PreviewLanguageChoice>, wraps: Binding<Bool>) {
+            self.language = language
+            self.wraps = wraps
+        }
+    }
     /// Used when the caller passes no `mode`.
     @State private var ownMode = FilePreviewPresentation.Mode.file
     private let externalMode: Binding<FilePreviewPresentation.Mode>?
@@ -48,7 +62,7 @@ public struct FilePreviewSurface: View {
     public init(
         preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
         diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil,
-        onEditorFocus: (@MainActor () -> Void)? = nil
+        onEditorFocus: (@MainActor () -> Void)? = nil, textOptions: TextOptions? = nil
     ) {
         self.preview = preview
         self.onThisMac = onThisMac
@@ -58,6 +72,7 @@ public struct FilePreviewSurface: View {
         self.diff = diff
         self.editor = editor
         self.onEditorFocus = onEditorFocus
+        self.textOptions = textOptions
         externalMode = mode
     }
 
@@ -72,6 +87,19 @@ public struct FilePreviewSurface: View {
 
     /// The editor shows the file (its buffer is held).
     private var editing: Bool { editorState?.showsEditor == true }
+
+    private var languageChoice: PreviewLanguageChoice { textOptions?.language.wrappedValue ?? .detected }
+
+    private var wraps: Bool { textOptions?.wraps.wrappedValue ?? false }
+
+    /// The body is lines of text (the editor, a read-only text, Markdown's source), not rendered Markdown.
+    private var showsTextLines: Bool {
+        switch shownBody {
+        case .text: true
+        case .markdown: showsSource
+        default: false
+        }
+    }
 
     public var body: some View {
         let kind = editing ? FilePreviewPresentation.editedKind(path: path)
@@ -119,6 +147,8 @@ public struct FilePreviewSurface: View {
                 statusStrip(text: text)
             }
         }
+        // The pop-up's language re-highlights the editor (a new document starts in it: the host passes it).
+        .onChange(of: PreviewLanguageMenu.resolve(languageChoice, path: path)) { _, language in editor?.setLanguage(language) }
         // A file that stops changing is back on File for good: changing again later doesn't jump to its diff.
         .onChange(of: changes != nil) { _, has in
             if !has { mode.wrappedValue = .file }
@@ -152,9 +182,18 @@ public struct FilePreviewSurface: View {
     @ViewBuilder
     private func statusStrip(text: String) -> some View {
         if editing, let editor {
-            EditorStatusStrip(strip: editor.strip)
+            EditorStatusStrip(strip: editor.strip) { accessories }
         } else {
-            ReadOnlyStatusStrip(text: text, editor: editorState, bom: editor?.session.hasBOM ?? false)
+            ReadOnlyStatusStrip(text: text, editor: editorState, bom: editor?.session.hasBOM ?? false) { accessories }
+        }
+    }
+
+    @ViewBuilder
+    private var accessories: some View {
+        if let textOptions, showsTextLines {
+            PreviewTextAccessories(menu: PreviewLanguageMenu(path: path, choice: languageChoice), wraps: textOptions.wraps) { picked in
+                textOptions.language.wrappedValue = PreviewLanguageMenu.choice(picking: picked, path: path)
+            }
         }
     }
 
@@ -163,13 +202,20 @@ public struct FilePreviewSurface: View {
     private func textBody(_ text: String, truncated: Bool, idPrefix: String) -> some View {
         #if os(macOS)
         if editing, let editor {
-            EditorTextView(document: editor, isEditable: editor.session.canEdit, onFocusGained: onEditorFocus)
+            EditorTextView(document: editor, isEditable: editor.session.canEdit, wraps: wraps, onFocusGained: onEditorFocus)
         } else {
-            FileTextView(text: text, truncated: truncated, path: path, idPrefix: idPrefix)
+            readOnlyText(text, truncated: truncated, idPrefix: idPrefix)
         }
         #else
-        FileTextView(text: text, truncated: truncated, path: path, idPrefix: idPrefix)
+        readOnlyText(text, truncated: truncated, idPrefix: idPrefix)
         #endif
+    }
+
+    private func readOnlyText(_ text: String, truncated: Bool, idPrefix: String) -> some View {
+        FileTextView(
+            text: text, truncated: truncated, path: path, idPrefix: idPrefix, language: languageChoice,
+            wraps: wraps
+        )
     }
 
     @ViewBuilder
@@ -327,15 +373,16 @@ private struct MarkdownPreviewView: View {
 }
 
 /// The strip of a read-only preview (no editor buffer): no caret, line ending from the shown text.
-private struct ReadOnlyStatusStrip: View {
+private struct ReadOnlyStatusStrip<Accessories: View>: View {
     let text: String
     let editor: EditorPresentation.Editor?
     /// The file's BOM when its buffer said (a refused or still-opening one), else none known.
     let bom: Bool
+    @ViewBuilder let accessories: Accessories
 
     var body: some View {
         EditorStatusStrip(strip: EditorPresentation.strip(
             editor: editor, savePending: false, selection: nil, lines: EditorLineIndex(text), bom: bom
-        ))
+        )) { accessories }
     }
 }

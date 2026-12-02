@@ -19,6 +19,7 @@ struct PercolatorApp: App {
             "NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue,
             TerminalFontSetting.familyKey: "", TerminalFontSetting.sizeKey: TerminalFontSetting.defaultSize,
             ImageSizeSetting.storageKey: ImageSizePreset.standard.rawValue,
+            PreviewTextOptions.wrapDefaultKey: PreviewTextOptions.wrapDefault,
         ]
     }
 

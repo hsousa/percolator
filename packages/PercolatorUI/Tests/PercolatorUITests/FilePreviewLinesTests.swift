@@ -171,7 +171,7 @@ import Testing
 
     @Test func aKnownLanguageIsHighlightedOnceOverTheWholeText() async {
         let fake = FakeHighlighter(spans: [HighlightSpan(range: 0 ..< 3, kind: .keyword)])
-        let rendered = await FilePreviewLines.highlighted("let\nx", path: "Sources/a.swift", highlighter: fake)
+        let rendered = await FilePreviewLines.highlighted("let\nx", path: "Sources/a.swift", language: detected("Sources/a.swift"), highlighter: fake)
         #expect(fake.calls == ["swift"])
         #expect(rendered.map { strings($0.lines) } == ["let", "x"])
         #expect(rendered?.lines[0].runs.first?.foregroundColor != nil)
@@ -180,20 +180,43 @@ import Testing
 
     @Test func anUnknownExtensionStaysPlain() async {
         let fake = FakeHighlighter(spans: [HighlightSpan(range: 0 ..< 1, kind: .keyword)])
-        #expect(await FilePreviewLines.highlighted("x", path: "notes.weird", highlighter: fake) == nil)
-        #expect(await FilePreviewLines.highlighted("x", path: "Makefile", highlighter: fake) == nil)
+        #expect(await FilePreviewLines.highlighted("x", path: "notes.weird", language: detected("notes.weird"), highlighter: fake) == nil)
+        #expect(await FilePreviewLines.highlighted("x", path: "Makefile", language: detected("Makefile"), highlighter: fake) == nil)
         #expect(fake.calls.isEmpty)
     }
 
     @Test func textOverTheHighlightCapStaysPlain() async {
         let fake = FakeHighlighter(spans: [HighlightSpan(range: 0 ..< 1, kind: .keyword)])
         let big = String(repeating: "a", count: HighlightedText.maxHighlightedLength + 1)
-        #expect(await FilePreviewLines.highlighted(big, path: "a.swift", highlighter: fake) == nil)
+        #expect(await FilePreviewLines.highlighted(big, path: "a.swift", language: detected("a.swift"), highlighter: fake) == nil)
         #expect(fake.calls.isEmpty)
+    }
+
+    @Test func aPickedLanguageHighlightsAndNoneStaysPlain() async {
+        let fake = FakeHighlighter(spans: [HighlightSpan(range: 0 ..< 1, kind: .keyword)])
+        let rendered = await FilePreviewLines.highlighted("x", path: "notes.txt", language: "python", highlighter: fake)
+        #expect(fake.calls == ["python"])
+        #expect(rendered?.language == "python" && rendered?.highlighted == true)
+        #expect(await FilePreviewLines.highlighted("x", path: "a.swift", language: nil, highlighter: fake) == nil)
+        #expect(fake.calls == ["python"])
+    }
+
+    @Test func anotherLanguagesLinesReplaceTheShownOnes() {
+        let swift = FilePreviewLines.render("x", path: "a", language: "swift", spans: [HighlightSpan(range: 0 ..< 1, kind: .keyword)])
+        let plain = FilePreviewLines.render("x", path: "a", language: nil, spans: [])
+        let python = FilePreviewLines.render("x", path: "a", language: "python", spans: [])
+        // Plain Text picked: its plain lines replace the Swift colours of the same text.
+        #expect(FilePreviewLines.accept(plain, over: swift, path: "a", language: nil, text: "x", cancelled: false) == plain)
+        #expect(FilePreviewLines.accept(python, over: swift, path: "a", language: "python", text: "x", cancelled: false) == python)
+        // A render for a language no longer asked for is stale.
+        #expect(FilePreviewLines.accept(swift, over: plain, path: "a", language: nil, text: "x", cancelled: false) == plain)
     }
 
     @Test func noSpansMeansPlain() async {
         let fake = FakeHighlighter(spans: [])
-        #expect(await FilePreviewLines.highlighted("x", path: "a.json", highlighter: fake) == nil)
+        #expect(await FilePreviewLines.highlighted("x", path: "a.json", language: detected("a.json"), highlighter: fake) == nil)
     }
 }
+
+/// The language a preview detects for `path`.
+private func detected(_ path: String) -> String? { PreviewLanguageMenu.detected(path: path) }

@@ -17,6 +17,8 @@ struct SceneActions {
     var openExternally: @MainActor (URL) -> Void = { _ in }
     /// Copy Page URL's pasteboard for a daemon-toolbar tab (tests pass a named one).
     var pasteboard: NSPasteboard = .general
+    /// Each preview tab's language and wrap (#1172, the app's); nil: View ▸ Wrap Lines is off.
+    var previewTextOptions: PreviewTextOptions?
 
     var hasSession: Bool { scene.selectedSessionID != nil }
 
@@ -171,7 +173,26 @@ struct SceneActions {
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
             quickSwitchNames: scene.quickSwitch.map(\.name), canOpenTasks: canOpenTasks,
             canRenameSession: canRenameSession, canGoBack: scene.canGoBack, canGoForward: scene.canGoForward,
-            canCycleSessions: scene.canCycleSessions, agentFocused: focusedAgent != nil, editorFocused: focusedEditor != nil)
+            canCycleSessions: scene.canCycleSessions, agentFocused: focusedAgent != nil, editorFocused: focusedEditor != nil,
+            previewWraps: previewTextOptions.flatMap { options in
+                focusedTextPreview.map { options.wraps(tab: $0.tab.description, path: $0.path) }
+            })
+    }
+
+    /// The text preview whose tab has focus and shows its lines (#1172: View ▸ Wrap Lines): its editor view is attached,
+    /// so never rendered Markdown, an image, a PDF or a placeholder.
+    var focusedTextPreview: (tab: PreviewTabID, path: String)? {
+        guard let session = current, case .preview(let id)? = scene.focusedSurface(in: session), focusedEditor != nil,
+              let path = session.previewTabs?.first(where: { $0.id == id })?.path
+        else { return nil }
+        return (id, path)
+    }
+
+    /// View ▸ Wrap Lines (#1172): flips the focused text preview's wrap.
+    func toggleWrapLines() {
+        guard let options = previewTextOptions, let preview = focusedTextPreview else { return }
+        let tab = preview.tab.description
+        options.setWraps(!options.wraps(tab: tab, path: preview.path), tab: tab, path: preview.path)
     }
 
     /// The text preview whose tab has focus and shows its editor (#1171: not rendered Markdown, a loading or too-large
@@ -245,6 +266,8 @@ struct SceneActions {
     func find(_ action: EditorFindAction) {
         (actions?.focusedEditor?.document.host as? EditorTextCoordinator)?.find(action)
     }
+
+    func toggleWrapLines() { actions?.toggleWrapLines() }
 
     func renameSession() { actions?.renameSession() }
     func newTerminal() { actions?.newTerminal() }

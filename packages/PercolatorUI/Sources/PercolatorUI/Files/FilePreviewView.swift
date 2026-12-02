@@ -105,11 +105,27 @@ struct FileTextView: View {
     let text: String
     let truncated: Bool
     let path: String
-    var idPrefix = "files-preview"
+    let idPrefix: String
+    /// What colours it (#1172; canonical, nil = plain): the preview tab's language pop-up, else what the path suggests.
+    let language: String?
+    /// Lines break at the pane's width (#1172, the preview tab's Wrap); else they run on and the view scrolls sideways.
+    let wraps: Bool
     @State private var rendered: FilePreviewLines.Rendered?
     @State private var viewportWidth: CGFloat = 0
 
-    private struct Input: Hashable { let text: String; let path: String }
+    private struct Input: Hashable { let text: String; let path: String; let language: String? }
+
+    init(
+        text: String, truncated: Bool, path: String, idPrefix: String = "files-preview", language: PreviewLanguageChoice = .detected,
+        wraps: Bool = false
+    ) {
+        self.text = text
+        self.truncated = truncated
+        self.path = path
+        self.idPrefix = idPrefix
+        self.language = PreviewLanguageMenu.resolve(language, path: path)
+        self.wraps = wraps
+    }
 
     var body: some View {
         Group {
@@ -119,7 +135,7 @@ struct FileTextView: View {
                 DelayedProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: Input(text: text, path: path)) { await render() }
+        .task(id: Input(text: text, path: path, language: language)) { await render() }
     }
 
     private func lines(_ rendered: FilePreviewLines.Rendered) -> some View {
@@ -127,12 +143,13 @@ struct FileTextView: View {
         // A lazy stack in a horizontal scroll view has no width of its own, so it gets the widest line's (or the pane's).
         let gutter = DiffFileView.gutterWidth(largestNumber: lines.count)
         let width = CGFloat(rendered.columns) * DiffFileView.codeAdvance + gutter + Spacing.m * 3
-        return ScrollView([.vertical, .horizontal]) {
+        return ScrollView(wraps ? .vertical : [.vertical, .horizontal]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(lines.indices, id: \.self) { index in
                     HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
                         Text(verbatim: String(index + 1)).monospacedDigit().foregroundStyle(.tertiary).frame(width: gutter, alignment: .trailing)
-                        Text(lines[index].characters.isEmpty ? AttributedString(" ") : lines[index]).fixedSize(horizontal: true, vertical: false)
+                        Text(lines[index].characters.isEmpty ? AttributedString(" ") : lines[index])
+                            .fixedSize(horizontal: !wraps, vertical: wraps)
                         Spacer(minLength: 0)
                     }
                     .font(.callout.monospaced())
@@ -146,7 +163,8 @@ struct FileTextView: View {
                 }
             }
             .textSelection(.enabled)
-            .frame(width: max(viewportWidth, ceil(width) + 1), alignment: .leading)
+            .frame(width: wraps ? nil : max(viewportWidth, ceil(width) + 1), alignment: .leading)
+            .frame(maxWidth: wraps ? .infinity : nil, alignment: .leading)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         .accessibilityElement(children: .contain)
@@ -160,11 +178,12 @@ struct FileTextView: View {
     private func render() async {
         let source = text
         let path = path
-        let plain = await FilePreviewLines.plain(source, path: path)
-        rendered = FilePreviewLines.accept(plain, over: rendered, path: path, text: source, cancelled: Task.isCancelled)
+        let language = language
+        let plain = await FilePreviewLines.plain(source, path: path, language: language)
+        rendered = FilePreviewLines.accept(plain, over: rendered, path: path, language: language, text: source, cancelled: Task.isCancelled)
         guard plain != nil, !Task.isCancelled else { return }
-        let styled = await FilePreviewLines.highlighted(source, path: path, highlighter: HighlightedText.highlighter)
-        rendered = FilePreviewLines.accept(styled, over: rendered, path: path, text: source, cancelled: Task.isCancelled)
+        let styled = await FilePreviewLines.highlighted(source, path: path, language: language, highlighter: HighlightedText.highlighter)
+        rendered = FilePreviewLines.accept(styled, over: rendered, path: path, language: language, text: source, cancelled: Task.isCancelled)
     }
 }
 

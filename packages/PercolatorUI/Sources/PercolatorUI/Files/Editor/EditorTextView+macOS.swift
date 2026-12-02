@@ -12,12 +12,15 @@ import SwiftUI
 public struct EditorTextView: NSViewRepresentable {
     let document: EditorDocument
     let isEditable: Bool
+    /// Wrap Lines (#1172).
+    let wraps: Bool
     /// The view became first responder: the host records the tab's focus (⌘L, Edit ▸ Find follow it, #1171).
     let onFocusGained: (@MainActor () -> Void)?
 
-    public init(document: EditorDocument, isEditable: Bool, onFocusGained: (@MainActor () -> Void)? = nil) {
+    public init(document: EditorDocument, isEditable: Bool, wraps: Bool = true, onFocusGained: (@MainActor () -> Void)? = nil) {
         self.document = document
         self.isEditable = isEditable
+        self.wraps = wraps
         self.onFocusGained = onFocusGained
     }
 
@@ -28,6 +31,7 @@ public struct EditorTextView: NSViewRepresentable {
         context.coordinator.attach(textView, scroll: scroll, document: document)
         textView.isEditable = isEditable
         textView.onFocusGained = onFocusGained
+        context.coordinator.setWraps(wraps)
         return scroll
     }
 
@@ -38,6 +42,7 @@ public struct EditorTextView: NSViewRepresentable {
         }
         coordinator.textView?.isEditable = isEditable
         coordinator.textView?.onFocusGained = onFocusGained
+        coordinator.setWraps(wraps)
     }
 
     public static func dismantleNSView(_ scroll: NSScrollView, coordinator: EditorTextCoordinator) {
@@ -54,6 +59,7 @@ public struct EditorTextView: NSViewRepresentable {
     /// The storage is being changed from the document (not by the person): no ops.
     private var applying = false
     private var boundsObserver: NSObjectProtocol?
+    private var frameObserver: NSObjectProtocol?
 
     func attach(_ textView: EditorNSTextView, scroll: NSScrollView, document: EditorDocument) {
         detach()
@@ -71,11 +77,19 @@ public struct EditorTextView: NSViewRepresentable {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.highlightsChanged() }
         }
+        scroll.contentView.postsFrameChangedNotifications = true
+        frameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: scroll.contentView, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.fillPane() }
+        }
     }
 
     func detach() {
         if let boundsObserver { NotificationCenter.default.removeObserver(boundsObserver) }
         boundsObserver = nil
+        if let frameObserver { NotificationCenter.default.removeObserver(frameObserver) }
+        frameObserver = nil
         if document?.host === self { document?.host = nil }
         document = nil
         textView?.document = nil
@@ -151,6 +165,50 @@ public struct EditorTextView: NSViewRepresentable {
         }
         storage.endEditing()
         applying = false
+    }
+
+    public func highlightsReset() {
+        guard let storage = textView?.textStorage else { return }
+        applying = true
+        storage.addAttribute(.foregroundColor, value: NSColor.textColor, range: NSRange(location: 0, length: storage.length))
+        applying = false
+        highlightsChanged()
+    }
+
+    /// Wrap Lines (#1172): on, lines break at the pane's width; off, they run on and the view scrolls sideways.
+    public func setWraps(_ wraps: Bool) {
+        guard let textView, let container = textView.textContainer, container.widthTracksTextView != wraps else { return }
+        let width = scroll?.contentSize.width ?? textView.frame.width
+        container.widthTracksTextView = wraps
+        textView.isHorizontallyResizable = !wraps
+        scroll?.hasHorizontalScroller = !wraps
+        if wraps {
+            textView.minSize = .zero
+            container.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+            textView.setFrameSize(NSSize(width: width, height: textView.frame.height))
+        } else {
+            container.size = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        }
+        fillPane()
+        textView.needsDisplay = true
+        scroll?.verticalRulerView?.needsDisplay = true
+        highlightsChanged()
+    }
+
+    /// Wrap off: the view is never narrower than the pane (short lines: a click right of the text still lands in it), also
+    /// as the pane resizes; it grows past it with long lines.
+    private func fillPane() {
+        guard let textView else { return }
+        if textView.isHorizontallyResizable, let clip = scroll?.contentView {
+            // The gutter floats over the clip view's leading edge (its inset): the text gets the rest.
+            textView.minSize = NSSize(width: Self.visibleWidth(of: clip), height: 0)
+        }
+        textView.sizeToFit()
+    }
+
+    /// What of `clip` the text shows in: its width less the rulers' insets.
+    static func visibleWidth(of clip: NSClipView) -> CGFloat {
+        max(0, clip.frame.width - clip.contentInsets.left - clip.contentInsets.right)
     }
 
     /// The whole text and selection from the document (first show, an edit the model refused, a composition overtaken).

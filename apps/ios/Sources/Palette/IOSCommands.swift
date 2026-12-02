@@ -98,6 +98,7 @@ import UIKit
     func searchTranscript() {}
     func goToLine() {}
     func find(_ action: EditorFindAction) {}
+    func toggleWrapLines() {}
     func openLocation() {}
     func reloadPage() {}
     func copyPageURL() {}

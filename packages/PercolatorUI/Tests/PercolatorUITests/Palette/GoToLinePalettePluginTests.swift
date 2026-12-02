@@ -14,6 +14,7 @@ import Testing
         func apply(_ ops: [TextOp], selection: EditorSelection) {}
         func select(_ selection: EditorSelection) { selected.append(selection) }
         func highlightsChanged() {}
+        func highlightsReset() {}
     }
 
     private func open(_ text: String) async -> (EditorSession, EditorDocument, Host) {

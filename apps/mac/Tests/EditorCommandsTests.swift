@@ -54,6 +54,7 @@ import Testing
         func apply(_ ops: [TextOp], selection: EditorSelection) {}
         func select(_ selection: EditorSelection) {}
         func highlightsChanged() {}
+        func highlightsReset() {}
     }
 
     private let host = Host()
@@ -105,6 +106,37 @@ import Testing
     @Test func noSessionIsNoEditorFocus() async {
         let (store, _) = await connected()
         #expect(SceneActions(scene: SceneModel(), store: store).focusedEditor == nil)
+        await store.stop()
+    }
+
+    // MARK: View ▸ Wrap Lines (#1172)
+
+    @Test func wrapLinesFollowsAndFlipsTheFocusedTextPreviewsWrap() async {
+        let (store, scene) = await connected()
+        var actions = SceneActions(scene: scene, store: store)
+        #expect(actions.commandContext.previewWraps == nil, "no options: the item is off")
+        let options = PreviewTextOptions(defaults: nil)
+        actions.previewTextOptions = options
+        #expect(actions.commandContext.previewWraps == nil, "no editor shown (rendered Markdown, a placeholder): no lines to wrap")
+        let document = document(shown: false)
+        scene.setEditor(document, for: Self.preview)
+        #expect(actions.commandContext.previewWraps == nil, "its view isn't attached")
+        document.host = host
+        #expect(actions.commandContext.previewWraps == PreviewTextOptions.wrapDefault)
+        actions.toggleWrapLines()
+        #expect(options.wraps(tab: Self.preview.description, path: "Sources/App/main.swift") == !PreviewTextOptions.wrapDefault)
+        #expect(actions.commandContext.previewWraps == !PreviewTextOptions.wrapDefault)
+        actions.toggleWrapLines()
+        #expect(actions.commandContext.previewWraps == PreviewTextOptions.wrapDefault)
+        await store.stop()
+    }
+
+    @Test func noTextPreviewIsNoWrapLines() async {
+        let (store, _) = await connected()
+        var actions = SceneActions(scene: SceneModel(), store: store)
+        actions.previewTextOptions = PreviewTextOptions(defaults: nil)
+        #expect(actions.commandContext.previewWraps == nil)
+        actions.toggleWrapLines()
         await store.stop()
     }
 }

@@ -81,6 +81,8 @@ public struct CommandContext: Hashable, Sendable {
     public var agentFocused: Bool
     /// A text preview's editor tab has focus (⌘L goes to a line, ⌘F is its find bar).
     public var editorFocused: Bool
+    /// A text preview tab has focus: whether it wraps its lines (View ▸ Wrap Lines, #1172); nil = none has.
+    public var previewWraps: Bool?
     public var canOpenPageExternally: Bool
     public var canToggleWebInspector: Bool
     /// The session has an agent whose provider runs background tasks (the Tasks tab, #865).
@@ -103,7 +105,7 @@ public struct CommandContext: Hashable, Sendable {
         hasWindow: Bool = false, hasSession: Bool = false, browserFocused: Bool = false, canOpenPageExternally: Bool = false, canToggleWebInspector: Bool = false, webInspectorTitle: String? = nil,
         quickSwitchNames: [String] = [], canOpenTasks: Bool = false, canRenameSession: Bool = false,
         canGoBack: Bool = false, canGoForward: Bool = false, canCycleSessions: Bool = false, agentFocused: Bool = false,
-        editorFocused: Bool = false
+        editorFocused: Bool = false, previewWraps: Bool? = nil
     ) {
         self.hasWindow = hasWindow
         self.hasSession = hasSession
@@ -119,6 +121,7 @@ public struct CommandContext: Hashable, Sendable {
         self.canCycleSessions = canCycleSessions
         self.agentFocused = agentFocused
         self.editorFocused = editorFocused
+        self.previewWraps = previewWraps
     }
 }
 
@@ -138,6 +141,8 @@ public struct CommandContext: Hashable, Sendable {
     func goToLine()
     /// Drives the focused text preview's find bar (#1171).
     func find(_ action: EditorFindAction)
+    /// View ▸ Wrap Lines: flips the focused text preview's wrap (#1172).
+    func toggleWrapLines()
     func newTerminal()
     func newBrowserTab()
     func newSimulatorTab()
@@ -167,6 +172,8 @@ public enum AppMenu: Hashable, Sendable {
     case session
     /// Edit ▸ Find (#1171): the app has no stock text-editing commands.
     case find
+    /// View (#1172: Wrap Lines).
+    case view
 }
 
 /// What Edit ▸ Find asks of an editor's find bar (#1171); each host maps it to its own (Mac: `NSTextFinder.Action`).
@@ -199,6 +206,8 @@ public struct AppCommand: Identifiable, Sendable {
     /// The menu item's id (UI tests).
     public let accessibilityID: String?
     public let isEnabled: @Sendable (CommandContext) -> Bool
+    /// A checkmark item (menus render a toggle); nil = a plain item.
+    public let isChecked: (@Sendable (CommandContext) -> Bool)?
     public let run: @MainActor @Sendable (any AppCommandTarget) -> Void
 
     /// Whether it runs in `context`: the app supports it and its own rule allows it now. Menus, key commands and the
@@ -212,6 +221,7 @@ public struct AppCommand: Identifiable, Sendable {
         shortcut: CommandShortcut? = nil, shortcutScope: ShortcutScope = .always, menu: MenuPlacement? = nil,
         inPalette: Bool = true, accessibilityID: String? = nil,
         isEnabled: @escaping @Sendable (CommandContext) -> Bool = { _ in true },
+        isChecked: (@Sendable (CommandContext) -> Bool)? = nil,
         run: @escaping @MainActor @Sendable (any AppCommandTarget) -> Void
     ) {
         self.id = id
@@ -224,6 +234,7 @@ public struct AppCommand: Identifiable, Sendable {
         self.inPalette = inPalette
         self.accessibilityID = accessibilityID
         self.isEnabled = isEnabled
+        self.isChecked = isChecked
         self.run = run
     }
 
@@ -232,11 +243,12 @@ public struct AppCommand: Identifiable, Sendable {
         id: String, title: String, keywords: [String] = [], symbol: String? = nil, shortcut: CommandShortcut? = nil,
         shortcutScope: ShortcutScope = .always, menu: MenuPlacement? = nil, inPalette: Bool = true,
         accessibilityID: String? = nil, isEnabled: @escaping @Sendable (CommandContext) -> Bool = { _ in true },
+        isChecked: (@Sendable (CommandContext) -> Bool)? = nil,
         run: @escaping @MainActor @Sendable (any AppCommandTarget) -> Void
     ) {
         self.init(
             id: id, title: { _ in title }, keywords: keywords, symbol: symbol, shortcut: shortcut, shortcutScope: shortcutScope,
-            menu: menu, inPalette: inPalette, accessibilityID: accessibilityID, isEnabled: isEnabled, run: run)
+            menu: menu, inPalette: inPalette, accessibilityID: accessibilityID, isEnabled: isEnabled, isChecked: isChecked, run: run)
     }
 }
 

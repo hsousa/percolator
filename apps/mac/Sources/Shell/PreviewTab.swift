@@ -13,6 +13,7 @@ struct PreviewTab: View {
     let session: Session
     let scene: SceneModel
     let host: HostScope
+    @Environment(AppModel.self) private var app
     @State private var lease: Lease?
     @State private var diff: SessionLease<DiffSession>?
     /// File or Changes (#1158), per tab while it shows; a new file starts at File.
@@ -41,7 +42,8 @@ struct PreviewTab: View {
                 FilePreviewSurface(
                     preview: lease.preview, onThisMac: host.ref == .local, actions: actions(for: lease.key.path),
                     linkPreviewer: linkPreviewer, files: files, diff: diff?.session, mode: $mode, editor: lease.editor,
-                    onEditorFocus: { [scene, session, tabID] in scene.setFocus(.preview(tabID), in: session) }
+                    onEditorFocus: { [scene, session, tabID] in scene.setFocus(.preview(tabID), in: session) },
+                    textOptions: textOptions(path: lease.key.path)
                 )
             }
         }
@@ -63,6 +65,16 @@ struct PreviewTab: View {
         .onDisappear { release() }
     }
 
+    /// The tab's language and Wrap Lines (#1172), kept per tab on this Mac.
+    private func textOptions(path: String) -> FilePreviewSurface.TextOptions {
+        let options = app.previewTextOptions
+        let tab = tabID.description
+        return FilePreviewSurface.TextOptions(
+            language: Binding(get: { options.language(tab: tab, path: path) }, set: { options.setLanguage($0, tab: tab, path: path) }),
+            wraps: Binding(get: { options.wraps(tab: tab, path: path) }, set: { options.setWraps($0, tab: tab, path: path) })
+        )
+    }
+
     /// A session leaving `archived` follows its preview again (`restart`); any other change does nothing.
     static func statusChanged(from old: SessionStatus, to new: SessionStatus, preview: FilePreviewSession?) {
         guard old == .archived, new != .archived else { return }
@@ -72,8 +84,10 @@ struct PreviewTab: View {
     private func acquire() {
         guard lease == nil, let path else { return }
         let key = FilePreviewKey(session: session.id, path: path)
+        app.previewTextOptions.touch(tab: tabID.description, path: path)
+        let language = PreviewLanguageMenu.resolve(app.previewTextOptions.language(tab: tabID.description, path: path), path: path)
         let editor = FilePreviewPresentation.opensEditor(path: path)
-            ? EditorDocument(session: host.editorSessions.acquire(key), language: DiffPresentation.language(forPath: path)) : nil
+            ? EditorDocument(session: host.editorSessions.acquire(key), language: language) : nil
         lease = Lease(key: key, preview: host.filePreviews.acquire(key), editor: editor)
         if let editor { scene.setEditor(editor, for: tabID) }
         if Self.followsDiff(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: host.diffSessions) }

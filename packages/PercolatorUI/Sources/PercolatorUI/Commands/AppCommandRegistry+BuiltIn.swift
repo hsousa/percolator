@@ -3,7 +3,7 @@ import Foundation
 extension AppCommandRegistry {
     /// The app's commands, in menu order (File's new-item group, then the Session menu).
     public static let builtIn: AppCommandRegistry = {
-        do { return try AppCommandRegistry(fileCommands + sessionCommands + findCommands) } catch {
+        do { return try AppCommandRegistry(fileCommands + sessionCommands + findCommands + viewCommands) } catch {
             fatalError("built-in commands conflict: \(error)")
         }
     }()
@@ -132,6 +132,16 @@ extension AppCommandRegistry {
                 id: id, title: text(title), shortcut: shortcut, shortcutScope: .editorFocused, menu: MenuPlacement(.find, group: 0),
                 inPalette: false, accessibilityID: "menu-\(id)", isEnabled: { $0.editorFocused }, run: { $0.find(action) })
         }
+    }
+
+    /// View ▸ Wrap Lines (#1172): the focused text preview's wrap. No shortcut: ⌥⌘W is Close All.
+    private static var viewCommands: [AppCommand] {
+        [
+            AppCommand(
+                id: "wrap-lines", title: text("Wrap Lines"), menu: MenuPlacement(.view, group: 0), inPalette: false,
+                accessibilityID: "menu-wrap-lines", isEnabled: { $0.previewWraps != nil }, isChecked: { $0.previewWraps == true },
+                run: { $0.toggleWrapLines() }),
+        ]
     }
 
     /// ⌘1–9: the nth session the sidebar shows, named after it. Not palette rows: the Sessions section lists sessions.

@@ -13,6 +13,8 @@ public protocol EditorTextHost: AnyObject {
     func select(_ selection: EditorSelection)
     /// The highlighter has colours to paint (`EditorDocument.restyle(visible:)`).
     func highlightsChanged()
+    /// The language changed (#1172): every colour shown is wrong; plain text everywhere, then `highlightsChanged`.
+    func highlightsReset()
 }
 
 /// One editor view's side of an `EditorSession` (#1170): the text as the view shows it (`text`, UTF-16), its line index,
@@ -36,7 +38,9 @@ public final class EditorDocument {
     public private(set) var foreignChanges = 0
     /// The shown text; changed only by `apply` (session changes) and `edit` (the view's own).
     @ObservationIgnored public let text: NSMutableString
-    @ObservationIgnored public let highlighter: EditorHighlighter
+    @ObservationIgnored public private(set) var highlighter: EditorHighlighter
+    /// What `highlighter` colours (canonical; nil = plain).
+    @ObservationIgnored public private(set) var language: String?
     @ObservationIgnored public weak var host: (any EditorTextHost)?
     @ObservationIgnored private var observer: EditorObserverID?
     @ObservationIgnored private var lastEdit: TextOp?
@@ -49,6 +53,7 @@ public final class EditorDocument {
         text = NSMutableString(string: session.text)
         lines = EditorLineIndex(session.text)
         highlighter = EditorHighlighter(language: language)
+        self.language = Languages.canonical(language)
         observer = session.observe { [weak self] change in self?.received(change) }
         loadHighlighting()
     }
@@ -155,6 +160,18 @@ public final class EditorDocument {
     public func restyle(visible: Range<Int>) -> [EditorHighlighter.Restyle] {
         let clamped = max(0, min(visible.lowerBound, text.length)) ..< max(0, min(visible.upperBound, text.length))
         return highlighter.restyle(visible: clamped, lines: lines, text: text)
+    }
+
+    /// The language pop-up's pick (#1172; canonical, nil = Plain Text): a new tree in `language`, every colour shown dropped.
+    /// The same language again does nothing.
+    public func setLanguage(_ language: String?) {
+        let canonical = Languages.canonical(language)
+        guard canonical != self.language else { return }
+        highlighter.cancel()
+        highlighter = EditorHighlighter(language: canonical)
+        self.language = canonical
+        host?.highlightsReset()
+        loadHighlighting()
     }
 
     /// Every line is painted again on the next `restyle` (the view's text was replaced whole and lost its colours).

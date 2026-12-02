@@ -41,6 +41,50 @@ public struct EditorStatusStrip<Accessories: View>: View {
     }
 }
 
+/// The right end of a text preview's strip (#1172): the language pop-up ("Detected: …" disabled, then Plain Text and
+/// every language, the current one checked), then the Wrap Lines toggle (highlighted while on).
+public struct PreviewTextAccessories: View {
+    let menu: PreviewLanguageMenu
+    @Binding var wraps: Bool
+    /// A pick: a canonical language, nil = Plain Text.
+    let pick: (String?) -> Void
+
+    public init(menu: PreviewLanguageMenu, wraps: Binding<Bool>, pick: @escaping (String?) -> Void) {
+        self.menu = menu
+        _wraps = wraps
+        self.pick = pick
+    }
+
+    public var body: some View {
+        Menu {
+            Button(menu.detectedTitle) {}.disabled(true)
+            Divider()
+            ForEach(menu.items) { item in
+                Toggle(isOn: Binding(get: { item.isCurrent }, set: { _ in pick(item.language) })) { Text(verbatim: item.title) }
+                    .accessibilityIdentifier("preview-language-\(item.id)")
+            }
+        } label: {
+            Text(verbatim: menu.title)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help(Text("Language", bundle: .module))
+        .accessibilityLabel(Text("Language", bundle: .module))
+        .accessibilityValue(Text(verbatim: menu.title))
+        .accessibilityIdentifier("preview-language")
+        Toggle(isOn: $wraps) {
+            Label { Text("Wrap Lines", bundle: .module) } icon: { Image(systemName: "arrow.turn.down.left") }
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.borderless)
+        .labelStyle(.iconOnly)
+        .help(Text("Wrap Lines", bundle: .module))
+        .accessibilityLabel(Text("Wrap Lines", bundle: .module))
+        .accessibilityIdentifier("preview-wrap")
+    }
+}
+
 /// The full-width tinted bar under a preview's toolbar (#1170): why the file can't be edited, that it was deleted, or
 /// that it is outside the workspace (with Edit Anyway). What it says is `EditorPresentation.notice`.
 public struct EditorNoticeBar: View {

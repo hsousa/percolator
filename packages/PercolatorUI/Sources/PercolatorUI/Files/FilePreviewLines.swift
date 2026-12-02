@@ -12,6 +12,8 @@ enum FilePreviewLines {
     struct Rendered: Equatable {
         let path: String
         let source: String
+        /// The language asked for (canonical; nil = plain), whether or not any span came of it (#1172).
+        let language: String?
         let lines: [AttributedString]
         /// The widest drawn line in monospaced columns.
         let columns: Int
@@ -63,10 +65,10 @@ enum FilePreviewLines {
         return lineRanges(units).contains { $0.count > maxLineLength }
     }
 
-    /// The lines of `text` with `spans` (empty: plain), measured.
-    static func render(_ text: String, path: String, spans: [HighlightSpan]) -> Rendered {
+    /// The lines of `text` with `spans` (empty: plain) of `language`, measured.
+    static func render(_ text: String, path: String, language: String? = nil, spans: [HighlightSpan]) -> Rendered {
         Rendered(
-            path: path, source: text, lines: lines(text, spans: spans), columns: widestLine(text), shortened: isShortened(text),
+            path: path, source: text, language: language, lines: lines(text, spans: spans), columns: widestLine(text), shortened: isShortened(text),
             highlighted: !spans.isEmpty
         )
     }
@@ -78,27 +80,33 @@ enum FilePreviewLines {
         return rendered
     }
 
-    /// What to keep after a render finished: `new` only when it was built from the current `text` of `path`, its task
-    /// wasn't cancelled, and it doesn't replace highlighted lines of the same text with plain ones.
-    static func accept(_ new: Rendered?, over current: Rendered?, path: String, text: String, cancelled: Bool) -> Rendered? {
-        guard let new, !cancelled, new.path == path, new.source == text else { return current }
-        if let current, current.path == path, current.source == text, current.highlighted, !new.highlighted { return current }
+    /// What to keep after a render finished: `new` only when it was built from the current `text` of `path` in the current
+    /// `language`, its task wasn't cancelled, and it doesn't replace highlighted lines of the same text and language with
+    /// plain ones (another language's colours go at once: Plain Text must drop them).
+    static func accept(
+        _ new: Rendered?, over current: Rendered?, path: String, language: String? = nil, text: String, cancelled: Bool
+    ) -> Rendered? {
+        guard let new, !cancelled, new.path == path, new.source == text, new.language == language else { return current }
+        if let current, current.path == path, current.source == text, current.language == language, current.highlighted,
+           !new.highlighted { return current }
         return new
     }
 
-    /// The highlighted lines of a file at `path`, spans computed once over the whole text off the main actor; nil when
-    /// it stays plain (no grammar for the extension, over `HighlightedText.maxHighlightedLength`, no spans, cancelled).
-    static func highlighted(_ text: String, path: String, highlighter: any CodeHighlighter) async -> Rendered? {
-        let language = DiffPresentation.language(forPath: path)
-        guard Languages.canonical(language) != nil, text.utf16.count <= HighlightedText.maxHighlightedLength else { return nil }
+    /// The highlighted lines of a file at `path` in `language` (canonical, `PreviewLanguageMenu.resolve`), spans computed
+    /// once over the whole text off the main actor; nil when it stays plain (no language, over
+    /// `HighlightedText.maxHighlightedLength`, no spans, cancelled).
+    static func highlighted(_ text: String, path: String, language: String?, highlighter: any CodeHighlighter) async -> Rendered? {
+        guard let language, Languages.canonical(language) != nil, text.utf16.count <= HighlightedText.maxHighlightedLength
+        else { return nil }
         let spans = await HighlightedText.spans(highlighter, code: text, language: language)
         guard !spans.isEmpty, !Task.isCancelled else { return nil }
-        return await HighlightedText.cancellable { render(text, path: path, spans: spans) }
+        return await HighlightedText.cancellable { render(text, path: path, language: language, spans: spans) }
     }
 
-    /// The plain lines, built off the main actor; nil when cancelled.
-    static func plain(_ text: String, path: String) async -> Rendered? {
-        await HighlightedText.cancellable { render(text, path: path, spans: []) }
+    /// The plain lines (tagged with the `language` the highlighted ones will be in), built off the main actor; nil when
+    /// cancelled.
+    static func plain(_ text: String, path: String, language: String? = nil) async -> Rendered? {
+        await HighlightedText.cancellable { render(text, path: path, language: language, spans: []) }
     }
 
     /// The part of a line that is drawn: all of it, or its first `maxLineLength` units (never half a surrogate pair).

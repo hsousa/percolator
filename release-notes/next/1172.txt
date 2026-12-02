@@ -1,0 +1,1 @@
+NEW mac: A file's preview tab has a language pop-up and a Wrap Lines toggle at the right of its status strip (also View ▸ Wrap Lines); each tab remembers both, and Settings ▸ General sets whether previews wrap by default. (#1172)

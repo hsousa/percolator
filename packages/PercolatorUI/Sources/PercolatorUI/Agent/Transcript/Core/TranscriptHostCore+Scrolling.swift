@@ -493,6 +493,11 @@ extension TranscriptHostCore {
         guard abs(height - lastViewportHeight) >= 0.5 else { return }
         lastViewportHeight = height
         guard !isAnimatingScroll, scroller.pin.isPinned else { return }
+        // The person is dragging: never move the view under their finger. On iOS the bars expand as a drag up from
+        // the bottom starts and shrink the view; re-pinning there bounced it back down (the bars minimized again) and
+        // the transcript stuck at its end. The pin follows the geometry as a scroll would (out of the bottom unpins);
+        // a drag ending still pinned goes back to the bottom (`liveScrollEnded`).
+        if scroller.pin.userScrolling { return observeGeometry() }
         if resizeRepinHeights.isEmpty, !resizeRepinDeferred { onNextTurn { core in core.endResizeTurn() } }
         let key = (height * 2).rounded() / 2
         guard !resizeRepinDeferred, !resizeRepinHeights.contains(key), resizeRepinHeights.count < Self.resizeRepinCap else {
@@ -509,7 +514,7 @@ extension TranscriptHostCore {
         resizeRepinHeights = []
         guard resizeRepinDeferred else { return }
         resizeRepinDeferred = false
-        guard let viewport, viewport.hasView, !isAnimatingScroll, scroller.pin.isPinned else { return }
+        guard let viewport, viewport.hasView, !isAnimatingScroll, !scroller.pin.userScrolling, scroller.pin.isPinned else { return }
         scroll(to: bottomOffset)
         observeGeometry()
     }
@@ -523,5 +528,13 @@ extension TranscriptHostCore {
         }
     }
 
-    func liveScrollEnded() { scroller.pin.userScrolling = false }
+    /// The live scroll ended: still pinned but off the end (a resize during the drag left it within the pin's
+    /// tolerance), the view goes back to the bottom.
+    func liveScrollEnded() {
+        scroller.pin.userScrolling = false
+        guard let viewport, viewport.hasView, !isAnimatingScroll, scroller.pin.isPinned else { return }
+        guard abs(viewport.visibleTop - bottomOffset) >= 0.5 else { return }
+        scroll(to: bottomOffset)
+        observeGeometry()
+    }
 }

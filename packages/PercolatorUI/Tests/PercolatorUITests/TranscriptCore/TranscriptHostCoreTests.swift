@@ -400,6 +400,52 @@ import Testing
         #expect(core.resizeRepinHeights.isEmpty && !core.resizeRepinDeferred)
     }
 
+    /// A resize during the person's drag never scrolls under their finger (iOS 27's bars expand as a drag up from the
+    /// bottom starts, shrinking the view: re-pinning there bounced the view back down, the bars answered, and the
+    /// transcript stuck at the end). Resized out of the bottom it unpins, as a scroll up does.
+    @Test func aResizeDuringADragLeavesTheOffsetAlone() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        let scrolls = core.counters.scrolls
+        let top = viewport.visibleTop
+        core.liveScrollStarted()
+        viewport.viewportHeight = 250
+        core.viewportHeightChanged()
+        #expect(core.counters.scrolls == scrolls && viewport.visibleTop == top)
+        #expect(!core.scroller.pin.isPinned)
+        viewport.viewportHeight = 300
+        core.viewportHeightChanged()
+        viewport.drain()
+        #expect(core.counters.scrolls == scrolls && viewport.visibleTop == top)
+    }
+
+    /// A resize during a drag that leaves the view within the pin's tolerance keeps the pin; the drag's end, still
+    /// pinned, goes back to the bottom.
+    @Test func aDragEndingPinnedGoesBackToTheBottom() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        core.liveScrollStarted()
+        viewport.viewportHeight = 290
+        core.viewportHeightChanged()
+        #expect(core.scroller.pin.isPinned)
+        #expect(viewport.visibleTop < core.bottomOffset)
+        core.liveScrollEnded()
+        #expect(viewport.visibleTop == core.bottomOffset)
+        #expect(core.scroller.pin.isPinned)
+    }
+
+    /// A re-pin deferred to the turn's end (#1106) waits for a drag that started since.
+    @Test func aDeferredRepinWaitsForTheDrag() {
+        let (core, viewport) = Self.pinnedAtBottom()
+        for height in [320.0, 300, 320] {
+            viewport.viewportHeight = height
+            core.viewportHeightChanged()
+        }
+        #expect(core.resizeRepinDeferred)
+        core.liveScrollStarted()
+        let top = viewport.visibleTop
+        viewport.drain()
+        #expect(viewport.visibleTop == top)
+    }
+
     /// #1106: a resize moving through new heights (an animated strip laid out step by step before the run loop turns,
     /// or one height per frame) re-pins at every one, in the same pass.
     @Test func newHeightsAlwaysRepin() {

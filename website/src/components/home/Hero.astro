@@ -11,7 +11,9 @@ const version = latestVersion('mac');
     <p class="eyebrow">A native Mac home for coding agents</p>
     <h1 id="hero-title">
       Let it <em
-        ><span class="bubbles" aria-hidden="true"><i></i><i></i><i></i></span>brew</em
+        ><span class="bubbles" aria-hidden="true"
+          ><i style="--s:.16em;--x:.04em;--dl:0s"></i><i style="--s:.12em;--x:.12em;--dl:1.2s"></i><i style="--s:.09em;--x:.07em;--dl:2.4s"></i></span
+        >brew</em
       >.
     </h1>
   </div>
@@ -31,6 +33,32 @@ const version = latestVersion('mac');
     </p>
   </div>
 </section>
+
+<script>
+  // Randomised bubbles: more of them, each re-rolled (size, column position, speed) every time it finishes a rise, so
+  // the column never repeats. Skipped under reduced motion (the static trio stays); paused while off screen.
+  const column = document.querySelector<HTMLElement>('.bubbles');
+  if (column && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const width = 0.22;
+    const roll = (bubble: HTMLElement) => {
+      const size = 0.06 + Math.random() * 0.1;
+      bubble.style.setProperty('--s', `${size}em`);
+      bubble.style.setProperty('--x', `${Math.random() * (width - size)}em`);
+      bubble.style.setProperty('--d', `${2.8 + Math.random() * 3}s`);
+    };
+    column.replaceChildren();
+    for (let index = 0; index < 6; index++) {
+      const bubble = document.createElement('i');
+      roll(bubble);
+      bubble.style.setProperty('--dl', `${Math.random() * 3}s`);
+      bubble.addEventListener('animationiteration', () => roll(bubble));
+      column.append(bubble);
+    }
+    new IntersectionObserver((entries) => {
+      for (const entry of entries) column.classList.toggle('offscreen', !entry.isIntersecting);
+    }).observe(column);
+  }
+</script>
 
 <style>
   .hero {
@@ -68,8 +96,10 @@ const version = latestVersion('mac');
     letter-spacing: -0.02em;
   }
 
-  /* Three bubbles rise beside "brew", echoing the icon's "p". The column is clipped to the word's own height (the
-     baseline to just under the cap line), so a bubble can never drift up over the eyebrow. */
+  /* Bubbles rise beside "brew", echoing the icon's "p". The column is clipped to the word's own height (the baseline
+     to just under the cap line), so a bubble can never drift up over the eyebrow. Each bubble's size (--s), column
+     position (--x), duration (--d) and delay (--dl) are variables: the markup carries a fixed fallback trio, the script
+     below re-rolls them at random on every rise. */
   .bubbles {
     position: absolute;
     left: -0.3em;
@@ -80,33 +110,20 @@ const version = latestVersion('mac');
     pointer-events: none;
   }
 
-  .bubbles i {
+  .bubbles :global(i) {
     position: absolute;
     bottom: 0;
-    left: 0.02em;
+    left: var(--x, 0.04em);
+    width: var(--s, 0.12em);
+    height: var(--s, 0.12em);
     border-radius: 50%;
     background: radial-gradient(circle at 35% 30%, #e9fffb 0 18%, #5fd3c9 40%, #1b8a86 100%);
     opacity: 0;
-    animation: rise 3.6s ease-in infinite;
+    animation: rise var(--d, 3.6s) ease-in var(--dl, 0s) infinite;
   }
 
-  .bubbles i:nth-child(1) {
-    width: 0.16em;
-    height: 0.16em;
-  }
-
-  .bubbles i:nth-child(2) {
-    width: 0.12em;
-    height: 0.12em;
-    left: 0.04em;
-    animation-delay: 1.2s;
-  }
-
-  .bubbles i:nth-child(3) {
-    width: 0.09em;
-    height: 0.09em;
-    left: 0.055em;
-    animation-delay: 2.4s;
+  .bubbles.offscreen :global(i) {
+    animation-play-state: paused;
   }
 
   @keyframes rise {
@@ -124,18 +141,45 @@ const version = latestVersion('mac');
     }
   }
 
+  /* Reduced motion: the bubbles sit still, spread up the column. */
   @media (prefers-reduced-motion: reduce) {
-    .bubbles i {
+    .bubbles :global(i) {
       animation: none !important;
       opacity: 1;
     }
 
-    .bubbles i:nth-child(2) {
+    .bubbles :global(i):nth-child(2) {
       transform: translateY(-0.24em);
     }
 
-    .bubbles i:nth-child(3) {
+    .bubbles :global(i):nth-child(3) {
       transform: translateY(-0.46em);
+    }
+  }
+
+  /* Load-in: the pitch settles up once (opacity/transform only, no layout shift). The headline is never delayed. */
+  .pitch > * {
+    animation: settle 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  .pitch > :nth-child(2) {
+    animation-delay: 0.1s;
+  }
+
+  .pitch > :nth-child(3) {
+    animation-delay: 0.2s;
+  }
+
+  @keyframes settle {
+    from {
+      opacity: 0;
+      transform: translateY(12px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pitch > * {
+      animation: none;
     }
   }
 

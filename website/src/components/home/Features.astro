@@ -7,13 +7,13 @@ import Capture from '../Capture.astro';
 
 <section class="band" id="features" aria-labelledby="features-title">
   <div class="container">
-    <h2 id="features-title">Built around the agent,<br />not bolted on.</h2>
+    <h2 id="features-title" data-reveal>Built around the agent,<br />not bolted on.</h2>
     <p class="sub">
       Everything an agent touches sits in the same window, so you can see what it ran, what it changed and what it's
       looking at.
     </p>
     <div class="bento">
-      <article class="card wide side">
+      <article class="card wide side" data-reveal style="--reveal-delay:0.00s">
         <div class="text">
           <h3>A worktree for every idea.</h3>
           <p>
@@ -24,31 +24,31 @@ import Capture from '../Capture.astro';
         <div class="crop"><Capture name="mac-sessions" alt="" width={380} /></div>
       </article>
 
-      <article class="card narrow">
+      <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
         <h3>The agents you already pay for.</h3>
         <p>Runs your own Claude Code and Codex, on your own accounts.</p>
         <div class="crop"><Capture name="mac-agents" alt="" width={360} /></div>
       </article>
 
-      <article class="card half">
+      <article class="card half" data-reveal style="--reveal-delay:0.16s">
         <h3>Read it before it ships.</h3>
         <p>A diff for every session: all its work, just what's uncommitted, or one commit. Images show before and after.</p>
         <div class="crop"><Capture name="mac-diff" alt="" width={560} /></div>
       </article>
 
-      <article class="card half">
+      <article class="card half" data-reveal style="--reveal-delay:0.00s">
         <h3>Agents check their own work.</h3>
         <p>A real browser and iOS simulator in the window. The agent clicks around; you can watch or take over.</p>
         <div class="crop"><Capture name="mac-browser" alt="" width={560} /></div>
       </article>
 
-      <article class="card narrow">
+      <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
         <h3>Builds take turns.</h3>
         <p>Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.</p>
         <div class="crop"><Capture name="mac-queue" alt="" width={360} /></div>
       </article>
 
-      <article class="card wide side">
+      <article class="card wide side" data-reveal style="--reveal-delay:0.16s">
         <div class="text">
           <h3>Every Mac you own, from any of them.</h3>
           <p>
@@ -128,6 +128,21 @@ import Capture from '../Capture.astro';
     line-height: 1.16;
     letter-spacing: -0.015em;
     margin: 8px 0;
+  }
+
+  /* Hover: the picture drifts up a touch inside its card (the card itself keeps its reveal transform). */
+  .crop :global(img) {
+    transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .card:hover .crop :global(img) {
+    transform: translateY(-4px) scale(1.015);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card:hover .crop :global(img) {
+      transform: none;
+    }
   }
 
   .card p {

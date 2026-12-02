@@ -112,7 +112,28 @@ p {
   white-space: nowrap;
 }
 
+/* Scroll-in reveals (#1203): `[data-reveal]` fades and rises once when it enters the viewport (scripts/reveal.ts adds
+   `.in`, then stops observing). Hidden only when the script is going to run (`.js`), so no-JS shows everything;
+   transform/opacity only, so nothing shifts layout. `--reveal-delay` staggers siblings. */
+.js [data-reveal] {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--reveal-delay, 0s),
+    transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) var(--reveal-delay, 0s);
+}
+
+.js [data-reveal].in {
+  opacity: 1;
+  transform: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .js [data-reveal] {
+    opacity: 1;
+    transform: none;
+  }
+
   *,
   *::before,
   *::after {

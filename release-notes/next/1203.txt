@@ -1,0 +1,1 @@
+INTERNAL: The website's home page gets light scroll-in animations and randomised bubbles beside "brew", all off under reduced motion. (#1203)

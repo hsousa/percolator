@@ -22,7 +22,8 @@ public enum TerminalEvent: Sendable, Equatable {
 /// Connection to `percolatord`: correlated request/response plus a stream of pushed events.
 public actor DaemonClient {
     private let connection: any FrameTransport
-    private var nextID: UInt64 = 1
+    /// The id the next `request` takes, before it first suspends (`openEditor` registers what its answer finds).
+    private(set) var nextID: UInt64 = 1
     private var pending: [UInt64: CheckedContinuation<Response, any Error>] = [:]
     private var readerTask: Task<Void, Never>?
     private var closed = false
@@ -69,6 +70,9 @@ public actor DaemonClient {
     var filesStreams: [SessionID: FilesSubscription] = [:]
     /// `files.watch` streams by (session, path as sent) (`DaemonClient+FilePreview.swift`, #476).
     var fileWatchStreams: [FileWatchKey: AsyncStream<FileChange>.Continuation] = [:]
+    /// Held buffers' pushes; opens awaiting the answer that registers their stream (`DaemonClient+Editor.swift`, #1169).
+    var editorStreams: [EditorStreamKey: AsyncStream<EditorEvent>.Continuation] = [:]
+    var pendingEditorOpens: [UInt64: PendingEditorOpen] = [:]
     /// `ports.subscribe` streams by session (`DaemonClient+Ports.swift`); each snapshot replaces the last.
     var portsStreams: [SessionID: AsyncStream<PortsSnapshot>.Continuation] = [:]
     /// `simulator.subscribe` followers by session (`DaemonClient+Simulator.swift`, #290): one subscribe per session.
@@ -865,6 +869,7 @@ public actor DaemonClient {
                 peerProtocol = welcome.protocolVersion
                 if prelude != nil { endPrelude() }
             }
+            if pendingEditorOpens[id] != nil { acceptEditorOpen(id, response, abandoned: pending[id] == nil) }
             // A request already failed (cancelled) is no longer pending: its response changes nothing.
             guard let waiting = pending.removeValue(forKey: id) else { return }
             if case .conversation(let snapshot) = response { acceptAgentSubscription(id, snapshot: snapshot) }
@@ -901,8 +906,8 @@ public actor DaemonClient {
         case let .simulator(state): deliverSimulator(state)
         case let .browserMediaEnded(ended): endBrowserMedia(ended)
         case let .connectionNonce(nonce): receiveNonce(nonce.nonce)
-        // Editor pushes (#1168): no client model holds a buffer yet.
-        case .editorOps, .editorState: break
+        case let .editorOps(ops): deliverEditor(.ops(ops))
+        case let .editorState(state): deliverEditor(.state(state))
         case .request: break
         }
     }
@@ -968,6 +973,7 @@ public actor DaemonClient {
         finishSlotTimelineStreams()
         finishFilesStreams()
         finishFileWatchStreams()
+        finishEditorStreams()
         finishPortsStreams()
         finishSimulatorFollowers()
         finishNotificationStream()

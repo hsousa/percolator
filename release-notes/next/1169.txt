@@ -1,0 +1,1 @@
+INTERNAL: Apps get a shared editor model for daemon buffers: local edits apply at once and sync in order, undo covers only your own edits, and a reconnect merges unsent typing with the file. (#1169)

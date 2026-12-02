@@ -152,8 +152,8 @@ final class MarketingCaptureUITests: XCTestCase {
         let window = app.windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 30))
 
-        // Hero: louder-honk (agent turn, Diff/Simulator side, terminal bottom), the sidebar with every badge.
-        select("louder-honk")
+        // Hero: raise-honk-limit-to-11 (agent turn, Diff/Simulator side, terminal bottom), the sidebar with every badge.
+        select("raise-honk-limit-to-11")
         XCTAssertTrue(element("composer-toolbar").waitForExistence(timeout: 30))
         parkPointer(window)
         let simulator = tab(prefix: "tab-simulator:")
@@ -188,7 +188,7 @@ final class MarketingCaptureUITests: XCTestCase {
         queue.click()
 
         // Browser: Plant Therapist's page in its session's browser tab.
-        select("Plant Therapist")
+        select("persist-fern-feelings")
         parkPointer(window)
         let browser = tab(prefix: "tab-browser:")
         XCTAssertTrue(browser.waitForExistence(timeout: 20), "no browser tab")
@@ -201,14 +201,14 @@ final class MarketingCaptureUITests: XCTestCase {
         settle(3)
         capture(window, "browser", appearance, screen: true)
 
-        // Question waiting: pigeon-limits.
-        select("pigeon-limits")
+        // Question waiting: lost-pigeon-delivery-limits.
+        select("lost-pigeon-delivery-limits")
         parkPointer(window)
         settle(2)
         capture(window, "question", appearance)
 
-        // Approval waiting: snooze-shame (a child of louder-honk).
-        select("snooze-shame")
+        // Approval waiting: shame-snooze-button (a child of raise-honk-limit-to-11).
+        select("shame-snooze-button")
         parkPointer(window)
         settle(2)
         capture(window, "approval", appearance)

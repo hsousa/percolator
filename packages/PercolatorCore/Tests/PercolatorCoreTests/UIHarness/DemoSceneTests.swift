@@ -35,25 +35,25 @@ import Testing
         // Sessions: names, the child under its parent, waiting asks, unread as the world says.
         let byName = Dictionary(uniqueKeysWithValues: snapshot.sessions.map { ($0.name, $0) })
         #expect(Set(byName.keys) == Set(world.sessions.map(\.name)))
-        let child = try #require(byName["snooze-shame"])
-        #expect(child.parentID == byName["louder-honk"]?.id)
+        let child = try #require(byName["shame-snooze-button"])
+        #expect(child.parentID == byName["raise-honk-limit-to-11"]?.id)
         let approval = try #require(child.firstPendingRequest?.request)
         #expect(approval.kind == .approval && approval.tool == "Bash")
-        let question = try #require(byName["pigeon-limits"]?.firstPendingRequest?.request)
+        let question = try #require(byName["lost-pigeon-delivery-limits"]?.firstPendingRequest?.request)
         #expect(question.kind == .question)
         for session in world.sessions where session.turn != nil {
             #expect(byName[session.name]?.unread == (session.unread == true), "\(session.name)")
         }
 
         // The tool run's transcript, the diff left uncommitted, the terminal's lines.
-        let honk = try #require(byName["louder-honk"])
+        let honk = try #require(byName["raise-honk-limit-to-11"])
         let (conversation, _) = try await client.subscribe(agent: try #require(honk.agents.first).id)
-        let reply = try #require(world.session(named: "louder-honk")?.turn?.reply)
+        let reply = try #require(world.session(named: "raise-honk-limit-to-11")?.turn?.reply)
         let transcript = String(describing: conversation.conversation.items)
         #expect(transcript.contains(reply))
         #expect(transcript.contains("mcp__percolator__simulator_open"))
-        guard case .worktree(let path, let branch, _, _) = honk.workspace else { Issue.record("louder-honk: no worktree"); return }
-        #expect(branch == "louder-honk")
+        guard case .worktree(let path, let branch, _, _) = honk.workspace else { Issue.record("raise-honk-limit-to-11: no worktree"); return }
+        #expect(branch == "raise-honk-limit-to-11")
         let engine = try String(contentsOf: URL(fileURLWithPath: path).appending(path: "Sources/HonkEngine.swift"), encoding: .utf8)
         #expect(engine.contains("maxHonk = \(world.goose.maxHonk) // obviously"))
         #expect(honk.effectiveLayout.region(of: .diff) == .side)

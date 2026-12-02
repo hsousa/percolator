@@ -2,7 +2,10 @@
   "version": 1,
   "hosts": {
     "local": "This MacBook Pro",
-    "remotes": ["Studio Mac", "mini-under-the-desk"]
+    "remotes": [
+      "Studio Mac",
+      "mini-under-the-desk"
+    ]
   },
   "groups": [
     {
@@ -13,16 +16,21 @@
           "tint": "#E8590C",
           "kind": "iosApp",
           "sessions": [
-            { "name": "Goose Alarm", "workspace": "root" },
             {
-              "name": "louder-honk",
+              "name": "fix-alarm-drift-after-dst",
+              "workspace": "root"
+            },
+            {
+              "name": "raise-honk-limit-to-11",
               "workspace": "worktree",
               "turn": {
                 "prompt": "The goose isn't loud enough. Take the honk level to 11 and make the goose bigger.",
                 "steps": [
                   {
                     "tool": "Read",
-                    "input": { "file_path": "Sources/HonkEngine.swift" },
+                    "input": {
+                      "file_path": "Sources/HonkEngine.swift"
+                    },
                     "result": "     1\tstruct HonkEngine {\n     2\t    static let maxHonk = 10\n     3\t}\n"
                   },
                   {
@@ -36,7 +44,10 @@
                   },
                   {
                     "tool": "Bash",
-                    "input": { "command": "xcodebuild test -scheme GooseAlarm", "description": "Run the Goose Alarm tests" },
+                    "input": {
+                      "command": "xcodebuild test -scheme GooseAlarm",
+                      "description": "Run the Goose Alarm tests"
+                    },
                     "result": "Test Suite 'HonkEngineTests' passed.\n    Executed 7 tests, with 0 failures in 0.412 seconds\n** TEST SUCCEEDED **"
                   },
                   {
@@ -49,16 +60,19 @@
               }
             },
             {
-              "name": "snooze-shame",
+              "name": "shame-snooze-button",
               "workspace": "worktree",
-              "parent": "louder-honk",
+              "parent": "raise-honk-limit-to-11",
               "turn": {
                 "prompt": "Shame the snooze button a little, then push the branch.",
-                "approval": { "command": "git push origin snooze-shame", "description": "Push snooze-shame to origin" }
+                "approval": {
+                  "command": "git push origin shame-snooze-button",
+                  "description": "Push shame-snooze-button to origin"
+                }
               }
             },
             {
-              "name": "apple-watch-flap",
+              "name": "watch-wing-flap-haptics",
               "workspace": "worktree",
               "unread": true,
               "turn": {
@@ -72,9 +86,12 @@
           "name": "Pigeon Post API",
           "tint": "#1C7ED6",
           "sessions": [
-            { "name": "Pigeon Post API", "workspace": "root" },
             {
-              "name": "pigeon-limits",
+              "name": "audit-api-error-responses",
+              "workspace": "root"
+            },
+            {
+              "name": "lost-pigeon-delivery-limits",
               "workspace": "worktree",
               "turn": {
                 "prompt": "Add delivery limits for lost pigeons.",
@@ -82,10 +99,34 @@
                   "header": "Lost pigeon",
                   "question": "When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?",
                   "options": [
-                    { "label": "Refund", "description": "Give the sender their money back." },
-                    { "label": "Retry with a new pigeon", "description": "Send a fresh pigeon, same parcel." }
+                    {
+                      "label": "Refund",
+                      "description": "Give the sender their money back."
+                    },
+                    {
+                      "label": "Retry with a new pigeon",
+                      "description": "Send a fresh pigeon, same parcel."
+                    }
                   ]
                 }
+              }
+            },
+            {
+              "name": "openapi-spec-for-routes",
+              "workspace": "worktree",
+              "unread": true,
+              "turn": {
+                "prompt": "Write an OpenAPI spec for every route in the API.",
+                "reply": "The spec covers all 14 routes and is checked against the handlers in CI."
+              }
+            },
+            {
+              "name": "generate-client-stubs",
+              "workspace": "worktree",
+              "parent": "openapi-spec-for-routes",
+              "turn": {
+                "prompt": "Generate typed client stubs from the new OpenAPI spec.",
+                "reply": "Typed Swift and TypeScript stubs are generated and compile cleanly."
               }
             }
           ]
@@ -102,16 +143,28 @@
           "page": {
             "title": "Plant Therapist",
             "question": "How is the fern feeling today?",
-            "answers": ["Thriving", "Dramatic", "Crispy"]
+            "answers": [
+              "Thriving",
+              "Dramatic",
+              "Crispy"
+            ]
           },
           "sessions": [
             {
-              "name": "Plant Therapist",
+              "name": "persist-fern-feelings",
               "workspace": "root",
               "unread": true,
               "turn": {
                 "prompt": "Remember how the fern is feeling between visits.",
                 "reply": "The fern's feelings are now persisted."
+              }
+            },
+            {
+              "name": "dark-mode-for-the-fern-page",
+              "workspace": "worktree",
+              "turn": {
+                "prompt": "Give the fern page a dark mode that follows the system setting.",
+                "reply": "The page follows the system appearance, with a darker leaf green at night."
               }
             }
           ]
@@ -119,12 +172,50 @@
         {
           "name": "Sock Ledger",
           "tint": "#7048E8",
-          "sessions": [{ "name": "Sock Ledger", "workspace": "root" }]
+          "sessions": [
+            {
+              "name": "tidy-sock-ledger-schema",
+              "workspace": "root"
+            },
+            {
+              "name": "match-odd-socks-by-colour",
+              "workspace": "worktree",
+              "turn": {
+                "prompt": "Match odd socks by colour and pattern, and list the lonely ones.",
+                "reply": "Unmatched socks are now listed with their closest colour match."
+              }
+            },
+            {
+              "name": "import-laundry-csv",
+              "workspace": "worktree",
+              "turn": {
+                "prompt": "Import the laundry history from a CSV file.",
+                "approval": {
+                  "command": "swift run ledger import laundry.csv",
+                  "description": "Import laundry.csv into the sock ledger"
+                }
+              }
+            }
+          ]
         },
         {
           "name": "dotfiles",
           "tint": "#495057",
-          "sessions": [{ "name": "dotfiles", "workspace": "root" }]
+          "sessions": [
+            {
+              "name": "trim-shell-startup-time",
+              "workspace": "root"
+            },
+            {
+              "name": "speed-up-zsh-startup",
+              "workspace": "worktree",
+              "unread": true,
+              "turn": {
+                "prompt": "Find out why zsh takes a second to start and fix it.",
+                "reply": "Lazy-loading nvm cut the startup from 980 ms to 140 ms."
+              }
+            }
+          ]
         }
       ]
     }
@@ -137,7 +228,7 @@
     "awake": "I'm up"
   },
   "terminal": {
-    "session": "louder-honk",
+    "session": "raise-honk-limit-to-11",
     "lines": [
       "$ git log --oneline -3",
       "4f2c1a9 Teach the goose to honk on a schedule",
@@ -151,23 +242,48 @@
   "slotJobs": [
     {
       "label": "Goose Alarm test",
-      "session": "louder-honk",
+      "session": "raise-honk-limit-to-11",
       "state": "running",
-      "lines": ["Testing GooseAlarm on iPhone 17 Pro", "Test Case 'HonkEngineTests.testHonkGoesTo11' passed (0.004 seconds)."]
+      "lines": [
+        "Testing GooseAlarm on iPhone 17 Pro",
+        "Test Case 'HonkEngineTests.testHonkGoesTo11' passed (0.004 seconds)."
+      ]
     },
-    { "label": "Pigeon Post build", "session": "pigeon-limits", "state": "queued", "lines": [] },
-    { "label": "Sock Ledger test", "session": "Sock Ledger", "state": "queued", "lines": [] }
+    {
+      "label": "Pigeon Post build",
+      "session": "lost-pigeon-delivery-limits",
+      "state": "queued",
+      "lines": []
+    },
+    {
+      "label": "Sock Ledger test",
+      "session": "tidy-sock-ledger-schema",
+      "state": "queued",
+      "lines": []
+    }
   ],
   "diff": {
-    "session": "louder-honk",
+    "session": "raise-honk-limit-to-11",
     "image": "Resources/goose.png",
     "smallSize": 64,
     "bigSize": 192
   },
   "simulator": {
-    "session": "louder-honk",
+    "session": "raise-honk-limit-to-11",
     "project": "Goose Alarm",
     "bundleID": "com.example.GooseAlarm"
   },
-  "browser": { "session": "Plant Therapist" }
+  "browser": {
+    "session": "persist-fern-feelings"
+  },
+  "usage": {
+    "fiveHour": {
+      "utilization": 0.38,
+      "resetsInMinutes": 18
+    },
+    "sevenDay": {
+      "utilization": 0.91,
+      "resetsInMinutes": 3000
+    }
+  }
 }

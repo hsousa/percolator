@@ -1,7 +1,7 @@
 import XCTest
 
 /// The demo (#485, #1183: the shared demo world): no host, no fixture daemon. "See a Demo" opens the app against the stand-in daemon in this process;
-/// the `snooze-shame` agent's `git push` approval is answered and its turn finishes; a real pairing is one tap from the bar.
+/// the `shame-snooze-button` agent's `git push` approval is answered and its turn finishes; a real pairing is one tap from the bar.
 final class DemoUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -21,7 +21,7 @@ final class DemoUITests: PercolatorCompanionUITestCase {
         demo.tap()
 
         XCTAssertTrue(element(app, "demo.bar").waitForExistence(timeout: 15), app.debugDescription)
-        let waiting = element(app, "session-row-snooze-shame")
+        let waiting = element(app, "session-row-shame-snooze-button")
         XCTAssertTrue(waiting.waitForExistence(timeout: 15), app.debugDescription)
         waiting.tap()
 

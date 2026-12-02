@@ -29,28 +29,28 @@ final class IPhoneCaptureUITests: XCTestCase {
             try await harness.look(udid: udid, appearance: appearance)
 
             var app = launch()
-            XCTAssertTrue(element(app, "session-row-louder-honk").waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(element(app, "session-row-raise-honk-limit-to-11").waitForExistence(timeout: 20), app.debugDescription)
             settle(2)
             capture("sessions", appearance)
             app.terminate()
 
             // One launch per session: a fresh demo shows each one's turn and waiting card as first opened.
             app = launch()
-            open(app, "snooze-shame")
+            open(app, "shame-snooze-button")
             XCTAssertTrue(element(app, "approval-allow").waitForExistence(timeout: 15), app.debugDescription)
             settle(1)
             capture("approval", appearance)
             app.terminate()
 
             app = launch()
-            open(app, "louder-honk")
+            open(app, "raise-honk-limit-to-11")
             XCTAssertTrue(element(app, "transcript").waitForExistence(timeout: 15), app.debugDescription)
             settle(2)
             capture("agent", appearance)
             app.terminate()
 
             app = launch()
-            open(app, "pigeon-limits")
+            open(app, "lost-pigeon-delivery-limits")
             XCTAssertTrue(element(app, "transcript").waitForExistence(timeout: 15), app.debugDescription)
             settle(3)
             capture("question", appearance)

@@ -21,6 +21,8 @@ public struct DemoWorld: Codable, Equatable, Sendable {
     public var diff: Diff
     public var simulator: Simulator
     public var browser: Browser
+    /// The subscription usage the status bar's bars show; nil = none reported.
+    public var usage: Usage?
 
     public struct Hosts: Codable, Equatable, Sendable {
         /// This Mac's name in the world (the daemon's `host.name`).
@@ -47,7 +49,7 @@ public struct DemoWorld: Codable, Equatable, Sendable {
         public var tint: String
         public var kind: Kind?
         public var page: Page?
-        /// The root session first (named after the project), then worktree sessions; a `parent` names an earlier one.
+        /// The root session first (any name), then worktree sessions; a `parent` names an earlier one.
         public var sessions: [Session]
     }
 
@@ -142,6 +144,18 @@ public struct DemoWorld: Codable, Equatable, Sendable {
         public var session: String
     }
 
+    /// The rate-limit windows every turn's `rate_limit_event` reports (the path real usage takes into the daemon).
+    public struct Usage: Codable, Equatable, Sendable {
+        public var fiveHour: Window
+        public var sevenDay: Window
+
+        /// `utilization` 0...1; the window resets `resetsInMinutes` after the scene is seeded.
+        public struct Window: Codable, Equatable, Sendable {
+            public var utilization: Double
+            public var resetsInMinutes: Int
+        }
+    }
+
     /// Reads and checks `url`: a decode failure or a `problem` throws.
     public static func load(from url: URL = file) throws -> DemoWorld {
         let world = try JSONDecoder().decode(DemoWorld.self, from: Data(contentsOf: url))
@@ -189,8 +203,8 @@ public struct DemoWorld: Codable, Equatable, Sendable {
     private func projectProblem(_ project: Project) -> String? {
         if let reason = Self.nameProblem(project.name) { return reason }
         guard Self.isTint(project.tint) else { return "tint: #RRGGBB" }
-        guard let root = project.sessions.first, root.workspace == .root, root.name == project.name, root.parent == nil else {
-            return "first session: the root session, named after the project"
+        guard let root = project.sessions.first, root.workspace == .root, root.parent == nil else {
+            return "first session: the root session"
         }
         guard project.sessions.dropFirst().allSatisfy({ $0.workspace == .worktree }) else { return "later sessions: worktrees" }
         guard (project.kind == .webApp) == (project.page != nil) else { return "page: exactly for a webApp" }
@@ -256,6 +270,9 @@ public struct DemoWorld: Codable, Equatable, Sendable {
             return "diff: a relative image path, two sizes 8-1024"
         }
         guard (0...goose.maxHonk).contains(goose.honkLevel) else { return "goose: honkLevel within maxHonk" }
+        if let usage, ![usage.fiveHour, usage.sevenDay].allSatisfy({ (0...1).contains($0.utilization) && $0.resetsInMinutes > 0 }) {
+            return "usage: utilization 0...1, resetsInMinutes above 0"
+        }
         return nil
     }
 

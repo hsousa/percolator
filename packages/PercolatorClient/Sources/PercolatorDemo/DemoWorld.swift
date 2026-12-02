@@ -18,7 +18,7 @@ struct DemoWorld: Decodable, Equatable, Sendable {
     struct Project: Decodable, Equatable, Sendable {
         var name: String
         var tint: String
-        /// The root session first (named after the project), then worktree sessions.
+        /// The root session first (any name), then worktree sessions.
         var sessions: [Session]
     }
 

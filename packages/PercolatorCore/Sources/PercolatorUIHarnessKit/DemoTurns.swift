@@ -8,26 +8,29 @@ enum DemoTurns {
     static let directoryName = "demo-turns"
 
     /// Writes every turn of `world` into `home/demo-turns/`.
-    static func write(_ world: DemoWorld, into home: URL) throws {
+    static func write(_ world: DemoWorld, into home: URL, now: Date = Date()) throws {
         let directory = home.appending(path: directoryName, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (index, session) in world.sessions.enumerated() {
             guard let turn = session.turn else { continue }
             try Data(turn.prompt.utf8).write(to: directory.appending(path: "\(index).prompt"))
-            let text = lines(for: turn, id: "demo\(index)").map { $0 + "\n" }.joined()
+            let text = lines(for: turn, id: "demo\(index)", usage: world.usage, now: now).map { $0 + "\n" }.joined()
             try Data(text.utf8).write(to: directory.appending(path: "\(index).jsonl"))
         }
     }
 
     /// The turn's lines: init, the tool calls with their results, then the reply and the result; a waiting turn stops
     /// at its `can_use_tool` request and, once answered, ends with the tool's result and a closing line.
-    static func lines(for turn: DemoWorld.Turn, id: String) -> [String] {
+    /// With `usage`, a `rate_limit_event` follows the init: how Claude reports the subscription windows, so the daemon
+    /// records them as it would real ones.
+    static func lines(for turn: DemoWorld.Turn, id: String, usage: DemoWorld.Usage? = nil, now: Date = Date()) -> [String] {
         let conversation = UUID().uuidString.lowercased()
         var objects: [[String: Any]] = [[
             "type": "system", "subtype": "init", "cwd": "/work/project", "session_id": conversation,
             "tools": ["AskUserQuestion", "Bash", "Edit", "Read"], "mcp_servers": [], "model": "claude-opus-5-5",
             "permissionMode": "default",
         ]]
+        if let usage { objects.append(rateLimitEvent(usage, now: now)) }
         for (index, step) in (turn.steps ?? []).enumerated() {
             let call = "toolu_\(id)_\(index)"
             objects.append(toolUse(call, name: step.tool, input: step.input.foundation, message: "msg_\(id)_\(index)"))
@@ -54,6 +57,16 @@ enum DemoTurns {
             objects += closing(turn.reply ?? "", id: id, conversation: conversation)
         }
         return objects.map(serialized)
+    }
+
+    private static func rateLimitEvent(_ usage: DemoWorld.Usage, now: Date) -> [String: Any] {
+        func window(_ window: DemoWorld.Usage.Window) -> [String: Any] {
+            ["utilization": window.utilization, "resetsAt": now.addingTimeInterval(Double(window.resetsInMinutes) * 60).timeIntervalSince1970]
+        }
+        return [
+            "type": "rate_limit_event",
+            "rate_limit_info": ["status": "allowed", "unifiedWindows": ["five_hour": window(usage.fiveHour), "seven_day": window(usage.sevenDay)]],
+        ]
     }
 
     private static func toolUse(_ call: String, name: String, input: Any, message: String) -> [String: Any] {

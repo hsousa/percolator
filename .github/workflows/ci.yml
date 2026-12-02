@@ -51,6 +51,7 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
+  # `test` is a required check of the `main` ruleset (scripts/github-settings.sh): renaming it blocks every PR.
   test:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}

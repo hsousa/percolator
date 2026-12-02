@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Percolator doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security problem? Don't file it here: report it privately (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Percolator version
+      description: Percolator > About Percolator (and the iOS app's, if it's involved).
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: macOS / iOS version and Mac model
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Mac app, this Mac
+        - Mac app, a remote Mac
+        - iPhone or iPad app
+        - Agent (which one in the description)
+        - Terminal
+        - Browser or simulator tab
+        - Building from source
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Daemon log lines around the problem, e.g. `log show --last 10m --predicate 'subsystem == "dev.percolator.daemon"'`.
+        Check them for paths, host names or tokens you don't want public.
+      render: text

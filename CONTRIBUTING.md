@@ -10,7 +10,8 @@ Open an issue first for anything beyond a small fix, so we agree on the approach
 
 - Build and test with `scripts/build.sh` and `scripts/test.sh` (see the README). A PR must pass `scripts/test.sh` and build with zero warnings.
 - Tests use Swift Testing. Add a test in the lowest package that can host it; bug fixes come with a regression test.
-- Commit messages: `type: description (#issue)` with type one of `feat`, `fix`, `chore`, `refactor`, `test`, `docs`, `build`.
+- Commit messages: `type: description (#issue)` with type one of `feat`, `fix`, `chore`, `refactor`, `test`, `docs`, `build`. Pull requests are squash-merged with the PR title as the commit subject, so give the PR a title in that format.
+- Workflow runs on pull requests from forks wait for a maintainer's approval before they start.
 - Wire changes bump `ProtocolVersion.current`; persisted fields are optional. Details in `AGENTS.md`.
 
 ## Sign-off (DCO)

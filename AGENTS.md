@@ -25,7 +25,7 @@ Percolator (codename): personal native agentic IDE. Per-Mac daemon `percolatord`
   - `packages/PercolatorCore/Sources/PercolatorStore/` database
   - `.../PercolatorMCPKit/` `percolator-mcp` (agent tools MCP server); `.../PercolatorSimWorkerKit/` `percolator-sim-worker`
   - `helpers/browser-host/` CEF browser host, `website/` marketing site (Astro): the only non-Swift trees
-  - `docs/internals/testing.md` (time limits, clocks, uncancellable waits), `docs/internals/github.md` (labels, board ids)
+  - `docs/internals/testing.md` (time limits, clocks, uncancellable waits), `docs/internals/github.md` (labels, board ids, repo settings)
 
 ## Build & Test
 

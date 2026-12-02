@@ -17,6 +17,7 @@ Infer from the description (ask only if a required field can't be inferred):
 - **Body** — context, acceptance criteria, references (ADR paths, related issues).
 - **Type label** (required) — `feature`, `bug`, `scaffolding` (infra/tooling/cleanup), or `design`.
 - **Priority label** (required) — `P1-high`, `P2-medium`, `P3-low`.
+- **`agent` label** (always): every issue this command files is opened by an agent (CONTRIBUTING.md).
 - **Area labels** (optional, any) — `area:protocol`, `area:daemon`, `area:client`, `area:mac`, `area:ios`, `area:agent`, `area:terminal`.
 - **Milestone** — `v1` if it belongs to the v1 scope in `docs/superpowers/specs/2026-10-16-percolator-v1-design.md` (historical spec, still the scope reference); otherwise none.
 - **Parent epic** (optional) — open epics: `gh issue list -R hsousa/percolator --label epic`.
@@ -31,7 +32,7 @@ gh issue create -R hsousa/percolator \
 <BODY>
 EOF
 )" \
-  --label "<TYPE>" --label "<PRIORITY>" [--label "area:<x>"] [--milestone v1]
+  --label "<TYPE>" --label "<PRIORITY>" --label agent [--label "area:<x>"] [--milestone v1]
 ```
 
 ## 3. Relationships

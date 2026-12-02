@@ -1,0 +1,1 @@
+FIXED ios: The usage popover opens above the composer with all its text showing, no longer clipped below it. (#1212)

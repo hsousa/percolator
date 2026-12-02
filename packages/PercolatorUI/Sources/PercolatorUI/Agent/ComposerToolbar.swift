@@ -199,7 +199,7 @@ struct ComposerToolbar: View {
         .help(chip.text)
         .accessibilityLabel(Text(verbatim: chip.spoken))
         .accessibilityIdentifier("status-limit")
-        .popover(isPresented: $state.showsUsage, arrowEdge: .top) { usagePopover(model) }
+        .popoverAbove(isPresented: $state.showsUsage) { usagePopover(model) }
     }
 
     /// The context gauge (#1071): the ring and "68k / 200k"; a click opens the one usage popover (context with its
@@ -216,7 +216,7 @@ struct ComposerToolbar: View {
         .accessibilityValue(Text(verbatim: status.spoken))
         .accessibilityIdentifier("status-usage")
         // With the limit chip showing, the popover anchors on the chip (the click that opens it).
-        .popover(isPresented: status.limitChip == nil ? $state.showsUsage : .constant(false), arrowEdge: .top) {
+        .popoverAbove(isPresented: status.limitChip == nil ? $state.showsUsage : .constant(false)) {
             usagePopover(model)
         }
     }

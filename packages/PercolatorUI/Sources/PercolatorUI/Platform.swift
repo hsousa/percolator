@@ -136,6 +136,18 @@ extension View {
         #endif
     }
 
+    /// A popover that opens above its anchor (a control at the bottom of the window, like the composer's). The edges
+    /// mean opposite things: macOS `arrowEdge` is the anchor's edge the popover attaches to, iOS the popover's edge
+    /// the arrow sits on (`.top` there opens it below the anchor, squeezed against the screen's bottom). iOS keeps it a
+    /// popover at compact width, never a sheet.
+    @ViewBuilder func popoverAbove(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
+        #if os(macOS)
+        popover(isPresented: isPresented, arrowEdge: .top, content: content)
+        #else
+        popover(isPresented: isPresented, arrowEdge: .bottom) { content().presentationCompactAdaptation(.popover) }
+        #endif
+    }
+
     /// macOS `.checkbox`; iOS has none: `.switch`.
     @ViewBuilder func checkboxToggleStyle() -> some View {
         #if os(macOS)

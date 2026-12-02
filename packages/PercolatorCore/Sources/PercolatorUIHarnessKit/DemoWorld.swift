@@ -21,8 +21,8 @@ public struct DemoWorld: Codable, Equatable, Sendable {
     public var diff: Diff
     public var simulator: Simulator
     public var browser: Browser
-    /// The subscription usage the status bar's bars show; nil = none reported.
-    public var usage: Usage?
+    /// What each provider reports (#1213): its catalog, plan and usage; nil = nothing (the provider shows no bars).
+    public var providers: Providers?
 
     public struct Hosts: Codable, Equatable, Sendable {
         /// This Mac's name in the world (the daemon's `host.name`).
@@ -158,7 +158,33 @@ public struct DemoWorld: Codable, Equatable, Sendable {
         public var session: String
     }
 
-    /// The rate-limit windows every turn's `rate_limit_event` reports (the path real usage takes into the daemon).
+    public struct Providers: Codable, Equatable, Sendable {
+        public var claude: Provider?
+        public var codex: Provider?
+    }
+
+    /// One provider as its CLI reports itself: Claude through `initialize`, `get_usage` and every turn's
+    /// `rate_limit_event`; Codex through `model/list`, `account/read` and `account/rateLimits/read` (`DemoProviders`).
+    public struct Provider: Codable, Equatable, Sendable {
+        /// The account's plan as the CLI words it (Claude `subscriptionType`, Codex `planType`).
+        public var plan: String?
+        /// The model id the turns run (Claude's init line); a catalog entry's value or `resolvedModel`, so the status
+        /// bar shows its display name.
+        public var model: String?
+        public var models: [Model]
+        public var usage: Usage?
+    }
+
+    /// A catalog entry, as `ModelInfo` holds it.
+    public struct Model: Codable, Equatable, Sendable {
+        public var value: String
+        public var resolvedModel: String?
+        public var displayName: String
+        public var description: String?
+        public var effortLevels: [String]?
+    }
+
+    /// The rate-limit windows the provider reports (the path real usage takes into the daemon).
     public struct Usage: Codable, Equatable, Sendable {
         public var fiveHour: Window
         public var sevenDay: Window
@@ -286,7 +312,23 @@ public struct DemoWorld: Codable, Equatable, Sendable {
             return "diff: a relative image path, two sizes 8-1024"
         }
         guard (0...goose.maxHonk).contains(goose.honkLevel) else { return "goose: honkLevel within maxHonk" }
-        if let usage, ![usage.fiveHour, usage.sevenDay].allSatisfy({ (0...1).contains($0.utilization) && $0.resetsInMinutes > 0 }) {
+        for (name, provider) in [("claude", providers?.claude), ("codex", providers?.codex)] {
+            if let provider, let problem = Self.providerProblem(provider) { return "providers.\(name): \(problem)" }
+        }
+        return nil
+    }
+
+    static func providerProblem(_ provider: Provider) -> String? {
+        let values = provider.models.map(\.value)
+        guard !values.isEmpty, Set(values).count == values.count,
+              provider.models.allSatisfy({ !$0.value.isEmpty && !$0.displayName.isEmpty }) else {
+            return "models: at least one, distinct non-empty values, display names"
+        }
+        if let model = provider.model, !provider.models.contains(where: { $0.value == model || $0.resolvedModel == model }) {
+            return "model: a catalog entry's value or resolvedModel"
+        }
+        if let plan = provider.plan, plan.isEmpty { return "plan: not empty" }
+        if let usage = provider.usage, ![usage.fiveHour, usage.sevenDay].allSatisfy({ (0...1).contains($0.utilization) && $0.resetsInMinutes > 0 }) {
             return "usage: utilization 0...1, resetsInMinutes above 0"
         }
         return nil

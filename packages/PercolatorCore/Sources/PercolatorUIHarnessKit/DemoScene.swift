@@ -74,12 +74,13 @@ public struct DemoSceneInfo: Codable, Equatable, Sendable {
 }
 
 extension FixtureDaemon {
-    /// The demo world's global config: the recorded fake `claude`, children start unasked (`sessions.planApproval`), the
-    /// world's host name; otherwise as `configJSON`.
-    static func demoConfigJSON(claude: String, world: DemoWorld) throws -> Data {
+    /// The demo world's global config: the recorded fake `claude` and the demo's fake `codex` (#1213), children start
+    /// unasked (`sessions.planApproval`), the world's host name; otherwise as `configJSON`.
+    static func demoConfigJSON(claude: String, codex: String, world: DemoWorld) throws -> Data {
         guard var config = try JSONSerialization.jsonObject(with: Data(configJSON(claude: claude).utf8)) as? [String: Any] else {
             throw FixtureError.unexpectedResponse("config")
         }
+        config["codex"] = ["binaryPath": codex]
         config["sessions"] = ["planApproval": "allow"]
         config["host"] = ["name": world.hosts.local]
         return try JSONSerialization.data(withJSONObject: config, options: [.sortedKeys])
@@ -88,9 +89,20 @@ extension FixtureDaemon {
     /// Seeds `world`: its turns, one repo per project, the projects (tinted, grouped), every session with its turn (a
     /// child through its parent agent's `session.spawn`), seen unless `unread`, the diff session's edits left uncommitted,
     /// the terminal, the build queue, the remote hosts, then the browser page and simulator per `options`.
+    /// Before `start` (#1213): the config, the turns and the providers' answers are in place and the catalog probes on,
+    /// so the startup probe reads both providers from the fakes.
+    func prepareDemo(_ world: DemoWorld) throws {
+        try Self.demoConfigJSON(claude: Self.fakeClaude.path, codex: Self.fakeCodex.path, world: world)
+            .write(to: home.appending(path: "config.json"))
+        // One clock for both: a window's turns and probe answers name the same reset time.
+        let now = Date()
+        try DemoTurns.write(world, into: home, now: now)
+        try DemoProviders.write(world, into: home, now: now)
+        catalogProbes = true
+    }
+
+    /// After `prepareDemo` and `start`.
     func seedDemo(_ world: DemoWorld, options: DemoSceneOptions) async throws -> DemoSceneInfo {
-        try Self.demoConfigJSON(claude: Self.fakeClaude.path, world: world).write(to: home.appending(path: "config.json"))
-        try DemoTurns.write(world, into: home)
         let runtime = DemoRuntime()
         demo = runtime
         var repos: [String: URL] = [:]

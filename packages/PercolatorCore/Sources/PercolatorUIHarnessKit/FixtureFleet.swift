@@ -61,6 +61,7 @@ public actor FixtureFleet: FixtureProvider {
         let daemon = try FixtureDaemon(binary: binary, homeRoot: homeRoot)
         await daemon.useRealSimulator()
         do {
+            try await daemon.prepareDemo(world)
             _ = try await daemon.start(timeout: startupTimeout)
             let info = try await daemon.seedDemo(world, options: options)
             daemons[info.id] = daemon

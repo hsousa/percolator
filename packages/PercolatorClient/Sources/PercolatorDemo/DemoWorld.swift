@@ -2,13 +2,14 @@ import Foundation
 import PercolatorProtocol
 
 /// The shared demo world (#1182, #1183), as far as the iOS demo shows it: groups, projects, tints, sessions with their
-/// turns, the terminal. The file is `fixtures/demo-world.json` (Core's `DemoWorld` checks it); this target bundles a byte
+/// turns, the terminal, the providers' catalogs, plans and usage (#1213). The file is `fixtures/demo-world.json` (Core's `DemoWorld` checks it); this target bundles a byte
 /// copy (`Resources/demo-world.json`). Keys this reader doesn't know (hosts, build queue, diff, simulator, browser) are
 /// the Mac scene's and ignored.
 struct DemoWorld: Decodable, Equatable, Sendable {
     var version: Int
     var groups: [Group]
     var terminal: Terminal
+    var providers: Providers?
 
     struct Group: Decodable, Equatable, Sendable {
         var name: String
@@ -66,6 +67,38 @@ struct DemoWorld: Decodable, Equatable, Sendable {
     struct Terminal: Decodable, Equatable, Sendable {
         var session: String
         var lines: [String]
+    }
+
+    struct Providers: Decodable, Equatable, Sendable {
+        var claude: Provider?
+        var codex: Provider?
+    }
+
+    /// Core's `DemoWorld.Provider`: `model` is what the turns run, a catalog entry's value or `resolvedModel`.
+    struct Provider: Decodable, Equatable, Sendable {
+        var plan: String?
+        var model: String?
+        var models: [Model]
+        var usage: Usage?
+    }
+
+    struct Model: Decodable, Equatable, Sendable {
+        var value: String
+        var resolvedModel: String?
+        var displayName: String
+        var description: String?
+        var effortLevels: [String]?
+    }
+
+    struct Usage: Decodable, Equatable, Sendable {
+        var fiveHour: Window
+        var sevenDay: Window
+
+        /// `utilization` 0...1; the window resets `resetsInMinutes` after the demo starts.
+        struct Window: Decodable, Equatable, Sendable {
+            var utilization: Double
+            var resetsInMinutes: Int
+        }
     }
 
     var projects: [Project] { groups.flatMap(\.projects) }

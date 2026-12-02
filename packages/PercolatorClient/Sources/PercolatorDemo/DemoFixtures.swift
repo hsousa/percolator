@@ -36,6 +36,38 @@ struct DemoFixtures {
     func agentID(_ name: String) -> AgentID { AgentID(host: host, local: Self.slug(name)) }
     func terminalID(_ name: String) -> TerminalID { TerminalID(host: host, local: Self.slug(name)) }
 
+    // MARK: Providers
+
+    /// The catalogs the world's providers offer (#1213): the status bar names the running model from them.
+    func modelCatalogs() -> [ProviderID: [ModelInfo]] {
+        var catalogs: [ProviderID: [ModelInfo]] = [:]
+        for (id, provider) in [(ProviderID.claude, world.providers?.claude), (.codex, world.providers?.codex)] {
+            guard let provider else { continue }
+            catalogs[id] = provider.models.map {
+                ModelInfo(value: $0.value, resolvedModel: $0.resolvedModel, displayName: $0.displayName, description: $0.description, effortLevels: $0.effortLevels)
+            }
+        }
+        return catalogs
+    }
+
+    /// Each provider's usage under its System account (`default`, `default:codex`), as the daemon keys it: the windows
+    /// reset the world's minutes after `now`.
+    func usage() -> [AccountID: AccountUsage] {
+        var usage: [AccountID: AccountUsage] = [:]
+        for (id, provider) in [(ProviderID.claude, world.providers?.claude), (.codex, world.providers?.codex)] {
+            guard let provider, let windows = provider.usage else { continue }
+            func window(_ window: DemoWorld.Usage.Window, minutes: Int) -> UsageWindow {
+                UsageWindow(utilization: window.utilization, resetsAt: now.addingTimeInterval(Double(window.resetsInMinutes) * 60), durationMinutes: minutes)
+            }
+            usage[Account.systemID(for: id)] = AccountUsage(
+                fiveHour: window(windows.fiveHour, minutes: 300), sevenDay: window(windows.sevenDay, minutes: 10_080), updatedAt: now, plan: provider.plan)
+        }
+        return usage
+    }
+
+    /// The model every demo agent runs (Claude's), nil when the world names none.
+    var runningModel: String? { world.providers?.claude?.model }
+
     static let cannedReply = "This is a demo with a made-up host, so nothing runs. Pair a host to chat with a real agent."
 
     /// What typed input gets back: the demo has no shell.
@@ -101,8 +133,8 @@ struct DemoFixtures {
         }
         let agent = Agent(
             id: agentID(session.name), conversationID: "conversation-\(Self.slug(session.name))", previousConversationIDs: [],
-            turn: turn, provider: .claude, turnStartedAt: turn == nil ? nil : now.addingTimeInterval(-40),
-            pendingRequest: pendingSummary(session)
+            turn: turn, effective: AgentSettings(model: runningModel), provider: .claude,
+            turnStartedAt: turn == nil ? nil : now.addingTimeInterval(-40), pendingRequest: pendingSummary(session)
         )
         let terminals = world.terminal.session == session.name ? [terminal(session, in: project)] : []
         return Session(
@@ -201,7 +233,7 @@ struct DemoFixtures {
         guard let project = world.projects.first(where: { $0.sessions.contains { Self.slug($0.name) == agent.local } }),
               let session = project.sessions.first(where: { Self.slug($0.name) == agent.local }) else { return Conversation() }
         var conversation = Conversation(info: AgentSessionInfo(
-            conversationID: "conversation-\(agent.local)", model: "claude-opus-5-5", cwd: path(of: session, in: project),
+            conversationID: "conversation-\(agent.local)", model: runningModel, cwd: path(of: session, in: project),
             permissionMode: "default", slashCommands: [], agentVersion: "demo"
         ))
         guard let turn = session.turn else { return conversation }

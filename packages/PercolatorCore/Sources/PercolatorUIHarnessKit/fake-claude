@@ -1,14 +1,21 @@
 #!/bin/zsh -f
-# The recorded fake `claude` of the iOS UI lane (#982, `FixtureSpec.fakeClaudeTurn`): signed in, reads past the
-# daemon's unanswered control requests to the prompt, replays the turn the prompt names (`FixtureSpec.FakeTurn.prompt`)
+# The recorded fake `claude` of the iOS UI lane (#982, `FixtureSpec.fakeClaudeTurn`) and the demo scene: signed in,
+# reads past the daemon's control requests to the prompt (unanswered, except in the demo), replays the turn the prompt names (`FixtureSpec.FakeTurn.prompt`)
 # and idles, answering later control requests. Checked in and never rewritten (Gatekeeper scans each new executable once).
 [[ $1 == auth ]] && { print -r -- '{"loggedIn":true,"email":"ui@example.com"}'; exit 0 }
 fixtures=${0:A:h}/../../Tests/PercolatorCoreTests/Fixtures/claude
-# Answers a control request (#1077: a live settings change), echoing a set permission mode.
+# The demo scene's provider answers (#1213, `DemoProviders`): `<subtype>.json` in the nearest `demo-providers/claude`
+# above the working directory (a session's checkout or the daemon home, where the catalog probe runs).
+answers= dir=$PWD
+while [[ $dir != / ]]; do [[ -d $dir/demo-providers/claude ]] && { answers=$dir/demo-providers/claude; break }; dir=${dir:h}; done
+# Answers a control request: the demo's answer for its subtype (`initialize` = catalog + plan, `get_usage`), else
+# success, echoing a set permission mode (#1077: a live settings change).
 respond() {
-  local rid=${1#*'"request_id":"'} payload='{}' mode
+  local rid=${1#*'"request_id":"'} payload='{}' mode subtype=${1#*'"subtype":"'}
   rid=${rid%%\"*}
-  if [[ $1 == *'"mode":"'* ]]; then mode=${1#*'"mode":"'}; payload='{"mode":"'${mode%%\"*}'"}'; fi
+  subtype=${subtype%%\"*}
+  if [[ -n $answers && -f $answers/$subtype.json ]]; then payload=$(<$answers/$subtype.json)
+  elif [[ $1 == *'"mode":"'* ]]; then mode=${1#*'"mode":"'}; payload='{"mode":"'${mode%%\"*}'"}'; fi
   print -r -- '{"type":"control_response","response":{"subtype":"success","request_id":"'$rid'","response":'$payload'}}'
 }
 # Waits for the next prompt, answering control requests meanwhile; false once stdin ends.
@@ -20,7 +27,8 @@ next_prompt() {
   done
   return 1
 }
-while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do :; done
+# Before the prompt only the demo answers (its `initialize` carries the catalog); elsewhere they stay unanswered.
+while IFS= read -r input || exit 0; [[ $input == *'"type":"control_request"'* ]]; do [[ -n $answers ]] && respond $input; done
 # The demo scene (#1182, `DemoTurns`): the turn whose `<n>.prompt` the prompt line contains, in the nearest
 # `demo-turns` above the working directory (the session's checkout, under the fixture home; `HOME` is the person's).
 demo= turns= dir=$PWD

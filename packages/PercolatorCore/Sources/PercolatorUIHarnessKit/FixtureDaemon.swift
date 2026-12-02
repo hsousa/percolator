@@ -44,6 +44,9 @@ actor FixtureDaemon {
     /// #1182: the daemon runs this Mac's real `simctl` and sim worker (the demo scene's simulator), never the fakes.
     private(set) var realSimulator = false
     func useRealSimulator() { realSimulator = true }
+    /// #1213: the demo's daemon runs the catalog probes (`PERCOLATOR_CATALOG_PROBE` unset), so its providers' catalogs,
+    /// plans and usage arrive the way real ones do. Every other fixture keeps them off.
+    var catalogProbes = false
     /// The demo scene's running parts (`DemoScene`), stopped with the daemon.
     var demo: DemoRuntime?
 
@@ -67,6 +70,8 @@ actor FixtureDaemon {
 
     /// The checked-in recorded fake (`FixtureSpec.fakeClaudeTurn`), run where it is.
     static let fakeClaude = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "fake-claude")
+    /// The demo's checked-in fake `codex` app-server (#1213), run where it is.
+    static let fakeCodex = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "fake-codex")
 
     var socket: URL { home.appending(path: "daemon.sock") }
     var log: URL { home.appending(path: "daemon.log") }
@@ -153,6 +158,7 @@ actor FixtureDaemon {
         // A restart comes back on the port it bound before (`pinRemotePort`), never another one.
         if try pinRemotePort() { environment["PERCOLATOR_REMOTE_ANY_PORT"] = nil }
         if personGate { environment["PERCOLATOR_PERSON_GATE"] = "1" }
+        if catalogProbes { environment["PERCOLATOR_CATALOG_PROBE"] = nil }
         process.environment = environment
         // Its cwd is under the home root, so `reap-test-root.sh` also kills a daemon the harness couldn't stop.
         process.currentDirectoryURL = home

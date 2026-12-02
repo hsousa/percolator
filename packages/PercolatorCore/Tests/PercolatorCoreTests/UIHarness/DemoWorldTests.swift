@@ -79,8 +79,15 @@ import Testing
         case "duplicate project": world.groups[1].projects[1].name = "Goose Alarm"
         case "root not first": world.groups[0].projects[0].sessions.swapAt(0, 1)
         case "root a worktree": world.groups[0].projects[0].sessions[0].workspace = .worktree
-        case "usage past full": world.usage?.sevenDay.utilization = 1.5
-        case "usage never resets": world.usage?.fiveHour.resetsInMinutes = 0
+        case "usage past full": world.providers?.claude?.usage?.sevenDay.utilization = 1.5
+        case "usage never resets": world.providers?.claude?.usage?.fiveHour.resetsInMinutes = 0
+        case "codex usage past full": world.providers?.codex?.usage?.fiveHour.utilization = -0.1
+        case "a running model the catalog can't name": world.providers?.claude?.model = "claude-opus-9"
+        case "a model without a name": world.providers?.codex?.models[0].displayName = ""
+        case "a duplicate model":
+            let first = try #require(world.providers?.claude?.models.first)
+            world.providers?.claude?.models.append(first)
+        case "an empty catalog": world.providers?.codex?.models = []
         case "slash in a name": world.groups[0].projects[0].sessions[1].name = "a/b"
         case "unknown parent": world.groups[0].projects[0].sessions[2].parent = "nobody"
         case "a child without a turn": world.groups[0].projects[0].sessions[2].turn = nil
@@ -110,6 +117,7 @@ import Testing
 
     @Test(arguments: [
         "version", "tint", "duplicate session", "duplicate branch slug", "duplicate project", "root not first", "root a worktree", "usage past full", "usage never resets", "slash in a name",
+        "codex usage past full", "a running model the catalog can't name", "a model without a name", "a duplicate model", "an empty catalog",
         "unknown parent", "a child without a turn", "a quote in a prompt", "a reply while waiting", "no reply", "two shapes",
         "one option", "a page without a webApp", "an unknown reference", "a simulator off its project", "a browser off a webApp",
         "a long slot label", "an absolute diff image", "equal diff sizes", "honk past the max", "no groups",
@@ -318,11 +326,12 @@ import Testing
 
     @Test func theDemoConfigLetsChildrenStartAndNamesTheHost() throws {
         let world = try Self.world()
-        let data = try FixtureDaemon.demoConfigJSON(claude: "/fake/claude", world: world)
+        let data = try FixtureDaemon.demoConfigJSON(claude: "/fake/claude", codex: "/fake/codex", world: world)
         let config = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect((config["sessions"] as? [String: Any])?["planApproval"] as? String == "allow")
         #expect((config["host"] as? [String: Any])?["name"] as? String == "This MacBook Pro")
         #expect((config["claude"] as? [String: Any])?["binaryPath"] as? String == "/fake/claude")
+        #expect((config["codex"] as? [String: Any])?["binaryPath"] as? String == "/fake/codex")
         #expect((config["remote"] as? [String: Any])?["enabled"] as? Bool == true)
     }
 

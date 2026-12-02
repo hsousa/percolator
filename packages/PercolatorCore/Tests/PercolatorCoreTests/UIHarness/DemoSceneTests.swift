@@ -80,6 +80,28 @@ import Testing
         }
         await client.close()
 
+        // #1213: both providers' catalogs, plans and usage, as the daemon's own probes and the turns report them.
+        let providers = try #require(world.providers)
+        let claude = try #require(providers.claude)
+        let codex = try #require(providers.codex)
+        let store = DaemonStore(connector: SocketConnector(socket: await daemon.socket, clientKind: .test))
+        store.start()
+        let arrived = await waitFor(every: .milliseconds(100)) {
+            store.modelCatalogs[.claude]?.map(\.displayName) == claude.models.map(\.displayName)
+                && store.modelCatalogs[.codex]?.map(\.displayName) == codex.models.map(\.displayName)
+                && store.usage[Account.defaultID]?.sevenDay != nil && store.usage[Account.systemID(for: .codex)]?.sevenDay != nil
+                && store.usage[Account.systemID(for: .codex)]?.plan == codex.plan
+                && store.sessions.flatMap(\.agents).contains { $0.effective?.model == claude.model }
+        }
+        #expect(arrived, "catalogs \(store.modelCatalogs.keys), usage \(store.usage.keys)")
+        #expect(store.providers.first { $0.id == .codex }?.available == true)
+        #expect(store.usage[Account.defaultID]?.sevenDay?.utilization == claude.usage?.sevenDay.utilization)
+        #expect(store.usage[Account.systemID(for: .codex)]?.sevenDay?.utilization == codex.usage?.sevenDay.utilization)
+        // The running model is the world's, which the catalog names ("Opus 5.5" in the status bar).
+        #expect(store.sessions.flatMap(\.agents).allSatisfy { $0.effective?.model == nil || $0.effective?.model == claude.model })
+        #expect(claude.models.contains { $0.resolvedModel == claude.model && $0.value != "default" })
+        await store.stop()
+
         // The remote hosts the Mac app lists.
         let registry = HostRegistry(file: URL(fileURLWithPath: info.home).appending(path: "hosts.json"), secrets: InMemorySecretStore())
         #expect(registry.hosts.map(\.name) == world.hosts.remotes)

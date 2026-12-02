@@ -34,6 +34,29 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// #1213: the status bar names the running model from the catalog ("Opus 5.5", never the raw id), and both providers
+    /// report usage at their own levels, plan included.
+    @Test func welcomeHasTheWorldsCatalogsModelAndBothProvidersUsage() async throws {
+        let world = DemoWorld.bundled
+        let claude = try #require(world.providers?.claude)
+        let codex = try #require(world.providers?.codex)
+        let store = await connected()
+        #expect(store.modelCatalogs[.claude]?.map(\.displayName) == claude.models.map(\.displayName))
+        #expect(store.modelCatalogs[.claude]?.first { $0.value == "opus" }?.resolvedModel == "claude-opus-5-5")
+        #expect(store.modelCatalogs[.codex]?.map(\.value) == codex.models.map(\.value))
+        let agents = store.sessions.flatMap(\.agents)
+        #expect(!agents.isEmpty && agents.allSatisfy { $0.effective?.model == claude.model })
+        let claudeUsage = try #require(store.usage[Account.defaultID])
+        let codexUsage = try #require(store.usage[Account.systemID(for: .codex)])
+        #expect(claudeUsage.sevenDay?.utilization == claude.usage?.sevenDay.utilization)
+        #expect(claudeUsage.fiveHour?.resetsAt == claudeUsage.updatedAt.addingTimeInterval(Double(claude.usage?.fiveHour.resetsInMinutes ?? 0) * 60))
+        #expect(claudeUsage.plan == claude.plan)
+        #expect(codexUsage.fiveHour?.utilization == codex.usage?.fiveHour.utilization)
+        #expect(codexUsage.sevenDay?.durationMinutes == 10_080)
+        #expect(codexUsage.plan == codex.plan)
+        await store.stop()
+    }
+
     @Test func answeringTheQuestionFinishesTheTurnWithTheAnswer() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)

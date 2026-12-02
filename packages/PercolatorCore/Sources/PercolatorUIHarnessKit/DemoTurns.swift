@@ -14,22 +14,26 @@ enum DemoTurns {
         for (index, session) in world.sessions.enumerated() {
             guard let turn = session.turn else { continue }
             try Data(turn.prompt.utf8).write(to: directory.appending(path: "\(index).prompt"))
-            let text = lines(for: turn, id: "demo\(index)", usage: world.usage, now: now).map { $0 + "\n" }.joined()
+            let claude = world.providers?.claude
+            let text = lines(for: turn, id: "demo\(index)", model: claude?.model, usage: claude?.usage, now: now).map { $0 + "\n" }.joined()
             try Data(text.utf8).write(to: directory.appending(path: "\(index).jsonl"))
         }
     }
 
     /// The turn's lines: init, the tool calls with their results, then the reply and the result; a waiting turn stops
     /// at its `can_use_tool` request and, once answered, ends with the tool's result and a closing line.
-    /// With `usage`, a `rate_limit_event` follows the init: how Claude reports the subscription windows, so the daemon
-    /// records them as it would real ones.
-    static func lines(for turn: DemoWorld.Turn, id: String, usage: DemoWorld.Usage? = nil, now: Date = Date()) -> [String] {
+    /// The init names `model` (the id the status bar finds in the catalog). With `usage`, a `rate_limit_event` follows
+    /// the init: how Claude reports the subscription windows, so the daemon records them as it would real ones.
+    static func lines(
+        for turn: DemoWorld.Turn, id: String, model: String? = nil, usage: DemoWorld.Usage? = nil, now: Date = Date()
+    ) -> [String] {
         let conversation = UUID().uuidString.lowercased()
-        var objects: [[String: Any]] = [[
+        var initLine: [String: Any] = [
             "type": "system", "subtype": "init", "cwd": "/work/project", "session_id": conversation,
-            "tools": ["AskUserQuestion", "Bash", "Edit", "Read"], "mcp_servers": [], "model": "claude-opus-5-5",
-            "permissionMode": "default",
-        ]]
+            "tools": ["AskUserQuestion", "Bash", "Edit", "Read"], "mcp_servers": [], "permissionMode": "default",
+        ]
+        if let model { initLine["model"] = model }
+        var objects: [[String: Any]] = [initLine]
         if let usage { objects.append(rateLimitEvent(usage, now: now)) }
         for (index, step) in (turn.steps ?? []).enumerated() {
             let call = "toolu_\(id)_\(index)"

@@ -276,14 +276,45 @@
   "browser": {
     "session": "Persist Fern Feelings"
   },
-  "usage": {
-    "fiveHour": {
-      "utilization": 0.38,
-      "resetsInMinutes": 18
+  "providers": {
+    "claude": {
+      "plan": "Claude Max",
+      "model": "claude-opus-5-5",
+      "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)", "description": "Opus 5.5 · Best for everyday, complex tasks", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "description": "For complex work and everyday tasks", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2", "description": "For your toughest challenges", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "description": "Most efficient for simpler tasks", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5", "description": "Fastest for quick answers", "effortLevels": ["low", "medium", "high", "xhigh", "max"] }
+      ],
+      "usage": {
+        "fiveHour": {
+          "utilization": 0.38,
+          "resetsInMinutes": 18
+        },
+        "sevenDay": {
+          "utilization": 0.91,
+          "resetsInMinutes": 3000
+        }
+      }
     },
-    "sevenDay": {
-      "utilization": 0.91,
-      "resetsInMinutes": 3000
+    "codex": {
+      "plan": "pro",
+      "models": [
+        { "value": "gpt-6.1-sol", "displayName": "GPT-6.1-Sol", "description": "Latest workhorse model for coding and everyday work.", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "gpt-6-astra", "displayName": "GPT-6-Astra", "description": "Frontier intelligence for the most demanding work.", "effortLevels": ["low", "medium", "high", "xhigh", "max"] },
+        { "value": "gpt-6-luna", "displayName": "GPT-6-Luna", "description": "Fast and affordable model for easier tasks.", "effortLevels": ["low", "medium", "high", "xhigh", "max"] }
+      ],
+      "usage": {
+        "fiveHour": {
+          "utilization": 0.14,
+          "resetsInMinutes": 155
+        },
+        "sevenDay": {
+          "utilization": 0.47,
+          "resetsInMinutes": 5400
+        }
+      }
     }
   }
 }

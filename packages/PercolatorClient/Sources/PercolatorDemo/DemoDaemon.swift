@@ -143,7 +143,9 @@ actor DemoDaemon {
     private func welcome() -> Welcome {
         Welcome(
             protocolVersion: ProtocolVersion.current, daemonVersion: "demo", hostID: DemoFixtures.hostID,
-            snapshot: Snapshot(projects: projects, sessions: sessions, sidebar: sidebar),
+            snapshot: Snapshot(
+                projects: projects, sessions: sessions, usage: fixtures.usage(), modelCatalogs: fixtures.modelCatalogs(), sidebar: sidebar
+            ),
             seq: eventSeq, epoch: "demo"
         )
     }

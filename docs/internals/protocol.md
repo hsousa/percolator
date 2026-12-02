@@ -35,3 +35,22 @@
 
 - `diff.blob` (165, #1153, `Diff.swift`): `{sessionID, path, side: base|current, sizeOnly?}` -> `diffBlob{size, data?}`; params strict; data nil over `DiffBlob.maxBytes` (= `AttachmentLimits.maxReadBytes`) or `sizeOnly`, malformed data decodes nil; missing side = `notFound`. Session-scoped (remote topic), tools denied. `DiffBlobWireTests`.
 - Diff scopes (166, #1154, `Diff.swift`): `diff.subscribe|unsubscribe` take `DiffSubscribeParams{sessionID, scope?}` (nil = `session`, same JSON as `SessionTarget`), `DiffSummary.scope` (nil = session) routes pushes per scope; `commits` (newest first, <= `DiffCommit.maxListed` 50, bad entries dropped) + `commitsTruncated` (only true); `diff.commit{sessionID, sha}` -> `diffSummary` with `commit`; `diff.file|blob` `scope?`/`commit?` (both = decode fails). A sha on the wire = `DiffCommit.isValidSHA` (40/64 lowercase hex), strict in requests, nil in models (`Session.startHead`). `DiffTarget` = the Swift-side pair. Session-scoped (remote topic), `diff.commit` tools denied. `DiffScopeWireTests`.
+
+## Stream-id classes
+
+Stream-id classes (top bits): reserved `0x8000_0000` (`TerminalData.reservedStreamFlag`/`isReservedStream`; no feature uses it: daemon refuses `terminal.subscribe` for such an id, both peers drop its data frames); simulator/browser video `0x4000_0000` (mask `0xC000_0000`, `isVideoStream` = top two bits `01`).
+
+## Accepted WebSocket caps (#525)
+
+Accepted `WebSocketTransport` caps (#525, `HandshakeGatedTransport`): 1025 B until the handshake completes, then `maxUnadmittedMessageSize` (one sealed 64 KiB payload) + `maxUnadmittedBufferedBytes` 256 KiB unread (WS and `SecureTransport` streams, `UnreadBytes`) until `SecureTransport.admit()`; dialled transports never capped. Only the daemon gate calls `admit()`.
+
+## Loopback dials (#789)
+
+Every `NWConnection` to a 127/8 or `::1` literal (prod and tests) pins its local endpoint: `LoopbackSource.tcpParameters(forHost:)`/`pin`, WS `WebSocketTransport.dialParameters`. Unpinned, Network.framework fails them `EADDRINUSE` after heavy machine-wide loopback churn (parallel lanes), before binding; retrying the same listener fails too. `localhost` stays unpinned (either family). The `LoopbackSourceTests` guard scans the repo.
+
+## Text OT (#1167, ADR 0038)
+
+- Inside, each edit composes into one retain/insert/delete component op over the base text (canonical: runs merged, insert before an adjacent delete, no trailing retain; past its end an op retains the rest), the two are transformed with the one-server rule, then turned back into left-to-right replace ops.
+- Why `apply` allows a CRLF split: base `"\rX\n"`, B deletes `X`, A inserts `Y` before `\n`; A' lands between `\r` and `\n` of B's result, and both orders still give `"\rY\n"`. Surrogate pairs can't split that way (ops only add/remove whole scalars), so `apply` refuses those.
+- Ties: inserts at one offset order by author (UTF-8 bytes), then by inserted text (UTF-16 units), so equal authors still converge; an insert inside the other edit's deleted range survives (the delete splits around it).
+- `diff`: lines (split after `\n`) by Myers with common prefix/suffix trimmed, then each changed run of lines by grapheme clusters compared by exact UTF-16 units (canonically equal clusters still differ). Edit budget `min(1000, max(16, 20M / (n + m)))` bounds time and the D^2 trace; past it the run is replaced whole, still exact.

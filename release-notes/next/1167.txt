@@ -1,0 +1,1 @@
+INTERNAL: Shared text transform, diff and undo for editing one file from several clients at once. (#1167)

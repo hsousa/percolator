@@ -5,6 +5,7 @@
 #   scripts/website.sh build    npm ci when needed, astro build (any warning fails it), internal link check over dist/
 #   scripts/website.sh dev      astro dev server (http://localhost:4321/percolator/)
 #   scripts/website.sh deploy   build, then `wrangler deploy` (Workers static assets, route butitworks.com/percolator*)
+#   scripts/website.sh lighthouse <url> [--desktop]   Lighthouse scores, headless Chrome that never touches the keychain
 #
 # Node: website/.nvmrc, through `mise exec` when mise is on PATH, else the node on PATH (refused below the pin's major).
 set -euo pipefail
@@ -49,9 +50,24 @@ build() {
   with_node node scripts/check-links.mjs dist
 }
 
+# Chrome without --use-mock-keychain asks the login keychain for "Chromium Safe Storage" (a password dialog that
+# blocks unattended runs and waits for the person). Every headless Chrome launch goes through these flags.
+chrome_flags="--headless=new --use-mock-keychain --password-store=basic --no-first-run --no-default-browser-check"
+
+lighthouse() { # lighthouse <url> [--desktop]: prints the four category scores; full JSON in $TMPDIR
+  local url=${1:?usage: scripts/website.sh lighthouse <url> [--desktop]} preset=() out
+  [[ "${2:-}" == "--desktop" ]] && preset=(--preset=desktop)
+  out=$(mktemp -t lighthouse).json
+  with_node npx --yes lighthouse@12 "$url" --quiet ${preset[@]+"${preset[@]}"} --chrome-flags="$chrome_flags" \
+    --output=json --output-path="$out"
+  with_node node -e 'const r=require(process.argv[1]);for(const[k,c]of Object.entries(r.categories))console.log(k,Math.round(c.score*100))' "$out"
+  echo "report: $out"
+}
+
 case "${1:-}" in
   build) build ;;
   dev) install; with_node npx astro dev ;;
   deploy) build; with_node npx wrangler deploy ;;
-  *) echo "Usage: scripts/website.sh build|dev|deploy" >&2; exit 2 ;;
+  lighthouse) shift; lighthouse "$@" ;;
+  *) echo "Usage: scripts/website.sh build|dev|deploy|lighthouse <url> [--desktop]" >&2; exit 2 ;;
 esac

@@ -1,7 +1,4 @@
-import CoreGraphics
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
 /// The demo world's fixture project files (#1182), all made from `DemoWorld`: what each project's repo holds at its
 /// first commit, the Goose Alarm app's sources, the Plant Therapist page and the goose picture.
@@ -13,6 +10,7 @@ enum DemoFiles {
         case .iosApp:
             files["Sources/HonkEngine.swift"] = Data(honkEngine(maxHonk: world.goose.maxHonk - 1).utf8)
             files["Sources/GooseAlarmApp.swift"] = Data(app(world.goose).utf8)
+            files["Sources/Goose.swift"] = Data(GooseArt.swiftSource().utf8)
             files[world.diff.image] = goosePNG(size: world.diff.smallSize)
         case .webApp:
             if let page = project.page { files["index.html"] = Data(html(page).utf8) }
@@ -65,6 +63,7 @@ enum DemoFiles {
             "CFBundleDisplayName": "Goose Alarm", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
             "CFBundleVersion": "1", "MinimumOSVersion": sdkVersion, "CFBundleSupportedPlatforms": ["iPhoneSimulator"],
             "UIDeviceFamily": [1], "UILaunchScreen": [String: Any](), "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": false],
+            "CFBundleIcons": ["CFBundlePrimaryIcon": ["CFBundleIconFiles": ["AppIcon60x60"]]],
         ]
         return try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
     }
@@ -117,38 +116,11 @@ enum DemoFiles {
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    /// A `size`-point square PNG of a goose (white body, orange beak and feet) on transparency.
+    /// A `size`-pixel square PNG of the goose (`GooseArt`, idle) on transparency: the diff's before and after picture.
     static func goosePNG(size: Int) -> Data {
-        let side = CGFloat(size)
-        guard let context = CGContext(
-            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return Data() }
-        context.scaleBy(x: side / 100, y: side / 100)
-        let white = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
-        let outline = CGColor(red: 0.2, green: 0.2, blue: 0.25, alpha: 1)
-        let orange = CGColor(red: 0.91, green: 0.35, blue: 0.05, alpha: 1)
-        context.setLineWidth(2.5)
-        // Feet, body, neck, head (y up).
-        context.setFillColor(orange)
-        context.fill([CGRect(x: 38, y: 8, width: 6, height: 14), CGRect(x: 54, y: 8, width: 6, height: 14)])
-        for shape in [CGRect(x: 18, y: 18, width: 62, height: 40), CGRect(x: 58, y: 40, width: 12, height: 34), CGRect(x: 54, y: 68, width: 24, height: 22)] {
-            context.setFillColor(white)
-            context.setStrokeColor(outline)
-            context.addEllipse(in: shape)
-            context.drawPath(using: .fillStroke)
-        }
-        context.setFillColor(orange)
-        context.move(to: CGPoint(x: 76, y: 82))
-        context.addLine(to: CGPoint(x: 94, y: 78))
-        context.addLine(to: CGPoint(x: 76, y: 74))
-        context.fillPath()
-        context.setFillColor(outline)
-        context.fillEllipse(in: CGRect(x: 66, y: 79, width: 4, height: 4))
-        guard let image = context.makeImage() else { return Data() }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return Data() }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return Data() }
-        return data as Data
+        GooseArt.png(.idle, size: size)
     }
+
+    /// The app icon files the bundle holds (`infoPlist` names them `AppIcon60x60`), with their pixel sizes.
+    static let appIcons: [(name: String, size: Int)] = [("AppIcon60x60@2x.png", 120), ("AppIcon60x60@3x.png", 180)]
 }

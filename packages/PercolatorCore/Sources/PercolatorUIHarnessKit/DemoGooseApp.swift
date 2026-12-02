@@ -22,7 +22,6 @@ extension DemoFiles {
 
     extension Color {
         static let honk = Color(red: 0.91, green: 0.35, blue: 0.05)
-        static let feather = Color(red: 0.98, green: 0.96, blue: 0.92)
     }
 
     struct Alarm: Identifiable, Hashable {
@@ -90,7 +89,7 @@ extension DemoFiles {
                     alarms.sort { $0.minutes < $1.minutes }
                 }
             }
-            .fullScreenCover(isPresented: $ringing) { RingingView(alarm: alarms[0]) { ringing = false } }
+            .fullScreenCover(isPresented: $ringing) { RingingView(alarm: alarms.first ?? Alarm.samples[0]) { ringing = false } }
         }
     }
 
@@ -101,22 +100,33 @@ extension DemoFiles {
         @Binding var editing: Alarm?
         @Binding var adding: Bool
 
+        /// The alarm's switch, by id: a binding into the array reads a deleted index while the last row animates out.
+        private func isOn(_ id: Int) -> Binding<Bool> {
+            Binding {
+                alarms.first { $0.id == id }?.isOn ?? false
+            } set: { value in
+                if let index = alarms.firstIndex(where: { $0.id == id }) { alarms[index].isOn = value }
+            }
+        }
+
         var body: some View {
             NavigationStack {
                 List {
-                    Section {
-                        HStack(spacing: 16) {
-                            GooseView(mood: .happy).frame(width: 76, height: 76)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Next honk in").font(.subheadline).foregroundStyle(.secondary)
-                                Text(nextHonk(alarms) ?? "never").font(.title2.weight(.bold)).foregroundStyle(Color.honk)
-                                Text("The goose is already awake.").font(.footnote).foregroundStyle(.secondary)
+                    if !alarms.isEmpty {
+                        Section {
+                            HStack(spacing: 16) {
+                                GooseView(pose: .idle).frame(width: 76, height: 76)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Next honk in").font(.subheadline).foregroundStyle(.secondary)
+                                    Text(nextHonk(alarms) ?? "never").font(.title2.weight(.bold)).foregroundStyle(Color.honk)
+                                    Text("The goose is already awake.").font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
+                            .padding(.vertical, 6)
                         }
-                        .padding(.vertical, 6)
                     }
-                    Section("Alarms") {
-                        ForEach($alarms) { $alarm in
+                    Section(alarms.isEmpty ? "" : "Alarms") {
+                        ForEach(alarms) { alarm in
                             HStack {
                                 Button { editing = alarm } label: {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -131,10 +141,21 @@ extension DemoFiles {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                Toggle("Enabled", isOn: $alarm.isOn).labelsHidden()
+                                Toggle("Enabled", isOn: isOn(alarm.id)).labelsHidden()
                             }
                         }
                         .onDelete { alarms.remove(atOffsets: $0) }
+                    }
+                }
+                .overlay {
+                    if alarms.isEmpty {
+                        VStack(spacing: 10) {
+                            GooseView(pose: .sleep).frame(width: 170, height: 170)
+                            Text("No alarms").font(.title2.bold())
+                            Text("The goose is sleeping in. Tap + to give it a reason to honk.")
+                                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        .padding(32)
                     }
                 }
                 .navigationTitle("Alarms")
@@ -178,13 +199,16 @@ extension DemoFiles {
                         LabeledContent("Repeat", value: alarm.days)
                     }
                     Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Label("Honk level", systemImage: "speaker.wave.3.fill")
-                                Spacer()
-                                Text("\(Int(alarm.honk)) of \(HonkEngine.maxHonk)").foregroundStyle(.secondary).monospacedDigit()
+                        HStack(spacing: 14) {
+                            GooseView(pose: alarm.honk == 0 ? .sleep : alarm.honk >= 8 ? .honk : .idle).frame(width: 64, height: 64)
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label("Honk level", systemImage: "speaker.wave.3.fill")
+                                    Spacer()
+                                    Text("\(Int(alarm.honk)) of \(HonkEngine.maxHonk)").foregroundStyle(.secondary).monospacedDigit()
+                                }
+                                Slider(value: $alarm.honk, in: 0...Double(HonkEngine.maxHonk), step: 1)
                             }
-                            Slider(value: $alarm.honk, in: 0...Double(HonkEngine.maxHonk), step: 1)
                         }
                         .padding(.vertical, 4)
                     } footer: {
@@ -229,7 +253,7 @@ extension DemoFiles {
                             Text(alarm.time).font(.system(size: 88, weight: .bold, design: .rounded)).monospacedDigit()
                             Text(alarm.period).font(.title.weight(.semibold)).foregroundStyle(.secondary)
                         }
-                        GooseView(mood: .happy).frame(width: 190, height: 190)
+                        GooseView(pose: .honk).frame(width: 200, height: 200)
                         HonkMeter(level: Int(alarm.honk))
                         Spacer()
                         HStack(spacing: 14) {
@@ -245,7 +269,7 @@ extension DemoFiles {
                         .controlSize(.extraLarge).buttonBorderShape(.capsule).padding(.horizontal, 24)
                     case .snoozed:
                         Spacer()
-                        GooseView(mood: .grumpy).frame(width: 220, height: 220)
+                        GooseView(pose: .sideEye).frame(width: 220, height: 220)
                         Text("The goose is disappointed.").font(.largeTitle.bold()).multilineTextAlignment(.center)
                         Text("Snoozed for 9 minutes. The goose will remember this.").font(.callout).foregroundStyle(.secondary)
                             .multilineTextAlignment(.center).padding(.horizontal, 32)
@@ -254,7 +278,7 @@ extension DemoFiles {
                             .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.extraLarge).padding(.horizontal, 24)
                     case .awake:
                         Spacer()
-                        GooseView(mood: .happy).frame(width: 220, height: 220)
+                        GooseView(pose: .flap).frame(width: 220, height: 220)
                         Text("Good morning.").font(.largeTitle.bold())
                         Text("Day 4 of being awake on time.").font(.callout).foregroundStyle(.secondary)
                         Spacer()
@@ -297,7 +321,7 @@ extension DemoFiles {
                 List {
                     Section {
                         VStack(spacing: 10) {
-                            GooseView(mood: .grumpy).frame(width: 130, height: 130)
+                            GooseView(pose: .sideEye).frame(width: 130, height: 130)
                             Text("11 snoozes this week").font(.title2.bold())
                             Text("The goose has been keeping a list.").font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -327,51 +351,6 @@ extension DemoFiles {
                 }
                 .navigationTitle("Snooze shame")
             }
-        }
-    }
-
-    // MARK: The goose
-
-    /// A vector goose (white feathers, orange beak and feet) on a 100-point grid, y down.
-    struct GooseView: View {
-        enum Mood { case happy, grumpy }
-        var mood = Mood.happy
-
-        var body: some View {
-            GeometryReader { proxy in
-                let s = proxy.size.width / 100
-                let outline = Color(red: 0.2, green: 0.2, blue: 0.25)
-                ZStack(alignment: .topLeading) {
-                    Group {
-                        RoundedRectangle(cornerRadius: 2 * s).fill(Color.honk).frame(width: 6 * s, height: 14 * s).position(x: 41 * s, y: 85 * s)
-                        RoundedRectangle(cornerRadius: 2 * s).fill(Color.honk).frame(width: 6 * s, height: 14 * s).position(x: 57 * s, y: 85 * s)
-                        Capsule().fill(Color.honk).frame(width: 14 * s, height: 5 * s).position(x: 38 * s, y: 92 * s)
-                        Capsule().fill(Color.honk).frame(width: 14 * s, height: 5 * s).position(x: 54 * s, y: 92 * s)
-                    }
-                    Group {
-                        Ellipse().fill(Color.feather).overlay(Ellipse().stroke(outline, lineWidth: 2.5 * s))
-                            .frame(width: 62 * s, height: 40 * s).position(x: 49 * s, y: 62 * s)
-                        Ellipse().fill(Color.secondary.opacity(0.18)).frame(width: 30 * s, height: 20 * s).rotationEffect(.degrees(-14)).position(x: 44 * s, y: 62 * s)
-                        Ellipse().fill(Color.feather).overlay(Ellipse().stroke(outline, lineWidth: 2.5 * s))
-                            .frame(width: 12 * s, height: 34 * s).position(x: 64 * s, y: 43 * s)
-                        Ellipse().fill(Color.feather).overlay(Ellipse().stroke(outline, lineWidth: 2.5 * s))
-                            .frame(width: 24 * s, height: 22 * s).position(x: 66 * s, y: 21 * s)
-                    }
-                    Path { path in
-                        path.move(to: CGPoint(x: 76 * s, y: 17 * s))
-                        path.addLine(to: CGPoint(x: 94 * s, y: 22 * s))
-                        path.addLine(to: CGPoint(x: 76 * s, y: 27 * s))
-                        path.closeSubpath()
-                    }
-                    .fill(Color.honk)
-                    Circle().fill(outline).frame(width: 4 * s, height: 4 * s).position(x: 68 * s, y: 19 * s)
-                    if mood == .grumpy {
-                        Capsule().fill(outline).frame(width: 9 * s, height: 2 * s).rotationEffect(.degrees(18)).position(x: 68 * s, y: 14.5 * s)
-                    }
-                }
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .accessibilityHidden(true)
         }
     }
 

@@ -25,6 +25,9 @@ struct DemoSimulator: Sendable {
         try DemoFiles.infoPlist(bundleID: world.simulator.bundleID, sdkVersion: sdkVersion).write(to: app.appending(path: "Info.plist"))
         let image = checkout.appending(path: world.diff.image)
         try FileManager.default.copyItem(at: image, to: app.appending(path: image.lastPathComponent))
+        for icon in DemoFiles.appIcons {
+            try GooseArt.iconPNG(size: icon.size).write(to: app.appending(path: icon.name))
+        }
         _ = try await run(["/usr/bin/codesign", "--force", "--sign", "-", app.path])
         return app
     }

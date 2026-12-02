@@ -7,28 +7,36 @@ const version = latestVersion('mac');
 ---
 
 <section class="hero container" aria-labelledby="hero-title">
-  <div class="title">
-    <p class="eyebrow">A native Mac home for coding agents</p>
-    <h1 id="hero-title">
-      Let it <em>brew</em><span class="stop">.<span class="bubbles" aria-hidden="true"
-          ><i style="--s:.09em;--x:.02em;--dl:0s"></i><i style="--s:.07em;--x:.11em;--dl:-1s"></i><i style="--s:.08em;--x:.2em;--dl:-2s"></i><i style="--s:.06em;--x:.29em;--dl:-3s"></i></span
-        ></span
-      >
-    </h1>
-  </div>
+  <p class="eyebrow">A native Mac home for coding agents</p>
+  <h1 id="hero-title">
+    Let it <em>brew</em><span class="stop">.<span class="bubbles" aria-hidden="true"
+        ><i style="--s:.09em;--x:.02em;--dl:0s"></i><i style="--s:.07em;--x:.11em;--dl:-1s"></i><i style="--s:.08em;--x:.2em;--dl:-2s"></i><i style="--s:.06em;--x:.29em;--dl:-3s"></i></span
+      ></span
+    >
+  </h1>
   <div class="pitch">
     <p class="lede">
       Start Claude Code or Codex in a session of its own, with a terminal, diff, browser and simulator beside it. Review,
       steer, approve. Go get a coffee.
     </p>
     <div class="ctas">
-      <a class="download" href={downloadURL}>Download for Mac</a>
-      <a class="tour" href={url('#tour')}>Take the tour <span aria-hidden="true">→</span></a>
-      <a class="tour" href={repoURL}>Source on GitHub</a>
+      <a class="button" href={downloadURL}>
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"
+          ><path d="M10 3v10m0 0-4-4m4 4 4-4M4 16.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+          ></path></svg
+        >Download for Mac
+      </a>
+      <a class="button secondary" href={repoURL}>
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"
+          ><path
+            d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
+          ></path></svg
+        >Source on GitHub
+      </a>
     </div>
     <p class="caption">
-      Open source (MIT) · {version && <a href={`${url('release-notes')}#${version}`}>v{version}</a>}{version && ' · '}macOS 27 or
-      later · iPhone app coming soon
+      Free and open source (MIT) · {version && <a href={`${url('release-notes')}#${version}`}>v{version}</a>}{version && ' · '}macOS 27
+      or later · iPhone app coming soon
     </p>
   </div>
 </section>
@@ -62,30 +70,29 @@ const version = latestVersion('mac');
 </script>
 
 <style>
+  /* One centred block (#1209): eyebrow, headline, lede, the actions, one meta line; the window rises beneath it. */
   .hero {
-    display: grid;
-    grid-template-columns: 1.15fr 1fr;
-    gap: var(--space-12);
-    align-items: end;
-    padding-top: 72px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding-top: clamp(56px, 7vw, 96px);
   }
 
   .eyebrow {
-    font-size: 1.0625rem;
-    font-weight: 600;
-    color: var(--accent-text);
     margin: 0;
   }
 
   h1 {
-    /* Two columns from 800 px: the title shares the row. One column below: it gets the full width. "Let it brew." is
-       about 5.3 em wide, so 14vw keeps it on one line down to 320 px. */
-    font-size: clamp(3rem, 8.4vw, 7rem);
+    /* "Let it brew." is about 5.3 em wide, so 15vw keeps it on one line down to 320 px. */
+    font-size: clamp(3.25rem, 9.5vw, 8rem);
     line-height: 0.98;
-    letter-spacing: -0.035em;
+    letter-spacing: -0.04em;
     font-weight: 800;
     white-space: nowrap;
-    margin: 14px 0 0;
+    margin: 18px 0 0;
+    /* The bubbles hang right of the full stop: nudge the line so the words, not words + bubbles, look centred. */
+    padding-left: 0.12em;
   }
 
   h1 em {
@@ -192,55 +199,59 @@ const version = latestVersion('mac');
     }
   }
 
+  .pitch {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-top: 28px;
+  }
+
   .lede {
-    font-size: 1.3rem;
-    line-height: 1.42;
+    font-size: clamp(1.1875rem, 1.9vw, 1.4375rem);
+    line-height: 1.45;
+    letter-spacing: -0.01em;
     color: var(--text-secondary);
+    max-width: 30em;
+    text-wrap: balance;
     margin: 0;
   }
 
   .ctas {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-4) 20px;
-    margin-top: var(--space-6);
-  }
-
-  .download {
-    display: inline-flex;
-    align-items: center;
-    padding: 13px 20px;
-    border-radius: 12px;
-    background: var(--ink);
-    color: var(--on-ink);
-    font-weight: 600;
-  }
-
-  .download:hover {
-    text-decoration: none;
-    opacity: 0.88;
-  }
-
-  .tour {
-    font-weight: 500;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 36px;
   }
 
   .caption {
     font-size: 0.875rem;
     color: var(--text-secondary);
-    margin: var(--space-3) 0 0;
+    margin: 18px 0 0;
   }
 
-  @media (max-width: 800px) {
+  @media (max-width: 520px) {
     .hero {
-      grid-template-columns: 1fr;
-      gap: var(--space-8);
-      padding-top: var(--space-12);
+      align-items: stretch;
+      text-align: left;
+      padding-top: 48px;
     }
 
     h1 {
-      font-size: min(14vw, 6rem);
+      font-size: 15.5vw;
+      padding-left: 0;
+    }
+
+    .pitch {
+      align-items: stretch;
+    }
+
+    .ctas {
+      flex-direction: column;
+    }
+
+    .caption {
+      text-wrap: balance;
     }
   }
 </style>

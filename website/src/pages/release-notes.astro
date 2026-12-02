@@ -1,6 +1,7 @@
 ---
 import Base from '../layouts/Base.astro';
 import { inlineHTML, releaseNotes } from '../../scripts/release-notes.mjs';
+import { downloadURL, url } from '../site';
 
 // Every compiled Mac version, newest first, rendered at build time (#1181); a notes file that doesn't render fails it.
 const releases = releaseNotes('mac');
@@ -12,7 +13,17 @@ const releases = releaseNotes('mac');
       <h1>Release notes</h1>
       {
         releases.length === 0 ? (
-          <p class="lede">Notes for each release will appear here.</p>
+          <>
+            <p class="lede">What's new in each release of Percolator for Mac.</p>
+            <div class="empty">
+              <img src={url('mark-64.webp')} alt="" width="40" height="40" />
+              <div>
+                <h2>No releases yet</h2>
+                <p>Notes for each version will appear here as it ships. Percolator keeps itself up to date.</p>
+              </div>
+              <a class="button" href={downloadURL}>Download for Mac</a>
+            </div>
+          </>
         ) : (
           <p class="lede">What's new in each release of Percolator for Mac.</p>
         )
@@ -78,6 +89,44 @@ const releases = releaseNotes('mac');
     background: var(--bg-raised);
     border-radius: 4px;
     padding: 0.1em 0.3em;
+  }
+
+  .empty {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    margin-top: var(--space-8);
+    padding: 24px 28px;
+    border-radius: var(--radius-l);
+    background: var(--bg-raised);
+    box-shadow: 0 0 0 1px var(--card-ring);
+  }
+
+  .empty img {
+    flex: none;
+    border-radius: 10px;
+  }
+
+  .empty div {
+    flex: 1;
+  }
+
+  .empty h2 {
+    font-size: 1.125rem;
+    margin: 0 0 4px;
+  }
+
+  .empty p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+  }
+
+  @media (max-width: 600px) {
+    .empty {
+      flex-direction: column;
+      align-items: flex-start;
+    }
   }
 
   .quiet {

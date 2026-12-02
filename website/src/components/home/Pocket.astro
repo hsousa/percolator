@@ -13,8 +13,8 @@ const shots = [
 <section class="pocket container" id="iphone" aria-labelledby="iphone-title">
   <div data-reveal>
     <p class="eyebrow">iPhone · coming soon</p>
-    <h2 id="iphone-title">Step away.<br />Answer from your pocket.</h2>
-    <p class="sub">
+    <h2 class="section-title" id="iphone-title">Step away.<br />Answer from your pocket.</h2>
+    <p class="section-sub">
       When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted. Answer from the
       notification or the app, and the agent carries on.
     </p>
@@ -35,8 +35,8 @@ const shots = [
 
 <style>
   .pocket {
-    padding-top: 110px;
-    padding-bottom: 110px;
+    padding-top: clamp(80px, 10vw, 136px);
+    padding-bottom: clamp(64px, 8vw, 112px);
     scroll-margin-top: 56px;
   }
 
@@ -71,27 +71,6 @@ const shots = [
     font-size: 1rem;
   }
 
-  .eyebrow {
-    font-size: 1.0625rem;
-    font-weight: 600;
-    color: var(--accent-text);
-    margin: 0;
-  }
-
-  h2 {
-    font-size: clamp(2rem, 4.8vw, 3.375rem);
-    line-height: 1.06;
-    letter-spacing: -0.025em;
-    margin: 10px 0 14px;
-  }
-
-  .sub {
-    font-size: 1.25rem;
-    color: var(--text-secondary);
-    max-width: 640px;
-    margin: 0;
-  }
-
   .iphone {
     width: 260px;
     margin: 0 auto;
@@ -120,10 +99,4 @@ const shots = [
     }
   }
 
-  @media (max-width: 800px) {
-    .pocket {
-      padding-top: 80px;
-      padding-bottom: 80px;
-    }
-  }
 </style>

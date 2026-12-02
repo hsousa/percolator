@@ -122,9 +122,10 @@ import { supportEmail, privacyUpdated } from '../site';
   .summary {
     list-style: none;
     margin: var(--space-8) 0 var(--space-12);
-    padding: var(--space-6);
-    border-radius: var(--radius-m);
+    padding: 24px 28px;
+    border-radius: var(--radius-l);
     background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--card-ring);
     font-weight: 600;
   }
 
@@ -136,11 +137,6 @@ import { supportEmail, privacyUpdated } from '../site';
     content: '✓';
     color: var(--accent);
     margin-right: var(--space-3);
-  }
-
-  h2 {
-    font-size: 1.6rem;
-    margin-top: var(--space-12);
   }
 
   ul:not(.summary) {

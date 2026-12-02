@@ -5,13 +5,15 @@ import { buildFromSourceURL, contributingURL, issuesURL, licenseURL, repoURL, ur
 ---
 
 <section class="oss container" id="open-source" aria-labelledby="oss-title">
-  <p class="eyebrow">Open source</p>
-  <h2 id="oss-title">Read it. Build it. Change it.</h2>
-  <p class="sub">
-    Percolator is MIT licensed and developed in the open. The apps, the background service and the protocol between
-    them are all in one repository.
-  </p>
-  <ul data-reveal>
+  <header data-reveal>
+    <p class="eyebrow">Open source</p>
+    <h2 class="section-title" id="oss-title">Read it. Build it. Change it.</h2>
+    <p class="section-sub">
+      Percolator is MIT licensed and developed in the open. The apps, the background service and the protocol between
+      them are all in one repository.
+    </p>
+  </header>
+  <ul data-reveal style="--reveal-delay:0.08s">
     <li>
       <h3>Read the code</h3>
       <p>
@@ -38,68 +40,47 @@ import { buildFromSourceURL, contributingURL, issuesURL, licenseURL, repoURL, ur
 
 <style>
   .oss {
-    padding-top: 40px;
-    padding-bottom: 110px;
+    padding-top: clamp(64px, 8vw, 112px);
+    padding-bottom: clamp(64px, 8vw, 112px);
     scroll-margin-top: 56px;
   }
 
-  .eyebrow {
-    font-size: 1.0625rem;
-    font-weight: 600;
-    color: var(--accent-text);
-    margin: 0;
-  }
-
-  h2 {
-    font-size: clamp(2rem, 4.8vw, 3.375rem);
-    line-height: 1.05;
-    letter-spacing: -0.02em;
-    word-spacing: 0.06em;
-    font-weight: 800;
-    margin: 14px 0 0;
-  }
-
-  .sub {
-    font-size: 1.2rem;
-    line-height: 1.45;
-    color: var(--text-secondary);
-    max-width: 40em;
-    margin: var(--space-4) 0 0;
-  }
-
+  /* Three columns under hairlines: an editorial list, not three more cards. */
   ul {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-8);
+    gap: 40px;
     list-style: none;
-    margin: var(--space-8) 0 0;
+    margin: clamp(40px, 5vw, 56px) 0 0;
     padding: 0;
   }
 
+  li {
+    border-top: 1px solid var(--border-strong);
+    padding-top: 22px;
+  }
+
   h3 {
-    font-size: 1.1rem;
-    margin: 0 0 var(--space-2);
+    font-size: 1.125rem;
+    letter-spacing: -0.015em;
+    margin: 0 0 8px;
   }
 
   li p {
     margin: 0;
     color: var(--text-secondary);
-    line-height: 1.5;
+    line-height: 1.55;
   }
 
   .links {
-    margin: var(--space-8) 0 0;
+    margin: 36px 0 0;
     font-weight: 500;
   }
 
   @media (max-width: 800px) {
-    .oss {
-      padding-bottom: 72px;
-    }
-
     ul {
       grid-template-columns: 1fr;
-      gap: var(--space-6);
+      gap: 28px;
     }
   }
 </style>

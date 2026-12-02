@@ -20,19 +20,27 @@
   --text: #0c1a1c;
   --text-secondary: #4b5d60;
   --border: #dde6e6;
+  --border-strong: #c9d5d5;
   --accent: var(--teal-600);
   --accent-strong: var(--teal-700);
   --accent-soft: var(--teal-50);
   --on-accent: #ffffff;
-  /* Text-size accent and filled buttons: teal-600 on white is 4.1:1, below WCAG AA for body text. */
+  /* Text-size accent: teal-600 on white is 4.1:1, below WCAG AA for body text. */
   --accent-text: var(--teal-700);
-  --button-bg: var(--teal-700);
-  --button-bg-hover: var(--teal-900);
   --ink: #0b1a1c;
   --on-ink: #ffffff;
-  --band: #eef5f4;
+  --band: #f0f5f5;
   --card: #ffffff;
-  --card-ring: rgba(10, 50, 50, 0.07);
+  --card-ring: rgba(10, 50, 50, 0.08);
+  /* Feature card picture stage: a faint teal wash under the capture. */
+  --stage: linear-gradient(180deg, #f2f8f7 0%, #e3efed 100%);
+  /* The closing panel is roast in both appearances. */
+  --panel: var(--roast-900);
+  --on-panel: #e8f2f1;
+  --on-panel-secondary: #9db1b2;
+  --shadow-window:
+    0 0 0 0.5px rgba(0, 0, 0, 0.16), 0 2px 4px rgba(0, 0, 0, 0.04), 0 24px 48px -12px rgba(8, 40, 42, 0.22),
+    0 60px 120px -40px rgba(8, 40, 42, 0.3);
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -61,17 +69,20 @@
     --text: #e8f2f1;
     --text-secondary: #9db1b2;
     --border: #1b3134;
+    --border-strong: #2a4448;
     --accent: var(--teal-400);
     --accent-strong: var(--teal-200);
     --accent-soft: var(--teal-900);
     --on-accent: var(--roast-950);
     --accent-text: var(--teal-400);
-    --button-bg: var(--teal-400);
-    --button-bg-hover: var(--teal-200);
     --ink: var(--teal-400);
     --on-ink: var(--roast-950);
-    --band: #0a1c1f;
-    --card: #102a2d;
-    --card-ring: rgba(255, 255, 255, 0.05);
+    --band: #071417;
+    --card: #0c1b1e;
+    --card-ring: rgba(255, 255, 255, 0.07);
+    --stage: linear-gradient(180deg, #10232600 0%, #102326 100%);
+    --panel: #0d2225;
+    --shadow-window:
+      0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 24px 48px -12px rgba(0, 0, 0, 0.6), 0 60px 120px -40px rgba(0, 0, 0, 0.7);
   }
 }

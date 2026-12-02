@@ -2,62 +2,96 @@
 import Capture from '../Capture.astro';
 
 // Feature cards. Each picture is a crop of a real capture (#1185, website/captures.json); decorative (alt ""): the
-// card's heading and text carry the meaning.
+// card's heading and text carry the meaning. Anatomy (#1209): text, then a tinted stage that fills the rest of the
+// card. Tall crops sit on the stage's bottom edge, cut by the card (`flush`); short ones float in its middle.
+interface Card {
+  title: string;
+  text: string;
+  capture: string;
+  /** Largest CSS width of the crop (its design width; never upscaled). */
+  width: number;
+  span: 'wide' | 'narrow' | 'half';
+  flush: boolean;
+}
+
+const cards: Card[] = [
+  {
+    title: 'A worktree for every idea.',
+    text: 'Each session gets its own branch, checkout, terminals and layout. Agents split off child sessions for side quests, and the sidebar keeps the family together.',
+    capture: 'mac-sessions',
+    width: 340,
+    span: 'wide',
+    flush: true,
+  },
+  {
+    title: 'The agents you already pay for.',
+    text: 'Runs your own Claude Code and Codex, on your own accounts.',
+    capture: 'mac-agents',
+    width: 300,
+    span: 'narrow',
+    flush: false,
+  },
+  {
+    title: 'Read it before it ships.',
+    text: "A diff for every session: all its work, just what's uncommitted, or one commit. Images show before and after.",
+    capture: 'mac-diff',
+    width: 460,
+    span: 'half',
+    flush: true,
+  },
+  {
+    title: 'Agents check their own work.',
+    text: 'A real browser and iOS simulator in the window. The agent clicks around; you can watch or take over.',
+    capture: 'mac-browser',
+    width: 460,
+    span: 'half',
+    flush: true,
+  },
+  {
+    title: 'Builds take turns.',
+    text: 'Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.',
+    capture: 'mac-queue',
+    width: 300,
+    span: 'narrow',
+    flush: true,
+  },
+  {
+    title: 'Your other Macs, one click away.',
+    text: 'A small background service runs on each Mac. Pair them once and the Mac mini under the desk shows up in your sidebar, over an end-to-end encrypted connection.',
+    capture: 'mac-hosts',
+    width: 300,
+    span: 'wide',
+    flush: false,
+  },
+];
 ---
 
 <section class="band" id="features" aria-labelledby="features-title">
   <div class="container">
-    <h2 id="features-title" data-reveal>Built around the agent,<br />not bolted on.</h2>
-    <p class="sub">
-      Everything an agent touches sits in the same window, so you can see what it ran, what it changed and what it's
-      looking at.
-    </p>
-    <div class="bento">
-      <article class="card wide side" data-reveal style="--reveal-delay:0.00s">
-        <div class="text">
-          <h3>A worktree for every idea.</h3>
-          <p>
-            Each session gets its own branch, checkout, terminals and layout. Agents split off child sessions for side
-            quests, and the sidebar keeps the family together.
-          </p>
-        </div>
-        <div class="crop" style="--cw:380px"><Capture name="mac-sessions" alt="" width={380} /></div>
-      </article>
-
-      <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
-        <h3>The agents you already pay for.</h3>
-        <p>Runs your own Claude Code and Codex, on your own accounts.</p>
-        <div class="crop" style="--cw:360px"><Capture name="mac-agents" alt="" width={360} /></div>
-      </article>
-
-      <article class="card half" data-reveal style="--reveal-delay:0.16s">
-        <h3>Read it before it ships.</h3>
-        <p>A diff for every session: all its work, just what's uncommitted, or one commit. Images show before and after.</p>
-        <div class="crop" style="--cw:560px"><Capture name="mac-diff" alt="" width={560} /></div>
-      </article>
-
-      <article class="card half" data-reveal style="--reveal-delay:0.00s">
-        <h3>Agents check their own work.</h3>
-        <p>A real browser and iOS simulator in the window. The agent clicks around; you can watch or take over.</p>
-        <div class="crop" style="--cw:560px"><Capture name="mac-browser" alt="" width={560} /></div>
-      </article>
-
-      <article class="card narrow" data-reveal style="--reveal-delay:0.08s">
-        <h3>Builds take turns.</h3>
-        <p>Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.</p>
-        <div class="crop" style="--cw:360px"><Capture name="mac-queue" alt="" width={360} /></div>
-      </article>
-
-      <article class="card wide side" data-reveal style="--reveal-delay:0.16s">
-        <div class="text">
-          <h3>Your other Macs, one click away.</h3>
-          <p>
-            A small background service runs on each Mac. Pair them once and the Mac mini under the desk shows up in your
-            sidebar, over an end-to-end encrypted connection.
-          </p>
-        </div>
-        <div class="crop" style="--cw:380px"><Capture name="mac-hosts" alt="" width={380} /></div>
-      </article>
+    <header class="head" data-reveal>
+      <p class="eyebrow">Features</p>
+      <h2 class="section-title" id="features-title">Built around the agent,<br />not bolted on.</h2>
+      <p class="section-sub">
+        Everything an agent touches sits in the same window, so you can see what it ran, what it changed and what it's
+        looking at.
+      </p>
+    </header>
+    <div class="grid">
+      {
+        cards.map((card, index) => (
+          <article class:list={['card', card.span]} data-reveal style={`--reveal-delay:${(index % 2) * 0.08}s`}>
+            <div class="text">
+              <h3>{card.title}</h3>
+              <p>{card.text}</p>
+            </div>
+            <div class:list={['stage', { flush: card.flush }]}>
+              <div class="crop" style={`--cw:${card.width}px`}>
+                <Capture name={card.capture} alt="" width={card.width} />
+              </div>
+            </div>
+          </article>
+        ))
+      }
     </div>
   </div>
 </section>
@@ -65,44 +99,35 @@ import Capture from '../Capture.astro';
 <style>
   .band {
     background: var(--band);
-    padding: var(--space-24) 0;
-    margin-top: 110px;
+    padding: clamp(72px, 9vw, 120px) 0 clamp(80px, 10vw, 136px);
     scroll-margin-top: 56px;
   }
 
-  h2 {
-    font-size: clamp(2rem, 4.8vw, 3.375rem);
-    line-height: 1.06;
-    letter-spacing: -0.025em;
-    margin: 0 0 14px;
+  .head {
+    margin-bottom: clamp(40px, 5vw, 64px);
   }
 
-  .sub {
-    font-size: 1.25rem;
-    color: var(--text-secondary);
-    max-width: 640px;
-    margin: 0 0 44px;
-  }
-
-  .bento {
+  .grid {
     display: grid;
     grid-template-columns: repeat(6, 1fr);
-    gap: var(--space-4);
+    gap: 20px;
   }
 
   .card {
     background: var(--card);
     border-radius: var(--radius-l);
-    padding: 28px;
-    min-height: 250px;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    box-shadow: 0 0 0 1px var(--card-ring);
+    box-shadow:
+      0 0 0 1px var(--card-ring),
+      0 1px 2px rgba(8, 40, 42, 0.04),
+      0 12px 32px -20px rgba(8, 40, 42, 0.18);
   }
 
   .wide {
     grid-column: span 4;
+    flex-direction: row;
   }
 
   .narrow {
@@ -113,30 +138,78 @@ import Capture from '../Capture.astro';
     grid-column: span 3;
   }
 
-  .side {
-    flex-direction: row;
-    align-items: center;
-    gap: 28px;
+  .text {
+    padding: 30px 30px 0;
   }
 
-  .side .text {
-    flex: 1;
+  .wide .text {
+    flex: 1 1 0;
+    align-self: center;
+    padding: 30px 8px 30px 32px;
   }
 
   h3 {
-    font-size: 1.5rem;
-    line-height: 1.16;
-    letter-spacing: -0.015em;
-    margin: 8px 0;
+    font-size: 1.375rem;
+    line-height: 1.18;
+    letter-spacing: -0.02em;
+    font-weight: 700;
+    margin: 0 0 8px;
   }
 
-  /* Hover: the picture drifts up a touch inside its card (the card itself keeps its reveal transform). */
+  .text p {
+    color: var(--text-secondary);
+    font-size: 1rem;
+    line-height: 1.5;
+    margin: 0;
+  }
+
+  /* The stage fills the card below (or beside) the text; the crop is centred on it. */
+  .stage {
+    flex: 1 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 200px;
+    margin: 24px 12px 12px;
+    padding: 28px;
+    border-radius: calc(var(--radius-l) - 10px);
+    background: var(--stage);
+  }
+
+  .wide .stage {
+    flex: 0 0 52%;
+    margin: 12px 12px 12px 0;
+  }
+
+  /* Flush: the crop stands on the stage's bottom edge and the card cuts it, like a window seen through a slot. */
+  .stage.flush {
+    align-items: flex-end;
+    padding-bottom: 0;
+  }
+
+  .crop {
+    width: 100%;
+    max-width: var(--cw);
+  }
+
   .crop :global(img) {
-    transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    box-shadow:
+      0 0 0 0.5px rgba(0, 0, 0, 0.12),
+      0 18px 40px -18px rgba(8, 40, 42, 0.35);
+    transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
 
+  .flush .crop :global(img) {
+    border-radius: 12px 12px 0 0;
+  }
+
+  /* Hover: the picture lifts a touch inside its card (the card itself keeps its reveal transform). */
   .card:hover .crop :global(img) {
-    transform: translateY(-4px) scale(1.015);
+    transform: translateY(-4px);
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -145,59 +218,35 @@ import Capture from '../Capture.astro';
     }
   }
 
-  .card p {
-    color: var(--text-secondary);
-    margin: 0;
-    font-size: 1rem;
-  }
-
-  .crop {
-    margin-top: auto;
-    padding-top: 22px;
-  }
-
-  .crop :global(img) {
-    display: block;
-    width: 100%;
-    height: auto;
-    border-radius: var(--radius-m);
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.14),
-      0 12px 30px -12px rgba(0, 0, 0, 0.3);
-  }
-
-  .side .crop {
-    flex: 0 0 46%;
-    margin-top: 0;
-    padding-top: 0;
-  }
-
   @media (max-width: 900px) {
-    .bento {
+    .grid {
       grid-template-columns: 1fr;
+      gap: 16px;
     }
 
     .wide,
     .narrow,
     .half {
       grid-column: auto;
-    }
-
-    .side {
       flex-direction: column;
-      align-items: stretch;
     }
 
-    .side .crop {
-      flex: none;
-      padding-top: 22px;
+    .wide .text {
+      align-self: stretch;
+      padding: 28px 28px 0;
     }
 
-    /* One column: never upscale a crop past its design width (it is a UI detail, not a banner). */
-    .crop {
-      width: 100%;
-      max-width: var(--cw);
-      margin-inline: auto;
+    .text {
+      padding: 28px 28px 0;
+    }
+
+    .wide .stage {
+      flex: 1 0 auto;
+      margin: 24px 12px 12px;
+    }
+
+    .stage {
+      padding: 24px;
     }
   }
 </style>

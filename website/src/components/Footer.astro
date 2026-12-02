@@ -1,42 +1,65 @@
 ---
-import { footer } from '../site';
+import { footer, siteName, tagline, url } from '../site';
 
 const year = new Date().getFullYear();
 ---
 
 <footer class="footer">
   <div class="container footer-inner">
+    <div class="brand">
+      <img src={url('mark-64.webp')} alt="" width="24" height="24" loading="lazy" decoding="async" />
+      <p><strong>{siteName}</strong> <span>{tagline}</span></p>
+    </div>
     <nav aria-label="Footer">
       <ul>
         {footer.map((item) => <li><a href={item.href}>{item.label}</a></li>)}
       </ul>
     </nav>
-    <p>© {year} But It Works</p>
+    <p class="legal">© {year} But It Works</p>
   </div>
 </footer>
 
 <style>
   .footer {
     border-top: 1px solid var(--border);
-    background: var(--bg-raised);
     color: var(--text-secondary);
-    font-size: 0.85rem;
+    font-size: 0.875rem;
   }
 
   .footer-inner {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto 1fr;
     align-items: center;
-    justify-content: space-between;
-    gap: var(--space-4);
-    padding-top: var(--space-8);
-    padding-bottom: var(--space-8);
+    gap: 20px 32px;
+    padding-top: 40px;
+    padding-bottom: 40px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand img {
+    border-radius: 6px;
+  }
+
+  .brand p {
+    margin: 0;
+  }
+
+  .brand strong {
+    color: var(--text);
+    font-weight: 600;
+    margin-right: 6px;
   }
 
   ul {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2) var(--space-6);
+    justify-content: flex-end;
+    gap: 8px 24px;
     list-style: none;
     margin: 0;
     padding: 0;
@@ -46,7 +69,26 @@ const year = new Date().getFullYear();
     color: var(--text-secondary);
   }
 
-  p {
+  a:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .legal {
+    grid-column: 1 / -1;
     margin: 0;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    font-size: 0.8125rem;
+  }
+
+  @media (max-width: 720px) {
+    .footer-inner {
+      grid-template-columns: 1fr;
+    }
+
+    ul {
+      justify-content: flex-start;
+    }
   }
 </style>

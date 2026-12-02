@@ -1,63 +1,82 @@
 ---
-import { downloadURL, repoURL } from '../../site';
+import { downloadURL, repoURL, url } from '../../site';
 
-// Closing call to action (#1201): the same two actions as the Hero, no new claims.
+// Closing call to action (#1201): the same two actions as the Hero, no new claims. A roast panel in both appearances
+// (#1209), the app icon on top: the page ends on the product, not on another white section.
 ---
 
 <section class="closing container" aria-labelledby="closing-title">
-  <h2 id="closing-title">Try it on your Mac.</h2>
-  <p>Free and open source. Bring your own Claude Code or Codex; macOS 27 or later.</p>
-  <div class="ctas">
-    <a class="download" href={downloadURL}>Download for Mac</a>
-    <a class="source" href={repoURL}>Source on GitHub</a>
+  <div class="panel" data-reveal>
+    <img class="icon" src={url('favicon-192.png')} alt="" width="88" height="88" loading="lazy" decoding="async" />
+    <h2 class="section-title" id="closing-title">Try it on your Mac.</h2>
+    <p>Free and open source. Bring your own Claude Code or Codex; macOS 27 or later.</p>
+    <div class="ctas">
+      <a class="button" href={downloadURL}>Download for Mac</a>
+      <a class="button secondary" href={repoURL}>Source on GitHub</a>
+    </div>
   </div>
 </section>
 
 <style>
   .closing {
-    padding-top: 40px;
-    padding-bottom: 120px;
+    padding-bottom: clamp(64px, 8vw, 112px);
+  }
+
+  .panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     text-align: center;
+    padding: clamp(56px, 8vw, 96px) clamp(24px, 5vw, 64px);
+    border-radius: 28px;
+    background: var(--panel);
+    color: var(--on-panel);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 0 0 1px rgba(255, 255, 255, 0.04);
+  }
+
+  .icon {
+    width: 88px;
+    height: 88px;
+    margin-bottom: 28px;
+    filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45));
   }
 
   h2 {
-    font-size: clamp(2rem, 4.8vw, 3.375rem);
-    line-height: 1.05;
-    letter-spacing: -0.03em;
-    font-weight: 800;
-    margin: 0;
+    color: var(--on-panel);
   }
 
   p {
-    font-size: 1.2rem;
-    color: var(--text-secondary);
-    margin: var(--space-4) 0 0;
+    font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+    line-height: 1.45;
+    color: var(--on-panel-secondary);
+    max-width: 30em;
+    text-wrap: balance;
+    margin: 16px 0 0;
   }
 
   .ctas {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    align-items: center;
-    gap: var(--space-4) 20px;
-    margin-top: var(--space-6);
+    gap: 12px;
+    margin-top: 36px;
   }
 
-  .download {
-    display: inline-flex;
-    padding: 13px 20px;
-    border-radius: 12px;
-    background: var(--ink);
-    color: var(--on-ink);
-    font-weight: 600;
+  /* On the roast panel the primary action is the icon's teal in both appearances. */
+  .panel .button {
+    background: var(--teal-400);
+    color: var(--roast-950);
   }
 
-  .download:hover {
-    text-decoration: none;
-    opacity: 0.88;
+  .panel .button.secondary {
+    background: transparent;
+    color: var(--on-panel);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
   }
 
-  .source {
-    font-weight: 500;
+  .panel .button.secondary:hover {
+    background: rgba(255, 255, 255, 0.06);
   }
 </style>

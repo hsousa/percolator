@@ -4,8 +4,9 @@ import Capture from '../Capture.astro';
 // The hero capture (#1185): the real window on the demo world (scripts/capture-marketing.sh), 1280×760 pt.
 ---
 
-<figure class="shot container" id="tour">
-  <div class="window" data-reveal>
+<div class="bridge">
+<figure class="shot container">
+  <div class="window">
     <Capture
       name="mac-window"
       alt=""
@@ -20,12 +21,19 @@ import Capture from '../Capture.astro';
     on the right.
   </figcaption>
 </figure>
+</div>
 
 <style>
+  /* The window straddles the seam between the white hero and the features band (#1209): the band starts at the
+     window's lower half, so the hero flows into the next section instead of ending on a hard edge. */
+  .bridge {
+    margin-top: clamp(56px, 7vw, 88px);
+    background: linear-gradient(to bottom, transparent 58%, var(--band) 58%);
+  }
+
   .shot {
     max-width: calc(1220px + 2 * var(--space-6));
-    margin: 56px auto 0;
-    scroll-margin-top: 80px;
+    margin: 0 auto;
   }
 
   .window {
@@ -33,10 +41,25 @@ import Capture from '../Capture.astro';
     /* The macOS window's own corners (16 pt on 1280×760), clipped in case a capture carries backdrop pixels. */
     border-radius: 1.25% / 2.1%;
     overflow: hidden;
-    box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.18),
-      0 30px 80px -20px rgba(0, 0, 0, 0.35),
-      0 10px 30px -10px rgba(0, 0, 0, 0.2);
+    box-shadow: var(--shadow-window);
+  }
+
+  /* Load-in: the window rises into place once, right after the headline (transform/opacity only). */
+  .window {
+    animation: rise-in 1s cubic-bezier(0.2, 0.7, 0.2, 1) 0.25s both;
+  }
+
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(40px) scale(0.985);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .window {
+      animation: none;
+    }
   }
 
   .window :global(img) {

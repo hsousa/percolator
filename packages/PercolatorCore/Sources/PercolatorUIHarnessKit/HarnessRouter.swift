@@ -31,8 +31,6 @@ public struct HarnessResponse: Equatable, Sendable {
 /// The harness's routes:
 /// - `GET /health` → 200 `{}`
 /// - `POST /daemons` (`FixtureSpec` JSON, empty body = defaults) → 200 `FixtureInfo`; 400 bad spec; 500 start failed
-/// - `POST /daemons/demo` (`DemoSceneOptions` JSON, empty body = all on) → 200 `DemoSceneInfo` (#1182); 400 bad body;
-///   500 seed failed
 /// - `DELETE /daemons/<id>` → 204; 404 unknown id
 /// - `POST /daemons/<id>/browser-open` (`FixtureBrowserOpen` JSON) → 200 `FixtureBrowserOutcome` once the daemon
 ///   answers (after the person's answer to its prompt, #559); 400 bad body; 404 unknown id; 500 failed
@@ -60,8 +58,6 @@ public struct HarnessRouter: Sendable {
             return .error(405, "\(request.method) \(path)")
         case ("POST", 1, "daemons"):
             return await start(request.body)
-        case ("POST", 2, "daemons") where parts[1] == "demo":
-            return await startDemo(request.body)
         case ("DELETE", 2, "daemons"):
             let id = String(parts[1])
             return await fixtures.stop(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
@@ -125,22 +121,6 @@ public struct HarnessRouter: Sendable {
         do {
             guard let outcome = try await fixtures.personAsk(id) else { return .error(404, "no fixture \(id)") }
             return HarnessResponse(status: 200, body: try JSONEncoder().encode(outcome))
-        } catch {
-            return .error(500, String(describing: error))
-        }
-    }
-
-    private func startDemo(_ body: Data) async -> HarnessResponse {
-        let options: DemoSceneOptions
-        do {
-            options = body.isEmpty ? DemoSceneOptions() : try JSONDecoder().decode(DemoSceneOptions.self, from: body)
-        } catch {
-            return .error(400, "invalid demo options JSON: \(error)")
-        }
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = .sortedKeys
-            return HarnessResponse(status: 200, body: try encoder.encode(try await fixtures.startDemo(options)))
         } catch {
             return .error(500, String(describing: error))
         }

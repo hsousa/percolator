@@ -11,15 +11,17 @@
 #                                            group, Beta App Review, a GitHub Release never marked latest
 #   scripts/release.sh mac|ios --dry-run         every gate and the whole build, then drop the release commit and tag
 #   scripts/release.sh mac|ios --notes-approved  the notes a run without a terminal compiled (exit 3) are approved
+#   scripts/release.sh mac --no-website          publish without refreshing the website (scripts/website.sh deploy,
+#                                            run after every published Mac release; its failure only warns)
 # A re-run of a tagged version (HEAD tagged <app>/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
 # build verified, sending only what's missing, then publishes. Exit 3 = the notes wait for the person's OK.
 #
 # Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY, CURL,
-# GIT, GH, ASC, JQ, SPARKLE_BIN, DSYMS = scripts/dsyms), as are PERCOLATOR_RELEASE_ROOT, PERCOLATOR_RELEASE_YEAR,
-# PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE, PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID},
-# PERCOLATOR_TESTFLIGHT_GROUP, PERCOLATOR_RELEASE_NOW (epoch seconds), PERCOLATOR_RELEASE_SLEEP,
-# PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and PERCOLATOR_RELEASE_ASC_POLLS (scripts/tests/test-release.sh
-# runs it against stubs).
+# GIT, GH, ASC, JQ, SPARKLE_BIN, DSYMS = scripts/dsyms, WEBSITE = scripts/website.sh), as are PERCOLATOR_RELEASE_ROOT,
+# PERCOLATOR_RELEASE_YEAR, PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE,
+# PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID}, PERCOLATOR_TESTFLIGHT_GROUP, PERCOLATOR_RELEASE_NOW (epoch
+# seconds), PERCOLATOR_RELEASE_SLEEP, PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and
+# PERCOLATOR_RELEASE_ASC_POLLS (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
 
@@ -64,14 +66,15 @@ gh_sleep=${PERCOLATOR_RELEASE_SLEEP:-sleep}
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
-usage() { sed -n '2,24s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-platform= version= dry_run=0 notes_approved=0
+platform= version= dry_run=0 notes_approved=0 website=1
 while (($#)); do
   case "$1" in
     --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; shift ;;
     --dry-run) dry_run=1 ;;
     --notes-approved) notes_approved=1 ;;
+    --no-website) website=0 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z "$platform" ]] || die "unexpected argument $1 (the version is --version <v>)"; platform=$1 ;;
@@ -90,6 +93,7 @@ version_config_rel=apps/$platform/Config/Project.xcconfig
 # Helpers (version, notes, GitHub) come from this script's own directory; the tags and notes they read are root's.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 DSYMS=${DSYMS:-$here/dsyms}
+WEBSITE=${WEBSITE:-$here/website.sh}
 export PERCOLATOR_RELEASE_ROOT=$root GIT
 # shellcheck source=release-notes/lib.sh
 source "$here/release-notes/lib.sh"
@@ -203,6 +207,19 @@ publish_release() {
   echo "  release   https://github.com/$repo/releases/tag/$tag"
   echo "  appcast   $feed"
   echo "  download  ${feed%/*}/Percolator.dmg"
+  refresh_website
+}
+
+# refresh_website (#1181): the site's release notes page and download caption read the compiled Mac notes at build
+# time, so a published Mac release redeploys it from the release commit. A failure warns: the release is out already.
+refresh_website() {
+  if ((!website)); then
+    echo "Skipped the website (--no-website); refresh it with: scripts/website.sh deploy"
+    return
+  fi
+  step "Refreshing the website"
+  "$WEBSITE" deploy ||
+    echo "warning: the release is published, but the website didn't refresh; run scripts/website.sh deploy" >&2
 }
 
 # iOS (#440). asc_: the asc CLI on the release profile. asc_auth: xcodebuild's automatic signing and upload with the API

@@ -24,10 +24,7 @@ final class FixtureSlotJob: @unchecked Sendable {
 
     /// Spawns the owner, writes its admitted ticket in `slotHome` for `worktree` (canonicalized as the daemon's session
     /// roots) and its live timeline with `lines` as output.
-    /// `admitted` false (#1182): a job still waiting its turn (no `admittedAt`, only its `queued` event).
-    static func start(
-        slotHome: URL, worktree: String, project: String, label: String, lines: [String], admitted: Bool = true
-    ) throws -> FixtureSlotJob {
+    static func start(slotHome: URL, worktree: String, project: String, label: String, lines: [String]) throws -> FixtureSlotJob {
         let owner = Process()
         owner.executableURL = URL(fileURLWithPath: "/bin/sleep")
         owner.arguments = ["3600"]
@@ -35,7 +32,7 @@ final class FixtureSlotJob: @unchecked Sendable {
         do {
             let (id, fd) = try write(
                 slotHome: slotHome, pid: owner.processIdentifier, worktree: canonical(worktree), project: project, label: label,
-                lines: lines, now: Date(), admitted: admitted)
+                lines: lines, now: Date())
             return FixtureSlotJob(id: id, owner: owner, lockFD: fd)
         } catch {
             owner.terminate()
@@ -53,8 +50,7 @@ final class FixtureSlotJob: @unchecked Sendable {
     /// (`live/<pool>-<seq>-<pid>/`: `meta.json`, queued + admitted events, `output.0`). Returns the job id and the held
     /// lock's descriptor.
     static func write(
-        slotHome: URL, pid: Int32, worktree: String, project: String, label: String, lines: [String], now: Date,
-        admitted: Bool = true
+        slotHome: URL, pid: Int32, worktree: String, project: String, label: String, lines: [String], now: Date
     ) throws -> (id: String, lockFD: Int32) {
         let fm = FileManager.default
         let poolDir = slotHome.appending(path: "v1/pools/\(pool)", directoryHint: .isDirectory)
@@ -75,7 +71,7 @@ final class FixtureSlotJob: @unchecked Sendable {
             "label": label, "command": "xcodebuild \(label)", "enqueuedAt": queued,
         ]
         var ticket = common
-        if admitted { ticket["admittedAt"] = now.addingTimeInterval(-50).formatted(stamp) }
+        ticket["admittedAt"] = now.addingTimeInterval(-50).formatted(stamp)
         try JSONSerialization.data(withJSONObject: ticket, options: [.sortedKeys])
             .write(to: tickets.appending(path: "\(seq)-\(pid).json"), options: .atomic)
 
@@ -91,8 +87,10 @@ final class FixtureSlotJob: @unchecked Sendable {
             throw CocoaError(.fileWriteUnknown)
         }
         do {
-            var events: [[String: Any]] = [["at": queued, "kind": "queued"]]
-            if admitted { events.append(["at": now.addingTimeInterval(-50).formatted(stamp), "kind": "admitted", "output": "captured"]) }
+            let events: [[String: Any]] = [
+                ["at": queued, "kind": "queued"],
+                ["at": now.addingTimeInterval(-50).formatted(stamp), "kind": "admitted", "output": "captured"],
+            ]
             let eventLines = try events.map { String(decoding: try JSONSerialization.data(withJSONObject: $0, options: [.sortedKeys]), as: UTF8.self) }
             try Data(eventLines.map { $0 + "\n" }.joined().utf8).write(to: dir.appending(path: "events.jsonl"))
             try Data(lines.map { $0 + "\n" }.joined().utf8).write(to: dir.appending(path: "output.0"))

@@ -153,6 +153,11 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    waits (5 attempts), anything else (signed out of `gh`) fails at once. The create itself is never retried blindly (a
    failed create that GitHub made anyway is found and used: one release per tag).
 7. **Publish** it as latest; the script checks GitHub's latest release is it.
+8. **Website** (#1181): `scripts/website.sh deploy` from the release commit, so `butitworks.com/percolator/` shows the
+   new version's notes (release notes page, anchor `#<v>`) and its number in the download caption (both read
+   `release-notes/mac/*.md` at build time; the download link stays `Percolator.dmg`). Needs `wrangler` logged in to the
+   `butitworks.com` account (`website/AGENTS.md`). A failure only warns: the release is out; rerun
+   `scripts/website.sh deploy`. `--no-website` skips it. iOS releases don't deploy (the page shows Mac notes only).
 
 **Publish never rebuilds.** A re-run of a tagged version (`scripts/release.sh mac` with HEAD on the tag, or
 `--version <v>`) checks `build/release/<v>/` against `built` and `assets.sha256`, pushes if needed, uploads only what's

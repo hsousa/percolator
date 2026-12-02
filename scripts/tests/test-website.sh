@@ -91,6 +91,51 @@ design_rules "$work/rules-caps" > "$work/out" 2>&1
 printf '<style>@keyframes rise { to { opacity: 1 } }</style>\n' > "$work/rules-motion/b.astro"
 design_rules "$work/rules-motion" > "$work/out" 2>&1
 [[ $? -eq 1 ]] && grep -q 'b.astro' "$work/out"; check "an animation without a reduced-motion rule fails the design rules" $?
+# website/scripts/release-notes.mjs (#1181): the release notes page and the download caption, from read.sh's public text.
+website="$here/../../website"
+notes() { # notes <root> <platform>: the module's JSON for a fixture root, run from website/ as astro is
+  (cd "$website" && PERCOLATOR_RELEASE_ROOT="$1" node scripts/release-notes.mjs "$2") > "$work/out" 2>&1; rc=$?
+}
+notes_root() { # notes_root <name>: a fixture repo root with the platform list; prints its dir
+  local r="$work/$1"; mkdir -p "$r/release-notes/mac"; printf 'mac\nios\n' > "$r/release-notes/platforms"; echo "$r"
+}
+json() { node -e 'const j = JSON.parse(require("fs").readFileSync(0, "utf8")); console.log(eval(process.argv[1]))' "$1" < "$work/out"; }
+
+r=$(notes_root notes)
+printf '## NEW\n- Browser tabs (#255)\n- Run `xcslot` <fast> (#264, #265)\n\n## FIXED\n- Crash on launch (#12)\n\n## INTERNAL\n- Rework (#99)\n' > "$r/release-notes/mac/27.1.md"
+printf '## FIXED\n- A patch fix (#300)\n' > "$r/release-notes/mac/27.1.1.md"
+printf '## NEW\n- Ten (#310)\n' > "$r/release-notes/mac/27.10.md"
+printf '## NEW\n- Nine (#309)\n' > "$r/release-notes/mac/27.9.md"
+printf '## INTERNAL\n- Only internal (#400)\n' > "$r/release-notes/mac/26.3.md"
+notes "$r" mac
+[[ $rc -eq 0 ]]; check "every compiled notes file renders" $?
+[[ "$(json 'j.releases.map(r => r.version).join(" ")')" == "27.10 27.9 27.1.1 27.1 26.3" ]]
+check "versions are newest first, compared numerically" $?
+[[ "$(json 'j.latest')" == "27.10" ]]; check "the latest version is the highest compiled one" $?
+[[ "$(json 'JSON.stringify(j.releases[3].sections)')" == '[{"title":"New","items":["Browser tabs","Run `xcslot` <fast>"]},{"title":"Fixed","items":["Crash on launch"]}]' ]]
+check "a version's sections are the public text: New and Fixed, no INTERNAL, no issue refs" $?
+[[ "$(json 'j.releases[4].sections.length')" == 0 ]]; check "an INTERNAL-only version has no public sections" $?
+out=$(cd "$website" && node --input-type=module -e 'import { inlineHTML } from "./scripts/release-notes.mjs"; console.log(inlineHTML("Run `a<b>` & \"x\" <i>"))')
+[[ "$out" == 'Run <code>a&lt;b&gt;</code> &amp; &quot;x&quot; &lt;i&gt;' ]]; check "note text is escaped, code spans kept" $?
+
+r=$(notes_root empty); notes "$r" mac
+[[ $rc -eq 0 && "$(json 'j.latest')" == null && "$(json 'j.releases.length')" == 0 ]]; check "no compiled notes: no latest, no releases" $?
+notes "$r" ios
+[[ $rc -eq 0 && "$(json 'j.releases.length')" == 0 ]]; check "a platform with no notes folder has no releases" $?
+
+r=$(notes_root badline)
+printf '## NEW\nnot a bullet\n' > "$r/release-notes/mac/27.1.md"
+notes "$r" mac
+[[ $rc -eq 1 ]] && grep -q 'not a bullet' "$work/out"; check "a notes file whose public text doesn't parse fails, naming the line" $?
+
+r=$(notes_root badname)
+printf '## NEW\n- x\n' > "$r/release-notes/mac/latest.md"
+notes "$r" mac
+[[ $rc -eq 1 ]] && grep -q 'latest.md' "$work/out"; check "a notes file not named <version>.md fails" $?
+
+r=$(notes_root badplatform); rm "$r/release-notes/platforms"; printf '## NEW\n- x\n' > "$r/release-notes/mac/27.1.md"
+notes "$r" mac
+[[ $rc -eq 1 ]] && grep -q 'read.sh mac 27.1 failed' "$work/out"; check "a read.sh failure fails the render, naming the version" $?
 
 [[ $failures -eq 0 ]] || { echo "$failures failure(s)"; exit 1; }
 echo "all passed"

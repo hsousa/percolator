@@ -422,6 +422,12 @@ STUB
 
 printf '#!/usr/bin/env bash\necho "spctl $*" >> "$STUB_LOG"\n' > "$bin/spctl"
 printf '#!/usr/bin/env bash\necho "sleep $*" >> "$STUB_LOG"\n' > "$bin/sleep"
+# The website (#1181): logs its args and the HEAD it deploys; STUB_WEBSITE_FAIL makes it fail.
+cat > "$bin/website" << 'STUB'
+#!/usr/bin/env bash
+echo "website $* | head=$(git -C "$PERCOLATOR_RELEASE_ROOT" rev-parse HEAD)" >> "$STUB_LOG"
+[[ -z "${STUB_WEBSITE_FAIL:-}" ]] || { echo "wrangler: not logged in" >&2; exit 1; }
+STUB
 chmod +x "$bin/"* "$sparkle/"*
 
 git_() { git -C "$repo" "$@"; }
@@ -493,7 +499,7 @@ run() { # run [env assignments...] -- <release.sh args>; sets $status, the calls
   env STUB_LOG="$work/log" STORE="$store" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \
     XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \
     SECURITY="$bin/security" CURL="$bin/curl" GH="$bin/gh" DSYMS="$bin/dsyms" PERCOLATOR_RELEASE_SLEEP="$bin/sleep" \
-    ASC="$bin/asc" PERCOLATOR_ASC_KEY_PATH="$work/AuthKey_TEST.p8" \
+    ASC="$bin/asc" PERCOLATOR_ASC_KEY_PATH="$work/AuthKey_TEST.p8" WEBSITE="$bin/website" \
     PERCOLATOR_RELEASE_REPO=owner/app PERCOLATOR_RELEASE_CI_POLLS=3 \
     ${assignments[@]+"${assignments[@]}"} "$script" "$@" > "$work/out" 2>&1 < /dev/null
   status=$?
@@ -617,6 +623,23 @@ grep -q 'CI is green' "$work/out" && ! grep -q '^gh workflow run' "$work/log"; c
 grep -q "^gh run list --repo owner/app --workflow CI --branch main --commit $base " "$work/log"; check "CI is read for HEAD on main" $?
 [[ -z "$(git_ status --porcelain)" ]]; check "the tree is clean after a release" $?
 grep -q 'notes are committed' "$work/out"; check "committed notes are frozen already: no review" $?
+in_order '^gh api -X PATCH ' '^website deploy ' && grep -q "^website deploy | head=$commit\$" "$work/log"
+check "a published Mac release deploys the website from the release commit (#1181)" $?
+grep -q 'Refreshing the website' "$work/out"; check "the website deploy is announced" $?
+
+# The website deploy (#1181): skippable, and its failure never fails a published release
+make_repo
+run -- mac --version 26.2 --no-website
+((status == 0)) && [[ "$(cat "$(rel)/draft")" == false ]] && ! grep -q '^website' "$work/log" &&
+  grep -q 'scripts/website.sh deploy' "$work/out"
+check "--no-website publishes without deploying the website, saying how to" $?
+make_repo
+run STUB_WEBSITE_FAIL=1 -- mac --version 26.2
+((status == 0)) && [[ "$(cat "$(rel)/draft")" == false ]] && grep -q '^website deploy' "$work/log" &&
+  grep -q "warning: .*website.*scripts/website.sh deploy" "$work/out"
+check "a failed website deploy warns and the published release still exits 0" $?
+run -- mac --version 26.2.1 --dry-run
+((status == 0)) && ! grep -q '^website' "$work/log"; check "a dry run never deploys the website" $?
 
 run -- mac
 ((status == 0)) && no_archive && ! grep -q '^gh release upload' "$work/log" && grep -q 'already published' "$work/out"
@@ -897,7 +920,7 @@ cat > "$work/tty-run" << SH
 export STUB_LOG="$work/log" STORE="$store" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" \\
   XCODEBUILD="$bin/xcodebuild" CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" \\
   SECURITY="$bin/security" CURL="$bin/curl" GH="$bin/gh" DSYMS="$bin/dsyms" PERCOLATOR_RELEASE_SLEEP="$bin/sleep" \\
-  PERCOLATOR_RELEASE_REPO=owner/app
+  WEBSITE="$bin/website" PERCOLATOR_RELEASE_REPO=owner/app
 exec "$script" mac --version 26.2
 SH
 chmod +x "$work/tty-run"
@@ -915,6 +938,7 @@ if command -v script > /dev/null && printf 'y\n' | script -q /dev/null bash -c '
   ((status == 3)) && no_archive && [[ -f "$repo/release-notes/mac/26.2.md" ]]; check "answering anything but ok stops, notes kept" $?
   tty_run ok
   ((status == 0)) && [[ -n "$(git -C "$origin" tag --list mac/26.2)" ]]; check "answering ok releases" $?
+  grep -q '^website deploy' "$work/log"; check "the terminal run deploys the stub website, never the real one" $?
 else
   echo "skip tty notes tests: no pty from script(1)"
 fi
@@ -1266,6 +1290,7 @@ check "the iOS GitHub Release is never marked latest (the Mac's feed)" $?
 [[ "$(cat "$(rel)/draft")" == false ]] && [[ "$(cat "$(rel)/notes")" == "$(ios_public 26.2)" ]]
 check "the iOS GitHub Release is published with the public notes" $?
 [[ ! -s "$store/latest" ]]; check "the latest release is untouched" $?
+! grep -q '^website' "$work/log"; check "an iOS release doesn't deploy the website (its page shows the Mac notes)" $?
 grep -q "^Released Percolator 26.2 ($build) for iOS: in TestFlight group Public, waiting for Beta App Review" "$work/out"
 check "the result names the TestFlight group and the review" $?
 run -- ios --version 26.2

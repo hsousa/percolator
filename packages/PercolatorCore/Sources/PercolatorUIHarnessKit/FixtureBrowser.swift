@@ -71,7 +71,7 @@ extension FixtureDaemon {
 
     /// The `percolator` MCP server's environment from `session`'s agent config under `<home>/tmp/mcp`, polled until it is
     /// there (the agent writes it as it launches). A zero `timeout` looks once.
-    func mcpEnvironment(for session: SessionID, timeout: Duration) async throws -> [String: String] {
+    private func mcpEnvironment(for session: SessionID, timeout: Duration) async throws -> [String: String] {
         let directory = home.appending(path: "tmp/mcp", directoryHint: .isDirectory)
         let deadline = ContinuousClock.now + timeout
         while true {

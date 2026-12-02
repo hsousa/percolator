@@ -100,7 +100,7 @@ let package = Package(
                 .product(name: "PercolatorClient", package: "PercolatorClient"),
             ],
             // Run from the source tree (`FixtureDaemon.fakeClaude`), never bundled.
-            exclude: ["fake-claude", "AGENTS.md", "CLAUDE.md"],
+            exclude: ["fake-claude"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .executableTarget(

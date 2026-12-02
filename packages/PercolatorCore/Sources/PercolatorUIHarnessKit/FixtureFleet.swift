@@ -3,8 +3,6 @@ import Foundation
 /// What the harness's HTTP routes drive (a fake in tests).
 public protocol FixtureProvider: Sendable {
     func start(_ spec: FixtureSpec) async throws -> FixtureInfo
-    /// The demo scene (#1182) from the checked-in `DemoWorld.file`.
-    func startDemo(_ options: DemoSceneOptions) async throws -> DemoSceneInfo
     /// False when no running fixture has that id.
     func stop(_ id: String) async -> Bool
     /// The fixture's agent opens a site (#559); nil when no running fixture has that id.
@@ -42,25 +40,6 @@ public actor FixtureFleet: FixtureProvider {
         do {
             let port = try await daemon.start(timeout: startupTimeout)
             let info = try await daemon.seed(spec, remotePort: port)
-            daemons[info.id] = daemon
-            return info
-        } catch {
-            await daemon.stop()
-            throw error
-        }
-    }
-
-    public func startDemo(_ options: DemoSceneOptions) async throws -> DemoSceneInfo {
-        try await startDemo(try DemoWorld.load(), options: options)
-    }
-
-    /// The demo scene (#1182): `world` seeded into a fresh daemon that runs this Mac's real simulator tools.
-    public func startDemo(_ world: DemoWorld, options: DemoSceneOptions) async throws -> DemoSceneInfo {
-        let daemon = try FixtureDaemon(binary: binary, homeRoot: homeRoot)
-        await daemon.useRealSimulator()
-        do {
-            _ = try await daemon.start(timeout: startupTimeout)
-            let info = try await daemon.seedDemo(world, options: options)
             daemons[info.id] = daemon
             return info
         } catch {

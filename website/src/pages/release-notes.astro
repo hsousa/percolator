@@ -1,12 +1,86 @@
 ---
 import Base from '../layouts/Base.astro';
+import { inlineHTML, releaseNotes } from '../../scripts/release-notes.mjs';
+
+// Every compiled Mac version, newest first, rendered at build time (#1181); a notes file that doesn't render fails it.
+const releases = releaseNotes('mac');
 ---
 
 <Base title="Release notes" description="What's new in each Percolator release.">
   <section class="page">
     <div class="container prose">
       <h1>Release notes</h1>
-      <p class="lede">Notes for each release will appear here.</p>
+      {
+        releases.length === 0 ? (
+          <p class="lede">Notes for each release will appear here.</p>
+        ) : (
+          <p class="lede">What's new in each release of Percolator for Mac.</p>
+        )
+      }
+      {
+        releases.map(({ version, sections }) => (
+          <section class="release" id={version}>
+            <h2>
+              <a href={`#${version}`}>Percolator {version}</a>
+            </h2>
+            {sections.length === 0 ? (
+              <p class="quiet">Behind-the-scenes improvements.</p>
+            ) : (
+              sections.map(({ title, items }) => (
+                <>
+                  <h3>{title}</h3>
+                  <ul>
+                    {items.map((item) => (
+                      <li set:html={inlineHTML(item)} />
+                    ))}
+                  </ul>
+                </>
+              ))
+            )}
+          </section>
+        ))
+      }
     </div>
   </section>
 </Base>
+
+<style>
+  .release {
+    padding-top: var(--space-8);
+    margin-top: var(--space-8);
+    border-top: 1px solid var(--border);
+    scroll-margin-top: 56px;
+  }
+
+  .release h2 a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .release h3 {
+    font-size: 1rem;
+    color: var(--text-secondary);
+    margin-top: var(--space-6);
+  }
+
+  .release ul {
+    padding-left: 1.25em;
+  }
+
+  .release li + li {
+    margin-top: var(--space-2);
+  }
+
+  /* set:html content: scoped styles need :global to reach it. */
+  .release :global(code) {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.9em;
+    background: var(--bg-raised);
+    border-radius: 4px;
+    padding: 0.1em 0.3em;
+  }
+
+  .quiet {
+    color: var(--text-secondary);
+  }
+</style>

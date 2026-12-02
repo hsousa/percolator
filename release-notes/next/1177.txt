@@ -1,0 +1,1 @@
+FIXED: A prompt sent just as an idle compaction started no longer failed as busy. (#1177)

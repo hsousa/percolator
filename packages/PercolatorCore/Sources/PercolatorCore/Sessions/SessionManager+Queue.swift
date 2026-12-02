@@ -24,17 +24,21 @@ extension SessionManager {
     }
 
     func setAfterTurnCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterTurnCheck = hook }
+    func setDuringClaimForTesting(_ hook: (@Sendable () async -> Void)?) { duringClaim = hook }
 
     /// `prompt`'s claim on the session's guard: `sessionBusy` while another operation holds it, except while queue work holds
     /// it or the agent has prompts queued. This prompt would then queue anyway, so it waits for the guard instead.
+    /// The holder may let go while this suspends (#1177: an idle compaction's launch ending during the queue read), so the
+    /// guard is looked at again, with nothing in between, before refusing.
     func claimForPrompt(_ agentID: AgentID, in session: Session) async throws {
-        do {
-            try await beginOperation(on: session.id)
-        } catch {
-            let queued = await !agents.queue(of: agentID, in: session).isEmpty
-            guard queued || queueOperations.contains(session.id) else { throw error }
-            await waitForOperation(on: session.id)
+        let id = session.id
+        while isOperationHeld(id) {
+            await duringClaim?()
+            if queueOperations.contains(id) { return await waitForOperation(on: id) }
+            if await !agents.queue(of: agentID, in: session).isEmpty { return await waitForOperation(on: id) }
+            if isOperationHeld(id), !queueOperations.contains(id) { throw await busyError(id) }
         }
+        await waitForOperation(on: id)  // free: claims it without waiting
     }
 
     /// `prompt`'s last step, under the guard with the session re-read: while a turn runs, or while prompts are queued, the

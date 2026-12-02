@@ -66,6 +66,8 @@ public actor SessionManager {
     var queueOperations: Set<SessionID> = []
     /// Test seam: runs in `deliver` once it saw a turn running, before the prompt joins the queue.
     var afterTurnCheck: (@Sendable () async -> Void)?
+    /// Test seam: runs in `claimForPrompt` each time it finds the guard held, before deciding to wait or refuse.
+    var duringClaim: (@Sendable () async -> Void)?
     /// Sessions with terminal opens/restarts in flight. These share the session (any number at once) but exclude the
     /// exclusive operations (prompt, archive), which in turn exclude them.
     private var openingTerminals: [SessionID: Int] = [:]
@@ -492,6 +494,9 @@ public actor SessionManager {
         busySessions.insert(id)
     }
 
+    /// Whether `beginOperation(on:)` would refuse `id` now.
+    func isOperationHeld(_ id: SessionID) -> Bool { busySessions.contains(id) || openingTerminals[id] != nil }
+
     /// Sessions an operation holds now (a prompt starting a turn, an archive, …): a drain waits for them (#494).
     var sessionsInOperation: Set<SessionID> { busySessions }
 
@@ -532,7 +537,7 @@ public actor SessionManager {
         wakeWaiters(on: id)
     }
 
-    private func busyError(_ id: SessionID) async -> ProtocolError {
+    func busyError(_ id: SessionID) async -> ProtocolError {
         let name = await store.session(id)?.name ?? "\(id)"
         return ProtocolError(code: .sessionBusy, message: "\(name) is busy with another operation")
     }

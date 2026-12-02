@@ -92,6 +92,40 @@ import PercolatorProtocol
         await f.manager.endOperation(on: session.id)
         #expect(await f.manager.queueOperations.isEmpty)
     }
+
+    // #1177: queue work (an idle compaction's launch) lets the guard go while a prompt finding it held decides: the prompt
+    // takes the now free guard and starts, instead of answering a stale `sessionBusy`.
+    @Test(.timeLimit(.minutes(1)))
+    func aGuardQueueWorkLetsGoDuringTheClaimIsTaken() async throws {
+        let (f, session, agent) = try await fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(["#await", FakeLine.initialize(), FakeLine.result("x")])
+        let manager = f.manager
+        try await manager.holdAsQueueWork(session.id)
+        let once = Once()
+        await manager.setDuringClaimForTesting {
+            guard await once.first() else { return }
+            await manager.releaseQueueWork(session.id)
+        }
+        try await manager.prompt(AgentPromptParams(agentID: agent, text: "x"))
+        await manager.setDuringClaimForTesting(nil)
+        #expect(await TerminalProbe.eventually { f.fake.userLines().count == 1 })
+        #expect(await manager.sessionsInOperation.isEmpty)
+        await f.agents.setTurnSettledHandler(nil)
+        await f.agents.stop([agent])
+    }
+}
+
+extension SessionManager {
+    fileprivate func holdAsQueueWork(_ id: SessionID) async throws {
+        try await beginOperation(on: id)
+        queueOperations.insert(id)
+    }
+
+    fileprivate func releaseQueueWork(_ id: SessionID) {
+        queueOperations.remove(id)
+        endOperation(on: id)
+    }
 }
 
 /// A task started from inside a hook, awaited later.

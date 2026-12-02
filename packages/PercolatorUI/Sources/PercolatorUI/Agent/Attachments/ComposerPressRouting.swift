@@ -1,7 +1,9 @@
 /// What a hardware-keyboard key does in the iOS composer field (#1075), the same rules as the Mac field's `doCommand(by:)`:
 /// bare ↑ ↓ Tab Esc Return are offered to `onKey` first (the slash popover, Esc's interrupt); Return it leaves submits,
 /// Shift-Return adds a line (a list or quote continues), Return with another modifier submits; Tab/Shift-Tab nest and
-/// un-nest a list item; an input method composing owns every key. The on-screen keyboard's Return never comes here: it adds a line (Send is the button).
+/// un-nest a list item; an input method composing owns every key. The on-screen keyboard's Return (`softReturn`) has no
+/// modifiers to tell send from a new line (Send is the button): the popover takes it first (completing, never sending), else it adds a line (a list or
+/// quote continues), never submits.
 enum ComposerPressRouting {
     enum Key: Equatable { case returnKey, up, down, tab, escape }
 
@@ -39,5 +41,11 @@ enum ComposerPressRouting {
             return modifiers == .shift ? .reindent(outdent: true) : .system
         case .escape: return bare ? .offer(.escape, otherwise: .system) : .system
         }
+    }
+
+    /// The on-screen keyboard's Return (it arrives as typed "\n", not a press): the slash popover's first (completes its row,
+    /// never sends), else a new line that continues a list; a composition's own.
+    static func softReturn(composing: Bool) -> Action {
+        composing ? .system : .offer(.softReturn, otherwise: .newline)
     }
 }

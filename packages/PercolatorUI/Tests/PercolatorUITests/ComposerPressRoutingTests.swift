@@ -41,6 +41,13 @@ import Testing
         }
     }
 
+    /// The on-screen keyboard's Return has no Shift: the popover takes it first (completes a row, never sends), else it adds a line that
+    /// continues a list; it never submits (Send is the button). A composition keeps it.
+    @Test func onScreenReturn() {
+        #expect(Routing.softReturn(composing: false) == .offer(.softReturn, otherwise: .newline))
+        #expect(Routing.softReturn(composing: true) == .system)
+    }
+
     // MARK: Type-ahead
 
     /// The platform-free key rule both twins use: ⌘/⌃ never type; printable characters do; Space and digits a card binds

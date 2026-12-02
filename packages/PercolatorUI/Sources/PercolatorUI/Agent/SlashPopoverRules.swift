@@ -213,6 +213,8 @@ extension SlashPopoverRules {
         case .down: .highlight(moved(current, by: 1, count: rowCount))
         case .tab: .complete(current)
         case .returnKey: highlightedIsExact ? .send : .complete(current)
+        // The on-screen Return only ever completes: on iOS nothing but the Send button sends.
+        case .softReturn: .complete(current)
         case .escape: .dismiss
         // ⇧⇥ is the composer's (the mode cycle), popover or not.
         case .backTab: .ignore

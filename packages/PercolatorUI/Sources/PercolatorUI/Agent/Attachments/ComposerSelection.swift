@@ -35,7 +35,8 @@ extension ComposerSelection {
 }
 
 /// Keys the field hands to `onKey` before acting on them (slash popover); `true` = handled.
-enum ComposerKey: Equatable { case up, down, tab, backTab, escape, returnKey }
+/// `softReturn`: the iOS on-screen keyboard's Return (no modifiers, never sends: Send is the button).
+enum ComposerKey: Equatable { case up, down, tab, backTab, escape, returnKey, softReturn }
 
 extension ComposerAttachmentFlow.Attached {
     /// The caret after the inserted tokens; nil when nothing was inserted (the selection stays).

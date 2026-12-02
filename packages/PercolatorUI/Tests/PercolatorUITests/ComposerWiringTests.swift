@@ -253,6 +253,8 @@ import Testing
         #expect(SlashPopoverRules.keyAction(.returnKey, rowCount: 3, highlighted: 1) == .complete(1), "Return completes, never runs")
         #expect(SlashPopoverRules.keyAction(.returnKey, rowCount: 3, highlighted: 1, highlightedIsExact: true) == .send, "typed in full: Return sends")
         #expect(SlashPopoverRules.keyAction(.tab, rowCount: 3, highlighted: 1, highlightedIsExact: true) == .complete(1), "Tab still completes")
+        #expect(SlashPopoverRules.keyAction(.softReturn, rowCount: 3, highlighted: 1, highlightedIsExact: true) == .complete(1), "on-screen Return never sends")
+        #expect(SlashPopoverRules.keyAction(.softReturn, rowCount: 0, highlighted: 0) == .ignore, "no popover: a new line")
         #expect(SlashPopoverRules.keyAction(.escape, rowCount: 3, highlighted: 1) == .dismiss)
     }
 

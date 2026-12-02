@@ -6,7 +6,7 @@ import UIKit
 /// selection, with the same sync rules as the Mac field (`ComposerFieldSync`: SwiftUI's change wins over a composition,
 /// another owner reloads with a fresh undo history). Height: the text's lines up to `maxLines`, scrolling beyond. `focus`
 /// ↔ first responder both ways. Hardware keys: ↑ ↓ Tab Esc Return go to `onKey` first, a Return it leaves calls `onSubmit`
-/// (`ComposerPressRouting`); the on-screen keyboard's Return adds a line. Dictation is the system keyboard's.
+/// (`ComposerPressRouting`); the on-screen keyboard's Return goes to the popover, else adds a line (`softReturn`). Dictation is the system keyboard's.
 ///
 /// Type-ahead (#600): while this surface has focus and nothing else is first responder, a key catcher (a zero-size view
 /// beside the field) holds the keyboard and hands a printable press to the field (`ComposerTypeAheadCatcher`).

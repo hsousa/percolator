@@ -199,8 +199,15 @@ final class ComposerUITextView: UITextView {
         replace(with: target, keepingModelSelection: true)
     }
 
+    /// The on-screen keyboard's Return arrives here as "\n" (hardware Return is a press, `pressesBegan`): routed by
+    /// `ComposerPressRouting.softReturn`.
     override func insertText(_ text: String) {
+        if text == "\n", isEditable, perform(ComposerPressRouting.softReturn(composing: isComposing)) { return }
         super.insertText(ComposerStorage.strippingMarkers(text))
+    }
+
+    private func insertNewline() {
+        super.insertText("\n")
     }
 
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
@@ -284,7 +291,7 @@ final class ComposerUITextView: UITextView {
             onSubmit?()
             return true
         case .newline:
-            if !continueMarkdownList() { insertText("\n") }
+            if !continueMarkdownList() { insertNewline() }
             return true
         case .reindent(let outdent): return reindentMarkdownList(outdent: outdent)
         case .offer(let key, let otherwise): return onKey?(key) == true || perform(otherwise)

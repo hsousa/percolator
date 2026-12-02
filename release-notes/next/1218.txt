@@ -1,0 +1,1 @@
+INTERNAL ios: Fixed the on-screen keyboard's Return in the composer: it now picks the highlighted slash command and continues a Markdown list. (#1218)

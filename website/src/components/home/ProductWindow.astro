@@ -38,8 +38,10 @@ import Capture from '../Capture.astro';
 
   .window {
     aspect-ratio: 1280 / 760;
-    /* The macOS window's own corners (16 pt on 1280×760), clipped in case a capture carries backdrop pixels. */
-    border-radius: 1.25% / 2.1%;
+    /* One corner (#1223): the capture is the window's frame on the VM desktop, so its own continuous ~16 pt corner
+       leaves wallpaper pixels up to 17.5 pt deep (measured on both appearances). The mask is a single 18 pt circle
+       just outside that, so no wallpaper and no second curve show; the shadow's 0.5 px ring draws the edge. */
+    border-radius: calc(18 / 1280 * 100%) / calc(18 / 760 * 100%);
     overflow: hidden;
     box-shadow: var(--shadow-window);
   }
@@ -62,9 +64,12 @@ import Capture from '../Capture.astro';
     }
   }
 
+  /* Scaled past the window's own 1 pt rim (a lighter line in dark mode) so the mask's curve never meets a second
+     edge; the ring in --shadow-window is the one edge. */
   .window :global(img) {
     display: block;
     width: 100%;
     height: 100%;
+    transform: scale(calc(1 + 2 / 1280), calc(1 + 2 / 760));
   }
 </style>

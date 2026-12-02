@@ -3,7 +3,8 @@ import Capture from '../Capture.astro';
 
 // Feature cards. Each picture is a crop of a real capture (#1185, website/captures.json); decorative (alt ""): the
 // card's heading and text carry the meaning. Anatomy (#1209): text, then a tinted stage that fills the rest of the
-// card. Tall crops sit on the stage's bottom edge, cut by the card (`flush`); short ones float in its middle.
+// card. Every crop sits whole in the middle of its stage, an even margin all round (#1223: crops cut by the card's
+// edge read as misplaced at rest); hover only lifts it a little.
 interface Card {
   title: string;
   text: string;
@@ -11,7 +12,8 @@ interface Card {
   /** Largest CSS width of the crop (its design width; never upscaled). */
   width: number;
   span: 'wide' | 'narrow' | 'half';
-  flush: boolean;
+  /** Corner radius of the captured surface (CSS px at `width`): a panel's own corner, or a crop's cut edge. */
+  radius: number;
 }
 
 const cards: Card[] = [
@@ -21,7 +23,7 @@ const cards: Card[] = [
     capture: 'mac-sessions',
     width: 340,
     span: 'wide',
-    flush: true,
+    radius: 10,
   },
   {
     title: 'The agents you already pay for.',
@@ -29,7 +31,7 @@ const cards: Card[] = [
     capture: 'mac-agents',
     width: 300,
     span: 'narrow',
-    flush: false,
+    radius: 10,
   },
   {
     title: 'Read it before it ships.',
@@ -37,7 +39,7 @@ const cards: Card[] = [
     capture: 'mac-diff',
     width: 460,
     span: 'half',
-    flush: true,
+    radius: 10,
   },
   {
     title: 'Agents check their own work.',
@@ -45,7 +47,7 @@ const cards: Card[] = [
     capture: 'mac-browser',
     width: 460,
     span: 'half',
-    flush: true,
+    radius: 10,
   },
   {
     title: 'Builds take turns.',
@@ -53,7 +55,7 @@ const cards: Card[] = [
     capture: 'mac-queue',
     width: 300,
     span: 'narrow',
-    flush: true,
+    radius: 10,
   },
   {
     title: 'Your other Macs, one click away.',
@@ -61,7 +63,7 @@ const cards: Card[] = [
     capture: 'mac-hosts',
     width: 300,
     span: 'wide',
-    flush: false,
+    radius: 22,
   },
 ];
 ---
@@ -84,8 +86,8 @@ const cards: Card[] = [
               <h3>{card.title}</h3>
               <p>{card.text}</p>
             </div>
-            <div class:list={['stage', { flush: card.flush }]}>
-              <div class="crop" style={`--cw:${card.width}px`}>
+            <div class="stage">
+              <div class="crop" style={`--cw:${card.width}px;--cr:${card.radius / card.width}`}>
                 <Capture name={card.capture} alt="" width={card.width} />
               </div>
             </div>
@@ -181,35 +183,38 @@ const cards: Card[] = [
     margin: 12px 12px 12px 0;
   }
 
-  /* Flush: the crop stands on the stage's bottom edge and the card cuts it, like a window seen through a slot. */
-  .stage.flush {
-    align-items: flex-end;
-    padding-bottom: 0;
-  }
-
   .crop {
     width: 100%;
     max-width: var(--cw);
+    container-type: inline-size;
   }
 
   .crop :global(img) {
     display: block;
     width: 100%;
     height: auto;
-    border-radius: 12px;
+    /* The corner scales with the crop, so it hides the same backdrop pixels at every width. */
+    border-radius: calc(var(--cr) * 100cqw);
     box-shadow:
-      0 0 0 0.5px rgba(0, 0, 0, 0.12),
-      0 18px 40px -18px rgba(8, 40, 42, 0.35);
+      0 0 0 0.5px rgba(8, 40, 42, 0.14),
+      0 1px 2px rgba(8, 40, 42, 0.06),
+      0 10px 24px -14px rgba(8, 40, 42, 0.28);
     transition: transform 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
   }
 
-  .flush .crop :global(img) {
-    border-radius: 12px 12px 0 0;
+  @media (prefers-color-scheme: dark) {
+    .crop :global(img) {
+      box-shadow:
+        0 0 0 0.5px rgba(255, 255, 255, 0.12),
+        0 1px 2px rgba(0, 0, 0, 0.3),
+        0 10px 24px -14px rgba(0, 0, 0, 0.6);
+    }
   }
 
-  /* Hover: the picture lifts a touch inside its card (the card itself keeps its reveal transform). */
+  /* Hover: the picture lifts a touch inside its card (the card itself keeps its reveal transform). At rest it is
+     already composed: hover never moves it into place. */
   .card:hover .crop :global(img) {
-    transform: translateY(-4px);
+    transform: translateY(-2px);
   }
 
   @media (prefers-reduced-motion: reduce) {

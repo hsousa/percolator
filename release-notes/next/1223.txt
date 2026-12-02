@@ -1,0 +1,1 @@
+INTERNAL: Website product images framed cleanly: iPhone frame to real geometry and 9:41, tabs with room above, the host popover floating, feature crops whole at rest, one window corner. (#1223)

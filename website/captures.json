@@ -4,10 +4,10 @@
       { "name": "mac-window", "from": "hero" },
       { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 386] },
       { "name": "mac-agents", "from": "hero", "rect": [4, 644, 252, 112] },
-      { "name": "mac-diff", "from": "diff", "rect": [770, 56, 510, 528] },
-      { "name": "mac-browser", "from": "browser", "rect": [770, 56, 510, 528] },
+      { "name": "mac-diff", "from": "diff", "rect": [770, 46, 510, 538] },
+      { "name": "mac-browser", "from": "browser", "rect": [770, 46, 510, 538] },
       { "name": "mac-queue", "from": "queue", "rect": [4, 490, 252, 266] },
-      { "name": "mac-hosts", "from": "hosts-screen", "rect": [71, 486, 236, 200] }
+      { "name": "mac-hosts", "from": "hosts-screen", "rect": [71, 487, 237, 186] }
     ],
     "ios": [
       { "name": "iphone-sessions", "from": "sessions", "scale": 3 },

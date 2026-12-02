@@ -1,0 +1,63 @@
+---
+import { downloadURL, repoURL } from '../../site';
+
+// Closing call to action (#1201): the same two actions as the Hero, no new claims.
+---
+
+<section class="closing container" aria-labelledby="closing-title">
+  <h2 id="closing-title">Try it on your Mac.</h2>
+  <p>Free and open source. Bring your own Claude Code or Codex; macOS 27 or later.</p>
+  <div class="ctas">
+    <a class="download" href={downloadURL}>Download for Mac</a>
+    <a class="source" href={repoURL}>Source on GitHub</a>
+  </div>
+</section>
+
+<style>
+  .closing {
+    padding-top: 40px;
+    padding-bottom: 120px;
+    text-align: center;
+  }
+
+  h2 {
+    font-size: clamp(2rem, 4.8vw, 3.375rem);
+    line-height: 1.05;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    margin: 0;
+  }
+
+  p {
+    font-size: 1.2rem;
+    color: var(--text-secondary);
+    margin: var(--space-4) 0 0;
+  }
+
+  .ctas {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: var(--space-4) 20px;
+    margin-top: var(--space-6);
+  }
+
+  .download {
+    display: inline-flex;
+    padding: 13px 20px;
+    border-radius: 12px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font-weight: 600;
+  }
+
+  .download:hover {
+    text-decoration: none;
+    opacity: 0.88;
+  }
+
+  .source {
+    font-weight: 500;
+  }
+</style>

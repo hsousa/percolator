@@ -3,7 +3,7 @@
 export const siteName = 'Percolator';
 export const tagline = 'Let it brew.';
 export const description =
-  'A native Mac IDE for coding agents. Projects, sessions, terminals and git in one place, and an iPhone app to keep an eye on them.';
+  'A native Mac app for Claude Code and Codex. Every task gets its own session with a terminal, diff, browser and simulator beside it. Open source, MIT licensed. iPhone app coming soon.';
 export const supportEmail = 'hugo@butitworks.com';
 /** The privacy page's "Last updated" date: change it with any change to what the policy says. */
 export const privacyUpdated = { iso: '2026-12-02', label: 'December 2, 2026' };

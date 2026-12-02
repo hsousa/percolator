@@ -28,7 +28,8 @@ import Testing
             try await store.setAgentSettings(session.agents[0].id, AgentSettings(model: "opus"))
         }
         #expect(link.checkCount == 1)
-        #expect(link.closed)
+        // The dead check drops the link (failing the request) before `checkLink` or the run loop closes it (#1192).
+        #expect(await waitFor { link.closed })
         await store.stop()
     }
 

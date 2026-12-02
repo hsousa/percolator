@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/capture-marketing.sh's crop and output half (`--from <dir>`: no app runs): named crops from
 # captures.json (points x scale, one ending on the image's edge), both appearances, App Store copies, and the failures.
-# The runs themselves (VM and simulator UI tests) are checked by running the script. Needs sips and cwebp.
+# The runs themselves (VM and simulator UI tests) are checked by running the script. Needs sips, cwebp and magick.
 # Run: scripts/tests/test-capture-marketing.sh
 set -uo pipefail
 
@@ -26,6 +26,8 @@ mkdir -p "$work/run/raw"
 for appearance in light dark; do
   sips -z 300 400 "$fixture" --out "$work/run/raw/mac-hero-$appearance.png" > /dev/null
   sips -z 90 120 "$fixture" --out "$work/run/raw/mac-hero-screen-$appearance.png" > /dev/null
+  # A popover's window frame on the hero (points): body 13 pt in on every side, arrow in the bottom 13.
+  printf '{"x":20.0,"y":10.0,"width":80.0,"height":60.0}' > "$work/run/raw/mac-pop-$appearance.json"
 done
 cat > "$work/captures.json" << 'EOF'
 {
@@ -34,7 +36,8 @@ cat > "$work/captures.json" << 'EOF'
       { "name": "whole", "from": "hero" },
       { "name": "corner", "from": "hero", "rect": [10, 20, 50, 40] },
       { "name": "edge", "from": "hero", "rect": [150, 100, 50, 50] },
-      { "name": "screen", "from": "hero-screen", "rect": [0, 0, 60, 45], "scale": 1 }
+      { "name": "screen", "from": "hero-screen", "rect": [0, 0, 60, 45], "scale": 1 },
+      { "name": "popover", "from": "hero", "popover": "pop" }
     ]
   },
   "appStore": { "mac": ["hero-screen-light", "hero-dark"] }
@@ -57,6 +60,18 @@ sips --padToHeightWidth 320 420 "$work/run/raw/mac-hero-light.png" --out "$work/
 sips -c 100 100 --cropOffset 210 310 "$work/big.png" --out "$work/inner.png" > /dev/null
 cwebp -quiet -q 92 -m 6 "$work/inner.png" -o "$work/inner.webp"
 cmp -s "$work/inner.webp" "$work/site/edge-light.webp"; check "a crop ending on the edge keeps exactly its pixels (no shift)" $?
+# alpha <file> <x> <y>: 0 (transparent) or 1 (opaque), rounded.
+alpha() { magick "$1" -format "%[fx:round(p{$2,$3}.a)]" info:; }
+ok=0
+for appearance in light dark; do
+  pop="$work/site/popover-$appearance.webp"
+  [[ "$(size "$pop")" == "160 120 " ]] || ok=1
+  # Shadow room (corners, edges), the body's rounded corner, below the body beside the arrow: transparent. The body's
+  # middle, an edge's middle just inside the 13 pt, the arrow's neck under the centre: opaque.
+  for transparent in "0 0" "159 119" "10 60" "28 28" "40 100" "120 100"; do [[ $(alpha "$pop" $transparent) == 0 ]] || ok=1; done
+  for opaque in "80 50" "27 60" "132 60" "80 27" "80 96" "80 105"; do [[ $(alpha "$pop" $opaque) == 1 ]] || ok=1; done
+done
+[[ $ok -eq 0 ]]; check "a popover is its frame (points x scale), transparent around its body and arrow" $?
 [[ -f "$work/store/mac/1-hero-screen-light.png" && -f "$work/store/mac/2-hero-dark.png" ]]
 check "App Store shots are copied in config order, numbered" $?
 
@@ -77,6 +92,11 @@ run --mac --from "$work/run"
 check "a missing capture names the file and fails" $?
 
 sips -z 300 400 "$fixture" --out "$work/run/raw/mac-hero-dark.png" > /dev/null
+rm "$work/run/raw/mac-pop-dark.json"
+run --mac --from "$work/run"
+[[ $rc -eq 1 ]] && grep -qF "missing frame $work/run/raw/mac-pop-dark.json" "$work/out"; check "a popover without its frame fails" $?
+printf '{"x":20.0,"y":10.0,"width":80.0,"height":60.0}' > "$work/run/raw/mac-pop-dark.json"
+
 sed -i '' 's/\[150, 100, 50, 50\]/[150, 100, 60, 50]/' "$work/captures.json"
 run --mac --from "$work/run"
 [[ $rc -eq 1 ]] && grep -qF "cannot crop" "$work/out"; check "a rect outside the capture fails" $?

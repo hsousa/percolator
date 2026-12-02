@@ -269,13 +269,17 @@ final class MarketingCaptureUITests: XCTestCase {
         settle(2)
         capture(window, "approval", appearance)
 
-        // Host switcher: the popover over the window (captured as the screen: a popover is its own window).
+        // Host switcher: the popover over the window (captured as the screen: a popover is its own window), plus its
+        // frame (#1223: the site crops the popover by its own frame, never a hand-tuned rect).
         let hosts = element("host-button")
         XCTAssertTrue(hosts.waitForExistence(timeout: 10), "no host button")
         hosts.click()
         XCTAssertTrue(element("host-popover").waitForExistence(timeout: 5), "no host popover")
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), "the host popover has no popover element")
         settle(1)
         capture(window, "hosts", appearance, screen: true, windowToo: false)
+        attachFrame(popover.frame, name: "mac-hosts-popover-\(appearance)")
         app.typeKey(.escape, modifierFlags: [])
     }
 
@@ -324,6 +328,16 @@ final class MarketingCaptureUITests: XCTestCase {
     private func capture(_ window: XCUIElement, _ state: String, _ appearance: String, screen: Bool = false, windowToo: Bool = true) {
         if windowToo { attach(window.screenshot(), name: "mac-\(state)-\(appearance)") }
         if screen { attach(XCUIScreen.main.screenshot(), name: "mac-\(state)-screen-\(appearance)") }
+    }
+
+    /// An element's screen frame in points (top-left origin, as the screen capture) as `<name>.json`:
+    /// `{"x":…,"y":…,"width":…,"height":…}` (`capture-marketing.sh` reads it for a `frame` crop).
+    private func attachFrame(_ frame: CGRect, name: String) {
+        let json = "{\"x\":\(frame.minX),\"y\":\(frame.minY),\"width\":\(frame.width),\"height\":\(frame.height)}"
+        let attachment = XCTAttachment(data: Data(json.utf8), uniformTypeIdentifier: "public.json")
+        attachment.name = "\(name).json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func attach(_ shot: XCUIScreenshot, name: String) {

@@ -7,7 +7,7 @@
       { "name": "mac-diff", "from": "diff", "rect": [770, 46, 510, 538] },
       { "name": "mac-browser", "from": "browser", "rect": [770, 46, 510, 538] },
       { "name": "mac-queue", "from": "queue", "rect": [4, 490, 252, 266] },
-      { "name": "mac-hosts", "from": "hosts-screen", "rect": [71, 487, 237, 186] }
+      { "name": "mac-hosts", "from": "hosts-screen", "popover": "hosts-popover" }
     ],
     "ios": [
       { "name": "iphone-sessions", "from": "sessions", "scale": 3 },

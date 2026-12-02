@@ -17,7 +17,7 @@
 #                                              the apps it holds unless --mac/--ios)
 #
 # Needs: Tart + this Xcode's golden image (docs/ui-tests-vm.md) and an xcslot with XCSLOT_VM_DISPLAY (#1185), sips,
-# cwebp (Homebrew webp). Output folder per run: .build/capture/<stamp>-<all|mac|ios>/ (raw PNGs, result bundles, logs; newest
+# cwebp (Homebrew webp), magick (Homebrew imagemagick; `popover` crops only). Output folder per run: .build/capture/<stamp>-<all|mac|ios>/ (raw PNGs, result bundles, logs; newest
 # PERCOLATOR_CAPTURE_KEEP (3) kept, scripts/retention.sh).
 set -euo pipefail
 
@@ -62,8 +62,10 @@ export_attachments() {
       name=$(plutil -extract "$t.attachments.$a.suggestedHumanReadableName" raw -o - "$out/manifest.json")
       name=${name%%_[0-9]*}
       name=${name%.png}
+      name=${name%.json}
       [[ "$name" == mac-* || "$name" == ios-* ]] || continue
-      cp "$out/$file" "$raw/$name.png"
+      # A frame (attachFrame, `.json`) keeps its extension; every other attachment is a PNG.
+      if [[ "$file" == *.json ]]; then cp "$out/$file" "$raw/$name.json"; else cp "$out/$file" "$raw/$name.png"; fi
     done
     t=$((t + 1))
   done
@@ -91,8 +93,37 @@ crop() {
   fi
 }
 
+# popover <src png> <frame json> <dst png> <scale>: the popover alone, cut out by its own shape (#1223). The crop is its
+# accessibility frame (attachFrame: points, top-left origin): the popover's window, whose glass body sits 13 pt in on
+# every side (the system's shadow room; the arrow hangs in the bottom 13). The alpha is that body (a rounded rect,
+# macOS 27's 19 pt corner) plus the arrow centred under it (10.5 pt tall, 1:1 sides from a 25 pt neck to a round tip,
+# filleted into the body; measured off the 2x capture), so the page draws the shadow and margin around the real shape.
+# Transparent outside; the glass inside keeps what it shows.
+popover() {
+  local src=$1 frame=$2 dst=$3 s=$4 x y w h geometry X Y W H body arrow
+  command -v magick > /dev/null || { echo "capture-marketing: a popover crop needs ImageMagick (brew install imagemagick)" >&2; exit 1; }
+  read -r x y w h <<< "$(plutil -extract x raw -o - "$frame") $(plutil -extract y raw -o - "$frame") \
+$(plutil -extract width raw -o - "$frame") $(plutil -extract height raw -o - "$frame")"
+  # Pixels, then the mask's two drawing commands (points x scale; pixel centres, so a shape's far edge is -1).
+  geometry=$(awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" -v s="$s" 'BEGIN {
+    X = int(x * s + 0.5); Y = int(y * s + 0.5); W = int(w * s + 0.5); H = int(h * s + 0.5)
+    m = 13 * s; r = 19 * s; b = H - m; c = W / 2
+    printf "%d %d %d %d\n", X, Y, W, H
+    printf "roundrectangle %.2f,%.2f %.2f,%.2f %.2f,%.2f\n", m, m, W - m - 1, b - 1, r, r
+    printf "path %cM %.2f,%.2f Q %.2f,%.2f %.2f,%.2f L %.2f,%.2f Q %.2f,%.2f %.2f,%.2f L %.2f,%.2f Q %.2f,%.2f %.2f,%.2f Z%c\n", 39,
+      c - 17 * s, b - 1, c - 13.5 * s, b - 1, c - 12.5 * s, b + 0.5 * s, c - 2.5 * s, b + 9.5 * s, c, b + 11.5 * s,
+      c + 2.5 * s, b + 9.5 * s, c + 12.5 * s, b + 0.5 * s, c + 13.5 * s, b - 1, c + 17 * s, b - 1, 39
+  }')
+  read -r X Y W H <<< "$(sed -n 1p <<< "$geometry")"
+  body=$(sed -n 2p <<< "$geometry")
+  arrow=$(sed -n 3p <<< "$geometry")
+  magick "$src" -crop "${W}x${H}+${X}+${Y}" +repage \
+    \( -size "${W}x${H}" xc:black -fill white -draw "$body" -draw "$arrow" -blur 0x0.6 \) \
+    -alpha off -compose copyopacity -composite "$dst"
+}
+
 write_site() { # write_site <raw dir> <prefix mac|ios>
-  local raw=$1 prefix=$2 count i name source rect scale appearance src tmp
+  local raw=$1 prefix=$2 count i name source rect scale appearance src tmp frame
   count=$(value "site.$prefix")
   mkdir -p "$site"
   tmp=$(mktemp -d)
@@ -106,6 +137,11 @@ write_site() { # write_site <raw dir> <prefix mac|ios>
       if plutil -extract "site.$prefix.$i.rect" raw -o - "$config" > /dev/null 2>&1; then
         crop "$src" "$tmp/crop.png" "$(value "site.$prefix.$i.rect.0")" "$(value "site.$prefix.$i.rect.1")" \
           "$(value "site.$prefix.$i.rect.2")" "$(value "site.$prefix.$i.rect.3")" "$scale"
+        src="$tmp/crop.png"
+      elif plutil -extract "site.$prefix.$i.popover" raw -o - "$config" > /dev/null 2>&1; then
+        frame="$raw/$prefix-$(value "site.$prefix.$i.popover")-$appearance.json"
+        [[ -f "$frame" ]] || { echo "capture-marketing: missing frame $frame" >&2; exit 1; }
+        popover "$src" "$frame" "$tmp/crop.png" "$scale"
         src="$tmp/crop.png"
       fi
       cwebp -quiet -q 92 -m 6 "$src" -o "$site/$name-$appearance.webp"

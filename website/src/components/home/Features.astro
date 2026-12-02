@@ -14,6 +14,9 @@ interface Card {
   span: 'wide' | 'narrow' | 'half';
   /** Corner radius of the captured surface (CSS px at `width`): a panel's own corner, or a crop's cut edge. */
   radius: number;
+  /** A popover cut out by its own shape (transparent around it, `popover` in captures.json): it floats on the stage
+   * with a drop shadow that follows its shape and arrow, no corner mask. */
+  floating?: boolean;
 }
 
 const cards: Card[] = [
@@ -63,7 +66,8 @@ const cards: Card[] = [
     capture: 'mac-hosts',
     width: 300,
     span: 'wide',
-    radius: 22,
+    radius: 0,
+    floating: true,
   },
 ];
 ---
@@ -87,7 +91,7 @@ const cards: Card[] = [
               <p>{card.text}</p>
             </div>
             <div class="stage">
-              <div class="crop" style={`--cw:${card.width}px;--cr:${card.radius / card.width}`}>
+              <div class:list={['crop', { floating: card.floating }]} style={`--cw:${card.width}px;--cr:${card.radius / card.width}`}>
                 <Capture name={card.capture} alt="" width={card.width} />
               </div>
             </div>
@@ -208,6 +212,21 @@ const cards: Card[] = [
         0 0 0 0.5px rgba(255, 255, 255, 0.12),
         0 1px 2px rgba(0, 0, 0, 0.3),
         0 10px 24px -14px rgba(0, 0, 0, 0.6);
+    }
+  }
+
+  /* A popover cutout: the system's own shape (corners, arrow) is the image's alpha, so the shadow is a drop shadow
+     that follows it, as macOS draws a popover's. */
+  .crop.floating :global(img) {
+    border-radius: 0;
+    box-shadow: none;
+    filter: drop-shadow(0 0 0.5px rgba(8, 40, 42, 0.3)) drop-shadow(0 12px 22px rgba(8, 40, 42, 0.2));
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .crop.floating :global(img) {
+      box-shadow: none;
+      filter: drop-shadow(0 0 0.5px rgba(0, 0, 0, 0.8)) drop-shadow(0 12px 24px rgba(0, 0, 0, 0.55));
     }
   }
 

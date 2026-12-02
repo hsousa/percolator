@@ -25,8 +25,8 @@ struct BuildStateTests {
     /// Matches `xcodebuild -showBuildSettings` OBJROOT for that path (`scripts/tests/test-xcslot-cold.sh` checks it live).
     @Test func derivedDataHashMatchesXcode() {
         #expect(
-            BuildState.derivedDataHash("/Users/hsousa/Code/personal/percolator/.claude/worktrees/ptr-3/apps/mac/Percolator.xcodeproj")
-                == "fpxubckwmzdfnkeeuxrgwyzdjjdt"
+            BuildState.derivedDataHash("/tmp/percolator-example/apps/mac/Percolator.xcodeproj")
+                == "bllpelcpgkoafpdwkcgaiwaocxdo"
         )
         #expect(BuildState.derivedDataHash("/a").count == 28)
         #expect(BuildState.derivedDataHash("/a").allSatisfy { ("a"..."z").contains($0) })

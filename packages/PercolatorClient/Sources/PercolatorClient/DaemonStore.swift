@@ -836,6 +836,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         return cleansNames ? RemoteNames.clean(response) : response
     }
 
+    /// `send` for a request the person waits on (#989): the link is checked beside it (`checkLink`), so a silently dead
+    /// one is closed and the request fails (`connectionClosed`, or the transport's own error) within the check's deadline
+    /// instead of hanging until the transport watchdog ends it. The check isn't cancelled with the request (one runs at a
+    /// time: it may guard another request too). Background requests use plain `send` (no ping each).
+    func sendChecked(_ request: Request) async throws -> Response {
+        guard link != nil else { throw ClientError.connectionClosed }
+        Task { await checkLink() }
+        return try await send(request)
+    }
+
     @discardableResult
     public func addProject(path: String) async throws -> Project {
         guard case .project(let project) = try await send(.projectAdd(ProjectAddParams(path: path))) else { throw ClientError.unexpectedResponse }
@@ -1259,7 +1269,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Sets the agent's own overrides (all-nil clears them). The answer is the updated agent, upserted into its session
     /// like `setSessionAccount`'s; the daemon's `sessionUpserted` event carries the same value.
     public func setAgentSettings(_ agentID: AgentID, _ settings: AgentSettings) async throws {
-        guard case .agent(let agent) = try await send(.agentSetSettings(SetAgentSettingsParams(agentID: agentID, settings: settings))) else { throw ClientError.unexpectedResponse }
+        guard case .agent(let agent) = try await sendChecked(.agentSetSettings(SetAgentSettingsParams(agentID: agentID, settings: settings))) else { throw ClientError.unexpectedResponse }
         replace(agent)
     }
 
@@ -1267,7 +1277,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// session like `setAgentSettings`'s; the daemon's `sessionUpserted` event carries the same value. A refusal throws.
     @discardableResult
     public func clearAgent(_ agentID: AgentID) async throws -> Agent {
-        guard case .agent(let agent) = try await send(.agentClear(AgentTarget(agentID: agentID))) else { throw ClientError.unexpectedResponse }
+        guard case .agent(let agent) = try await sendChecked(.agentClear(AgentTarget(agentID: agentID))) else { throw ClientError.unexpectedResponse }
         replace(agent)
         return agent
     }

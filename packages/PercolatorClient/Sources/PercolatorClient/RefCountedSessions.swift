@@ -202,7 +202,9 @@ extension RefCountedSessions where Key == AgentID, Session == AgentSession {
     /// Sessions that follow `store`'s current connection, each holding its session's topic while it runs (#226).
     public convenience init(store: DaemonStore, warmCapacity: Int = 0) {
         self.init(warmCapacity: warmCapacity) { agent in
-            AgentSession(agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }))
+            AgentSession(
+                agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }),
+                checkLink: { await store.checkLink() })
         }
     }
 }

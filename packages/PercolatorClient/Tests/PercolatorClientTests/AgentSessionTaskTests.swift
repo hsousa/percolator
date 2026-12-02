@@ -175,7 +175,7 @@ import Testing
         await waitUntil { session.phase == .live }
         connected.value = false
         #expect(await session.stopTask("a#r") == false)
-        #expect(session.failure == "Not connected to the daemon.")
+        #expect(session.failure == NotConnected.text(.task))
         #expect(session.stoppingTasks.isEmpty)
         await session.stop()
     }

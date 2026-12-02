@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 
@@ -9,6 +10,16 @@ import Testing
         #expect(ComposerState.canSend(text: "hi", isSending: false))
         #expect(!ComposerState.canSend(text: "  \n", isSending: false))
         #expect(!ComposerState.canSend(text: "hi", isSending: true))
+    }
+
+    /// #989: Retry shows beside a not-connected send failure only while there is something it can send.
+    @Test func retryIsOfferedForANotConnectedFailureWithSomethingToSend() {
+        let none = ComposerAttachments()
+        #expect(ComposerState.offersRetry(sendNotConnected: true, text: "hi", attachments: none, isSending: false))
+        #expect(!ComposerState.offersRetry(sendNotConnected: false, text: "hi", attachments: none, isSending: false))
+        #expect(!ComposerState.offersRetry(sendNotConnected: true, text: " ", attachments: none, isSending: false))
+        #expect(!ComposerState.offersRetry(sendNotConnected: true, text: "hi", attachments: none, isSending: true))
+        #expect(!ComposerState.offersRetry(sendNotConnected: true, text: "hi", attachments: none, isSending: false, isDisabled: true))
     }
 
     /// Text typed while a send was in flight stays, in the field and in the stored draft.

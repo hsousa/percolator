@@ -37,6 +37,15 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     private let holdStops = Mutex(false)
     private let queueError = Mutex<(any Error)?>(nil)
     private let taken = Mutex(QueueTaken(text: ""))
+    /// #989: a link that takes requests and never answers; `closeLink()` fails every held one (`connectionClosed` or the
+    /// given error). A held request whose caller is cancelled throws `CancellationError`.
+    private let silence = Mutex(Silence())
+    private struct Silence {
+        var on = false
+        var waiters: [Int: CheckedContinuation<Void, any Error>] = [:]
+        var nextID = 0
+        var held = 0
+    }
 
     var recorded: Recorded { state.withLock { $0 } }
     var follows: Int { followCount.withLock { $0 } }
@@ -55,6 +64,42 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     func failStops(with error: (any Error)?) { stopError.withLock { $0 = error } }
     /// While true, `stopTask` doesn't return (to test a stop in flight).
     func holdStops(_ hold: Bool) { holdStops.withLock { $0 = hold } }
+
+    /// Requests from now on are taken and never answered, until `closeLink()` (like a silently dead `DaemonClient`).
+    func goSilent() { silence.withLock { $0.on = true } }
+    /// Requests held by `goSilent()` so far.
+    var heldRequests: Int { silence.withLock { $0.held } }
+    /// The link is closed (a failed liveness check, the host removed): every held request throws `error`.
+    func closeLink(with error: any Error = ClientError.connectionClosed) {
+        let waiters = silence.withLock { state in
+            defer { state.waiters = [:]; state.on = false }
+            return Array(state.waiters.values)
+        }
+        for waiter in waiters { waiter.resume(throwing: error) }
+    }
+
+    /// A silent link holds the request until `closeLink()`, then throws like a closed `DaemonClient`.
+    private func answerOrHang() async throws {
+        guard silence.withLock({ $0.on }) else { return }
+        let id = silence.withLock { state in
+            defer { state.nextID += 1 }
+            return state.nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let resumeNow: (any Error)? = silence.withLock { state in
+                    if Task.isCancelled { return CancellationError() }
+                    guard state.on else { return ClientError.connectionClosed }
+                    state.waiters[id] = continuation
+                    state.held += 1
+                    return nil
+                }
+                if let resumeNow { continuation.resume(throwing: resumeNow) }
+            }
+        } onCancel: {
+            silence.withLock { $0.waiters.removeValue(forKey: id) }?.resume(throwing: CancellationError())
+        }
+    }
 
     func failQueueCalls(with error: (any Error)?) { queueError.withLock { $0 = error } }
     func takes(_ text: String, attachments: [PromptAttachment]? = nil) { taken.withLock { $0 = QueueTaken(text: text, attachments: attachments) } }
@@ -78,16 +123,19 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     }
 
     func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {
+        try await answerOrHang()
         if let error = sendError.withLock({ $0 }) { throw error }
         state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments); $0.declined.append(declining) }
     }
 
     func interrupt(_ agent: AgentID) async throws {
+        try await answerOrHang()
         if let error = sendError.withLock({ $0 }) { throw error }
         state.withLock { $0.interrupts += 1 }
     }
 
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {
+        try await answerOrHang()
         state.withLock { $0.responses.append(requestID) }
         while holdResponds.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
         if let error = sendError.withLock({ $0 }) ?? respondError.withLock({ $0 }) { throw error }
@@ -105,6 +153,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     }
 
     func stopTask(agent: AgentID, taskID: String) async throws {
+        try await answerOrHang()
         state.withLock { $0.stops.append(taskID) }
         while holdStops.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(1)) }
         if let error = stopError.withLock({ $0 }) { throw error }
@@ -117,6 +166,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
     }
 
     func queueSendNow(agent: AgentID, id: String) async throws {
+        try await answerOrHang()
         state.withLock { $0.queueCalls.append("sendNow:\(id)") }
         if let error = queueError.withLock({ $0 }) { throw error }
     }

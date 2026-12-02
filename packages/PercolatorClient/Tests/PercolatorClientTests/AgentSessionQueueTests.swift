@@ -111,7 +111,7 @@ import Testing
     func withoutAConnectionTakeFails() async {
         let session = AgentSession(agent: Self.agent, source: { nil })
         #expect(await session.takeQueued("a") == nil)
-        #expect(session.failure == "Not connected to the daemon.")
+        #expect(session.failure == NotConnected.text(.queue))
         #expect(await session.sendNow("a") == false)
     }
 }

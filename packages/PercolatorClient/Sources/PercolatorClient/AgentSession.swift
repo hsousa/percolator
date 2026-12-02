@@ -54,7 +54,13 @@ public final class AgentSession {
     public private(set) var slashCommands: [String] = []
     public private(set) var phase: Phase = .loading
     /// The last failed intent (prompt, interrupt, respond), cleared by the next success.
-    public private(set) var failure: String?
+    public private(set) var failure: String? {
+        didSet { sendNotConnected = false }
+    }
+    /// `failure` is a send that failed because the host isn't linked (`NotConnected`, #989): the composer offers Retry
+    /// (it sends what came back). Never for other intents (Retry would send the composer's text). Any other write of
+    /// `failure` clears it.
+    public private(set) var sendNotConnected = false
     /// Requests with a `respond` in flight: the UI disables their buttons, and a second respond is dropped.
     public private(set) var respondingTo: Set<String> = []
     /// What the person answered in this session (#941), for the marks on the answered calls' rows. In memory only.
@@ -103,6 +109,8 @@ public final class AgentSession {
     public func conversationChanges(since revision: Int) -> ConversationChanges? { journal.changes(since: revision) }
 
     @ObservationIgnored private let provider: @MainActor () -> (any AgentConversationSource)?
+    /// Checks the connection's link answers (`DaemonStore.checkLink`), run beside each intent (#989).
+    @ObservationIgnored let linkCheck: @MainActor () async -> Void
     @ObservationIgnored private let flushInterval: Duration
     @ObservationIgnored private let backoff: Backoff
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
@@ -132,9 +140,11 @@ public final class AgentSession {
         backoff: Backoff = .standard,
         stopTimeout: Duration = .seconds(10),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        topic: SessionTopic? = nil
+        topic: SessionTopic? = nil,
+        checkLink: @escaping @MainActor () async -> Void = {}
     ) {
         hold = TopicHold(topic)
+        linkCheck = checkLink
         self.stopTimeout = stopTimeout
         agentID = agent
         provider = source
@@ -203,7 +213,7 @@ public final class AgentSession {
             id: id, text: text, parentToolUseID: nil, attachments: attachments.isEmpty ? nil : attachments)
         // `info` is the client's, for the row above: the daemon fills its own.
         let wire = attachments.map { PromptAttachment(number: $0.number, id: $0.id) }
-        let sent = await perform { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
+        let sent = await perform(.message) { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
         if !sent, sending?.id == id { sending = nil }
         return sent
     }
@@ -225,26 +235,26 @@ public final class AgentSession {
     }
 
     public func interrupt() async {
-        _ = await perform { try await $0.interrupt(self.agentID) }
+        _ = await perform(.interrupt) { try await $0.interrupt(self.agentID) }
     }
 
     /// Starts a queued prompt now (the daemon interrupts the turn). False (with `failure` set) if refused; `notFound` (it
     /// already left the queue) is false but not a failure.
     @discardableResult
     public func sendNow(_ id: String) async -> Bool {
-        await perform(ignoring: .notFound) { try await $0.queueSendNow(agent: self.agentID, id: id) }
+        await perform(.queue, ignoring: .notFound) { try await $0.queueSendNow(agent: self.agentID, id: id) }
     }
 
     /// Drops a queued prompt. `notFound` (it already left the queue) is not a failure.
     public func cancelQueued(_ id: String) async {
-        _ = await perform(ignoring: .notFound) { try await $0.queueCancel(agent: self.agentID, id: id) }
+        _ = await perform(.queue, ignoring: .notFound) { try await $0.queueCancel(agent: self.agentID, id: id) }
     }
 
     /// Removes a queued prompt and returns its text and attachments for the composer. Nil if it already left the queue
     /// (silent) or the call failed (`failure` set).
     public func takeQueued(_ id: String) async -> QueueTaken? {
         var taken: QueueTaken?
-        _ = await perform(ignoring: .notFound) { taken = try await $0.queueTake(agent: self.agentID, id: id) }
+        _ = await perform(.queue, ignoring: .notFound) { taken = try await $0.queueTake(agent: self.agentID, id: id) }
         return taken
     }
 
@@ -255,7 +265,7 @@ public final class AgentSession {
         guard respondingTo.insert(requestID).inserted else { return false }
         defer { respondingTo.remove(requestID) }
         let toolUseID = conversation.pendingRequests.first { $0.id == requestID }?.toolUseID
-        let sent = await perform(ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
+        let sent = await perform(.answer, ignoring: .notFound) { try await $0.respond(to: requestID, decision: decision, agent: self.agentID) }
         if sent { decisions.recordTool(toolUseID: toolUseID, decision: decision) }
         return sent
     }
@@ -289,7 +299,7 @@ public final class AgentSession {
     @discardableResult
     public func stopTask(_ key: String) async -> Bool {
         guard let task = tasks.first(where: { $0.key == key }), task.isRunning, stoppingTasks.insert(key).inserted else { return false }
-        let accepted = await perform(ignoring: .notFound) { try await $0.stopTask(agent: self.agentID, taskID: task.id) }
+        let accepted = await perform(.task, ignoring: .notFound) { try await $0.stopTask(agent: self.agentID, taskID: task.id) }
         if accepted { expireStopMark(key) } else { stoppingTasks.remove(key) }
         return accepted
     }
@@ -339,13 +349,19 @@ public final class AgentSession {
         }
     }
 
+    /// Runs one intent on the current connection. No connection fails at once; a link that takes the request and never
+    /// answers is checked beside it (`linkCheck`, #989), so a silently dead one is closed and the request fails within
+    /// the check's deadline instead of the transport watchdog's. The check is never cancelled with its request:
+    /// `checkLink` runs one at a time, so it may be guarding another intent's request too. Nothing is ever retried here.
     private func perform(
-        ignoring ignored: ProtocolError.Code? = nil, _ operation: (any AgentConversationSource) async throws -> Void
+        _ intent: NotConnected.Intent, ignoring ignored: ProtocolError.Code? = nil,
+        _ operation: (any AgentConversationSource) async throws -> Void
     ) async -> Bool {
         guard let source = provider() else {
-            failure = "Not connected to the daemon."
+            fail(intent, lost: false)
             return false
         }
+        Task { await linkCheck() }
         do {
             try await operation(source)
             failure = nil
@@ -353,16 +369,33 @@ public final class AgentSession {
         } catch let error as ProtocolError where error.code == ignored {
             failure = nil
             return false
+        } catch let error as ProtocolError {
+            lastSendError = error
+            // #561: this window isn't verified as the person; the daemon's sentence doesn't say how to fix it.
+            failure = error.code == .personRequired ? PersonVerification.refusal : error.message
+            return false
+        } catch let error where Self.lostConnection(error) {
+            fail(intent, lost: true)
+            return false
         } catch {
-            lastSendError = error as? ProtocolError
-            if let error = error as? ProtocolError, error.code == .personRequired {
-                // #561: this window isn't verified as the person; the daemon's sentence doesn't say how to fix it.
-                failure = PersonVerification.refusal
-            } else {
-                failure = (error as? ProtocolError)?.message ?? String(describing: error)
-            }
+            lastSendError = nil
+            failure = String(describing: error)
             return false
         }
+    }
+
+    /// The link went away under the request: `connectionClosed`, or whatever ended the transport (`DaemonClient` fails
+    /// pending requests with it, e.g. `WebSocketTransportError.silent` from a failed liveness check). Not the client's
+    /// other errors nor a cancellation.
+    private static func lostConnection(_ error: any Error) -> Bool {
+        if let error = error as? ClientError { return error == .connectionClosed }
+        return !(error is CancellationError)
+    }
+
+    private func fail(_ intent: NotConnected.Intent, lost: Bool) {
+        lastSendError = nil
+        failure = NotConnected.text(intent, lost: lost)
+        sendNotConnected = intent == .message
     }
 
     // MARK: Stream

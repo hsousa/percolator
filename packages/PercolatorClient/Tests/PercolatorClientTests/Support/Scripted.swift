@@ -19,6 +19,9 @@ final class ScriptedLink: DaemonLink, Sendable {
     private let aliveFlag = Mutex(true)
     private let checkCounter = Mutex(0)
     private let checkHoldBox = Mutex<Hold?>(nil)
+    /// #989: requests taken and never answered until the link drops or closes (then `connectionClosed`).
+    private let silentFlag = Mutex(false)
+    private let silentWaiters = Mutex<(ended: Bool, nextID: Int, waiters: [Int: CheckedContinuation<Void, Never>])>((false, 0, [:]))
 
     /// `beforeAnswering` runs after the responder chose its answer and before it is returned (to let events overtake it).
     /// `closeHold` keeps `close()` suspended (after `closed` turns true) until the test releases it. `throwsAfterDrop`: a
@@ -71,12 +74,33 @@ final class ScriptedLink: DaemonLink, Sendable {
     /// The connection is lost: the event stream ends.
     func drop() {
         droppedFlag.withLock { $0 = true }
+        endSilence()
         continuation.finish()
         finishNotifications()
     }
 
     func request(_ request: Request) async throws -> Response {
         recorded.withLock { $0.append(request) }
+        if silentFlag.withLock({ $0 }) {
+            // Held until the link drops or closes; a cancelled caller is let go (it then throws like a closed link).
+            let id = silentWaiters.withLock { state in
+                defer { state.nextID += 1 }
+                return state.nextID
+            }
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    let resumeNow = silentWaiters.withLock { state in
+                        if state.ended || Task.isCancelled { return true }
+                        state.waiters[id] = continuation
+                        return false
+                    }
+                    if resumeNow { continuation.resume() }
+                }
+            } onCancel: {
+                silentWaiters.withLock { $0.waiters.removeValue(forKey: id) }?.resume()
+            }
+            throw ClientError.connectionClosed
+        }
         let response = responder(request)
         await beforeAnswering(request)
         if throwsAfterDrop, droppedFlag.withLock({ $0 }) { throw ClientError.connectionClosed }
@@ -85,9 +109,21 @@ final class ScriptedLink: DaemonLink, Sendable {
 
     func close() async {
         closeCounter.withLock { $0 += 1 }
+        endSilence()
         await closeHold?.arrive()
         continuation.finish()
         finishNotifications()
+    }
+
+    /// From now on requests are taken and never answered, until the link drops or closes (#989: silently dead).
+    func goSilent() { silentFlag.withLock { $0 = true } }
+
+    private func endSilence() {
+        let waiters = silentWaiters.withLock { state in
+            defer { state.ended = true; state.waiters = [:] }
+            return Array(state.waiters.values)
+        }
+        for waiter in waiters { waiter.resume() }
     }
 
     // MARK: Notifications (`DaemonClient+Notifications.swift` semantics)

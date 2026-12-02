@@ -435,6 +435,7 @@ import Testing
         await draft.composerAgent.interrupt()
         #expect(draft.composerAgent.slashCommands.isEmpty && draft.composerAgent.failure == nil)
         #expect(draft.composerAgent.pendingRequestID == nil)
+        #expect(!draft.composerAgent.sendNotConnected, "creating has no link failure of its own: no Retry")
     }
 
     /// The composer's commands are those an agent of the picked provider in the project would have; a provider without

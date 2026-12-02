@@ -394,6 +394,7 @@ import PercolatorProtocol
     var agentID: AgentID { Self.agentID }
     var slashCommands: [String] { [] }
     var failure: String? { nil }
+    var sendNotConnected: Bool { false }
     var pendingRequestID: String? { nil }
 
     func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {

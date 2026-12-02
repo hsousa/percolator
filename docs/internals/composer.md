@@ -64,3 +64,5 @@ Match tier (`PaletteMatcher`, shared with ⌘K; own `boundaries`), then host usa
 
 ## Sending
 A draft empties as its send starts (`ComposerDraft.Hooks.clearsOnSend`; New Session alone keeps its draft until the session exists); nothing is persisted or released until the send succeeds, and a refusal brings text and chips back. The transcript draws `AgentSession.sending` faded (`.sending` row) until the conversation holds a new prompt or queued prompt; its landed row doesn't spring again. The spinner is only for a press waiting on uploads (`showsProgress`).
+
+Not connected (#989): no link, or the link closed under the send (the link check beside every intent, `docs/internals/link-liveness.md`), refuses with `NotConnected.text(.message, lost:)` (`lost`: it went out, so it may have landed: "may not have been sent") and `AgentSession.sendNotConnected` (sends only: other intents' Retry would send the composer's text); text and chips come back like any refusal. The failure label then shows Retry (`ComposerState.offersRetry`, id `composer-retry`) = the composer's Send of what came back. Nothing resends on its own (no offline queue).

@@ -28,6 +28,13 @@ enum ComposerState {
         return ComposerAttachmentFlow.press(text, attachments: attachments) != .none
     }
 
+    /// Retry beside a send that failed not connected (#989): whenever Send could go (it sends what the refusal put back).
+    static func offersRetry(
+        sendNotConnected: Bool, text: String, attachments: ComposerAttachments, isSending: Bool, isDisabled: Bool = false
+    ) -> Bool {
+        sendNotConnected && canSend(text: text, attachments: attachments, isSending: isSending, isDisabled: isDisabled)
+    }
+
     /// A text change dismisses the notice, except an emptied field (sent) and the change the notice came with (`heldFor`:
     /// the text an attach or Edit left, raised together with its notice).
     static func dismissesNotice(newText: String, heldFor: String?) -> Bool { !newText.isEmpty && newText != heldFor }
@@ -99,6 +106,8 @@ enum ComposerState {
     var agentID: AgentID { get }
     var slashCommands: [String] { get }
     var failure: String? { get }
+    /// `failure` is a send that failed because the host isn't linked (#989): the composer offers Retry.
+    var sendNotConnected: Bool { get }
     /// The request a message typed now would decline (#930), read when Send is pressed.
     var pendingRequestID: String? { get }
     /// True when it was sent (the composer then empties a text that still holds it).
@@ -340,6 +349,12 @@ struct Composer: View {
             }
     }
 
+    /// Retry beside a send that failed not connected (#989).
+    private var offersRetry: Bool {
+        ComposerState.offersRetry(
+            sendNotConnected: session.sendNotConnected, text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled)
+    }
+
     /// The glass bubble: notice, failure, attachment strip, field, then the toolbar row.
     private func capsule(slashAnchor: Int?) -> some View {
         dropHandling(VStack(alignment: .leading, spacing: ComposerMetrics.inputGap) {
@@ -348,7 +363,15 @@ struct Composer: View {
                     .transition(.opacity)
             }
             if let failure = session.failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
+                HStack(spacing: Spacing.s) {
+                    Label(failure, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.statusError)
+                    if offersRetry {
+                        Button(String(localized: "Retry", bundle: #bundle)) { send() }
+                            .buttonStyle(.bordered).controlSize(.small)
+                            .accessibilityIdentifier("composer-retry")
+                            .transition(.opacity)
+                    }
+                }
             }
             if let input = attachmentsInput, !attachments.isEmpty {
                 AttachmentStrip(
@@ -374,6 +397,7 @@ struct Composer: View {
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: isTurnActive)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsSendWhileBusy)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: attachments.isEmpty)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: offersRetry)
         .overlay { dropTarget }
         .overlay {
             if dropTargeted {

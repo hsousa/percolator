@@ -1,0 +1,1 @@
+FIXED mac,ios: Sending a message, stopping a turn or changing the queue while the host is unreachable no longer hangs: it fails within seconds with "Not connected" (or "Lost the connection" when the message may have gone), the text and attachments come back in the composer, and a Retry button sends them again. (#989)

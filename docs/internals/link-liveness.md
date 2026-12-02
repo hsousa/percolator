@@ -10,5 +10,6 @@
 
 ## Client
 - `DaemonClient.checkAlive()` (nonisolated) -> `DaemonLink.checkAlive()` -> `DaemonStore.checkLink()`: a false answer with the same `linkGeneration` sets `skipNextBackoff` and closes the link; the run loop sees its events end and redials without sleeping. The flag is spent once and cleared by `adopt` and `stop()`.
+- Person intents (#989): `AgentSession.perform` (via the registry's `checkLink`) and `DaemonStore.sendChecked` start `checkLink()` beside the request, never cancelled with it (one check runs at a time: it may guard another request); a dead link fails the request (`connectionClosed`, or the transport's own error, e.g. `.silent`) within `probeDeadline` instead of the 30-45 s watchdog. `AgentSession` reads any non-protocol, non-client error as a lost connection.
 - The loop's backoff sleep runs in `backoffNap`; `reconnectNow()` cancels it (the loop tells a woken nap from its own cancellation by `Task.isCancelled`).
 - `HostsLifecycle(hosts:paths:wakes:)`: unsatisfied -> satisfied reconnects the unconnected and checks the connected; an interface appearing checks connected links; an interface lost reconnects all (unchanged); a wake checks connected links and `reconnectNow()`s the rest. Mac: `AppModel.start` builds it with `NSWorkspace.didWakeNotification` (not under UI tests); iOS passes no wakes (foreground reconnects).

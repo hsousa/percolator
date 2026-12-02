@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import Synchronization
 import Testing
 
 @testable import PercolatorUI
@@ -46,6 +47,32 @@ import Testing
         }
         #expect(leased == [Self.agent])
         #expect(sessions.existing(Self.agent) == nil, "released after the send")
+    }
+
+    /// #989: a send while the host isn't linked comes back (text and items) with the session's not-connected failure, so
+    /// the composer offers Retry; Retry (Send of what came back) once linked goes and clears it.
+    @Test func aNotConnectedSendComesBackAndRetrySendsItOnceLinked() async {
+        let source = QuestionDraftBindingTests.Source()
+        let linked = Mutex(false)
+        let session = AgentSession(agent: Self.agent, source: { linked.withLock { $0 } ? source : nil })
+        let sessions = AgentSessionRegistry { _ in session }
+        var attachments = ComposerAttachments()
+        let token = UploadToken()
+        _ = attachments.add(name: "a", kind: .image, size: 1, token: token)
+        attachments.apply([token: .ready(ComposerDraftTests.info)])
+        let uploads = AttachmentUploads(agent: Self.agent, transport: { GatedAttachmentTransport() })
+        let prompt = "x [Image #1]"
+        let draft = ComposerDraft(text: prompt, attachments: attachments, uploads: uploads, hooks: Self.hooks(Recorded(), sessions: sessions))
+        #expect(await draft.send(prompt, attachments: attachments.outgoing(prompt)) == false)
+        #expect(draft.text == prompt)
+        #expect(draft.attachments.items.map(\.number) == [1])
+        #expect(session.failure == NotConnected.text(.message))
+        #expect(ComposerState.offersRetry(
+            sendNotConnected: session.sendNotConnected, text: draft.text, attachments: draft.attachments, isSending: draft.isBusy))
+        linked.withLock { $0 = true }
+        #expect(await draft.send(draft.text, attachments: draft.attachments.outgoing(draft.text)))
+        #expect(draft.text == "" && draft.attachments.isEmpty)
+        #expect(session.failure == nil && !session.sendNotConnected)
     }
 
     @Test func aStoreAddsDerive() {

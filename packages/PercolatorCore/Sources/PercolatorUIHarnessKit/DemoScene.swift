@@ -154,7 +154,7 @@ extension FixtureDaemon {
                 let tint = UpdateProjectSettingParams(projectID: added.id, key: .tint, user: .set(.string(project.tint)))
                 if case .failure(let error) = try await client.request(.projectUpdateSetting(tint)) { throw error }
                 for session in project.sessions where session.parent == nil {
-                    let workspace: WorkspaceRequest = session.workspace == .root ? .root : .newWorktree(branch: session.name, baseRef: nil)
+                    let workspace: WorkspaceRequest = session.workspace == .root ? .root : .newWorktree(branch: session.branch, baseRef: nil)
                     let params = SessionCreateParams(projectID: added.id, name: session.name, workspace: workspace)
                     guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {
                         throw FixtureError.unexpectedResponse("session.create \(session.name)")

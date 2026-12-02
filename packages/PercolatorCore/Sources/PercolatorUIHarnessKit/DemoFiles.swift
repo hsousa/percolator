@@ -22,7 +22,7 @@ enum DemoFiles {
         return files
     }
 
-    /// `HonkEngine.swift`: the line the raise-honk-limit-to-11 turn's Edit changes (`maxHonk`).
+    /// `HonkEngine.swift`: the line the Raise the Honk Limit to 11 turn's Edit changes (`maxHonk`).
     static func honkEngine(maxHonk: Int) -> String {
         "struct HonkEngine {\n    static let maxHonk = \(maxHonk)\n}\n"
     }

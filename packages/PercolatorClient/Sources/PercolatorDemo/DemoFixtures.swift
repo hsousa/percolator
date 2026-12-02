@@ -48,7 +48,7 @@ struct DemoFixtures {
     private func path(of session: DemoWorld.Session, in project: DemoWorld.Project) -> String {
         switch session.workspace {
         case .root: Self.rootPath(project)
-        case .worktree: "/Users/demo/.percolator/worktrees/\(Self.slug(project.name))/\(session.name)"
+        case .worktree: "/Users/demo/.percolator/worktrees/\(Self.slug(project.name))/\(Self.slug(session.name))"
         }
     }
 
@@ -109,7 +109,7 @@ struct DemoFixtures {
             id: sessionID(session.name), projectID: projectID(project.name), name: session.name,
             workspace: session.workspace == .root
                 ? Workspace.root
-                : Workspace.worktree(path: path(of: session, in: project), branch: session.name, baseRef: "main", owned: true),
+                : Workspace.worktree(path: path(of: session, in: project), branch: Self.slug(session.name), baseRef: "main", owned: true),
             status: status, agents: [agent], terminals: terminals,
             createdAt: now.addingTimeInterval(-7200 - Double(index) * 600), lastActivityAt: now.addingTimeInterval(lastActivity),
             unread: session.turn != nil && status == .idle && session.unread == true,

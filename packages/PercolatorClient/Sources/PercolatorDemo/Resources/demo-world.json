@@ -17,11 +17,11 @@
           "kind": "iosApp",
           "sessions": [
             {
-              "name": "fix-alarm-drift-after-dst",
+              "name": "Fix Alarm Drift After DST",
               "workspace": "root"
             },
             {
-              "name": "raise-honk-limit-to-11",
+              "name": "Raise the Honk Limit to 11",
               "workspace": "worktree",
               "turn": {
                 "prompt": "The goose isn't loud enough. Take the honk level to 11 and make the goose bigger.",
@@ -60,19 +60,19 @@
               }
             },
             {
-              "name": "shame-snooze-button",
+              "name": "Shame the Snooze Button",
               "workspace": "worktree",
-              "parent": "raise-honk-limit-to-11",
+              "parent": "Raise the Honk Limit to 11",
               "turn": {
                 "prompt": "Shame the snooze button a little, then push the branch.",
                 "approval": {
-                  "command": "git push origin shame-snooze-button",
-                  "description": "Push shame-snooze-button to origin"
+                  "command": "git push origin shame-the-snooze-button",
+                  "description": "Push shame-the-snooze-button to origin"
                 }
               }
             },
             {
-              "name": "watch-wing-flap-haptics",
+              "name": "Wing-Flap Watch Haptics",
               "workspace": "worktree",
               "unread": true,
               "turn": {
@@ -87,11 +87,11 @@
           "tint": "#1C7ED6",
           "sessions": [
             {
-              "name": "audit-api-error-responses",
+              "name": "Audit API Error Responses",
               "workspace": "root"
             },
             {
-              "name": "lost-pigeon-delivery-limits",
+              "name": "Lost Pigeon Delivery Limits",
               "workspace": "worktree",
               "turn": {
                 "prompt": "Add delivery limits for lost pigeons.",
@@ -112,7 +112,7 @@
               }
             },
             {
-              "name": "openapi-spec-for-routes",
+              "name": "OpenAPI Spec for Routes",
               "workspace": "worktree",
               "unread": true,
               "turn": {
@@ -121,9 +121,9 @@
               }
             },
             {
-              "name": "generate-client-stubs",
+              "name": "Generate Client Stubs",
               "workspace": "worktree",
-              "parent": "openapi-spec-for-routes",
+              "parent": "OpenAPI Spec for Routes",
               "turn": {
                 "prompt": "Generate typed client stubs from the new OpenAPI spec.",
                 "reply": "Typed Swift and TypeScript stubs are generated and compile cleanly."
@@ -151,7 +151,7 @@
           },
           "sessions": [
             {
-              "name": "persist-fern-feelings",
+              "name": "Persist Fern Feelings",
               "workspace": "root",
               "unread": true,
               "turn": {
@@ -160,7 +160,7 @@
               }
             },
             {
-              "name": "dark-mode-for-the-fern-page",
+              "name": "Dark Mode for the Fern Page",
               "workspace": "worktree",
               "turn": {
                 "prompt": "Give the fern page a dark mode that follows the system setting.",
@@ -174,11 +174,11 @@
           "tint": "#7048E8",
           "sessions": [
             {
-              "name": "tidy-sock-ledger-schema",
+              "name": "Tidy the Sock Ledger Schema",
               "workspace": "root"
             },
             {
-              "name": "match-odd-socks-by-colour",
+              "name": "Match Odd Socks by Colour",
               "workspace": "worktree",
               "turn": {
                 "prompt": "Match odd socks by colour and pattern, and list the lonely ones.",
@@ -186,7 +186,7 @@
               }
             },
             {
-              "name": "import-laundry-csv",
+              "name": "Import Laundry CSV",
               "workspace": "worktree",
               "turn": {
                 "prompt": "Import the laundry history from a CSV file.",
@@ -203,11 +203,11 @@
           "tint": "#495057",
           "sessions": [
             {
-              "name": "trim-shell-startup-time",
+              "name": "Trim Shell Startup Time",
               "workspace": "root"
             },
             {
-              "name": "speed-up-zsh-startup",
+              "name": "Speed Up Zsh Startup",
               "workspace": "worktree",
               "unread": true,
               "turn": {
@@ -228,7 +228,7 @@
     "awake": "I'm up"
   },
   "terminal": {
-    "session": "raise-honk-limit-to-11",
+    "session": "Raise the Honk Limit to 11",
     "lines": [
       "$ git log --oneline -3",
       "4f2c1a9 Teach the goose to honk on a schedule",
@@ -242,7 +242,7 @@
   "slotJobs": [
     {
       "label": "Goose Alarm test",
-      "session": "raise-honk-limit-to-11",
+      "session": "Raise the Honk Limit to 11",
       "state": "running",
       "lines": [
         "Testing GooseAlarm on iPhone 17 Pro",
@@ -251,30 +251,30 @@
     },
     {
       "label": "Pigeon Post build",
-      "session": "lost-pigeon-delivery-limits",
+      "session": "Lost Pigeon Delivery Limits",
       "state": "queued",
       "lines": []
     },
     {
       "label": "Sock Ledger test",
-      "session": "tidy-sock-ledger-schema",
+      "session": "Tidy the Sock Ledger Schema",
       "state": "queued",
       "lines": []
     }
   ],
   "diff": {
-    "session": "raise-honk-limit-to-11",
+    "session": "Raise the Honk Limit to 11",
     "image": "Resources/goose.png",
     "smallSize": 64,
     "bigSize": 192
   },
   "simulator": {
-    "session": "raise-honk-limit-to-11",
+    "session": "Raise the Honk Limit to 11",
     "project": "Goose Alarm",
     "bundleID": "com.example.GooseAlarm"
   },
   "browser": {
-    "session": "persist-fern-feelings"
+    "session": "Persist Fern Feelings"
   },
   "usage": {
     "fiveHour": {

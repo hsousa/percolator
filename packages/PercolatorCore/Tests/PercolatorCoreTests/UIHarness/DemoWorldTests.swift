@@ -17,23 +17,33 @@ import Testing
         #expect(world.projects.map(\.name) == ["Goose Alarm", "Pigeon Post API", "Plant Therapist", "Sock Ledger", "dotfiles"])
         #expect(world.hosts.local == "This MacBook Pro")
         #expect(world.hosts.remotes == ["Studio Mac", "mini-under-the-desk"])
-        #expect(world.session(named: "shame-snooze-button")?.parent == "raise-honk-limit-to-11")
-        #expect(world.session(named: "shame-snooze-button")?.turn?.approval?.command == "git push origin shame-snooze-button")
-        #expect(world.session(named: "lost-pigeon-delivery-limits")?.turn?.question?.question
+        #expect(world.session(named: "Shame the Snooze Button")?.parent == "Raise the Honk Limit to 11")
+        #expect(world.session(named: "Shame the Snooze Button")?.turn?.approval?.command == "git push origin shame-the-snooze-button")
+        #expect(world.session(named: "Lost Pigeon Delivery Limits")?.turn?.question?.question
             == "When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?")
-        #expect(world.session(named: "persist-fern-feelings")?.turn?.reply == "The fern's feelings are now persisted.")
+        #expect(world.session(named: "Persist Fern Feelings")?.turn?.reply == "The fern's feelings are now persisted.")
         #expect(world.sessions.filter { $0.unread == true }.map(\.name) == [
-            "watch-wing-flap-haptics", "openapi-spec-for-routes", "persist-fern-feelings", "speed-up-zsh-startup",
+            "Wing-Flap Watch Haptics", "OpenAPI Spec for Routes", "Persist Fern Feelings", "Speed Up Zsh Startup",
         ])
         #expect(world.slotJobs.map(\.label) == ["Goose Alarm test", "Pigeon Post build", "Sock Ledger test"])
         #expect(world.slotJobs.map(\.state) == [.running, .queued, .queued])
     }
 
-    /// The raise-honk-limit-to-11 turn's Read shows the base file and its Edit applies to it: what the scene leaves in the diff.
+    /// #1207: session names read as titles (Title Case, the way the namer titles a task), never kebab-case; the worktree branch is the kebab slug.
+    @Test func sessionNamesAreTitleCaseAndBranchesKebab() throws {
+        let world = try Self.world()
+        for session in world.sessions {
+            #expect(session.name.first?.isUppercase == true && session.name.contains(" ") && !session.name.contains("--"), "\(session.name)")
+            #expect(session.branch == session.branch.lowercased() && !session.branch.contains(" "), "\(session.name)")
+        }
+        #expect(world.session(named: "Raise the Honk Limit to 11")?.branch == "raise-the-honk-limit-to-11")
+    }
+
+    /// The Raise the Honk Limit to 11 turn's Read shows the base file and its Edit applies to it: what the scene leaves in the diff.
     @Test func theToolRunReadsAndEditsTheFilesTheRepoHolds() throws {
         let world = try Self.world()
         let project = try #require(world.project(named: "Goose Alarm"))
-        let turn = try #require(world.session(named: "raise-honk-limit-to-11")?.turn)
+        let turn = try #require(world.session(named: "Raise the Honk Limit to 11")?.turn)
         let base = DemoFiles.repo(project, world: world)
         let engine = try #require(base["Sources/HonkEngine.swift"].map { String(decoding: $0, as: UTF8.self) })
         let read = try #require(turn.steps?.first { $0.tool == "Read" })
@@ -64,7 +74,8 @@ import Testing
         switch label {
         case "version": world.version = 2
         case "tint": world.groups[0].projects[0].tint = "orange"
-        case "duplicate session": world.groups[1].projects[1].sessions[0].name = "raise-honk-limit-to-11"
+        case "duplicate session": world.groups[1].projects[1].sessions[0].name = "Raise the Honk Limit to 11"
+        case "duplicate branch slug": world.groups[1].projects[1].sessions[0].name = "raise the honk limit to 11!"
         case "duplicate project": world.groups[1].projects[1].name = "Goose Alarm"
         case "root not first": world.groups[0].projects[0].sessions.swapAt(0, 1)
         case "root a worktree": world.groups[0].projects[0].sessions[0].workspace = .worktree
@@ -77,13 +88,13 @@ import Testing
         case "a reply while waiting": world.groups[0].projects[0].sessions[2].turn?.reply = "Done."
         case "no reply": world.groups[0].projects[0].sessions[1].turn?.reply = nil
         case "two shapes":
-            let question = world.session(named: "lost-pigeon-delivery-limits")?.turn?.question
+            let question = world.session(named: "Lost Pigeon Delivery Limits")?.turn?.question
             world.groups[0].projects[0].sessions[2].turn?.question = question
         case "one option": world.groups[0].projects[1].sessions[1].turn?.question?.options.removeLast()
         case "a page without a webApp": world.groups[1].projects[0].kind = nil
         case "an unknown reference": world.terminal.session = "nowhere"
-        case "a simulator off its project": world.simulator.session = "lost-pigeon-delivery-limits"
-        case "a browser off a webApp": world.browser.session = "trim-shell-startup-time"
+        case "a simulator off its project": world.simulator.session = "Lost Pigeon Delivery Limits"
+        case "a browser off a webApp": world.browser.session = "Trim Shell Startup Time"
         case "a long slot label": world.slotJobs[0].label = String(repeating: "x", count: 65)
         case "an absolute diff image": world.diff.image = "/etc/goose.png"
         case "equal diff sizes": world.diff.bigSize = world.diff.smallSize
@@ -98,7 +109,7 @@ import Testing
     }
 
     @Test(arguments: [
-        "version", "tint", "duplicate session", "duplicate project", "root not first", "root a worktree", "usage past full", "usage never resets", "slash in a name",
+        "version", "tint", "duplicate session", "duplicate branch slug", "duplicate project", "root not first", "root a worktree", "usage past full", "usage never resets", "slash in a name",
         "unknown parent", "a child without a turn", "a quote in a prompt", "a reply while waiting", "no reply", "two shapes",
         "one option", "a page without a webApp", "an unknown reference", "a simulator off its project", "a browser off a webApp",
         "a long slot label", "an absolute diff image", "equal diff sizes", "honk past the max", "no groups",
@@ -132,7 +143,7 @@ import Testing
     }
 
     @Test func aToolRunTurnCallsEachToolThenReplies() throws {
-        let turn = try #require(try Self.world().session(named: "raise-honk-limit-to-11")?.turn)
+        let turn = try #require(try Self.world().session(named: "Raise the Honk Limit to 11")?.turn)
         let objects = try Self.objects(DemoTurns.lines(for: turn, id: "t"))
         #expect(objects.first?["subtype"] as? String == "init")
         let tools = objects.compactMap { object -> String? in
@@ -146,19 +157,19 @@ import Testing
     }
 
     @Test func anApprovalTurnAsksForItsCommandBeforeItEnds() throws {
-        let turn = try #require(try Self.world().session(named: "shame-snooze-button")?.turn)
+        let turn = try #require(try Self.world().session(named: "Shame the Snooze Button")?.turn)
         let objects = try Self.objects(DemoTurns.lines(for: turn, id: "t"))
         let ask = try #require(objects.firstIndex { $0["type"] as? String == "control_request" })
         let request = try #require(objects[ask]["request"] as? [String: Any])
         #expect(request["subtype"] as? String == "can_use_tool")
         #expect(request["tool_name"] as? String == "Bash")
-        #expect((request["input"] as? [String: Any])?["command"] as? String == "git push origin shame-snooze-button")
+        #expect((request["input"] as? [String: Any])?["command"] as? String == "git push origin shame-the-snooze-button")
         #expect(objects[(ask + 1)...].contains { $0["type"] as? String == "result" }, "the rest once answered")
         #expect(!objects[..<ask].contains { $0["type"] as? String == "result" })
     }
 
     @Test func aQuestionTurnAsksItsQuestionWithItsOptions() throws {
-        let turn = try #require(try Self.world().session(named: "lost-pigeon-delivery-limits")?.turn)
+        let turn = try #require(try Self.world().session(named: "Lost Pigeon Delivery Limits")?.turn)
         let objects = try Self.objects(DemoTurns.lines(for: turn, id: "t"))
         let request = try #require(objects.first { $0["type"] as? String == "control_request" }?["request"] as? [String: Any])
         #expect(request["tool_name"] as? String == "AskUserQuestion")

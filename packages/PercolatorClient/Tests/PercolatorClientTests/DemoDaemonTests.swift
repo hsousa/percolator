@@ -21,13 +21,13 @@ import PercolatorProtocol
         let store = await connected()
         #expect(store.projects.map(\.name) == ["Goose Alarm", "Pigeon Post API", "Plant Therapist", "Sock Ledger", "dotfiles"])
         #expect(store.sessions.count == 15)
-        #expect(session("raise-honk-limit-to-11", in: store)?.status == .running)
-        #expect(session("raise-honk-limit-to-11", in: store)?.terminals.count == 1)
-        #expect(session("shame-snooze-button", in: store)?.status == .waiting)
-        #expect(session("shame-snooze-button", in: store)?.agents.first?.pendingRequest?.detail == "Push shame-snooze-button to origin")
-        #expect(session("shame-snooze-button", in: store)?.parentID == fixtures.sessionID("raise-honk-limit-to-11"))
-        #expect(session("lost-pigeon-delivery-limits", in: store)?.agents.first?.pendingRequest?.kind == .question)
-        #expect(session("persist-fern-feelings", in: store)?.unread == true)
+        #expect(session("Raise the Honk Limit to 11", in: store)?.status == .running)
+        #expect(session("Raise the Honk Limit to 11", in: store)?.terminals.count == 1)
+        #expect(session("Shame the Snooze Button", in: store)?.status == .waiting)
+        #expect(session("Shame the Snooze Button", in: store)?.agents.first?.pendingRequest?.detail == "Push shame-the-snooze-button to origin")
+        #expect(session("Shame the Snooze Button", in: store)?.parentID == fixtures.sessionID("Raise the Honk Limit to 11"))
+        #expect(session("Lost Pigeon Delivery Limits", in: store)?.agents.first?.pendingRequest?.kind == .question)
+        #expect(session("Persist Fern Feelings", in: store)?.unread == true)
         let groups = store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.name } else { nil } }
         #expect(groups == ["Definitely Shipping in 2027", "Side Quests"])
         #expect(store.projects.first?.settings?.effectiveTint == "#E8590C")
@@ -37,11 +37,11 @@ import PercolatorProtocol
     @Test func answeringTheQuestionFinishesTheTurnWithTheAnswer() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let agent = fixtures.agentID("lost-pigeon-delivery-limits")
+        let agent = fixtures.agentID("Lost Pigeon Delivery Limits")
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         let answer = QuestionAnswer(question: "When a pigeon gets lost, should the delivery be refunded or retried with a new pigeon?", answer: "Refund")
-        let result = try await store.respondToPending(session: fixtures.sessionID("lost-pigeon-delivery-limits"), requestID: fixtures.requestID("lost-pigeon-delivery-limits"), decision: .answers([answer]))
+        let result = try await store.respondToPending(session: fixtures.sessionID("Lost Pigeon Delivery Limits"), requestID: fixtures.requestID("Lost Pigeon Delivery Limits"), decision: .answers([answer]))
         #expect(result == .sent)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
@@ -54,7 +54,7 @@ import PercolatorProtocol
         }
         #expect(resolution == .answered)
         #expect(texts.count == 1 && texts[0].contains("Refund"))
-        await waitUntil { session("lost-pigeon-delivery-limits", in: store)?.status == .idle }
+        await waitUntil { session("Lost Pigeon Delivery Limits", in: store)?.status == .idle }
         await store.stop()
     }
 
@@ -72,14 +72,14 @@ import PercolatorProtocol
     @Test func aPromptToTheMidTurnAgentFinishesItsOpenStepFirst() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let agent = fixtures.agentID("raise-honk-limit-to-11")
+        let agent = fixtures.agentID("Raise the Honk Limit to 11")
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hi", to: agent)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
         let streamed = await streamedTexts(events)
-        #expect(streamed.results.map(\.toolUseID) == [try #require(fixtures.openStep(forSession: "raise-honk-limit-to-11")).toolUseID])
+        #expect(streamed.results.map(\.toolUseID) == [try #require(fixtures.openStep(forSession: "Raise the Honk Limit to 11")).toolUseID])
         #expect(streamed.results.first?.content.contains("TEST SUCCEEDED") == true)
         #expect(streamed.texts == [DemoFixtures.cannedReply])
         await store.stop()
@@ -87,22 +87,22 @@ import PercolatorProtocol
 
     @Test func stopEndsTheMidTurnAgentAndIgnoresAnIdleOne() async throws {
         let store = await connected()
-        let agent = fixtures.agentID("raise-honk-limit-to-11")
+        let agent = fixtures.agentID("Raise the Honk Limit to 11")
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         _ = try await store.send(.agentInterrupt(AgentTarget(agentID: agent)))
         let streamed = await streamedTexts(events)
         #expect(streamed.results.map(\.isError) == [true])
         #expect(streamed.subtype == "error_during_execution")
-        await waitUntil { session("raise-honk-limit-to-11", in: store)?.status == .idle }
-        _ = try await store.send(.agentInterrupt(AgentTarget(agentID: fixtures.agentID("tidy-sock-ledger-schema"))))
-        #expect(session("tidy-sock-ledger-schema", in: store)?.status == .idle)
+        await waitUntil { session("Raise the Honk Limit to 11", in: store)?.status == .idle }
+        _ = try await store.send(.agentInterrupt(AgentTarget(agentID: fixtures.agentID("Tidy the Sock Ledger Schema"))))
+        #expect(session("Tidy the Sock Ledger Schema", in: store)?.status == .idle)
         await store.stop()
     }
 
     @Test func anAnswerThatDoesNotFitTheRequestIsRefused() async throws {
         let store = await connected()
-        for (name, decision) in [("lost-pigeon-delivery-limits", PermissionDecision.allow), ("shame-snooze-button", .answers([QuestionAnswer(question: "q", answer: "a")]))] {
+        for (name, decision) in [("Lost Pigeon Delivery Limits", PermissionDecision.allow), ("Shame the Snooze Button", .answers([QuestionAnswer(question: "q", answer: "a")]))] {
             do {
                 _ = try await store.send(.agentRespond(AgentRespondParams(agentID: fixtures.agentID(name), requestID: fixtures.requestID(name), decision: decision)))
                 Issue.record("expected a refusal for \(name)")
@@ -117,11 +117,11 @@ import PercolatorProtocol
     @Test func allowingAfterAPromptGivesOneReplyThatEndsTheTurn() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let agent = fixtures.agentID("shame-snooze-button")
+        let agent = fixtures.agentID("Shame the Snooze Button")
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hi", to: agent)
-        _ = try await store.respondToPending(session: fixtures.sessionID("shame-snooze-button"), requestID: fixtures.requestID("shame-snooze-button"), decision: .allow)
+        _ = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
         let streamed = await streamedTexts(events)
@@ -130,34 +130,34 @@ import PercolatorProtocol
     }
 
     @Test func requestsNameEveryWaitingSessionOnly() {
-        #expect(fixtures.request(forSession: "shame-snooze-button")?.toolName == "Bash")
-        #expect(fixtures.request(forSession: "lost-pigeon-delivery-limits")?.questions?.first?.options.count == 2)
-        #expect(fixtures.request(forSession: "raise-honk-limit-to-11") == nil)
-        #expect(fixtures.request(forSession: "fix-alarm-drift-after-dst") == nil)
+        #expect(fixtures.request(forSession: "Shame the Snooze Button")?.toolName == "Bash")
+        #expect(fixtures.request(forSession: "Lost Pigeon Delivery Limits")?.questions?.first?.options.count == 2)
+        #expect(fixtures.request(forSession: "Raise the Honk Limit to 11") == nil)
+        #expect(fixtures.request(forSession: "Fix Alarm Drift After DST") == nil)
         #expect(fixtures.request(forSession: "nobody") == nil)
     }
 
     @Test func allowingTheApprovalFinishesTheTurn() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let pushing = fixtures.sessionID("shame-snooze-button")
-        let result = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("shame-snooze-button"), decision: .allow)
+        let pushing = fixtures.sessionID("Shame the Snooze Button")
+        let result = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         #expect(result == .sent)
-        await waitUntil { session("shame-snooze-button", in: store)?.status == .running }
-        #expect(session("shame-snooze-button", in: store)?.agents.first?.pendingRequest == nil)
+        await waitUntil { session("Shame the Snooze Button", in: store)?.status == .running }
+        #expect(session("Shame the Snooze Button", in: store)?.agents.first?.pendingRequest == nil)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
-        await waitUntil { session("shame-snooze-button", in: store)?.status == .idle }
-        #expect(session("shame-snooze-button", in: store)?.unread == true)
+        await waitUntil { session("Shame the Snooze Button", in: store)?.status == .idle }
+        #expect(session("Shame the Snooze Button", in: store)?.unread == true)
         await store.stop()
     }
 
     @Test func aSecondAnswerToTheSameRequestIsStale() async throws {
         let store = await connected()
-        let pushing = fixtures.sessionID("shame-snooze-button")
-        _ = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("shame-snooze-button"), decision: .allow)
+        let pushing = fixtures.sessionID("Shame the Snooze Button")
+        _ = try await store.respondToPending(session: pushing, requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)
         do {
-            _ = try await store.send(.agentRespond(AgentRespondParams(agentID: fixtures.agentID("shame-snooze-button"), requestID: fixtures.requestID("shame-snooze-button"), decision: .allow)))
+            _ = try await store.send(.agentRespond(AgentRespondParams(agentID: fixtures.agentID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .allow)))
             Issue.record("expected a refusal")
         } catch {
             #expect((error as? ProtocolError)?.code == .notFound)
@@ -167,24 +167,24 @@ import PercolatorProtocol
 
     @Test func focusingAFinishedSessionMarksItSeen() async throws {
         let store = await connected()
-        let plant = fixtures.sessionID("persist-fern-feelings")
+        let plant = fixtures.sessionID("Persist Fern Feelings")
         let seen = try await store.markSeen(plant)
         #expect(seen.unread == false)
-        await waitUntil { session("persist-fern-feelings", in: store)?.unread == false }
+        await waitUntil { session("Persist Fern Feelings", in: store)?.unread == false }
         await store.stop()
     }
 
     @Test func showingASessionMarksItSeen() async {
         let store = await connected()
-        store.setVisibleSessions([fixtures.sessionID("persist-fern-feelings")])
-        await waitUntil { session("persist-fern-feelings", in: store)?.unread == false }
+        store.setVisibleSessions([fixtures.sessionID("Persist Fern Feelings")])
+        await waitUntil { session("Persist Fern Feelings", in: store)?.unread == false }
         await store.stop()
     }
 
     @Test func aSentMessageGetsTheCannedReply() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let agent = fixtures.agentID("persist-fern-feelings")
+        let agent = fixtures.agentID("Persist Fern Feelings")
         let client = try #require(store.client)
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hello", to: agent)
@@ -236,12 +236,12 @@ import PercolatorProtocol
     @Test func denyingTheApprovalEndsTheTurnWithoutBuilding() async throws {
         let clock = ManualClock()
         let store = await connected(clock: clock)
-        let result = try await store.respondToPending(session: fixtures.sessionID("shame-snooze-button"), requestID: fixtures.requestID("shame-snooze-button"), decision: .deny(message: nil))
+        let result = try await store.respondToPending(session: fixtures.sessionID("Shame the Snooze Button"), requestID: fixtures.requestID("Shame the Snooze Button"), decision: .deny(message: nil))
         #expect(result == .sent)
         await clock.waitForSleepers()
         clock.advance(by: DemoDaemon.replyDelay)
-        await waitUntil { session("shame-snooze-button", in: store)?.status == .idle }
-        #expect(session("shame-snooze-button", in: store)?.agents.first?.turn == nil)
+        await waitUntil { session("Shame the Snooze Button", in: store)?.status == .idle }
+        #expect(session("Shame the Snooze Button", in: store)?.agents.first?.turn == nil)
         await store.stop()
     }
 
@@ -262,8 +262,8 @@ import PercolatorProtocol
     @Test func unsubscribingAndResizingAreAccepted() async throws {
         let store = await connected()
         let client = try #require(store.client)
-        _ = try await client.subscribe(agent: fixtures.agentID("raise-honk-limit-to-11"))
-        try await client.unsubscribe(agent: fixtures.agentID("raise-honk-limit-to-11"))
+        _ = try await client.subscribe(agent: fixtures.agentID("Raise the Honk Limit to 11"))
+        try await client.unsubscribe(agent: fixtures.agentID("Raise the Honk Limit to 11"))
         _ = try await client.subscribe(terminal: try #require(fixtures.terminalInfo).id)
         try await client.resizeTerminal(try #require(fixtures.terminalInfo).id, cols: 100, rows: 30)
         try await client.unsubscribe(terminal: try #require(fixtures.terminalInfo).id)
@@ -275,7 +275,7 @@ import PercolatorProtocol
         let clock = ManualClock()
         let store = await connected(clock: clock)
         let client = try #require(store.client)
-        let agent = fixtures.agentID("shame-snooze-button")
+        let agent = fixtures.agentID("Shame the Snooze Button")
         let (_, events) = try await client.subscribe(agent: agent)
         try await client.prompt("hi", to: agent)
         await clock.waitForSleepers()
@@ -283,8 +283,8 @@ import PercolatorProtocol
         for await streamed in events {
             if case .assistantBlocks = streamed.event { break }
         }
-        #expect(session("shame-snooze-button", in: store)?.status == .waiting)
-        #expect(session("shame-snooze-button", in: store)?.agents.first?.pendingRequest?.requestID == fixtures.requestID("shame-snooze-button"))
+        #expect(session("Shame the Snooze Button", in: store)?.status == .waiting)
+        #expect(session("Shame the Snooze Button", in: store)?.agents.first?.pendingRequest?.requestID == fixtures.requestID("Shame the Snooze Button"))
         await store.stop()
     }
 
@@ -292,7 +292,7 @@ import PercolatorProtocol
         let clock = ManualClock()
         let store = await connected(clock: clock)
         let client = try #require(store.client)
-        let agent = fixtures.agentID("persist-fern-feelings")
+        let agent = fixtures.agentID("Persist Fern Feelings")
         let (before, events) = try await client.subscribe(agent: agent)
         let finished = before.conversation.items.filter { if case .turnResult = $0 { true } else { false } }.count
         try await client.prompt("one", to: agent)
@@ -302,7 +302,7 @@ import PercolatorProtocol
         for await streamed in events {
             if case .turnCompleted = streamed.event { break }
         }
-        await waitUntil { session("persist-fern-feelings", in: store)?.status == .idle }
+        await waitUntil { session("Persist Fern Feelings", in: store)?.status == .idle }
         let (after, _) = try await client.subscribe(agent: agent)
         let now = after.conversation.items.filter { if case .turnResult = $0 { true } else { false } }.count
         #expect(now == finished + 1)

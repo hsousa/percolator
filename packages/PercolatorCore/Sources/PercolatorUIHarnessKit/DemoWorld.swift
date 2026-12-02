@@ -69,6 +69,20 @@ public struct DemoWorld: Codable, Equatable, Sendable {
         /// The turn ends while nobody looks: the session stays unread.
         public var unread: Bool?
         public var turn: Turn?
+
+        /// A worktree session's branch: the title in kebab-case (`Raise the Honk Limit to 11` -> `raise-the-honk-limit-to-11`), as the namer derives it.
+        public var branch: String {
+            var slug = ""
+            for character in name.lowercased() {
+                if character.isASCII, character.isLetter || character.isNumber {
+                    slug.append(character)
+                } else if !slug.isEmpty, slug.last != "-" {
+                    slug.append("-")
+                }
+            }
+            while slug.last == "-" { slug.removeLast() }
+            return slug
+        }
     }
 
     /// One recorded turn the fake `claude` replays (`DemoTurns`). Exactly one shape: `steps` + `reply` (a tool run),
@@ -185,6 +199,8 @@ public struct DemoWorld: Codable, Equatable, Sendable {
         guard Set(projectNames).count == projectNames.count else { return "projects: duplicate names" }
         let sessionNames = sessions.map(\.name)
         guard Set(sessionNames).count == sessionNames.count else { return "sessions: duplicate names" }
+        let branches = sessions.map(\.branch)
+        guard Set(branches).count == branches.count, !branches.contains("") else { return "sessions: names need distinct, non-empty branch slugs" }
         // The fake `claude` replays the first prompt found in the line: none may hold another.
         let prompts = sessions.compactMap(\.turn?.prompt)
         for (index, prompt) in prompts.enumerated()

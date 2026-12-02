@@ -158,7 +158,7 @@ public final class HarnessServer: Sendable {
         return (HarnessRequest(method: String(parts[0]), path: String(parts[1])), length, headers)
     }
 
-    private static func receive(_ connection: NWConnection) async -> Data? {
+    static func receive(_ connection: NWConnection) async -> Data? {
         await withCheckedContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, error in
                 continuation.resume(returning: error == nil && data?.isEmpty == false ? data : nil)

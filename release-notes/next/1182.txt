@@ -1,0 +1,1 @@
+INTERNAL: Added a demo scene to the UI harness, seeded from the shared demo world in fixtures/demo-world.json. (#1182)

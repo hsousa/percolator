@@ -1,2 +1,2 @@
 INTERNAL: The daemon now saves every conversation to its own database as it streams (forks copy their history, clear starts a new one, removing a project deletes its history), with daily backups (one under way finishes before the daemon stops) and a damaged file restored from the newest backup. Settings' disk usage reports the database and its backups. (#868, #1054)
-Long tool output keeps its end too: the middle is cut, with its size shown. (#868)
+NEW: Long tool output keeps its end too: the middle is cut, with its size shown. (#868)

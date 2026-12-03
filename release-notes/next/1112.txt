@@ -1,1 +1,1 @@
-IMPROVED: The slash-command list is lighter glass with a softer highlight and taller rows on iPhone and iPad, and picking a command only completes it: Return sends it once you're ready (or right away when you typed it in full). (#1112)
+NEW: The slash-command list is lighter glass with a softer highlight and taller rows on iPhone and iPad, and picking a command only completes it: Return sends it once you're ready (or right away when you typed it in full). (#1112)

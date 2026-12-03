@@ -1,1 +1,1 @@
-Tabs with long titles, like browser pages, no longer stretch across the tab bar: the title is cut short and shown in full on hover. (#355)
+FIXED: Tabs with long titles, like browser pages, no longer stretch across the tab bar: the title is cut short and shown in full on hover. (#355)

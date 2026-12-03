@@ -1,2 +1,2 @@
-iOS: the demo host shows each agent's model by name ("Opus 5.5") and usage for both Claude and Codex. (#1213)
+NEW ios: The demo host shows each agent's model by name ("Opus 5.5") and usage for both Claude and Codex. (#1213)
 INTERNAL: The demo world's Claude catalog and Codex usage reach the demo daemon through the real probe paths (a checked-in fake codex app-server), so every marketing capture shows display model names and both providers' usage. (#1213)

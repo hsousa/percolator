@@ -1,1 +1,1 @@
-iOS: Settings > Notifications turns push notifications on, picks what they cover and mutes hosts; the sessions list says when they are broken. Hosts start sending them in a later update. (#1128)
+NEW ios: Settings > Notifications turns push notifications on, picks what they cover and mutes hosts; the sessions list says when they are broken. Hosts start sending them in a later update. (#1128)

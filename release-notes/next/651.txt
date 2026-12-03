@@ -1,1 +1,1 @@
-IMPROVED: A simulator tab stops redrawing while its window is hidden, minimised or covered, and connecting to a host, importing a project icon or watching a task's output no longer does keychain, file or text-counting work on the main thread. (#651)
+NEW: A simulator tab stops redrawing while its window is hidden, minimised or covered, and connecting to a host, importing a project icon or watching a task's output no longer does keychain, file or text-counting work on the main thread. (#651)

@@ -1,1 +1,1 @@
-IMPROVED: Session changes are saved to disk in the background a moment later, so a busy disk (a build) no longer stalls every session while each change is written. (#646)
+NEW: Session changes are saved to disk in the background a moment later, so a busy disk (a build) no longer stalls every session while each change is written. (#646)

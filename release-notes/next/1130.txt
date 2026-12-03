@@ -1,1 +1,1 @@
-iOS: answer an approval or a question right from its notification, even with the app closed; when the host can't be reached or someone already answered, a follow-up notification says so. (#1130)
+NEW ios: Answer an approval or a question right from its notification, even with the app closed; when the host can't be reached or someone already answered, a follow-up notification says so. (#1130)

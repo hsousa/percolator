@@ -1,1 +1,1 @@
-Fixed: expanding a tool call in the transcript could show a blank body (its output or picture missing) until the row was redrawn. (#764)
+FIXED: Expanding a tool call in the transcript could show a blank body (its output or picture missing) until the row was redrawn. (#764)

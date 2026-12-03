@@ -1,1 +1,1 @@
-IMPROVED mac: Typing in the composer, choosing a tab or collapsing a sidebar group no longer redraws the rest of the window. (#632)
+NEW mac: Typing in the composer, choosing a tab or collapsing a sidebar group no longer redraws the rest of the window. (#632)

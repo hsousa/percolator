@@ -1,1 +1,1 @@
-Browser tabs show the page's favicon again, on this Mac and on paired Macs. (#398)
+FIXED mac: Browser tabs show the page's favicon again, on this Mac and on paired Macs. (#398)

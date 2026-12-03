@@ -1,1 +1,1 @@
-Improved: A new session's side panel opens at half the window. Dragging its divider snaps to half (with a trackpad tap), and double-clicking the divider animates it back to half. (#820)
+NEW mac: A new session's side panel opens at half the window. Dragging its divider snaps to half (with a trackpad tap), and double-clicking the divider animates it back to half. (#820)

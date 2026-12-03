@@ -1,1 +1,1 @@
-IMPROVED mac: While an agent replies, only its transcript redraws: the composer, the status bar and the request cards stay put. (#638)
+NEW mac: While an agent replies, only its transcript redraws: the composer, the status bar and the request cards stay put. (#638)

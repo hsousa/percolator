@@ -1,1 +1,1 @@
-Queued prompts and agent tasks are now kept in the daemon's database, and a queued prompt stays queued until it appears in the conversation, so stopping the daemon at that moment no longer drops it. Queues and task lists from before the update don't carry over. (#1002)
+NEW: Queued prompts and agent tasks are now kept in the daemon's database, and a queued prompt stays queued until it appears in the conversation, so stopping the daemon at that moment no longer drops it. Queues and task lists from before the update don't carry over. (#1002)

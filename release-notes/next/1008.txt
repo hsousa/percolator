@@ -1,1 +1,1 @@
-IMPROVED: Agents no longer kill builds waiting in the build queue, and a rerun within 10 minutes keeps its place in line. (#1008)
+NEW: Agents no longer kill builds waiting in the build queue, and a rerun within 10 minutes keeps its place in line. (#1008)

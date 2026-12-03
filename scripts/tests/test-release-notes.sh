@@ -279,6 +279,18 @@ out_is "## NEW
 ## FIXED
 - Broken."; check "e2e: create, compile, read public" $?
 
+# --- this checkout's pending fragments compile for every platform (a malformed one stops a release, #1191) ---
+fresh
+real="$here/../../release-notes"
+cp "$real/platforms" "$repo/release-notes/platforms"
+for f in "$real"/next/*.txt; do [[ -e "$f" ]] && cp "$f" "$next/"; done
+ok=0
+while read -r platform; do
+  [[ -n "$platform" ]] || continue
+  "$compile" "$platform" 26.1 > "$work/out" 2>&1 || { ok=1; break; }
+done < "$real/platforms"
+check "every fragment in release-notes/next compiles for each platform" $ok
+
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi
 echo "all passed"

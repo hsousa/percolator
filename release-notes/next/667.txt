@@ -1,1 +1,1 @@
-IMPROVED: A new worktree session shows in the sidebar as soon as you create it, with a spinner while its checkout runs, instead of appearing only once the checkout is done. (#667)
+NEW: A new worktree session shows in the sidebar as soon as you create it, with a spinner while its checkout runs, instead of appearing only once the checkout is done. (#667)

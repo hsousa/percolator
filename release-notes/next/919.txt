@@ -1,1 +1,1 @@
-FIX mac: Creating a session from New Session now closes the palette immediately and opens the session, instead of leaving the palette up and interactive until the host answers. (#919)
+FIXED mac: Creating a session from New Session now closes the palette immediately and opens the session, instead of leaving the palette up and interactive until the host answers. (#919)

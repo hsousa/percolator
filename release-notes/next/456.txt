@@ -1,1 +1,1 @@
-IMPROVED: Switching to a session with a long conversation is faster: opening the transcript no longer slows down as the conversation grows. (#456)
+NEW: Switching to a session with a long conversation is faster: opening the transcript no longer slows down as the conversation grows. (#456)

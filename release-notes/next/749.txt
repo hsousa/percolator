@@ -1,1 +1,1 @@
-IMPROVED mac: Archive is one button: a worktree session goes back to the pool, and uncommitted changes ask to be discarded first. Restoring it checks its branch out again (a merged branch starts fresh at the base), and the conversation continues. (#749)
+NEW mac: Archive is one button: a worktree session goes back to the pool, and uncommitted changes ask to be discarded first. Restoring it checks its branch out again (a merged branch starts fresh at the base), and the conversation continues. (#749)

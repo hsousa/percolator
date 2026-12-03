@@ -1,1 +1,1 @@
-Fixed a file name alone in an agent reply's inline code (`TranscriptTable.swift`) linking to a "file not found" preview: only code with a folder (`docs/a.md`) links now. (#821)
+FIXED: Fixed a file name alone in an agent reply's inline code (`TranscriptTable.swift`) linking to a "file not found" preview: only code with a folder (`docs/a.md`) links now. (#821)

@@ -1,1 +1,1 @@
-IMPROVED mac: The simulator screenshot toast is evenly padded, keeps the screenshot's shape, and stacks its buttons in a narrow side panel instead of cutting them off. (#393)
+NEW mac: The simulator screenshot toast is evenly padded, keeps the screenshot's shape, and stacks its buttons in a narrow side panel instead of cutting them off. (#393)

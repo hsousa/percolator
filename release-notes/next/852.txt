@@ -1,1 +1,1 @@
-IMPROVED: Tool rows, groups and activity text now recognise Codex and other agents' tool names (command, read, edit, web search), and name a diff's file from the call's path. (#852)
+NEW: Tool rows, groups and activity text now recognise Codex and other agents' tool names (command, read, edit, web search), and name a diff's file from the call's path. (#852)

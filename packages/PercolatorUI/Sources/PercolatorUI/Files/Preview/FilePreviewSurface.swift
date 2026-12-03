@@ -222,10 +222,9 @@ public struct FilePreviewSurface: View {
         }
     }
 
-    /// The text body: the editor while it holds the buffer (macOS; iOS #1173 keeps the preview), else the preview's lines.
+    /// The text body: the editor while it holds the buffer (AppKit or UIKit twin), else the preview's lines.
     @ViewBuilder
     private func textBody(_ text: String, truncated: Bool, idPrefix: String) -> some View {
-        #if os(macOS)
         if editing, let editor {
             EditorTextView(
                 document: editor, isEditable: editor.session.canEdit, wraps: wraps, focusRequest: editorFocusRequest,
@@ -234,9 +233,6 @@ public struct FilePreviewSurface: View {
         } else {
             readOnlyText(text, truncated: truncated, idPrefix: idPrefix)
         }
-        #else
-        readOnlyText(text, truncated: truncated, idPrefix: idPrefix)
-        #endif
     }
 
     private func readOnlyText(_ text: String, truncated: Bool, idPrefix: String) -> some View {

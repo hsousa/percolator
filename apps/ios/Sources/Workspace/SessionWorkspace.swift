@@ -19,6 +19,8 @@ struct SessionWorkspace: View {
     let testAttachFile: URL?
     @Binding var scene: ClientSceneState
     let memory: SceneViewMemory
+    /// Preview tabs' language and Wrap Lines (#1172), app-wide.
+    let textOptions: PreviewTextOptions
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -134,10 +136,22 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The agent (#982), simulator (#294), browser (#444) and Tasks (#926) surfaces; every other surface is a placeholder
-    /// until its iOS twin lands (#437-#443).
+    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926) and preview (#1173) surfaces; every other surface
+    /// is a placeholder until its iOS twin lands (#437-#443).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
-        if case .tasks(let id)? = surface {
+        if case .preview(let id)? = surface {
+            if let scope, scope.store === host.store {
+                PreviewTab(
+                    tabID: id, session: session, scope: scope, memory: memory, textOptions: textOptions,
+                    onFocus: { [session] in
+                        if scene.focus(in: session) != .preview(id) { scene.setFocus(.preview(id), in: session) }
+                    }
+                )
+                .id(PreviewTabKey(scope: ObjectIdentifier(scope), tab: id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .tasks(let id)? = surface {
             if let scope, scope.store === host.store {
                 TasksTab(agentID: id, scope: scope, model: memory.tasks(for: id))
                     .id(TasksTabKey(scope: ObjectIdentifier(scope), agent: id))
@@ -240,6 +254,11 @@ struct SessionWorkspace: View {
     private struct SimulatorTabKey: Hashable {
         let scope: ObjectIdentifier
         let tab: SimulatorTabID
+    }
+
+    private struct PreviewTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let tab: PreviewTabID
     }
 
     private struct BrowserTabKey: Hashable {

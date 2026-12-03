@@ -42,6 +42,10 @@ public struct HarnessResponse: Equatable, Sendable {
 ///   port the app paired with (#1141; pair first: the gate makes pairing person-only); 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/person-ask` → 200 `FixturePersonOutcome` once a plain local client's person-only request ends
 ///   (after the paired app's answer, #1141); 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/file` (`FixtureFileRead` JSON) → 200 `FixtureFileContent`: a repo file as on disk now (#1173,
+///   an edit made on the phone); 400 bad body; 404 unknown id; 500 missing or unreadable
+/// - `POST /daemons/<id>/preview-open` (`FixturePreviewOpen` JSON) → 204 once the daemon opened the tab (#1173); 400 bad
+///   body; 404 unknown id; 500 failed
 /// - `POST /simulators/<udid>/look` (`SimulatorLook` JSON) → 204 once the simulator shows 9:41 and that appearance
 ///   (#1185, iOS captures; any canonical udid: the token holder names its own simulator); 400 bad udid or body;
 ///   500 simctl failed
@@ -78,7 +82,11 @@ public struct HarnessRouter: Sendable {
             return await personGate(String(parts[1]))
         case ("POST", 3, "daemons") where parts[2] == "person-ask":
             return await personAsk(String(parts[1]))
-        case (_, 3, "daemons") where ["browser-open", "prompt", "person-gate", "person-ask"].contains(parts[2]):
+        case ("POST", 3, "daemons") where parts[2] == "file":
+            return await readFile(String(parts[1]), request.body)
+        case ("POST", 3, "daemons") where parts[2] == "preview-open":
+            return await openPreview(String(parts[1]), request.body)
+        case (_, 3, "daemons") where ["browser-open", "prompt", "person-gate", "person-ask", "file", "preview-open"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
@@ -119,6 +127,37 @@ public struct HarnessRouter: Sendable {
         if let problem = prompt.problem { return .error(400, problem) }
         do {
             return try await fixtures.prompt(id, prompt) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func readFile(_ id: String, _ body: Data) async -> HarnessResponse {
+        let read: FixtureFileRead
+        do {
+            read = try JSONDecoder().decode(FixtureFileRead.self, from: body)
+        } catch {
+            return .error(400, "invalid file JSON: \(error)")
+        }
+        if let problem = read.problem { return .error(400, problem) }
+        do {
+            guard let content = try await fixtures.readFile(id, read) else { return .error(404, "no fixture \(id)") }
+            return HarnessResponse(status: 200, body: try JSONEncoder().encode(content))
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func openPreview(_ id: String, _ body: Data) async -> HarnessResponse {
+        let open: FixturePreviewOpen
+        do {
+            open = try JSONDecoder().decode(FixturePreviewOpen.self, from: body)
+        } catch {
+            return .error(400, "invalid preview-open JSON: \(error)")
+        }
+        if let problem = open.problem { return .error(400, problem) }
+        do {
+            return try await fixtures.openPreview(id, open) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
         } catch {
             return .error(500, String(describing: error))
         }

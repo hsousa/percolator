@@ -78,6 +78,13 @@ import UIKit
         }
     }
 
+    /// Opens `path`'s preview tab in `session` after showing it (#1173: a palette Files row).
+    func openPreview(_ path: String, in session: SessionID, on host: HostRef) {
+        guard let (connection, target) = show(session, on: host) else { return }
+        let actions = workspace(target, on: connection)
+        Task { await actions.openPreview(path: path) }
+    }
+
     /// Opens (or shows, when open) `agent`'s Tasks tab in `session` after showing it (#926: Show Tasks).
     func openTasks(agent: AgentID, in session: SessionID, on host: HostRef) {
         guard let (connection, target) = show(session, on: host) else { return }
@@ -342,9 +349,10 @@ import UIKit
         }
     }
 
-    /// Files rows open the Files tab (a placeholder until its iOS twin); a preview opens it too.
+    /// Files rows open the file's preview tab (#1173); Reveal opens the Files tab (a placeholder until its iOS twin, #442).
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool) {
-        shell.openTab(.files, in: session, on: host)
+        guard !reveal else { return shell.openTab(.files, in: session, on: host) }
+        shell.openPreview(path, in: session, on: host)
     }
 
     /// Shows the session and the agent's tab (archived: only one that shows), then jumps to the message (#1085). The
@@ -438,6 +446,7 @@ enum NewSceneRequest {
             HostsPalettePlugin(actions: actions),
             FilesPalettePlugin(source: source, actions: actions),
             TranscriptsPalettePlugin(source: source, actions: actions),
+            GoToLinePalettePlugin(document: target.activeEditor?.document, name: target.activeEditor?.name ?? ""),
         ]
     }
 }

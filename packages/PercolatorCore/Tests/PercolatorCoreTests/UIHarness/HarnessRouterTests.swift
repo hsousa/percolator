@@ -53,6 +53,22 @@ private actor FakeFixtures: FixtureProvider {
         return known.contains(id)
     }
 
+    var reads: [(String, FixtureFileRead)] = []
+
+    func readFile(_ id: String, _ read: FixtureFileRead) async throws -> FixtureFileContent? {
+        reads.append((id, read))
+        if let failure { throw failure }
+        return known.contains(id) ? FixtureFileContent(text: "# demo\nhello") : nil
+    }
+
+    var previews: [(String, FixturePreviewOpen)] = []
+
+    func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool {
+        previews.append((id, open))
+        if let failure { throw failure }
+        return known.contains(id)
+    }
+
     var gated: [String] = []
 
     func personGate(_ id: String) async throws -> Bool {
@@ -299,6 +315,54 @@ private struct Boom: Error, CustomStringConvertible {
         let failed = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/prompt", body: body))
         #expect(failed.status == 500)
         #expect(error(failed) == "the daemon exploded")
+    }
+
+    /// #1173: a repo file as on disk, for an edit made on the phone.
+    @Test func fileReturnsTheReposFile() async throws {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"demo","path":"docs/README.md"}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons/f1/file", body: body))
+        #expect(response.status == 200)
+        #expect(try JSONDecoder().decode(FixtureFileContent.self, from: response.body) == FixtureFileContent(text: "# demo\nhello"))
+        #expect(await fixtures.reads.map(\.1) == [FixtureFileRead(project: "demo", path: "docs/README.md")])
+    }
+
+    /// Only a file inside one of the fixture's repos: never absolute, `..` or an empty part.
+    @Test(arguments: ["", "not json", #"{"project":"demo"}"#, #"{"project":"","path":"a"}"#, #"{"project":"..","path":"a"}"#,
+                      #"{"project":"a/b","path":"a"}"#, #"{"project":"demo","path":""}"#, #"{"project":"demo","path":"/etc/hosts"}"#,
+                      #"{"project":"demo","path":"../x"}"#, #"{"project":"demo","path":"a/../../x"}"#, #"{"project":"demo","path":"a//b"}"#])
+    func aBadFileReadIsRefused(body: String) async {
+        let fixtures = FakeFixtures()
+        let response = await HarnessRouter(fixtures: fixtures)
+            .handle(HarnessRequest(method: "POST", path: "/daemons/f1/file", body: Data(body.utf8)))
+        #expect(response.status == 400)
+        #expect(await fixtures.reads.isEmpty)
+    }
+
+    @Test func fileOnAnUnknownFixtureIs404AndAFailureIs500() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"demo","path":"README.md"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/file", body: body)).status == 404)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/file")).status == 405)
+        await fixtures.fail(with: Boom())
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/file", body: body)).status == 500)
+    }
+
+    /// #1173: a file's preview tab opened in a session, as a local client.
+    @Test func previewOpenOpensTheTab() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1","path":"README.md"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/preview-open", body: body)).status == 204)
+        #expect(await fixtures.previews.map(\.1) == [FixturePreviewOpen(session: "ui-f1:s1", path: "README.md")])
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/preview-open", body: body)).status == 404)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/preview-open")).status == 405)
+        for bad in ["", #"{"session":"nohost","path":"a"}"#, #"{"session":"ui-f1:s1","path":""}"#] {
+            #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/preview-open", body: Data(bad.utf8))).status == 400)
+        }
+        await fixtures.fail(with: Boom())
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/preview-open", body: body)).status == 500)
     }
 
     /// #1141: `person-gate` restarts the fixture gated (204), `person-ask` returns the asker's outcome (200).

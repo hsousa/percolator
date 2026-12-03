@@ -164,6 +164,26 @@ struct HarnessClient {
         _ = try await send(request, expecting: 204)
     }
 
+    /// Opens `path`'s preview tab in `session` as a plain local client (#1173); returns once the daemon opened it.
+    func openPreview(_ fixture: Fixture, session: String, path: String) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/preview-open"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["session": session, "path": path])
+        request.timeoutInterval = 60
+        _ = try await send(request, expecting: 204)
+    }
+
+    /// A file of the fixture's `project` repo as on the Mac's disk now (#1173: an edit made on the phone, autosaved).
+    func readFile(_ fixture: Fixture, project: String, path: String) async throws -> String {
+        struct Content: Decodable { var text: String }
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/file"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["project": project, "path": path])
+        request.timeoutInterval = 30
+        let data = try await send(request, expecting: 200)
+        return try JSONDecoder().decode(Content.self, from: data).text
+    }
+
     /// Restarts the fixture's daemon with the person-only gate on, on the port the app paired with (#1141); pair first.
     func personGate(_ fixture: Fixture) async throws {
         var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/person-gate"))

@@ -25,6 +25,12 @@ import Testing
         let showTasks = try #require(registry.command("show-tasks"))
         #expect(!showTasks.isAvailable(in: pad))
         #expect(showTasks.isAvailable(in: IOSCommandTarget.context(hasSession: true, canOpenTasks: true, multipleScenes: false)))
+        // #1173: Go to Line (⌘L) runs while the shown session has an editor; find stays the text view's own.
+        let goToLine = try #require(registry.command("go-to-line"))
+        #expect(!goToLine.isAvailable(in: phone))
+        let editing = IOSCommandTarget.context(hasSession: true, editorFocused: true, multipleScenes: false)
+        #expect(goToLine.isAvailable(in: editing))
+        #expect(!(try #require(registry.command("find")).isAvailable(in: editing)))
         let noSession = IOSCommandTarget.context(hasSession: false, multipleScenes: false)
         #expect(!(try #require(registry.command("new-terminal")).isAvailable(in: noSession)), "the command's own rule still applies")
         #expect(!(try #require(registry.command("rename-session")).isAvailable(in: noSession)), "nothing to rename")

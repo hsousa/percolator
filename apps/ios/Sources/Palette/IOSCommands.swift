@@ -11,18 +11,19 @@ import UIKit
     nonisolated static func supported(multipleScenes: Bool) -> Set<String> {
         let always: Set<String> = [
             "add-host", "command-palette", "new-session", "new-terminal", "show-diff", "show-files", "rename-session",
-            "new-simulator-tab", "new-browser-tab", "show-tasks",
+            "new-simulator-tab", "new-browser-tab", "show-tasks", "go-to-line",
         ]
         return multipleScenes ? always.union(["new-window"]) : always
     }
 
     /// The scene's context: a shown session (renamable or not), the commands iOS can't run marked unsupported.
     nonisolated static func context(
-        hasSession: Bool, canRenameSession: Bool = false, canOpenTasks: Bool = false, multipleScenes: Bool,
-        registry: AppCommandRegistry = .builtIn
+        hasSession: Bool, canRenameSession: Bool = false, canOpenTasks: Bool = false, editorFocused: Bool = false,
+        multipleScenes: Bool, registry: AppCommandRegistry = .builtIn
     ) -> CommandContext {
         var context = CommandContext(
-            hasWindow: true, hasSession: hasSession, canOpenTasks: canOpenTasks, canRenameSession: canRenameSession)
+            hasWindow: true, hasSession: hasSession, canOpenTasks: canOpenTasks, canRenameSession: canRenameSession,
+            editorFocused: editorFocused)
         context.unsupported = Set(registry.commands.map(\.id)).subtracting(supported(multipleScenes: multipleScenes))
         return context
     }
@@ -31,22 +32,28 @@ import UIKit
     private let shown: HostSession?
     private let palette: @MainActor () -> Void
     private let openNewSession: @MainActor () -> Void
+    private let openGoToLine: @MainActor () -> Void
 
     init(
         shell: PaletteShell, shown: HostSession?, togglePalette: @escaping @MainActor () -> Void,
-        newSession: @escaping @MainActor () -> Void
+        newSession: @escaping @MainActor () -> Void, goToLine: @escaping @MainActor () -> Void = {}
     ) {
         self.shell = shell
         self.shown = shown
         palette = togglePalette
         openNewSession = newSession
+        openGoToLine = goToLine
     }
+
+    /// The shown session's editor (#1173): what Go to Line acts on.
+    var activeEditor: SceneViewMemory.ActiveEditor? { shell.memory.activeEditor(in: shown?.session) }
 
     var context: CommandContext {
         let session = shown.flatMap { shown in shell.connection(shown.host)?.store.session(shown.session) }
         return Self.context(
             hasSession: shown != nil, canRenameSession: session.map(RenameSessionModel.canRename) ?? false,
-            canOpenTasks: tasksAgent != nil, multipleScenes: UIApplication.shared.supportsMultipleScenes)
+            canOpenTasks: tasksAgent != nil, editorFocused: activeEditor != nil,
+            multipleScenes: UIApplication.shared.supportsMultipleScenes)
     }
 
     /// The agent Show Tasks opens (#926): the shown session's focused agent, else its selected one, else its first, while
@@ -94,9 +101,11 @@ import UIKit
         shell.openTab(kind, in: shown.session, on: shown.host)
     }
 
+    /// ⌘L (#1173): the palette on `:` over the shown editor.
+    func goToLine() { openGoToLine() }
+
     // Unsupported on iOS (`supported`): never called.
     func searchTranscript() {}
-    func goToLine() {}
     func find(_ action: EditorFindAction) {}
     func toggleWrapLines() {}
     func openLocation() {}

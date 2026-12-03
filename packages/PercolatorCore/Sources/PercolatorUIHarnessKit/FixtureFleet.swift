@@ -11,6 +11,10 @@ public protocol FixtureProvider: Sendable {
     func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome?
     /// Sends a prompt to a session's agent (#438); false when no running fixture has that id.
     func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool
+    /// A file of one of the fixture's repos as on disk (#1173); nil when no running fixture has that id.
+    func readFile(_ id: String, _ read: FixtureFileRead) async throws -> FixtureFileContent?
+    /// Opens a file's preview tab in a session (#1173); false when no running fixture has that id.
+    func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool
     /// Restarts the fixture's daemon with the person-only gate on (#1141); false when no running fixture has that id.
     func personGate(_ id: String) async throws -> Bool
     /// A plain local client asks for a person-only change (#1141); nil when no running fixture has that id.
@@ -88,6 +92,17 @@ public actor FixtureFleet: FixtureProvider {
     public func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool {
         guard let daemon = daemons[id] else { return false }
         try await daemon.prompt(prompt)
+        return true
+    }
+
+    public func readFile(_ id: String, _ read: FixtureFileRead) async throws -> FixtureFileContent? {
+        guard let daemon = daemons[id] else { return nil }
+        return try await daemon.readFile(read)
+    }
+
+    public func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool {
+        guard let daemon = daemons[id] else { return false }
+        try await daemon.openPreview(open)
         return true
     }
 

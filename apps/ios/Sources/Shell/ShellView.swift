@@ -312,7 +312,9 @@ struct ShellView: View {
                 // the session's in `memory`.
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
-                    testAttachFile: app.testAttachFile, scene: $scene, memory: memory)
+                    testAttachFile: app.testAttachFile, scene: $scene, memory: memory, textOptions: app.previewTextOptions)
+                    // The editor's Go to Line button (#1173): the palette on `:`.
+                    .environment(\.editorGoToLine, { openGoToLine() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.
                     .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
             }
@@ -543,7 +545,9 @@ struct ShellView: View {
 
     private var commandTarget: IOSCommandTarget {
         let shown = shown.flatMap { host in scene.selectedSession.map { HostSession(host: host.ref, session: $0) } }
-        return IOSCommandTarget(shell: paletteShell, shown: shown, togglePalette: togglePalette, newSession: { openNewSession(in: nil) })
+        return IOSCommandTarget(
+            shell: paletteShell, shown: shown, togglePalette: togglePalette, newSession: { openNewSession(in: nil) },
+            goToLine: { openGoToLine() })
     }
 
     /// ✎, ⌘N or a project header's `+` (#1083): the palette on New Session (on `project` when named) for the shown host.
@@ -580,6 +584,19 @@ struct ShellView: View {
             let projects = if case .connected = host.store.connection { host.store.projects.map(\.id.description).joined(separator: ",") } else { "?" }
             return "\(host.ref.rawValue)|\(ObjectIdentifier(host.store))|\(projects)"
         }
+    }
+
+    /// Go to Line (#1173: ⌘L, the editor's keyboard button): the palette on `:` over the shown editor; one up already
+    /// switches to it.
+    private func openGoToLine() {
+        if let model = palette?.model {
+            model.query = ":"
+            return
+        }
+        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil else { return }
+        let model = PaletteLauncher.model(shell: paletteShell, target: commandTarget)
+        model.query = ":"
+        present(model)
     }
 
     /// ⌘K or the button: opens the palette; up already, ⌘K lists the selected row's actions (none: it closes).

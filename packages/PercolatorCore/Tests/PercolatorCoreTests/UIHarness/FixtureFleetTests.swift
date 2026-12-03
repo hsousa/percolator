@@ -140,6 +140,37 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #1173: a repo file as on disk now; a missing one throws; an unknown fixture has none. Unstarted daemon: only the
+    /// home is read.
+    @Test func aRepoFileIsReadFromTheFixturesHome() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let daemon = try FixtureDaemon(binary: try Self.daemon(), homeRoot: temp.url)
+        let repo = await daemon.home.appending(path: "repos/demo", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data("# demo\ntyped on the phone".utf8).write(to: repo.appending(path: "README.md"))
+        #expect(try await daemon.readFile(FixtureFileRead(project: "demo", path: "README.md")).text == "# demo\ntyped on the phone")
+        await #expect(throws: (any Error).self) { try await daemon.readFile(FixtureFileRead(project: "demo", path: "gone.md")) }
+        try Data([0xFF, 0xFE, 0x00]).write(to: repo.appending(path: "binary"))
+        await #expect(throws: FixtureError.self) { try await daemon.readFile(FixtureFileRead(project: "demo", path: "binary")) }
+        let fleet = try Self.fleet(root: temp.url)
+        #expect(try await fleet.readFile("nope", FixtureFileRead(project: "demo", path: "README.md")) == nil)
+    }
+
+    /// #1173: the fixture's daemon opens a file's preview tab (as a local client) and the fleet reads the repo file.
+    @Test func aPreviewOpensInTheFixtureAndItsFileReadsThroughTheFleet() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        let session = try #require(info.sessions.first).id
+        #expect(try await fleet.openPreview(info.id, FixturePreviewOpen(session: session, path: "README.md")))
+        #expect(try await fleet.readFile(info.id, FixtureFileRead(project: "app", path: "README.md"))?.text == "# app\n")
+        #expect(try await fleet.openPreview("nope", FixturePreviewOpen(session: session, path: "README.md")) == false)
+        await #expect(throws: FixtureError.self) { try await fleet.openPreview(info.id, FixturePreviewOpen(session: "bad", path: "README.md")) }
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #1141: a stop (test teardown) that lands while a gated restart is under way wins: nothing starts in the removed
     /// home, the restart throws.
     @Test func aStoppedFixtureNeverRestarts() async throws {

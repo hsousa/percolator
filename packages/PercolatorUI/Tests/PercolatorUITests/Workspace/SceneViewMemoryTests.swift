@@ -119,4 +119,70 @@ import Testing
         #expect(memory.workspace(for: session) !== workspace)
         #expect(memory.surfaces.state(for: W.core) !== core)
     }
+
+    // MARK: Active editor (#1173)
+
+    private static func document() -> EditorDocument {
+        let key = FilePreviewKey(session: SessionID(host: W.host, local: "a"), path: "a.txt")
+        return EditorDocument(session: EditorSession(key: key, source: { FakeEditorSource(text: "x") }), language: nil)
+    }
+
+    private static func editor(_ document: EditorDocument, session: String = "a", tab: String = "t") -> SceneViewMemory.ActiveEditor {
+        SceneViewMemory.ActiveEditor(
+            tab: PreviewTabID(host: W.host, local: tab), session: SessionID(host: W.host, local: session), document: document, name: "a.txt")
+    }
+
+    @MainActor private final class Host: EditorTextHost {
+        func apply(_ ops: [TextOp], selection: EditorSelection) {}
+        func select(_ selection: EditorSelection) {}
+        func highlightsChanged() {}
+        func highlightsReset() {}
+        func scroll(toTop location: Int) {}
+    }
+
+    /// Go to Line acts on the editor focused last whose view is attached, only while its session is the one shown.
+    @Test func theActiveEditorIsTheLastFocusedShownInItsSessionOnly() {
+        let memory = SceneViewMemory()
+        let first = Self.document(), second = Self.document()
+        let host = Host()
+        first.host = host
+        second.host = host
+        let a = SessionID(host: W.host, local: "a")
+        #expect(memory.activeEditor(in: a) == nil)
+        memory.activate(Self.editor(first))
+        memory.activate(Self.editor(second, tab: "u"))
+        #expect(memory.activeEditor(in: a)?.document === second)
+        #expect(memory.activeEditor(in: SessionID(host: W.host, local: "b")) == nil)
+        #expect(memory.activeEditor(in: nil) == nil)
+        // Its view detached (rendered Markdown, Source off): the one before it, still shown, is the target.
+        second.host = nil
+        #expect(memory.activeEditor(in: a)?.document === first)
+        second.host = host
+        memory.activate(Self.editor(first))
+        #expect(memory.activeEditor(in: a)?.document === first, "focusing again moves it to the front")
+        first.close()
+        second.close()
+    }
+
+    /// A view going away drops only its own document and the one focused before it takes over; another host drops all.
+    @Test func deactivatingFallsBackToTheEditorFocusedBefore() {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        let shown = Self.document(), gone = Self.document()
+        let host = Host()
+        shown.host = host
+        gone.host = host
+        let a = SessionID(host: W.host, local: "a")
+        memory.activate(Self.editor(shown))
+        memory.activate(Self.editor(gone, tab: "u"))
+        memory.deactivate(gone)
+        #expect(memory.activeEditor(in: a)?.document === shown)
+        memory.deactivate(shown)
+        #expect(memory.activeEditor(in: a) == nil)
+        memory.activate(Self.editor(shown))
+        memory.show(host: HostRef(rawValue: "remote:abc")!)
+        #expect(memory.activeEditor(in: a) == nil)
+        shown.close()
+        gone.close()
+    }
 }

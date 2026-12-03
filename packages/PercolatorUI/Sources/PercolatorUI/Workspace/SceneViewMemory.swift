@@ -74,6 +74,45 @@ public final class SceneViewMemory {
 
     private var tasksModels: [AgentID: TasksModel] = [:]
 
+    // MARK: Editors (#1173)
+
+    /// A text preview's editor this window shows: Go to Line (palette `:`, ⌘L, the keyboard's button) acts on it.
+    public struct ActiveEditor {
+        public let tab: PreviewTabID
+        public let session: SessionID
+        public let document: EditorDocument
+        /// The file's name, shown under the palette's row.
+        public let name: String
+
+        public init(tab: PreviewTabID, session: SessionID, document: EditorDocument, name: String) {
+            self.tab = tab
+            self.session = session
+            self.document = document
+            self.name = name
+        }
+    }
+
+    /// The preview tabs' places while off screen (#1222): stored as a tab's editor goes, recalled when it shows again.
+    public let editorPlaces = EditorPlaceMemory()
+    /// The editors that took the caret, the last first; each leaves as its view goes.
+    private var focusedEditors: [ActiveEditor] = []
+
+    /// `editor` took the caret: it is the one Go to Line acts on.
+    public func activate(_ editor: ActiveEditor) {
+        focusedEditors.removeAll { $0.document === editor.document }
+        focusedEditors.insert(editor, at: 0)
+    }
+
+    /// `document`'s view went away: the editor focused before it (still shown) takes over.
+    public func deactivate(_ document: EditorDocument) {
+        focusedEditors.removeAll { $0.document === document }
+    }
+
+    /// The editor focused last whose view is attached, while `session` is the one shown; nil elsewhere.
+    public func activeEditor(in session: SessionID?) -> ActiveEditor? {
+        focusedEditors.first { $0.session == session && $0.document.host != nil }
+    }
+
     /// The window shows `host` now: another host than before drops everything (its ids are another daemon's). The first
     /// one keeps what was made before it was reported (a restored selection draws first; nothing redraws on a drop here).
     public func show(host: HostRef?) {
@@ -85,6 +124,7 @@ public final class SceneViewMemory {
         workspaces.removeAll()
         surfaces.removeAll()
         tasksModels.removeAll()
+        focusedEditors.removeAll()
     }
 
     private var hasShownHost = false

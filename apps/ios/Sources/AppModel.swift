@@ -42,6 +42,8 @@ final class AppModel {
     @ObservationIgnored private let shown = ViewingWindows()
     /// Live video (browser, simulator tabs) for `VideoGrace.away` after the app leaves (#1196), fed from the scene phase.
     @ObservationIgnored let videoGrace = VideoGrace()
+    /// Preview tabs' language and Wrap Lines (#1172, #1173), kept across launches; memory only under UI tests.
+    @ObservationIgnored let previewTextOptions: PreviewTextOptions
     /// Background time held while the video grace runs.
     @ObservationIgnored private var videoAssertion: BackgroundAssertion?
 
@@ -52,6 +54,7 @@ final class AppModel {
         hidesDemoBar = options.hidesDemoBar
         isUITesting = options.isUITesting
         testAttachFile = options.attachFile
+        previewTextOptions = PreviewTextOptions(defaults: options.isUITesting ? nil : .standard)
         // Attachment copies of earlier launches (picked and pasted files, Quick Look's).
         ImportedFiles.removeStale()
         AttachmentPreviewFiles.removeStale()

@@ -157,6 +157,25 @@ struct WorkspaceActions {
         }
     }
 
+    /// Opens `path`'s preview tab (`preview.open`, #1173), or shows the session's tab already on it, where the daemon puts
+    /// it (`SessionLayout.openingRegion`); selected and focused.
+    func openPreview(path: String) async {
+        let before = layout
+        do {
+            let tab = try await store.openPreviewTab(session: session.id, path: path, region: nil)
+            let surface = Surface.preview(tab.id)
+            let region = before.region(of: surface) ?? before.openingRegion(for: surface)
+            scene.rememberSelection(surface, in: region, session: session.id)
+            scene.rememberFocus(surface, in: session.id)
+            if region != .main { lastSecondary = region }
+            if region != .main, layout.isCollapsed(region) {
+                _ = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
+            }
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
     func toggleSecondary(show: Bool) async {
         _ = await apply(WorkspacePresentation.secondaryToggleOps(show: show, in: layout))
     }

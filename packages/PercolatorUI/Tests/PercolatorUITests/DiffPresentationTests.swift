@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import PercolatorProtocol
 @testable import PercolatorUI
@@ -18,6 +19,13 @@ import PercolatorProtocol
         #expect(DiffPresentation.counts(binary) == "binary")
         let big = DiffFileSummary(path: "c", status: .modified, additions: 9000, deletions: 1, tooLarge: true, hash: "h")
         #expect(DiffPresentation.counts(big) == "+9000 −1")
+    }
+
+    @Test func emptyLinesDrawAsASpaceHighlightedOrNot() {
+        #expect(String(DiffFileView.lineText(nil, plain: "").characters) == " ")
+        #expect(String(DiffFileView.lineText(AttributedString(""), plain: "").characters) == " ")
+        #expect(String(DiffFileView.lineText(AttributedString("let a"), plain: "let a").characters) == "let a")
+        #expect(String(DiffFileView.lineText(nil, plain: "x").characters) == "x")
     }
 
     @Test func languageComesFromTheExtension() {

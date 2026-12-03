@@ -142,11 +142,18 @@ public struct DiffFileView: View {
     }
 
     private func text(for line: DiffHunkLine, id: String, emphasis: Range<Int>?) -> Text {
-        var styled = highlighted.flatMap { $0.hash == file.hash ? $0.lines[id] : nil } ?? AttributedString(line.text.isEmpty ? " " : line.text)
+        var styled = Self.lineText(highlighted.flatMap { $0.hash == file.hash ? $0.lines[id] : nil }, plain: line.text)
         if let emphasis, let range = Self.range(of: emphasis, in: styled) {
             styled[range].backgroundColor = (line.kind == .added ? Color.diffAdded : Color.diffRemoved).opacity(0.35)
         }
         return Text(styled)
+    }
+
+    /// A line's text, highlighted when available. An empty line is a space, highlighted or not: `Text("")` is shorter than
+    /// a line, and the unwrapped code column must keep the gutter's row height or every blank line shifts it up.
+    nonisolated static func lineText(_ highlighted: AttributedString?, plain: String) -> AttributedString {
+        let text = highlighted ?? AttributedString(plain)
+        return text.characters.isEmpty ? AttributedString(" ") : text
     }
 
     private func highlight(_ rows: [DiffPresentation.Row]) async {

@@ -137,5 +137,15 @@ r=$(notes_root badplatform); rm "$r/release-notes/platforms"; printf '## NEW\n- 
 notes "$r" mac
 [[ $rc -eq 1 ]] && grep -q 'read.sh mac 27.1 failed' "$work/out"; check "a read.sh failure fails the render, naming the version" $?
 
+# website/scripts/repo-facts.mjs (#1231): the numbers the site states, counted from the checkout, never typed.
+facts() { (cd "$website" && node --input-type=module -e "import * as f from './scripts/repo-facts.mjs'; console.log(JSON.stringify(eval(process.argv[1])))" "$1") > "$work/out" 2>&1; rc=$?; }
+facts 'f.atLeast(19928)'; [[ $rc -eq 0 && "$(cat "$work/out")" == '"19,000+"' ]]; check "a big count rounds down to a floor with a plus" $?
+facts 'f.atLeast(38)'; [[ $rc -eq 0 && "$(cat "$work/out")" == '"38"' ]]; check "a small count is exact" $?
+facts 'f.repoFacts()'
+[[ $rc -eq 0 && "$(json 'j.adrCount === j.adrs.length && j.adrCount > 30')" == true \
+  && "$(json 'j.mcpTools.includes("browser_open") && j.mcpTools.includes("session_create")')" == true \
+  && "$(json 'j.tests > 10000 && j.protocolVersion > 100')" == true ]]
+check "repo facts read the checkout: ADRs, MCP tools, tests, protocol version" $?
+
 [[ $failures -eq 0 ]] || { echo "$failures failure(s)"; exit 1; }
 echo "all passed"

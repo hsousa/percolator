@@ -2,18 +2,20 @@
 import { downloadURL, repoURL, url } from '../../site';
 
 // Closing call to action (#1201): the same two actions as the Hero, no new claims. A roast panel in both appearances
-// (#1209), the app icon on top: the page ends on the product, not on another white section.
+// (#1209), the app icon on top: the page ends on the product, not on another white section. #1231: the maker's line
+// links the author's site and Snout (the site is a portfolio piece).
 ---
 
 <section class="closing container" aria-labelledby="closing-title">
   <div class="panel" data-reveal>
     <img class="icon" src={url('favicon-192.png')} alt="" width="88" height="88" loading="lazy" decoding="async" />
-    <h2 class="section-title" id="closing-title">Try it on your Mac.</h2>
+    <h2 class="section-title" id="closing-title">Start a few. <em>Let it brew.</em></h2>
     <p>Free and open source. Bring your own Claude Code or Codex; macOS 27 or later.</p>
     <div class="ctas">
       <a class="button" href={downloadURL}>Download for Mac</a>
       <a class="button secondary" href={repoURL}>Source on GitHub</a>
     </div>
+    <p class="by">Made by <a href="https://butitworks.com/">Hugo Sousa</a>, who also makes <a href="https://snout.care">Snout</a>.</p>
   </div>
 </section>
 
@@ -45,6 +47,21 @@ import { downloadURL, repoURL, url } from '../../site';
 
   h2 {
     color: var(--on-panel);
+  }
+
+  h2 em {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    color: var(--teal-400);
+  }
+
+  .by {
+    margin-top: 40px;
+    font-size: 0.875rem;
+  }
+
+  .by a {
+    color: var(--teal-200);
   }
 
   p {

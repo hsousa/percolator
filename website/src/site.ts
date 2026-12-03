@@ -28,11 +28,14 @@ export function url(path = ''): string {
   return base + (isFile || trimmed.endsWith('/') ? trimmed : `${trimmed}/`);
 }
 
+// In-page sections of the home (#1231: they smooth-scroll; the nav marks the one on screen), then the other pages.
 export const nav = [
-  { label: 'Features', href: url('#features') },
-  { label: 'iPhone', href: url('#iphone') },
-  { label: 'Release notes', href: url('release-notes') },
-  { label: 'Support', href: url('support') },
+  { label: 'One brew', href: url('#story'), section: 'story' },
+  { label: 'iPhone', href: url('#iphone'), section: 'iphone' },
+  { label: 'Details', href: url('#details'), section: 'details' },
+  { label: 'Architecture', href: url('#architecture'), section: 'architecture' },
+  { label: 'Agents', href: url('#agents'), section: 'agents' },
+  { label: 'Open source', href: url('#open-source'), section: 'open-source' },
   { label: 'GitHub', href: repoURL },
 ];
 

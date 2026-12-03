@@ -1,0 +1,27 @@
+---
+// One symbol from the page's sprite (`Symbols.astro`), drawn in currentColor. Decorative unless `label` is set.
+interface Props {
+  name: string;
+  class?: string;
+  label?: string;
+}
+
+const { name, class: className, label } = Astro.props;
+---
+
+<svg class:list={['icon', className]} aria-hidden={label ? undefined : 'true'} role={label ? 'img' : undefined} aria-label={label}>
+  <use href={`#i-${name}`} />
+</svg>
+
+<style>
+  .icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

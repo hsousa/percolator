@@ -2,6 +2,7 @@
   "site": {
     "mac": [
       { "name": "mac-window", "from": "hero" },
+      { "name": "mac-palette", "from": "palette" },
       { "name": "mac-sessions", "from": "hero", "rect": [0, 56, 260, 386] },
       { "name": "mac-agents", "from": "hero", "rect": [4, 644, 252, 112] },
       { "name": "mac-diff", "from": "diff", "rect": [770, 46, 510, 538] },

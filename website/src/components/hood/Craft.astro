@@ -1,0 +1,424 @@
+---
+import Icon from '../Icon.astro';
+import { contributingURL, licenseURL, repoURL, url } from '../../site';
+import { repoFacts } from '../../../scripts/repo-facts.mjs';
+
+// Home: open source and how it's built (#1232; open source, #1197). Every number and the whole decision shelf come from
+// the checkout at build time (scripts/repo-facts.mjs): tests, ADR titles. The rules listed are ones a guard test in the
+// repo enforces. Claims about the licence and contributing say only what LICENSE and CONTRIBUTING.md say.
+const facts = repoFacts();
+const adrDir = `${repoURL}/blob/main/docs/adr`;
+const pad = (n: number) => String(n).padStart(4, '0');
+---
+
+<section class="craft" id="open-source" aria-labelledby="craft-title">
+  <div class="container wide">
+    <p class="eyebrow" data-reveal>Open source, MIT</p>
+    <h2 class="section-title" id="craft-title" data-reveal>Built like it's <em>meant</em> to last.</h2>
+    <p class="section-sub" data-reveal>
+      One person, a lot of agents, and rules the build checks so neither can cut corners. Native Swift on every screen;
+      C++ only where Chromium lives.
+    </p>
+    <ul class="open" data-reveal>
+      <li>
+        <Icon name="eyeoff" />
+        <span><b>Yours to read.</b> No analytics in the apps; the <a href={url('privacy')}>privacy page</a> says what leaves your Mac, and the code lets you check.</span>
+      </li>
+      <li>
+        <Icon name="book" />
+        <span><b>Yours to change.</b> <a href={licenseURL}>MIT licensed</a>. Issues and pull requests are welcome; it's one person, so replies are best effort. Start with <a href={contributingURL}>CONTRIBUTING</a>.</span>
+      </li>
+      <li class="src">
+        <a href={repoURL}>Read the source <Icon name="arrow" /></a>
+      </li>
+    </ul>
+
+    <div class="stats" data-reveal>
+      <div class="stat"><b>Swift 6</b><span>language mode, complete strict concurrency</span></div>
+      <div class="stat"><b>0</b><span>warnings, with SwiftLint on every target, tests and apps included</span></div>
+      <div class="stat"><b>{facts.testsLabel}</b><span>Swift Testing tests, each suite under a time limit</span></div>
+      <div class="stat"><b>{facts.adrCount}</b><span>architecture decision records, never rewritten, only superseded</span></div>
+    </div>
+
+    <div class="grid">
+      <div data-reveal>
+        <h3>Rules the tests enforce</h3>
+        <ul class="rules">
+          <li><Icon name="layers" /><span><b>One-way layering.</b> <code>LayeringGuardTests</code> fails a build where an app imports the daemon's code or the protocol imports anything.</span></li>
+          <li><Icon name="clock" /><span><b>No real sleeps in logic tests.</b> Time-based code takes <code>any Clock&lt;Duration&gt;</code>; tests drive a <code>ManualClock</code>.</span></li>
+          <li><Icon name="watch" /><span><b>Nothing waits forever.</b> Every <code>@Suite</code> has a <code>.timeLimit</code> and every wait observes cancellation; guard tests check both.</span></li>
+          <li><Icon name="code" /><span><b>The wire is pinned.</b> <code>WireSurfaceTests</code> make any protocol change bump the version on purpose.</span></li>
+          <li><Icon name="book" /><span><b>Docs for agents, on a budget.</b> The notes agents read every turn have size limits a test enforces.</span></li>
+        </ul>
+        <div class="layers" aria-label="Module layering: Protocol, Client, UI, apps; Protocol, Core, percolatord">
+          <span>Protocol</span><i>→</i><span>Client</span><i>→</i><span>UI</span><i>→</i><span>Mac, iOS apps</span>
+        </div>
+        <div class="layers">
+          <span>Protocol</span><i>→</i><span>Core</span><i>→</i><span>percolatord</span><em>never the other way</em>
+        </div>
+      </div>
+      <div data-reveal style="--reveal-delay:0.08s">
+        <h3>Test lanes</h3>
+        <table class="lanes">
+          <tbody>
+            <tr><td><code>scripts/test.sh</code></td><td>every package and the browser host</td></tr>
+            <tr><td><code>--host</code></td><td>the CEF browser host, C++20</td></tr>
+            <tr><td><code>--mac</code> · <code>--ios</code></td><td>app-hosted unit tests</td></tr>
+            <tr><td><code>--ui</code></td><td>Mac UI tests in a throwaway Tart VM</td></tr>
+            <tr><td><code>--ui-ios</code></td><td>iOS UI tests against fixture daemons on the Mac</td></tr>
+            <tr><td><code>diff-coverage.sh</code></td><td>fails a change that adds uncovered lines</td></tr>
+          </tbody>
+        </table>
+        <p class="aside">All of it runs through the same <code>xcslot</code> queue the agents use, which is how you find out a queue works.</p>
+      </div>
+    </div>
+
+    <div class="adrs" data-reveal>
+      <div class="adrs-head">
+        <h3>Decisions, written down</h3>
+        <a href={`${adrDir}/README.md`}>All {facts.adrCount} <Icon name="arrow" /></a>
+      </div>
+      <ol class="shelf">
+        {
+          [...facts.adrs].reverse().map((record: { number: number; file: string; title: string }) => (
+            <li>
+              <a class="adr" href={`${adrDir}/${record.file}`}>
+                <small>{pad(record.number)}</small>
+                <span>{record.title}</span>
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </div>
+  </div>
+</section>
+
+<style>
+  .craft {
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --line: #1b3134;
+    --card-dark: #0c1d20;
+    padding: clamp(80px, 10vw, 128px) 0;
+    background: var(--panel);
+    color: var(--on-panel);
+    scroll-margin-top: 56px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .craft {
+      --line: #1e3a3d;
+      --card-dark: #0e2427;
+    }
+  }
+
+  .wide {
+    max-width: 1160px;
+  }
+
+  .eyebrow,
+  .section-title em {
+    color: var(--teal-400);
+  }
+
+  .section-title {
+    color: var(--on-panel);
+  }
+
+  .section-title em {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-weight: 600;
+  }
+
+  .section-sub {
+    color: var(--on-panel-secondary);
+  }
+
+  code {
+    font: 500 0.86em var(--mono);
+    background: #11292c;
+    color: #9fe3d8;
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  .open {
+    list-style: none;
+    margin: 32px 0 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: 16px 40px;
+    align-items: start;
+    font-size: 0.9rem;
+    color: var(--on-panel-secondary);
+  }
+
+  .open li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .open b {
+    color: var(--on-panel);
+    font-weight: 600;
+  }
+
+  .open a {
+    color: var(--teal-400);
+  }
+
+  .open :global(.icon) {
+    color: var(--teal-400);
+    margin-top: 1px;
+  }
+
+  .open .src {
+    display: block;
+  }
+
+  .open .src a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .open .src :global(.icon) {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+  }
+
+  .stats {
+    margin-top: 52px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .stat {
+    padding: 28px 24px 26px 0;
+  }
+
+  .stat + .stat {
+    padding-left: 24px;
+    border-left: 1px solid var(--line);
+  }
+
+  .stat b {
+    display: block;
+    font: 800 clamp(2rem, 4vw, 3rem) / 1 var(--font-display);
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .stat span {
+    display: block;
+    margin-top: 10px;
+    color: var(--on-panel-secondary);
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+
+  .grid {
+    margin-top: 56px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  h3 {
+    font-size: 1.25rem;
+    letter-spacing: -0.015em;
+    font-weight: 700;
+    margin: 0 0 18px;
+    color: var(--on-panel);
+  }
+
+  .rules {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 14px;
+  }
+
+  .rules li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 12px;
+    font-size: 0.9rem;
+    color: var(--on-panel-secondary);
+  }
+
+  .rules b {
+    color: var(--on-panel);
+    font-weight: 600;
+  }
+
+  .rules :global(.icon) {
+    color: var(--teal-400);
+    margin-top: 1px;
+  }
+
+  .layers {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font: 500 0.78rem var(--mono);
+    color: var(--on-panel-secondary);
+  }
+
+  .layers:first-of-type {
+    margin-top: 30px;
+  }
+
+  .layers span {
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--card-dark);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--on-panel);
+  }
+
+  .layers i {
+    font-style: normal;
+    color: var(--teal-400);
+  }
+
+  .layers em {
+    font-style: normal;
+    margin-left: 6px;
+    font-family: var(--font-sans);
+  }
+
+  .lanes {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+  }
+
+  .lanes td {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+    color: var(--on-panel-secondary);
+  }
+
+  .lanes td:first-child {
+    padding-right: 16px;
+    white-space: nowrap;
+  }
+
+  .aside {
+    margin: 18px 0 0;
+    font-size: 0.875rem;
+    color: var(--on-panel-secondary);
+  }
+
+  .adrs {
+    margin-top: 64px;
+  }
+
+  .adrs-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+  }
+
+  .adrs-head a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--teal-400);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .adrs-head :global(.icon) {
+    width: 16px;
+    height: 16px;
+  }
+
+  .shelf {
+    list-style: none;
+    /* A scroller clips both axes: room above for the cards' 3 px hover lift. */
+    margin: -6px 0 0;
+    padding: 6px 0 12px;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 248px;
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+
+  .shelf li {
+    scroll-snap-align: start;
+  }
+
+  .adr {
+    height: 100%;
+    min-height: 132px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 16px 18px;
+    border-radius: 14px;
+    background: var(--card-dark);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--on-panel);
+    transition:
+      transform 0.25s,
+      box-shadow 0.25s;
+  }
+
+  .adr:hover {
+    text-decoration: none;
+    transform: translateY(-3px);
+    box-shadow: inset 0 0 0 1px var(--teal-700);
+  }
+
+  .adr small {
+    font: 600 0.78rem var(--mono);
+    color: var(--teal-400);
+  }
+
+  .adr span {
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+
+  @media (max-width: 900px) {
+    .open {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .stat:nth-child(3) {
+      padding-left: 0;
+      border-left: 0;
+    }
+
+    .stat:nth-child(n + 3) {
+      border-top: 1px solid var(--line);
+    }
+
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

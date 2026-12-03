@@ -1,0 +1,1249 @@
+---
+import Capture from '../Capture.astro';
+import Icon from '../Icon.astro';
+import IPhoneFrame from '../IPhoneFrame.astro';
+import { url } from '../../site';
+
+// One morning with the demo world, 9:41 to 11:02 (#1231). Wide screens with JS and motion: a sticky stage = the real
+// window capture (`mac-window`) at the largest size that fits the viewport height (≤ its native 1280 pt), a caption
+// strip under it (time, title, a sentence or two) and a horizontal percolator tube of chapters. Invisible step markers
+// scroll behind it; scripts/story.ts picks the one crossing mid-viewport and sets `data-step`: overlays (`data-on` =
+// steps) and captions show for their step. Overlays sit in capture points (`--pt` = 100cqw/1280) or cqw of the window.
+// Narrow, reduced motion or no JS: a swipeable strip of chapter cards, each with its own real capture.
+interface Chapter {
+  id: string;
+  short: string;
+  time: string;
+  title: string;
+  body: string;
+  soon?: string;
+  coda?: string;
+}
+
+const chapters: Chapter[] = [
+  {
+    id: 'kettle',
+    short: 'Kettle on',
+    time: '9:41',
+    title: 'Put the kettle on.',
+    body: '⌘N, say what you want, and it gets a <b>session</b> of its own: in the project itself, or in <b>its own git worktree</b>, so three agents can change the Goose Alarm at once. Claude Code or Codex, on your own accounts.',
+  },
+  {
+    id: 'brew',
+    short: 'Brewing',
+    time: '9:44',
+    title: 'Everything brews at once.',
+    body: 'Each agent gets its own checkout, terminal, browser and simulator, and can start <b>child sessions</b> within a budget you set. Close the window: the daemon keeps them all running.',
+  },
+  {
+    id: 'needs',
+    short: 'Needs you',
+    time: '10:12',
+    title: 'One of them needs you.',
+    body: '<b>Shame the Snooze Button</b> wants to run <code>git push</code>. Allow it from the sidebar or the transcript, or from your iPhone while you\'re out, <b>encrypted end to end</b>.',
+    soon: 'iPhone app: coming soon',
+  },
+  {
+    id: 'queue',
+    short: 'Builds queue',
+    time: '10:15',
+    title: 'Builds take turns.',
+    body: 'Five agents running <code>xcodebuild</code> at once is how you cook a Mac. Percolator\'s queue, <b>xcslot</b>, gives builds and tests machine-wide slots and holds them back under memory pressure.',
+  },
+  {
+    id: 'burners',
+    short: 'More Macs',
+    time: '10:30',
+    title: 'More burners.',
+    body: 'Pair your other Macs once and their sessions join the same sidebar, over links <b>encrypted with Noise</b>. A session\'s ports forward to the same port here.',
+  },
+  {
+    id: 'taste',
+    short: 'Review',
+    time: '10:48',
+    title: 'Taste before you serve.',
+    body: 'The <b>Diff</b> tab shows what changed, images before and after. The browser is <b>real Chromium</b> and the simulator <b>real iOS</b>: the agent drives both, and you can take over.',
+  },
+  {
+    id: 'pour',
+    short: 'Done',
+    time: '11:02',
+    title: 'Pour a cup.',
+    body: 'By eleven, six more sessions are done. Archive one and its worktree goes back to the pool. The goose honks at 11.',
+    coda: 'Let it brew.',
+  },
+];
+
+// The six sidebar rows that turn done in the last chapter (capture points of each row's status glyph centre).
+const checks = [
+  [47, 138],
+  [47, 170],
+  [70, 201],
+  [47, 358],
+  [70, 421],
+  [47, 555],
+];
+---
+
+<section class="story" id="story" aria-label="One morning's brew, start to finish">
+  <!-- Cinema (wide, motion, JS): the sticky stage, with step markers scrolling behind it. -->
+  <div class="cinema">
+    <div class="stage" data-step="0">
+      <div class="win">
+        <div class="crop">
+          <Capture
+            name="mac-window"
+            alt="Percolator's window: the sidebar of sessions, an agent's turn, and the Goose Alarm in an iOS simulator"
+            width={1280}
+            sizes="min(1280px, calc(100vw - 48px))"
+          />
+        </div>
+        <div class="overlays" aria-hidden="true">
+          <span class="ov live timer" data-on="1 2 3 4 5" data-timer>3m 1s</span>
+          <span class="ov live spin" data-on="1 2 3 4 5"></span>
+
+          <div class="ov dim" data-on="1 2 3 4"></div>
+
+          <!-- 0: New Session is a page of the ⌘K palette: the same window, captured with it open and a prompt typed. -->
+          <div class="ov crop palette" data-on="0">
+            <Capture name="mac-palette" alt="" width={1280} sizes="min(1280px, calc(100vw - 48px))" />
+          </div>
+
+          <div class="ov tag t1" data-on="1"><Icon name="folder" />Project root <span>· main</span></div>
+          <div class="ov tag t2" data-on="1"><Icon name="branch" />Own worktree <span>· ptr-03</span></div>
+          <div class="ov tag t3" data-on="1"><Icon name="tree" />Child session <span>· started by the agent</span></div>
+          <div class="ov tag t4" data-on="1"><Icon name="ask" />Asking a question <span>· Pigeon Post API</span></div>
+
+          <div class="ov ring allow" data-on="2"></div>
+          <div class="ov banner" data-on="2">
+            <img src={url('favicon-192.png')} alt="" width="30" height="30" />
+            <div><strong>Shame the Snooze Button</strong><span>Needs you: git push origin shame-the-snooze-button</span></div>
+            <time>now</time>
+          </div>
+          <div class="ov phone" data-on="2">
+            <IPhoneFrame>
+              <Capture name="iphone-notification" alt="" width={180} />
+            </IPhoneFrame>
+            <span class="pill">iPhone app: coming soon</span>
+          </div>
+
+          <div class="ov queue" data-on="3">
+            <Capture name="mac-queue" alt="" width={252} sizes="min(252px, 20vw)" />
+            <span class="bar"></span>
+          </div>
+          <div class="ov ring queue" data-on="3"></div>
+
+          <div class="ov ring host" data-on="4"></div>
+          <div class="ov hosts" data-on="4"><Capture name="mac-hosts" alt="" width={266} sizes="min(266px, 21vw)" /></div>
+          <div class="ov lockline" data-on="4">
+            <div class="tag"><Icon name="lock" />Noise encrypted <span>· paired once</span></div>
+            <div class="tag"><Icon name="ports" />localhost:3000 <span>· forwarded from Studio Mac</span></div>
+          </div>
+
+          <div class="ov card-ov browser" data-on="5"><Capture name="mac-browser" alt="" width={510} sizes="min(510px, 34vw)" /></div>
+          <div class="ov card-ov diff" data-on="5"><Capture name="mac-diff" alt="" width={510} sizes="min(510px, 40vw)" /></div>
+
+          {
+            checks.map(([x, y], i) => (
+              <span class="ov check" data-on="6" style={`--x:${x};--y:${y};--i:${i}`}>
+                <Icon name="tick" />
+              </span>
+            ))
+          }
+          <span class="ov patch" data-on="6">Allowed from iPhone</span>
+          <div class="ov toast" data-on="6">
+            <img src={url('favicon-192.png')} alt="" width="30" height="30" />
+            <div><b>Raise the Honk Limit to 11</b><span>Done. Tests pass, and the goose is honking at 11 in the simulator.</span></div>
+          </div>
+          <div class="ov steam" data-on="6">
+            <svg viewBox="0 0 120 90"><path d="M40 88c-8-12 8-20 0-32s8-20 0-32"></path><path d="M60 88c-8-12 8-20 0-32s8-20 0-32"></path><path d="M80 88c-8-12 8-20 0-32s8-20 0-32"></path></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="caption">
+        <nav class="tube-nav" aria-label="Chapters">
+          <span class="tube" aria-hidden="true"><span class="fill"></span></span>
+          <ol>
+            {
+              chapters.map((c, i) => (
+                <li data-for={i}>
+                  <a href={`#ch-${c.id}`}>
+                    <b>{c.short}</b>
+                    <span>{c.time}</span>
+                  </a>
+                </li>
+              ))
+            }
+          </ol>
+        </nav>
+        <div class="captions">
+          {
+            chapters.map((c, i) => (
+              <div class="cap" data-on={String(i)}>
+                <div class="cap-head">
+                  <span class="time">
+                    <Icon name="clock" />
+                    {c.time}
+                  </span>
+                  <h2>{c.title}</h2>
+                </div>
+                <div class="cap-body">
+                  <p set:html={c.body} />
+                  {c.soon && <span class="soon"><Icon name="phone" />{c.soon}</span>}
+                  {c.coda && <p class="coda">{c.coda}</p>}
+                </div>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+    <div class="steps" aria-hidden="true">
+      {chapters.map((c, i) => <div class="step" id={`ch-${c.id}`} data-step={i}></div>)}
+    </div>
+  </div>
+
+  <!-- Strip (narrow, reduced motion, no JS): one card per chapter, swiped sideways. -->
+  <div class="strip-wrap">
+    <ol class="strip">
+      {
+        chapters.map((c) => (
+          <li class="card">
+            <div class:list={['fig', `fig-${c.id}`]}>
+              {c.id === 'kettle' && <Capture name="mac-sessions" alt="The sidebar: projects and their sessions, each with its status" width={260} sizes="200px" />}
+              {c.id === 'brew' && <Capture name="mac-window" alt="Percolator's window: the sidebar of sessions, an agent's turn, and the Goose Alarm in an iOS simulator" width={480} sizes="(min-width: 520px) 480px, 82vw" />}
+              {c.id === 'needs' && (
+                <div class="phone-fig">
+                  <IPhoneFrame>
+                    <Capture name="iphone-notification" alt="An iPhone notification asking to approve a git push, held open with Allow, Deny and Reply" width={120} />
+                  </IPhoneFrame>
+                </div>
+              )}
+              {c.id === 'queue' && <Capture name="mac-queue" alt="The build queue: one job running, two waiting for a slot" width={210} />}
+              {c.id === 'burners' && <Capture name="mac-hosts" alt="Host switcher: This Mac, Studio Mac and mini-under-the-desk, all connected" width={240} />}
+              {c.id === 'taste' && <Capture name="mac-diff" alt="Diff tab: goose.png before and after, and maxHonk raised from 10 to 11" width={240} />}
+              {c.id === 'pour' && (
+                <div class="done-card">
+                  <img src={url('favicon-192.png')} alt="" width="36" height="36" loading="lazy" />
+                  <div>
+                    <b>Raise the Honk Limit to 11</b>
+                    <span>Done. Tests pass, and the goose is honking at 11 in the simulator.</span>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div class="card-text">
+              <span class="time">
+                <Icon name="clock" />
+                {c.time}
+              </span>
+              <h2>{c.title}</h2>
+              <p set:html={c.body} />
+              {c.soon && <span class="soon"><Icon name="phone" />{c.soon}</span>}
+            </div>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+</section>
+
+<script>
+  import '../../scripts/story';
+</script>
+
+<style>
+  .story {
+    --liquid: linear-gradient(90deg, var(--teal-400) 0%, var(--teal-600) 100%);
+    --tube: #e6efee;
+    --waiting: #e8590c;
+    --shadow-float: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 18px 40px -12px rgba(8, 40, 42, 0.35), 0 4px 10px rgba(8, 40, 42, 0.08);
+    --spring: cubic-bezier(0.34, 1.4, 0.5, 1);
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    /* The window capture's own colours (sampled), for patches drawn over it. */
+    --cap-transcript: #fff;
+    --cap-sidebar: #eeedec;
+    --cap-dim: #bdbdbd;
+    --cap-run: #8a8a8a;
+    /* The caption strip's height: the window gets the rest of the viewport. */
+    --caption: 176px;
+    --nav: 56px;
+    position: relative;
+    margin-top: clamp(32px, 5vw, 64px);
+    scroll-margin-top: var(--nav);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .story {
+      --tube: #10282b;
+      --shadow-float: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 40px -12px rgba(0, 0, 0, 0.7), 0 4px 10px rgba(0, 0, 0, 0.3);
+      --cap-transcript: #232222;
+      --cap-sidebar: #292726;
+      --cap-dim: #595959;
+      --cap-run: #9c9b9b;
+    }
+  }
+
+  /* ---------- Cinema ---------- */
+  .cinema {
+    display: none;
+    position: relative;
+  }
+
+  .stage {
+    position: sticky;
+    top: var(--nav);
+    height: calc(100svh - var(--nav));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    padding: 44px 24px 16px;
+    z-index: 1;
+    /* The window: as wide as the content allows, never above its native 1280 pt, and short enough that the window and
+       the caption fit the viewport. The caption takes the same width, so the two read as one piece. */
+    --win: min(100%, 1280px, calc((100svh - var(--nav) - var(--caption) - 84px) * 1278 / 758));
+  }
+
+  .win {
+    position: relative;
+    flex: none;
+    width: var(--win);
+    container-type: inline-size;
+    /* One capture point at the rendered width; overlays are placed in capture points. */
+    --pt: calc(100cqw / 1280);
+  }
+
+  /* The capture less its 1 pt rim, one corner, one shadow (as #1223). */
+  .crop {
+    aspect-ratio: 1278 / 758;
+    border-radius: calc(18 / 1278 * 100%) / calc(18 / 758 * 100%);
+    overflow: hidden;
+    box-shadow: var(--shadow-window);
+  }
+
+  .crop :global(picture) {
+    display: block;
+  }
+
+  .crop :global(img) {
+    display: block;
+    width: calc(100% * 1280 / 1278);
+    max-width: none;
+    height: auto;
+    margin: calc(-100% / 1278) 0 0 calc(-100% / 1278);
+  }
+
+  .overlays {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  /* Step markers: tall invisible blocks under the stage; the one crossing mid-viewport is the step. */
+  .steps {
+    margin-top: calc(-100svh + var(--nav));
+  }
+
+  .step {
+    height: 62svh;
+    scroll-margin-top: calc(var(--nav) - 20svh);
+  }
+
+  .step:last-child {
+    height: 100svh;
+  }
+
+  /* The caption strip: the tube of chapters, then the chapter's time, title and text. */
+  .caption {
+    flex: none;
+    width: var(--win);
+    height: var(--caption);
+    container-type: inline-size;
+  }
+
+  .tube-nav {
+    position: relative;
+  }
+
+  .tube {
+    position: absolute;
+    left: calc(100% / 14);
+    right: calc(100% / 14);
+    top: 5px;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--tube);
+    overflow: hidden;
+  }
+
+  .fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: calc(var(--fill, 0) * 100%);
+    background: var(--liquid);
+    border-radius: 4px;
+    transition: width 0.6s var(--ease);
+  }
+
+  .tube-nav ol {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .tube-nav li {
+    position: relative;
+    text-align: center;
+    padding-top: 20px;
+  }
+
+  .tube-nav li::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 14px;
+    height: 14px;
+    margin-left: -7px;
+    border-radius: 50%;
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1.5px var(--border-strong);
+    transition:
+      box-shadow 0.3s,
+      background-color 0.3s,
+      transform 0.4s var(--spring);
+  }
+
+  .tube-nav li:global(.done)::before {
+    background: var(--accent);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+
+  .tube-nav li:global(.on)::before {
+    box-shadow: inset 0 0 0 4px var(--accent);
+    transform: scale(1.2);
+  }
+
+  .tube-nav a {
+    display: inline-flex;
+    gap: 6px;
+    align-items: baseline;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .tube-nav a:hover {
+    text-decoration: none;
+    color: var(--text);
+  }
+
+  .tube-nav a b {
+    font-weight: 600;
+  }
+
+  .tube-nav a span {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.8;
+  }
+
+  .tube-nav li:global(.on) a {
+    color: var(--text);
+  }
+
+  .captions {
+    display: grid;
+    margin-top: 18px;
+  }
+
+  .cap {
+    grid-area: 1 / 1;
+    display: grid;
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr);
+    gap: 32px;
+    align-items: start;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(8px);
+    transition:
+      opacity 0.35s var(--ease),
+      transform 0.45s var(--ease),
+      visibility 0s 0.45s;
+  }
+
+  .cap:global(.show) {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+    transition:
+      opacity 0.45s var(--ease) 0.1s,
+      transform 0.55s var(--ease) 0.1s,
+      visibility 0s;
+  }
+
+  .time {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--accent-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .time :global(.icon) {
+    width: 16px;
+    height: 16px;
+  }
+
+  .cap h2 {
+    font-size: clamp(1.75rem, 2.6vw, 2.25rem);
+    line-height: 1.05;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    margin: 6px 0 0;
+  }
+
+  .cap p,
+  .card p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+
+  .cap-body {
+    padding-top: 4px;
+  }
+
+  .story :global(b) {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .story p :global(code) {
+    font: 500 0.88em ui-monospace, 'SF Mono', Menlo, monospace;
+    background: var(--accent-soft);
+    padding: 1px 5px;
+    border-radius: 5px;
+    color: var(--text);
+  }
+
+  .soon {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    padding: 4px 11px 4px 9px;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+
+  .soon :global(.icon) {
+    width: 15px;
+    height: 15px;
+  }
+
+  .cap .coda {
+    margin-top: 8px;
+    font: italic 500 1.3rem / 1.2 var(--font-serif);
+    color: var(--accent-text);
+  }
+
+  .win :global(.icon) {
+    width: calc(14 * var(--pt));
+    height: calc(14 * var(--pt));
+    stroke-width: 2;
+  }
+
+  .ov {
+    position: absolute;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0.45s var(--ease),
+      transform 0.6s var(--ease),
+      visibility 0s 0.6s;
+  }
+
+  .ov:global(.show) {
+    opacity: 1;
+    visibility: visible;
+    transition:
+      opacity 0.45s var(--ease),
+      transform 0.6s var(--ease),
+      visibility 0s;
+  }
+
+  /* Live: the running turn's timer and spinner, over the transcript's own colour. */
+  .timer {
+    left: calc(366 * var(--pt));
+    top: calc(434 * var(--pt));
+    width: calc(64 * var(--pt));
+    height: calc(20 * var(--pt));
+    padding-left: calc(2.5 * var(--pt));
+    background: var(--cap-transcript);
+    color: var(--cap-dim);
+    font: 400 calc(13 * var(--pt)) / calc(20 * var(--pt)) var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.005em;
+    transition: none;
+  }
+
+  .spin {
+    left: calc(281 * var(--pt));
+    top: calc(435.5 * var(--pt));
+    width: calc(16 * var(--pt));
+    height: calc(16 * var(--pt));
+    background: var(--cap-transcript);
+    display: grid;
+    place-items: center;
+    transition: none;
+  }
+
+  .spin::before {
+    content: '';
+    width: calc(10 * var(--pt));
+    height: calc(10 * var(--pt));
+    border-radius: 50%;
+    border: calc(1.7 * var(--pt)) solid var(--cap-run);
+    border-right-color: transparent;
+    animation: turn 1s linear infinite;
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  /* Everything but the sidebar dims while the story points at the sidebar. */
+  .dim {
+    inset: 0 0 0 20.3cqw;
+    background: rgba(15, 30, 32, 0.28);
+    border-radius: 0 calc(18 * var(--pt)) calc(18 * var(--pt)) 0;
+  }
+
+  /* 0: the palette window over the stage's own (same size, same crop), cross-faded. */
+  .palette {
+    inset: 0;
+    box-shadow: none;
+  }
+
+  /* 1: what each sidebar row is */
+  .tag {
+    left: 21.2cqw;
+    display: flex;
+    align-items: center;
+    gap: 0.6cqw;
+    padding: 0.45cqw 0.9cqw 0.45cqw 0.7cqw;
+    border-radius: 99px;
+    background: var(--card);
+    box-shadow: var(--shadow-float);
+    font-size: 1.1cqw;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    transform: translateX(-1cqw);
+  }
+
+  .tag:global(.show) {
+    transform: none;
+  }
+
+  .tag::before {
+    content: '';
+    position: absolute;
+    right: 100%;
+    top: 50%;
+    width: 1.4cqw;
+    border-top: 1.5px dashed var(--accent);
+  }
+
+  .tag :global(.icon) {
+    color: var(--accent-text);
+  }
+
+  .tag span {
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+
+  .t1 {
+    top: 9.7cqw;
+  }
+
+  .t2 {
+    top: 12.2cqw;
+    transition-delay: 0.08s;
+  }
+
+  .t3 {
+    top: 14.8cqw;
+    transition-delay: 0.16s;
+  }
+
+  .t4 {
+    top: 24.4cqw;
+    transition-delay: 0.24s;
+  }
+
+  /* Rings point at things; the waiting one pings. */
+  .ring {
+    border-radius: 0.7cqw;
+    box-shadow: 0 0 0 0.25cqw var(--ring, var(--waiting));
+  }
+
+  .ring::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 0.25cqw var(--ring, var(--waiting));
+    opacity: 0;
+  }
+
+  .ring:global(.show)::after {
+    animation: ping 1.8s ease-out infinite;
+  }
+
+  @keyframes ping {
+    0% {
+      opacity: 0.9;
+      scale: 1;
+    }
+
+    100% {
+      opacity: 0;
+      /* Small rings grow more; a big one (the queue card) only a little. */
+      scale: var(--ping, 1.25 1.6);
+    }
+  }
+
+  .allow {
+    left: 10.8cqw;
+    top: 16.5cqw;
+    width: 7.9cqw;
+    height: 2cqw;
+  }
+
+  .ring.queue {
+    --ring: var(--accent);
+    left: calc(10 * var(--pt));
+    top: calc(496 * var(--pt));
+    width: calc(240 * var(--pt));
+    height: calc(254 * var(--pt));
+    border-radius: calc(14 * var(--pt));
+    --ping: 1.05 1.05;
+  }
+
+  .ring.host {
+    --ring: var(--accent);
+    left: 0.7cqw;
+    top: 49.6cqw;
+    width: 18.8cqw;
+    height: 3cqw;
+  }
+
+  /* 2: a macOS banner on this Mac, and the same question on the iPhone */
+  .banner {
+    right: calc(16 * var(--pt));
+    top: calc(58 * var(--pt));
+    width: calc(330 * var(--pt));
+    display: flex;
+    gap: calc(10 * var(--pt));
+    align-items: center;
+    padding: calc(11 * var(--pt)) calc(13 * var(--pt));
+    border-radius: calc(16 * var(--pt));
+    background: color-mix(in srgb, var(--cap-transcript) 84%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 10px 30px -6px rgba(0, 0, 0, 0.28);
+    font-size: calc(12 * var(--pt));
+    line-height: 1.3;
+    color: var(--text);
+    transform: translateX(calc(30 * var(--pt)));
+  }
+
+  .banner:global(.show) {
+    transform: none;
+  }
+
+  .banner img {
+    width: calc(30 * var(--pt));
+    height: calc(30 * var(--pt));
+    border-radius: calc(7 * var(--pt));
+  }
+
+  .banner strong {
+    display: block;
+    font-weight: 600;
+  }
+
+  .banner span {
+    color: var(--text-secondary);
+  }
+
+  .banner time {
+    margin-left: auto;
+    align-self: flex-start;
+    color: var(--text-secondary);
+    font-size: calc(11 * var(--pt));
+  }
+
+  .phone {
+    --screen: 17cqw;
+    right: -3cqw;
+    top: 14cqw;
+    transform: translate(4cqw, 3cqw) rotate(5deg);
+    filter: drop-shadow(0 2cqw 2.4cqw rgba(8, 40, 42, 0.28));
+  }
+
+  .phone:global(.show) {
+    transform: rotate(-2deg);
+    transition-delay: 0.25s;
+  }
+
+  .phone :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .pill {
+    position: absolute;
+    left: 50%;
+    bottom: -3.4cqw;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    padding: 0.4cqw 1cqw;
+    border-radius: 99px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-size: 1.1cqw;
+    font-weight: 600;
+  }
+
+  /* 3: the queue card rises, its Xcode slot bar shimmers */
+  .card-ov {
+    border-radius: 1.4cqw;
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+    background: var(--card);
+  }
+
+  .card-ov :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  /* Where the app draws it: the footer card expanded in place (its crop rect in captures.json, 4,490 pt), at the
+     window's own scale, so never past its native points (#1223). A fade only: a transform would resample it. */
+  .queue {
+    left: calc(4 * var(--pt));
+    top: calc(490 * var(--pt));
+    width: calc(252 * var(--pt));
+  }
+
+  .queue :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .bar {
+    position: absolute;
+    /* The Xcode slot bar, measured off the capture (504x532 px: x 102-412, y 233-244). */
+    left: 20.2%;
+    top: 43.8%;
+    height: 2.1%;
+    width: 61.5%;
+    border-radius: 99px;
+    overflow: hidden;
+  }
+
+  .bar::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 30%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+    transform: translateX(-100%);
+  }
+
+  .queue:global(.show) .bar::after {
+    animation: shimmer 1.6s ease-in-out infinite;
+  }
+
+  @keyframes shimmer {
+    to {
+      transform: translateX(340%);
+    }
+  }
+
+  /* 4: the host switcher (a cutout: the drop shadow follows its shape), where the app opens it: its captured frame
+     (screen 56,503 pt) less the window's origin (80,70), arrow over This Mac. A fade only, at the window's scale. */
+  .hosts {
+    left: calc(-24 * var(--pt));
+    top: calc(433 * var(--pt));
+    width: calc(266 * var(--pt));
+    filter: drop-shadow(0 1.2cqw 1.8cqw rgba(8, 40, 42, 0.3));
+  }
+
+  .hosts :global(img) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .lockline {
+    left: 30.5cqw;
+    top: 36cqw;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8cqw;
+  }
+
+  .lockline .tag {
+    position: relative;
+    left: auto;
+    transform: none;
+    opacity: 1;
+    visibility: inherit;
+  }
+
+  .lockline .tag::before {
+    display: none;
+  }
+
+  /* 5: the browser and the diff slide over the right pane */
+  .browser {
+    left: 27cqw;
+    top: 9cqw;
+    width: min(34cqw, 510px);
+    transform: translateX(3cqw) rotate(-1.5deg);
+  }
+
+  .browser:global(.show) {
+    transform: rotate(-2deg);
+  }
+
+  .diff {
+    left: 56cqw;
+    top: 5cqw;
+    width: min(40cqw, 510px);
+    transform: translateX(4cqw);
+  }
+
+  .diff:global(.show) {
+    transform: none;
+    transition-delay: 0.12s;
+  }
+
+  /* 6: every status glyph pops into a done check, the approval row says where it was allowed, steam rises */
+  .check {
+    left: calc(var(--x) * var(--pt));
+    top: calc(var(--y) * var(--pt));
+    width: calc(16 * var(--pt));
+    height: calc(16 * var(--pt));
+    margin: calc(-8 * var(--pt)) 0 0 calc(-8 * var(--pt));
+    border-radius: 50%;
+    background: #0a84ff;
+    color: #fff;
+    display: grid;
+    place-items: center;
+    transform: scale(0.2);
+  }
+
+  .check :global(.icon) {
+    width: 72%;
+    height: 72%;
+    stroke-width: 3.5;
+  }
+
+  .check:global(.show) {
+    transform: none;
+    transition:
+      opacity 0.25s calc(var(--i) * 0.08s),
+      transform 0.5s var(--spring) calc(var(--i) * 0.08s),
+      visibility 0s;
+  }
+
+  .patch {
+    left: 6.3cqw;
+    top: 16.55cqw;
+    width: 13.6cqw;
+    height: 1.95cqw;
+    background: var(--cap-sidebar);
+    color: #8a8786;
+    font-size: 0.95cqw;
+    line-height: 1.95cqw;
+    padding-left: 0.4cqw;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .dim {
+      background: rgba(0, 0, 0, 0.45);
+    }
+
+    .patch {
+      color: #8d8a88;
+    }
+  }
+
+  .toast {
+    right: 2cqw;
+    top: 6.5cqw;
+    width: 26cqw;
+    display: flex;
+    gap: 1cqw;
+    align-items: flex-start;
+    padding: 1.1cqw 1.2cqw;
+    border-radius: 1.6cqw;
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    -webkit-backdrop-filter: blur(20px);
+    backdrop-filter: blur(20px);
+    box-shadow: var(--shadow-float);
+    font-size: 1.15cqw;
+    line-height: 1.35;
+    transform: translateY(-1cqw);
+  }
+
+  .toast:global(.show) {
+    transform: none;
+    transition-delay: 0.5s;
+  }
+
+  .toast img {
+    width: 3cqw;
+    height: 3cqw;
+    border-radius: 0.7cqw;
+  }
+
+  .toast b {
+    display: block;
+    font-weight: 600;
+  }
+
+  .toast span {
+    color: var(--text-secondary);
+  }
+
+  .steam {
+    left: 50%;
+    top: -3cqw;
+    width: 6cqw;
+    margin-left: -3cqw;
+    height: 3.2cqw;
+  }
+
+  .steam svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  .steam path {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    opacity: 0;
+  }
+
+  .steam:global(.show) path {
+    animation: steam 3.6s ease-in-out infinite;
+  }
+
+  .steam:global(.show) path:nth-child(2) {
+    animation-delay: 0.9s;
+  }
+
+  .steam:global(.show) path:nth-child(3) {
+    animation-delay: 1.8s;
+  }
+
+  @keyframes steam {
+    0% {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+
+    30% {
+      opacity: 0.55;
+    }
+
+    100% {
+      opacity: 0;
+      transform: translateY(-14px);
+    }
+  }
+
+
+  /* ---------- Strip ---------- */
+  .strip-wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+
+  .strip {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(82vw, 420px);
+    gap: 16px;
+    margin: 0;
+    padding: 8px 24px 28px;
+    list-style: none;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    scroll-padding: 0 24px;
+    scrollbar-width: none;
+  }
+
+  .card {
+    scroll-snap-align: start;
+    display: flex;
+    flex-direction: column;
+    border-radius: 22px;
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--card-ring), 0 14px 30px -20px rgba(8, 40, 42, 0.35);
+    overflow: hidden;
+  }
+
+  .fig {
+    height: 280px;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: var(--stage);
+    overflow: hidden;
+  }
+
+  .fig :global(img) {
+    display: block;
+    max-width: 100%;
+    max-height: 240px;
+    width: auto;
+    height: auto;
+    border-radius: 10px;
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 10px 24px -12px rgba(8, 40, 42, 0.4);
+  }
+
+  .fig-burners :global(img) {
+    box-shadow: none;
+    border-radius: 0;
+    filter: drop-shadow(0 10px 18px rgba(8, 40, 42, 0.25));
+  }
+
+  .fig-brew {
+    padding: 20px 0 20px 20px;
+    place-items: center start;
+  }
+
+  .fig-brew :global(img) {
+    max-height: none;
+    width: 480px;
+    max-width: none;
+  }
+
+  .phone-fig {
+    --screen: 112px;
+  }
+
+  .phone-fig :global(img) {
+    max-height: none;
+    width: 100%;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .done-card {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    max-width: 320px;
+    padding: 14px 16px;
+    border-radius: 18px;
+    background: var(--card);
+    box-shadow: var(--shadow-float);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .done-card img {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    box-shadow: none;
+  }
+
+  .done-card span {
+    display: block;
+    color: var(--text-secondary);
+  }
+
+  .card-text {
+    padding: 20px 22px 24px;
+  }
+
+  .card h2 {
+    font-size: 1.375rem;
+    letter-spacing: -0.02em;
+    margin: 6px 0 8px;
+  }
+
+  .card p {
+    font-size: 0.97rem;
+  }
+
+  /* Wide but no cinema (reduced motion, no JS, a short window): the cards as a grid, nothing hidden off the edge. */
+  @media (min-width: 900px) {
+    .strip {
+      grid-auto-flow: row;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      overflow: visible;
+    }
+  }
+
+  /* Cinema only where it can work: wide enough, motion allowed, the script running. */
+  @media (min-width: 900px) and (min-height: 600px) and (prefers-reduced-motion: no-preference) {
+    :global(.js) .cinema {
+      display: block;
+    }
+
+    :global(.js) .strip-wrap {
+      display: none;
+    }
+  }
+
+  /* A narrower window: the tube shows times only, smaller type. */
+  @container (max-width: 900px) {
+    .cap {
+      gap: 24px;
+    }
+
+    .cap h2 {
+      font-size: 1.625rem;
+    }
+
+    .cap p {
+      font-size: 0.97rem;
+    }
+
+    .tube-nav a b {
+      display: none;
+    }
+  }
+</style>

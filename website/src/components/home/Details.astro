@@ -1,0 +1,256 @@
+---
+import Icon from '../Icon.astro';
+import { detailGroups } from '../../data/details';
+
+// "The fine grind." (#1231): everything that ships, compact and symbol-led (data: src/data/details.ts). Tiles fill like
+// a cup on hover and let one bubble go.
+const total = detailGroups.reduce((n, g) => n + g.items.length, 0);
+---
+
+<section class="details" id="details" aria-labelledby="details-title">
+  <div class="container wide">
+    <header data-reveal>
+      <p class="eyebrow">Details</p>
+      <h2 class="section-title" id="details-title">The fine grind.</h2>
+      <p class="section-sub">
+        The {total} small things that make a day of agents go smoothly. All of them ship today.
+      </p>
+    </header>
+    <div class="groups">
+      {
+        detailGroups.map((group) => (
+          <div class="group" data-reveal>
+            <div class="group-head">
+              <h3>{group.title}</h3>
+              <p>{group.text}</p>
+            </div>
+            <ul class="items">
+              {group.items.map((item) => (
+                <li class="item">
+                  <span class="tile">
+                    <Icon name={item.icon} />
+                  </span>
+                  <h4>
+                    {item.title}
+                    {item.soon && <span class="soon">{item.soon}, coming soon</span>}
+                  </h4>
+                  <p>{item.text}</p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<style>
+  .details {
+    --tile: #e6f3f1;
+    --tile-ink: var(--teal-700);
+    --tile-fill: var(--teal-600);
+    --tile-fill-ink: #fff;
+    background: var(--band);
+    padding: clamp(80px, 10vw, 128px) 0;
+    scroll-margin-top: 56px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .details {
+      --tile: #10302f;
+      --tile-ink: var(--teal-200);
+      --tile-fill: var(--teal-400);
+      --tile-fill-ink: var(--roast-950);
+    }
+  }
+
+  .wide {
+    max-width: 1200px;
+  }
+
+  .groups {
+    display: grid;
+    gap: clamp(36px, 4vw, 52px);
+    margin-top: clamp(40px, 5vw, 64px);
+  }
+
+  .group {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 28px;
+    padding-top: 28px;
+    border-top: 1px solid var(--border);
+  }
+
+  .group-head h3 {
+    font-size: 1.1875rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin: 0;
+  }
+
+  .group-head p {
+    color: var(--text-secondary);
+    font-size: 0.90625rem;
+    margin: 6px 0 0;
+    text-wrap: pretty;
+  }
+
+  .items {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .item {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-content: start;
+    gap: 2px 14px;
+    padding: 14px;
+    border-radius: 16px;
+    transition:
+      background-color 0.25s,
+      box-shadow 0.25s;
+  }
+
+  .item:hover {
+    background: var(--card);
+    box-shadow: 0 0 0 1px var(--card-ring), 0 10px 24px -16px rgba(8, 40, 42, 0.35);
+  }
+
+  .item h4 {
+    margin: 0;
+    font-size: 0.96875rem;
+    font-weight: 650;
+    letter-spacing: -0.012em;
+    line-height: 1.3;
+    padding-top: 1px;
+  }
+
+  .item p {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.42;
+    color: var(--text-secondary);
+    text-wrap: pretty;
+  }
+
+  .soon {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--accent-text);
+    margin-left: 6px;
+    white-space: nowrap;
+  }
+
+  /* The symbol tile: on hover it fills from the bottom like a cup, and one bubble rises out of it. */
+  .tile {
+    position: relative;
+    grid-row: span 2;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: var(--tile);
+    color: var(--tile-ink);
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--tile-fill);
+    border-radius: 40% 45% 0 0 / 12% 14% 0 0;
+    transform: translateY(102%);
+    transition: transform 0.5s cubic-bezier(0.3, 0.7, 0.3, 1);
+  }
+
+  .tile::after {
+    content: '';
+    position: absolute;
+    left: 30%;
+    bottom: -6px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.85);
+    opacity: 0;
+  }
+
+  .tile :global(.icon) {
+    transition: color 0.3s 0.1s;
+  }
+
+  .item:hover .tile::before {
+    transform: none;
+  }
+
+  .item:hover .tile {
+    color: var(--tile-fill-ink);
+  }
+
+  .item:hover .tile::after {
+    animation: fizz 1s ease-out 0.25s;
+  }
+
+  @keyframes fizz {
+    0% {
+      opacity: 0;
+      transform: translateY(0);
+    }
+
+    20% {
+      opacity: 0.9;
+    }
+
+    100% {
+      opacity: 0;
+      transform: translateY(-34px);
+    }
+  }
+
+  /* Reduced motion: the tile fills at once, no bubble. */
+  @media (prefers-reduced-motion: reduce) {
+    .item:hover .tile::after {
+      animation: none;
+    }
+  }
+
+
+  @media (max-width: 1000px) {
+    .group {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    .items {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 620px) {
+    .items {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .item {
+      padding: 12px 0;
+    }
+
+    .item:hover {
+      background: none;
+      box-shadow: none;
+    }
+  }
+</style>

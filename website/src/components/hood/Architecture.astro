@@ -1,0 +1,632 @@
+---
+import Icon from '../Icon.astro';
+import { repoURL } from '../../site';
+import { repoFacts } from '../../../scripts/repo-facts.mjs';
+
+// Home: architecture (#1232). The daemon-and-clients diagram (a wide SVG, and a tall one for phones): local
+// lanes carry readable envelopes, Noise lanes carry ciphertext. SMIL packets ignore CSS motion queries, so the page
+// script pauses them under reduced motion. The protocol version is read from the source at build time.
+const { protocolVersion } = repoFacts();
+const adr = (file: string) => `${repoURL}/blob/main/docs/adr/${file}`;
+---
+
+<section class="arch" id="architecture" aria-labelledby="arch-title">
+  <div class="container wide">
+    <p class="eyebrow" data-reveal>Architecture</p>
+    <h2 class="section-title" id="arch-title" data-reveal>One daemon per Mac.<br />Every app is a <em>window</em> onto it.</h2>
+    <p class="section-sub" data-reveal>
+      <code>percolatord</code> owns the projects, worktrees, agents, terminals and git. The Mac app, the iPhone app and the
+      agent's own tool server are thin clients speaking one framed protocol, so closing a window never stops a build.
+    </p>
+
+    <figure class="diagram" data-reveal>
+      <!-- wide diagram -->
+      <svg class="wide" viewBox="0 0 1080 520" role="img" aria-labelledby="dg-t">
+        <title id="dg-t">The Mac app, menu bar helper and percolator-mcp connect to percolatord on This Mac over a Unix socket. The iPhone app reaches This Mac and Studio Mac, and the Mac app reaches Studio Mac, over Noise-encrypted WebSocket lanes. Frames flow both ways.</title>
+        <defs>
+          <path id="l1" d="M246 72 C 420 72, 470 158, 636 166"/>
+          <path id="l2" d="M246 162 C 420 162, 480 176, 634 178"/>
+          <path id="l3" d="M246 252 C 420 252, 470 196, 636 190"/>
+          <path id="l4" d="M246 412 C 430 412, 470 222, 644 202"/>
+          <path id="l5" d="M246 418 C 440 418, 480 432, 660 432"/>
+          <path id="l6" d="M246 82 C 520 82, 440 410, 662 422"/>
+        </defs>
+
+        <!-- hosts -->
+        <g class="d-host">
+          <rect x="584" y="14" width="482" height="300" rx="20"/>
+          <text class="d-h" x="606" y="44">This Mac</text>
+          <text class="d-m" x="1046" y="44" text-anchor="end">this-mac:…</text>
+        </g>
+        <g class="d-host">
+          <rect x="584" y="356" width="482" height="150" rx="20"/>
+          <text class="d-h" x="606" y="386">Studio Mac</text>
+          <text class="d-m" x="1046" y="386" text-anchor="end">studio:…</text>
+        </g>
+
+        <!-- lanes -->
+        <use href="#l1" class="lane"/>
+        <use href="#l2" class="lane"/>
+        <use href="#l3" class="lane"/>
+        <use href="#l4" class="lane noise"/>
+        <use href="#l5" class="lane noise"/>
+        <use href="#l6" class="lane noise"/>
+
+        <!-- locks on noise lanes -->
+        <g class="lock" transform="translate(452 318)"><rect x="-13" y="-13" width="26" height="26" rx="8"/><path d="M-5 -1h10v7h-10z M-3 -1v-3a3 3 0 0 1 6 0v3"/></g>
+        <g class="lock" transform="translate(470 425)"><rect x="-13" y="-13" width="26" height="26" rx="8"/><path d="M-5 -1h10v7h-10z M-3 -1v-3a3 3 0 0 1 6 0v3"/></g>
+
+        <!-- clients -->
+        <g class="d-client"><rect class="box" x="20" y="40" width="226" height="64" rx="14"/><text class="d-t" x="40" y="67">Mac app</text><text class="d-s" x="40" y="87">SwiftUI + AppKit, renders state</text></g>
+        <g class="d-client"><rect class="box" x="20" y="130" width="226" height="64" rx="14"/><text class="d-t" x="40" y="157">Menu bar helper</text><text class="d-s" x="40" y="177">who needs you, at a glance</text></g>
+        <g class="d-client"><rect class="box" x="20" y="220" width="226" height="64" rx="14"/><text class="d-t" x="40" y="247" style="font-family:ui-monospace, 'SF Mono', Menlo, monospace;font-size:13px">percolator-mcp</text><text class="d-s" x="40" y="267">the agent’s tools are a client too</text></g>
+        <g class="d-client"><rect class="box" x="20" y="382" width="226" height="64" rx="14"/><text class="d-t" x="40" y="409">iPhone app</text><text class="d-s" x="40" y="429">no local daemon, Noise only</text></g>
+
+        <!-- this mac core -->
+        <g class="d-core">
+          <circle class="ring core-pulse" cx="690" cy="182" r="66"/>
+          <circle class="c" cx="690" cy="182" r="54"/>
+          <circle class="b d-bub" cx="690" cy="160" r="5" style="animation-delay:-.4s"/>
+          <circle class="b d-bub" cx="700" cy="152" r="3.5" style="animation-delay:-1.4s"/>
+          <circle class="b d-bub" cx="682" cy="150" r="2.5" style="animation-delay:-2.2s"/>
+          <text x="690" y="194" text-anchor="middle">percolatord</text>
+        </g>
+        <g class="d-chip">
+          <rect x="776" y="66" width="130" height="30" rx="9"/><text x="790" y="85">projects, git</text>
+          <rect x="916" y="66" width="130" height="30" rx="9"/><text x="930" y="85">worktree pool</text>
+          <rect x="776" y="104" width="130" height="30" rx="9"/><text x="790" y="123">Claude, Codex</text>
+          <rect x="916" y="104" width="130" height="30" rx="9"/><text x="930" y="123">PTYs</text>
+          <rect x="776" y="142" width="130" height="30" rx="9"/><text x="790" y="161">CEF browser host</text>
+          <rect x="916" y="142" width="130" height="30" rx="9"/><text x="930" y="161">simulator worker</text>
+          <rect x="776" y="180" width="130" height="30" rx="9"/><text x="790" y="199">xcslot queue</text>
+          <rect x="916" y="180" width="130" height="30" rx="9"/><text x="930" y="199">SQLite (GRDB)</text>
+          <rect x="776" y="218" width="130" height="30" rx="9"/><text x="790" y="237">editor buffers</text>
+          <rect x="916" y="218" width="130" height="30" rx="9"/><text x="930" y="237">layouts</text>
+        </g>
+        <text class="d-s" x="606" y="292">The only process that touches git, processes, PTYs and files.</text>
+
+        <!-- studio core -->
+        <g class="d-core">
+          <circle class="c" cx="700" cy="440" r="40"/>
+          <text x="700" y="444" text-anchor="middle" style="font-size:10.5px">percolatord</text>
+        </g>
+        <g class="d-chip">
+          <rect x="776" y="404" width="130" height="30" rx="9"/><text x="790" y="423">projects, git</text>
+          <rect x="916" y="404" width="130" height="30" rx="9"/><text x="930" y="423">Claude, Codex</text>
+          <rect x="776" y="442" width="130" height="30" rx="9"/><text x="790" y="461">PTYs</text>
+          <rect x="916" y="442" width="130" height="30" rx="9"/><text x="930" y="461">simulators</text>
+        </g>
+
+        <!-- packets: local lanes carry readable envelopes -->
+        <g class="pkt"><rect x="-44" y="-10" width="88" height="20" rx="10"/><text>layout.apply</text>
+          <animateMotion dur="4.4s" repeatCount="indefinite" begin="-0.3s"><mpath href="#l1"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="4.4s" repeatCount="indefinite" begin="-0.3s"/></g>
+        <g class="pkt"><rect x="-58" y="-10" width="116" height="20" rx="10"/><text>session.upserted</text>
+          <animateMotion dur="3.6s" repeatCount="indefinite" begin="-2.4s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#l1"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="3.6s" repeatCount="indefinite" begin="-2.4s"/></g>
+        <g class="pkt"><rect x="-44" y="-10" width="88" height="20" rx="10"/><text>needs you · 3</text>
+          <animateMotion dur="5s" repeatCount="indefinite" begin="-1.2s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#l2"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="5s" repeatCount="indefinite" begin="-1.2s"/></g>
+        <g class="pkt"><rect x="-56" y="-10" width="112" height="20" rx="10"/><text>simulator.input</text>
+          <animateMotion dur="4s" repeatCount="indefinite" begin="-0.8s"><mpath href="#l3"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="4s" repeatCount="indefinite" begin="-0.8s"/></g>
+        <g class="pkt"><rect x="-40" y="-10" width="80" height="20" rx="10"/><text>screenshot</text>
+          <animateMotion dur="4s" repeatCount="indefinite" begin="-2.8s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#l3"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="4s" repeatCount="indefinite" begin="-2.8s"/></g>
+        <!-- noise lanes carry ciphertext -->
+        <g class="pkt enc"><rect x="-26" y="-9" width="52" height="18" rx="9"/><g class="n"><rect x="-17" y="-3" width="3" height="6" rx="1"/><rect x="-11" y="-5" width="3" height="10" rx="1"/><rect x="-5" y="-2" width="3" height="4" rx="1"/><rect x="1" y="-4" width="3" height="8" rx="1"/><rect x="7" y="-3" width="3" height="6" rx="1"/><rect x="13" y="-5" width="3" height="10" rx="1"/></g>
+          <animateMotion dur="5.2s" repeatCount="indefinite" begin="-1s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#l4"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="5.2s" repeatCount="indefinite" begin="-1s"/></g>
+        <g class="pkt enc"><rect x="-26" y="-9" width="52" height="18" rx="9"/><g class="n"><rect x="-17" y="-4" width="3" height="8" rx="1"/><rect x="-11" y="-2" width="3" height="4" rx="1"/><rect x="-5" y="-5" width="3" height="10" rx="1"/><rect x="1" y="-3" width="3" height="6" rx="1"/><rect x="7" y="-5" width="3" height="10" rx="1"/><rect x="13" y="-2" width="3" height="4" rx="1"/></g>
+          <animateMotion dur="4.6s" repeatCount="indefinite" begin="-3.4s"><mpath href="#l4"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="4.6s" repeatCount="indefinite" begin="-3.4s"/></g>
+        <g class="pkt enc"><rect x="-26" y="-9" width="52" height="18" rx="9"/><g class="n"><rect x="-17" y="-3" width="3" height="6" rx="1"/><rect x="-11" y="-5" width="3" height="10" rx="1"/><rect x="-5" y="-3" width="3" height="6" rx="1"/><rect x="1" y="-2" width="3" height="4" rx="1"/><rect x="7" y="-5" width="3" height="10" rx="1"/><rect x="13" y="-3" width="3" height="6" rx="1"/></g>
+          <animateMotion dur="4.8s" repeatCount="indefinite" begin="-2s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#l5"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.88;1" dur="4.8s" repeatCount="indefinite" begin="-2s"/></g>
+        <g class="pkt enc" style="opacity:.7"><rect x="-26" y="-9" width="52" height="18" rx="9"/><g class="n"><rect x="-17" y="-5" width="3" height="10" rx="1"/><rect x="-11" y="-3" width="3" height="6" rx="1"/><rect x="-5" y="-4" width="3" height="8" rx="1"/><rect x="1" y="-2" width="3" height="4" rx="1"/><rect x="7" y="-4" width="3" height="8" rx="1"/><rect x="13" y="-3" width="3" height="6" rx="1"/></g>
+          <animateMotion dur="6s" repeatCount="indefinite" begin="-4.2s"><mpath href="#l6"/></animateMotion>
+          <animate attributeName="opacity" values="0;.8;.8;0" keyTimes="0;.1;.88;1" dur="6s" repeatCount="indefinite" begin="-4.2s"/></g>
+
+        <!-- key -->
+        <g class="d-key" transform="translate(20 482)">
+          <path d="M0 6h34" class="lane" style="opacity:.7"/><text x="44" y="10">Unix socket, same Mac</text>
+          <path d="M196 6h34" class="lane noise"/><text x="240" y="10">Noise over WebSocket</text>
+        </g>
+      </svg>
+
+      <!-- tall diagram (phones) -->
+      <svg class="tall" viewBox="0 0 360 620" role="img" aria-labelledby="dg-t2">
+        <title id="dg-t2">Mac app, percolator-mcp and the iPhone app connect to percolatord on This Mac; the Mac app and the iPhone also reach Studio Mac over Noise.</title>
+        <defs>
+          <path id="m1" d="M60 86 C 60 150, 150 160, 160 214"/>
+          <path id="m2" d="M180 86 L 180 210"/>
+          <path id="m3" d="M300 86 C 300 150, 210 160, 200 214"/>
+          <path id="m4" d="M320 86 C 360 200, 360 420, 240 488"/>
+          <path id="m5" d="M22 86 C 8 220, 8 450, 64 516"/>
+        </defs>
+        <g class="d-client"><rect class="box" x="4" y="30" width="108" height="56" rx="12"/><text class="d-t" x="58" y="56" text-anchor="middle" style="font-size:13px">Mac app</text><text class="d-s" x="58" y="73" text-anchor="middle" style="font-size:10.5px">thin client</text></g>
+        <g class="d-client"><rect class="box" x="126" y="30" width="108" height="56" rx="12"/><text class="d-t" x="180" y="56" text-anchor="middle" style="font-size:11.5px;font-family:ui-monospace, 'SF Mono', Menlo, monospace">percolator-mcp</text><text class="d-s" x="180" y="73" text-anchor="middle" style="font-size:10.5px">agent tools</text></g>
+        <g class="d-client"><rect class="box" x="248" y="30" width="108" height="56" rx="12"/><text class="d-t" x="302" y="56" text-anchor="middle" style="font-size:13px">iPhone</text><text class="d-s" x="302" y="73" text-anchor="middle" style="font-size:10.5px">Noise only</text></g>
+        <g class="d-host"><rect x="4" y="196" width="352" height="250" rx="18"/><text class="d-h" x="22" y="224">This Mac</text></g>
+        <g class="d-host"><rect x="4" y="470" width="352" height="110" rx="18"/><text class="d-h" x="22" y="498">Studio Mac</text></g>
+        <use href="#m1" class="lane"/><use href="#m2" class="lane"/><use href="#m3" class="lane noise"/><use href="#m4" class="lane noise"/><use href="#m5" class="lane noise"/>
+        <g class="d-core"><circle class="ring core-pulse" cx="180" cy="270" r="50"/><circle class="c" cx="180" cy="270" r="42"/><circle class="b d-bub" cx="180" cy="252" r="4"/><circle class="b d-bub" cx="188" cy="246" r="2.5" style="animation-delay:-1.2s"/><text x="180" y="280" text-anchor="middle" style="font-size:11px">percolatord</text></g>
+        <g class="d-chip">
+          <rect x="22" y="334" width="100" height="28" rx="8"/><text x="34" y="352">projects, git</text>
+          <rect x="130" y="334" width="100" height="28" rx="8"/><text x="142" y="352">worktrees</text>
+          <rect x="238" y="334" width="100" height="28" rx="8"/><text x="250" y="352">agents</text>
+          <rect x="22" y="370" width="100" height="28" rx="8"/><text x="34" y="388">PTYs</text>
+          <rect x="130" y="370" width="100" height="28" rx="8"/><text x="142" y="388">browser</text>
+          <rect x="238" y="370" width="100" height="28" rx="8"/><text x="250" y="388">simulators</text>
+          <rect x="22" y="406" width="100" height="28" rx="8"/><text x="34" y="424">xcslot</text>
+          <rect x="130" y="406" width="100" height="28" rx="8"/><text x="142" y="424">SQLite</text>
+          <rect x="238" y="406" width="100" height="28" rx="8"/><text x="250" y="424">layouts</text>
+        </g>
+        <g class="d-core"><circle class="c" cx="90" cy="538" r="30"/><text x="90" y="541" text-anchor="middle" style="font-size:8.5px">percolatord</text></g>
+        <g class="d-chip"><rect x="140" y="512" width="96" height="28" rx="8"/><text x="152" y="530">projects, git</text><rect x="140" y="546" width="96" height="28" rx="8"/><text x="152" y="564">agents</text></g>
+        <g class="pkt"><rect x="-38" y="-9" width="76" height="18" rx="9"/><text style="font-size:9.5px">agent.prompt</text>
+          <animateMotion dur="3.6s" repeatCount="indefinite" begin="-1s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#m1"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="3.6s" repeatCount="indefinite" begin="-1s"/></g>
+        <g class="pkt"><rect x="-38" y="-9" width="76" height="18" rx="9"/><text style="font-size:9.5px">browser_click</text>
+          <animateMotion dur="3s" repeatCount="indefinite" begin="-.4s"><mpath href="#m2"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="3s" repeatCount="indefinite" begin="-.4s"/></g>
+        <g class="pkt enc"><rect x="-22" y="-8" width="44" height="16" rx="8"/><g class="n"><rect x="-14" y="-3" width="3" height="6" rx="1"/><rect x="-8" y="-5" width="3" height="10" rx="1"/><rect x="-2" y="-2" width="3" height="4" rx="1"/><rect x="4" y="-4" width="3" height="8" rx="1"/><rect x="10" y="-3" width="3" height="6" rx="1"/></g>
+          <animateMotion dur="3.8s" repeatCount="indefinite" begin="-2s" keyPoints="1;0" keyTimes="0;1" calcMode="linear"><mpath href="#m3"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="3.8s" repeatCount="indefinite" begin="-2s"/></g>
+        <g class="pkt enc"><rect x="-22" y="-8" width="44" height="16" rx="8"/><g class="n"><rect x="-14" y="-5" width="3" height="10" rx="1"/><rect x="-8" y="-3" width="3" height="6" rx="1"/><rect x="-2" y="-4" width="3" height="8" rx="1"/><rect x="4" y="-2" width="3" height="4" rx="1"/><rect x="10" y="-5" width="3" height="10" rx="1"/></g>
+          <animateMotion dur="5s" repeatCount="indefinite" begin="-1.5s"><mpath href="#m4"/></animateMotion>
+          <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.12;.85;1" dur="5s" repeatCount="indefinite" begin="-1.5s"/></g>
+        <g class="d-key" transform="translate(8 604)"><path d="M0 0h26" class="lane" style="opacity:.7"/><text x="34" y="4" style="font-size:11px">Unix socket</text><path d="M150 0h26" class="lane noise"/><text x="184" y="4" style="font-size:11px">Noise over WebSocket</text></g>
+      </svg>
+    </figure>
+
+    <div class="frame" data-reveal aria-label="Anatomy of one frame">
+      <div><span class="bytes">00 00 01 2c</span><small>length, u32 big-endian</small></div>
+      <div><span class="bytes">00</span><small>kind: control</small></div>
+      <div>
+        <span class="json">{'{'}"type": "req", "id": 42, "method": <b>"layout.apply"</b>, "params": {'{'}"session": <b>"studio:9f3c…"</b>, …{'}'}{'}'}</span><small
+          >payload: a JSON envelope (kind 1 carries raw bytes such as terminal output, kind 2 uploads)</small
+        >
+      </div>
+    </div>
+
+    <div class="specs">
+      <div class="spec" data-reveal>
+        <Icon name="box" />
+        <h3>One owner.</h3>
+        <p>Only the daemon touches git, processes, PTYs and the filesystem. Apps render state and send requests.</p>
+      </div>
+      <div class="spec" data-reveal style="--reveal-delay:0.06s">
+        <Icon name="code" />
+        <h3>Framed JSON.</h3>
+        <p>A length, a kind byte, a payload. JSON for control, raw bytes for terminals, so a <code>cat</code> of a big log isn't JSON-escaped.</p>
+      </div>
+      <div class="spec" data-reveal style="--reveal-delay:0.12s">
+        <Icon name="lock" />
+        <h3>Noise off the Mac.</h3>
+        <p>On its own Mac, a client uses a Unix socket. The Mac app reaches your other Macs as the iPhone does: <code>Noise_XX</code> end to end, <code>psk0</code> added for invitations.</p>
+      </div>
+      <div class="spec" data-reveal style="--reveal-delay:0.18s">
+        <Icon name="macs" />
+        <h3>Host-qualified ids.</h3>
+        <p>Every id is <code>host:local</code>, so one client holds sessions from three Macs without a collision.</p>
+      </div>
+      <div class="spec" data-reveal style="--reveal-delay:0.24s">
+        <Icon name="layers" />
+        <h3>A window, not lockstep.</h3>
+        <p>
+          Peers accept a range of protocol versions (now {protocolVersion}), so the Mac and iPhone apps ship on their own
+          schedules. <a class="ref" href={adr('0036-protocol-compatibility-window.md')}>ADR 36</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .arch {
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --code-text: #17565a;
+    --text-3: #6b7d80;
+    position: relative;
+    padding: clamp(80px, 10vw, 128px) 0;
+    background: var(--band);
+    scroll-margin-top: 56px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .arch {
+      --code-text: #8fd9cf;
+      --text-3: #7d9294;
+    }
+  }
+
+  .wide {
+    max-width: 1160px;
+  }
+
+  .section-title em {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-weight: 600;
+    color: var(--accent-text);
+  }
+
+  code {
+    font: 500 0.88em var(--mono);
+    background: var(--accent-soft);
+    color: var(--text);
+    padding: 1px 5px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  .diagram {
+    margin: 48px 0 0;
+    border-radius: 22px;
+    background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--card-ring), 0 30px 60px -40px rgba(8, 40, 42, 0.35);
+    padding: 24px;
+  }
+
+  .diagram svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .diagram .tall {
+    display: none;
+  }
+
+  @media (max-width: 720px) {
+    .diagram {
+      padding: 14px;
+    }
+
+    .diagram .wide {
+      display: none;
+    }
+
+    .diagram .tall {
+      display: block;
+    }
+  }
+
+  .d-client rect.box {
+    fill: var(--bg);
+    stroke: var(--border-strong);
+  }
+
+  .d-host > rect {
+    fill: var(--bg-raised);
+    stroke: var(--border);
+  }
+
+  .d-t {
+    fill: var(--text);
+    font: 650 14px var(--font-sans);
+  }
+
+  .d-s {
+    fill: var(--text-3);
+    font: 400 11.5px var(--font-sans);
+  }
+
+  .d-m {
+    fill: var(--code-text);
+    font: 500 11px var(--mono);
+  }
+
+  .d-h {
+    fill: var(--text-secondary);
+    font: 600 12px var(--font-sans);
+  }
+
+  .d-chip rect {
+    fill: var(--bg);
+    stroke: var(--border);
+  }
+
+  .d-chip text {
+    fill: var(--text-secondary);
+    font: 500 11.5px var(--font-sans);
+  }
+
+  .d-core circle.c {
+    fill: var(--ink);
+  }
+
+  .d-core text {
+    fill: var(--on-ink);
+    font: 700 12.5px var(--mono);
+  }
+
+  .d-core .ring {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    opacity: 0.5;
+  }
+
+  .d-core .b {
+    fill: none;
+    stroke: var(--on-ink);
+    stroke-width: 1.4;
+  }
+
+  .lane {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    opacity: 0.55;
+  }
+
+  .lane.noise {
+    stroke-dasharray: 2 5;
+    stroke-linecap: round;
+    stroke-width: 2.2;
+    opacity: 0.8;
+  }
+
+
+  .pkt rect {
+    fill: var(--accent-soft);
+    stroke: var(--accent);
+    stroke-width: 1;
+  }
+
+  .pkt text {
+    fill: var(--accent-text);
+    font: 600 10.5px var(--mono);
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+
+  .pkt.enc rect {
+    fill: var(--ink);
+    stroke: none;
+  }
+
+  .pkt.enc .n rect {
+    fill: var(--on-ink);
+    stroke: none;
+    opacity: 0.85;
+  }
+
+  .lock rect {
+    fill: var(--card);
+    stroke: var(--accent);
+  }
+
+  .lock path {
+    fill: none;
+    stroke: var(--accent-text);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .d-key text {
+    fill: var(--text-secondary);
+    font: 500 12px var(--font-sans);
+  }
+
+  .core-pulse {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: pulse 3.2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%,
+    100% {
+      opacity: 0.15;
+      transform: scale(1);
+    }
+
+    50% {
+      opacity: 0.5;
+      transform: scale(1.12);
+    }
+  }
+
+  .d-bub {
+    transform-box: fill-box;
+    animation: drift 3s ease-in infinite;
+  }
+
+  @keyframes drift {
+    0% {
+      transform: translateY(4px);
+      opacity: 0;
+    }
+
+    30% {
+      opacity: 1;
+    }
+
+    100% {
+      transform: translateY(-10px);
+      opacity: 0;
+    }
+  }
+
+  /* Reduced motion: the ring rests half lit, the bubbles sit inside the core (the page pauses the SMIL packets). */
+  @media (prefers-reduced-motion: reduce) {
+    .core-pulse {
+      animation: none;
+      opacity: 0.35;
+    }
+
+    .d-bub {
+      animation: none;
+      opacity: 1;
+    }
+  }
+
+  .frame {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: 190px 128px minmax(0, 1fr);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px var(--border);
+    background: var(--card);
+    font: 13px var(--mono);
+  }
+
+  .frame > div {
+    position: relative;
+    padding: 14px 16px;
+    border-right: 1px solid var(--border);
+  }
+
+  .frame > div:last-child {
+    border-right: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .frame small {
+    display: block;
+    font: 500 12px var(--font-sans);
+    color: var(--text-3);
+    margin-top: 4px;
+    white-space: normal;
+  }
+
+  .bytes {
+    color: var(--text);
+  }
+
+  .json {
+    color: var(--text-secondary);
+  }
+
+  .json b {
+    color: var(--code-text);
+    font-weight: 500;
+  }
+
+  /* The sweep reads the frame left to right: length, kind, payload. */
+  .frame > div::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+
+  .frame:global(.in) > div::after {
+    animation: sweep 4.8s ease-in-out infinite;
+  }
+
+  .frame:global(.in) > div:nth-child(2)::after {
+    animation-delay: 0.5s;
+  }
+
+  .frame:global(.in) > div:nth-child(3)::after {
+    animation-delay: 1s;
+  }
+
+  @keyframes sweep {
+    0% {
+      transform: scaleX(0);
+    }
+
+    20%,
+    70% {
+      transform: scaleX(1);
+      opacity: 1;
+    }
+
+    85%,
+    100% {
+      transform: scaleX(1);
+      opacity: 0;
+    }
+  }
+
+  /* Reduced motion: no sweep; the frame reads as a plain table. */
+  @media (prefers-reduced-motion: reduce) {
+    .frame:global(.in) > div::after {
+      animation: none;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .frame {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .frame > div {
+      border-right: 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .frame > div:last-child {
+      white-space: normal;
+    }
+  }
+
+  .specs {
+    margin-top: 28px;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .spec {
+    border-radius: 14px;
+    padding: 18px 18px 20px;
+    background: var(--card);
+    box-shadow: inset 0 0 0 1px var(--card-ring);
+  }
+
+  .spec :global(.icon) {
+    color: var(--accent-text);
+  }
+
+  .spec h3 {
+    font-size: 0.94rem;
+    margin: 12px 0 6px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .spec p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--text-secondary);
+    line-height: 1.5;
+  }
+
+  .spec code {
+    font-size: 0.75rem;
+    word-break: break-all;
+  }
+
+  .ref {
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 1080px) {
+    .specs {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
+    .specs {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

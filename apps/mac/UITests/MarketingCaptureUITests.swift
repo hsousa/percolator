@@ -224,6 +224,18 @@ final class MarketingCaptureUITests: XCTestCase {
         settle(4)
         capture(window, "hero", appearance, screen: true)
 
+        // New Session (#1231 story, chapter 1): ⌘N's palette page over the same hero window, a prompt typed, not sent.
+        // The palette is a child panel over the window: the window shot includes it (a screen crop of its frame).
+        app.typeKey("n", modifierFlags: .command)
+        let composer = element("palette-new-session").descendants(matching: .any).matching(identifier: "composer-field").firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "New Session didn't open in the palette")
+        app.typeText("Let the snooze button pick a different honk every morning")
+        parkPointer(window)
+        settle(2)
+        capture(window, "palette", appearance)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("palette-new-session").waitForNonExistence(timeout: 5), "Esc didn't close the palette")
+
         // Diff: the same session, its Diff tab (code + the goose before and after).
         let diff = tab(prefix: "tab-diff")
         XCTAssertTrue(diff.waitForExistence(timeout: 10), "no Diff tab")

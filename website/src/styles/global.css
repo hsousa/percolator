@@ -9,6 +9,15 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* In-page jumps land below the sticky nav (#1231). */
+  scroll-padding-top: 56px;
+}
+
+/* Section jumps glide (#1231); the reduced-motion rule below turns it off. */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
 body {

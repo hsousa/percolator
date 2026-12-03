@@ -1,18 +1,36 @@
 ---
 import Base from '../layouts/Base.astro';
+import Symbols from '../components/Symbols.astro';
 import Hero from '../components/home/Hero.astro';
-import ProductWindow from '../components/home/ProductWindow.astro';
-import Features from '../components/home/Features.astro';
+import Story from '../components/home/Story.astro';
 import Pocket from '../components/home/Pocket.astro';
-import OpenSource from '../components/home/OpenSource.astro';
+import Details from '../components/home/Details.astro';
+import Architecture from '../components/hood/Architecture.astro';
+import Agents from '../components/hood/Agents.astro';
+import Craft from '../components/hood/Craft.astro';
 import Closing from '../components/home/Closing.astro';
 ---
 
 <Base>
+  <Symbols />
   <Hero />
-  <ProductWindow />
-  <Features />
+  <Story />
   <Pocket />
-  <OpenSource />
+  <Details />
+  <Architecture />
+  <Agents />
+  <Craft />
+  <div class="close-gap"></div>
   <Closing />
 </Base>
+
+<script>
+  import '../scripts/hood';
+</script>
+
+<style>
+  /* Craft and Closing are both roast panels: a strip of page between them. */
+  .close-gap {
+    height: clamp(64px, 8vw, 112px);
+  }
+</style>

@@ -1,0 +1,293 @@
+---
+import Icon from '../Icon.astro';
+import { repoURL } from '../../site';
+import { repoFacts } from '../../../scripts/repo-facts.mjs';
+
+// Home: for the agents (#1232). Every tool `percolator-mcp` serves, read from PercolatorMCPKit at build time
+// and grouped by name prefix; a call log replays a demo session and lights each tool it calls (scripts/hood.ts).
+const { mcpTools } = repoFacts();
+const groupOf = (name: string) =>
+  name.startsWith('browser_')
+    ? 'Browser'
+    : name.startsWith('simulator_')
+      ? 'Simulator'
+      : name.startsWith('session_')
+        ? 'Sessions'
+        : name.startsWith('workspace_')
+          ? 'Workspace'
+          : 'History, disk, editor';
+const order = ['Browser', 'Simulator', 'Sessions', 'Workspace', 'History, disk, editor'];
+const groups = order
+  .map((title) => ({ title, tools: mcpTools.filter((name: string) => groupOf(name) === title) }))
+  .filter((group) => group.tools.length > 0);
+const adr = (file: string) => `${repoURL}/blob/main/docs/adr/${file}`;
+---
+
+<section class="agents" id="agents" aria-labelledby="agents-title">
+  <div class="container wide grid">
+    <div>
+      <p class="eyebrow" data-reveal>For the agents</p>
+      <h2 class="section-title" id="agents-title" data-reveal>The agent gets a <em>workspace</em>, too.</h2>
+      <p class="section-sub" data-reveal>
+        Every agent launches with <code>percolator-mcp</code>: {mcpTools.length} tools to open tabs, drive the browser and
+        simulator, start and message sessions, and read history. Workspace tools reach only the agent's own session; the
+        rest follow rules you set.
+      </p>
+      <ul class="guards">
+        <li data-reveal>
+          <Icon name="panels" /><b>Its own session only.</b>
+          <p>Workspace and disk tools see the session the agent runs in, never another one's tabs. <a class="ref" href={adr('0001-agents-drive-their-own-workspace.md')}>ADR 1</a></p>
+        </li>
+        <li data-reveal>
+          <Icon name="tree" /><b>Children by plan.</b>
+          <p><code>session_plan</code> declares the sessions it will start; you approve once, within a budget you set. <a class="ref" href={adr('0032-spawn-consent-is-a-declared-plan.md')}>ADR 32</a></p>
+        </li>
+        <li data-reveal>
+          <Icon name="shield" /><b>Private networks ask first.</b>
+          <p>Your router's admin page is behind a site approval that names the agent. <a class="ref" href={adr('0024-agent-private-network-pages.md')}>ADR 24</a></p>
+        </li>
+        <li data-reveal>
+          <Icon name="search" /><b>History in excerpts.</b>
+          <p>Search and read past conversations as capped excerpts, host-wide, per project or off. <a class="ref" href={adr('0037-agents-read-the-hosts-conversation-history.md')}>ADR 37</a></p>
+        </li>
+      </ul>
+    </div>
+    <div class="term" data-reveal aria-label="The tools percolator-mcp gives every agent">
+      <div class="term-bar"><i></i><i></i><i></i><span>percolator-mcp · tools/list</span><em>{mcpTools.length} tools</em></div>
+      <div class="tools" data-tools>
+        {
+          groups.map((group) => (
+            <div class="tgroup">
+              <h3>
+                {group.title}
+                <small>{group.tools.length} tools</small>
+              </h3>
+              <div class="chips">
+                {group.tools.map((name: string) => (
+                  <span data-tool={name}>{name}</span>
+                ))}
+              </div>
+            </div>
+          ))
+        }
+      </div>
+      <div class="log" data-log aria-hidden="true"></div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .agents {
+    --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+    --term: var(--roast-900);
+    --term-line: #1b3134;
+    --term-card: #0c1d20;
+    padding: clamp(80px, 10vw, 128px) 0;
+    scroll-margin-top: 56px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .agents {
+      --term: #0a1d20;
+      --term-line: #1e3a3d;
+      --term-card: #0e2427;
+    }
+  }
+
+  .wide {
+    max-width: 1160px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(32px, 5vw, 56px);
+    align-items: start;
+  }
+
+  .section-title em {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-weight: 600;
+    color: var(--accent-text);
+  }
+
+  code {
+    font: 500 0.88em var(--mono);
+    background: var(--accent-soft);
+    color: var(--text);
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+
+  .guards {
+    list-style: none;
+    padding: 0;
+    margin: 34px 0 0;
+    display: grid;
+    gap: 20px;
+  }
+
+  .guards li {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .guards :global(.icon) {
+    color: var(--accent-text);
+  }
+
+  .guards b {
+    font-weight: 650;
+    font-size: 0.97rem;
+  }
+
+  .guards p {
+    grid-column: 2;
+    margin: 3px 0 0;
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+  }
+
+  .ref {
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  .term {
+    border-radius: 16px;
+    background: var(--term);
+    color: var(--on-panel);
+    box-shadow: 0 0 0 1px var(--term-line), var(--shadow-window);
+    overflow: hidden;
+  }
+
+  .term-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--term-line);
+    font: 500 0.78rem var(--mono);
+    color: var(--on-panel-secondary);
+  }
+
+  .term-bar i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #2a3b3d;
+  }
+
+  .term-bar span {
+    margin-left: 8px;
+  }
+
+  .term-bar em {
+    margin-left: auto;
+    font-style: normal;
+    color: var(--teal-400);
+  }
+
+  .tools {
+    padding: 8px 0;
+  }
+
+  .tgroup {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px 18px;
+    border-bottom: 1px dashed var(--term-line);
+  }
+
+  .tgroup:last-child {
+    border-bottom: 0;
+  }
+
+  .tgroup h3 {
+    margin: 0;
+    font: 600 0.8rem var(--font-sans);
+    color: var(--on-panel);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    letter-spacing: 0;
+  }
+
+  .tgroup small {
+    font-weight: 400;
+    color: var(--on-panel-secondary);
+    font-size: 0.75rem;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .chips span {
+    font: 500 0.75rem var(--mono);
+    padding: 4px 8px;
+    border-radius: 7px;
+    background: var(--term-card);
+    box-shadow: inset 0 0 0 1px var(--term-line);
+    color: #bfe9e2;
+    transition:
+      background-color 0.3s,
+      color 0.3s,
+      box-shadow 0.3s;
+  }
+
+  .chips span:global(.hot) {
+    background: var(--teal-400);
+    color: var(--roast-950);
+    box-shadow: none;
+  }
+
+  .log {
+    border-top: 1px solid var(--term-line);
+    padding: 14px 18px 16px;
+    font: 0.78rem/1.75 var(--mono);
+    color: var(--on-panel-secondary);
+    min-height: 138px;
+  }
+
+  .log :global(div) {
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+      opacity 0.35s,
+      transform 0.35s;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .log :global(div.on) {
+    opacity: 1;
+    transform: none;
+  }
+
+  .log :global(.to) {
+    color: var(--teal-400);
+  }
+
+  .log :global(.from) {
+    color: #e8c37a;
+  }
+
+  @media (max-width: 960px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 520px) {
+    .tgroup {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

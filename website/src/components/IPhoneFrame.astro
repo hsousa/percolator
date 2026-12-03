@@ -1,0 +1,81 @@
+---
+// iPhone 17 Pro Max frame (#1210, #1223), shared by the Pocket showcase and the story stage (#1231). Every size derives
+// from `--screen` (the screen's CSS width), set by the parent on this element or an ancestor. The slot fills the screen
+// (a grid: stacked children share one cell); the island is drawn on top.
+---
+
+<div class="iphone">
+  <div class="glass">
+    <div class="screen">
+      <slot />
+      <span class="island" aria-hidden="true"></span>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* iPhone 17 Pro Max (the captures' device, 1320×2868 px = 440×956 pt) to scale (#1223): 78.0 mm body over a 72.9 mm
+     wide screen = 2.55 mm a side, ~1 mm titanium band + ~1.55 mm black border. The screen's own corner is the
+     simulator's framebuffer mask (CoreSimulator `iPhone 17 Pro Max` profile, a continuous curve 255 px deep), used
+     as a mask so the capture is cut exactly where iOS cuts it; the borders around it are concentric
+     (continuous 255 px ≈ circular 159 px = 12.05% of the width). */
+  .iphone {
+    --band: calc(var(--screen) * 0.0137);
+    --bezel: calc(var(--screen) * 0.0213);
+    --screen-radius: calc(var(--screen) * 0.1205);
+    position: relative;
+    flex: none;
+    width: calc(var(--screen) + 2 * (var(--band) + var(--bezel)));
+    height: max-content;
+    padding: var(--band);
+    border-radius: calc(var(--screen-radius) + var(--bezel) + var(--band));
+    background: linear-gradient(160deg, #6b6e72 0%, #3a3c3f 22%, #24262a 55%, #4a4d52 100%);
+    box-shadow:
+      inset 0 0 0 0.5px rgba(255, 255, 255, 0.35),
+      0 2px 4px rgba(0, 0, 0, 0.08),
+      0 30px 60px -18px rgba(8, 40, 42, 0.35),
+      0 70px 120px -40px rgba(8, 40, 42, 0.35);
+  }
+
+  .glass {
+    padding: var(--bezel);
+    border-radius: calc(var(--screen-radius) + var(--bezel));
+    background: #050506;
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+  }
+
+  .screen {
+    position: relative;
+    display: grid;
+    overflow: hidden;
+    background: #000;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1320 2868' preserveAspectRatio='none'%3E%3Cpath d='M1064.5 0C1080.6 0 1096.8 0 1112.9 0.6C1131.3 1.3 1149.6 2.7 1167.8 6.1C1204.6 13 1238.1 27.9 1265.1 54.9C1292.1 81.9 1307 115.4 1313.9 152.2C1317.3 170.4 1318.7 188.6 1319.4 207.1C1319.9 223.1 1320 239 1320 255L1320 2613C1320 2629 1319.9 2644.9 1319.4 2660.9C1318.7 2679.4 1317.3 2697.6 1313.9 2715.8C1307 2752.6 1292.1 2786.1 1265.1 2813.1C1238.1 2840.1 1204.6 2855 1167.8 2861.9C1149.6 2865.3 1131.3 2866.7 1112.9 2867.4C1096.8 2868 1080.6 2868 1064.5 2868L255.5 2868C239.4 2868 223.2 2868 207.1 2867.4C188.7 2866.7 170.4 2865.3 152.2 2861.9C115.4 2855 81.9 2840.1 54.9 2813.1C27.9 2786.1 13 2752.6 6.1 2715.8C2.7 2697.6 1.3 2679.4 0.6 2660.9C0.1 2644.9 0 2629 0 2613L0 255C0 239 0.1 223.1 0.6 207.1C1.3 188.6 2.7 170.4 6.1 152.2C13 115.4 27.9 81.9 54.9 54.9C81.9 27.9 115.4 13 152.2 6.1C170.4 2.7 188.7 1.3 207.1 0.6C223.2 0 239.4 0 255.5 0L1064.5 0Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1320 2868' preserveAspectRatio='none'%3E%3Cpath d='M1064.5 0C1080.6 0 1096.8 0 1112.9 0.6C1131.3 1.3 1149.6 2.7 1167.8 6.1C1204.6 13 1238.1 27.9 1265.1 54.9C1292.1 81.9 1307 115.4 1313.9 152.2C1317.3 170.4 1318.7 188.6 1319.4 207.1C1319.9 223.1 1320 239 1320 255L1320 2613C1320 2629 1319.9 2644.9 1319.4 2660.9C1318.7 2679.4 1317.3 2697.6 1313.9 2715.8C1307 2752.6 1292.1 2786.1 1265.1 2813.1C1238.1 2840.1 1204.6 2855 1167.8 2861.9C1149.6 2865.3 1131.3 2866.7 1112.9 2867.4C1096.8 2868 1080.6 2868 1064.5 2868L255.5 2868C239.4 2868 223.2 2868 207.1 2867.4C188.7 2866.7 170.4 2865.3 152.2 2861.9C115.4 2855 81.9 2840.1 54.9 2813.1C27.9 2786.1 13 2752.6 6.1 2715.8C2.7 2697.6 1.3 2679.4 0.6 2660.9C0.1 2644.9 0 2629 0 2613L0 255C0 239 0.1 223.1 0.6 207.1C1.3 188.6 2.7 170.4 6.1 152.2C13 115.4 27.9 81.9 54.9 54.9C81.9 27.9 115.4 13 152.2 6.1C170.4 2.7 188.7 1.3 207.1 0.6C223.2 0 239.4 0 255.5 0L1064.5 0Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+    /* Clips the screens' corners on Safari while they transform. */
+    isolation: isolate;
+  }
+
+  /* The Dynamic Island as the simulator draws it on this device: 376×110 px, 42 px from the top, centred (a
+     `simctl io screenshot` measured, #1223). Captures leave it out; iOS already lays the status bar around it. */
+  .island {
+    position: absolute;
+    top: calc(42 / 2868 * 100%);
+    left: 50%;
+    width: calc(376 / 1320 * 100%);
+    aspect-ratio: 376 / 110;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: #000;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .iphone {
+      background: linear-gradient(160deg, #8a8e93 0%, #4a4d51 22%, #2e3034 55%, #5c6065 100%);
+      box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.4),
+        0 30px 60px -18px rgba(0, 0, 0, 0.7),
+        0 70px 120px -40px rgba(0, 0, 0, 0.6);
+    }
+  }
+
+</style>

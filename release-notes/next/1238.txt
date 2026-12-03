@@ -1,1 +1,0 @@
-INTERNAL mac: The unreleased iOS Diff tab keeps its scope bar at the top over an empty diff instead of floating mid-tab. (#1238)

@@ -1,1 +1,0 @@
-INTERNAL mac: The appcast and GitHub Release now carry the year's earlier releases' notes. (#1235)

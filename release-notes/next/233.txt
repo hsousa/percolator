@@ -1,1 +1,0 @@
-NEW mac: Streamed replies fade in and scroll smoothly into view, never on a session switch, and auto-named sessions type in their title. (#233, #878)

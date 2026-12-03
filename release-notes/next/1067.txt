@@ -1,1 +1,0 @@
-NEW mac: Added choosing the Xcode a project's or session's new agents and terminals use, and setting up a UI-test VM image for each installed Xcode in Settings > Build queue. (#1067)

@@ -1,1 +1,0 @@
-FIXED: Device and host names from another device or an invitation link, and project, session, tab and notification text from a remote host, can no longer hide text with invisible characters, line breaks or stacked accents: they are removed, and a name is capped at 100 characters and 400 bytes. Emoji like 🧑‍💻 still show as one. (#533, #534)

@@ -1,1 +1,0 @@
-INTERNAL: Made Save… on the simulator screenshot toast open a sheet and confirm the saved file. (#392)

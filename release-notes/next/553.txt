@@ -1,1 +1,0 @@
-NEW: Replies that are still streaming use the same Markdown renderer as finished ones: half-written bold, code and links show as they will look instead of as raw markers, and a long reply stays smooth while it streams. (#553)

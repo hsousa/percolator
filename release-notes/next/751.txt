@@ -1,1 +1,0 @@
-INTERNAL: xcslot detects cold builds (no build state yet) from the wrapped command and weighs them separately from warm ones. (#751)

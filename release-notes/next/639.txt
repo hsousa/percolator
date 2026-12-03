@@ -1,1 +1,0 @@
-INTERNAL: Transcript rows no longer re-encode approval requests, hash tool pictures or code, or build date formatters on every redraw. (#639)

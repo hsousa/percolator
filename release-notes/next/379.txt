@@ -1,1 +1,0 @@
-INTERNAL: /ptr:issue now states an explicit subagent model policy (Sonnet implementers and reviewers, Opus final review, BLOCKED escalation). (#379)

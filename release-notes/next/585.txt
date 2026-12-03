@@ -1,1 +1,0 @@
-INTERNAL mac,ios: Both apps build from checked-in Xcode projects with commented xcconfigs; new source and test files need no project step, and XcodeGen is no longer needed. (#585)

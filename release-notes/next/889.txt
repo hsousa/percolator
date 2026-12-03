@@ -1,1 +1,0 @@
-FIXED mac: Typing after clicking an agent's conversation goes to its composer, not a terminal or browser. (#889)

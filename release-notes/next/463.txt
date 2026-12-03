@@ -1,1 +1,0 @@
-INTERNAL: simctl runs go through the daemon's command runner: no thread blocked for a run's life (they held three global-queue threads each), the deadline and cancellation kill the whole process group, and an already-cancelled caller never starts the command. (#463)

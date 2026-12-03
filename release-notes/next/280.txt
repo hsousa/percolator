@@ -1,1 +1,0 @@
-NEW: The slash-command popover follows the "/" you are typing mid-prompt, through wrapped and scrolled lines. (#280)

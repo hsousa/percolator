@@ -1,1 +1,0 @@
-FIXED mac: Showed settings stepper values beside their arrows instead of inside the label. (#1146)

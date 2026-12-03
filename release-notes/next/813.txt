@@ -1,1 +1,0 @@
-FIXED mac: "Unrecognized output" and raw tool-input tiles are a faint tint again instead of a dark grey block, with text that's easy to read in light and dark; quote bars and inline code chips in replies are a touch lighter, as intended. (#813)

@@ -1,1 +1,0 @@
-NEW: A project can list git-ignored build output in `disk.disposable` (glob plus keep newest N and/or older than D days); after an archive and daily, Percolator deletes what those rules give up in the project and its worktrees. (#801)

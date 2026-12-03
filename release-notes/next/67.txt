@@ -1,1 +1,0 @@
-NEW: Agents can arrange their session's workspace and bring a tab into view for you. (#67)

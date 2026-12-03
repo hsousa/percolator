@@ -1,1 +1,0 @@
-NEW: The slash command list puts the commands you run most on top and shows five at a time. (#824)

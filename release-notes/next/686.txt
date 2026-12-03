@@ -1,1 +1,0 @@
-INTERNAL: xcslot runs can opt into a utility QoS clamp (XCSLOT_QOS=utility); bench measures QoS and latency. (#686)

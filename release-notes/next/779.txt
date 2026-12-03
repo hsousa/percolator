@@ -1,1 +1,0 @@
-INTERNAL: Four Core tests no longer assert on state another task is about to set: the disable test waits for the second pre-auth ticket instead of a count that already held, the gate send-timeout and slow-viewer tests wait for the held or parked send, and the spawn QoS tests read a just-spawned child's priority again when its thread was replaced at exec. (#779)

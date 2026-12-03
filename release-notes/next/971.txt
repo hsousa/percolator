@@ -1,1 +1,0 @@
-NEW: Agents that shut down a simulator are now reminded that its tab is still open and how to close it. (#971)

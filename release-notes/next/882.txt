@@ -1,1 +1,0 @@
-INTERNAL: Test windows no longer crash the Mac test host, and test lanes fail when xcodebuild relaunches a crashed host. (#882)

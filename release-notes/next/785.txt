@@ -1,1 +1,0 @@
-INTERNAL: The session switch measurement ended with the commit that draws the transcript, not a run-loop turn later. (#785)

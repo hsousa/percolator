@@ -1,1 +1,0 @@
-FIXED: Links in agent replies now work when the agent writes a bare web address. (#942)

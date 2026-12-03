@@ -1,1 +1,0 @@
-INTERNAL mac: A file preview's Open in Default App now appears only for plain documents (text, PDF, images, media, office files without macros), judged after resolving symlinks and Finder aliases, and never for a failed or deleted preview; scripts, apps, installers, profiles and location files are not offered. (#522)

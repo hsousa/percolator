@@ -1,1 +1,0 @@
-INTERNAL: Bounded diff-coverage memory by dropping SwiftPM's coverage export and queuing the lcov export. (#411)

@@ -1,1 +1,0 @@
-FIXED ios: A terminal's build or test no longer shows on the agent's Bash call or hides that call's job. (#1110, #1113)

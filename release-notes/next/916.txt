@@ -1,1 +1,0 @@
-NEW mac: Add a project from the command palette (folder browser with repo badges and keyboard navigation), replacing the Add Project sheet. (#916)

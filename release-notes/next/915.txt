@@ -1,1 +1,0 @@
-NEW mac: ⌘K inside a session lists its actions (New Terminal, Copy Path, Archive and more), and Archive asks only when work or changes would be lost. (#915)

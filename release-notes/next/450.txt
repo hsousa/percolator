@@ -1,1 +1,0 @@
-FIXED mac: Files dragged from Finder onto the composer attach again instead of being ignored. (#450)

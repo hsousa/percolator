@@ -1,1 +1,0 @@
-FIXED mac: A device that isn't paired yet can no longer make this Mac's daemon hold large amounts of memory by sending big messages or not reading replies; it is disconnected instead. (#525)

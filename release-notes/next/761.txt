@@ -1,1 +1,0 @@
-INTERNAL: Moved the remaining daemon actors' blocking file I/O off the Swift cooperative thread pool. (#761)

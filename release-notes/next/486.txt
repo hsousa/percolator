@@ -1,1 +1,0 @@
-INTERNAL: Wrote down the threat model and accepted residuals (ADR 0007) and added SECURITY.md. (#486)

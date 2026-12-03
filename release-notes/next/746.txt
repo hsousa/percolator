@@ -1,1 +1,0 @@
-NEW mac: The sidebar build queue lists every job in one scrolling list, meters only the pools that limit builds (Xcode, VMs), and names each job by session and lane. Click a job for its live output in a popover; a finished job stays listed for a moment with its result, and Open in Window keeps a long run. (#746)

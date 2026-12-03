@@ -1,1 +1,0 @@
-NEW mac: Browser tabs of remote hosts now open that host's localhost pages (dev servers, hot reload) through a local forward on the same port when free, with Settings for ports; "Open in Default Browser" uses it too. (#259, #278)

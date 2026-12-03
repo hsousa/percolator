@@ -1,1 +1,0 @@
-NEW mac,ios: See whether notifications reach each phone and test them: Settings > Remote > Devices shows each phone's push registration and last delivery with a Send Test Notification button, and the iPhone's Settings > Notifications shows the relay registration, what each host holds for it and the same button. (#1131)

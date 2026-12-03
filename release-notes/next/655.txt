@@ -1,1 +1,0 @@
-INTERNAL: The real-FSEvents watcher tests no longer fail a loaded PercolatorCore run when fseventsd delivers nothing: each check is judged against a second, unfiltered stream on the same folders, failing only when that stream saw the change and the watcher still didn't report it, and recording a known intermittent issue when fseventsd delivered nothing at all. (#655)

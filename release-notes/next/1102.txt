@@ -1,1 +1,0 @@
-FIXED: Tool calls still running no longer read as finished, and interrupted ones stop reading as running. (#1102)

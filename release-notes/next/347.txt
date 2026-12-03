@@ -1,1 +1,0 @@
-FIXED: Fixed the simulator view dropping frames, so it now renders much closer to 60 fps. (#347)

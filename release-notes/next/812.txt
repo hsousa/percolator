@@ -1,1 +1,0 @@
-FIXED: When Claude's auto mode denies a tool call or can't evaluate it, the tool's row now says "not run" and shows why once, instead of an "Unrecognized output" card with raw JSON. (#812, #834)

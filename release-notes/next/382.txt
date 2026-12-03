@@ -1,1 +1,0 @@
-INTERNAL: Trimmed AGENTS.md notes and added a size guard test. (#382)

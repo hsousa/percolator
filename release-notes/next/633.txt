@@ -1,1 +1,0 @@
-FIXED: Clicking a session or a busy build queue no longer redraws every sidebar row, so the Mac sidebar stays responsive. (#633)

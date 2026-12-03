@@ -1,1 +1,0 @@
-FIXED: Editing a queued message and switching sessions before it came back lost the message's text. The composer's caret, selection and notice now also stay with each agent across switches. (#792)

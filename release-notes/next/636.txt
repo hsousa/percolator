@@ -1,1 +1,0 @@
-INTERNAL: Coarse session readers (host rows, notifications, upload pruning, Home, Tasks, window membership) read narrow store projections and wake only when their own value changes. (#636)

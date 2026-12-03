@@ -1,1 +1,0 @@
-INTERNAL: Added the DCO check, issue forms and a script that applies the GitHub repository settings. (#1189)

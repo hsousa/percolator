@@ -1,1 +1,0 @@
-INTERNAL: A test shows the disk test rig deletes no simulator staged after it is set up. (#1034)

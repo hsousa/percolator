@@ -1,1 +1,0 @@
-NEW: Agent replies use Percolator's own Markdown renderer: inline code shows as a monospaced chip, a selection runs across headings and paragraphs, and wrapped list items and quotes line up under their text. (#552, #555)

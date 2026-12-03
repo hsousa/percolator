@@ -1,1 +1,0 @@
-NEW mac: A file Percolator can't write, or one outside the workspace, offers Save a Copy: pick a folder in the workspace and a name, and the copy opens ready to edit. A taken name asks before replacing it. (#1175)

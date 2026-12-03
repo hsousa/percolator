@@ -1,1 +1,0 @@
-NEW: Agents can search and read past conversations of every session on the Mac, archived ones included, with the history_search and history_read tools. Set agent.historyAccess in the global config to project to limit them to the agent's own project, or to off to turn them off. (#1150)

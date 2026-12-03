@@ -1,1 +1,0 @@
-NEW: Restarting or replacing the daemon can wait until agents are idle, prompts sent meanwhile go out afterwards, and a turn a restart cuts short continues on its own. (#494)

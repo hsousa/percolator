@@ -1,1 +1,0 @@
-INTERNAL: A finished build's timeline reads as ended at once, even while another process is being spawned. (#1039)

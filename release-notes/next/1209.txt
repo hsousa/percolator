@@ -1,1 +1,0 @@
-INTERNAL: Website redesign: a centred hero with one download action, the product window bridging into the features, new feature cards and a closing panel. (#1209)

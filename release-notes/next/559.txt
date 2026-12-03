@@ -1,1 +1,0 @@
-INTERNAL: Added the iOS sheet for answering browser site prompts, sharing its rules with the Mac. (#559)

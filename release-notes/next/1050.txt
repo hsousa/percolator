@@ -1,1 +1,0 @@
-FIXED: Usage colors and warnings now reflect your pace, with steady figures and animated updates. (#1050)

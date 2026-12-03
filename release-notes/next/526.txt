@@ -1,1 +1,0 @@
-FIXED: A repo's worktrees.directory setting now needs your trust approval, and a worktree folder inside a hidden folder of your home (like ~/.claude) or inside another project is refused, so a repo can't plant files other tools load everywhere. (#526)

@@ -1,1 +1,0 @@
-NEW: iOS: switching away briefly keeps the host link open, so returning shows live content with no reconnect. (#1196)

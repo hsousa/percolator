@@ -1,1 +1,0 @@
-INTERNAL: The daemon reads the build queue through xcslot's JSON watch API instead of its store. (#1057)

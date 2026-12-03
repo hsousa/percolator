@@ -1,1 +1,0 @@
-FIXED mac: Fixed the spawn budget setting, slash menu placement and tab drops on the collapsed bottom area. (#959)

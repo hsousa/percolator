@@ -1,1 +1,0 @@
-INTERNAL: Added the simulator agent tools in percolator-mcp. (#291)

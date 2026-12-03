@@ -1,1 +1,0 @@
-INTERNAL: Attaching a simulator screenshot places its token in the prompt, with no detached warning, and reveals the agent tab. (#395, #394)

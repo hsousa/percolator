@@ -1,1 +1,0 @@
-INTERNAL: Fixed three Mac UI tests: an answered question card's group holds its entries, so its Preview toggle is clickable. (#766)

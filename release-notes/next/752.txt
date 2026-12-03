@@ -1,1 +1,0 @@
-INTERNAL: xcslot admits queued runs by response ratio (wait plus predicted run, over predicted run, from run history), so short runs no longer wait behind long ones and long ones still get their turn. (#752)

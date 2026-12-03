@@ -1,1 +1,0 @@
-INTERNAL: Made the demo world read like a busy real setup: namer-style session names, several sessions per project, provider usage bars. (#1198)

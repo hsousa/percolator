@@ -1,1 +1,0 @@
-INTERNAL: Paired phones can register per-host push credentials (push.register/push.unregister, push.relays config); nothing is sent yet. (#1125)

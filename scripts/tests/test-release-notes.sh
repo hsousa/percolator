@@ -279,17 +279,26 @@ out_is "## NEW
 ## FIXED
 - Broken."; check "e2e: create, compile, read public" $?
 
-# --- this checkout's pending fragments compile for every platform (a malformed one stops a release, #1191) ---
+# --- this checkout's pending fragments parse (a malformed one stops a release, #1191); none pending is fine ---
+fragments_parse() { # fragments_parse <release root>: every line of every next/*.txt, through compile's own parser
+  (
+    export PERCOLATOR_RELEASE_ROOT=$1
+    # shellcheck source=../release-notes/lib.sh
+    source "$scripts/release-notes/lib.sh"
+    for f in "$1"/release-notes/next/*.txt; do
+      [[ -e "$f" ]] || continue
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] || parse_fragment_line "$line" "$f"
+      done < "$f"
+    done
+  ) > "$work/out" 2>&1
+}
+fragments_parse "$here/../.."; check "every fragment in release-notes/next parses" $?
 fresh
-real="$here/../../release-notes"
-cp "$real/platforms" "$repo/release-notes/platforms"
-for f in "$real"/next/*.txt; do [[ -e "$f" ]] && cp "$f" "$next/"; done
-ok=0
-while read -r platform; do
-  [[ -n "$platform" ]] || continue
-  "$compile" "$platform" 26.1 > "$work/out" 2>&1 || { ok=1; break; }
-done < "$real/platforms"
-check "every fragment in release-notes/next compiles for each platform" $ok
+note bad "Fixed: an old-style line (#1)"
+! fragments_parse "$repo" && out_has "malformed line"; check "the fragment check catches a malformed line" $?
+fresh
+fragments_parse "$repo"; check "the fragment check passes with nothing pending" $?
 
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi

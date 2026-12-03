@@ -1,1 +1,0 @@
-NEW: Percolator no longer compacts a conversation whose work is finished, whether the agent reported it done or its last message reads as a final report. Agents in every project are now told to report finished work, so sessions end with a done outcome more often. (#1014)

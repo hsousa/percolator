@@ -1,1 +1,0 @@
-INTERNAL: Documented why simulator input keeps working after a device is rebooted outside Percolator (checked live, no fix needed). (#568)

@@ -1,1 +1,0 @@
-NEW ios: Project groups in the sessions list now hold their projects in one card under the group. (#621)

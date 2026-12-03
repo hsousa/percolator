@@ -1,1 +1,0 @@
-INTERNAL: The app and menu bar helper now prove they are the person to the daemon with a single-use ticket from an XPC rendezvous checked by code signature. (#489)

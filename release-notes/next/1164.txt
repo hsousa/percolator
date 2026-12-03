@@ -1,1 +1,0 @@
-FIXED: An agent that opens a page in a browser tab now waits for it to load before screenshotting it, gets clear next steps when a browser tool fails instead of turning to another browser, and can capture a whole page with browser_screenshot full_page. (#1164)

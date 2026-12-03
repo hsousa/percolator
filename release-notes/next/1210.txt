@@ -1,1 +1,0 @@
-INTERNAL: The website's iPhone section is one framed iPhone with three stories (approve, answer, glance): screens cross-fade, the push slides in over them, and it auto-advances while on screen. (#1210)

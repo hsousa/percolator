@@ -1,1 +1,0 @@
-NEW ios: Attach photos and files to a new session before sending it, and drag pictures or files onto any composer to attach them. (#909)

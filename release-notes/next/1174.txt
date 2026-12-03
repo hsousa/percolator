@@ -1,1 +1,0 @@
-NEW mac: Agents can see what you selected in the editor ("explain this", "fix the selected code") and select a range in a file to show you. (#1174)

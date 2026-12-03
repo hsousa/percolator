@@ -1,1 +1,0 @@
-INTERNAL: Shimmed builds got a stable label and a history-derived weight in the build queue. (#1006)

@@ -1,1 +1,0 @@
-INTERNAL: The slow-subscriber terminal stream test no longer floods through 20 shell round trips: it appends output to the hub itself and stops as soon as the stalled subscriber is dropped (2-3 chunks), and each chunk fails within 30 s naming how far delivery got instead of silently using the whole 2 min limit. (#653)

@@ -1,1 +1,0 @@
-NEW: Agents start child sessions after you allow their plan, or always, by project or host setting. (#699, #1069)

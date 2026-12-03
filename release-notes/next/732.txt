@@ -1,1 +1,0 @@
-INTERNAL mac: Transcript rows are CoreText layouts built off main and drawn by thin cells (ADR 0014). (#732, #733, #734, #735, #736, #737, #738, #739, #740, #741, #742)

@@ -1,1 +1,0 @@
-INTERNAL mac: Released the Mac app to GitHub Releases from this Mac, with gates, notes review and resumable upload. (#207)

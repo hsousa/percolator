@@ -1,1 +1,0 @@
-NEW: Agents can start child sessions in another project on the same Mac, with its own approval rules. (#1132)

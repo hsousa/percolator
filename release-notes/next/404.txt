@@ -1,1 +1,0 @@
-INTERNAL: Catalog probe tests answer the usage request instead of waiting out its 10 s timeout per probe (the suite went from near its time limit to about 3.5 s). (#404)

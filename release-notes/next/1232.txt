@@ -1,1 +1,0 @@
-INTERNAL: The website shows the architecture, the agent tool server and how Percolator is built, with the code numbers counted at build time. (#1232)

@@ -1,1 +1,0 @@
-NEW: A session that started child sessions is now prompted when one of them reports, needs you or crashes. (#700)

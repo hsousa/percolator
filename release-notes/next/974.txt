@@ -1,1 +1,0 @@
-NEW: Hosts are named after their computer, can be renamed in Settings, and paired devices follow. (#974)

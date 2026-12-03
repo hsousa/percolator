@@ -1,1 +1,0 @@
-INTERNAL: Browser media tests that wait for a crashed host's restarting state hold it on a manual clock: with started video the relaunch kick ended it after 10 ms of real time, so a loaded machine's poll missed it and the test ran into its time limit. (#829)

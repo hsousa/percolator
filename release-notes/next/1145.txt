@@ -1,1 +1,0 @@
-NEW mac: Updates download much less: an install of one of the last three releases gets only what changed. (#1145)

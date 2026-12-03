@@ -1,1 +1,0 @@
-INTERNAL: Split agent docs into auto-loaded invariants and on-demand internals, and budgeted what loads together instead of the total. (#498)

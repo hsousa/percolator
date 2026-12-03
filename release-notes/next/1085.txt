@@ -1,1 +1,0 @@
-NEW ios: Picking a transcript hit in the palette opens that agent and scrolls to the message, which flashes briefly. (#1085)

@@ -1,1 +1,0 @@
-NEW: Added a way for agents to ask a child session what to report back when it finishes. (#943)

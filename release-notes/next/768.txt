@@ -1,1 +1,0 @@
-INTERNAL: `scripts/perf.sh` also measures scroll hitches while a Load earlier page of a LargeTranscript lands under the wheel. (#768)

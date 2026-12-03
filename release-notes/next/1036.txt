@@ -1,1 +1,0 @@
-INTERNAL: A test stops shipped code dialling a local socket through Network.framework. (#1036)

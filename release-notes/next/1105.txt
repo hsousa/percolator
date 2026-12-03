@@ -1,1 +1,0 @@
-NEW: The transcript scrolls behind the glass composer instead of stopping above it, and the last message rests just above the bubble. (#1105)

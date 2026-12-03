@@ -1,1 +1,0 @@
-INTERNAL: Agent docs name clients instead of the Mac app where rules apply to any client, add the iOS app notes, and the layering guard covers apps/ios. (#425)

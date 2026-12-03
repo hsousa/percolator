@@ -1,1 +1,0 @@
-FIXED mac: Switching sessions shows their panel layout at once; only toggling a panel animates. (#879)

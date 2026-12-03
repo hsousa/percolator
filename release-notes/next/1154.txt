@@ -1,1 +1,0 @@
-INTERNAL: Diff tab scope menu: Session (everything since the session started, commits included, also for project-root sessions), Uncommitted, or any one commit made in the session. (#1154)

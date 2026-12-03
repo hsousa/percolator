@@ -1,1 +1,0 @@
-FIXED: A terminal no longer fails to open while the Mac is under heavy load. (#465)

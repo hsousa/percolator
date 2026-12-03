@@ -1,1 +1,0 @@
-NEW: The status bar shrinks with its width: the gauge drops its window, the tasks chip shows its count, model and effort merge, and the queue becomes an icon. (#937)

@@ -1,1 +1,0 @@
-NEW mac: Sessions on a remote host now notify you when an agent finishes, needs approval or asks a question. (#177)

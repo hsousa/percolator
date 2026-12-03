@@ -1,1 +1,0 @@
-FIXED: Commands, env and permission modes in .percolator.local.json that Percolator didn't write itself (an agent's edit, a hand edit, a differently-cased committed copy) now need your trust approval. (#516, #517)

@@ -1,1 +1,0 @@
-INTERNAL: Added composer attachments on iOS: Photos, camera, Files and paste. (#1076)

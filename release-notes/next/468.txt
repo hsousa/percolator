@@ -1,1 +1,0 @@
-INTERNAL: diff-coverage runs no longer leave default.profraw in packages/PercolatorCore: test-spawned percolator-mcp gets the run's LLVM_PROFILE_FILE, and a run that leaves a profile in the package dir fails naming it. (#468)

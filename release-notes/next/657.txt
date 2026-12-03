@@ -1,1 +1,0 @@
-FIXED: A rebase or other git operation during a Claude turn no longer leaves an "Unrecognized output" card in the transcript. (#657)

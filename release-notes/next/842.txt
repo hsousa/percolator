@@ -1,1 +1,0 @@
-NEW: Remote hosts that silently stop responding are now detected within a minute, and reconnected at once after a network change or wake. (#842)

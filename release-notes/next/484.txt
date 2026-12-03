@@ -1,1 +1,0 @@
-FIXED: An agent reacting to its background tasks (a Monitor, a background command or sub-agent) stays quiet while the task runs or reports progress, shows a gray tasks icon in the sidebar, and notifies you once the task ends; prompts sent meanwhile wait for its reply instead of failing. (#484, #747)

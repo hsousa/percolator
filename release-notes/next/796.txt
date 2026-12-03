@@ -1,1 +1,0 @@
-INTERNAL: Kept the iOS agent surface across sessions: switching sessions beside the list no longer rebuilds the workspace or transcript, and each agent's composer state stays its own. (#796)

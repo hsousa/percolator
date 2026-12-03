@@ -1,1 +1,0 @@
-FIXED: On iPhone and iPad, opening a pairing link no longer contacts its addresses before you tap Pair, unless they are local network, Tailscale or this device's own: a link from a stranger can't learn your IP address or that you use Percolator. Other addresses show "Tried on Pair". (#532)

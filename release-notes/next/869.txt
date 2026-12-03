@@ -1,1 +1,0 @@
-INTERNAL: Conversation history now loads from the daemon database, so whole conversations stay readable. (#869)

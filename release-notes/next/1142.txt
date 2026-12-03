@@ -1,1 +1,0 @@
-INTERNAL: Mac, iOS and remote Macs accept a window of protocol versions instead of an exact match; a refusal names the side to update ("Update Percolator on <host>" or "Update Percolator to connect to <host>"). (#1142)

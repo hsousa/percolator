@@ -1,1 +1,0 @@
-INTERNAL: Let a session stop and archive the sessions it created, and detach them when it is archived. (#702)

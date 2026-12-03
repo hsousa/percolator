@@ -1,1 +1,0 @@
-NEW mac: Type a file path (starting with / or ~/) in a browser tab's address bar to open that file as a rendered page; a missing file says so. (#931)

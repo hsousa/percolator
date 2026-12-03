@@ -1,1 +1,0 @@
-INTERNAL: The website's iPhone stories show only what iOS really draws: Approve is a real push to the demo app held open with the system's Allow, Deny and Reply list (a new harness route posts it with simctl), Answer the in-app question, Glance the session list; the HTML banner is gone. (#1214)

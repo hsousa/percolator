@@ -1,1 +1,0 @@
-INTERNAL: Redesigned the demo scene's Goose Alarm app as a polished, deterministic goose-themed alarm app. (#1199)

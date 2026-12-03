@@ -1,1 +1,0 @@
-NEW: Usage popovers now say whether you're on track or at risk of running out before a limit resets. (#826)

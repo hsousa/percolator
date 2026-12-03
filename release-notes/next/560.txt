@@ -1,1 +1,0 @@
-INTERNAL: Fixed the fork UI test reading the fake claude's launch log line by line when one launch's system prompt spans several lines. (#560)

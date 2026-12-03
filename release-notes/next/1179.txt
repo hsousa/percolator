@@ -1,1 +1,0 @@
-INTERNAL: Added the website scaffold (Astro, Cloudflare Workers static assets at butitworks.com/percolator) with placeholder pages, icon assets, a link-checked build and its own verify lane. (#1179)

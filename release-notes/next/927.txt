@@ -1,1 +1,0 @@
-FIXED: Previewing an attachment from the new-session palette no longer closes the palette. (#927)

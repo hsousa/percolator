@@ -1,1 +1,0 @@
-NEW mac,ios: A privacy policy and a support page at butitworks.com/percolator, and privacy manifests in the Mac and iPhone apps declaring what each collects (only the iPhone's push registration). (#1180)

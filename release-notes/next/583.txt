@@ -1,1 +1,0 @@
-FIXED: Long agent questions and approval requests show in full, scrolling instead of being cut off. (#583)

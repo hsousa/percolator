@@ -1,1 +1,0 @@
-INTERNAL: Added a traced perf run that records a Time Profiler and signpost trace of the large session switch. (#767)

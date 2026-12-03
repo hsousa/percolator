@@ -1,1 +1,0 @@
-NEW ios: Type to the agent from the composer: Send and Stop in the bubble, slash commands, dictation from the keyboard, and on an iPad with a keyboard Return sends, Shift-Return adds a line and typing anywhere goes to the field. (#1075)

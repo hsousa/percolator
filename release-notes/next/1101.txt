@@ -1,1 +1,0 @@
-NEW mac: A build or test job now shows under the exact call that started it, even with two Bash calls at once or a backgrounded call that already returned; a subagent's job shows on its subagent row. (#1101)

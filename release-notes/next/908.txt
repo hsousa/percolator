@@ -1,1 +1,0 @@
-INTERNAL: Staged attachments in the Mac New Session composer under a client-minted agent id. (#908)

@@ -1,1 +1,0 @@
-NEW mac: Typing in an agent tab when nothing that takes text has focus (after clicking reply text or empty space) goes to the prompt, after your draft. (#600)

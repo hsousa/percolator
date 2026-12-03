@@ -1,1 +1,0 @@
-NEW mac: Tool approvals, spawn approvals and held messages appear as the transcript's last row like questions; once answered, the call's row shows Allowed, Denied, Released or Dropped. (#941)

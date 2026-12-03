@@ -1,1 +1,0 @@
-FIXED mac,ios: Links in agent replies and previewed Markdown files that would open another app (ssh, smb, app links and the like) now ask first and show where they really go; local file links open only plain documents, after asking. (#521)

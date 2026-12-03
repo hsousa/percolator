@@ -1,1 +1,0 @@
-NEW: The composer is one glass bubble: model, effort, mode and live status sit in a toolbar row beside +, Stop and Send, and the status shows only what needs attention. (#1071, #1121)

@@ -1,1 +1,0 @@
-INTERNAL: Builds sharing a build folder now wait for each other instead of failing with "database is locked"; the build queue shows them as Waiting for build folder. (#815)

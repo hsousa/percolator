@@ -1,1 +1,0 @@
-INTERNAL: The xcslot idle watchdog now treats CPU below 5% of wall time as idle (was 1%), so a hung test run idling at 1-1.5% is killed after the idle limit instead of holding its slot for the full hour. (#470)

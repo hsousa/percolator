@@ -1,1 +1,0 @@
-FIXED: Background task notifications no longer show as raw XML in a conversation after relaunch. (#361)

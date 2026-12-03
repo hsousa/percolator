@@ -1,1 +1,0 @@
-INTERNAL: diff-coverage no longer fails the whole verify over a truncated or empty raw profile (an instrumented child killed mid-write): it drops and names them, merges the rest, and exits 2 only when none is valid. (#1094)

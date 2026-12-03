@@ -1,1 +1,0 @@
-INTERNAL: xcslot run cap, inactivity watchdog and stale-slot reaping. (#370)

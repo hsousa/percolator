@@ -1,1 +1,0 @@
-INTERNAL: Streaming publishes rebuild and diff only the transcript rows they changed (IncrementalTranscript). (#628)

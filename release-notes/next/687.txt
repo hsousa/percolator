@@ -1,1 +1,0 @@
-INTERNAL: xcslot derives ticket weights from run history (--weight auto:N, history sugg column). (#687)

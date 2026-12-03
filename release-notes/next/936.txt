@@ -1,1 +1,0 @@
-NEW: A plan-limit chip in the status bar appears when a usage window is about to run out or a limit is in force, and opens the usage popover. (#936)

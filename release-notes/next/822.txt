@@ -1,1 +1,0 @@
-FIXED: Fixed inline code in agent replies leaving a stray space at the end of a line with the code on the next: a wrapped code span now moves to the next line whole. (#822)

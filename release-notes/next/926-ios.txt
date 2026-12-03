@@ -1,1 +1,0 @@
-NEW ios: The agent's task list shows in the transcript as a card, and the background-tasks chip under the prompt opens a Tasks tab listing running commands and subagents (also Show Tasks). (#926)

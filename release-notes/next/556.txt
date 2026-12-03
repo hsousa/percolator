@@ -1,1 +1,0 @@
-NEW: Earlier replies are prepared in the background as they arrive or as older history loads, so scrolling back through a long conversation stays smooth and code blocks show their colours right away. (#556)

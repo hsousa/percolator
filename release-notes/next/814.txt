@@ -1,1 +1,0 @@
-NEW mac: When a provider refuses an agent's model, a banner names the model and where it came from and offers a fix; Settings marks a refused default. (#814)

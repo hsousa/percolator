@@ -1,1 +1,0 @@
-NEW: Settings can now edit any host's build queue slots and session naming models and instructions. (#309)

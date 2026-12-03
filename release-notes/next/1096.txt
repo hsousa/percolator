@@ -1,1 +1,0 @@
-FIXED ios: The sessions list beside a session (iPad, iPhone Duo open) now highlights the session or project you pick instead of the first one. (#1096)

@@ -1,1 +1,0 @@
-INTERNAL: The daemon can report a project's disk use per checkout (worktree, DerivedData, simulators, disposable output) and reclaim chosen items on request: free pool slots, an idle slot's declared build output, shut-down simulators' caches. No app UI yet. (#804)

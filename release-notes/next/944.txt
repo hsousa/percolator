@@ -1,1 +1,0 @@
-FIXED mac: Transcript rows no longer draw clipped when a layout setting such as file linking switches back. (#944)

@@ -1,1 +1,0 @@
-NEW: A session's xcrun simctl booted commands now target that checkout's own simulator. (#1020)

@@ -1,1 +1,0 @@
-INTERNAL mac: Browser host view (behind browserHostView): browser tabs of a remote Mac show as live video you can click, type and scroll in, with copy and paste (wire protocol 74). (#317)

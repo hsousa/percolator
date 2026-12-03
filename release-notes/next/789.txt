@@ -1,1 +1,0 @@
-INTERNAL: Loopback dials pin their local address: under heavy loopback churn from parallel test lanes, Network.framework failed unpinned ones with "Address already in use", so the instrumented Core lane flaked. Two Mac UI tests now wait for the layout instead of racing it under load. (#789)

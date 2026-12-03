@@ -1,1 +1,0 @@
-NEW ios: Notifications from your hosts now reach the phone while the app is closed: the host's own words, grouped per session, urgent ones break through Focus, the app icon counts what waits for you, and a notification answered elsewhere disappears from the phone. (#1129)

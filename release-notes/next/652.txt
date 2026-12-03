@@ -1,1 +1,0 @@
-FIXED mac: A sidebar click that moves the pointer slightly now selects the session instead of starting a drag that goes nowhere. (#652)

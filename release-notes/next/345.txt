@@ -1,1 +1,0 @@
-INTERNAL mac: Browser host view (behind browserHostView): scroll flings bounce, trackpad pinch zooms at the pointer (wire protocol 73). (#345)

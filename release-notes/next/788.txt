@@ -1,1 +1,0 @@
-INTERNAL mac: Message toolbars in the transcript are built only while shown, cutting work after a session switch. (#788)

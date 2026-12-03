@@ -1,1 +1,0 @@
-INTERNAL: Turned on the browser renderer sandbox and blocked switches that disable it. (#343)

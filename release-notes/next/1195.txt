@@ -1,1 +1,0 @@
-INTERNAL: The website's host switcher capture shows the demo's remote Macs connected: the demo scene runs a daemon per remote host and the capture pairs them through Add Host. (#1195)

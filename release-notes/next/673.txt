@@ -1,1 +1,0 @@
-INTERNAL: The provider-boundary tests read the daemon sources once, off the shared thread pool, so they no longer time out in loaded test runs. (#673)

@@ -1,1 +1,2 @@
-INTERNAL: Releases can waive a red CI with a recorded reason; README states the platforms and support. (#1191)
+NEW mac: The first public release of Percolator: coding agents side by side in git worktrees, with terminals, a browser and an iOS simulator they can drive. (#1191)
+NEW ios: The first public TestFlight build of Percolator: your Macs' agents, terminals and simulators on your iPhone and iPad. (#1191)

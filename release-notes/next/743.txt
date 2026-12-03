@@ -1,1 +1,0 @@
-INTERNAL: `scripts/perf.sh` also measures switching between two LargeTranscript sessions, split into click-to-phase intervals (agent surface built, transcript host made, first fill) beside the whole `session.switch`. (#743)

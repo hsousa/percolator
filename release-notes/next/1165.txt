@@ -1,1 +1,0 @@
-FIXED mac: The menu bar icon no longer disappears after the daemon is replaced while running. (#1165)

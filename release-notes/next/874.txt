@@ -1,1 +1,0 @@
-NEW mac: Project settings has a New Sessions section where you choose whether New Session's Project default makes a new worktree or uses the project folder. (#874)

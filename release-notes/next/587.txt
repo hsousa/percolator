@@ -1,1 +1,0 @@
-FIXED mac: Reopening a conversation with "Unrecognized output" cards no longer squeezes them together and leaves a blank gap below them. (#587)

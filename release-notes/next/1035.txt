@@ -1,1 +1,0 @@
-INTERNAL: A simulator test waits for the daemon to take a shown simulator's use lock. (#1035)

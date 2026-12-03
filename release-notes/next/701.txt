@@ -1,1 +1,0 @@
-NEW: Agents can list the live sessions on the host and message one with session_send; a long back-and-forth or a flood of messages is held for you to release or drop. (#701)

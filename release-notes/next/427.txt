@@ -1,1 +1,0 @@
-INTERNAL ios: Registered the iOS App IDs, App Groups, App Store Connect record and TestFlight group. (#427)

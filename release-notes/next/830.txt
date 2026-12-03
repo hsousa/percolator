@@ -1,1 +1,0 @@
-INTERNAL: An xcslot run whose output file still holds a large backlog at exit now always ends its timeline with an exit, the unread rest noted as truncated, instead of reading as died. (#830)

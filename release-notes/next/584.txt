@@ -1,1 +1,0 @@
-FIXED: The composer no longer grows taller while an attachment uploads; the spinner sits over the tile. (#584)

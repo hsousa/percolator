@@ -1,1 +1,0 @@
-NEW mac: When an agent's provider is unavailable, the banner says why and offers Check Again, Open Settings (new Settings > Agents pane, where you can set each CLI's path), and switching to another provider when nothing has been sent yet; provider pickers keep unavailable providers listed. (#457)

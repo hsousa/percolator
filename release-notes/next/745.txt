@@ -1,1 +1,0 @@
-FIXED: Agent questions and options show inline code, bold, italics and links instead of raw Markdown. (#745)

@@ -1,1 +1,0 @@
-FIXED: A message that sent after its attachments finished uploading, while you were looking at another session, left that session's start error showing and didn't scroll its conversation to the end. (#800)

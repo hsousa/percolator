@@ -1,1 +1,0 @@
-NEW: Archiving a session no longer asks first when nothing is running in it; you're asked only while an agent works, a background task runs, or a terminal runs a command. (#836)

@@ -1,1 +1,0 @@
-NEW mac: The composer has /archive, /rename [title], /diff and /fork commands that archive, rename, open the diff of and fork the current session. (#923)

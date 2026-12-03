@@ -1,1 +1,0 @@
-INTERNAL: The daemon opens and closes a browser tab's DevTools inspector for the person and routes its surface. (#416)

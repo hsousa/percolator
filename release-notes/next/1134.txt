@@ -1,1 +1,0 @@
-FIXED mac: Fixed blurry project icons on the project page and in the build queue. (#1134)

@@ -1,1 +1,0 @@
-NEW: Sidebar projects and sessions can be reordered by drag, and organized into custom groups. (#304)

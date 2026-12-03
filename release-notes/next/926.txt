@@ -1,1 +1,0 @@
-NEW mac: The background-tasks chip under the prompt stays visible in a narrow agent view. (#926)

@@ -1,1 +1,0 @@
-NEW mac: The composer styles Markdown as you type, with formatting shortcuts and list keys. (#129)

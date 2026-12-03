@@ -1,1 +1,0 @@
-NEW mac: Typing a message while an agent is asking a question or permission now declines it and sends your message next. (#930)

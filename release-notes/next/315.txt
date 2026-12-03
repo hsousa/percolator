@@ -1,1 +1,0 @@
-INTERNAL: Designed the daemon-owned browser and proved the pipeline (native embed, remote stream, signing, notarization) in a throwaway spike. (#310, #315)

@@ -1,1 +1,0 @@
-NEW: Added xcslot vm image, which sets up the Mac UI-test VM image of any installed Xcode. (#1042, #1064)

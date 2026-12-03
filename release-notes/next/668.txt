@@ -1,1 +1,0 @@
-NEW: Settings > Agents sets default model, effort and mode per host and shows what the CLI uses. (#668)

@@ -1,1 +1,0 @@
-NEW: Switching between sessions on their agent tabs is faster: the agent's transcript and composer are reused for the next agent instead of being rebuilt. (#794)

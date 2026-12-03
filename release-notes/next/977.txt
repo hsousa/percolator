@@ -1,1 +1,0 @@
-FIXED ios: Made projects collapsible in the sessions list and moved Settings to the bottom bar. (#977)

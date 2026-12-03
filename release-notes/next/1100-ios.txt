@@ -1,1 +1,0 @@
-NEW ios: A running Bash call shows its build or test job under it, with the full waiting reason when it waits; the live line under the transcript no longer appears while a call runs. (#1100)

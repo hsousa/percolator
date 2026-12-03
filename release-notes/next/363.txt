@@ -1,1 +1,0 @@
-NEW mac: The agent's task list is now a card at the end of the transcript, with a status icon per task. It folds to one line when every task is done and goes away with your next prompt. (#363)

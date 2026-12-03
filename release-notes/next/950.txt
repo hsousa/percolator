@@ -1,1 +1,0 @@
-NEW: Percolator's own agent tools now read as plain words in the transcript and on approval cards. (#950)

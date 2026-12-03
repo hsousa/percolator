@@ -1,1 +1,0 @@
-FIXED mac: New Session now opens on the project you are viewing, unless you already started typing. (#961)

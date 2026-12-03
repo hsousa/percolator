@@ -1,1 +1,0 @@
-INTERNAL: The browser host can open a DevTools inspector for a tab over a private loopback bridge, routing the shared DevTools session between inspector and agent; not wired to the daemon yet. (#415)

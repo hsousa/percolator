@@ -1,1 +1,0 @@
-FIXED mac: The build queue hints at more jobs below, shows Run next only on hover and drops the Slot settings link. (#945)

@@ -1,1 +1,0 @@
-FIXED mac: Tightened the gap between settings menu values and the submenu arrow. (#1122)

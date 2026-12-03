@@ -1,1 +1,0 @@
-NEW: The menu bar item warns while a disk holding your worktrees runs low on space, and notifies you when Percolator frees space or can free no more. (#806)

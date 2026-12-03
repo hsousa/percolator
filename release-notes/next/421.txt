@@ -1,1 +1,0 @@
-INTERNAL: Archive tests no longer fail in diff-coverage runs: test terminals get the run's LLVM_PROFILE_FILE, so the instrumented PTY helper stops writing default.profraw into session worktrees. (#421)

@@ -1,1 +1,0 @@
-INTERNAL: HostNotifier tests no longer intermittently miss notifications under load: the settle hook waits for the notifier's seed, so a test's first change can no longer be swallowed by a late seed. (#620)

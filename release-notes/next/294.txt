@@ -1,1 +1,0 @@
-INTERNAL: Simulator tabs open on iOS with the shared video viewer and touch input. (#294)

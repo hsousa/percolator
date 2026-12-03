@@ -1,1 +1,0 @@
-INTERNAL ios: The iOS app releases to TestFlight from this Mac with scripts/release.sh ios. (#440)

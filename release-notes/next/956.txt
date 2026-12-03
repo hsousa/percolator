@@ -1,1 +1,0 @@
-FIXED mac: Archived sessions now fade out of the sidebar instead of vanishing. (#956)

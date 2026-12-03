@@ -1,2 +1,0 @@
-NEW ios: Pair with a Mac by scanning its pairing code or pasting the link: check the host, its key and which routes answer, name this device, then pair. (#433)
-NEW mac: Settings > Devices shows what kind of device each one is (iPhone or iPad, Mac). (#433)

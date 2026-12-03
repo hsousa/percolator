@@ -1,1 +1,0 @@
-FIXED: Adding a project folder that arrived with its .git (an archive or shared drive) no longer runs scripts its git config names: Percolator's own status, diff and file reads ignore the repo's core.fsmonitor and hooks path; creating a worktree still runs the repo's hooks. (#527)

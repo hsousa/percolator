@@ -1,1 +1,0 @@
-INTERNAL: Made the simulator frame renderer's exact-count tests deterministic under load. (#755)

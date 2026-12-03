@@ -1,1 +1,0 @@
-INTERNAL: iOS posts notifications while open, answers them in place and withdraws stale ones on connect. (#438)

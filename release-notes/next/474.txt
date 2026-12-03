@@ -1,1 +1,0 @@
-INTERNAL: The daemon reads files a session's agents touched outside the workspace, in chunks up to 64 MiB, and follows single files for previews. (#474)

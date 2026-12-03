@@ -1,1 +1,0 @@
-FIXED: Jump to latest no longer scrolls back up when the newest reply holds a long code block. (#558)

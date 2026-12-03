@@ -1,1 +1,0 @@
-NEW mac: Project Settings has a Worktree Pool section: turn reuse on or off, set how many free worktrees to keep and after how many days unused ones go, list ignored files to wipe on reuse, see how many worktrees are free and in use, and Empty Pool to free the disk at once. (#750)

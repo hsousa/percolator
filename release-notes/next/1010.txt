@@ -1,1 +1,0 @@
-INTERNAL: Builds run through xcrun xcodebuild or xcrun swift now wait in the build queue. (#1010)

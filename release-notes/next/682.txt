@@ -1,1 +1,0 @@
-INTERNAL: xcslot passes each admitted build or test run a thread count (every core alone, its share beside other runs) as `-jobs`/`-j`, so stacked runs no longer each use the whole machine. (#682)

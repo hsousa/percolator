@@ -1,1 +1,0 @@
-FIXED: Idle sidebar sessions stay aligned and show their project root or worktree icon where the status glyph goes. (#614)

@@ -1,1 +1,0 @@
-INTERNAL: The website gained a release notes page and a download caption with the newest Mac version, both built from the compiled notes, and a published Mac release now redeploys it. (#1181)

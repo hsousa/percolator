@@ -1,1 +1,0 @@
-INTERNAL: Session upserts diff only the changed session; sidebar wakes on its footprint, order and counts kept incrementally. (#627)

@@ -1,1 +1,0 @@
-INTERNAL: Polished the composer toolbar: a plain settings chip with the provider's colour, plain menu values, a neutral context ring with used/window, and one usage popover with Compact and Clear. (#1090)

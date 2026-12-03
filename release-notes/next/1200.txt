@@ -1,1 +1,0 @@
-NEW mac: The host picker no longer draws a focus ring around the first host when it opens. (#1200)

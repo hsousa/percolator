@@ -1,1 +1,0 @@
-FIXED: Edits made just after a project or session starts being watched now show up when the Mac is busy. (#659)

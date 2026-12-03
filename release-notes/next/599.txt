@@ -1,1 +1,0 @@
-INTERNAL: A PercolatorCore test run that hits mass time-limit failures under load now ends instead of hanging until the xcslot watchdog: a cancelled file read, search or folder browse stops waiting on stuck work at once, a cancelled wait for a file watch to start returns at once, and the simulator warm-grace test no longer waits on a task past its time limit. (#599)

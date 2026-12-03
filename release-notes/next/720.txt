@@ -1,1 +1,0 @@
-INTERNAL mac: Kept every release's dSYMs for symbolicating crash reports. (#720)

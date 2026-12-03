@@ -1,1 +1,0 @@
-NEW mac: Switching to an agent's transcript is about ten times faster; rows draw at once, even for long sessions. (#729)

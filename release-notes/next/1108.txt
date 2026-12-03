@@ -1,1 +1,0 @@
-FIXED mac: A command in the Tasks tab that the agent ran in the foreground shows its output instead of a blank pane, and a command with nothing to show says "No output". (#1108)

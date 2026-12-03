@@ -1,1 +1,0 @@
-FIXED ios: Transcript messages are spaced as on the Mac, with the same room below each prompt and reply. (#1098)

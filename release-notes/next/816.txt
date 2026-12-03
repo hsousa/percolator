@@ -1,1 +1,0 @@
-NEW: Switching sessions on their agent tabs is faster still: the transcript keeps the rows on screen and redraws them with the next agent's messages instead of rebuilding them. (#816)

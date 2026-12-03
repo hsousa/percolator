@@ -1,1 +1,0 @@
-INTERNAL: Browser approval tests wait for the outcome they check instead of a fixed number of yields, so they no longer flake under full-run load. (#546)

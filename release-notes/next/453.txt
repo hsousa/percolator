@@ -1,1 +1,0 @@
-INTERNAL: The browser host no longer hangs on quit after an inspector session under CPU load, and the daemon waits for its clean shutdown so pending profile writes are kept. (#453)

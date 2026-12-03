@@ -1,1 +1,0 @@
-NEW mac: Added a per-project UI-tests screen choice and a button to install the build shims for your shells. (#1011)

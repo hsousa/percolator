@@ -1,1 +1,0 @@
-INTERNAL: Cut terminal scrollback disk writes and memory: idle-based flushing off the actor, lazily grown rings. (#63)

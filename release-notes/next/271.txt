@@ -1,1 +1,0 @@
-NEW mac: Attached images are resized before they upload (Large by default; set in Settings > General, or per project), and each one's size can be changed from its menu in the composer. (#271)

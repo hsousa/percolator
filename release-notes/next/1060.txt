@@ -1,1 +1,0 @@
-INTERNAL: The daemon finds, deletes, expires and shuts down private simulators through xcslot's sim JSON API instead of its registry files. (#1060)

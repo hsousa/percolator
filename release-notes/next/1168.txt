@@ -1,1 +1,0 @@
-INTERNAL: The daemon holds shared editor buffers for files, saves them in place a second after the last edit and merges changes made on disk. (#1168)

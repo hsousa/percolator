@@ -1,1 +1,0 @@
-INTERNAL: Transcript scrolling measures rows within a per-tick budget and never parses Markdown on the main thread. (#629)

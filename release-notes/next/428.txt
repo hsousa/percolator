@@ -1,1 +1,0 @@
-NEW mac: A paired Mac with several addresses connects as soon as any of them answers, instead of waiting for an unreachable one to time out first. (#428)

@@ -1,1 +1,0 @@
-INTERNAL: A request waiting out the browser host's restart delay now ends at once when the host client stops or the caller is cancelled. (#669)

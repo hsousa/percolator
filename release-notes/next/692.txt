@@ -1,1 +1,0 @@
-INTERNAL: Fixed socket and agent-stdin test flakes caused by test children inheriting the test process's descriptors; tests now spawn children only through a helper that passes none. (#692)

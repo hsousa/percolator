@@ -1,1 +1,0 @@
-INTERNAL: Added the iOS composer's settings sheet for the model, effort and permissions. (#1077)

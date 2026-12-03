@@ -1,1 +1,0 @@
-INTERNAL: This repo declares its disposable build output for the daemon; gc.sh keeps only what the daemon does not cover. (#807)

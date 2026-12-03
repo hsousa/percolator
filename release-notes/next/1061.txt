@@ -1,1 +1,0 @@
-INTERNAL: The daemon manages build shims through xcslot and learns of screen runs from its watch stream. (#1061)

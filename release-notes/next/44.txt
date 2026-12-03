@@ -1,1 +1,0 @@
-INTERNAL: Added an opt-in real-launchd check that a killed daemon is respawned with its state and a clean stop is not. (#44)

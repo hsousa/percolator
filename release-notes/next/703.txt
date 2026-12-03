@@ -1,1 +1,0 @@
-INTERNAL: Designed the new sidebar (full tree, one-line rows, project page) and decided projects drop their home session (ADR 0020). (#703)

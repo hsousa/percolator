@@ -1,1 +1,0 @@
-FIXED: A Claude sign-in that fails because the CLI quit before printing its link without any output now says how it ended (exit status or signal). (#778)

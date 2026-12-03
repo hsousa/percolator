@@ -1,1 +1,0 @@
-FIXED: Interrupting a turn no longer shows a message that looks like you wrote it. (#928)

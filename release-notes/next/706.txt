@@ -1,1 +1,0 @@
-INTERNAL: the daemon streams xcslot job timelines (slots.follow) and lists retained runs (slots.timelines); client models SlotTimeline and SlotRecentRuns. (#706)

@@ -1,1 +1,0 @@
-NEW mac: Hovering a link in a terminal or agent reply now shows where it really goes before you open it. (#535)

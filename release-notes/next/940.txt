@@ -1,1 +1,0 @@
-NEW: Agents may now start a set number of sessions after one Allow, a total you choose in Settings. (#940)

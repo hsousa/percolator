@@ -1,1 +1,0 @@
-INTERNAL: The agent MCP token test waits for the exited agent process to be dropped before its next prompt. (#378)

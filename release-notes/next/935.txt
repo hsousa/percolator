@@ -1,1 +1,0 @@
-NEW: Clicking the context gauge opens a menu to compact or clear the conversation, or see usage and limits. (#935)

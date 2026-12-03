@@ -1,1 +1,0 @@
-INTERNAL: A whole PercolatorCore test run passes again: package runs cap Swift Testing at 64 tests in flight, so a test's time limit no longer counts its wait for a thread (~1500 time-limit failures before), and five load-sensitive tests no longer flake. (#588)

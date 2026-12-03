@@ -1,1 +1,0 @@
-NEW: Remote access now listens on the networks you choose, and devices try the right address first. (#965, #964, #966, #967, #968, #969)

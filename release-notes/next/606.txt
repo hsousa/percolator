@@ -1,1 +1,0 @@
-NEW: Archiving a session returns at once; its worktree is deleted in the background. (#606)

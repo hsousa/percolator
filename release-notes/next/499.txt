@@ -1,1 +1,0 @@
-INTERNAL: Stopped a diff integration test seeing its own atomic-write temp file. (#499)

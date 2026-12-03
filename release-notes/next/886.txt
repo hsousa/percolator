@@ -1,1 +1,0 @@
-NEW mac: Content now scrolls under frosted tab strips and the toolbar, showing through blurred. (#886)

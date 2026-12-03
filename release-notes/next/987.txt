@@ -1,1 +1,0 @@
-INTERNAL: The iOS transcript fades in streamed text, springs in sent prompts and slides to follow. (#987)

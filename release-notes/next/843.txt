@@ -1,1 +1,0 @@
-INTERNAL: Added a test and a note pinning lossy UTF-8 handling of terminal-printed text. (#843)

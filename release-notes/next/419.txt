@@ -1,1 +1,0 @@
-INTERNAL: A ReplyChannel test no longer closes its descriptor twice, which failed a parallel WorkerLoop test's stdin with EBADF. (#419)

@@ -1,1 +1,0 @@
-INTERNAL: A browser site approval answered while the agent's request was still being announced no longer fails the agent with "Approval is no longer pending". (#413)

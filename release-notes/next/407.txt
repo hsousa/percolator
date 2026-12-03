@@ -1,1 +1,0 @@
-NEW mac: Agent questions appear as the transcript's last row, with option previews, your own answer, notes and number keys; answered, skipped or stopped ones leave a record you can expand. (#407, #939, #954, #952)

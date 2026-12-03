@@ -1,1 +1,0 @@
-NEW mac: Browser tabs have a Web Inspector again: Show Web Inspector (⌥⌘I) docks DevTools below the page, on paired Macs too. (#417, #418)

@@ -1,1 +1,0 @@
-INTERNAL: Redrew the demo Goose Alarm goose as a proper mascot with five poses and an app icon, and recaptured the website. (#1208)

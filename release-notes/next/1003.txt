@@ -1,1 +1,0 @@
-INTERNAL: Moved accounts, paired devices, browser approvals and other host state into the daemon database. (#1003)

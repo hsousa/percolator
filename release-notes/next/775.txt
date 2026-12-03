@@ -1,1 +1,0 @@
-INTERNAL: Tests that signal a fake process no longer race its trap under load: fakes install their handlers before announcing themselves, and the browser host's kill, reap, restart and stuck-write graces and the sign-in loopback grace run on injected clocks instead of wall-clock lower bounds. (#775, #772)

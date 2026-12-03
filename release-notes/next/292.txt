@@ -1,1 +1,0 @@
-NEW mac: Zoom and pan the simulator picture, and see a foldable open, close and rest half-open like a book. (#292)

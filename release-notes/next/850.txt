@@ -1,1 +1,0 @@
-NEW mac: The Latest pill counts new messages, flags finished turns and questions, and stays readable. (#850, #951)

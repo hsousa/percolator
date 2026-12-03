@@ -1,1 +1,0 @@
-INTERNAL: Routed browser context menus, selects, file choosers and permission prompts through the viewer, never natively. (#344)

@@ -1,1 +1,0 @@
-NEW ios: Start a session from the New Session button, ⌘N or a project's + in the sessions list: it opens in the palette on the selected session's project (or asks which project), with the full composer and its settings; sending it opens the new session. (#1083)

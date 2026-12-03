@@ -1,1 +1,0 @@
-INTERNAL: Added transcript search to the command palette, with jump to the message. (#871)

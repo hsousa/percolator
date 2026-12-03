@@ -1,1 +1,0 @@
-INTERNAL: Recorded the iOS client architecture ADR. (#23)

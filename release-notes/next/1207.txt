@@ -1,1 +1,0 @@
-NEW ios: Demo session names now read as titles, like "Raise the Honk Limit to 11", matching how real sessions are named. (#1207)

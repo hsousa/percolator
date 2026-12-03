@@ -1,1 +1,0 @@
-NEW: Easier-to-read transcripts: agent replies and prompts at 14 pt on the Mac with roomier line spacing and a readable line length, clearer heading spacing, quieter tool lines, upright thinking text, roomier code blocks with higher-contrast syntax colours, and larger question cards and small labels. (#660)

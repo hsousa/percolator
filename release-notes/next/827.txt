@@ -1,1 +1,0 @@
-NEW mac: Press Esc to interrupt a running turn, in the prompt or anywhere in the agent tab. (#827)

@@ -1,1 +1,0 @@
-FIXED: A usage limit now shows once, in a quieter limit card above the composer; once it resets, the turn reads "Limit reset" instead of a red error. (#1079)

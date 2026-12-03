@@ -1,1 +1,0 @@
-NEW: Switching back to an agent shows its transcript where you left it, with expanded rows still expanded and Jump to latest offered when newer messages arrived, instead of jumping to the bottom. (#795)

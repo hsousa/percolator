@@ -1,1 +1,0 @@
-FIXED: A new worktree session no longer fails with 'branch already exists' when its reused folder can't be reset. (#1211)

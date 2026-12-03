@@ -1,1 +1,0 @@
-NEW: Agents can open localhost, local network and tailnet pages in the browser once you approve the site. (#958, #873)

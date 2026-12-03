@@ -1,1 +1,0 @@
-INTERNAL: Restructured and trimmed agent docs back under the size budget. (#464)

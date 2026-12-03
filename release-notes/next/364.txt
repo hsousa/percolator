@@ -1,1 +1,0 @@
-NEW mac: The sidebar's usage rows show both the 5-hour and weekly limits as bars, named by account; hover a row for the figures and reset times. (#364)

@@ -1,1 +1,0 @@
-NEW: Programs on this Mac other than Percolator now need your site approval to drive or watch browser tabs. (#520)

@@ -1,1 +1,0 @@
-INTERNAL: Each window keeps an agent's transcript follow and jump requests and a queued message's taken-back text in a per-agent state object instead of view state (ADR 0016, first step). (#791)

@@ -1,1 +1,0 @@
-NEW mac: The command palette lists the app's commands with their keyboard shortcuts, and ↵ runs one. (#864)

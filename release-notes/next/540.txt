@@ -1,1 +1,0 @@
-INTERNAL: The iOS UI-test harness now requires a per-run token, the exact loopback Host and no Origin on every request, so a web page can no longer reach it by DNS rebinding. (#540)

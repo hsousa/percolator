@@ -1,1 +1,0 @@
-NEW: Added a model and effort choice to sessions that agents start. (#938)

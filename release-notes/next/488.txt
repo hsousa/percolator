@@ -1,1 +1,0 @@
-INTERNAL: Added the person approval wire (protocol 87): Hello ticket, approval events and answer, personRequired/personDenied. (#488)

@@ -1,1 +1,0 @@
-NEW: The sidebar usage popover now shows Claude's per-model weekly limits. (#300)

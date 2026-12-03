@@ -1,1 +1,0 @@
-NEW mac: Browser sites: manage which sites agents may use in Settings > Browser sites. (#321)

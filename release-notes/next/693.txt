@@ -1,1 +1,0 @@
-INTERNAL: Fixed stale branch, platform and flake facts in the ptr commands. (#693)

@@ -1,1 +1,0 @@
-NEW: A checkout's simulator unused for 14 days is now deleted, freeing its disk space. (#1019)

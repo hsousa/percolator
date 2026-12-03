@@ -1,1 +1,0 @@
-FIXED: A turn that ends while a background build or test still runs no longer posts a Finished notification. (#671)

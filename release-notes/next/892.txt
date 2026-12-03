@@ -1,2 +1,0 @@
-NEW mac: Selecting a project in the sidebar opens its page: details, counts, defaults, New Session, archived sessions to restore, and the project's settings. (#892)
-NEW ios: Tapping a project opens its page with its details and archived sessions to restore. (#892)

@@ -1,1 +1,0 @@
-INTERNAL: PercolatorUI test runs no longer end partway with success: Retry and Open in Tasks in a transcript row send their action instead of flashing through a nested event loop, and a package lane whose run prints no Swift Testing summary now fails. (#825)

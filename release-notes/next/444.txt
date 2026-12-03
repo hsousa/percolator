@@ -1,1 +1,0 @@
-INTERNAL: Browser tabs open on iOS: the host page over the video lane, tap to click, drag to scroll, hold to right-click or drag, with the keyboard, address bar, dev servers and the ⋯ menu. (#444)

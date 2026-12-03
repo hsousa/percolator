@@ -1,1 +1,0 @@
-INTERNAL: The daemon prioritizes and cancels queued builds through xcslot's JSON API instead of its store. (#1058)

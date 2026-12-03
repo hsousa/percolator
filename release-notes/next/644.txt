@@ -1,1 +1,0 @@
-NEW: Percolator stays responsive while agents build: the daemon is no longer throttled by launchd, and agents (and the builds they start) run at a lower priority than your requests. (#644)

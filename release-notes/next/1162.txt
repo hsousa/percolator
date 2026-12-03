@@ -1,1 +1,0 @@
-INTERNAL: Fixed a simulator worker test that disagreed with the worker when Xcode was slow to answer. (#1162)

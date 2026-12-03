@@ -1,1 +1,0 @@
-FIXED mac: The transcript rewraps in step with window and side-panel resizes instead of lagging behind. (#1163)

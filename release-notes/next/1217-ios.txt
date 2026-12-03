@@ -1,1 +1,0 @@
-FIXED ios: Scrolling up from the end of a transcript no longer bounces back to the bottom. (#1217)

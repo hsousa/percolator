@@ -1,1 +1,0 @@
-FIXED mac: A Codex agent's private access key for Percolator's tools no longer appears in its command line, where process lists and diagnostic reports could show it. (#539)

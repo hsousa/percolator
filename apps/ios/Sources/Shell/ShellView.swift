@@ -54,8 +54,8 @@ struct ShellView: View {
     @State private var prompts = SessionControlPrompts()
 
     enum Sheet: Identifiable, Hashable {
-        /// On a section (a palette Settings row), else the top.
-        case settings(IOSSettingsSection?)
+        /// On a section (a palette Settings row), else the top; with a page pushed (#1099), if any.
+        case settings(IOSSettingsSection?, IOSSettingsRoute? = nil)
         /// The host's build queue (#708).
         case buildQueue(HostRef)
         var id: Self { self }
@@ -84,7 +84,10 @@ struct ShellView: View {
         }
         .sheet(item: $sheet, onDismiss: openPaletteAfterSheet) { sheet in
             switch sheet {
-            case .settings(let section): SettingsSheet(hosts: hosts, flavor: flavor, push: app.push, section: section, isUITesting: app.isUITesting)
+            case .settings(let section, let route):
+                SettingsSheet(
+                    hosts: hosts, flavor: flavor, push: app.push, section: section, route: route, pair: showPairing,
+                    isUITesting: app.isUITesting)
             case .buildQueue(let ref): buildQueue(on: ref)
             }
         }
@@ -292,7 +295,7 @@ struct ShellView: View {
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
                     .accessibilityIdentifier("session.unavailable")
             } else {
-                ProjectPageView(project: project, host: host, scene: $scene)
+                ProjectPageView(project: project, host: host, scene: $scene) { sheet = .settings(nil, .project(host.ref, project.id)) }
                     .id(project.id)
             }
         } else if let host = shown, let id = scene.selectedSession, let session = host.store.session(id) {
@@ -499,10 +502,8 @@ struct ShellView: View {
     private var paletteShell: PaletteShell {
         PaletteShell(
             hosts: hosts, scope: { [scopes = app.scopes] ref in scopes?.scope(for: ref) }, scene: $scene, memory: memory, width: width,
-            openSettings: { section in
-                let target = Sheet.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))
-                if !presentAfterPalette({ sheet = target }) { sheet = target }
-            },
+            openSettings: { section in showSettings(.settings(section.flatMap(IOSSettingsSection.init(rawValue:)))) },
+            openSettingsPage: { route in showSettings(.settings(nil, route)) },
             pair: showPairing, openPalette: openPalette(on:), closePalette: { palette?.model.close() },
             showError: { actionError = $0 }, isUITesting: app.isUITesting,
             newSessionDrafts: newSessionDrafts, currentPalette: { palette?.model }, prompts: prompts,
@@ -519,7 +520,13 @@ struct ShellView: View {
             fork: { id in if let page = actions.forkFromMenu(id, on: host) { openPalette(on: page) } },
             stop: { actions.stopSession($0, on: host) },
             archive: { actions.archive(session: $0, on: host) },
-            removeProject: { actions.removeProject($0, on: host) })
+            removeProject: { actions.removeProject($0, on: host) },
+            projectSettings: { actions.openProjectSettings(of: $0, on: host) })
+    }
+
+    /// Settings on `target`, once the palette's sheet is gone (two sheets can't show at once).
+    private func showSettings(_ target: Sheet) {
+        if !presentAfterPalette({ sheet = target }) { sheet = target }
     }
 
     private func openFork(_ request: ForkRequest, on host: HostRef) {

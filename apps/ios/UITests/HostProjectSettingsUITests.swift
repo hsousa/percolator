@@ -1,0 +1,77 @@
+import XCTest
+
+/// Host and project settings pages (#1099) against a fixture daemon: Settings ▸ Hosts lists the paired host, its page
+/// shows the connection and the host's projects, a project opens its settings page (from the host page, the project
+/// header's menu and the project page's gear), and Unpair asks, then forgets the host.
+final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    private func prefixed(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    private func launch() async throws -> XCUIApplication {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(hostStatus(app, containing: "Connected").waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    func testHostPageShowsTheConnectionAndOpensAProjectsSettings() async throws {
+        let app = try await launch()
+        app.buttons["shell.settings"].tap()
+        let row = prefixed(app, "settings.host-")
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row.label.contains("Connected"), "the row doesn't say the host's state: \(row.label)")
+        row.tap()
+
+        XCTAssertTrue(element(app, "host-settings").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(element(app, "host-settings-status").label, "Connected")
+        XCTAssertTrue(element(app, "host-settings-route").exists)
+        XCTAssertTrue(element(app, "host-settings-unpair").exists)
+
+        element(app, "host-settings-project-demo").tap()
+        XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "project-settings-location").exists)
+        // Back lands on the host page.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "host-settings").waitForExistence(timeout: 5))
+    }
+
+    func testTheProjectHeaderMenuAndPageOpenItsSettings() async throws {
+        let app = try await launch()
+        let header = element(app, "project-header-demo")
+        XCTAssertTrue(header.waitForExistence(timeout: 10))
+        header.press(forDuration: 1.2)
+        let item = app.buttons["project-menu-settings"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+        XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["settings.done"].tap()
+        XCTAssertTrue(element(app, "project-settings").waitForNonExistence(timeout: 5))
+
+        // The project page's gear opens the same page.
+        header.tap()
+        XCTAssertTrue(element(app, "project-page").waitForExistence(timeout: 10))
+        app.buttons["project-page-settings"].tap()
+        XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testUnpairAsksThenForgetsTheHost() async throws {
+        let app = try await launch()
+        app.buttons["shell.settings"].tap()
+        let row = prefixed(app, "settings.host-")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let unpair = element(app, "host-settings-unpair")
+        XCTAssertTrue(unpair.waitForExistence(timeout: 5))
+        unpair.tap()
+        let confirm = app.alerts.buttons["Unpair"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(element(app, "host-settings").waitForNonExistence(timeout: 10), "the page stayed after unpairing")
+        XCTAssertFalse(prefixed(app, "settings.host-").exists, "the host is still listed")
+    }
+}

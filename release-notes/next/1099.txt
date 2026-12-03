@@ -1,0 +1,2 @@
+NEW ios: Settings lists each paired host with its own page (connection, projects, Unpair), and every project has a settings page, opened from its header menu, its page's gear or the palette. (#1099)
+INTERNAL mac: Shared models for the iOS host and project settings pages. (#1099)

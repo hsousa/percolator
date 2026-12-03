@@ -12,10 +12,15 @@ final class PushSettingsUITests: PercolatorCompanionUITestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
     }
 
+    /// Scrolls the form until `target` is hittable: down first, then back up (it may be above what shows).
     private func reveal(_ target: XCUIElement, in app: XCUIApplication) {
         var swipes = 0
         while !target.isHittable, swipes < 8 {
             app.swipeUp()
+            swipes += 1
+        }
+        while !target.isHittable, swipes < 16 {
+            app.swipeDown()
             swipes += 1
         }
     }
@@ -35,13 +40,18 @@ final class PushSettingsUITests: PercolatorCompanionUITestCase {
         let master = app.switches["settings.push.enabled"]
         XCTAssertTrue(master.waitForExistence(timeout: 5))
         XCTAssertEqual(master.value as? String, "1", "push is on by default")
+        // Terminal alerts start off; the other groups on. Below Settings ▸ Hosts' rows (#1099): revealed first, and read
+        // before the host rows further down scroll them away.
+        let needsYou = app.switches["settings.push.group.needsYou"]
+        reveal(needsYou, in: app)
+        XCTAssertEqual(needsYou.value as? String, "1")
+        let terminal = app.switches["settings.push.group.terminal"]
+        reveal(terminal, in: app)
+        XCTAssertEqual(terminal.value as? String, "0")
         let status = prefixed(app, "settings.push.host-status-")
         reveal(status, in: app)
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForValue(status, "Notifications on"), "the host never accepted push.register: \(status.debugDescription)")
-        // Terminal alerts start off; the other groups on.
-        XCTAssertEqual(app.switches["settings.push.group.terminal"].value as? String, "0")
-        XCTAssertEqual(app.switches["settings.push.group.needsYou"].value as? String, "1")
 
         // Mute the host: registered again, muted.
         let hostSwitch = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH 'settings.push.host-'")).firstMatch
@@ -52,7 +62,6 @@ final class PushSettingsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(waitForValue(status, "Notifications on"), "the muted registration wasn't accepted")
 
         // A kind group on: registered again.
-        let terminal = app.switches["settings.push.group.terminal"]
         reveal(terminal, in: app)
         terminal.switches.firstMatch.tap()
         XCTAssertTrue(waitForValue(terminal, "1"))

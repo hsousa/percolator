@@ -3,13 +3,14 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A project's page (#892, ADR 0020): pushed at compact width, the detail column at regular width. Overview only on
-/// iOS for now (details, counts, defaults, archived sessions with Restore); project settings and New Session come with
-/// their iOS issues (#439).
+/// A project's page (#892, ADR 0020): pushed at compact width, the detail column at regular width. Overview (details,
+/// counts, defaults, archived sessions with Restore); its gear opens the project's settings page in Settings (#1099).
 struct ProjectPageView: View {
     let project: Project
     let host: HostConnection
     @Binding var scene: ClientSceneState
+    /// Opens the project's settings page (#1099) in the Settings sheet.
+    let openSettings: () -> Void
 
     /// Restores in flight (buttons disabled until the daemon answers) and refused ones, each shown on its session's row
     /// until that session's next restore or it leaves the history.
@@ -56,6 +57,12 @@ struct ProjectPageView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(model.title)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Project Settings", systemImage: "gearshape", action: openSettings)
+                    .accessibilityIdentifier("project-page-settings")
+            }
+        }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: model.history)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: restoreErrors)
         .onChange(of: model.history.map(\.id), initial: true) { _, ids in restoreErrors.keep(only: Set(ids)) }

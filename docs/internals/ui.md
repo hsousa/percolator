@@ -28,6 +28,8 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 ## Hosts and workspace (#434, #435)
 
 - `HostStateModel` (copy takes the device word: `detail(device:)`), `HostButtonModel` (nil without hosts; unknown selection -> This Mac, else first host; `badgeCount` = other hosts' waiting + unread), `HostHeaderModel` (iOS title/subtitle). `Sidebar/SidebarRowInputs` = row content/account/respondable request for both apps.
+- iOS pairing ids (`PairHostSheet`, `PairingUITests`): `pair.{scan.message,scan.viewfinder,scan.unavailable,paste,paste.field,paste.error,paste.continue,back,close,confirm.host,confirm.key,confirm.expires,confirm.route.<n>,confirm.name,confirm.known,confirm.pair,pairing,pairing.cancel,unreachable,retry,failed,scanAgain,done,debug.link,debug.scan}`.
+- iOS settings pages (#1099, `HostProjectSettingsUITests`): `HostSettingsPageModel` (PercolatorUI: route = last good else first URL, "<host> · Local network|Tailscale"; projects + feature sections only while connected; no Unpair for the demo), Client `ProjectSettingsPageModel`. Ids `settings.host-<name>` (label = name + state), `settings.pair`, `host-settings` (+`-status`, `-route`, `-version`, `-unpair`, `-project-<name>`; Unpair confirms in an alert, button "Unpair"), `project-settings` (+`-location`, `-unavailable`: removed or host not connected), `project-menu-settings`, `project-page-settings`.
 - `WorkspacePresentation` (iOS): popover sections, shown tab per column, unseen reveals, row ops via Client `TabMove`/`TabClose`; `NewTabKind`, `SurfacePlaceholder`.
 
 ## Agent Markdown (summary; details `agent-markdown.md`)

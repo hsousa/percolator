@@ -16,6 +16,8 @@ import UIKit
     let width: SceneWidth
     /// Opens the Settings sheet on a section (`IOSSettingsSection` id; nil = the top).
     let openSettings: @MainActor (String?) -> Void
+    /// Opens the Settings sheet on a host's or project's page (#1099).
+    let openSettingsPage: @MainActor (IOSSettingsRoute) -> Void
     let pair: @MainActor () -> Void
     /// A palette that starts on `page` (one up closes first): a row menu's Rename…, Fork from Here (#1084).
     let openPalette: @MainActor (PalettePage) -> Void
@@ -257,10 +259,9 @@ import UIKit
         return AddProjectPage.make(draft)
     }
 
-    /// The project's page (Overview until iOS project settings).
+    /// The project's settings page (#1099), on its host's page in Settings.
     func openProjectSettings(of project: ProjectID, on host: HostRef) {
-        shell.scene.selectHost(host)
-        shell.scene.selectedProject = project
+        shell.openSettingsPage(.project(host, project))
     }
 
     /// Archive without asking (#836); only work still running or uncommitted changes ask (#439, as on the Mac).
@@ -335,7 +336,7 @@ import UIKit
     func revealInFinder(_ path: String) {}
 
     func openSettings(pane: String) { shell.openSettings(pane) }
-    func openHostSettings(_ host: HostRef) { shell.openSettings(IOSSettingsSection.hosts.rawValue) }
+    func openHostSettings(_ host: HostRef) { shell.openSettingsPage(.host(host)) }
 
     func setAgentDefault(_ field: HostSettingKey.AgentDefaultField, _ value: String?, provider: ProviderID, on host: HostRef) {
         guard let store = shell.connection(host)?.store else { return }

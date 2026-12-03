@@ -58,7 +58,7 @@ done
 # through the script's cwebp settings (deterministic).
 sips --padToHeightWidth 320 420 "$work/run/raw/mac-hero-light.png" --out "$work/big.png" > /dev/null
 sips -c 100 100 --cropOffset 210 310 "$work/big.png" --out "$work/inner.png" > /dev/null
-cwebp -quiet -q 92 -m 6 "$work/inner.png" -o "$work/inner.webp"
+cwebp -quiet -lossless -z 9 "$work/inner.png" -o "$work/inner.webp"
 cmp -s "$work/inner.webp" "$work/site/edge-light.webp"; check "a crop ending on the edge keeps exactly its pixels (no shift)" $?
 # alpha <file> <x> <y>: 0 (transparent) or 1 (opaque), rounded.
 alpha() { magick "$1" -format "%[fx:round(p{$2,$3}.a)]" info:; }

@@ -144,7 +144,7 @@ write_site() { # write_site <raw dir> <prefix mac|ios>
         popover "$src" "$frame" "$tmp/crop.png" "$scale"
         src="$tmp/crop.png"
       fi
-      cwebp -quiet -q 92 -m 6 "$src" -o "$site/$name-$appearance.webp"
+      cwebp -quiet -lossless -z 9 "$src" -o "$site/$name-$appearance.webp"
     done
     echo "site: $name"
   done

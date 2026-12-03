@@ -9,7 +9,7 @@ interface Card {
   title: string;
   text: string;
   capture: string;
-  /** Largest CSS width of the crop (its design width; never upscaled). */
+  /** Largest CSS width of the crop: at most its native point width (source px / 2), or retina upscales it. */
   width: number;
   span: 'wide' | 'narrow' | 'half';
   /** Corner radius of the captured surface (CSS px at `width`): a panel's own corner, or a crop's cut edge. */
@@ -24,7 +24,7 @@ const cards: Card[] = [
     title: 'A worktree for every idea.',
     text: 'Each session gets its own branch, checkout, terminals and layout. Agents split off child sessions for side quests, and the sidebar keeps the family together.',
     capture: 'mac-sessions',
-    width: 340,
+    width: 260,
     span: 'wide',
     radius: 10,
   },
@@ -32,7 +32,7 @@ const cards: Card[] = [
     title: 'The agents you already pay for.',
     text: 'Runs your own Claude Code and Codex, on your own accounts.',
     capture: 'mac-agents',
-    width: 300,
+    width: 252,
     span: 'narrow',
     radius: 10,
   },
@@ -56,7 +56,7 @@ const cards: Card[] = [
     title: 'Builds take turns.',
     text: 'Five agents running xcodebuild at once is how you cook a Mac. Builds and tests queue for a free slot instead.',
     capture: 'mac-queue',
-    width: 300,
+    width: 252,
     span: 'narrow',
     radius: 10,
   },
@@ -64,7 +64,7 @@ const cards: Card[] = [
     title: 'Your other Macs, one click away.',
     text: 'A small background service runs on each Mac. Pair them once and the Mac mini under the desk shows up in your sidebar, over an end-to-end encrypted connection.',
     capture: 'mac-hosts',
-    width: 300,
+    width: 266,
     span: 'wide',
     radius: 0,
     floating: true,

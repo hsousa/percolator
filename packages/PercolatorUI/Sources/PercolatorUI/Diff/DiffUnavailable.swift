@@ -12,5 +12,7 @@ struct DiffUnavailable: View {
         } description: {
             description
         }
+        // iOS sizes ContentUnavailableView to its content: under the scope bar the pair would float mid-tab.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

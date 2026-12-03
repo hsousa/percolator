@@ -283,7 +283,8 @@ public enum WorkspaceTools {
             says whether you will run them in `parallel` or `sequential` (one at a time). The answer comes at once: approved \
             (the person's settings allow plans) or waiting for the person, who answers in a later turn of yours. Once approved, \
             each session_create matching an unstarted entry (same project, provider, model and workspace) starts at once. A new \
-            plan replaces what is left of the last one. Declare only what you mean to start.
+            plan replaces what is left of the last one. Declare only what you mean to start, and only standalone work (see \
+            session_create).
             """,
         inputSchema: SimulatorTools.schema([
             "summary": .object(["type": .string("string"), "description": .string("One line: what the sessions are for.")]),
@@ -351,8 +352,12 @@ public enum WorkspaceTools {
     static let create = ToolDefinition(
         name: "session_create",
         description: """
-            Start a new session (its own worktree and agent) for separate work: an unrelated bug you found, or one part of a \
-            bigger job you are splitting up. Starting several? Declare them first with session_plan. The person decides: a \
+            Start a new session for separate work: its own agent and, unless `project_root`, its own worktree and branch, never \
+            yours. Use it only for \
+            work that stands on its own: it can be finished, checked and landed by itself (its own issue or fix), like an \
+            unrelated bug you found or an independent part of a bigger job. Its result comes back as its own branch or commit, \
+            never as edits to your files. To spread work on your current branch (parallel edits, research, review), use your own \
+            sub-agents, which share your checkout. Starting several? Declare them first with session_plan. The person decides: a \
             session your approved plan covers (same project, provider, model and workspace) starts at once; otherwise the request waits \
             for the person and the answer comes in a later turn of yours (the call itself never waits). Don't use it for work \
             that belongs in this session. `prompt` is the new agent's whole task, written so it needs no other context. A session \

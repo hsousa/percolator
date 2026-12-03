@@ -1,0 +1,1 @@
+INTERNAL mac: The session_create and session_plan tool texts steer agents to start child sessions only for standalone work and use their own sub-agents for work on their current branch. (#1233)

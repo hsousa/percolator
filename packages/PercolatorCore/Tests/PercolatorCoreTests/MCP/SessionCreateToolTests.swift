@@ -82,6 +82,16 @@ import PercolatorProtocol
         #expect(tool.description.contains("separate"))
     }
 
+    /// #1233: a child is its own worktree and branch; work on the caller's branch goes to its own sub-agents.
+    @Test func theDescriptionsSteerChildrenToStandaloneWorkAndBranchWorkToSubAgents() throws {
+        let create = try #require(WorkspaceTools.all.first { $0.name == "session_create" })
+        #expect(create.description.contains("stands on its own"))
+        #expect(create.description.contains("its own branch"))
+        #expect(create.description.contains("sub-agents"))
+        let plan = try #require(WorkspaceTools.all.first { $0.name == "session_plan" })
+        #expect(plan.description.contains("standalone work"))
+    }
+
     @Test func theDescriptionsNameSessionReportAsTheCompletionChannel() throws {
         let create = try #require(WorkspaceTools.all.first { $0.name == "session_create" })
         let report = try #require(WorkspaceTools.all.first { $0.name == "session_report" })

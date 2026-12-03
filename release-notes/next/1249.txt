@@ -1,0 +1,1 @@
+FIXED mac: Archiving the session you're viewing now fades its row out of the sidebar. (#1249)

@@ -252,7 +252,9 @@ final class SceneModel {
     /// Detaching a child session from its parent, awaiting the person's answer (#704): from the row menu or a drag out of
     /// the parent's run. Presented by `RootView`.
     var confirmingDetach: DetachConfirmation?
-    /// Sessions with an archive request in flight (`WorkspaceActions.archive`): a second click sends nothing.
+    /// Sessions with an archive request in flight (`WorkspaceActions.archive`): a second click sends nothing. The sidebar
+    /// keeps their rows (`SidebarModel(keeping:)`) whatever the mirror says, so a row leaves (and fades) only when the
+    /// archive drops the id, never in the frame the window switches away from it.
     var archiving: Set<SessionID> = []
     /// A provider that went unavailable with something on it (#235), taken from `AppModel.providerLosses` by this window.
     var providerLoss: ProviderLoss?

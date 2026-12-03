@@ -272,15 +272,17 @@ public struct SidebarModel: Equatable, Sendable {
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
     /// `layout` is the host's (the mirror's `sidebar`): its effective form gives the project order, the groups and each
-    /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed.
+    /// project's session order; projects it lacks are appended (`SidebarLayout.effective`). Archived sessions are not listed,
+    /// except those in `keeping`: a window's own archive keeps its row in place until the row's fade starts.
     public init(
         projects: [Project], sessions: [Session], layout: SidebarLayout = .empty, collapsedGroups: Set<GroupID> = [],
-        collapsedProjects: Set<ProjectID> = [], collapsedParents: Set<SessionID> = [], now: Date = Date()
+        collapsedProjects: Set<ProjectID> = [], collapsedParents: Set<SessionID> = [], keeping: Set<SessionID> = [],
+        now: Date = Date()
     ) {
         let effective = layout.effective(projects: projects, sessions: sessions)
         let byActivity = effective.sessionSort == .recentActivity
         let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let live = sessions.filter { $0.status != .archived }
+        let live = sessions.filter { $0.status != .archived || keeping.contains($0.id) }
         let liveByProject = Dictionary(grouping: live, by: \.projectID)
         let liveByID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 

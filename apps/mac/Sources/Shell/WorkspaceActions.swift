@@ -215,6 +215,9 @@ struct WorkspaceActions {
 
     /// Archive (sidebar, unavailable-provider banner), without asking (#836): the daemon refuses `workRunning` while an
     /// agent works, a background task runs or a terminal runs a job, and only then `scene.confirmingArchive` asks.
+    /// How long an archived session's row stays after the window switched away from it, before it fades out.
+    static let archiveFadeDelay: Duration = .milliseconds(150)
+
     func requestArchive(_ session: Session) async {
         await archive(session, step: .ifIdle)
     }
@@ -223,7 +226,9 @@ struct WorkspaceActions {
     /// folder kept). `workRunning` asks through `scene.confirmingArchive`, whose Archive sends `stopWork` (stops the
     /// work, keeps refusing uncommitted changes). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask through
     /// `scene.dirtyArchive`; `force` discards them and archives. One archive per session at a time (`scene.archiving`):
-    /// a second click while one is in flight sends nothing.
+    /// a second click while one is in flight sends nothing. The id stays in `scene.archiving` (the sidebar keeps the row)
+    /// until the window has switched away from the session: its row then fades out on its own frame, whether the
+    /// daemon's answer or its `session.upserted` came first.
     func archive(_ session: Session, step: SessionControls.ArchiveStep) async {
         guard scene.archiving.insert(session.id).inserted else { return }
         defer { scene.archiving.remove(session.id) }
@@ -231,12 +236,15 @@ struct WorkspaceActions {
         case .archived:
             // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
             let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
+            let wasShown = scene.isSelected(session.id)
             scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
                 switch selection {
                 case .session(let id): id != archived && sessions[id].map { $0.status != .archived } == true
                 case .project(let id): projects.contains(id)
                 }
             }
+            // Switching the window to another session is heavy enough to swallow a fade started in the same frame.
+            if wasShown { try? await Task.sleep(for: Self.archiveFadeDelay) }
         case .workRunning: scene.confirmingArchive = session
         case .refused(let refusal): scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
         case .failed(let message): scene.errorMessage = message

@@ -152,6 +152,15 @@ import PercolatorProtocol
         #expect(named.sections[0].rows.map(\.name) == ["live"])
     }
 
+    @Test func aKeptArchivedSessionStaysInItsPlace() {
+        let live = Fixtures.session("live", in: Self.alpha)
+        let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)
+        let layout = SidebarLayout(sessionOrder: [Self.alpha.id: [archived.id, live.id]])
+        let model = SidebarModel(projects: [Self.alpha], sessions: [live, archived], layout: layout, keeping: [archived.id])
+        #expect(model.sections[0].rows.map(\.name) == ["gone", "live"])
+        #expect(model.sections[0].rows[0].badge == SidebarModel.Badge.none)
+    }
+
     @Test func anArchivedSessionDoesNotMakeALiveOneShared() {
         let live = Fixtures.session("live", in: Self.alpha)
         let archived = Fixtures.session("gone", in: Self.alpha, status: .archived)

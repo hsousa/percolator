@@ -294,7 +294,16 @@ build_ios() {
   archive_digest > "$work/archive.sha256"
 }
 archive_digest() { # the archive's files and contents, one digest: a re-run uploads only the archive the build checked
-  (cd "$archive" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256) | shasum -a 256 | cut -d' ' -f1
+  # Xcode records each upload in the archive's own Info.plist (Distributions): the digest leaves that record out, or a
+  # re-run after a successful upload would refuse the very archive it uploaded (#1191).
+  local plist
+  plist=$(mktemp) || return 1
+  cp "$archive/Info.plist" "$plist" 2> /dev/null && { plutil -remove Distributions "$plist" 2> /dev/null || true; }
+  {
+    (cd "$archive" && find . -type f ! -path ./Info.plist -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256)
+    [[ ! -s "$plist" ]] || echo "$(plutil -convert xml1 -o - "$plist" | shasum -a 256 | cut -d' ' -f1)  ./Info.plist"
+  } | shasum -a 256 | cut -d' ' -f1
+  rm -f "$plist"
 }
 what_to_test() { # the public notes as TestFlight shows them: plain text, section names for headings, <= 4000 characters
   local text

@@ -60,6 +60,11 @@ if [[ "$1" == -exportArchive && -f "$(option -archivePath)/Info.plist" ]]; then
       fi
     fi
     mkdir -p "$STORE/asc/uploaded"; touch "$STORE/asc/uploaded/$build"
+    # Like Xcode (#1191): an upload records itself in the archive's Info.plist (Distributions), once per upload.
+    plist="$(option -archivePath)/Info.plist"
+    /usr/libexec/PlistBuddy -c 'Print :Distributions' "$plist" > /dev/null 2>&1 ||
+      /usr/libexec/PlistBuddy -c 'Add :Distributions array' "$plist"
+    /usr/libexec/PlistBuddy -c "Add :Distributions: string uploaded-$(date +%s%N)" "$plist"
     echo "** EXPORT SUCCEEDED **"
   else
     [[ -z "${STUB_IOS_EXPORT_FAIL:-}" ]] || { echo "error: exportArchive: No signing certificate" >&2; exit 70; }
@@ -1411,6 +1416,12 @@ echo changed > "$repo/build/release/ios-26.2/PercolatorCompanion.xcarchive/extra
 run -- ios --version 26.2
 ((status != 0)) && grep -q "isn't the archive the build verified" "$work/out" && [[ "$(uploads)" == 0 ]]
 check "a changed archive is never uploaded on a re-run" $?
+make_repo
+run STUB_IOS_UPLOAD_FAIL="9 lost" PERCOLATOR_RELEASE_ATTEMPTS=1 -- ios --version 26.2
+/usr/libexec/PlistBuddy -c 'Add :Tampered string yes' "$repo/build/release/ios-26.2/PercolatorCompanion.xcarchive/Info.plist"
+run -- ios --version 26.2
+((status != 0)) && grep -q "isn't the archive the build verified" "$work/out" && [[ "$(uploads)" == 0 ]]
+check "a change to the archive's Info.plist beyond Xcode's upload record is refused too" $?
 make_repo
 run STUB_ASC_PROCESSING_FAIL=1 -- ios --version 26.2
 ((status != 0)) && grep -q 'processing' "$work/out" && ! grep -q '^asc .*add-groups' "$work/log"

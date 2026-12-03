@@ -554,6 +554,7 @@ stops() { # stops <description> <expected error pattern> [env...] : a release th
 releases() { ls "$store/rel" | wc -l | tr -d ' '; }
 rel() { echo "$store/rel/$(ls "$store/rel" | head -1)"; }
 public() { PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/read.sh" mac "$1"; }
+history() { PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/history.sh" mac "$1"; }
 
 # A dry run: every gate and the build, then the release commit and tag are dropped
 make_repo
@@ -602,7 +603,9 @@ check "the appcast has only this item, its enclosure at this release's download 
 grep -q '^generate_appcast.*| files: Percolator-26.2.md Percolator-26.2.zip | existing=no' "$work/log"
 check "only the zip and its notes are in the appcast folder (the live appcast isn't merged)" $?
 grep -q '^generate_appcast.*--embed-release-notes' "$work/log"; check "public notes are embedded" $?
-cmp -s <(public 26.2) "$dist/updates/Percolator-26.2.md"; check "the appcast notes are the public text" $?
+cmp -s <(history 26.2) "$dist/updates/Percolator-26.2.md" && grep -q '^## Earlier in 26.x$' "$dist/updates/Percolator-26.2.md" &&
+  grep -q '^### 26.1$' "$dist/updates/Percolator-26.2.md" && grep -q '^- Browser tabs in sessions$' "$dist/updates/Percolator-26.2.md"
+check "the appcast notes are the public text, then the year's earlier releases (#1235)" $?
 ! grep -q -e INTERNAL -e 'sidebar' -e '(#' "$dist/updates/Percolator-26.2.md"; check "no INTERNAL section or issue refs in the appcast notes" $?
 listing=$(unzip -l "$dist/updates/Percolator-26.2.zip")
 grep -q 'Percolator.app/Contents/Info.plist' <<< "$listing"; check "the zip holds Percolator.app" $?
@@ -638,7 +641,7 @@ check "the zip, the DMG, Percolator.dmg, appcast.xml and the dSYMs are its asset
 cmp -s "$r/assets/Percolator.dmg" "$dist/Percolator-26.2.dmg" && cmp -s "$r/assets/Percolator-26.2.zip" "$dist/updates/Percolator-26.2.zip" &&
   cmp -s "$r/assets/appcast.xml" "$dist/updates/appcast.xml"
 check "the uploaded assets are the built files" $?
-cmp -s "$r/notes" <(public 26.2); check "the release's notes are the public text" $?
+cmp -s "$r/notes" <(history 26.2); check "the release's notes are the appcast's text, earlier releases included (#1235)" $?
 grep -q '^gh release create mac/26.2 --repo owner/app --draft --verify-tag ' "$work/log"; check "the release is a draft of the pushed tag" $?
 grep -q '^gh api -X PATCH repos/owner/app/releases/1 -F draft=false -f make_latest=true' "$work/log"; check "publishing marks it latest" $?
 grep -q 'CI is green' "$work/out" && ! grep -q '^gh workflow run' "$work/log"; check "a green CI run for HEAD needs no dispatch" $?
@@ -1081,8 +1084,13 @@ fragment c "NEW ios: iOS only (#302)"
 run -- mac --version 26.2 --dry-run
 check "a pending fragment for ios only is allowed" $((status == 0 ? 0 : 1))
 run -- mac --version 26.9 --dry-run
-((status == 0)) && ! grep -q -e '--embed-release-notes' "$work/log" && [[ ! -e "$repo/build/release/26.9/updates/Percolator-26.9.md" ]]
-check "INTERNAL-only notes embed nothing" $?
+f="$repo/build/release/26.9/updates/Percolator-26.9.md"
+((status == 0)) && grep -q -e '--embed-release-notes' "$work/log" && [[ "$(head -1 "$f")" == "## Earlier in 26.x" ]] && cmp -s <(history 26.9) "$f"
+check "INTERNAL-only notes still embed the year's earlier releases (#1235)" $?
+notes_file 28.1 "$(printf '## INTERNAL\n- Rework the sidebar model (#99)')"; commit_all "internal only"
+run -- mac --version 28.1 --dry-run
+((status == 0)) && ! grep -q -e '--embed-release-notes' "$work/log" && [[ ! -e "$repo/build/release/28.1/updates/Percolator-28.1.md" ]]
+check "INTERNAL-only notes with no earlier public release that year embed nothing" $?
 
 # The live appcast: versions and builds never repeat or go back
 make_repo

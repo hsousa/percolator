@@ -94,8 +94,11 @@ answering.
   fixes of one kind merge into one line with several refs; one sentence, past tense, under 100 characters.
 - **Compile**: the release compiles them (`scripts/release-notes/compile.sh mac <v>`): `release-notes/mac/<v>.md`
   (NEW / FIXED / INTERNAL) from every line listing `mac`, which loses `mac`; a fragment goes once no platform is left.
-  `scripts/release-notes/read.sh mac <v> [private]` prints the public text (no INTERNAL, no `(#N)`): the appcast's
-  and the GitHub Release's notes.
+  `scripts/release-notes/read.sh mac <v> [private]` prints the public text (no INTERNAL, no `(#N)`): the website's
+  section for `<v>` and TestFlight's text. `scripts/release-notes/history.sh mac <v>` = that text, then
+  "Earlier in YY.x": up to 5 earlier releases of the same year with public text, newest first (#1235: Sparkle shows
+  only the newest item's notes, so an update from 26.1 to 26.3 still shows 26.2's): the appcast's and the Mac GitHub
+  Release's notes.
 
 ## Making a release
 
@@ -143,7 +146,7 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    helper (#542), the Info.plist's feed, key, version and build, the Keychain's EdDSA key equal to the xcconfig's (read
    right after the archive, before notarization), the dSYMs (below), notarization and stapling of the app and the DMG,
    `spctl`, and `appcast.xml` (this release's item only, `--maximum-versions 1`, its enclosure at
-   `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, the public notes embedded;
+   `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, `history.sh`'s notes embedded;
    the delta sources' zips sit beside this one, so `generate_appcast --maximum-deltas 3` makes a delta from each, its
    enclosure at the same release prefix; the old zips stay in `updates/`, never uploaded). The EdDSA key reaches
    `generate_appcast` as a file (`--ed-key-file`): `generate_keys -x` (trusted by the Keychain item, so no prompt)

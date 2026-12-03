@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/release-version.sh and scripts/release-notes/{create,compile,read,strip-refs}.sh in a throwaway git repo.
+# Tests for scripts/release-version.sh and scripts/release-notes/{create,compile,read,history,strip-refs}.sh in a throwaway git repo.
 # Run: scripts/tests/test-release-notes.sh
 set -uo pipefail
 
@@ -9,6 +9,7 @@ version_sh="$scripts/release-version.sh"
 create="$scripts/release-notes/create.sh"
 compile="$scripts/release-notes/compile.sh"
 read_sh="$scripts/release-notes/read.sh"
+history_sh="$scripts/release-notes/history.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -252,6 +253,67 @@ mkdir -p "$repo/release-notes/mac"; printf '## FIXED\n- Patched. (#5)\n' > "$rep
 run "$read_sh" mac 26.3.1; out_is "## FIXED
 - Patched."; check "read: a patch version YY.N.P" $?
 run "$read_sh" mac 26.3.1.1; [[ $? -ne 0 ]] && out_has "version must be"; check "read: four parts refused" $?
+
+# --- history.sh (#1235): this release's public notes, then the same year's earlier ones ---
+fresh
+mkdir -p "$repo/release-notes/mac" "$repo/release-notes/ios"
+mdnote() { printf '%s\n' "$3" > "$repo/release-notes/$1/$2.md"; } # mdnote <platform> <version> <content>
+mdnote mac 25.9 $'## NEW\n- Last year. (#90)'
+mdnote mac 26.1 $'## NEW\n- First thing. (#1)\n\n## FIXED\n- First fix. (#2)\n\n## INTERNAL\n- Secret one. (#3)'
+mdnote mac 26.2 $'## INTERNAL\n- Secret two. (#4)'
+mdnote mac 26.3 $'## FIXED\n- Third fix. (#5)'
+mdnote mac 26.4 $'## NEW\n- Fourth thing. (#6)\n\n## INTERNAL\n- Secret four. (#7)'
+mdnote mac 26.5 $'## NEW\n- Not yet. (#8)'
+mdnote ios 26.2 $'## NEW\n- iOS only. (#9)'
+run "$history_sh" mac 26.4
+out_is "## NEW
+- Fourth thing.
+
+## Earlier in 26.x
+
+### 26.3
+#### Fixed
+- Third fix.
+
+### 26.1
+#### New
+- First thing.
+
+#### Fixed
+- First fix."; check "history: own notes, then the year's earlier releases newest first (INTERNAL-only, later, other year and platform left out)" $?
+! out_has Secret && ! out_has '(#'; check "history: no INTERNAL text or issue refs" $?
+run "$history_sh" mac 26.1
+cmp -s "$work/out" <("$read_sh" mac 26.1); check "history: the year's first release embeds only its own notes" $?
+run "$history_sh" mac 26.2
+out_is "## Earlier in 26.x
+
+### 26.1
+#### New
+- First thing.
+
+#### Fixed
+- First fix."; check "history: INTERNAL-only release shows only the earlier notes" $?
+mdnote mac 27.1 $'## INTERNAL\n- Plumbing. (#10)'
+run "$history_sh" mac 27.1; rc=$?
+[[ $rc -eq 0 && ! -s "$work/out" ]]; check "history: nothing public prints nothing, succeeds" $?
+run "$history_sh" mac 26.9; [[ $? -ne 0 ]] && out_has "no release notes"; check "history: missing file errors" $?
+run "$history_sh" mac; [[ $? -ne 0 ]]; check "history: missing version refused" $?
+run "$history_sh" watch 26.1; [[ $? -ne 0 ]] && out_has "unknown platform"; check "history: unknown platform refused" $?
+run "$history_sh" mac ../../x; [[ $? -ne 0 ]] && out_has "version must be"; check "history: path-like version refused" $?
+fresh
+mkdir -p "$repo/release-notes/mac"
+for v in 26.1 26.2 26.3 26.3.1 26.4 26.5 26.6 26.7 26.8 26.9 26.10; do mdnote mac "$v" "## FIXED
+- Fix in $v."; done
+run "$history_sh" mac 26.10
+[[ "$(grep '^### ' "$work/out" | tr '\n' ' ')" == "### 26.9 ### 26.8 ### 26.7 ### 26.6 ### 26.5 " ]]
+check "history: at most 5 earlier releases, in version order (26.10 after 26.9)" $?
+run "$history_sh" mac 26.4
+[[ "$(grep '^### ' "$work/out" | tr '\n' ' ')" == "### 26.3.1 ### 26.3 ### 26.2 ### 26.1 " ]]
+check "history: a patch release sorts after its base" $?
+mdnote mac 26.zz "## NEW
+- Stray."
+run "$history_sh" mac 26.2; rc=$?
+[[ $rc -eq 0 ]] && out_has "### 26.1" && ! out_has Stray; check "history: a file not named like a version is ignored" $?
 
 # --- strip-refs.sh ---
 printf 'A thing. (#1)\nB. (#1, #22)\nC (not a ref)\nD (#5) mid\nE.  (#7)  \n' | "$scripts/release-notes/strip-refs.sh" > "$work/out"

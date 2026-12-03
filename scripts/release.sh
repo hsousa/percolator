@@ -749,7 +749,11 @@ for fragment in "$next_dir"/*.txt; do
 done
 shopt -u nullglob
 [[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"
-public_notes=$("$here/release-notes/read.sh" "$platform" "$version") || die "can't read the release notes for $platform $version"
+# The Mac's appcast and GitHub Release carry the year's earlier releases' notes too (#1235: Sparkle shows only
+# the newest item's); iOS (TestFlight, per build) only this release's.
+notes_reader=read.sh
+[[ "$platform" != mac ]] || notes_reader=history.sh
+public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
 echo
 echo "Public release notes ($notes_rel; INTERNAL and (#N) refs are left out):"
 if [[ -n "$public_notes" ]]; then sed 's/^/  | /' <<< "$public_notes"; else echo "  (none: INTERNAL only)"; fi
@@ -773,7 +777,7 @@ else
   echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
   exit 3
 fi
-public_notes=$("$here/release-notes/read.sh" "$platform" "$version") || die "can't read the release notes for $platform $version"
+public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
 
 # 3. Release commit (the version in the xcconfig, the compiled notes) and tag, local only until the build passes.
 step "Release commit and tag $tag"

@@ -37,7 +37,7 @@ swift build --package-path packages/PercolatorCore && swift run --package-path p
 scripts/build.sh [--release] [--ios]   # Mac app; --ios: iOS app (simulator)
 scripts/test.sh --mac|--ios|--ui-ios   # app-hosted unit tests; iOS lanes: apps/ios/AGENTS.md
 scripts/test.sh --ui   # UI tests: apps/mac/UITests/AGENTS.md
-scripts/release.sh mac|ios [--version <v>] [--dry-run]   # docs/releasing.md
+scripts/release.sh mac|ios|all [--version <v>] [--dry-run]   # docs/releasing.md; all = both apps, one notes review
 ```
 
 - Queue (#1011): scripts run plain `swift`/`xcodebuild`; the xcslot shims on PATH queue them in machine-wide slots (`xcslot status`), split builds from tests, isolate simulators, route Mac UI tests to the VM. Scripts never call `xcslot` (exceptions: `scripts/AGENTS.md`). A queued command may wait: background it with a fallback `until` loop/Monitor; never end a turn on its notification alone. Exit 75 = queue full past `XCSLOT_MAX_WAIT`: retry later or ask. Exit 124 = xcslot killed a hung/over-long command and printed its hang report: report the hung test, never retry blindly.

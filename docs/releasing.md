@@ -107,6 +107,8 @@ scripts/release.sh mac                    # the next version; or --version 26.2 
 scripts/release.sh mac --dry-run          # every gate and the whole build, then the release commit and tag are dropped
 ```
 
+Both apps pending: `scripts/release.sh all` (one notes review, one release commit; below, Both apps at once).
+
 1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: below); origin's tags fetched first
    (the next version counts them); a clean tree; HEAD level with `origin/main`; the version greater than every `mac/*` tag and than the live appcast's (fetched
    through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;
@@ -272,6 +274,33 @@ The Mac flow's steps, with these differences:
 A re-run of a tagged version never rebuilds: it uploads the verified archive (`built` = the commit, `archive.sha256` = its
 files' digest) and finishes the
 remaining steps; with the GitHub Release made it says it's already released.
+
+## Both apps at once (#1245)
+
+```bash
+scripts/release.sh all                    # each app's next version; or --version mac=26.3 --version ios=26.2
+scripts/release.sh all --notes-approved   # after the one notes review
+```
+
+**Agents:** asked to "release", check both apps' pending fragments (`release-notes/next/*.txt` lines for `mac`, `ios`,
+or none = both) and, when both have some, offer `all` (one notes review) rather than two separate releases.
+
+1. Each app with something to release runs `scripts/release.sh <app>` itself, Mac first: notes pending or waiting, or
+   HEAD its unfinished release (tagged, or a combined commit below). Any other app is skipped with a note; neither =
+   refused. `--dry-run`, `--ci-waived`, `--no-website` (Mac) pass through; `--version` takes `<app>=<v>`.
+2. **One notes review**: each app compiles its notes and stops (as without a terminal); then one stop (exit 3) lists
+   both files and `scripts/release.sh all … --notes-approved`; with a terminal one `ok` for both. A single-app run
+   tolerates the other app's waiting notes file and commits only its own, plus the fragments both compiles consumed:
+   release the other app's waiting notes next, never drop them (their lines are gone from `next/`).
+3. **One release commit, two tags**: the Mac run (`--with ios=<v>`) commits both versions, both notes and the consumed
+   fragments as `chore: release Percolator <mv> for Mac and <iv> for iOS`, tags `mac/<mv>`, builds, pushes, publishes.
+   Then the iOS run sees HEAD = a commit tagged `mac/*` that adds its notes and sets its version ("follow"): it tags
+   `ios/<iv>` there, builds (same build number), pushes only the tag, publishes. No CI wait: CI is checked on the
+   commit before the release commit, as for the Mac.
+4. **Failures**: the Mac failing drops the shared commit (both notes waiting again, both xcconfigs restored); iOS never
+   starts. iOS failing before its push drops only `ios/<iv>` (the commit is the Mac's, pushed). Each prints
+   `scripts/release.sh all … --notes-approved`, which resumes: a released app says so, a tagged one resumes, iOS on
+   the untagged combined commit follows. `scripts/release.sh ios` alone does the same.
 
 TestFlight builds expire after 90 days: `scripts/release.sh mac` warns when the newest `ios/*` tag is 75 or more days
 old.

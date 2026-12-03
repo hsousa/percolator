@@ -15,6 +15,12 @@
 #                                            reason recorded in the release commit; the person decides, never a default
 #   scripts/release.sh mac --no-website          publish without refreshing the website (scripts/website.sh deploy,
 #                                            run after every published Mac release; its failure only warns)
+#   scripts/release.sh all [--version mac=<v>] [--version ios=<v>]  both apps (#1245): each one with notes pending (or
+#                                            waiting, or HEAD its unfinished release; any other is skipped) compiles
+#                                            its notes, one stop (exit 3) reviews them all; --notes-approved releases
+#                                            the Mac, then iOS, from ONE release commit tagged mac/<v> and ios/<v>.
+#                                            The other options pass through. (The Mac run makes that commit with
+#                                            --with ios=<v>; an iOS run whose HEAD is it tags and builds it.)
 # A re-run of a tagged version (HEAD tagged <app>/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
 # build verified, sending only what's missing, then publishes. Exit 3 = the notes wait for the person's OK.
 #
@@ -68,12 +74,13 @@ gh_sleep=${PERCOLATOR_RELEASE_SLEEP:-sleep}
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
-usage() { sed -n '2,27s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,33s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-platform= version= dry_run=0 notes_approved=0 website=1 ci_waived=
+platform= version= versions=() dry_run=0 notes_approved=0 website=1 ci_waived= with=
 while (($#)); do
   case "$1" in
-    --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; shift ;;
+    --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; versions+=("$2"); shift ;;
+    --with) [[ $# -ge 2 ]] || die "--with needs <app>=<v>"; with=$2; shift ;;
     --ci-waived)
       [[ $# -ge 2 && -n "${2//[[:space:]]/}" ]] || die "--ci-waived needs a reason (--ci-waived \"<why>\")"
       ci_waived=$2; shift ;;
@@ -90,10 +97,18 @@ done
 case "$platform" in
   mac) app_name=Mac other=ios other_name=iOS for_app= ;;
   ios) app_name=iOS other=mac other_name=Mac for_app=" for iOS" ;;
-  "") die "which app? scripts/release.sh mac|ios [--version <v>]" ;;
-  *) die "unknown app '$platform' (mac, ios)" ;;
+  all) app_name= other= other_name= for_app= ;;
+  "") die "which app? scripts/release.sh mac|ios|all [--version <v>]" ;;
+  *) die "unknown app '$platform' (mac, ios, all)" ;;
 esac
 version_config_rel=apps/$platform/Config/Project.xcconfig
+other_config_rel=apps/$other/Config/Project.xcconfig
+# --with <other>=<v> (from `all`): the release commit also releases the other app at <v>, its notes waiting beside ours.
+with_version=
+if [[ -n "$with" ]]; then
+  [[ "$platform" != all && "${with%%=*}" == "$other" ]] || die "--with takes $other=<v> (the other app)"
+  with_version=${with#*=}
+fi
 
 # Helpers (version, notes, GitHub) come from this script's own directory; the tags and notes they read are root's.
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
@@ -133,17 +148,123 @@ protocol_value() { # protocol_value <rev> <current|minimumPeer>: the constant as
   source=$(g show "$1:$proto" 2> /dev/null) || return 0
   awk -v n="$2" '$0 ~ "^[[:space:]]*public static let " n " = " { sub(".* " n " = ", ""); sub(/[^A-Za-z0-9_].*/, ""); print; exit }' <<< "$source"
 }
+pending_for() { # pending_for <platform>: the fragments (repo paths, one per line) holding a line for it; validates each
+  local fragment line hit all
+  all=$(platforms | tr '\n' ',' | sed 's/,$//')
+  shopt -s nullglob
+  for fragment in "$next_dir"/*.txt; do
+    hit=0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      [[ -n "${line//[[:space:]]/}" ]] || continue
+      parse_fragment_line "$line" "${fragment#"$root/"}"
+      if list_has "${frag_plist:-$all}" "$1"; then hit=1; fi # (no break: every line is validated)
+    done < "$fragment"
+    ((hit == 0)) || echo "${fragment#"$root/"}"
+  done
+  shopt -u nullglob
+}
+waiting_version() { # waiting_version <platform>: the version of its compiled notes waiting for review (untracked)
+  g status --porcelain --untracked-files=all -- "release-notes/$1" |
+    sed -n "s|^?? release-notes/$1/\([0-9][0-9.]*\)\.md\$|\1|p" | head -1
+}
+head_releases() { # head_releases <platform>: HEAD is its release commit (tagged, or a combined one: see adds_notes)
+  local o=mac
+  [[ -n "$(g tag --points-at HEAD --list "$1/*")" ]] && return 0
+  [[ "$1" != mac ]] || o=ios
+  adds_notes "$1" "release-notes/$1/" "$o"
+}
+adds_notes() { # adds_notes <platform> <notes path> <other>: HEAD, tagged <other>/*, adds the platform's notes there
+  [[ -n "$(g tag --points-at HEAD --list "$3/*")" ]] && g rev-parse -q --verify HEAD^ > /dev/null &&
+    [[ -n "$(g diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD -- "$2")" ]]
+}
+
+# all (#1245): each app with something to release runs this script on its own (Mac first). Without --notes-approved
+# each compiles its notes and stops (no terminal: exit 3), then ONE review covers them all; approved, the Mac run makes
+# the release commit for both (--with ios=<v>) and iOS tags and builds that same commit.
+release_all() {
+  local entry p v mac_version= ios_version= included=() waiting=() args=() common=() code answer again
+  for entry in ${versions[@]+"${versions[@]}"}; do
+    case "$entry" in
+      mac=* | ios=*) v=${entry#*=}; require_version "$v"; if [[ "$entry" == mac=* ]]; then mac_version=$v; else ios_version=$v; fi ;;
+      *) die "all takes a version per app: --version mac=<v> --version ios=<v> (got '$entry')" ;;
+    esac
+    again+=" --version $entry"
+  done
+  [[ -z "$with" ]] || die "--with is for one app (all passes it)"
+  for p in mac ios; do
+    if [[ -n "$(pending_for "$p")" || -n "$(waiting_version "$p")" ]] || head_releases "$p"; then included+=("$p"); else
+      echo "$p: nothing pending, skipped"
+    fi
+  done
+  ((${#included[@]})) || die "nothing to release: no app has pending or waiting notes, or an unfinished release at HEAD"
+  ((dry_run == 0)) || common+=(--dry-run)
+  [[ -z "$ci_waived" ]] || common+=(--ci-waived "$ci_waived")
+  version_of() { if [[ "$1" == mac ]]; then echo "$mac_version"; else echo "$ios_version"; fi; }
+  run_app() { # run_app <platform> [args...]: this script for one app; sets code
+    local p=$1; shift
+    args=("$p")
+    [[ -z "$(version_of "$p")" ]] || args+=(--version "$(version_of "$p")")
+    [[ "$p" != mac ]] || ((website)) || args+=(--no-website)
+    echo
+    echo "==> $p"
+    code=0
+    PERCOLATOR_RELEASE_IN_ALL=1 "${BASH_SOURCE[0]}" "${args[@]}" ${common[@]+"${common[@]}"} "$@" || code=$?
+  }
+  stopped() { # stopped <platform> [option]: a run failed; nothing after it runs
+    echo "error: the $1 release stopped (exit $code); fix it, then resume with:" >&2
+    echo "  scripts/release.sh all$again${2:+ $2}" >&2
+    exit "$code"
+  }
+  if ((notes_approved == 0 && dry_run == 0)); then
+    for p in "${included[@]}"; do
+      run_app "$p" < /dev/null
+      if ((code == 3)); then waiting+=("$p"); elif ((code != 0)); then stopped "$p"; fi
+    done
+    ((${#waiting[@]})) || exit 0
+    echo
+    echo "The notes wait for the person's OK (uncommitted; edits allowed):"
+    for p in "${waiting[@]}"; do echo "  release-notes/$p/$(waiting_version "$p").md"; done
+    if [[ -t 0 ]]; then
+      answer=
+      read -r -p "Edit them if needed, then type ok to freeze them and release (anything else stops): " answer || true
+      [[ "$answer" == ok ]] || { echo "Stopped; the compiled notes stay for the next run."; exit 3; }
+    else
+      echo "Then run:"
+      echo "  scripts/release.sh all$again --notes-approved"
+      echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
+      exit 3
+    fi
+  fi
+  ((dry_run)) || common+=(--notes-approved)
+  for p in "${included[@]}"; do
+    v=
+    # The Mac's release commit carries iOS too when both wait (a dry run builds each from its own commit).
+    if [[ "$p" == mac && " ${included[*]} " == *" ios "* ]] && ((dry_run == 0)); then v=$(waiting_version ios); fi
+    if [[ -n "$v" ]] && [[ -n "$(waiting_version mac)" ]]; then run_app "$p" --with "ios=$v"; else run_app "$p"; fi
+    if ((code != 0)); then if ((dry_run)); then stopped "$p" --dry-run; else stopped "$p" --notes-approved; fi; fi
+  done
+  exit 0
+}
+[[ "$platform" != all ]] || release_all
 
 # Exit: a release commit and tag not yet pushed are dropped (the compiled notes stay in the tree for the next run).
 release_commit= base= rollback_armed=0 fetched= key_dir=
 rollback() {
   g tag -d "$tag" > /dev/null 2>&1 || true
   # (No release commit yet = the commit itself failed: its staged changes are undone the same way.)
-  if [[ -z "$release_commit" || "$(g rev-parse HEAD)" == "$release_commit" ]]; then
+  # (Follow: the release commit is the other app's, pushed: only the tag goes.)
+  if ((!${follow:-0})) && [[ -z "$release_commit" || "$(g rev-parse HEAD)" == "$release_commit" ]]; then
     g reset -q "$base"
     g checkout -q "$base" -- "$version_config_rel"
+    if [[ -n "$with_version" ]]; then g checkout -q "$base" -- "$other_config_rel"; fi
   fi
   rm -f "$work/built"
+  if ((${follow:-0})); then
+    if ((dry_run)); then echo "dry run: dropped $tag"; else
+      echo "Dropped $tag (nothing was pushed); the release commit stays. Re-run to release it." >&2
+    fi
+    return
+  fi
   if ((dry_run)); then
     echo "dry run: dropped the release commit and $tag"
     if ((${compiled_now:-0})); then echo "The notes it compiled wait in release-notes/ for review (or: git checkout -- release-notes && git clean -fd release-notes)"; fi
@@ -171,7 +292,7 @@ push_release() {
   if [[ "$now_main" == "$release_commit" && -n "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
     rollback_armed=0; return # it landed; the error came after
   fi
-  if [[ "$now_main" == "$base" ]]; then
+  if [[ "$now_main" == "$base" || ("$now_main" == "$release_commit" && ${follow:-0} == 1) ]]; then
     rollback_armed=0
     die "pushing failed; the release commit and $tag stay local: re-run scripts/release.sh $platform to push and publish"
   fi
@@ -417,7 +538,8 @@ resume() {
   echo "Resuming Percolator $version$for_app: built and verified at $(short "$release_commit")"
   if [[ -z "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
     g fetch -q origin main || die "can't fetch origin main"
-    if [[ "$(g rev-parse origin/main)" != "$base" ]]; then
+    # (origin/main at the release commit: another app's run of the same commit pushed it, #1245.)
+    if [[ "$(g rev-parse origin/main)" != "$base" && "$(g rev-parse origin/main)" != "$release_commit" ]]; then
       rollback_armed=1 # the unpushed tag can never land; HEAD is reset only when it is the release commit
       die "origin/main moved since $tag was built; release again from the new main"
     fi
@@ -463,22 +585,42 @@ for tool in "${tools[@]}"; do
 done
 notes_rel="release-notes/$platform/$version.md"
 notes_file="$root/$notes_rel"
-# Clean, except the notes an earlier run compiled and left for review (exit 3): only release-notes/, this version's file
-# among them.
+# Clean, except the notes earlier runs compiled and left for review (exit 3): only release-notes/, this version's file
+# and the other app's waiting file among them (`all` compiles both before one review).
 # What compile.sh leaves: this version's new notes file, and existing fragments rewritten or deleted. Nothing else.
 tree=$(g status --porcelain --untracked-files=all)
 notes_waiting=0
 if [[ -n "$tree" ]]; then
-  other=$(grep -v -x -F "?? $notes_rel" <<< "$tree" | grep -v -E '^ [MD] release-notes/next/[^/]+\.txt$' || true)
-  if [[ -z "$other" ]] && grep -q -x -F "?? $notes_rel" <<< "$tree"; then notes_waiting=1; else
+  other_notes_re="^\?\? release-notes/$other/[0-9][0-9.]*\.md\$"
+  unexpected=$(grep -v -x -F "?? $notes_rel" <<< "$tree" | grep -v -E "$other_notes_re" |
+    grep -v -E '^ [MD] release-notes/next/[^/]+\.txt$' || true)
+  if [[ -z "$unexpected" ]] && grep -q -x -F "?? $notes_rel" <<< "$tree"; then notes_waiting=1
+  elif [[ -z "$unexpected" ]] && grep -q -E "$other_notes_re" <<< "$tree"; then :
+  else
     die "the git tree isn't clean; commit or stash first:"$'\n'"$tree"
   fi
 fi
-((notes_approved == 0 || notes_waiting)) ||
+if [[ -n "$with_version" ]]; then
+  require_version "$with_version"
+  grep -q -x -F "?? release-notes/$other/$with_version.md" <<< "$tree" ||
+    die "--with $with: release-notes/$other/$with_version.md isn't waiting for review"
+fi
+# Follow (#1245): HEAD is a release commit made for both apps (`all`): tagged by the other app, it adds this version's
+# notes and sets this version; this run tags and builds it, never committing (the commit is the other app's, pushed already).
+follow=0
+if [[ -z "$tree" ]] && adds_notes "$platform" "$notes_rel" "$other" &&
+  g show "HEAD:$version_config_rel" | grep -q -E "^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*${version//./\\.}[[:space:]]*\$"; then
+  follow=1
+fi
+((notes_approved == 0 || notes_waiting || follow)) ||
   die "--notes-approved only approves notes an earlier run compiled and left for review ($notes_rel isn't waiting)"
 base=$(g rev-parse HEAD)
 [[ "$base" == "$(g rev-parse origin/main)" ]] ||
   die "HEAD ($(short HEAD)) isn't origin/main ($(short origin/main)): release from main, level with origin"
+if ((follow)); then
+  release_commit=$base base=$(g rev-parse "$base^") # CI, the build number: as the other app's run checked them
+  echo "HEAD $(short "$release_commit") is the release commit for both apps: tagging and building it"
+fi
 while IFS= read -r released; do
   [[ -n "$released" ]] || continue
   v=${released#"$platform/"}
@@ -563,7 +705,7 @@ if [[ "$platform" == mac ]]; then
 fi
 
 # The build number is the commit count on main, of the release commit about to be made.
-build=$(($(g rev-list --count HEAD) + 1))
+build=$(($(g rev-list --count "$base") + 1))
 
 if [[ "$platform" == mac ]]; then
   # The live appcast (through the redirect), so a version or build that can't ship is refused before any build.
@@ -735,20 +877,8 @@ if [[ ! -f "$notes_file" ]]; then
 else
   compiled_now=0 # committed (already frozen) or waiting for review
 fi
-pending=
-all_platforms=$(platforms | tr '\n' ',' | sed 's/,$//')
-shopt -s nullglob
-for fragment in "$next_dir"/*.txt; do
-  hit=0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ -n "${line//[[:space:]]/}" ]] || continue
-    parse_fragment_line "$line" "${fragment#"$root/"}"
-    if list_has "${frag_plist:-$all_platforms}" "$platform"; then hit=1; fi # (no break: every line is validated)
-  done < "$fragment"
-  ((hit == 0)) || pending+="  ${fragment#"$root/"}"$'\n'
-done
-shopt -u nullglob
-[[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"
+pending=$(pending_for "$platform" | sed 's/^/  /')
+[[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"$'\n'
 # The Mac's appcast and GitHub Release carry the year's earlier releases' notes too (#1235: Sparkle shows only
 # the newest item's); iOS (TestFlight, per build) only this release's.
 notes_reader=read.sh
@@ -771,6 +901,8 @@ elif [[ -t 0 ]]; then
     echo "Stopped; the compiled notes stay in $notes_rel for the next run."
     exit 3
   fi
+elif [[ -n "${PERCOLATOR_RELEASE_IN_ALL:-}" ]]; then
+  exit 3 # `all` asks about every app's notes at once
 else
   echo "The notes wait for the person's OK in $notes_rel (uncommitted; edits allowed). Then run:"
   echo "  scripts/release.sh $platform --version $version --notes-approved"
@@ -780,14 +912,34 @@ fi
 public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
 
 # 3. Release commit (the version in the xcconfig, the compiled notes) and tag, local only until the build passes.
-step "Release commit and tag $tag"
-awk -v v="$version" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, "= " v) } { print }' "$version_config" \
-  > "$version_config.release" && mv "$version_config.release" "$version_config"
-rollback_armed=1
-g add -A -- "$version_config_rel" release-notes
-g commit -q -m "chore: release Percolator $version for $app_name" ${ci_waiver:+-m "$ci_waiver"} ||
-  die "can't make the release commit"
-release_commit=$(g rev-parse HEAD)
+# --with: the other app's version and notes too (one commit, a tag per app). Follow: the commit exists, only the tag.
+set_version() { # set_version <xcconfig> <version>
+  awk -v v="$2" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, "= " v) } { print }' "$1" > "$1.release" &&
+    mv "$1.release" "$1"
+}
+if ((follow)); then
+  step "Tag $tag on the release commit $(short "$release_commit")"
+  rollback_armed=1
+else
+  step "Release commit and tag $tag"
+  set_version "$version_config" "$version"
+  rollback_armed=1
+  subject="chore: release Percolator $version for $app_name"
+  committed=("$version_config_rel" "$notes_rel")
+  # (The consumed fragments: a pathspec matching nothing, on disk or in the index, fails the add.)
+  if [[ -d "$next_dir" || -n "$(g ls-files -- release-notes/next)" ]]; then committed+=(release-notes/next); fi
+  if [[ -n "$with_version" ]]; then
+    other_config="$root/$other_config_rel"
+    [[ "$(grep -c '^[[:space:]]*MARKETING_VERSION[[:space:]]*=' "$other_config" || true)" == 1 ]] ||
+      die "$other_config_rel needs exactly one MARKETING_VERSION line, unconditional"
+    set_version "$other_config" "$with_version"
+    committed+=("$other_config_rel" "release-notes/$other/$with_version.md")
+    subject+=" and $with_version for $other_name"
+  fi
+  g add -A -- "${committed[@]}"
+  g commit -q -m "$subject" ${ci_waiver:+-m "$ci_waiver"} || die "can't make the release commit"
+  release_commit=$(g rev-parse HEAD)
+fi
 g tag -a "$tag" "$release_commit" -m "Percolator $version" || die "can't create the tag $tag"
 [[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"
 

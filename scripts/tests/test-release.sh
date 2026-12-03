@@ -993,6 +993,10 @@ proto 170 165; commit_all "floor"
 git_ tag ios/26.1 HEAD~1 # speaks 163
 refuses "a floor above the newest iOS release's protocol" -- mac --version 26.2
 grep -q "above ios/26.1's protocol 163" "$work/out"; check "the iOS-floor refusal names the release" $?
+git_ rm -q release-notes/mac/26.2.md; fragment a "NEW: Fresh thing. (#300)"
+PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/compile.sh" mac 26.2 > /dev/null # (the floor refuses before a run compiles)
+refuses "a floor above the iOS release's protocol on the approved run too" -- mac --version 26.2 --notes-approved
+grep -q "above ios/26.1's protocol 163" "$work/out"; check "waiting notes don't skip the other app's floor check" $?
 make_repo
 proto 170 160; commit_all "old"; git_ tag mac/26.1 # floor 160
 proto 175 165; commit_all "ios"; git_ tag ios/26.1 # speaks 175
@@ -1030,7 +1034,7 @@ make_repo
 refuses "no app named" -- --version 26.2
 grep -q 'which app' "$work/out"; check "the no-app refusal says how" $?
 refuses "an unknown app" -- tv --version 26.2
-grep -q "unknown app 'tv' (mac, ios)" "$work/out"; check "the unknown-app refusal lists the apps" $?
+grep -q "unknown app 'tv' (mac, ios, all)" "$work/out"; check "the unknown-app refusal lists the apps" $?
 refuses "the version 1" -- mac --version 1
 refuses "the version v1.2" -- mac --version v1.2
 refuses "the version 1.2.x" -- mac --version 1.2.x
@@ -1503,6 +1507,141 @@ check "an iOS release without a terminal compiles the ios notes and waits (exit 
 run -- ios --version 26.3 --notes-approved
 ((status == 0)) && git_ show HEAD:release-notes/ios/26.3.md | grep -q 'Fresh thing' && [[ "$(cat "$store/asc/notes")" == "- Fresh thing." || "$(cat "$store/asc/notes")" == *"Fresh thing"* ]]
 check "--notes-approved freezes the ios notes in the release commit and uses them for What to Test" $?
+
+# Both apps (#1245): `all` compiles both apps' notes and stops once; --notes-approved releases both from one release
+# commit tagged mac/<v> and ios/<v> (the Mac first, then iOS tags and builds that same commit).
+both_fragments() { fragment a "NEW: Both apps. (#300)"; fragment b "FIXED mac: Mac only. (#301)"; fragment c "NEW ios: iOS only. (#302)"; }
+both=(all --version mac=26.4 --version ios=26.3)
+mac_archived() { grep -q "^xcodebuild archive -project $repo/apps/mac/" "$work/log"; }
+ios_archived() { grep -q "^xcodebuild archive -project $repo/apps/ios/" "$work/log"; }
+origin_tag() { git -C "$origin" rev-parse -q --verify "refs/tags/$1^{commit}" 2> /dev/null; }
+uploads_of() { grep -c "^xcodebuild -exportArchive.*ios-$1/upload" "$work/log"; }
+waiting() { [[ "$(git_ status --porcelain --untracked-files=all -- "release-notes/$1")" == "?? release-notes/$1" ]]; }
+
+make_repo
+both_fragments
+run -- "${both[@]}"
+((status == 3)) && ! mac_archived && ! ios_archived && [[ "$(git_ rev-parse HEAD)" == "$base" ]] &&
+  [[ -z "$(git_ tag --list)" ]] && waiting mac/26.4.md && waiting ios/26.3.md &&
+  [[ ! -e "$repo/release-notes/next/a.txt" && ! -e "$repo/release-notes/next/b.txt" && ! -e "$repo/release-notes/next/c.txt" ]]
+check "all compiles both apps' notes and stops once (exit 3), building nothing" $?
+grep -q -- '- Both apps.' "$work/out" && grep -q -- '- Mac only.' "$work/out" && grep -q -- '- iOS only.' "$work/out" &&
+  grep -q 'release-notes/mac/26.4.md' "$work/out" && grep -q 'release-notes/ios/26.3.md' "$work/out" &&
+  grep -q 'scripts/release.sh all --version mac=26.4 --version ios=26.3 --notes-approved' "$work/out" &&
+  ! grep -q -e 'release.sh mac --version' -e 'release.sh ios --version' "$work/out"
+check "it shows both apps' notes and the one command that approves both" $?
+build=$(($(git_ rev-list --count HEAD) + 1))
+run -- "${both[@]}" --notes-approved
+check "all --notes-approved exits 0" $((status == 0 ? 0 : 1))
+commit=$(git_ rev-parse HEAD)
+[[ "$(git_ rev-parse HEAD^)" == "$base" && "$(git -C "$origin" rev-parse main)" == "$commit" &&
+  "$(origin_tag mac/26.4)" == "$commit" && "$(origin_tag ios/26.3)" == "$commit" ]]
+check "one release commit for both apps, tagged mac/26.4 and ios/26.3, pushed" $?
+[[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac and 26.3 for iOS" ]]
+check "the release commit names both releases" $?
+git_ show HEAD:apps/mac/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 26.4$' &&
+  git_ show HEAD:apps/ios/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 26.3$' &&
+  git_ show HEAD:release-notes/mac/26.4.md | grep -q 'Mac only' && git_ show HEAD:release-notes/ios/26.3.md | grep -q 'iOS only' &&
+  ! git_ cat-file -e HEAD:release-notes/next/a.txt 2> /dev/null && [[ -z "$(git_ status --porcelain)" ]]
+check "it holds both versions and both notes, the fragments consumed" $?
+in_order "^xcodebuild archive -project $repo/apps/mac/" '^gh api -X PATCH' "^xcodebuild archive -project $repo/apps/ios/"
+check "the Mac is built and published before iOS is built" $?
+[[ $(grep -c "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log") == 2 ]]
+check "both apps carry the release commit's build number ($build)" $?
+[[ "$(uploads_of 26.3)" -ge 1 ]] && grep -q 'iOS only' "$store/asc/notes"
+check "iOS goes to TestFlight with its own notes" $?
+run -- "${both[@]}" --notes-approved
+((status == 0)) && ! mac_archived && ! ios_archived && [[ "$(git_ rev-parse HEAD)" == "$commit" ]]
+check "a re-run of a released pair rebuilds nothing" $?
+
+# One app with nothing pending is skipped, not refused
+make_repo
+fragment c "NEW ios: iOS only. (#302)"
+run -- all --version ios=26.3
+((status == 3)) && waiting ios/26.3.md && [[ -z "$(git_ status --porcelain -- release-notes/mac)" ]] &&
+  grep -q 'mac: nothing pending, skipped' "$work/out" && grep -q 'release.sh all --version ios=26.3 --notes-approved' "$work/out"
+check "all skips an app with nothing pending and stops once for the other" $?
+run -- all --version ios=26.3 --notes-approved
+((status == 0)) && [[ -n "$(origin_tag ios/26.3)" && -z "$(git_ tag --list 'mac/*')" ]] && ! mac_archived &&
+  [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.3 for iOS" ]]
+check "--notes-approved releases the one app alone" $?
+make_repo
+refuses "all with nothing pending for either app" -- all
+grep -q 'nothing to release' "$work/out"; check "the nothing-pending refusal says so" $?
+
+# A failure in the second app leaves the first released and the second resumable
+make_repo
+both_fragments
+run -- "${both[@]}"
+run STUB_IOS_EXPORT_FAIL=1 -- "${both[@]}" --notes-approved
+commit=$(git_ rev-parse HEAD)
+((status != 0)) && [[ "$(origin_tag mac/26.4)" == "$commit" && "$(git -C "$origin" rev-parse main)" == "$commit" ]] &&
+  [[ -z "$(ios_tags)" && -z "$(git -C "$origin" tag --list 'ios/*')" && -z "$(git_ status --porcelain)" ]] &&
+  git_ show HEAD:release-notes/ios/26.3.md | grep -q 'iOS only' && [[ "$(releases)" == 1 ]]
+check "an iOS failure leaves the Mac published and the shared commit pushed, without an ios tag" $?
+grep -q 'scripts/release.sh all --version mac=26.4 --version ios=26.3 --notes-approved' "$work/out"
+check "it names the command that resumes" $?
+run -- "${both[@]}" --notes-approved
+((status == 0)) && [[ "$(origin_tag ios/26.3)" == "$commit" && "$(git_ rev-parse HEAD)" == "$commit" ]] && ! mac_archived && ios_archived
+check "the re-run tags and releases iOS on the same commit, never rebuilding the Mac" $?
+make_repo
+both_fragments
+run -- "${both[@]}"
+run STUB_IOS_EXPORT_FAIL=1 -- "${both[@]}" --notes-approved
+commit=$(git_ rev-parse HEAD)
+run -- ios --version 26.3 --dry-run
+((status == 0)) && ios_archived && [[ "$(git_ rev-parse HEAD)" == "$commit" && -z "$(ios_tags)" && -z "$(git_ status --porcelain)" ]] &&
+  grep -q 'dry run: dropped ios/26.3' "$work/out" && ! grep -q 'Re-run to release it' "$work/out"
+check "an iOS dry run on the combined commit drops only its tag, keeping the commit" $?
+run -- ios --version 26.3
+((status == 0)) && [[ "$(origin_tag ios/26.3)" == "$(origin_tag mac/26.4)" ]]
+check "a plain ios run also releases the iOS half of a pushed combined commit" $?
+
+# A failure in the first app stops before the second: nothing pushed, both notes still waiting
+make_repo
+both_fragments
+run -- "${both[@]}"
+run STUB_NOTARY_FAIL=.zip -- "${both[@]}" --notes-approved
+((status != 0)) && ! ios_archived && [[ "$(git_ rev-parse HEAD)" == "$base" && -z "$(git_ tag --list)" ]] &&
+  [[ "$(git -C "$origin" rev-parse main)" == "$base" ]] && waiting mac/26.4.md && waiting ios/26.3.md &&
+  grep -q '^MARKETING_VERSION = 0.1$' "$repo/apps/mac/Config/Project.xcconfig" &&
+  grep -q '^MARKETING_VERSION = 0.1$' "$repo/apps/ios/Config/Project.xcconfig"
+check "a Mac failure drops the shared commit, never starts iOS, and keeps both notes waiting" $?
+run -- "${both[@]}" --notes-approved
+((status == 0)) && [[ -n "$(origin_tag mac/26.4)" && "$(origin_tag mac/26.4)" == "$(origin_tag ios/26.3)" ]]
+check "... and the next approved run releases both" $?
+
+# One app alone beside the other's waiting notes: only its own notes go in its commit
+make_repo
+both_fragments
+run -- "${both[@]}"
+run -- mac --version 26.4 --notes-approved
+((status == 0)) && git_ cat-file -e HEAD:release-notes/mac/26.4.md && ! git_ cat-file -e HEAD:release-notes/ios/26.3.md 2> /dev/null &&
+  waiting ios/26.3.md && [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac" ]] &&
+  git_ show HEAD:apps/ios/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 0.1$'
+check "a Mac release beside waiting iOS notes commits only its own" $?
+run -- ios --version 26.3 --notes-approved
+((status == 0)) && [[ -n "$(origin_tag ios/26.3)" && "$(origin_tag ios/26.3)" != "$(origin_tag mac/26.4)" ]]
+check "... and iOS then releases its waiting notes in its own commit" $?
+
+# Dry run of both: each app's whole build, nothing kept
+make_repo
+both_fragments
+run -- "${both[@]}" --dry-run
+((status == 0)) && mac_archived && ios_archived && [[ "$(git_ rev-parse HEAD)" == "$base" && -z "$(git_ tag --list)" ]] &&
+  [[ "$(git -C "$origin" rev-parse main)" == "$base" ]]
+check "all --dry-run builds both apps and keeps no commit or tag" $?
+
+# Versions per app
+make_repo
+both_fragments
+refuses "all with a bare --version" -- all --version 26.4
+grep -q 'mac=<v>' "$work/out"; check "the bare-version refusal says the form" $?
+refuses "all with a version for an unknown app" -- all --version tv=1.2
+refuses "all with a malformed app version" -- all --version mac=v1
+refuses "an app=version for one app" -- mac --version mac=26.4
+refuses "no app named (all listed)" -- --version 26.2
+grep -q 'mac|ios|all' "$work/out"; check "the no-app refusal offers all" $?
 
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi

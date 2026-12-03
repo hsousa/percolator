@@ -408,14 +408,17 @@ case "$1 $2 ${3:-}" in
   "builds test-notes create" | "builds test-notes update")
     [[ "$3" == update || ! -f "$a/notes" ]] || { echo "Error: already exists (409)" >&2; exit 1; }
     printf '%s\n' "$(option --whats-new)" > "$a/notes"; echo "$3" >> "$a/notes-calls" ;;
-  "builds groups list")
-    json='[' sep=
-    while IFS= read -r g; do [[ -n "$g" ]] || continue; json+="$sep{\"attributes\":{\"name\":\"$g\"}}"; sep=,; done < <(cat "$a/groups" 2> /dev/null)
-    echo "{\"data\":$json]}" ;;
+  "builds groups list") # asc's own shape (not JSON:API), as it answered build 1154 (#1191)
+    json='[{"id":"g0","name":"Internal","type":"internal"}' sep=,
+    while IFS= read -r g; do [[ -n "$g" ]] || continue; json+="$sep{\"id\":\"g1\",\"name\":\"$g\",\"type\":\"external\"}"; done < <(cat "$a/groups" 2> /dev/null)
+    echo "{\"buildId\":\"$(option --build-id)\",\"complete\":true,\"groups\":$json]}" ;;
   "builds add-groups "*) echo "$(option --group)" >> "$a/groups" ;;
   "builds beta-app-review-submission view")
     [[ -z "${STUB_ASC_VIEW_BROKEN:-}" ]] || { echo "Error: internal server error (500)" >&2; exit 1; }
-    [[ -f "$a/submitted" ]] || { echo "Error: not found (404)" >&2; exit 1; }
+    [[ -f "$a/submitted" ]] || {
+      echo "Error: builds beta-app-review-submission view: no beta app review submission found for build \"$(option --build-id)\"" >&2
+      exit 4
+    }
     echo '{"data":{"id":"s1","attributes":{"betaReviewState":"WAITING_FOR_REVIEW"}}}' ;;
   "testflight review submit")
     [[ -z "${STUB_ASC_SUBMIT_FAIL:-}" ]] || { echo "Error: missing test information (409)" >&2; exit 1; }

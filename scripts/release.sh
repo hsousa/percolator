@@ -341,8 +341,9 @@ publish_ios() {
     asc_ builds test-notes create --build-id "$build_id" --locale en-US --whats-new "$notes" > /dev/null
   fi || die "can't set build $build's What to Test; re-run to retry"
   step "TestFlight group $testflight_group and Beta App Review"
+  # asc answers this one in its own shape ({"groups": [{"name": …}]}), not JSON:API's data/attributes.
   in_group=$(asc_ builds groups list --build-id "$build_id" --output json |
-    "$JQ" --arg g "$testflight_group" '[.data[] | select(.attributes.name == $g)] | length') ||
+    "$JQ" -e --arg g "$testflight_group" '[.groups[] | select(.name == $g)] | length') ||
     die "can't read build $build's TestFlight groups"
   if ((in_group == 0)); then
     asc_ builds add-groups --build-id "$build_id" --group "$testflight_group" > /dev/null ||
@@ -352,7 +353,7 @@ publish_ios() {
   local view submitted=
   if view=$(asc_ builds beta-app-review-submission view --build-id "$build_id" --output json 2>&1); then
     submitted=$("$JQ" -r '.data.id // empty' <<< "$view") || die "can't read build $build's Beta App Review submission"
-  elif ! grep -q -i -e 'not found' -e '404' <<< "$view"; then
+  elif ! grep -q -i -e 'not found' -e 'no beta app review submission found' -e '404' <<< "$view"; then
     echo "$view" >&2
     die "can't read build $build's Beta App Review submission; re-run scripts/release.sh ios to retry"
   fi

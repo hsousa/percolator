@@ -1,1 +1,1 @@
-FIX mac: The Mac app starts the daemon again when its background service is enabled but stuck, instead of reconnecting forever; if that doesn't work, the banner tells you to turn Percolator off and on in Login Items. (#1242)
+FIXED mac: The Mac app starts the daemon again when its background service is enabled but stuck, instead of reconnecting forever; if that doesn't work, the banner tells you to turn Percolator off and on in Login Items. (#1242)

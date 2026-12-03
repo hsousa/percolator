@@ -17,6 +17,11 @@ extension TranscriptTableCoordinator {
     struct GeometryCheckState {
         var logged = Set<String>()
         var trail: [String] = []
+        /// The last offset the table scrolled to itself (`setOffset`) and the clip's top just before it.
+        var lastOffset: (set: Double, from: Double)?
+        /// The table's state logged with the last new mismatches (`geometryState`), and how many were logged.
+        var lastState: String?
+        var states = 0
     }
 
     /// The table changed its rows' geometry (`event`: what did it).
@@ -94,8 +99,43 @@ extension TranscriptTableCoordinator {
             Self.geometryLog.error(
                 "transcript geometry (\(moment, privacy: .public)): \(mismatch, privacy: .public); after: \(trail, privacy: .public)")
         }
+        let state = geometryState()
+        geometryCheck.lastState = state
+        geometryCheck.states += 1
+        Self.geometryLog.error("transcript geometry state (\(moment, privacy: .public)): \(state, privacy: .public)")
     }
 
+    /// The table's state with a mismatch (#1241: every row view in view offset by one amount, the top blank or rows
+    /// overlapping, not reproduced in tests): whether the table and its row views still need layout, its frame against
+    /// its rows, the clip's bounds, the rows and row views it holds, the last offset it set, the layout contexts and the
+    /// pin. Points truncated to whole numbers.
+    func geometryState() -> String {
+        guard let tableView, let scrollView else { return "no table" }
+        let clip = scrollView.contentView.bounds
+        let rows = tableView.numberOfRows
+        let rowsEnd = rows > 0 ? tableView.rect(ofRow: rows - 1).maxY : 0
+        let shown = tableView.rows(in: tableView.visibleRect)
+        var held = 0, needingLayout = 0
+        var first = Int.max, last = Int.min
+        tableView.enumerateAvailableRowViews { rowView, row in
+            held += 1
+            if rowView.needsLayout { needingLayout += 1 }
+            first = min(first, row)
+            last = max(last, row)
+        }
+        let views = held == 0 ? "none" : "\(held) rows \(first)...\(last) (\(needingLayout) need layout)"
+        let offset = geometryCheck.lastOffset.map { "\(Self.whole($0.set)) from \(Self.whole($0.from))" } ?? "none"
+        let requested = layouts.requestedContext.map { "\(Self.whole($0.width))" } ?? "none"
+        let pin = scroller.pin.isPinned ? "pinned" : "unpinned"
+        return "table needs layout \(tableView.needsLayout) frame h \(Self.whole(tableView.frame.height)) rows end "
+            + "\(Self.whole(rowsEnd)); rows \(rows) items \(items.count); clip y \(Self.whole(clip.minY)) h "
+            + "\(Self.whole(clip.height)) w \(Self.whole(clip.width)) needs layout \(scrollView.contentView.needsLayout); shown "
+            + "\(shown.lowerBound)..<\(shown.upperBound), row views \(views); last offset set \(offset); context w "
+            + "\(Self.whole(layoutContext.width)) requested \(requested) partially \(layouts.requestedPartially); \(pin)"
+    }
+
+    private static func whole(_ value: Double) -> Int { Int(value) }
+    private static func whole(_ value: CGFloat) -> Int { Int(value) }
     private static func same(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.5 }
     private static func same(_ a: Double, _ b: CGFloat) -> Bool { abs(a - Double(b)) < 0.5 }
     private static func text(_ value: Double) -> String { String(format: "%.1f", value) }

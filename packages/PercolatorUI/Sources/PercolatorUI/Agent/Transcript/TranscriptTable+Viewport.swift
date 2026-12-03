@@ -42,6 +42,7 @@ extension TranscriptTableCoordinator: TranscriptViewport {
     func setOffset(_ offset: Double) {
         guard let scrollView else { return }
         let clip = scrollView.contentView
+        geometryCheck.lastOffset = (offset, Double(clip.bounds.minY))
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: offset))
         scrollView.reflectScrolledClipView(clip)
     }

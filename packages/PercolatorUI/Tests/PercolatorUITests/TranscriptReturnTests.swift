@@ -278,6 +278,79 @@ import Testing
         try Self.expectCellsFitTheirRows(probe, rows, store: opened.storeA)
     }
 
+    // MARK: Returning mid-transcript (#1241)
+
+    /// What the agent's layouts did while it was away.
+    enum Away { case kept, dropped, changedAboveHeld }
+
+    /// The window around the transcript, as in the app: tall, under a title bar it frosts (`obscuredTop`), scrollers.
+    enum Shape { case tall, tallUnderTitleBar, tallLegacyScrollers, heightFollowsSession }
+
+    /// Hundreds of unevenly sized rows: the app's shape (prompts, tool calls, replies, tall tables) then prose.
+    static var longUnevenRows: [TranscriptRow] {
+        TranscriptRenderTests.appShapedRows() + Rows.proseRows(210, from: 167)
+    }
+
+    /// Back to a long transcript read far from its end, after another session at another column (#1241: in the app,
+    /// row views drawn 755 pt below their rows, then 446 pt above them, the top blank and rows overlapping; NOT
+    /// reproduced here, these cases pass: the scenarios ruled out, kept as a net). `dropped`: the store went, every row
+    /// lands after the return; `changedAboveHeld`: seven rows above the one read changed while away, their layouts
+    /// landing after the return (the app's logged history: `retarget, replace, width, context, landings 7, heights 7`).
+    @Test(arguments: [
+        (Away.kept, Shape.tall), (.dropped, .tallUnderTitleBar), (.changedAboveHeld, .heightFollowsSession),
+        (.changedAboveHeld, .tallLegacyScrollers),
+    ]) func returningMidTranscriptKeepsRowViewsOnTheirRows(
+        away: Away, shape: Shape
+    ) async throws {
+        var rowsA = Self.longUnevenRows
+        let opened = try await Opened(rowsA)
+        let probe = opened.probe
+        probe.model.textMotion = true
+        let window = probe.window
+        if shape == .tallUnderTitleBar { window.styleMask.insert(.fullSizeContentView) }
+        window.setContentSize(NSSize(width: 1460, height: 1100))
+        (probe.model.frameWidth, probe.model.frameHeight, probe.model.height) = (1460, 1100, 1100)
+        if shape == .tallLegacyScrollers { probe.scrollView?.scrollerStyle = .legacy }
+        probe.model.width = 722
+        await Rows.settleLaidOut(probe, opened.storeA)
+        let table = try #require(probe.table)
+        await probe.scroll(to: table.bounds.height * 0.7)
+        try #require(!opened.coordinator.scroller.pin.isPinned)
+        let readID = try TranscriptRetargetTests.reading(probe).id
+        let rowsB = TranscriptRetargetTests.rowsB(0 ..< 10)
+
+        for round in 0 ..< 2 {
+            opened.retarget(to: rowsB)
+            probe.model.width = 1446
+            if shape == .heightFollowsSession { probe.model.height = 640 }
+            await opened.settle()
+            try TranscriptRoundTripGeometryTests.check(probe, "B \(round)")
+
+            switch away {
+            case .kept: break
+            case .dropped: opened.stores.drop(TranscriptRetargetTests.agentA)
+            case .changedAboveHeld:
+                // Seven rows above the one read take new content of another height (a round each way).
+                let read = try #require(rowsA.firstIndex { $0.id == readID })
+                for index in read - 30 ..< read - 23 {
+                    let text = round.isMultiple(of: 2) ? "Short now \(index)." : TranscriptRenderTests.paragraph(index) + "\n\n"
+                        + TranscriptRenderTests.paragraph(index + 1)
+                    rowsA[index] = .text(id: rowsA[index].id, text: text, isStreaming: false)
+                }
+                opened.storeA.holdsBuilds = true
+            }
+            opened.back(to: rowsA)
+            probe.model.width = 722
+            if shape == .heightFollowsSession { probe.model.height = 1100 }
+            await probe.settle()
+            opened.storeA.holdsBuilds = false
+            await Rows.settleLaidOut(probe, opened.storeA)
+            try TranscriptRoundTripGeometryTests.check(probe, "A \(round)", pinned: false)
+            try Self.expectCellsFitTheirRows(probe, rowsA, store: opened.storeA)
+            #expect(probe.ink() > 1000, "A \(round): blank")
+        }
+    }
+
     // MARK: The geometry check (#944)
 
     /// A shown row view away from its row's rect is found, counted and logged once, however often the table checks.
@@ -294,6 +367,36 @@ import Testing
 
         #expect(opened.coordinator.geometryMismatches().contains { $0.hasPrefix("\(Self.replyID) row view:") })
         #expect(opened.coordinator.counters.geometryMismatches == 1)
+    }
+
+    /// A mismatch is logged with the table's state (#1241: row views offset uniformly, not reproduced in tests): its
+    /// tiling, the clip's bounds, the last offset set and the layout contexts, once per check that found something new.
+    @Test func aMismatchIsLoggedWithTheTablesState() async throws {
+        let rows = Rows.proseRows(60)
+        let opened = try await Opened(rows)
+        let coordinator = opened.coordinator
+        await opened.probe.scroll(to: 900)
+        coordinator.setOffset(1000)
+        await opened.probe.settle()
+        let table = try #require(opened.probe.table)
+        let shown = table.rows(in: table.visibleRect)
+        let rowView = try #require(table.rowView(atRow: shown.location + 1, makeIfNecessary: false))
+        rowView.frame.origin.y += 40
+
+        coordinator.checkGeometry("test", frames: true)
+        let state = try #require(coordinator.geometryCheck.lastState)
+        coordinator.checkGeometry("test", frames: true)
+
+        #expect(coordinator.geometryCheck.states == 1, "a known mismatch logs no state again")
+        let clip = try #require(opened.probe.scrollView).contentView.bounds
+        let context = coordinator.layoutContext.width
+        for part in [
+            "table needs layout false", "frame h \(Int(table.frame.height))", "rows \(table.numberOfRows) items \(coordinator.items.count)",
+            "clip y \(Int(clip.minY)) h \(Int(clip.height)) w \(Int(clip.width))", "last offset set 1000", "context w \(Int(context))",
+            "row views", "unpinned",
+        ] {
+            #expect(state.contains(part), "\(part) in \(state)")
+        }
     }
 
     /// A cell drawing another row's layout, of another height, is found.

@@ -280,6 +280,9 @@ import Testing
         var panesResizing = false
         /// The transcript's height (the room a growing strip below it leaves).
         var height: CGFloat = 502
+        /// The window's content the transcript sits in, top-aligned.
+        var frameWidth: CGFloat = 764
+        var frameHeight: CGFloat = 502
         var loadOlder: (@MainActor @Sendable () async -> Bool) = { false }
         var isLoadingOlder = false
         /// The agent's surface state, as its host hands it (ADR 0016).
@@ -348,7 +351,7 @@ import Testing
                 .environment(\.openTask, model.openTask)
                 .environment(\.taskKeysByToolUse, model.taskKeys)
                 .frame(width: model.width, height: model.height)
-                .frame(width: 764, height: 502, alignment: .top)
+                .frame(width: model.frameWidth, height: model.frameHeight, alignment: .top)
         }
     }
 

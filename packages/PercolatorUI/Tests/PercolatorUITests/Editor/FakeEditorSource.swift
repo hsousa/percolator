@@ -8,6 +8,8 @@ actor FakeEditorSource: EditorSource {
     private(set) var text: String
     private(set) var revision = 0
     private(set) var edits: [[TextOp]] = []
+    /// `editor.select` reports (#1174), in order.
+    private(set) var selects: [EditorSelectParams] = []
     private var continuation: AsyncStream<EditorEvent>.Continuation?
     private let editable: Bool
     private let reason: EditorReadOnlyReason?
@@ -28,7 +30,17 @@ actor FakeEditorSource: EditorSource {
         self.reason = reason
     }
 
+    /// Set by `drop`: opens fail like a lost connection (the session stays reconnecting, backing off).
+    private var opensFail = false
+
+    /// The hold's stream ends and later opens fail: the session keeps its text, reconnecting.
+    func drop() {
+        opensFail = true
+        continuation?.finish()
+    }
+
     func openEditor(session: SessionID, path: String, unlock: Bool) async throws -> EditorOpening {
+        if opensFail { throw URLError(.networkConnectionLost) }
         let (stream, continuation) = AsyncStream.makeStream(of: EditorEvent.self)
         self.continuation = continuation
         let editable = editable || unlock
@@ -49,6 +61,8 @@ actor FakeEditorSource: EditorSource {
     }
 
     func closeEditor(session: SessionID, bufferID: String) async throws {}
+
+    func selectEditor(_ params: EditorSelectParams) async throws { selects.append(params) }
 
     /// Another holder's edit.
     func push(_ ops: [TextOp], session: SessionID) throws {

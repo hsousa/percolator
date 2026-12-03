@@ -328,9 +328,22 @@ public struct LayoutApplyParams: Codable, Hashable, Sendable {
 public struct LayoutRevealParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var surface: Surface
+    /// A preview tab's editor selects this range and scrolls to it (171, #1174); refused (`invalidRequest`) for any other
+    /// surface. Malformed reads nil (a plain reveal).
+    public var selection: EditorLineRange?
 
-    public init(sessionID: SessionID, surface: Surface) {
+    public init(sessionID: SessionID, surface: Surface, selection: EditorLineRange? = nil) {
         self.sessionID = sessionID
         self.surface = surface
+        self.selection = selection
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, surface, selection }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        surface = try container.decode(Surface.self, forKey: .surface)
+        selection = (try? container.decodeIfPresent(EditorLineRange.self, forKey: .selection)) ?? nil
     }
 }

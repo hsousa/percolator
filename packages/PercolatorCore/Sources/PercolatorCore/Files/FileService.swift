@@ -29,6 +29,10 @@ protocol FilesServing: Sendable {
     func editorClose(_ target: EditorBufferTarget, holder: UInt64) async
     /// `editor.saveCopy` (#1175): the held buffer's text as a new workspace file.
     func editorSaveCopy(_ params: EditorSaveCopyParams, holder: UInt64) async throws
+    /// `editor.select` (#1174) for `holder`.
+    func editorSelect(_ params: EditorSelectParams, holder: UInt64) async throws
+    /// `editor.selection` (#1174): the session's editor selections, newest first.
+    func editorSelections(_ session: SessionID) async throws -> EditorSelections
 }
 
 extension FilesServing {
@@ -61,6 +65,11 @@ extension FilesServing {
     func editorSaveCopy(_ params: EditorSaveCopyParams, holder: UInt64) async throws {
         throw ProtocolError(code: .invalidRequest, message: "Editing isn't available")
     }
+    func editorSelect(_ params: EditorSelectParams, holder: UInt64) async throws {
+        throw ProtocolError(code: .invalidRequest, message: "Editing isn't available")
+    }
+
+    func editorSelections(_ session: SessionID) async throws -> EditorSelections { EditorSelections(selections: []) }
 }
 
 /// `files.list`, `files.read`, `files.search`, `files.subscribe` (#226): one session's workspace, read-only, every path
@@ -395,6 +404,15 @@ actor FileService: FilesServing {
     }
 
     private static let copyOutsideMessage = "A copy is saved inside this session's workspace"
+    func editorSelect(_ params: EditorSelectParams, holder: UInt64) async throws {
+        try await editors.select(params, holder: holder)
+    }
+
+    /// Unknown session `notFound`, archived `invalidRequest` (as `files.read`).
+    func editorSelections(_ session: SessionID) async throws -> EditorSelections {
+        _ = try await resolve(session)
+        return await editors.selections(session: session)
+    }
 
     /// `readable`'s URL, and whether it is inside the workspace (outside: read-only until unlocked). A file whose own name
     /// is a symlink (`lstat` on the name as written, parent folders canonical) is refused: its target is edited by opening

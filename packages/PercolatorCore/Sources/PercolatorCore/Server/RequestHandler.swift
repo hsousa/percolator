@@ -264,7 +264,7 @@ public struct RequestHandler: RequestHandling {
                 .agentSetProvider, .agentSetSettings, .agentCompact, .taskOutput, .taskStop:
                 return try await handleAgent(request)
             case .agentSubscribe, .agentUnsubscribe, .terminalSubscribe, .terminalUnsubscribe, .diffSubscribe, .diffUnsubscribe, .filesSubscribe,
-                .filesUnsubscribe, .filesWatch, .filesUnwatch, .editorOpen, .editorEdit, .editorClose, .editorSaveCopy, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
+                .filesUnsubscribe, .filesWatch, .filesUnwatch, .editorOpen, .editorEdit, .editorClose, .editorSaveCopy, .editorSelect, .portsSubscribe, .portsUnsubscribe, .slotsSubscribe, .slotsUnsubscribe,
                 .slotsFollow, .slotsUnfollow, .sub, .unsub, .notificationsSubscribe, .clientActivity,
                 .attachmentBegin, .attachmentFinish, .attachmentCancel, .attachmentRead, .attachmentDerive, .simulatorSubscribe, .simulatorUnsubscribe:
                 // Connection-scoped; DaemonServer handles these itself.
@@ -321,7 +321,7 @@ public struct RequestHandler: RequestHandling {
                 // A remote's topic is checked by `DaemonServer` first (#1154).
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }
                 return .diffSummary(try await diffs.commit(params.sessionID, sha: params.sha))
-            case .filesList, .filesRead, .filesSearch, .filesReadRange:
+            case .filesList, .filesRead, .filesSearch, .filesReadRange, .editorSelection:
                 return try await routeFiles(request)
             case .agentQueueSendNow, .agentQueueCancel, .agentQueueTake:
                 return try await handleQueue(request)
@@ -465,7 +465,7 @@ public struct RequestHandler: RequestHandling {
     /// later, is refused. Allowed: the agent browser tools' requests (`allowsBrowser`); `layout.apply` on its own session
     /// whose ops (at least one) all pass `toolMayApply`; `layout.reveal` and `preview.open` (#475) of its own session (#67, ADR 0001);
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
-    /// terminal its session holds; read-only `diff.file`/`files.*` of its own session; the agent
+    /// terminal its session holds; read-only `diff.file`/`files.*`/`editor.selection` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
     /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905). `history.search`/`history.read` never reach
     /// here: `toolHistory` judges them first (ADR 0037).
@@ -516,6 +516,9 @@ public struct RequestHandler: RequestHandling {
             return params.sessionID == scope.sessionID
         case .filesList(let params), .filesRead(let params):
             return params.sessionID == scope.sessionID
+        case .editorSelection(let target):
+            // `editor_selection` (#1174): its own session's editor selections; no consent (agents already read the files).
+            return target.sessionID == scope.sessionID
         case .filesSearch(let params):
             return params.sessionID == scope.sessionID
         case .diskUsage(let params):
@@ -715,6 +718,9 @@ public struct RequestHandler: RequestHandling {
         case .filesReadRange(let params):
             guard let files else { return unavailable }
             return .fileChunk(try await files.readRange(params.sessionID, path: params.path, offset: params.offset, length: params.length))
+        case .editorSelection(let target):
+            guard let files else { return unavailable }
+            return .editorSelections(try await files.editorSelections(target.sessionID))
         default:
             return unavailable
         }

@@ -557,7 +557,7 @@ public actor SessionManager {
 
     /// `layout.reveal` (#67): checks and publishing in `StateStore.revealTab` (one actor turn, so an archive can't slip in).
     public func revealTab(_ params: LayoutRevealParams) async throws -> Session {
-        try await store.revealTab(params.surface, in: params.sessionID)
+        try await store.revealTab(params.surface, in: params.sessionID, selection: params.selection)
     }
 
     /// A client is showing the session: clears its unread flag. Idempotent (no change publishes nothing). An archived

@@ -116,6 +116,10 @@ import Testing
         #expect(Self.card("disk_prune").question == "Allow disposable files to be deleted?")
         #expect(Self.card("history_search", ["query": .string("flaky"), "project": .string("mac:p")]).body == "Search: flaky\nProject: mac:p")
         #expect(Self.card("history_read", ["agent": .string("mac:a"), "after": .number(-1)]).body == "Agent: mac:a\nAfter: -1")
+        #expect(Self.card("editor_selection").question == "Allow your editor selection to be read?")
+        let select = Self.card("editor_select", ["path": .string("a.swift"), "line": .number(2), "end_line": .number(4)])
+        #expect(select.question == "Allow this file to be shown with this text selected?")
+        #expect(select.body == "File: a.swift\nLine: 2\nEnd line: 4")
         #expect(Self.card("disk_prune", ["dry_run": .bool(false)]).question == "Allow disposable files to be deleted?")
         let dry = Self.card("disk_prune", ["dry_run": .bool(true)])
         #expect(dry.question == "Allow disposable files to be listed?" && dry.body == "Dry run: yes")
@@ -278,6 +282,9 @@ import Testing
         ("history_read", ["session": .string("mac:s2")], "Read the history of mac:s2"),
         ("history_read", ["agent": .string("mac:a2")], "Read the history of mac:a2"),
         ("history_read", ["conversation": .string("c1")], "Read history"),
+        ("editor_selection", [:], "Read your editor selection"),
+        ("editor_select", ["path": .string("Sources/App/main.swift"), "line": .number(3)], "Selected text in main.swift"),
+        ("editor_select", [:], "Selected text"),
     ]
 
     @Test func transcriptTitlesSayWhatTheArgumentsNamed() {
@@ -304,6 +311,8 @@ import Testing
         #expect(header("browser_reload") == "Used the browser")
         #expect(header("workspace_open", "history_search") == "Used the workspace, looked through history")
         #expect(header("workspace_open", "history_read", done: false) == "Using the workspace, looking through history")
+        #expect(header("editor_selection", "editor_select") == "Used your editor")
+        #expect(header("editor_select", done: false) == "Using your editor")
         #expect(ToolGroupText.entry(Self.row("session_list")) == .init(verb: nil, subject: "Listed sessions"))
     }
 }

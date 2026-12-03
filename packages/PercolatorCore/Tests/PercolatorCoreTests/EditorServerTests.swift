@@ -221,6 +221,37 @@ import Testing
             try await files.editorEdit(EditorEditParams(sessionID: session, bufferID: "b", epoch: "e", baseRevision: 0, ops: []), holder: 1)
         }
         await files.editorClose(EditorBufferTarget(sessionID: session, bufferID: "b"), holder: 1)
+        await #expect(throws: ProtocolError.self) {
+            try await files.editorSelect(EditorSelectParams(sessionID: session, bufferID: "b", epoch: "e", revision: 0, location: 0, length: 0), holder: 1)
+        }
+        #expect(try await files.editorSelections(session).selections.isEmpty)
+    }
+
+    /// #1174: a selection needs this connection's hold and a current epoch; one that lands reads back from the service.
+    @Test func aSelectionGoesThroughTheConnectionsHold() async throws {
+        let rig = try await Rig.make()
+        defer { Task { await rig.remove() } }
+        try Data("abc".utf8).write(to: rig.f.repo.appending(path: "n.txt"))
+        var client = try await EnvelopeClient.connect(to: rig.socket)
+        defer { client.connection.cancel() }
+        var pushes: [Envelope] = []
+        func select(_ id: UInt64, bufferID: String = "b", epoch: String = "e") async throws -> Response? {
+            try await client.send(id, .editorSelect(EditorSelectParams(
+                sessionID: rig.session.id, bufferID: bufferID, epoch: epoch, revision: 0, location: 1, length: 1
+            )))
+            return try await Self.response(id, from: &client, pushes: &pushes)
+        }
+        guard case .failure(let unheld)? = try await select(1) else { Issue.record("expected a refusal"); return }
+        #expect(unheld.code == .notFound)
+
+        try await client.send(2, .editorOpen(EditorOpenParams(sessionID: rig.session.id, path: "n.txt")))
+        guard case .editorOpened(let opened)? = try await Self.response(2, from: &client, pushes: &pushes), let buffer = opened.buffer else {
+            Issue.record("expected a buffer"); return
+        }
+        guard case .failure(let stale)? = try await select(3, bufferID: buffer.bufferID, epoch: "old") else { Issue.record("expected a refusal"); return }
+        #expect(stale.code == .notFound)
+        guard case .accepted? = try await select(4, bufferID: buffer.bufferID, epoch: buffer.epoch) else { Issue.record("expected accepted"); return }
+        #expect(try await rig.files.editorSelections(rig.session.id).selections.map(\.text) == ["b"])
     }
 
     @Test func releasingASessionsHoldsLetsGoOfTheirBuffers() async throws {

@@ -283,8 +283,9 @@ public struct EditorTextView: NSViewRepresentable {
     public func select(_ selection: EditorSelection) {
         guard let textView else { return }
         let range = NSRange(location: selection.location, length: selection.length)
-        // Go to line, find: the view follows the selection now, not a restored top.
+        // Go to line, find, an agent's reveal: the view follows the selection now, not a restored top.
         restoringTop = nil
+        pendingTop = nil
         applying = true
         textView.setSelectedRange(range)
         applying = false
@@ -623,7 +624,10 @@ public final class EditorNSTextView: NSTextView {
 
     override public func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
-        if became { onFocusGained?() }
+        if became {
+            document?.focused()
+            onFocusGained?()
+        }
         return became
     }
 

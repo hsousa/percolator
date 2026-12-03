@@ -43,6 +43,8 @@ actor FakeToolContext: ToolContext {
     /// One workspace call, as recorded.
     enum WorkspaceCall: Equatable {
         case apply([LayoutOp]), closeTab(Surface, [LayoutOp]), reveal(Surface), openTerminal(String?), closeTerminal(TerminalID)
+        case revealSelection(Surface, EditorLineRange)
+        case editorSelections
         case openPreview(String, LayoutRegion?)
         case rename(String)
         case report(SessionOutcomeState, String, confirm: Bool = false)
@@ -140,6 +142,26 @@ actor FakeToolContext: ToolContext {
             throw once
         }
         if let failure { throw failure }
+    }
+
+    /// `editor_selection`'s answer (#1174).
+    var selectionsAnswer = EditorSelections(selections: [])
+
+    func setSelections(_ selections: EditorSelections) { selectionsAnswer = selections }
+
+    func reveal(_ surface: Surface, selection: EditorLineRange) async throws {
+        workspaceCalls.append(.revealSelection(surface, selection))
+        if let once = revealFailure {
+            revealFailure = nil
+            throw once
+        }
+        if let failure { throw failure }
+    }
+
+    func editorSelections() async throws -> EditorSelections {
+        workspaceCalls.append(.editorSelections)
+        if let failure { throw failure }
+        return selectionsAnswer
     }
 
     func openTerminal(preset: String?) async throws -> TerminalInfo {

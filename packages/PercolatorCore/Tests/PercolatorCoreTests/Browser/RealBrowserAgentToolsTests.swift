@@ -26,6 +26,8 @@ actor HostToolContext: ToolContext {
     func applyLayout(_ ops: [LayoutOp]) async throws -> Session { throw Self.unused }
     func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws { throw Self.unused }
     func reveal(_ surface: Surface) async throws { throw Self.unused }
+    func reveal(_ surface: Surface, selection: EditorLineRange) async throws { throw Self.unused }
+    func editorSelections() async throws -> EditorSelections { throw Self.unused }
     func openTerminal(preset: String?) async throws -> TerminalInfo { throw Self.unused }
     func closeTerminal(_ id: TerminalID) async throws { throw Self.unused }
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw Self.unused }

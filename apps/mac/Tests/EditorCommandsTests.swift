@@ -30,6 +30,7 @@ import Testing
         }
         func editEditor(_ params: EditorEditParams) async throws -> Int { 0 }
         func closeEditor(session: SessionID, bufferID: String) async throws {}
+        func selectEditor(_ params: EditorSelectParams) async throws {}
     }
 
     static let session = Session(

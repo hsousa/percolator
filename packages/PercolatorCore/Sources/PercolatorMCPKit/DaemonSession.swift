@@ -241,6 +241,18 @@ public actor DaemonSession: ToolContext {
         if case .session(let session) = response { await settle(on: session) }
     }
 
+    public func reveal(_ surface: Surface, selection: EditorLineRange) async throws {
+        let response = try await send(.layoutReveal(LayoutRevealParams(sessionID: sessionID, surface: surface, selection: selection)))
+        if case .session(let session) = response { await settle(on: session) }
+    }
+
+    /// `editor.selection` (#1174). Resent after a lost connection: it only reads.
+    public func editorSelections() async throws -> EditorSelections {
+        let response = try await send(.editorSelection(SessionTarget(sessionID: sessionID)))
+        guard case .editorSelections(let selections) = response else { throw Self.unexpected(response) }
+        return selections
+    }
+
     /// Never resent: a lost answer may have started a shell already (`workspace_layout` shows it). Waits ≤ `tabWait` for
     /// the tab to reach the cache (the answer carries no session), so the next call finds it.
     public func openTerminal(preset: String?) async throws -> TerminalInfo {

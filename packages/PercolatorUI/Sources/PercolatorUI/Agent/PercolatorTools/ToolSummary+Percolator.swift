@@ -7,7 +7,7 @@ extension PercolatorTool {
     static let claudePrefix = "mcp__percolator__"
 
     /// The tools that act on one thing, sharing a row symbol and a group phrase.
-    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history }
+    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor }
 
     var family: Family {
         switch self {
@@ -26,6 +26,8 @@ extension PercolatorTool {
             .disk
         case .historySearch, .historyRead:
             .history
+        case .editorSelection, .editorSelect:
+            .editor
         }
     }
 }
@@ -55,6 +57,7 @@ extension ToolSummary {
         case .sessions: "bubble.left.and.bubble.right"
         case .disk: "internaldrive"
         case .history: "clock.arrow.circlepath"
+        case .editor: "text.cursor"
         }
         return (symbol, percolatorTitle(name, arguments), expands)
     }
@@ -88,6 +91,7 @@ extension ToolSummary {
         case .sessions: sessionTitle(tool, arguments)
         case .disk: diskTitle(tool, arguments)
         case .history: historyTitle(tool, arguments)
+        case .editor: editorTitle(tool, arguments)
         }
     }
 
@@ -98,6 +102,12 @@ extension ToolSummary {
         }
         return (arguments.long("session") ?? arguments.long("agent")).map { String(localized: "Read the history of \($0)", bundle: #bundle) }
             ?? String(localized: "Read history", bundle: #bundle)
+    }
+
+    private static func editorTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
+        if tool == .editorSelection { return String(localized: "Read your editor selection", bundle: #bundle) }
+        return arguments.input["path"]?.stringValue.map { String(localized: "Selected text in \(oneLine(fileName($0), limit: PercolatorArguments.longLimit))", bundle: #bundle) }
+            ?? String(localized: "Selected text", bundle: #bundle)
     }
 
     private static func diskTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {

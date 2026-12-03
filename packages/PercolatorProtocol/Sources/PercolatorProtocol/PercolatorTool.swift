@@ -22,4 +22,6 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case diskUsage = "disk_usage", diskPrune = "disk_prune"
 
     case historySearch = "history_search", historyRead = "history_read"
+
+    case editorSelection = "editor_selection", editorSelect = "editor_select"
 }

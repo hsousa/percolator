@@ -21,7 +21,8 @@ import PercolatorProtocol
 
     @Test func theRegistryServesBothLastWithStrictSchemasThatSayTheyAreRecords() async throws {
         #expect(ToolRegistry.history().tools.map(\.name) == Self.historyToolNames)
-        #expect(Array(MCPLaunch.registry.tools.map(\.name).suffix(2)) == Self.historyToolNames)
+        let served = MCPLaunch.registry.tools.map(\.name).dropLast(EditorToolsTests.editorToolNames.count)
+        #expect(Array(served.suffix(2)) == Self.historyToolNames)
         let harness = MCPHarness(registry: .history(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools {

@@ -767,17 +767,24 @@ public actor StateStore {
     /// `layout.reveal` (#67): the tab must be open in the session's layout (`notFound`); a collapsed bottom/side region
     /// holding it is un-collapsed as an ordinary layout change (saved, `session.upserted`); then the one-shot
     /// `layout.revealed` goes to every connection, in this same actor turn. Unknown session `notFound`; archived
-    /// `invalidRequest`. Returns the session after the change.
+    /// `invalidRequest`. A `selection` (#1174) needs a preview tab and a valid range (`invalidRequest`) and rides the
+    /// event. Returns the session after the change.
     @discardableResult
-    public func revealTab(_ surface: Surface, in id: SessionID) throws -> Session {
+    public func revealTab(_ surface: Surface, in id: SessionID, selection: EditorLineRange? = nil) throws -> Session {
         guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        if let selection {
+            guard case .preview = surface else {
+                throw ProtocolError(code: .invalidRequest, message: "Only a file preview tab takes a selection")
+            }
+            guard selection.isValid else { throw ProtocolError(code: .invalidRequest, message: "That line range isn't valid") }
+        }
         let layout = current.effectiveLayout
         guard let region = layout.region(of: surface) else {
             throw ProtocolError(code: .notFound, message: "\(surface.id) isn't open in \(current.name)")
         }
         let revealed = layout.isCollapsed(region) ? try applyLayout([.setCollapsed(region, false)], to: id) : current
-        publish(.layoutRevealed(LayoutRevealParams(sessionID: id, surface: surface)))
+        publish(.layoutRevealed(LayoutRevealParams(sessionID: id, surface: surface, selection: selection)))
         return revealed
     }
 

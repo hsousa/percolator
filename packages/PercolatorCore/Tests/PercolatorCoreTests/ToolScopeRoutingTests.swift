@@ -381,6 +381,9 @@ import PercolatorProtocol
             .editorEdit(EditorEditParams(sessionID: rig.mine.id, bufferID: "b", epoch: "e", baseRevision: 0, ops: [])),
             .editorClose(EditorBufferTarget(sessionID: rig.mine.id, bufferID: "b")),
             .editorSaveCopy(EditorSaveCopyParams(sessionID: rig.mine.id, bufferID: "b", path: "copy")),
+            // #1174: a tool reads its own session's selections only (`EditorToolsEndToEndTests`), never reports one.
+            .editorSelect(EditorSelectParams(sessionID: rig.mine.id, bufferID: "b", epoch: "e", revision: 0, location: 0, length: 0)),
+            .editorSelection(SessionTarget(sessionID: rig.other.id)),
             // #475: allowed in its own session only (`PreviewTabRequestTests`).
             .previewOpen(PreviewOpenParams(sessionID: rig.other.id, path: "a")),
             .accountList,
@@ -477,7 +480,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 185
+    static let kindCount = 187
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -668,6 +671,8 @@ import PercolatorProtocol
         case .editorEdit: 182
         case .editorClose: 183
         case .editorSaveCopy: 184
+        case .editorSelect: 185
+        case .editorSelection: 186
         case .personApprovalAnswer: 136
         case .previewOpen: 137
         case .daemonCancelDrain: 138

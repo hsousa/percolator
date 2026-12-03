@@ -43,6 +43,8 @@ struct UnavailableContext: ToolContext {
     func applyLayout(_ ops: [LayoutOp]) async throws -> Session { throw ToolError(message) }
     func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws { throw ToolError(message) }
     func reveal(_ surface: Surface) async throws { throw ToolError(message) }
+    func reveal(_ surface: Surface, selection: EditorLineRange) async throws { throw ToolError(message) }
+    func editorSelections() async throws -> EditorSelections { throw ToolError(message) }
     func openTerminal(preset: String?) async throws -> TerminalInfo { throw ToolError(message) }
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab { throw ToolError(message) }
     func renameSession(title: String) async throws { throw ToolError(message) }

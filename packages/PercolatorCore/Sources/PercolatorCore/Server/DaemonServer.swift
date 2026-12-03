@@ -1080,6 +1080,25 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         try await send(response, id: id, on: connection)
                         continue
+                    case .editorSelect(let params):
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        // On the read loop, after this connection's earlier edits (#1174).
+                        let response: Response
+                        if let files, let holder = editorHolds.holder(EditorHolds.Key(session: params.sessionID, bufferID: params.bufferID)) {
+                            do {
+                                try await files.editorSelect(params, holder: holder)
+                                response = .accepted
+                            } catch {
+                                response = .failure(error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error)))
+                            }
+                        } else {
+                            response = .failure(ProtocolError(code: .notFound, message: "This file isn't open for editing"))
+                        }
+                        try await send(response, id: id, on: connection)
+                        continue
                     case .editorClose(let target):
                         _ = Self.closeEditor(target, requestID: id, files: files, holds: editorHolds, on: connection)
                         continue

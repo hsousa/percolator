@@ -134,7 +134,13 @@ final class SceneModel {
     /// restores it on acquire.
     let editorPlaces = EditorPlaceMemory()
 
-    func setEditor(_ document: EditorDocument, for tab: PreviewTabID) { editors[tab] = document }
+    /// An agent's range (#1174) for a text tab whose editor isn't up: handed over in `setEditor`, dropped with the host.
+    @ObservationIgnored private var pendingEditorReveals: [PreviewTabID: EditorLineRange] = [:]
+
+    func setEditor(_ document: EditorDocument, for tab: PreviewTabID) {
+        editors[tab] = document
+        if let range = pendingEditorReveals.removeValue(forKey: tab) { document.reveal(range) }
+    }
 
     /// `document` left its tab (a newer one for the tab stays).
     func removeEditor(_ document: EditorDocument, for tab: PreviewTabID) {
@@ -634,6 +640,7 @@ final class SceneModel {
     /// kept-worktrees alert): never leave it up over another host.
     private func clearHostState() {
         tasksModels.removeAll()
+        pendingEditorReveals.removeAll()
         projectPageTabs.removeAll()
         composerDrafts.removeAll()
         surfaceStates.removeAll()
@@ -899,8 +906,14 @@ final class SceneModel {
 
     /// A `layout.revealed` (#67) from `host`'s `store`: selects the tab when this window shows that host and session
     /// (`ClientSceneState.reveal`). Unlike `select`, never records focus; never switches host or session.
+    /// A `layout.reveal` with a `selection` (#1174) also selects that range in the preview tab's editor (once it shows).
     func reveal(_ reveal: LayoutRevealParams, on host: HostRef, in store: DaemonStore) {
-        state.reveal(reveal, on: host, session: store.session(reveal.sessionID))
+        guard state.reveal(reveal, on: host, session: store.session(reveal.sessionID)), let range = reveal.selection,
+              case .preview(let tab) = reveal.surface else { return }
+        if let editor = editors[tab] { return editor.reveal(range) }
+        // An image or PDF never gets an editor: nothing to hold.
+        let path = store.session(reveal.sessionID)?.previewTabs?.first { $0.id == tab }?.path
+        if let path, FilePreviewPresentation.opensEditor(path: path) { pendingEditorReveals[tab] = range }
     }
 
     /// The surface keyboard focus belongs to in `session`: the remembered focus while it is visible (the selected tab of

@@ -32,12 +32,17 @@ public protocol EditorSource: Sendable {
     func closeEditor(session: SessionID, bufferID: String) async throws
     /// `editor.saveCopy` (#1175): the held buffer's text as a new workspace file; `fileExists` unless `replace`.
     func saveEditorCopy(_ params: EditorSaveCopyParams) async throws
+    /// `editor.select` (#1174): this connection's caret/selection in a buffer it holds.
+    func selectEditor(_ params: EditorSelectParams) async throws
 }
 
 extension EditorSource {
     public func saveEditorCopy(_ params: EditorSaveCopyParams) async throws {
         throw ProtocolError(code: .unsupported, message: "Saving a copy isn't available")
     }
+
+    /// A source that keeps no selections drops the report (it is best-effort: the next move sends another).
+    public func selectEditor(_ params: EditorSelectParams) async throws {}
 }
 
 /// An `editor.open` awaiting its answer.
@@ -94,6 +99,10 @@ extension DaemonClient: EditorSource {
         case .failure(let error): throw error
         default: throw ClientError.unexpectedResponse
         }
+    }
+
+    public func selectEditor(_ params: EditorSelectParams) async throws {
+        try await expectAccepted(.editorSelect(params))
     }
 
     public func closeEditor(session: SessionID, bufferID: String) async throws {

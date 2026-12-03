@@ -41,7 +41,8 @@
 ## Editor (#1169, ADR 0038; `EditorSession`, `DaemonClient+Editor.swift`)
 - `EditorSession` = THE editor model for every host (Mac, later iOS), one per (session, stored path) via `EditorSessionRegistry` (no warm: last release closes the buffer). Hosts apply `observe` changes, report edits via `edit`/`replace` (`from:` own observer), undo only through the model (own ops only).
 - `DaemonClient` registers a buffer's stream with the `editor.open` ANSWER (`acceptEditorOpen`, in `receive`), never after `openEditor` resumes: pushes ride right behind it. A cancelled open's late answer closes its hold unless a newer open of the session supersedes it. Its stream is `bufferingOldest` (OT needs every op; overflow ends it, the model reopens), the recipe's exception.
-- `unsupported` open -> `.unsupported`, no buffer -> `.previewOnly`: the host keeps `FilePreviewSession`. Read `docs/internals/client.md` Editor before changing acks, the queue, rebase or stop.
+- `unsupported` open -> `.unsupported`, no buffer -> `.previewOnly`: the host keeps `FilePreviewSession`.
+- Selection (#1174): `reportSelection` (hosts: every caret move and focus gain) sends `editor.select` at `confirmedRevision` only while nothing local is pending, one at a time, newest wins, carried through every text change meanwhile, resent after each (re)open. Read `docs/internals/client.md` Editor before changing acks, the queue, rebase or stop.
 
 ## Notifications (#177)
 - `follow(notifications:)` ONE stream registered before subscribe; `updateNotifications` keeps it (empty kinds unsubscribes). `DaemonStore.syncNotifications` runs after each `adopt` (before the connect-time remote refresh, on purpose) and on filter change, chained so newest wins; a filter already sent on this link isn't re-sent. `notificationEvents` has exactly ONE long-lived consumer (PercolatorUI `NotificationController`): two concurrent iterators crash; it must not retain the store. No client-side policy.

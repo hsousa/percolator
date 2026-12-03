@@ -183,6 +183,10 @@ public enum Request: Sendable, Equatable {
     case editorClose(EditorBufferTarget)
     /// Added in 170 (#1175). Result: .accepted.
     case editorSaveCopy(EditorSaveCopyParams)
+    /// This connection's caret/selection in a buffer it holds. Added in 171 (#1174). Result: .accepted.
+    case editorSelect(EditorSelectParams)
+    /// The session's editor selections, newest first (tools may ask). Added in 171 (#1174). Result: .editorSelections.
+    case editorSelection(SessionTarget)
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
@@ -422,6 +426,8 @@ public enum Request: Sendable, Equatable {
         case .editorEdit: "editor.edit"
         case .editorClose: "editor.close"
         case .editorSaveCopy: "editor.saveCopy"
+        case .editorSelect: "editor.select"
+        case .editorSelection: "editor.selection"
         case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
@@ -608,6 +614,8 @@ public enum Request: Sendable, Equatable {
         case .editorEdit(let params): try container.encode(params, forKey: key)
         case .editorClose(let params): try container.encode(params, forKey: key)
         case .editorSaveCopy(let params): try container.encode(params, forKey: key)
+        case .editorSelect(let params): try container.encode(params, forKey: key)
+        case .editorSelection(let params): try container.encode(params, forKey: key)
         case .previewOpen(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
@@ -776,6 +784,8 @@ public enum Request: Sendable, Equatable {
         case "editor.edit": .editorEdit(try container.decode(EditorEditParams.self, forKey: key))
         case "editor.close": .editorClose(try container.decode(EditorBufferTarget.self, forKey: key))
         case "editor.saveCopy": .editorSaveCopy(try container.decode(EditorSaveCopyParams.self, forKey: key))
+        case "editor.select": .editorSelect(try container.decode(EditorSelectParams.self, forKey: key))
+        case "editor.selection": .editorSelection(try container.decode(SessionTarget.self, forKey: key))
         case "preview.open": .previewOpen(try container.decode(PreviewOpenParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
@@ -970,6 +980,8 @@ public enum Response: Sendable, Equatable {
     case editorOpened(EditorOpened)
     /// Added in 167 (#1168).
     case editorEdited(EditorEdited)
+    /// editor.selection's answer. Added in 171 (#1174).
+    case editorSelections(EditorSelections)
     /// preview.open's answer: the tab showing the file. Added in 88 (#475).
     case previewTab(PreviewTab)
     case accounts([Account])
@@ -1067,6 +1079,7 @@ public enum Response: Sendable, Equatable {
         case .fileChunk(let value): try put("fileChunk", value)
         case .editorOpened(let value): try put("editorOpened", value)
         case .editorEdited(let value): try put("editorEdited", value)
+        case .editorSelections(let value): try put("editorSelections", value)
         case .previewTab(let value): try put("previewTab", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
@@ -1151,6 +1164,7 @@ public enum Response: Sendable, Equatable {
         case "fileChunk": .fileChunk(try container.decode(FileChunk.self, forKey: key))
         case "editorOpened": .editorOpened(try container.decode(EditorOpened.self, forKey: key))
         case "editorEdited": .editorEdited(try container.decode(EditorEdited.self, forKey: key))
+        case "editorSelections": .editorSelections(try container.decode(EditorSelections.self, forKey: key))
         case "previewTab": .previewTab(try container.decode(PreviewTab.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))

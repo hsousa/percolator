@@ -15,19 +15,9 @@ public struct EditorSelection: Hashable, Sendable {
     /// Where this selection lands once `ops` (in order) changed the text around it: text inserted at an edge stays
     /// outside, a replaced range holding an edge moves it after the replacement.
     public func mapped(through ops: [TextOp]) -> EditorSelection {
-        var start = location
-        var end = location + length
-        for op in ops {
-            start = Self.map(start, through: op)
-            end = Self.map(end, through: op)
-        }
+        let start = TextOT.map(location, through: ops)
+        let end = TextOT.map(location + length, through: ops)
         return EditorSelection(location: start, length: max(0, end - start))
-    }
-
-    static func map(_ position: Int, through op: TextOp) -> Int {
-        if position <= op.offset { return position }
-        if position >= op.offset + op.length { return position - op.length + op.text.utf16.count }
-        return op.offset + op.text.utf16.count
     }
 }
 
@@ -186,6 +176,11 @@ public final class EditorSession {
     @ObservationIgnored private var observers: [EditorObserverID: @MainActor (EditorTextChange) -> Void] = [:]
     @ObservationIgnored private var nextObserver: UInt64 = 1
     @ObservationIgnored private var drainSignal: AsyncStream<Void>.Continuation?
+    /// The caret/selection a host last reported (#1174), in `text`'s units (carried through every change since).
+    @ObservationIgnored private var reportedSelection: EditorSelection?
+    /// `reportedSelection` hasn't reached the daemon's current hold yet.
+    @ObservationIgnored private var selectionUnsent = false
+    @ObservationIgnored private var selectTask: Task<Void, Never>?
 
     public init(
         key: FilePreviewKey,
@@ -367,7 +362,49 @@ public final class EditorSession {
 
     private func notify(_ change: EditorTextChange, skipping observer: EditorObserverID? = nil) {
         guard !change.ops.isEmpty else { return }
+        reportedSelection = reportedSelection?.mapped(through: change.ops)
         for (id, handler) in observers where id != observer { handler(change) }
+    }
+
+    // MARK: Selection (#1174)
+
+    /// The person's caret or selection in this file (`text` units) moved, or its editor gained focus: the daemon keeps it
+    /// for agents (`editor.selection`; the newest report across the session is the person's current one). Sent only
+    /// while no local edit is pending (its offsets must match the daemon's revision), one at a time, newest wins; a
+    /// reopen sends it again.
+    public func reportSelection(_ selection: EditorSelection) {
+        reportedSelection = selection
+        selectionUnsent = true
+        sendSelection()
+    }
+
+    private func sendSelection() {
+        guard selectionUnsent, selectTask == nil, !stopping, let selection = reportedSelection, phase == .open, !reopenRequested,
+              let held, inFlight == nil, queued.isEmpty else { return }
+        selectionUnsent = false
+        let length = text.utf16.count
+        let location = min(selection.location, length)
+        let params = EditorSelectParams(
+            sessionID: key.session, bufferID: held.bufferID, epoch: held.epoch, revision: confirmedRevision, location: location,
+            length: min(selection.length, length - location)
+        )
+        let source = held.source
+        let current = generation
+        selectTask = Task { [weak self] in
+            var failure: (any Error)?
+            do { try await source.selectEditor(params) } catch { failure = error }
+            guard let self else { return }
+            selectTask = nil
+            if let failure { selectFailed(failure, generation: current) }
+            sendSelection()
+        }
+    }
+
+    /// A report refused `notFound` (the buffer was reloaded, or its revision is past the daemon's history) reopens, and
+    /// the new hold gets it again (`adopt`); a lost connection reopens by itself. Other refusals aren't retried (no loop).
+    private func selectFailed(_ error: any Error, generation current: Int) {
+        guard current == generation, (error as? ProtocolError)?.code == .notFound else { return }
+        requestReopen()
     }
 
     // MARK: Sending
@@ -455,6 +492,7 @@ public final class EditorSession {
             saveFailure = saved.failure
         }
         refreshSaveReport()
+        sendSelection()
     }
 
     /// Saved = nothing unacknowledged and the daemon has the confirmed revision on disk.
@@ -663,6 +701,9 @@ public final class EditorSession {
         }
         flush()
         if !hasPendingEdits { drainSignal?.yield() }
+        // The new hold knows no selection yet.
+        if reportedSelection != nil { selectionUnsent = true }
+        sendSelection()
     }
 
     /// The last text this model and the daemon shared: the confirmed text, or that plus the edit in flight when the daemon

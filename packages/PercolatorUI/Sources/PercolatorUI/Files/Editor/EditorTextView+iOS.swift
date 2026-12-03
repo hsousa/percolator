@@ -410,6 +410,7 @@ extension EnvironmentValues {
     }
 
     public func textViewDidBeginEditing(_ textView: UITextView) {
+        document?.focused()
         (textView as? EditorUITextView)?.onFocusGained?()
     }
 

@@ -19,6 +19,10 @@ public protocol ToolContext: Sendable {
     func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws
     /// `layout.reveal`: windows showing the session select the tab, its region un-collapsed.
     func reveal(_ surface: Surface) async throws
+    /// `layout.reveal` with a range (#1174): also selects it in the preview tab's editor. Resent (showing twice = once).
+    func reveal(_ surface: Surface, selection: EditorLineRange) async throws
+    /// `editor.selection` (#1174): the person's editor carets/selections in this session, newest first. Resent (a read).
+    func editorSelections() async throws -> EditorSelections
     /// `terminal.open` (a plain shell, or a configured preset); the tab lands in the bottom region. Never resent.
     func openTerminal(preset: String?) async throws -> TerminalInfo
     /// `terminal.close`: ends the shell, its tab goes with it; a resend finding it gone already is success.
@@ -256,10 +260,14 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(HistoryTools.all)
     }
 
-    /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, then the
-    /// history tools.
+    public static func editor() -> ToolRegistry {
+        ToolRegistry(EditorTools.all)
+    }
+
+    /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, the
+    /// history tools, then the editor tools.
     public static func all() -> ToolRegistry {
-        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all)
+        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

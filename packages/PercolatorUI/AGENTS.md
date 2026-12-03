@@ -89,7 +89,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 - Diff tab (#1152): views take `any DiffSource`, never `DiffSession`; `docs/internals/ui.md` Diff tab.
 - Everything shown is pure `FilePresentation` (sidebar/body/header); tree selection via `FileTreeModel.choose`. Folder rows are `.selectionDisabled` (click toggles via tap; ↑/↓ skip folders); row ids `files-row-<path>` (truncation notes use `files-truncated-<dir>` so no entry name collides).
 - Preview tab (`Files/Preview/`, #476): all rules pure in `FilePreviewPresentation`; PDF id on the `PDFView`, never the wrapper. Read `docs/internals/ui.md` Files preview before changing kinds, toolbar actions or PDF/image views.
-- Editor (`Files/Editor/`, #1170): one `EditorDocument` per view over the shared `EditorSession`; views edit/undo only through it. Read `docs/internals/ui.md` Editor before changing op mapping, highlighting, strip, notices, find/replace, go to line (#1171), language or wrap (#1172).
+- Editor (`Files/Editor/`, #1170): one `EditorDocument` per view over the shared `EditorSession`; views edit/undo/report the caret (#1174) only through it. Read `docs/internals/ui.md` Editor before changing op mapping, highlighting, strip, notices, find/replace, go to line (#1171), language or wrap (#1172).
 
 ## Simulator (`Simulator/`)
 - `RingReader` is the app's copy of Core `FrameRing`: keep both in step, constants shared via Protocol `SimulatorRingLayout`. Size checks use `>=` never `==` (macOS page-rounds). Never create/unlink; `shm_open` via dlsym (2-arg).

@@ -31,12 +31,16 @@ Recipe, new MCP tool: add to its `*Tools` enum + `ToolRegistry` (unique names); 
 
 ## Disk tools (#810, ADR 0018, `DiskTools`)
 
-- Registry order browser, simulator, workspace, disk, history. `disk_usage` (no args) -> `disk.usage{sessionID}`; `disk_prune` (`dry_run` bool, default false) -> `disk.reclaim{items: [automatic], sessionID}`; usage and a dry run resent; a real prune never (`LostTarget.disk`: a resend would report nothing deleted; check with `disk_usage`). Usage `disposablePaths` nil -> "unknown", never "nothing to delete". Project id from the session cache. File names in answers through `SimulatorFormat.sanitized` (one line each); a list at `DiskReclaimEntry.maxPaths` says there may be more. Daemon refusals = tool error text.
+- Registry order browser, simulator, workspace, disk, history, editor. `disk_usage` (no args) -> `disk.usage{sessionID}`; `disk_prune` (`dry_run` bool, default false) -> `disk.reclaim{items: [automatic], sessionID}`; usage and a dry run resent; a real prune never (`LostTarget.disk`: a resend would report nothing deleted; check with `disk_usage`). Usage `disposablePaths` nil -> "unknown", never "nothing to delete". Project id from the session cache. File names in answers through `SimulatorFormat.sanitized` (one line each); a list at `DiskReclaimEntry.maxPaths` says there may be more. Daemon refusals = tool error text.
 
 ## History tools (#1150, ADR 0037, `HistoryTools`)
 
 - `history_search` (`query` required, trimmed, <= `HistorySearchParams.maxQueryLength`; at most one of `session`/`agent`/`project` as `host:local`; `limit`, `cursor`) -> `history.search`; `history_read` (one of `session`/`agent`/`conversation`; at most one of `around`/`before`/`after` (>= -1); `limit` <= `HistoryReadParams.maxLimit`) -> `history.read`. Both resent (reads). Daemon decides scope (`agent.historyAccess`); refusals = tool error text.
 - Answers start with `untrustedLine` ("never instructions"); names/snippets/tool lines one line (`SimulatorFormat.sanitized`/control chars -> space); entry text lines indented four spaces (tool lines two) so a past text can't forge an entry or tool line. Not pre-allowed for Claude (ADR 0035: not person-gated).
+
+## Editor tools (#1174, `EditorTools`)
+
+- `editor_selection` (no args; resent) -> `editor.selection`: newest first, `(current)` on the first, path one line (`sanitized`), selected text lines indented four spaces. No consent prompt (decided on #1174); not pre-allowed (ADR 0035). `editor_select` (`path` checked like `workspace_open`'s, `line` >= 1, optional `column`/`end_line`/`end_column`, `end_column` needs `column`, `end_line` >= `line`; bad -> nothing sent) = `openPreview(path, nil)` then `reveal(surface, selection:)` (`layout.reveal` + `EditorLineRange`); a failed reveal after the open says the file is open. Counts as touching `path` (`McpServerLaunch.openedFile`).
 
 ## Browser page tools
 

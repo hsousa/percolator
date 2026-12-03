@@ -52,6 +52,10 @@ public final class EditorDocument {
     @ObservationIgnored private var topLocation = 0
     /// A place to restore once the text has loaded.
     @ObservationIgnored private var pendingPlace: EditorViewPlace?
+    /// An agent's range to select once the text has loaded (#1174).
+    @ObservationIgnored private var pendingReveal: EditorLineRange?
+    /// The selection last handed to the session (#1174): an unmoved caret isn't sent again.
+    @ObservationIgnored private var reportedSelection: EditorSelection?
 
     public init(session: EditorSession, language: String?, clock: any Clock<Duration> = ContinuousClock()) {
         self.session = session
@@ -85,6 +89,7 @@ public final class EditorDocument {
         applyToMirror(op)
         lastEdit = typing ? op : nil
         selection = EditorSelection(location: op.offset + op.text.utf16.count)
+        report()
         noteEdit()
         host?.highlightsChanged()
         return true
@@ -100,6 +105,7 @@ public final class EditorDocument {
         for op in ops { applyToMirror(op) }
         lastEdit = nil
         selection = EditorSelection(location: last.offset + last.text.utf16.count)
+        report()
         noteEdit()
         host?.highlightsChanged()
         return true
@@ -114,6 +120,41 @@ public final class EditorDocument {
             lastEdit = nil
         }
         self.selection = clamped
+        report()
+    }
+
+    /// The view gained focus: its selection is the person's current one again (#1174).
+    public func focused() { report(force: true) }
+
+    /// Tells the session where the caret is (agents read it, #1174), unless it already has it.
+    private func report(force: Bool = false) {
+        guard force || reportedSelection != selection else { return }
+        reportedSelection = selection
+        session.reportSelection(selection)
+    }
+
+    /// An agent's `layout.reveal` range (#1174): selected, its first line the top shown (clamped to the text), at once
+    /// when the text is here (open, or kept while reconnecting), else once it has loaded (winning over a restored place).
+    /// A file the editor can't hold drops it. Ends the undo step like a click.
+    public func reveal(_ range: EditorLineRange) {
+        switch session.phase {
+        case .open, .reconnecting: applyReveal(range)
+        case .loading: pendingReveal = range
+        case .previewOnly, .unsupported, .failed: pendingReveal = nil
+        }
+    }
+
+    private func applyReveal(_ range: EditorLineRange) {
+        pendingReveal = nil
+        pendingPlace = nil
+        let resolved = range.resolved(in: text as String)
+        session.breakUndoCoalescing()
+        lastEdit = nil
+        selection = Self.clamped(EditorSelection(location: resolved.location, length: resolved.length), length: text.length)
+        topLocation = lineStart(selection.location)
+        report()
+        host?.select(selection)
+        host?.scroll(toTop: topLocation)
     }
 
     /// Go to line (#1171): the caret at `request` (clamped), which the view selects and scrolls to. Ends the undo step
@@ -123,6 +164,7 @@ public final class EditorDocument {
         session.breakUndoCoalescing()
         lastEdit = nil
         selection = EditorSelection(location: target.location)
+        report()
         host?.select(selection)
     }
 
@@ -133,6 +175,7 @@ public final class EditorDocument {
         lastEdit = nil
         guard let landed else { return }
         selection = Self.clamped(landed, length: text.length)
+        report()
         noteEdit()
         host?.select(selection)
     }
@@ -177,6 +220,8 @@ public final class EditorDocument {
 
     private func received(_ change: EditorTextChange) {
         let mapped = change.origin == .loaded ? EditorSelection(location: 0) : selection.mapped(through: change.ops)
+        // The session carries its copy of the report the same way.
+        reportedSelection = change.origin == .loaded ? nil : reportedSelection?.mapped(through: change.ops)
         for op in change.ops { applyToMirror(op) }
         selection = Self.clamped(mapped, length: text.length)
         let restoring = change.origin == .loaded ? pendingPlace : nil
@@ -186,6 +231,7 @@ public final class EditorDocument {
         foreignChanges += 1
         host?.apply(change.ops, selection: selection)
         if restoring != nil { host?.scroll(toTop: top) }
+        if change.origin == .loaded, let pendingReveal { applyReveal(pendingReveal) }
         if change.origin == .loaded { loadHighlighting() } else { host?.highlightsChanged() }
     }
 

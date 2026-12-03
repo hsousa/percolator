@@ -35,7 +35,7 @@ import PercolatorClient
     /// `agentPacing`: its gap between an agent's CDP calls on a tab (zero: these tests don't pay the real 150 ms; pacing itself
     /// is covered by `BrowserServiceCdpTests` on a `ManualClock`).
     /// `files`: a real `FileService` (read scope = the session's agents' touched paths, home in the fixture's temp dir), so
-    /// `preview.open` works (#478); without it previews are unavailable.
+    /// `preview.open` works (#478) and the server holds editor buffers (#1174); without it previews are unavailable.
     static func rig(
         browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false, recordConversations: Bool = false
     ) async throws -> Rig {
@@ -60,7 +60,9 @@ import PercolatorClient
         let other = try await f.rootSession(named: "other")
         let socket = f.temp.url.appending(path: "d.sock")
         let tokens = ToolTokenRegistry()
-        let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, gate: .test, toolTokens: tokens)
+        let server = DaemonServer(
+            socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, files: fileService, gate: .test, toolTokens: tokens
+        )
         try await server.start()
         return Rig(f: f, handler: handler, server: server, socket: socket, tokens: tokens, mine: mine, other: other, browser: browser)
     }

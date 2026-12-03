@@ -50,6 +50,14 @@ actor EditorBuffers {
         let inverse: [TextOp]
     }
 
+    /// A holder's reported caret/selection (#1174), carried through every later revision; `sequence` orders reports
+    /// across the daemon (the newest is the person's current one).
+    private struct Selection {
+        var location: Int
+        var length: Int
+        let sequence: UInt64
+    }
+
     private struct SaveOutcome: Equatable {
         let revision: Int
         let failure: String?
@@ -85,6 +93,8 @@ actor EditorBuffers {
         /// The save outcome last pushed.
         var publishedSave = SaveOutcome(revision: 0, failure: nil)
         var holders: [UInt64: AsyncStream<EditorPush>.Continuation] = [:]
+        /// Holders' selections (#1174); a holder let go takes its selection with it.
+        var selections: [UInt64: Selection] = [:]
         var autosave: Task<Void, Never>?
         var io: Task<Void, Never>?
         var follow: Task<Void, Never>?
@@ -126,6 +136,7 @@ actor EditorBuffers {
     private var holderKeys: [UInt64: Key] = [:]
     private var nextHolder: UInt64 = 1
     private var nextGeneration: UInt64 = 1
+    private var nextSelection: UInt64 = 1
     private var saving = 0
     private var shuttingDown = false
 
@@ -260,6 +271,66 @@ actor EditorBuffers {
         return (buffer.text, buffer.bom)
     }
 
+    // MARK: Selections (#1174)
+
+    /// `editor.select`: `holder`'s caret/selection at `params.revision`, carried to the current revision and kept as the
+    /// newest report. Refusals as `edit` (`notFound` = reopen; a revision ahead of the buffer `invalidRequest`); a range
+    /// past the text clamps. Read-only buffers take selections too.
+    func select(_ params: EditorSelectParams, holder: UInt64) throws {
+        guard let key = keysByID[params.bufferID], let buffer = buffers[key], key.session == params.sessionID,
+              buffer.epoch == params.epoch, buffer.holders[holder] != nil else {
+            throw ProtocolError(code: .notFound, message: "This file was reloaded; open it again")
+        }
+        guard params.revision <= buffer.revision else {
+            throw ProtocolError(code: .invalidRequest, message: "That selection is ahead of the file")
+        }
+        let later = buffer.history.filter { $0.revision > params.revision }
+        guard later.count == buffer.revision - params.revision else {
+            throw ProtocolError(code: .notFound, message: "That selection is too far behind; open the file again")
+        }
+        var selection = Selection(location: params.location, length: params.length, sequence: nextSelection)
+        nextSelection += 1
+        for entry in later { selection = Self.mapped(selection, through: entry.ops) }
+        let count = buffer.text.utf16.count
+        selection.location = min(selection.location, count)
+        selection.length = min(selection.length, count - selection.location)
+        buffer.selections[holder] = selection
+    }
+
+    /// `editor.selection`: `session`'s selections, newest report first (that one `current`), at most
+    /// `EditorSelections.maxSelections`.
+    func selections(session: SessionID) -> EditorSelections {
+        var found: [(sequence: UInt64, info: EditorSelectionInfo)] = []
+        for buffer in buffers.values where buffer.key.session == session {
+            let units = Array(buffer.text.utf16)
+            // Never inside a surrogate pair (the text would read U+FFFD): an edge there moves to the pair's start.
+            func edge(_ offset: Int) -> Int {
+                let clamped = min(offset, units.count)
+                guard clamped > 0, clamped < units.count, UTF16.isTrailSurrogate(units[clamped]),
+                      UTF16.isLeadSurrogate(units[clamped - 1]) else { return clamped }
+                return clamped - 1
+            }
+            for selection in buffer.selections.values {
+                let location = edge(selection.location)
+                let end = max(location, edge(selection.location + selection.length))
+                let (text, truncated) = EditorSelectionInfo.cut(String(decoding: units[location..<end], as: UTF16.self))
+                found.append((selection.sequence, EditorSelectionInfo(
+                    path: buffer.path, revision: buffer.revision, location: location, length: end - location,
+                    range: EditorLineRange(location: location, length: end - location, in: buffer.text), text: text, truncated: truncated
+                )))
+            }
+        }
+        var infos = found.sorted { $0.sequence > $1.sequence }.prefix(EditorSelections.maxSelections).map(\.info)
+        if !infos.isEmpty { infos[0].current = true }
+        return EditorSelections(selections: infos)
+    }
+
+    private static func mapped(_ selection: Selection, through ops: [TextOp]) -> Selection {
+        let start = TextOT.map(selection.location, through: ops)
+        let end = TextOT.map(selection.location + selection.length, through: ops)
+        return Selection(location: start, length: max(0, end - start), sequence: selection.sequence)
+    }
+
     private static func readOnlyMessage(_ reason: EditorReadOnlyReason) -> String {
         switch reason {
         case .deleted: "This file was deleted"
@@ -276,6 +347,9 @@ actor EditorBuffers {
         buffer.text = next
         buffer.revision += 1
         buffer.history.append(Entry(revision: buffer.revision, ops: ops, author: author, inverse: inverse))
+        for (holder, selection) in buffer.selections {
+            buffer.selections[holder] = Self.mapped(selection, through: ops)
+        }
         if buffer.history.count > Self.maxHistory { buffer.history.removeFirst(buffer.history.count - Self.maxHistory) }
         push(.ops(EditorOps(
             sessionID: buffer.key.session, bufferID: buffer.bufferID, epoch: buffer.epoch, revision: buffer.revision, ops: ops, author: author
@@ -288,6 +362,7 @@ actor EditorBuffers {
         for (holder, continuation) in buffer.holders {
             if case .dropped = continuation.yield(push) {
                 buffer.holders[holder] = nil
+                buffer.selections[holder] = nil
                 continuation.finish()
             }
         }
@@ -330,6 +405,7 @@ actor EditorBuffers {
     func release(holder: UInt64) async {
         guard let key = holderKeys.removeValue(forKey: holder), let buffer = buffers[key] else { return }
         buffer.holders.removeValue(forKey: holder)?.finish()
+        buffer.selections[holder] = nil
         guard buffer.holders.isEmpty else { return }
         await flush(buffer)
         // Reopened meanwhile: kept.
@@ -352,6 +428,7 @@ actor EditorBuffers {
             continuation.finish()
         }
         buffer.holders = [:]
+        buffer.selections = [:]
     }
 
     /// Ends `session`'s buffers (archived, removed): each flushed, then closed for its holders. Edits stop first: one

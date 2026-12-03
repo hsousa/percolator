@@ -164,6 +164,15 @@ import PercolatorProtocol
         await client.close()
     }
 
+    /// #1174: `editor.select` is a plain request answered `.accepted`.
+    @Test func aSelectionIsSentAsEditorSelect() async throws {
+        let (client, peer, server) = try await Self.connect()
+        defer { server.cancel() }
+        try await client.selectEditor(EditorSelectParams(sessionID: Self.session, bufferID: "b1", epoch: "e1", revision: 0, location: 1, length: 2))
+        #expect(peer.methods.withLock { $0.last } == "editor.select")
+        await client.close()
+    }
+
     @Test func theConnectionClosingEndsEveryStream() async throws {
         let (client, _, server) = try await Self.connect()
         defer { server.cancel() }

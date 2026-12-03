@@ -39,6 +39,8 @@ actor FakeEditorDaemon {
     private(set) var opens: [(link: Int, unlock: Bool)] = []
     private(set) var closes = 0
     private(set) var edits: [EditorEditParams] = []
+    /// `editor.select` reports (#1174), in order.
+    private(set) var selects: [EditorSelectParams] = []
     /// nil: answers no buffer (a read-only preview).
     var holds = true
     /// Save outcomes (#1204): nil = an older daemon that reports none.
@@ -54,6 +56,13 @@ actor FakeEditorDaemon {
     nonisolated func link(_ id: Int) -> FakeEditorLink { FakeEditorLink(daemon: self, id: id) }
 
     func refuseNextOpen(_ error: any Error) { openRefusals.append(error) }
+    /// `editor.select` refusals, taken first to last.
+    private var selectRefusals: [ProtocolError] = []
+    func refuseNextSelect(_ error: ProtocolError) { selectRefusals.append(error) }
+    func select(_ params: EditorSelectParams) throws {
+        selects.append(params)
+        if !selectRefusals.isEmpty { throw selectRefusals.removeFirst() }
+    }
     func refuseNextEdit(_ error: ProtocolError) { editRefusals.append(error) }
     func setHolds(_ holds: Bool) { self.holds = holds }
 
@@ -281,5 +290,9 @@ struct FakeEditorLink: EditorSource {
 
     func saveEditorCopy(_ params: EditorSaveCopyParams) async throws {
         try await daemon.saveCopy(link: id, params)
+    }
+
+    func selectEditor(_ params: EditorSelectParams) async throws {
+        try await daemon.select(params)
     }
 }

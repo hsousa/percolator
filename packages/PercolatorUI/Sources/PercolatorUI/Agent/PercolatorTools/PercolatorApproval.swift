@@ -179,7 +179,7 @@ struct PercolatorApproval {
         func number(_ key: String, _ label: String) -> Field { Field(key, label, .number) }
         return switch tool {
         case .browserOpen: [url, path, region, reveal]
-        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage: []
+        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection: []
         case .browserSnapshot, .browserBack, .browserForward, .browserReload: [tab]
         case .browserScreenshot: [tab, Field("full_page", String(localized: "Whole page", bundle: #bundle), .bool)]
         case .browserClick: [tab, ref]
@@ -250,6 +250,9 @@ struct PercolatorApproval {
              Field("conversation", String(localized: "Conversation", bundle: #bundle)),
              number("around", String(localized: "Around", bundle: #bundle)), number("before", String(localized: "Before", bundle: #bundle)),
              number("after", String(localized: "After", bundle: #bundle)), number("limit", String(localized: "Limit", bundle: #bundle))]
+        case .editorSelect:
+            [path, number("line", String(localized: "Line", bundle: #bundle)), number("column", String(localized: "Column", bundle: #bundle)),
+             number("end_line", String(localized: "End line", bundle: #bundle)), number("end_column", String(localized: "End column", bundle: #bundle))]
         }
     }
 
@@ -302,6 +305,8 @@ struct PercolatorApproval {
         case .diskPrune: (String(localized: "Prune disk files", bundle: #bundle), String(localized: "Allow disposable files to be deleted?", bundle: #bundle))
         case .historySearch: (String(localized: "Search history", bundle: #bundle), String(localized: "Allow this Mac's conversation history to be searched?", bundle: #bundle))
         case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
+        case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
+        case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))
         }
     }
 }

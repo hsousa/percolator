@@ -113,6 +113,8 @@ struct PreviewTab: View {
         showsSource = kept.showsSource
         if let editor, let place = kept.place { editor.restore(place) }
         lease = Lease(key: key, preview: scope.filePreviews.acquire(key), editor: editor)
+        // An agent's range (#1227) parked for this tab goes to it (after the restored place: the range wins).
+        if let editor { memory.setEditor(editor, for: tabID) }
         if FilePreviewPresentation.isWorkspacePath(path) { diff = SessionLease.acquire(DiffSessionKey(session.id), from: scope.diffSessions) }
     }
 
@@ -122,6 +124,7 @@ struct PreviewTab: View {
         scope.filePreviews.release(lease.key)
         if let editor = lease.editor {
             memory.deactivate(editor)
+            memory.removeEditor(editor, for: tabID)
             editor.close()
             scope.editorSessions.release(lease.key)
         }

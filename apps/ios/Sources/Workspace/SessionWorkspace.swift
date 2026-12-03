@@ -235,7 +235,7 @@ struct SessionWorkspace: View {
     }
 
     /// `layout.revealed` (#67): selects the tab in its region (`ClientSceneState.reveal`); regular width shows it (its
-    /// column switches to that region), compact keeps what it shows and dots the tab.
+    /// column switches to that region), compact keeps what it shows and dots the tab. A range goes to the tab's editor.
     private func followReveals() async {
         for await reveal in host.store.layoutReveals() {
             // The session shown now: the workspace is kept across sessions (#796), its task outlives the one it began on.
@@ -246,6 +246,8 @@ struct SessionWorkspace: View {
                 scene.setFocus(shown, in: current)
             }
             guard scene.reveal(reveal, on: host.ref, session: current) else { continue }
+            // A range (#1174, #1227): the preview tab's editor selects it, now or once it is up.
+            memory.revealSelection(of: reveal, in: current)
             if !isCompact, let region = current.effectiveLayout.region(of: reveal.surface), region != .main {
                 memory.workspace(for: current.id).lastSecondary = region
             }

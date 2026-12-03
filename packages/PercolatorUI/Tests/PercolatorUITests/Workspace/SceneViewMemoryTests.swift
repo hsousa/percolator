@@ -185,4 +185,141 @@ import Testing
         shown.close()
         gone.close()
     }
+
+    // MARK: Agent ranges (#1227)
+
+    static let text = PreviewTabID(host: W.host, local: "p1")
+    static let picture = PreviewTabID(host: W.host, local: "p2")
+
+    /// Session "a" with a text and an image preview tab (`tabs` lists which are still open).
+    static func previewSession(tabs: [PreviewTabID] = [text, picture]) -> Session {
+        let created = Date(timeIntervalSince1970: 0)
+        let all = [PreviewTab(id: text, path: "a.txt"), PreviewTab(id: picture, path: "logo.png")]
+        return Session(
+            id: SessionID(host: W.host, local: "a"), projectID: ProjectID(host: W.host, local: "p"), name: "a",
+            workspace: .root, status: .idle, agents: [], createdAt: created, lastActivityAt: created,
+            layout: SessionLayout(main: tabs.map { .preview($0) }), previewTabs: all.filter { tabs.contains($0.id) })
+    }
+
+    private static func reveal(_ range: EditorLineRange?, surface: Surface = .preview(text)) -> LayoutRevealParams {
+        LayoutRevealParams(sessionID: SessionID(host: W.host, local: "a"), surface: surface, selection: range)
+    }
+
+    private static func opened(_ text: String = "one\ntwo\nthree\n") async -> EditorDocument {
+        let key = FilePreviewKey(session: SessionID(host: W.host, local: "a"), path: "a.txt")
+        let session = EditorSession(key: key, source: { FakeEditorSource(text: text) })
+        session.start()
+        #expect(await waitUntil { session.phase == .open })
+        return EditorDocument(session: session, language: nil)
+    }
+
+    @Test func aShownEditorSelectsTheRange() async {
+        let memory = SceneViewMemory()
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.text)
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        #expect(document.selection == EditorSelection(location: 4, length: 3))
+        document.close()
+    }
+
+    @Test func anEditorRegisteredLaterTakesTheRangeOnce() async {
+        let memory = SceneViewMemory()
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 3)), in: Self.previewSession())
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.text)
+        #expect(document.selection == EditorSelection(location: 8, length: 5))
+        // Taken once: a later editor for the tab keeps its own place.
+        let later = await Self.opened()
+        memory.setEditor(later, for: Self.text)
+        #expect(later.selection == EditorSelection(location: 0))
+        document.close()
+        later.close()
+    }
+
+    /// The tab's editor went (off screen): the range waits for the next one, never reaches the gone one.
+    @Test func aRemovedEditorLeavesTheRangeForTheNextOne() async {
+        let memory = SceneViewMemory()
+        let gone = await Self.opened(), newer = await Self.opened()
+        memory.setEditor(gone, for: Self.text)
+        memory.setEditor(newer, for: Self.text)
+        // The old view leaving keeps the newer one registered.
+        memory.removeEditor(gone, for: Self.text)
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        #expect(newer.selection == EditorSelection(location: 4, length: 3))
+        #expect(gone.selection == EditorSelection(location: 0))
+        memory.removeEditor(newer, for: Self.text)
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 3)), in: Self.previewSession())
+        #expect(newer.selection == EditorSelection(location: 4, length: 3))
+        let next = await Self.opened()
+        memory.setEditor(next, for: Self.text)
+        #expect(next.selection == EditorSelection(location: 8, length: 5))
+        gone.close()
+        newer.close()
+        next.close()
+    }
+
+    /// An image tab never gets an editor: the range isn't held for a later one under that id.
+    @Test func aRangeForAPictureIsNotHeld() async {
+        let memory = SceneViewMemory()
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2), surface: .preview(Self.picture)), in: Self.previewSession())
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.picture)
+        #expect(document.selection == EditorSelection(location: 0))
+        document.close()
+    }
+
+    @Test func aRevealWithoutARangeOrOfAnotherSurfaceLeavesTheEditor() async {
+        let memory = SceneViewMemory()
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.text)
+        memory.revealSelection(of: Self.reveal(nil), in: Self.previewSession())
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2), surface: .diff), in: Self.previewSession())
+        #expect(document.selection == EditorSelection(location: 0))
+        document.close()
+    }
+
+    /// A parked range goes with its host (another daemon's ids) and with its tab (closed before its editor came up).
+    @Test func aParkedRangeDropsWithTheHostOrTheTab() async {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        memory.show(host: HostRef(rawValue: "remote:abc")!)
+        let afterHost = await Self.opened()
+        memory.setEditor(afterHost, for: Self.text)
+        #expect(afterHost.selection == EditorSelection(location: 0))
+        memory.removeEditor(afterHost, for: Self.text)
+
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        // Still open: kept.
+        memory.retain(sessions: [Self.previewSession()])
+        memory.retain(sessions: [Self.previewSession(tabs: [Self.picture])])
+        let afterClose = await Self.opened()
+        memory.setEditor(afterClose, for: Self.text)
+        #expect(afterClose.selection == EditorSelection(location: 0))
+        afterHost.close()
+        afterClose.close()
+    }
+
+    /// A new host's tab may register its editor before the shell reports the host: the switch keeps it.
+    @Test func anEditorRegisteredBeforeAHostSwitchStays() async {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.text)
+        memory.show(host: HostRef(rawValue: "remote:abc")!)
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        #expect(document.selection == EditorSelection(location: 4, length: 3))
+        document.close()
+    }
+
+    /// A kept range survives a retain listing its tab.
+    @Test func aParkedRangeForAnOpenTabSurvivesRetain() async {
+        let memory = SceneViewMemory()
+        memory.revealSelection(of: Self.reveal(EditorLineRange(line: 2)), in: Self.previewSession())
+        memory.retain(sessions: [Self.previewSession()])
+        let document = await Self.opened()
+        memory.setEditor(document, for: Self.text)
+        #expect(document.selection == EditorSelection(location: 4, length: 3))
+        document.close()
+    }
 }

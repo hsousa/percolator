@@ -113,6 +113,31 @@ public final class SceneViewMemory {
         focusedEditors.first { $0.session == session && $0.document.host != nil }
     }
 
+    /// Each shown preview tab's editor (#1227, the Mac's `SceneModel.setEditor`): an agent's range goes to it.
+    private var editors: [PreviewTabID: EditorDocument] = [:]
+    /// An agent's range for a text tab whose editor isn't up: handed over in `setEditor`, dropped with the tab or host.
+    private var pendingEditorReveals: [PreviewTabID: EditorLineRange] = [:]
+
+    /// `tab`'s view holds `document` now; a range parked for the tab goes to it.
+    public func setEditor(_ document: EditorDocument, for tab: PreviewTabID) {
+        editors[tab] = document
+        if let range = pendingEditorReveals.removeValue(forKey: tab) { document.reveal(range) }
+    }
+
+    /// `document` left its tab (a newer one for the tab stays).
+    public func removeEditor(_ document: EditorDocument, for tab: PreviewTabID) {
+        if editors[tab] === document { editors[tab] = nil }
+    }
+
+    /// A `layout.revealed` (#1174) this window took (`ClientSceneState.reveal` selected its tab): its range goes to the
+    /// preview tab's editor, at once when it is up, else parked for the tab's next one. An image or PDF parks nothing.
+    public func revealSelection(of reveal: LayoutRevealParams, in session: Session) {
+        guard let range = reveal.selection, case .preview(let tab) = reveal.surface else { return }
+        if let editor = editors[tab] { return editor.reveal(range) }
+        let path = session.previewTabs?.first { $0.id == tab }?.path
+        if let path, FilePreviewPresentation.opensEditor(path: path) { pendingEditorReveals[tab] = range }
+    }
+
     /// The window shows `host` now: another host than before drops everything (its ids are another daemon's). The first
     /// one keeps what was made before it was reported (a restored selection draws first; nothing redraws on a drop here).
     public func show(host: HostRef?) {
@@ -125,6 +150,8 @@ public final class SceneViewMemory {
         surfaces.removeAll()
         tasksModels.removeAll()
         focusedEditors.removeAll()
+        // `editors` stays: each view removes its own (host-qualified ids), and a new host's may register before this.
+        pendingEditorReveals.removeAll()
     }
 
     private var hasShownHost = false
@@ -136,5 +163,7 @@ public final class SceneViewMemory {
         let agents = Set(sessions.flatMap(\.agents).map(\.id))
         surfaces.retain(agents: agents)
         tasksModels = tasksModels.filter { agents.contains($0.key) }
+        let tabs = Set(sessions.flatMap { $0.previewTabs ?? [] }.map(\.id))
+        pendingEditorReveals = pendingEditorReveals.filter { tabs.contains($0.key) }
     }
 }

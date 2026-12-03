@@ -1,1 +1,0 @@
-NEW ios: Agents open localhost, LAN and tailnet pages in the browser without asking you to approve each site; the Browser sites settings pane is gone. (#1240)

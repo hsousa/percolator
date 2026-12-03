@@ -251,6 +251,8 @@ import Testing
     final class LaunchctlLog: Sendable {
         private let calls = Mutex<[[String]]>([])
         var all: [[String]] { calls.withLock { $0 } }
+        /// The calls that start or restart the job (not the `print` that checks on it afterwards).
+        var kicks: [[String]] { all.filter { $0.first == "kickstart" } }
         func record(_ arguments: [String]) { calls.withLock { $0.append(arguments) } }
     }
 
@@ -261,8 +263,8 @@ import Testing
             options: normalLaunch(), service: service, hosts: HostScopeFixtures.hosts(), launchctl: { log.record($0); return 0 }
         )
         model.start()
-        #expect(await HostScopeFixtures.eventually { log.all.count == 1 })
-        #expect(log.all == [["kickstart", "gui/\(getuid())/\(DaemonIdentity.label)"]])
+        #expect(await HostScopeFixtures.eventually { log.kicks.count == 1 })
+        #expect(log.kicks == [["kickstart", "gui/\(getuid())/\(DaemonIdentity.label)"]])
         await model.hosts.stopAll()
     }
 
@@ -372,7 +374,7 @@ import Testing
 
     private func startModel(
         connector: any DaemonConnecting, service: DaemonLauncherTests.FakeService = DaemonLauncherTests.FakeService(.enabled),
-        launchctl: @escaping @Sendable ([String]) async -> Int32
+        launchctl: @escaping @Sendable ([String]) async -> LaunchctlResult
     ) -> AppModel {
         AppModel(
             options: normalLaunch(), service: service,
@@ -385,7 +387,7 @@ import Testing
         let model = startModel(connector: ComesUp(true), launchctl: { log.record($0); return 0 })
         model.startRetrySleep = settlingSleep(model)
         await model.startDaemon()
-        #expect(log.all == [Self.kickstart])
+        #expect(log.kicks == [Self.kickstart])
         #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
         #expect(!model.isStartingDaemon)
         #expect(!model.startDaemonFailed)
@@ -400,12 +402,12 @@ import Testing
         let model = startModel(connector: connector, launchctl: { arguments in
             log.record(arguments)
             // The old daemon has exited by the third ask: launchd starts the new one.
-            if log.all.count == 3 { connector.isUp = true }
+            if log.kicks.count == 3 { connector.isUp = true }
             return 0
         })
         model.startRetrySleep = settlingSleep(model)
         await model.startDaemon()
-        #expect(log.all == [Self.kickstart, Self.kickstart, Self.kickstart])
+        #expect(log.kicks == [Self.kickstart, Self.kickstart, Self.kickstart])
         #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
         #expect(!model.startDaemonFailed)
         #expect(!model.isStartingDaemon)
@@ -430,7 +432,7 @@ import Testing
             }
         }
         await model.startDaemon()
-        #expect(log.all.count == 2)
+        #expect(log.kicks.count == 2)
         #expect(model.store.connection == .connected(daemonVersion: "test-mac"))
         #expect(!model.startDaemonFailed)
         await model.hosts.stopAll()
@@ -442,7 +444,7 @@ import Testing
         let model = startModel(connector: connector, launchctl: { log.record($0); return 0 })
         model.startRetrySleep = settlingSleep(model)
         await model.startDaemon()
-        #expect(log.all.count == AppModel.startAttempts)
+        #expect(log.kicks.count == AppModel.startAttempts)
         #expect(model.startDaemonFailed)
         #expect(!model.isStartingDaemon)
         let banner = ConnectionBannerModel(
@@ -468,7 +470,7 @@ import Testing
         #expect(await HostScopeFixtures.eventually { sleep.pending(AppModel.startRetryInterval) == 1 })
         #expect(model.isStartingDaemon)
         await model.startDaemon()
-        #expect(log.all.count == 1)
+        #expect(log.kicks.count == 1)
         #expect(sleep.pending(AppModel.startRetryInterval) == 1)
         first.cancel()
         await first.value
@@ -478,7 +480,7 @@ import Testing
 
     @Test func aStartDaemonWhoseJobIsMissingRegistersItThenReconnects() async {
         let service = DaemonLauncherTests.FakeService(.notRegistered)
-        let model = startModel(connector: ComesUp(true), service: service, launchctl: { _ in 113 })
+        let model = startModel(connector: ComesUp(true), service: service, launchctl: DaemonLauncherTests.kickstartFailsUntilRegistered)
         model.startRetrySleep = settlingSleep(model)
         await model.startDaemon()
         #expect(service.registerCalls == 1)
@@ -494,9 +496,54 @@ import Testing
         let model = startModel(connector: ComesUp(), service: service, launchctl: { log.record($0); return 113 })
         model.startRetrySleep = settlingSleep(model)
         await model.startDaemon()
-        #expect(log.all.count == 1)
+        #expect(log.kicks.count == 1)
         #expect(model.launchState == .requiresApproval)
         #expect(!model.startDaemonFailed)
+        await model.hosts.stopAll()
+    }
+
+    // MARK: Stale or missing job (#1242)
+
+    @Test func openingTheAppRepairsAnEnabledServiceWhoseJobIsMissing() async {
+        let launchd = DaemonLauncherTests.FakeLaunchd(.missing)
+        let service = DaemonLauncherTests.RepairingService(launchd)
+        let model = AppModel(
+            options: normalLaunch(), service: service, hosts: HostScopeFixtures.hosts(), launchctl: { await launchd.run($0) }
+        )
+        model.start()
+        await model.daemonStart?.value
+        #expect(service.inner.unregisterCalls == 1)
+        #expect(service.inner.registerCalls == 1)
+        #expect(model.launchState == .enabled)
+        await model.hosts.stopAll()
+    }
+
+    /// A repair at launch that didn't take: the banner says so and offers Login Items; Start Daemon is a new attempt,
+    /// so it may repair once more, but never loops.
+    @Test func aFailedRepairShowsInTheBannerAndStartDaemonTriesOnceMore() async {
+        let launchd = DaemonLauncherTests.FakeLaunchd(.spawnFailing, afterRepair: .spawnFailing)
+        let service = DaemonLauncherTests.RepairingService(launchd)
+        let connector = ComesUp()
+        let model = AppModel(
+            options: normalLaunch(), service: service, hosts: HostScopeFixtures.hosts(local: connector),
+            launchctl: { await launchd.run($0) }
+        )
+        model.start()
+        await model.daemonStart?.value
+        #expect(model.launchState == .repairFailed)
+        let banner = ConnectionBannerModel(
+            connection: model.store.connection, mismatch: nil, awaitingReplace: false, mismatchPersists: false,
+            launchState: model.launchState, canReplace: true, app: ConnectionBannerModelTests.app
+        )
+        #expect(banner.action == .openSettings)
+        model.startRetrySleep = settlingSleep(model)
+        await model.startDaemon()
+        #expect(service.inner.unregisterCalls == 2)
+        #expect(model.launchState == .repairFailed)
+        // The person turned it off and on in Login Items: once This Mac connects, the failure is gone.
+        connector.isUp = true
+        await model.store.restart()
+        #expect(await HostScopeFixtures.eventually { model.launchState == .enabled })
         await model.hosts.stopAll()
     }
 

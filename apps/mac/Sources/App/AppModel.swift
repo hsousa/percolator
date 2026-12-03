@@ -168,7 +168,7 @@ final class AppModel {
         connector: (any DaemonConnecting)? = nil,
         hosts: HostsStore? = nil,
         replacer: (any DaemonReplacing)? = nil,
-        launchctl: (@Sendable ([String]) async -> Int32)? = nil,
+        launchctl: (@Sendable ([String]) async -> LaunchctlResult)? = nil,
         defaults: UserDefaults? = nil
     ) {
         self.options = options
@@ -770,6 +770,8 @@ final class AppModel {
         isStartingDaemon = true
         startDaemonFailed = false
         defer { isStartingDaemon = false }
+        // A new attempt: a broken job may be repaired once more (never again within this attempt's retries).
+        launcher.allowRepair()
         await launcher.start()
         await store.restart()
         guard launcher.state == .enabled else { return }
@@ -796,13 +798,16 @@ final class AppModel {
         startDaemonFailed = true
     }
 
-    /// Clears `startDaemonFailed` once This Mac connects, for the app's lifetime.
+    /// Clears `startDaemonFailed`, and a failed job repair (#1242), once This Mac connects, for the app's lifetime.
     private func followStartFailure() {
         let store = local.store
         Task { [weak self] in
             for await connection in Observations({ store.connection }) {
                 guard let self else { return }
-                if case .connected = connection { startDaemonFailed = false }
+                if case .connected = connection {
+                    startDaemonFailed = false
+                    launcher?.daemonConnected()
+                }
             }
         }
     }

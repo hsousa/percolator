@@ -43,6 +43,15 @@ struct ConnectionBannerModel: Equatable {
                 showsSpinner: false, action: nil, confirmationMessage: nil
             )
             return
+        case .repairFailed?:
+            // Only System Settings can clear a launchd job the app's own unregister + register left broken (#1242).
+            self.init(
+                message: String(
+                    localized: "The background service won't start. Turn Percolator off and on in System Settings → Login Items."
+                ),
+                showsSpinner: false, action: .openSettings, confirmationMessage: nil
+            )
+            return
         case .enabled?, nil:
             break
         }

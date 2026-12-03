@@ -161,6 +161,16 @@ import Testing
         #expect(banner.action == nil)
     }
 
+    /// #1242: launchd's job stayed broken after the app re-registered it; the person's fix is the Login Items toggle.
+    @Test func aFailedRepairSaysWhatToDoAndOpensLoginItems() {
+        let banner = model(connection: .reconnecting(attempt: 1), mismatch: false, launchState: .repairFailed)
+        #expect(
+            banner.message == "The background service won't start. Turn Percolator off and on in System Settings → Login Items."
+        )
+        #expect(!banner.showsSpinner)
+        #expect(banner.action == .openSettings)
+    }
+
     @Test func reconnectingSpins() {
         for state in [DaemonLauncher.State.enabled, nil] {
             let banner = model(connection: .reconnecting(attempt: 2), mismatch: false, launchState: state)

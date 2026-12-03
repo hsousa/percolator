@@ -130,6 +130,37 @@ import Testing
         #expect(rig.contents(file) == "ab")
     }
 
+    /// #1225: the bytes landed but the stat after them failed. Reported saved, and the daemon's own write is never merged
+    /// back as an outside change (`a` -> `abb`); the next save re-reads the stamp and still lands.
+    @Test func aWriteWhoseFinalStatFailsIsSavedAndNeverMergedBack() async throws {
+        let rig = try Rig(writer: { url, text, bom, expected in
+            EditorDisk.write(url, text: text, bom: bom, expected: expected) { _, _ in
+                errno = EIO
+                return -1
+            }
+        })
+        defer { rig.temp.remove() }
+        let file = try rig.write("a.txt", "a")
+        let hold = try await rig.open(file)
+        let bufferID = try #require(hold.opened.buffer?.bufferID)
+        var pushes = try #require(hold.pushes).makeAsyncIterator()
+        _ = try await rig.edit(hold, base: 0, [TextOp(offset: 1, length: 0, text: "b")])
+        await rig.passDebounce()
+        let saved = await Self.nextSaved(&pushes)
+        #expect(saved?.revision == 1)
+        #expect(saved?.failure == nil)
+        #expect(rig.contents(file) == "ab")
+
+        // The FSEvent for its own write: nothing to merge.
+        await rig.editors.checkDisk(bufferID: bufferID)
+        #expect(await rig.editors.text(of: bufferID) == "ab")
+
+        _ = try await rig.edit(hold, base: 1, [TextOp(offset: 2, length: 0, text: "c")])
+        await rig.passDebounce()
+        #expect(await pollUntil { rig.contents(file) == "abc" })
+        #expect(await rig.editors.text(of: bufferID) == "abc")
+    }
+
     @Test func aMergedDiskChangeWithNothingUnsavedIsOnDisk() async throws {
         let rig = try Rig()
         defer { rig.temp.remove() }

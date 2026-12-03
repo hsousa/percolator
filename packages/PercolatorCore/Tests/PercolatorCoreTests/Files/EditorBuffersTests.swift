@@ -20,7 +20,7 @@ import Testing
 
         init(
             beforeSave: (@Sendable () async -> Void)? = nil,
-            writer: @escaping @Sendable (URL, String, Bool, String?) -> EditorDisk.Written = EditorDisk.write(_:text:bom:expected:)
+            writer: @escaping @Sendable (URL, String, Bool, String?) -> EditorDisk.Written = { EditorDisk.write($0, text: $1, bom: $2, expected: $3) }
         ) throws {
             temp = try TempDir()
             root = temp.url.canonicalized

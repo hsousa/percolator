@@ -132,7 +132,7 @@ actor EditorBuffers {
     /// `writer` and `beforeSave` are test seams (a failing volume, a write held mid-flush).
     init(
         clock: any Clock<Duration> = ContinuousClock(), debounce: Duration = EditorBuffers.debounce, followers: FileFollowers = FileFollowers(),
-        writer: @escaping @Sendable (URL, String, Bool, String?) -> EditorDisk.Written = EditorDisk.write(_:text:bom:expected:),
+        writer: @escaping @Sendable (URL, String, Bool, String?) -> EditorDisk.Written = { EditorDisk.write($0, text: $1, bom: $2, expected: $3) },
         beforeSave: (@Sendable () async -> Void)? = nil
     ) {
         self.clock = clock

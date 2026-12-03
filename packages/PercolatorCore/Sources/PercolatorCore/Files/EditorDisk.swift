@@ -16,7 +16,8 @@ enum EditorDisk {
     }
 
     enum Written: Sendable, Equatable {
-        case written(stamp: String)
+        /// `stamp` nil: landed, but the file couldn't be stat'ed after (the next read or write re-stamps it).
+        case written(stamp: String?)
         /// The file isn't the one last read (another writer, a rename-over): read it first.
         case changed
         /// Missing, or no longer a regular file.
@@ -80,8 +81,10 @@ enum EditorDisk {
     }
 
     /// Writes `text` (with the BOM when `bom`) over the file in place, only if it is still the regular file stamped
-    /// `expected`; then truncates to the new length. Never creates the file.
-    static func write(_ url: URL, text: String, bom withBOM: Bool, expected: String?) -> Written {
+    /// `expected`; then truncates to the new length. Never creates the file. `finalStat` (tests) stamps the written file.
+    static func write(
+        _ url: URL, text: String, bom withBOM: Bool, expected: String?, finalStat: (Int32, inout stat) -> Int32 = { fstat($0, &$1) }
+    ) -> Written {
         var descriptor: Int32
         repeat {
             descriptor = Darwin.open(url.path(percentEncoded: false), O_WRONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
@@ -110,8 +113,9 @@ enum EditorDisk {
             written += count
         }
         guard ftruncate(descriptor, off_t(bytes.count)) == 0 else { return failed(errno, descriptor) }
-        guard fstat(descriptor, &info) == 0 else { return .failed(errno, stamp: nil) }
-        return .written(stamp: FileReader.stamp(info))
+        // The bytes are on disk: never `.failed` from here (#1225: the buffer would keep the old stamp and merge its own
+        // write back as an outside change). No stamp = unknown: the next read re-stamps it and finds its own text.
+        return .written(stamp: finalStat(descriptor, &info) == 0 ? FileReader.stamp(info) : nil)
     }
 
     /// `editor.saveCopy` (#1175): `text` (with the BOM when `bom`) as a new file at `url` (mode 0666 less the umask). An

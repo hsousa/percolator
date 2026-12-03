@@ -359,6 +359,27 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `changedFiles` (#441): left changed in the project's checkout, uncommitted: README.md (committed) modified, the
+    /// others new, each long enough to fill a card.
+    @Test func changedFilesAreLeftUncommittedInTheCheckout() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", changedFiles: ["README.md", "Sources/App/main.swift"]))
+        let daemon = try #require(await fleet.daemon(info.id))
+        let repo = await daemon.home.appending(path: "repos/app")
+        let readme = try String(contentsOf: repo.appending(path: "README.md"), encoding: .utf8)
+        #expect(readme.hasPrefix("# app\n") && readme.count > "# app\n".count)
+        let added = try String(contentsOf: repo.appending(path: "Sources/App/main.swift"), encoding: .utf8)
+        #expect(added.split(separator: "\n").count >= FixtureSpec.changedFileLines)
+        // Nothing committed: HEAD still holds only README.md as made.
+        let (client, _) = try await DaemonClient.connect(socketPath: await daemon.socket, clientKind: .test)
+        let (summary, _) = try await client.follow(diff: try #require(SessionID(string: info.sessions[0].id)), scope: .session)
+        #expect(Set(summary.files.map(\.path)) == ["README.md", "Sources/App/main.swift"])
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `turnInEverySession` (#796): every live session's agent has run the turn, not only the root's (a session switch
     /// between two transcripts), its prompt naming the session (which transcript shows tells them apart); without it the
     /// later sessions start empty.

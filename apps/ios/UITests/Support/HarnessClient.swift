@@ -30,6 +30,9 @@ struct FixtureSpec: Encodable {
     }
     /// #559: the daemon asks before any public site, so `HarnessClient.browserOpen` prompts.
     var browserAsks = false
+    /// #441: paths left changed, uncommitted, in the project's checkout (`README.md` modified, others added): the home
+    /// session's diff (worktree sessions see none).
+    var changedFiles: [String] = []
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

@@ -176,6 +176,15 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.started == [FixtureSpec(project: "app", folders: ["other"])])
     }
 
+    /// #441: files left changed (uncommitted) in the project's checkout, so its sessions have a diff.
+    @Test func changedFilesAreDecoded() async {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"project":"app","changedFiles":["README.md","Sources/App/main.swift"]}"#.utf8)
+        let response = await HarnessRouter(fixtures: fixtures).handle(HarnessRequest(method: "POST", path: "/daemons", body: body))
+        #expect(response.status == 200)
+        #expect(await fixtures.started == [FixtureSpec(project: "app", changedFiles: ["README.md", "Sources/App/main.swift"])])
+    }
+
     /// #708: a running build/test job in the root session's checkout; lines default to none.
     @Test func aSlotJobIsDecoded() async {
         let fixtures = FakeFixtures()
@@ -210,6 +219,12 @@ private struct Boom: Error, CustomStringConvertible {
         // A folder is a new directory beside the projects: a valid name, once, never a project's.
         #"{"folders":["../x"]}"#, #"{"folders":["a","a"]}"#, #"{"folders":["demo"]}"#,
         #"{"group":{"name":"W","projects":["a"]},"folders":["a"]}"#, #"{"folders":["a","b","c","d","e"]}"#,
+        // #441: a changed file is a relative path of valid names, each once, inside the checkout (never `.git`).
+        #"{"changedFiles":["../x"]}"#, #"{"changedFiles":["/etc/x"]}"#, #"{"changedFiles":["a","a"]}"#,
+        #"{"changedFiles":[".git/config"]}"#, #"{"changedFiles":["a//b"]}"#, #"{"changedFiles":[""]}"#,
+        // A file can't also be a folder: another changed path's, or the committed README.md.
+        #"{"changedFiles":["a","a/b"]}"#, #"{"changedFiles":["a/b","a"]}"#, #"{"changedFiles":["README.md/x"]}"#,
+        "{\"changedFiles\":[\((0 ... FixtureSpec.maxChangedFiles).map { "\"f\($0)\"" }.joined(separator: ","))]}",
         // #708: a queued job needs a label of 1-64 characters and at most `SlotJob.maxLines` lines.
         #"{"slotJob":{"label":"","lines":[]}}"#, "{\"slotJob\":{\"label\":\"\(String(repeating: "x", count: 65))\"}}",
         "{\"slotJob\":{\"label\":\"build\",\"lines\":[\(Array(repeating: "\"l\"", count: 201).joined(separator: ","))]}}",

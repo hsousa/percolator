@@ -136,10 +136,21 @@ struct SessionWorkspace: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926) and preview (#1173) surfaces; every other surface
-    /// is a placeholder until its iOS twin lands (#437-#443).
+    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173) and diff (#441) surfaces; every
+    /// other surface is a placeholder until its iOS twin lands (#437-#443).
     @ViewBuilder private func surface(_ surface: Surface?) -> some View {
-        if case .preview(let id)? = surface {
+        if case .diff? = surface {
+            if let scope, scope.store === host.store {
+                DiffTab(
+                    session: session, scope: scope, state: state, isCompact: isCompact,
+                    openFile: { [actions] path in Task { await actions.openPreview(path: path) } }
+                )
+                // Another session's (or scope's) diff is a new view: its own leases.
+                .id(DiffTabKey(scope: ObjectIdentifier(scope), session: session.id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .preview(let id)? = surface {
             if let scope, scope.store === host.store {
                 PreviewTab(
                     tabID: id, session: session, scope: scope, memory: memory, textOptions: textOptions,
@@ -260,6 +271,11 @@ struct SessionWorkspace: View {
     private struct SimulatorTabKey: Hashable {
         let scope: ObjectIdentifier
         let tab: SimulatorTabID
+    }
+
+    private struct DiffTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let session: SessionID
     }
 
     private struct PreviewTabKey: Hashable {

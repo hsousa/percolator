@@ -1,0 +1,1 @@
+NEW ios: A Diff tab shows the session's changes as file cards: pick Session, Uncommitted or a commit, jump to a file from the navigator (a sheet on iPhone), mark files Viewed, wrap lines, and open a file in its preview tab. (#441)

@@ -6,12 +6,17 @@ import Foundation
 /// stays top-level. `archived` (#892): later session names archived once made (a project page's history). `fakeClaudeTurn`
 /// (#982): `claude` is the recorded fake (`fake-claude`) and the root session's agent has run that turn (`FakeTurn`).
 /// `folders` (#1084): git repos made beside the project's, never added (Add Project has something to add).
+/// `changedFiles` (#441): paths left changed, uncommitted, in the project's checkout: the root session's diff (worktree
+/// sessions see none).
 /// `browserAsks` (#559): the daemon asks before any public site (`browser.publicSites: ask`), so the agent's open
 /// (`POST /daemons/<id>/browser-open`) prompts. Missing keys take the defaults.
 public struct FixtureSpec: Codable, Equatable, Sendable {
     public static let maxSessions = 8
     public static let maxGroupProjects = 4
     public static let maxFolders = 4
+    public static let maxChangedFiles = 40
+    /// How many lines each changed file gets (a card taller than a phone's screen when wrapped).
+    public static let changedFileLines = 40
 
     public struct Group: Codable, Equatable, Sendable {
         public var name: String
@@ -31,6 +36,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// #796: `fakeClaudeTurn` runs in every live session, not only the root one (a switch between two transcripts).
     public var turnInEverySession: Bool
     public var folders: [String]
+    /// #441: paths left changed in the project's (root session's) checkout, uncommitted (`README.md` modified, any other
+    /// path added).
+    public var changedFiles: [String]
     /// #708: a running job in the daemon's build/test queue, in the root session's checkout (`FixtureInfo.slotJobID`).
     public var slotJob: SlotJob?
 
@@ -120,8 +128,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
-        browserAsks: Bool = false
+        browserAsks: Bool = false, changedFiles: [String] = []
     ) {
+        self.changedFiles = changedFiles
         self.slotJob = slotJob
         self.folders = folders
         self.browserAsks = browserAsks
@@ -142,6 +151,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         fakeClaudeTurn = try container.decodeIfPresent(FakeTurn.self, forKey: .fakeClaudeTurn)
         turnInEverySession = try container.decodeIfPresent(Bool.self, forKey: .turnInEverySession) ?? false
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
+        changedFiles = try container.decodeIfPresent([String].self, forKey: .changedFiles) ?? []
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
         browserAsks = try container.decodeIfPresent(Bool.self, forKey: .browserAsks) ?? false
     }
@@ -172,7 +182,24 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             guard (1...64).contains(slotJob.label.count) else { return "slotJob label: 1-64 characters" }
             guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
         }
-        return foldersProblem
+        return foldersProblem ?? changedFilesProblem
+    }
+
+    /// Changed files: 0...`maxChangedFiles` relative paths, each once, every component a valid name (never
+    /// absolute, `..` or `.git`: no component starts with `.`), none under another changed file or README.md.
+    private var changedFilesProblem: String? {
+        guard changedFiles.count <= Self.maxChangedFiles else { return "changedFiles: 0...\(Self.maxChangedFiles) paths" }
+        guard Set(changedFiles).count == changedFiles.count else { return "changedFiles: duplicate paths" }
+        for path in changedFiles {
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            if let reason = parts.lazy.compactMap(Self.nameProblem).first { return "changed file \"\(path)\": \(reason)" }
+        }
+        // Each path is a file: never the folder of another, nor under the committed README.md.
+        let files = Set(changedFiles + ["README.md"])
+        for path in changedFiles where files.contains(where: { path.hasPrefix($0 + "/") }) {
+            return "changed file \"\(path)\": under another file"
+        }
+        return nil
     }
 
     /// Folders: 0...`maxFolders` new names, each once, none a project's.

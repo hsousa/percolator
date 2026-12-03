@@ -42,6 +42,8 @@ public final class WorkspaceViewState {
     public var startsOnNewTab = false
     public var errorMessage: String?
     public var confirmingClose: TabCloseConfirmation?
+    /// The window's review of the session's diff (#441: scope, Viewed, collapse, Wrap Lines); nil until its Diff tab shows.
+    public var diffReview: DiffReviewState?
 
     public init() {}
 }

@@ -16,6 +16,9 @@ struct DiffCardHeader: View {
     let onToggle: (Bool) -> Void
     let onViewed: @MainActor @Sendable (Bool) -> Void
     let onOpen: (() -> Void)?
+    /// Copies the file's path (compact long-press menu); nil: no such row.
+    var onCopyPath: (() -> Void)?
+    var layout: DiffSurfaceLayout = .standard
 
     var body: some View {
         HStack(spacing: Spacing.s) {
@@ -42,7 +45,7 @@ struct DiffCardHeader: View {
                 .fontWeight(.semibold)
                 .lineLimit(1)
                 .layoutPriority(2)
-            if let folder = DiffPresentation.folder(of: file.path) {
+            if layout.showsFolder, let folder = DiffPresentation.folder(of: file.path) {
                 Text(verbatim: folder)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -70,10 +73,10 @@ struct DiffCardHeader: View {
             Toggle(isOn: Binding(get: { isViewed }, set: onViewed)) {
                 Text("Viewed", bundle: .module).font(.caption)
             }
-            .checkboxToggleStyle()
+            .viewedToggleStyle(layout: layout)
             .fixedSize()
             .accessibilityIdentifier("diff-card-viewed-\(file.path)")
-            if let onOpen {
+            if let onOpen, layout.showsOpen(collapsed: isCollapsed) {
                 Button(action: onOpen) {
                     Image(systemName: "arrow.up.forward.square")
                 }
@@ -83,13 +86,81 @@ struct DiffCardHeader: View {
                 .accessibilityIdentifier("diff-card-open-\(file.path)")
             }
         }
-        .font(.callout)
+        .font(layout == .compact ? .body : .callout)
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
+        .frame(minHeight: layout.headerMinHeight)
+        .modifier(CompactHeader(enabled: layout == .compact, onTap: { if canExpand { onToggle(false) } }, items: { menu }))
         .background(.background)
         .opacity(isViewed ? 0.75 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("diff-card-\(file.path)")
+    }
+
+    /// The compact long-press menu (`DiffCardMenu`).
+    @ViewBuilder private var menu: some View {
+        ForEach(DiffCardMenu.items(isViewed: isViewed, canOpen: onOpen != nil, canCopyPath: onCopyPath != nil), id: \.self) { item in
+            switch item {
+            case .open:
+                Button { onOpen?() } label: { Label { Text("Open in Preview", bundle: .module) } icon: { Image(systemName: "arrow.up.forward.square") } }
+            case .markViewed:
+                Button { onViewed(true) } label: { Label { Text("Mark as Viewed", bundle: .module) } icon: { Image(systemName: "checkmark.square") } }
+            case .markNotViewed:
+                Button { onViewed(false) } label: { Label { Text("Mark as Not Viewed", bundle: .module) } icon: { Image(systemName: "square") } }
+            case .copyPath:
+                Button { onCopyPath?() } label: { Label { Text("Copy Path", bundle: .module) } icon: { Image(systemName: "doc.on.doc") } }
+            }
+        }
+    }
+}
+
+/// Compact only: the whole header is the touch target (its own buttons take their taps first) and has a long-press
+/// menu. Elsewhere nothing: a Mac header's blank space must not swallow the click that focuses the cards.
+private struct CompactHeader<Items: View>: ViewModifier {
+    let enabled: Bool
+    let onTap: () -> Void
+    @ViewBuilder let items: () -> Items
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.contentShape(Rectangle()).onTapGesture(perform: onTap).contextMenu { items() }
+        } else {
+            content
+        }
+    }
+}
+
+/// Viewed: a checkbox on the Mac; on iOS (no checkbox style, a switch is too big for a header) a square that ticks,
+/// labelled only where there is room.
+struct DiffViewedToggleStyle: ToggleStyle {
+    let layout: DiffSurfaceLayout
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(spacing: Spacing.xs) {
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(configuration.isOn ? Color.accentColor : .secondary)
+                    .imageScale(.large)
+                if layout == .standard { configuration.label }
+            }
+            .frame(minWidth: layout.headerMinHeight, minHeight: layout.headerMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+extension View {
+    /// The Viewed checkbox: `.checkbox` on the Mac, `DiffViewedToggleStyle` on iOS.
+    @ViewBuilder func viewedToggleStyle(layout: DiffSurfaceLayout) -> some View {
+        #if os(macOS)
+        checkboxToggleStyle()
+        #else
+        toggleStyle(DiffViewedToggleStyle(layout: layout))
+        #endif
     }
 }
 

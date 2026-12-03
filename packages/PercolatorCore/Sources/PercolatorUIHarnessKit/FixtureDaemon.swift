@@ -234,10 +234,23 @@ actor FixtureDaemon {
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
         let repo = try await makeRepo(spec.project, files: spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:])
+        try Self.leaveChanged(spec.changedFiles, in: repo)
         for name in spec.folders { _ = try await makeRepo(name) }
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
             return try await self.populate(client, spec: spec, repo: repo, remotePort: remotePort)
+        }
+    }
+
+    /// `paths` changed in `repo`'s working tree, uncommitted (#441): an existing file (README.md) gets lines appended, any
+    /// other path is made with `FixtureSpec.changedFileLines` lines.
+    static func leaveChanged(_ paths: [String], in repo: URL) throws {
+        for path in paths {
+            let file = repo.appending(path: path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let existing = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            let lines = (1 ... FixtureSpec.changedFileLines).map { "// Line \($0) of \(path), changed by the fixture." }
+            try Data((existing + lines.joined(separator: "\n") + "\n").utf8).write(to: file)
         }
     }
 

@@ -139,6 +139,21 @@ import Testing
         #expect(navigator.minX < 1 && navigator.width >= 200 && navigator.width <= 320)
     }
 
+    /// Compact width (#441): the navigator is a sheet, so even shown by hand in a wide surface only the cards are laid out,
+    /// across the whole width.
+    @Test func aCompactSurfaceLaysOutOnlyTheCards() async throws {
+        let session = start([Self.summary("a.txt"), Self.summary("Sources/b.txt")])
+        defer { Task { await session.stop() } }
+        var review = DiffReviewState(layout: .compact)
+        review.navigatorShown = true
+        let view = DiffSurfaceView(source: session, state: .constant(review), layout: .compact)
+        let (host, window) = await render(view, width: 1_000, height: 500) { _ in session.files["a.txt"] != nil }
+        defer { window.close() }
+        let outer = scrollViews(in: host).map { $0.convert($0.bounds, to: host) }.filter { $0.height >= 400 }
+        #expect(outer.count == 1)
+        #expect((outer.first?.minX ?? 99) < 1 && (outer.first?.width ?? 0) >= 999)
+    }
+
     @MainActor final class Targets {
         var asked: [String] = []
     }

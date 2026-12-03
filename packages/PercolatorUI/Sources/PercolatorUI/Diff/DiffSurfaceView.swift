@@ -9,9 +9,12 @@ public struct DiffSurfaceView: View {
     public struct Actions {
         /// Opens a changed file (session-relative path) in a Preview tab; nil: no Open button.
         public var openFile: ((String) -> Void)?
+        /// Copies a changed file's path (the compact card menu, #441); nil: no Copy Path.
+        public var copyPath: ((String) -> Void)?
 
-        public init(openFile: ((String) -> Void)? = nil) {
+        public init(openFile: ((String) -> Void)? = nil, copyPath: ((String) -> Void)? = nil) {
             self.openFile = openFile
+            self.copyPath = copyPath
         }
     }
 
@@ -32,21 +35,25 @@ public struct DiffSurfaceView: View {
     let actions: Actions
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
+    let layout: DiffSurfaceLayout
     /// Used when the caller passes no `state` (previews, layout tests).
     @State private var ownState = DiffReviewState()
     private let externalState: Binding<DiffReviewState>?
     @State private var restore = FocusRestoreOnce()
     @State private var width: CGFloat = 0
     @State private var spy = DiffSpy()
+    /// The compact navigator sheet is up.
+    @State private var showsNavigatorSheet = false
     @FocusState private var cardsFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `state`: the window's review state for this session (its `scope` is what the menu picks; the host shows that
-    /// scope's `source`); nil keeps it in the view.
+    /// scope's `source`); nil keeps it in the view. `layout`: `.compact` at an iPhone's width (#441).
     public init(
         source: any DiffSource, scopes: Scopes? = nil, state: Binding<DiffReviewState>? = nil, actions: Actions = Actions(),
-        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil
+        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil, layout: DiffSurfaceLayout = .standard
     ) {
+        self.layout = layout
         self.source = source
         self.scopes = scopes
         externalState = state
@@ -97,13 +104,18 @@ public struct DiffSurfaceView: View {
             let tree = DiffTree(files: files)
             let order = tree.filePaths
             let byPath = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            let nextNotViewed = { reveal(state.wrappedValue.nextNotViewed(after: spy.current, order: order, files: files)) }
             VStack(spacing: 0) {
-                DiffBar(
-                    files: files, base: source.summary?.base, scopes: scopes, state: state, width: width,
-                    onNextNotViewed: { reveal(state.wrappedValue.nextNotViewed(after: spy.current, order: order, files: files)) }
-                )
+                if layout == .compact {
+                    DiffCompactBar(
+                        files: files, scopes: scopes, state: state,
+                        onShowFiles: { showsNavigatorSheet = true }, onNextNotViewed: nextNotViewed
+                    )
+                } else {
+                    DiffBar(files: files, base: source.summary?.base, scopes: scopes, state: state, width: width, onNextNotViewed: nextNotViewed)
+                }
                 Divider()
-                let mode = state.wrappedValue.navigatorMode(width: width)
+                let mode = state.wrappedValue.navigatorMode(width: width, layout: layout)
                 // One structure for every mode: the cards keep their identity (and scroll position) when the navigator
                 // comes, goes or switches between beside and over them.
                 HStack(spacing: 0) {
@@ -128,6 +140,12 @@ public struct DiffSurfaceView: View {
             .onChange(of: files, initial: true) { _, current in
                 state.wrappedValue.prune(keeping: current)
                 spy.keep(Set(current.map(\.path)))
+            }
+            .sheet(isPresented: $showsNavigatorSheet) {
+                DiffNavigatorSheet(tree: tree, files: files, state: state, current: spy.current) { path in
+                    state.wrappedValue.pickInSheet(path)
+                    showsNavigatorSheet = false
+                }
             }
         }
     }
@@ -237,7 +255,9 @@ public struct DiffSurfaceView: View {
                 onViewed: { viewed in
                     withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { state.wrappedValue.setViewed(file, viewed) }
                 },
-                onOpen: actions.openFile.map { open in { open(file.path) } }
+                onOpen: actions.openFile.map { open in { open(file.path) } },
+                onCopyPath: actions.copyPath.map { copy in { copy(file.path) } },
+                layout: layout
             )
             .clipShape(Self.headerShape(radius: radius, collapsed: collapsed))
             .overlay { Self.headerShape(radius: radius, collapsed: collapsed).strokeBorder(.separator) }

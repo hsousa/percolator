@@ -120,6 +120,27 @@ import Testing
         #expect(memory.surfaces.state(for: W.core) !== core)
     }
 
+    /// #441: a session's diff review (Viewed, collapse, scope, Wrap Lines) is the window's, kept while another session
+    /// shows and dropped with its session or host.
+    @Test func aSessionsDiffReviewStaysUntilItOrItsHostIsGone() {
+        let memory = SceneViewMemory()
+        memory.show(host: .local)
+        let a = Self.session("a", agents: [W.core])
+        let b = Self.session("b", agents: [Self.other])
+        var review = DiffReviewState(layout: .compact)
+        review.scope = .uncommitted
+        memory.workspace(for: a.id).diffReview = review
+        #expect(memory.workspace(for: b.id).diffReview == nil)
+        #expect(memory.workspace(for: a.id).diffReview == review)
+
+        memory.retain(sessions: [b])
+        #expect(memory.workspace(for: a.id).diffReview == nil)
+
+        memory.workspace(for: b.id).diffReview = review
+        memory.show(host: HostRef(rawValue: "remote:abc")!)
+        #expect(memory.workspace(for: b.id).diffReview == nil)
+    }
+
     // MARK: Active editor (#1173)
 
     private static func document() -> EditorDocument {

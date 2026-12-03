@@ -80,28 +80,28 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(element(app, "workspace.section.side").exists)
     }
 
-    /// The live compact <-> regular switch: regular shows Diff (side) in the secondary column beside main's Agent, back to
-    /// compact still shows Diff. The detail's toolbar buttons don't take taps under `debug.sizeClass` on an iPhone (the
+    /// The live compact <-> regular switch: regular shows Files (side) in the secondary column beside main's Agent, back to
+    /// compact still shows Files. The detail's toolbar buttons don't take taps under `debug.sizeClass` on an iPhone (the
     /// forced split overlays the detail): the column toggle is covered by `WorkspacePresentationTests` + a manual check.
     func testRegularWidthShowsTheSecondaryColumn() async throws {
         let app = try await openFeature()
         openTabs(app)
         element(app, "workspace.newTab").tap()
-        XCTAssertTrue(element(app, "workspace.newTab.kind.diff").waitForExistence(timeout: 5))
-        element(app, "workspace.newTab.kind.diff").tap()
+        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
+        element(app, "workspace.newTab.kind.files").tap()
         let placeholder = element(app, "workspace.placeholder")
-        XCTAssertTrue(waitForLabel(placeholder, containing: "Diff tabs"))
+        XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"))
 
         let toggleSize = app.buttons["debug.sizeClass"]
         toggleSize.tap()
         let secondary = element(app, "workspace.secondary")
         XCTAssertTrue(secondary.waitForExistence(timeout: 10), "no secondary column at regular width")
-        XCTAssertTrue(secondary.descendants(matching: .any)["workspace.placeholder"].label.contains("Diff tabs"))
+        XCTAssertTrue(secondary.descendants(matching: .any)["workspace.placeholder"].label.contains("Files tabs"))
         XCTAssertEqual(element(app, "workspace.secondary.toggle").label, "Hide Side Column")
 
         toggleSize.tap()
         XCTAssertTrue(secondary.waitForNonExistence(timeout: 10))
-        XCTAssertTrue(waitForLabel(placeholder, containing: "Diff tabs"), "compact lost the shown tab")
+        XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"), "compact lost the shown tab")
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {

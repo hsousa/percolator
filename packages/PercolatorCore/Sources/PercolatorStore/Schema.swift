@@ -9,7 +9,13 @@ enum Schema {
         migrator.registerMigration("2-host-stores", migrate: hostStores)
         migrator.registerMigration("3-state", migrate: state)
         migrator.registerMigration("4-agent-logs", migrate: agentLogs)
+        migrator.registerMigration("5-drop-browser-grants", migrate: dropBrowserGrants)
         return migrator
+    }
+
+    /// Browser site approval is gone (#1240, ADR 0039): its saved Allow/Deny decisions go with it.
+    private static func dropBrowserGrants(_ db: Database) throws {
+        try db.execute(sql: "DROP TABLE IF EXISTS browserGrant")
     }
 
     /// The host-level stores (#1003): one JSON-per-entity table each (`EntityTable`).

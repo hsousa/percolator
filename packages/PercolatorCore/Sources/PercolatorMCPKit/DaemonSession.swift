@@ -336,26 +336,9 @@ public actor DaemonSession: ToolContext {
         }
     }
 
-    /// A daemon refusal as a tool error: the message verbatim, except the browser site gate (#321), whose text is fixed
-    /// advice around the site name (one `safeLine`; nothing else page-derived reaches the agent).
+    /// A daemon refusal as a tool error: the message verbatim, with its code.
     static func toolError(for refusal: ProtocolError) -> ToolError {
-        let line = BrowserPage.safeLine(refusal.message)
-        switch refusal.code {
-        case .siteDenied:
-            let suffix = " is blocked for this project"
-            let site = line.hasSuffix(suffix) ? String(line.dropLast(suffix.count)) : nil
-            return ToolError("\(line); ask the user to allow it in Percolator", gate: .denied(site: site))
-        case .approvalRequired:
-            if line.hasPrefix("Approve "), line.hasSuffix(" in Percolator") {
-                let site = String(line.dropFirst("Approve ".count).dropLast(" in Percolator".count))
-                return ToolError("\(line), then retry", gate: .approvalRequired(site: site))
-            }
-            return ToolError("\(line); approve it in Percolator, then retry", gate: .approvalRequired(site: nil))
-        case .invalidRequest where refusal.message.hasPrefix("Too many pending approvals"):
-            return ToolError(refusal.message, gate: .tooManyPending)
-        default:
-            return ToolError(refusal.message, code: refusal.code)
-        }
+        ToolError(refusal.message, code: refusal.code)
     }
 
     /// The open connection, or a new one (one connect at a time, shared by concurrent callers).

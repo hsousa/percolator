@@ -24,14 +24,14 @@ public protocol RequestHandling: Sendable {
     /// `DaemonServer` calls this one. The default refuses an unverified caller every `browser.*` request (fails closed)
     /// and forwards the rest without the flag; a handler wrapping another must forward it.
     func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response
-    /// Events a connection that just said hello needs to catch up on, sent to it alone before the live stream (pending
-    /// browser approvals, #321). Taken after the welcome snapshot, so an end the snapshot reflects isn't replayed.
+    /// Events a connection that just said hello needs to catch up on, sent to it alone before the live stream (held
+    /// messages). Taken after the welcome snapshot, so an end the snapshot reflects isn't replayed.
     func pendingNotices(scope: ToolScope?) async -> [Event]
     /// Whether `request` is the person's alone right now (ADR 0005, #490): nil = open. The default is
     /// `PersonOnly.candidate` (every listed kind, either direction: fails closed); a handler wrapping another forwards it.
     func personOnly(_ request: Request) async -> PersonOnly?
     /// The connection is closing: its requests may still be in flight, and the server waits for them next. End what they
-    /// wait on that only this connection could still want (an unverified caller's browser site prompts, #547).
+    /// wait on that only this connection could still want.
     func connectionClosing(_ connection: UUID) async
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
@@ -159,13 +159,7 @@ public struct RequestHandler: RequestHandling {
     public func pendingNotices(scope: ToolScope?) async -> [Event] {
         guard scope == nil else { return [] }
         // Pending spawn plans ride the sessions themselves (`Session.plan`, #1069).
-        let held = (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
-        guard let browser else { return held }
-        return await browser.pendingApprovals().map { .browserApprovalRequested($0) } + held
-    }
-
-    public func connectionClosing(_ connection: UUID) async {
-        await browser?.callerClosing(connection)
+        return (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
     }
 
     public func connectionEnded(_ connection: UUID) async {
@@ -768,8 +762,8 @@ public struct RequestHandler: RequestHandling {
 
     /// Browser host tab requests (#319). A tool (scoped) connection is the agent (`allowsBrowser` let only
     /// navigate/back/forward/reload of its own session's tabs through). An `unverified` local caller (ADR 0007, #520) acts
-    /// as an agent: navigation and input with agent origin, video and viewing after the site gate; the inspector and
-    /// prompt answers are refused. Every other connection is the person.
+    /// as an agent: navigation and input with agent origin; the inspector and native prompt answers are refused. Every
+    /// other connection is the person.
     private func handleBrowserLive(
         _ request: Request, isTool: Bool, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
@@ -781,13 +775,11 @@ public struct RequestHandler: RequestHandling {
         if unverified, request.isBrowserPersonsAlone { return .failure(Self.personRequired(request)) }
         guard let browser else { return .failure(ProtocolError(code: .browserUnavailable, message: "The browser isn't available")) }
         let origin: BrowserNavigationOrigin = isTool || unverified ? .agent : .person
-        // #547: an unverified caller's site prompts name it and its answers are its connection's alone.
-        let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
         switch request {
-        case .browserNavigate(let params): try await browser.navigate(try await resolvingPath(params), origin: origin, caller: caller)
-        case .browserBack(let target): try await browser.back(target, origin: origin, caller: caller)
-        case .browserForward(let target): try await browser.forward(target, origin: origin, caller: caller)
-        case .browserReload(let target): try await browser.reload(target, origin: origin, caller: caller)
+        case .browserNavigate(let params): try await browser.navigate(try await resolvingPath(params), origin: origin)
+        case .browserBack(let target): try await browser.back(target, origin: origin)
+        case .browserForward(let target): try await browser.forward(target, origin: origin)
+        case .browserReload(let target): try await browser.reload(target, origin: origin)
         case .browserGeometry(let params): return .browserViewport(try await browser.geometry(params))
         case .browserInput(let params):
             // Exactly one form (#317): local `args` or a viewer's `remote`.
@@ -796,16 +788,14 @@ public struct RequestHandler: RequestHandling {
             }
             if let remote = params.remote {
                 guard !isTool else { return .failure(ProtocolError(code: .invalidRequest, message: "Remote input is a viewer's")) }
-                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface, origin: origin, caller: caller) {
+                if let selection = try await browser.remoteInput(params.tabID, remote, surface: params.surface, origin: origin) {
                     return .browserSelection(selection)
                 }
             } else {
-                try await browser.input(params, origin: origin, caller: caller)
+                try await browser.input(params, origin: origin)
             }
         case .browserMediaAttach(let params):
             guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
-            // #520: watching the page is acting on its site. Gated at attach only (a later navigation keeps the stream).
-            if unverified { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil, caller: caller) }
             return .browserMedia(try await browser.attachMedia(params, connection: connection))
         case .browserMediaDetach(let params):
             guard let connection, !isTool else { return .failure(Self.viewersOnly(request)) }
@@ -814,8 +804,6 @@ public struct RequestHandler: RequestHandling {
         case .browserControl(let target): try await browser.control(target)
         case .browserViewerAttach(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
-            // #520: a viewer hears the page's menus, file choosers and permission prompts.
-            if unverified, params.attached { try await browser.authorizeAgent(tab: params.tabID, targetURL: nil, caller: caller) }
             try await browser.attachViewer(params, connection: connection)
         case .browserNativeAnswer(let params):
             guard let connection, !isRemote, !isTool else { return .failure(Self.localViewersOnly(request)) }
@@ -833,8 +821,6 @@ public struct RequestHandler: RequestHandling {
     private func handleBrowser(
         _ request: Request, isTool: Bool, unverified: Bool, connection: UUID?, isRemote: Bool
     ) async throws -> Response {
-        // #547: an unverified caller's prompts and answers are its connection's; without one it can't have any.
-        if unverified, connection == nil { return .failure(Self.personRequired(request)) }
         switch request {
         case .browserOpen(var params):
             // `path` (ADR 0022): a local file opens as its `file://` page, for agents and the person on any client alike.
@@ -842,9 +828,6 @@ public struct RequestHandler: RequestHandling {
                 params.url = try await browserFileURL(path: path, url: params.url, session: params.sessionID)
                 params.path = nil
             }
-            // An agent's (or unverified caller's, #520) URL is gated like any navigation (the person's `browser.open` never is).
-            let caller: BrowserCaller = if unverified, let connection { .unverified(connection) } else { .agent }
-            if isTool || unverified { try await browser?.authorizeAgentOpen(session: params.sessionID, url: params.url, caller: caller) }
             let tab = try await manager.openBrowser(params)
             if isTool || unverified { await browser?.markAgentOpened(tab) }
             return .browserTab(tab)
@@ -857,21 +840,20 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// `browserSites.*` (#321): the person's list/revoke/answer. A tool scope never reaches them (the allowlist denies them
-    /// first; this is the second line).
+    /// `browserSites.*`: the person's clear. List/revoke/answer are 26.1 clients' site approval (#321, gone since
+    /// #1240): answered as if nothing were saved or pending until the protocol floor passes them (ADR 0036). A tool scope
+    /// never reaches them (the allowlist denies them first; this is the second line).
     private func handleBrowserSites(_ request: Request, isTool: Bool) async throws -> Response {
         guard !isTool else { return .failure(Self.personOnly(request)) }
-        guard let browser else { return .failure(BrowserService.unavailable) }
         switch request {
-        case .browserSitesList(let params):
-            return .browserSiteGrants(await browser.listGrants(project: params.project))
-        case .browserSitesRevoke(let params):
-            await browser.revokeGrant(project: params.project, site: params.site)
+        case .browserSitesList:
+            return .browserSiteGrants(BrowserSiteGrantList(grants: [], persisted: true))
+        case .browserSitesRevoke:
             return .accepted
-        case .browserSitesAnswer(let params):
-            try await browser.answerApproval(params)
-            return .accepted
+        case .browserSitesAnswer:
+            return .failure(ProtocolError(code: .notFound, message: "Approval is no longer pending"))
         case .browserSitesClear(let params):
+            guard let browser else { return .failure(BrowserService.unavailable) }
             try await browser.clearSiteData(project: params.project, site: params.site)
             return .accepted
         default:
@@ -879,7 +861,7 @@ public struct RequestHandler: RequestHandling {
         }
     }
 
-    /// #321: site approval is the person's (a tool scope is the agent being approved).
+    /// #321: the sites' stored data is the person's.
     static func personOnly(_ request: Request) -> ProtocolError {
         ProtocolError(code: .invalidRequest, message: "\(request.method) is for the person")
     }

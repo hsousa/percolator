@@ -15,7 +15,7 @@ extension NotificationKindGroup {
 
     public func detail(locale: Locale = .current) -> String {
         switch self {
-        case .needsYou: String(localized: "Approvals, questions and sites to allow.", bundle: #bundle, locale: locale)
+        case .needsYou: String(localized: "Approvals and questions.", bundle: #bundle, locale: locale)
         case .finished: String(localized: "A turn ended, or an agent reported done, blocked, failed or a hand-off.", bundle: #bundle, locale: locale)
         case .limits: String(localized: "A usage limit was reached or reset.", bundle: #bundle, locale: locale)
         case .terminal: String(localized: "A terminal rang its bell or asked for attention.", bundle: #bundle, locale: locale)

@@ -1,10 +1,10 @@
 import Foundation
 import PercolatorProtocol
 
-/// Clearing a site's stored data (#321): the person's `browserSites.clear`.
+/// Clearing a site's stored data (#321): the person's `browserSites.clear` (the browser tab's Clear cookies and storage).
 extension BrowserService {
     /// Clears cookies and storage of `site` (a canonical site: `PublicSuffix.site(forHost:)` or `PrivateHost.key` of itself, else `invalidRequest`
-    /// with no host traffic). Grants stay; this is not a revoke. Person-only (`RequestHandler` refuses tools).
+    /// with no host traffic). Person-only (`RequestHandler` refuses tools).
     ///
     /// One host op, `site.clear{site}` (no tab): the host clears the cookies of the site and its subdomains and the
     /// http/https storage of `<site>` and `www.<site>` (per origin, default ports; storage of other subdomains is NOT
@@ -17,8 +17,8 @@ extension BrowserService {
     /// this site", never "all site data": storage is `<site>` and `www.<site>` default-port http/https only, cookies cover
     /// every subdomain. A lost host, `stop` or a cancelled caller is `browserUnavailable` (as for any host op).
     func clearSiteData(project: String, site: String) async throws {
-        _ = project // grants are per project, stored data is the browser profile's
-        // A private approval's site is an exact host (ADR 0024), narrower than its registrable site.
+        _ = project // stored data is the browser profile's, shared by every project
+        // A private host's site is the exact host (ADR 0024), narrower than its registrable site.
         guard PublicSuffix.site(forHost: site) == site || PrivateHost.key(forHost: site) == site else {
             throw ProtocolError(code: .invalidRequest, message: "\(site) isn't a site")
         }

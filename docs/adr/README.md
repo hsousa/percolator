@@ -27,7 +27,7 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0021](0021-client-minted-pending-agent-attachments.md) New Session stages attachments under a client-minted core agent id (#901)
 - [0022](0022-local-files-in-browser-tabs.md) Local files open in browser tabs as file:// pages (#929)
 - [0023](0023-spawn-budget-is-one-total.md) The spawn budget is one total, set in Settings; supersedes the budget shape of 0012 (#940); superseded by 0032
-- [0024](0024-agent-private-network-pages.md) Agents open private-network pages behind site approval (#958)
+- [0024](0024-agent-private-network-pages.md) Agents open private-network pages behind site approval (#958); approval superseded by 0039
 - [0025](0025-remote-access-listens-on-networks.md) Remote access listens on allowed networks (tailscale or subnets), re-resolved on network change; no All Networks in the UI (#967)
 - [0026](0026-daemon-database.md) One daemon database (SQLite via GRDB); conversations from the live stream only; no terminal hand-off (#890)
 - [0027](0027-per-checkout-simulators.md) Each checkout gets its own simulators; the xcodebuild shim rewrites name destinations to them (#1007)
@@ -42,3 +42,4 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0036](0036-protocol-compatibility-window.md) Peers accept a window of protocol versions (`current` + `minimumPeer`, `ProtocolFeature` gates, shims, 90-day floor); Mac and iOS release independently; replaces exact match (#1142)
 - [0037](0037-agents-read-the-hosts-conversation-history.md) Agent tools search and read every session's conversation history on their host (live + archived), daemon-rendered capped excerpts; global `agent.historyAccess` host|project|off; supersedes 0012's no-transcript-reads (#1150)
 - [0038](0038-daemon-owned-editor-buffers.md) Editing files in the preview tab: daemon-owned buffers, sequenced OT ops (Protocol), autosave in place, person-only writes in the 0004 read scope with an outside-workspace unlock, native TextKit 2 (#385)
+- [0039](0039-agents-use-every-site-without-approval.md) Agents use every browser site without approval; no site gate, grants or `browser.publicSites`; host private-network isolation stays; supersedes 0024's approval, amends 0007 (#1240)

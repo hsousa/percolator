@@ -10,8 +10,8 @@ import PercolatorProtocol
 /// one on demand (`test`). Read `docs/internals/push.md` before changing the payload, hints,
 /// filters or the clear sequence.
 actor PushSender {
-    /// Sessions, projects, pending site approvals and the hub seq they reflect.
-    typealias Seed = @Sendable () async -> (sessions: [Session], projects: [Project], sites: [BrowserApprovalRequest], seq: UInt64)
+    /// Sessions, projects and the hub seq they reflect.
+    typealias Seed = @Sendable () async -> (sessions: [Session], projects: [Project], seq: UInt64)
 
     /// A device a notification went to, as registered when it went.
     struct Target: Sendable, Equatable {
@@ -56,8 +56,6 @@ actor PushSender {
 
     private var sessions: [SessionID: Session] = [:]
     private var projectNames: [ProjectID: String] = [:]
-    /// Pending browser site approvals: request id → session.
-    private var siteRequests: [String: SessionID] = [:]
     private var pushed: [String: Pushed] = [:]
     /// `pushed` ids, oldest first (bounded by `maxTracked`).
     private var pushOrder: [String] = []
@@ -360,10 +358,9 @@ actor PushSender {
         _ = await post(target.relay, path: "/clear", body: ClearBody(id: target.relayID, payload: payload.base64EncodedString()))
     }
 
-    /// Sessions waiting on the person: a pending request or a pending site approval.
+    /// Sessions waiting on the person: a pending request.
     private var needsYouCount: Int {
-        let sites = Set(siteRequests.values)
-        return sessions.values.count { $0.status != .archived && ($0.firstPendingRequest != nil || sites.contains($0.id)) }
+        sessions.values.count { $0.status != .archived && $0.firstPendingRequest != nil }
     }
 
     // MARK: - HTTP
@@ -448,7 +445,6 @@ actor PushSender {
             guard !Task.isCancelled else { return }
             sessions = Dictionary(seeded.sessions.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             projectNames = Dictionary(seeded.projects.map { ($0.id, $0.name) }, uniquingKeysWith: { _, last in last })
-            siteRequests = Dictionary(seeded.sites.map { ($0.id, $0.sessionID) }, uniquingKeysWith: { _, last in last })
             // What changed in a gap: anything pushed for a session now gone, archived, read or answered resolves.
             resolve(pushed.filter { isResolved($0.value, by: sessions[$0.value.sessionID]) }.map(\.key))
             markApplied(seeded.seq)
@@ -476,18 +472,13 @@ actor PushSender {
             let gone = Set(sessions.values.filter { $0.projectID == removal.projectID }.map(\.id))
             sessions = sessions.filter { !gone.contains($0.key) }
             resolve(pushed.filter { gone.contains($0.value.sessionID) }.map(\.key))
-        case .browserApprovalRequested(let request):
-            siteRequests[request.id] = request.sessionID
-        case .browserApprovalResolved(let id):
-            guard let sessionID = siteRequests.removeValue(forKey: id), !siteRequests.values.contains(sessionID) else { return }
-            resolve(pushed.filter { $0.value.sessionID == sessionID && $0.value.kind == .browserApproval }.map(\.key))
         default:
             break
         }
     }
 
     /// Whether `session` (nil = gone) shows `record` resolved: archived or gone, read since (`unread` cleared by
-    /// `session.markSeen` or a new turn), its waiting request answered, or no site approval left for a site notification.
+    /// `session.markSeen` or a new turn) or its waiting request answered.
     /// A state, never an edge: a re-seed after a gap reads it the same.
     private func isResolved(_ record: Pushed, by session: Session?) -> Bool {
         guard let session, session.status != .archived else { return true }
@@ -496,8 +487,6 @@ actor PushSender {
         case .waiting:
             guard let requestID = record.requestID else { return session.status != .waiting }
             return session.firstPendingRequest?.request.requestID != requestID
-        case .browserApproval:
-            return !siteRequests.values.contains(session.id)
         default:
             return false
         }

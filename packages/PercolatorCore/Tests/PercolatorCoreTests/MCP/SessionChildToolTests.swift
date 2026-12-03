@@ -218,6 +218,5 @@ import PercolatorProtocol
     @Test func aToolErrorsCodeIsNotPartOfItsEquality() {
         #expect(ToolError("x", code: .branchUnmerged) == ToolError("x"))
         #expect(ToolError("x") != ToolError("y"))
-        #expect(ToolError("x", gate: .tooManyPending) != ToolError("x"))
     }
 }

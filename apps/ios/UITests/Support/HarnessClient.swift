@@ -28,8 +28,6 @@ struct FixtureSpec: Encodable {
         var label: String
         var lines: [String] = []
     }
-    /// #559: the daemon asks before any public site, so `HarnessClient.browserOpen` prompts.
-    var browserAsks = false
     /// #441: paths left changed, uncommitted, in the project's checkout (`README.md` modified, others added): the home
     /// session's diff (worktree sessions see none).
     var changedFiles: [String] = []
@@ -86,16 +84,6 @@ struct Fixture: Decodable {
     var slotJobID: String?
 }
 
-/// The daemon's answer to an agent's `browser.open` (`FixtureBrowserOutcome`, #559).
-struct BrowserOutcome: Decodable, Equatable {
-    /// `opened` or `refused`.
-    var outcome: String
-    /// The refusal's `ProtocolError.Code` (`siteDenied`, ...).
-    var code: String?
-    /// The refusal's message.
-    var message: String?
-}
-
 /// How a person-only request ended (`FixturePersonOutcome`, #1141).
 struct PersonOutcome: Decodable, Equatable {
     /// `accepted` or `refused`.
@@ -147,18 +135,6 @@ struct HarnessClient {
         request.httpMethod = "DELETE"
         request.timeoutInterval = 60
         _ = try await send(request, expecting: 204)
-    }
-
-    /// The fixture's root agent opens `url` in `session` (#559). Returns once the daemon answers: for an undecided site,
-    /// after the person's answer in the app, so start it unstructured.
-    func browserOpen(_ fixture: Fixture, session: String, url: String) async throws -> BrowserOutcome {
-        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/browser-open"))
-        request.httpMethod = "POST"
-        request.httpBody = try JSONEncoder().encode(["session": session, "url": url])
-        // The prompt waits for the person (the test's tap).
-        request.timeoutInterval = 120
-        let data = try await send(request, expecting: 200)
-        return try JSONDecoder().decode(BrowserOutcome.self, from: data)
     }
 
     /// Sends `text` to `session`'s agent (#438); returns once the daemon took it (the turn runs on).

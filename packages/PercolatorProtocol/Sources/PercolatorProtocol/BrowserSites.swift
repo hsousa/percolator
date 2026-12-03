@@ -1,7 +1,7 @@
 import Foundation
 
-/// Per-project browser site approval (77, #321). A project's grants are `site` (host, lowercase) -> decision; a site the
-/// project has no grant for asks the person (`browser.approval`) when an agent's browser tool first touches it.
+/// Per-project browser site approval (77, #321): retired by #1240 (ADR 0039). Daemons never ask, save or publish any of it;
+/// the types stay for 26.1 peers inside the protocol window (ADR 0036). Only `browserSites.clear` is live.
 public enum BrowserSiteDecision: String, Codable, Hashable, Sendable {
     case allow, deny
 }

@@ -34,8 +34,6 @@ public struct HarnessResponse: Equatable, Sendable {
 /// - `POST /daemons/demo` (`DemoSceneOptions` JSON, empty body = all on) → 200 `DemoSceneInfo` (#1182); 400 bad body;
 ///   500 seed failed
 /// - `DELETE /daemons/<id>` → 204; 404 unknown id
-/// - `POST /daemons/<id>/browser-open` (`FixtureBrowserOpen` JSON) → 200 `FixtureBrowserOutcome` once the daemon
-///   answers (after the person's answer to its prompt, #559); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/prompt` (`FixturePrompt` JSON) → 204 once the session's agent took it (#438: a turn started
 ///   after the app is linked, whose pushes are live only); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/person-gate` → 204 once the fixture's daemon runs again with the person-only gate on, on the
@@ -74,8 +72,6 @@ public struct HarnessRouter: Sendable {
         case ("DELETE", 2, "daemons"):
             let id = String(parts[1])
             return await fixtures.stop(id) ? HarnessResponse(status: 204) : .error(404, "no fixture \(id)")
-        case ("POST", 3, "daemons") where parts[2] == "browser-open":
-            return await browserOpen(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "prompt":
             return await prompt(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "person-gate":
@@ -86,7 +82,7 @@ public struct HarnessRouter: Sendable {
             return await readFile(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "preview-open":
             return await openPreview(String(parts[1]), request.body)
-        case (_, 3, "daemons") where ["browser-open", "prompt", "person-gate", "person-ask", "file", "preview-open"].contains(parts[2]):
+        case (_, 3, "daemons") where ["prompt", "person-gate", "person-ask", "file", "preview-open"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
@@ -98,22 +94,6 @@ public struct HarnessRouter: Sendable {
             return .error(405, "\(request.method) \(path)")
         default:
             return .error(404, "no route \(request.method) \(path)")
-        }
-    }
-
-    private func browserOpen(_ id: String, _ body: Data) async -> HarnessResponse {
-        let open: FixtureBrowserOpen
-        do {
-            open = try JSONDecoder().decode(FixtureBrowserOpen.self, from: body)
-        } catch {
-            return .error(400, "invalid browser-open JSON: \(error)")
-        }
-        if let problem = open.problem { return .error(400, problem) }
-        do {
-            guard let outcome = try await fixtures.browserOpen(id, open) else { return .error(404, "no fixture \(id)") }
-            return HarnessResponse(status: 200, body: try JSONEncoder().encode(outcome))
-        } catch {
-            return .error(500, String(describing: error))
         }
     }
 

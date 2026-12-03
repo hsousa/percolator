@@ -26,10 +26,6 @@ extension AttachmentStore {
     func isolatedQueueLabel() -> String { currentQueueLabel() }
 }
 
-extension BrowserGrantStore {
-    func isolatedQueueLabel() -> String { currentQueueLabel() }
-}
-
 extension DeviceStore {
     func isolatedQueueLabel() -> String { currentQueueLabel() }
 }
@@ -149,8 +145,6 @@ extension ShellEnvironment {
         #expect(await accounts.isolatedQueueLabel() == AccountStore.queueLabel)
         let attachments = AttachmentStore(paths: paths, host: ManagerFixture.host)
         #expect(await attachments.isolatedQueueLabel() == AttachmentStore.queueLabel)
-        let grants = BrowserGrantStore(database: database)
-        #expect(await grants.isolatedQueueLabel() == BrowserGrantStore.queueLabel)
         let devices = DeviceStore(database: database)
         #expect(await devices.isolatedQueueLabel() == DeviceStore.queueLabel)
         let remembered = RememberedProjects(database: database)

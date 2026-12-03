@@ -54,9 +54,6 @@
 - `setBrowserAppearance(tab:appearance:)` (v79): plain request (nil clears); the stored value arrives with `session.upserted`.
 - `BrowserTabModel` geometry/input queue/context changes, inspector surface (#417, #418): read `docs/internals/client.md` Browser tab model before changing them. Native UI refusal = `.dismiss` for every kind (never `.allow(false)`: DENY sticks to the origin; only the person's Deny).
 
-## Browser site approval (#321)
-- Read `docs/internals/client.md` Browser site approval before changing `pendingBrowserApprovals`, `answerBrowserApproval` or the site grant requests.
-
 ## Person verification (#561)
 - `DaemonStore.isUnverified` = the link's `Welcome.unverified` (false when stopped). `SocketConnector` with a `personTicket` source: an unverified welcome is closed and connected ONCE more with a fresh ticket (second answer stands); each nil-ticket reason logged (`dev.percolator.client`/`person`). `PersonVerification` = ONE wording (`refusal`, `banner`); `AgentSession.failure` maps `personRequired` to `refusal`.
 
@@ -64,7 +61,7 @@
 - Held messages (#701, `DaemonStore+HeldMessages.swift`): `heldMessages` = `session.messageHeld` by id minus `.resolved`, before the seq guard, reset by `adopt`; `answerHeldMessage(id, release:)` through `answerPending`.
 
 ## Person approvals (#492, ADR 0005; `DaemonStore+PersonApprovals.swift`)
-- `pendingPersonApprovals` = `person.approval` by id minus `.resolved`, applied before the seq guard (hello replay), reset by `adopt`: same rules as `pendingBrowserApprovals`. `answerPersonApproval(id, allow:)` = same remove/restore rules: both go through `answerPending` (`DaemonStore+PendingAnswers.swift`), own in-flight sets. `PendingRoutes.requestHost`/`takeHost` = host-only one-shot (a person approval click). No `NotificationKind`: clients notify from the list (PercolatorUI `PersonApprovalNotifier`).
+- `pendingPersonApprovals` = `person.approval` by id minus `.resolved`, applied before the seq guard (hello replay), reset by `adopt`: `answerPersonApproval(id, allow:)` removes the row at once, restores it on failure (not on `notFound`, a `resolved` meanwhile or a link change): both go through `answerPending` (`DaemonStore+PendingAnswers.swift`), own in-flight sets. `PendingRoutes.requestHost`/`takeHost` = host-only one-shot (a person approval click). No `NotificationKind`: clients notify from the list (PercolatorUI `PersonApprovalNotifier`).
 
 ## Browser media, Simulator (#289, #290, #317, #348, #351)
 - `SimulatorDevice.ownedBySession` comes only with `simulator.list`: a pushed state must be re-marked (`SimulatorSession.refreshOwnership`).

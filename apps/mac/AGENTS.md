@@ -57,7 +57,6 @@ Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper)
 - Toast Save… (#392): `NSSavePanel` as a sheet on the clicked window (`NSApp.currentEvent?.window ?? keyWindow`), never free-standing when a window exists (it opened unseen); toast + `now()` taken and held busy at the click, before the task.
 - Quarantine (#536): a file written from remote bytes needs `FileQuarantine.for(host.connection).apply`; switch never a host setting. Read `docs/internals/mac-app.md` first.
 - Notifications: `NotificationController` (PercolatorUI) = the ONE `notificationEvents` consumer; `viewing` = session in the key window of the active app; `-UITesting` uses the Null center.
-- Site approval notification (#321): identifier `<host>|<session>|site` (never change: delivered ones must still match), retracted once no approval is pending. Read `docs/internals/mac-app.md` before changing it.
 - Agent reveal (#67; rule: Client AGENTS.md): each window's `SceneSideEffects` iterates its shown host store's `layoutReveals()` (task keyed host+store) → `SceneModel.reveal`. Never raise/activate a window or switch its session. `LayoutRevealUITests` sends `layout.reveal` via `ToolConnectionHelper.send`.
 - #632/#633: no body reads `scene.state` (only `ScenePersistence`) or slot `snapshot`: rows `slots.status(for:)`, `scene.isSelected`; views `SceneModel` cells (new field: `project(from:)`; read-once values: `unobservedState`). Budgets: `store.setHostSetting`.
 - #634: workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`; actions read the store). Agent surface inputs: PercolatorUI `AgentSurfaceInputs` (both apps); closures only in `AgentSurfaceHost`. Pinned: `WorkspaceBodyRunTests`. ADR 0016: agent state `scene.surfaceState(for:)`; no `.id` on `AgentTab` (`AgentTabTarget`).
@@ -67,9 +66,8 @@ Dirs: `Sources`, `MenuBar` (target `PercolatorMenuBar`), `Shared` (app + helper)
 - Project page (#892, ADR 0020): header = `SceneSelection.project` -> `ProjectPage` (Overview / Settings; `projectPageTabs` per window, not restored); project settings live only there (a stored `.settings` tab points to it). No project home (#893): every session is an ordinary row, a project may have none (header alone). History table: `ArchivedHistorySection` (ids `<prefix>-history…`).
 - Session naming pane: all edits through `SessionNamingPaneModel.write(for:)` (mirrors daemon limits); built-ins `apple`/`cheapest` toggled, never removed.
 
-## Browser site approval (#321)
-- Sheet buttons arm 1 s after each appearance, Return = Deny, Escape ignored; one window presents a request (others rely on the notification). Clear = "cookies and storage", never "all site data".
-- Read `docs/internals/mac-app.md` before changing the site or person (#492) approval sheet or its window, the unverified banner, Settings > Browser sites, or the remote inspector.
+## Person approval (#492)
+- Read `docs/internals/mac-app.md` before changing the person approval sheet or its window, the unverified banner or the remote inspector.
 
 ## Release (#114, #264, #207)
 - `scripts/release.sh mac`: read `docs/releasing.md` first. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~5 min).

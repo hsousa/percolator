@@ -61,26 +61,7 @@ enum BrowserPage {
     ) async throws -> JSONValue {
         let answer = try await context.browserCDP(
             tab: tab, method: "Runtime.evaluate", params: evaluateParams(expression, userGesture: userGesture), resend: resend)
-        try await refuseOffSite(answer.error, context: context, tab: tab)
         return try value(of: answer).get()
-    }
-
-    /// The host's refusal of a CDP call on a page whose committed main frame isn't the site the daemon authorized (#537):
-    /// the tab hasn't loaded its page yet, or navigated elsewhere.
-    static func isSiteRefusal(_ error: BrowserCdpError) -> Bool {
-        error.code == -32000 && error.message == "page not on the authorized site"
-    }
-
-    /// Throws the site refusal as advice (#1164: an agent read the bare host text as "the tool can't do this" and looked
-    /// elsewhere); any other error is left to the caller. The address is the tab cache's, one safe line.
-    static func refuseOffSite(_ error: BrowserCdpError?, context: any ToolContext, tab: BrowserTabID) async throws {
-        guard let error, isSiteRefusal(error) else { return }
-        let url = (try? await context.browserTabs())?.first { $0.id == tab }?.url
-        let address = url.map { "page address \(safeLine($0))" } ?? "its page"
-        throw ToolError("""
-            \(WorkspaceTab.reference(.browser(tab))) hasn't loaded \(address) yet, or its page moved to another site: while it \
-            loads, browser_wait_for with load; if it moved, browser_navigate back to it.
-            """)
     }
 
     /// One line of page text: control, format and separator characters become spaces, at most `maxLineLength`.
@@ -419,7 +400,6 @@ enum BrowserPage {
     /// One CDP input call, never resent (it may have reached the page); a refused one is a `ToolError`.
     static func input(_ context: any ToolContext, tab: BrowserTabID, _ method: String, _ params: [String: JSONValue]) async throws {
         let answer = try await context.browserCDP(tab: tab, method: method, params: .object(params), resend: false)
-        try await refuseOffSite(answer.error, context: context, tab: tab)
         if let error = answer.error {
             throw ToolError("The browser refused \(method): \(SimulatorFormat.sanitized(error.message, max: 200))")
         }

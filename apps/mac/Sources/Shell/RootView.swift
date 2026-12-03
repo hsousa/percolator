@@ -51,8 +51,6 @@ struct RootView: View {
                 DiskReclaimSheet(model: model) { scene.diskReclaim = nil }
             case .saveCopy(let request):
                 SaveCopySheet(model: request.model, saved: { path in savedCopy(path, of: request) }, cancel: { scene.saveCopy = nil })
-            case .browserApproval(let model):
-                BrowserApprovalSheet(model: model)
             case .personApproval(let model):
                 PersonApprovalSheet(model: model)
             }
@@ -212,10 +210,8 @@ struct RootView: View {
                 case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
                 case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
                 case .addHost: return .addHost
-                // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`); a person approval
-                // and a site approval are never both chosen (a presented one keeps the other waiting; a tie goes to
-                // the person approval).
-                case nil: return personApprovalItem ?? approvalItem
+                // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`).
+                case nil: return personApprovalItem
                 }
             },
             set: { item in
@@ -229,20 +225,6 @@ struct RootView: View {
                 }
             }
         )
-    }
-
-    /// The browser approval this window presents, if it is still pending on the host the window shows.
-    private var approvalItem: WindowSheetItem? {
-        guard let id = scene.browserApprovalID,
-              let request = host.store.pendingBrowserApprovals.first(where: { $0.id == id }) else { return nil }
-        let store = host.store
-        let hostName = host.ref == .local ? nil : app.hosts.connection(for: host.ref)?.name
-        return .browserApproval(scene.approvalModels.model(for: request) {
-            BrowserApprovalSheetModel(
-                request: request, sessionName: store.session(request.sessionID)?.name ?? String(localized: "This session"),
-                hostName: hostName
-            ) { id, answer in try await store.answerBrowserApproval(id, answer) }
-        })
     }
 
     /// The person approval this window presents, if it is still pending on the host the window shows (#492).
@@ -460,10 +442,6 @@ private struct SceneSideEffects: View {
                 let ref = host.ref
                 for await reveal in store.layoutReveals() { scene.reveal(reveal, on: ref, in: store) }
             }
-            // The oldest pending browser approval of the viewed session, once nothing else is up (#321).
-            .onChange(of: approvalChoice, initial: true) { _, id in
-                if scene.browserApprovalID != id { scene.browserApprovalID = id }
-            }
             // The oldest pending person approval of the shown host, in the active window once nothing else is up (#492).
             .onChange(of: personApprovalChoice, initial: true) { _, id in
                 if scene.personApprovalID != id { scene.personApprovalID = id }
@@ -497,22 +475,13 @@ private struct SceneSideEffects: View {
         SceneModel.viewed(active: onScreen, host: host.ref, selected: scene.selectedSessionID, hostState: HostStateModel(host.connection))
     }
 
-    /// The browser approval this window should present (`BrowserApprovalPresentation`).
-    private var approvalChoice: String? {
-        BrowserApprovalPresentation.choose(
-            pending: host.store.pendingBrowserApprovals, current: scene.browserApprovalID, viewing: viewed?.session,
-            // Computed in the same pass as the person choice, which wins: the two are never both chosen.
-            eligible: nothingModalUp && personApprovalChoice == nil, unverified: host.store.isUnverified
-        )
-    }
-
     /// No pairing prompt, trust review, Add Host, alert or dialog (a presented person approval counts) up in this window.
     private var nothingModalUp: Bool {
         scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) == nil && !scene.hasOtherPresentation
     }
 
-    /// Whether this window may take a new person approval now: nothing modal up and no site approval presented.
-    private var personApprovalEligible: Bool { nothingModalUp && scene.browserApprovalID == nil }
+    /// Whether this window may take a new person approval now: nothing modal up.
+    private var personApprovalEligible: Bool { nothingModalUp }
 
     /// The person approval this window should present (`PersonApprovalPresentation`): only from a connected host (a
     /// disconnected host's list is stale until the next Welcome replays it), never one another window presents.
@@ -609,7 +578,6 @@ private enum WindowSheetItem: Identifiable {
     case addHost
     case diskReclaim(DiskReclaimModel)
     case saveCopy(SceneModel.SaveCopyRequest)
-    case browserApproval(BrowserApprovalSheetModel)
     case personApproval(PersonApprovalSheetModel)
 
     var id: String {
@@ -619,7 +587,6 @@ private enum WindowSheetItem: Identifiable {
         case .addHost: "add-host"
         case .diskReclaim(let model): "disk-reclaim-\(model.id)"
         case .saveCopy(let request): "save-copy-\(request.id)"
-        case .browserApproval(let model): "browser-approval-\(model.request.id)"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }
     }

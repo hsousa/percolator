@@ -94,8 +94,7 @@ public enum ErrorMessage {
         case .simulatorNotAttached: String(localized: "The simulator isn't attached here any more. Open it again.", bundle: #bundle)
         case .browserUnavailable: String(localized: "The browser isn't available on that host.", bundle: #bundle)
         case .browserTaken: String(localized: "The person took control of this browser tab. Read the page again, then retry.", bundle: #bundle)
-        case .siteDenied: String(localized: "This site is blocked for the project.", bundle: #bundle)
-        case .approvalRequired: String(localized: "This site needs your approval before an agent can use it.", bundle: #bundle)
+        case .siteDenied, .approvalRequired: String(localized: "That site can't be used.", bundle: #bundle)
         case .conversationStarted:
             String(localized: "This conversation has started, so it can't move to another provider. Start a new session instead.", bundle: #bundle)
         case .fileTooLarge: String(localized: "That file is too large to preview.", bundle: #bundle)

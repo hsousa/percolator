@@ -16,7 +16,7 @@ public enum NotificationKindGroup: String, Codable, CaseIterable, Sendable {
 
     public var kinds: [NotificationKind] {
         switch self {
-        case .needsYou: [.waiting, .browserApproval]
+        case .needsYou: [.waiting, .browserApproval]  // the wire kind stays; an older daemon may still send it
         case .finished: [.finished, .stopped, .reportedDone, .reportedBlocked, .reportedFailed, .reportedHandoff]
         case .limits: [.limitReached, .limitReset]
         case .terminal: [.terminal]

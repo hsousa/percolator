@@ -73,11 +73,9 @@ import Testing
         #expect(stale(delivered, [:]).isEmpty)
     }
 
-    /// Site prompts time out after 30 s and person approvals after 60 s on the host, so anything older is over; the
+    /// Person approvals time out after 60 s on the host, so anything older is over; the
     /// replay of pending ones lands after the Welcome, so younger ones are left to the in-process withdrawal.
-    @Test func sitePromptsAndPersonApprovalsGoOnceOlderThanTheirLifetime() {
-        let site = [Self.delivered("a", live: "site", age: 29, suffix: "|site"), Self.delivered("b", live: "site", age: 30, suffix: "|site")]
-        #expect(stale(site, Self.sessions(Self.session("a"), Self.session("b"))) == [site[1].identifier])
+    @Test func personApprovalsGoOnceOlderThanTheirLifetime() {
         let young = DeliveredNotification(
             identifier: "remote:h-studio|person|p1", userInfo: ["host": Self.studio.rawValue, "personApproval": "p1", "live": "person"],
             date: Self.now.addingTimeInterval(-59))
@@ -85,6 +83,14 @@ import Testing
             identifier: "remote:h-studio|person|p2", userInfo: ["host": Self.studio.rawValue, "personApproval": "p2", "live": "person"],
             date: Self.now.addingTimeInterval(-60))
         #expect(stale([young, old], [:]) == [old.identifier])
+    }
+
+    /// #1240: a 26.1 build's site-approval banner goes at the first connect, however young.
+    @Test func anOlderBuildsSiteBannerIsAlwaysStale() {
+        let site = DeliveredNotification(
+            identifier: "remote:h-studio|ui-h:s1|site", userInfo: ["host": Self.studio.rawValue, "session": "ui-h:s1", "live": "site"],
+            date: Self.now)
+        #expect(stale([site], [:]) == [site.identifier])
     }
 
     @Test func aMalformedLiveNotificationIsLeftAlone() {
@@ -129,28 +135,6 @@ import Testing
         center.deliveredList = [Self.delivered("s", live: "approval", request: "r9")]
         await controller.connected(current)
         #expect(center.removedIdentifiers.isEmpty)
-    }
-
-    /// A site prompt tracked from this process that a connect finds over is forgotten with it: a later snapshot without
-    /// pending sites removes nothing more.
-    @Test func aStaleSitePromptIsForgottenOnceReconciled() async {
-        let center = FakeCenter()
-        let current = Self.sessions(Self.session("s"))
-        let controller = NotificationController(
-            center: center, host: Self.studio, hostName: { "Studio" }, projects: { [] }, sessions: { current },
-            viewing: { [] }, kinds: { [] }, markSeen: { _ in }, now: { Self.now })
-        let site = SessionNotification(
-            sessionID: SessionID(host: Self.host, local: "s"), kind: .browserApproval, sessionName: "s", projectName: "",
-            detail: nil, title: "a.test")
-        await controller.receive(site)
-        controller.sitesChanged([SessionID(host: Self.host, local: "s")])
-        controller.disconnected()
-        let delivered = Self.delivered("s", live: "site", age: 31, suffix: "|site")
-        center.deliveredList = [delivered]
-        await controller.connected(current)
-        #expect(center.removedIdentifiers == [[delivered.identifier]])
-        controller.sitesChanged([])
-        #expect(center.removedIdentifiers == [[delivered.identifier]])
     }
 
     /// Through a store: each link's first connected snapshot reconciles, later snapshots of the link don't.

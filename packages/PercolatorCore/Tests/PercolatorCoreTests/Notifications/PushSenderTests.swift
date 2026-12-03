@@ -75,7 +75,7 @@ final class FakeRelay: PushHTTP {
         /// `source` (held or not) seeds the sender instead of `seed`; then the rig doesn't wait for the sender to settle.
         init(
             _ seed: [Session], registrations: [String: PushRegistration], source: SeedSource? = nil,
-            sites: Locked<[BrowserApprovalRequest]> = Locked([]), hubCapacity: Int = EventHub.defaultCapacity,
+            hubCapacity: Int = EventHub.defaultCapacity,
             gate: any PushRoutingGate = AlwaysAwayGate(), recordedRelayIDs: Locked<[String]> = Locked([])
         ) async {
             let stored = Locked(registrations)
@@ -91,10 +91,9 @@ final class FakeRelay: PushHTTP {
             let sender = PushSender(
                 notifications: notifier, hub: hub,
                 seed: {
-                    let pending = sites.withLock { $0 }
-                    guard let source else { return (seed, [project], pending, hub.lastSeq) }
+                    guard let source else { return (seed, [project], hub.lastSeq) }
                     let seeded = await source.seed(hub: hub)
-                    return (seeded.sessions, [project], pending, seeded.seq)
+                    return (seeded.sessions, [project], seeded.seq)
                 },
                 registrations: { stored.withLock { $0 } },
                 connected: { connected.withLock { $0 } },
@@ -247,22 +246,16 @@ final class FakeRelay: PushHTTP {
         #expect(PushSender.stillWaiting(HostNotification(id: "n", sessionID: Self.session("s").id, kind: .finished), in: Self.session("s")))
     }
 
-    /// Review fix: a read in a hub gap still clears after the re-seed (read is a state, not an edge); pending site
-    /// approvals come from the seed.
-    @Test func aReseedSeesReadsAndPendingSitesFromTheGap() async throws {
+    /// Review fix: a read in a hub gap still clears after the re-seed (read is a state, not an edge).
+    @Test func aReseedSeesReadsFromTheGap() async throws {
         let source = SeedSource([Self.session("s"), Self.session("w")])
-        let request = BrowserApprovalRequest(id: "b1", sessionID: Self.session("w").id, project: "demo", site: "x.com")
-        let sites = Locked([request])
-        let rig = await Rig(
-            [Self.session("s")], registrations: ["d": Self.registration("r")], source: source, sites: sites, hubCapacity: 1)
+        let rig = await Rig([Self.session("s")], registrations: ["d": Self.registration("r")], source: source, hubCapacity: 1)
         await rig.settle()
         await rig.upsert(Self.session("s", unread: true))
         let alert = try Self.open(try #require(await rig.sent("/send", count: 1).first), as: PushAlert.self)
-        #expect(alert.needsYouCount == 1, "the seeded site approval")
-        // A gap: the stream is cut off while the seed is held; meanwhile the session was read and the site answered.
+        // A gap: the stream is cut off while the seed is held; meanwhile the session was read.
         await source.hold()
         await source.set([Self.session("s"), Self.session("w")])
-        sites.withLock { $0 = [] }
         // Hundreds of distinct sessions published back to back (nothing coalesces) overflow the 1-slot buffer.
         for index in 0..<500 { rig.hub.publish(.sessionUpserted(Self.session("gap\(index)"))) }
         #expect(await pollUntil { await source.calls == 2 })
@@ -351,21 +344,14 @@ final class FakeRelay: PushHTTP {
         await rig.stop()
     }
 
-    @Test func aSiteApprovalIsNeedsYouUntilResolved() async throws {
+    /// #1240: no site approval waits on anyone, whatever the hub carries.
+    @Test func aSiteApprovalEventIsNeverNeedsYou() async throws {
         let rig = await Rig([Self.session("s")], registrations: ["d": Self.registration("r")])
         let request = BrowserApprovalRequest(id: "b1", sessionID: Self.session("s").id, project: "demo", site: "x.com")
         await rig.publish(.browserApprovalRequested(request))
-        await rig.notifier.browserApprovalNotification(request: request)
-        let sent = try #require(await rig.sent("/send", count: 1).first)
-        let alert = try Self.open(sent, as: PushAlert.self)
-        #expect(alert.title == "Mac · Allow x.com?")
-        #expect(alert.needsYouCount == 1)
-        #expect(sent.json["level"] == "time-sensitive")
-        // Still pending: an upsert of the session resolves nothing.
-        await rig.upsert(Self.session("s", status: .running))
-        #expect(await rig.sender.trackedIDs == [alert.notificationID])
-        await rig.publish(.browserApprovalResolved("b1"))
-        #expect(await rig.sender.trackedIDs.isEmpty)
+        await rig.upsert(Self.session("s", unread: true))
+        let alert = try Self.open(try #require(await rig.sent("/send", count: 1).first), as: PushAlert.self)
+        #expect(alert.needsYouCount == 0)
         await rig.stop()
     }
 

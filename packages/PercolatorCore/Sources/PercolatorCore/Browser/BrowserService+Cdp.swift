@@ -61,32 +61,8 @@ extension BrowserService {
         guard !stopped, client != nil else { throw Self.unavailable }
         _ = try await liveTab(params.tabID)
         await cdpAfterLiveTab?()
-        var args = ["m": try params.hostMessage()]
-        // Authorize the tab's current site (the wait for the person holds no lane), take the lane, then re-derive the
-        // site: a call that queued behind another may find the page redirected to a site nobody approved. Then the lane
-        // is released at once (no pacing gap) and the gate runs again, never waiting for a prompt while holding it.
-        var lane = 0
-        var attempts = 0
-        while true {
-            attempts += 1
-            guard attempts <= Self.maxCdpAuthorizations else {
-                throw ProtocolError(code: .approvalRequired, message: "The page keeps changing sites; try again once it settles")
-            }
-            let authorized = try await authorizeAgent(tab: params.tabID, targetURL: nil)
-            lane = try await enterCdpLane(params.tabID)
-            let current: String?
-            do { current = try await currentAgentOrigin(tab: params.tabID) } catch {
-                leaveCdpLane(params.tabID, lane: lane, cooldown: false)
-                throw error
-            }
-            if current == authorized.map(Self.origin(of:)) {
-                // #537: the stored URL lags the host's commits; the host refuses at dispatch unless its main frame is
-                // still on this URL's origin ("" = a blank page). No approvals wired = no gate = no site.
-                if approvals != nil { args["site"] = authorized ?? "" }
-                break
-            }
-            leaveCdpLane(params.tabID, lane: lane, cooldown: false)
-        }
+        let args = ["m": try params.hostMessage()]
+        let lane = try await enterCdpLane(params.tabID)
         let request = BrowserHostRequest(op: BrowserHostOp.cdp, tab: params.tabID.local, args: args)
         do {
             let reply = try await perform(params.tabID, origin: .agent) { client, _ in try await client.send(request) }
@@ -97,8 +73,6 @@ extension BrowserService {
             throw error
         }
     }
-
-    static var maxCdpAuthorizations: Int { 3 }
 
     func setCdpAfterLiveTab(_ hook: (@Sendable () async -> Void)?) { cdpAfterLiveTab = hook }
     /// Test seam: cooldowns started so far (a call leaving its lane starts one).

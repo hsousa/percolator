@@ -43,8 +43,8 @@ const adr = (file: string) => `${repoURL}/blob/main/docs/adr/${file}`;
           <p><code>session_plan</code> declares the sessions it will start; you approve once, within a budget you set. <a class="ref" href={adr('0032-spawn-consent-is-a-declared-plan.md')}>ADR 32</a></p>
         </li>
         <li data-reveal>
-          <Icon name="shield" /><b>Private networks ask first.</b>
-          <p>Your router's admin page is behind a site approval that names the agent. <a class="ref" href={adr('0024-agent-private-network-pages.md')}>ADR 24</a></p>
+          <Icon name="shield" /><b>Pages can't reach your network.</b>
+          <p>Agents open your localhost and LAN dev servers without asking, but a public page never loads a private address, and a private page reaches only its own host. <a class="ref" href={adr('0039-agents-use-every-site-without-approval.md')}>ADR 39</a></p>
         </li>
         <li data-reveal>
           <Icon name="search" /><b>History in excerpts.</b>

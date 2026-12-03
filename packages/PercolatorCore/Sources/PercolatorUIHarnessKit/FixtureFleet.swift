@@ -7,8 +7,6 @@ public protocol FixtureProvider: Sendable {
     func startDemo(_ options: DemoSceneOptions) async throws -> DemoSceneInfo
     /// False when no running fixture has that id.
     func stop(_ id: String) async -> Bool
-    /// The fixture's agent opens a site (#559); nil when no running fixture has that id.
-    func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome?
     /// Sends a prompt to a session's agent (#438); false when no running fixture has that id.
     func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool
     /// A file of one of the fixture's repos as on disk (#1173); nil when no running fixture has that id.
@@ -82,11 +80,6 @@ public actor FixtureFleet: FixtureProvider {
         guard let daemon = daemons.removeValue(forKey: id) else { return false }
         await daemon.stop()
         return true
-    }
-
-    public func browserOpen(_ id: String, _ open: FixtureBrowserOpen) async throws -> FixtureBrowserOutcome? {
-        guard let daemon = daemons[id] else { return nil }
-        return try await daemon.browserOpen(open)
     }
 
     public func prompt(_ id: String, _ prompt: FixturePrompt) async throws -> Bool {

@@ -71,7 +71,7 @@ extension DaemonDatabase {
             .sorted(by: >).map { directory.appending(path: $0) }
     }
 
-    /// Deletes every paired device and every browser grant but the Denies, and the trust remembered for removed projects
+    /// Deletes every paired device and the trust remembered for removed projects
     /// (an unreadable entry goes whole); queued prompts lose
     /// `resume`. A backup from before those tables has none.
     private static func forgetRevocableRows(in url: URL) throws {
@@ -80,9 +80,6 @@ extension DaemonDatabase {
         try queue.write { db in
             if try db.tableExists(EntityTable.device.rawValue) {
                 try db.execute(sql: "DELETE FROM device")
-            }
-            if try db.tableExists(EntityTable.browserGrant.rawValue) {
-                try db.execute(sql: "DELETE FROM browserGrant WHERE CAST(json AS BLOB) != ?", arguments: [EntityTable.deniedGrant])
             }
             if try db.tableExists(EntityTable.rememberedProject.rawValue) {
                 try db.execute(sql: "DELETE FROM rememberedProject WHERE NOT json_valid(CAST(json AS TEXT))")

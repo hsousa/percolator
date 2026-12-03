@@ -132,8 +132,7 @@ public final class HostScope {
             sessions: { store.sessionsByID },
             viewing: viewing,
             kinds: kinds,
-            markSeen: { id in _ = try? await store.markSeen(id) },
-            siteSessions: { Set(store.pendingBrowserApprovals.map(\.sessionID)) }
+            markSeen: { id in _ = try? await store.markSeen(id) }
         )
         let linkPreviews = LinkPreviewCache(fetch: { [store] url in try await store.linkPreview(url) })
         self.linkPreviews = linkPreviews

@@ -23,7 +23,7 @@ import PercolatorProtocol
     }
 
     @Test func aRegisteredDeviceNamesItsGroupsAndItsLastDelivery() {
-        let never = shown(DevicePush(registered: true, kinds: [.waiting, .browserApproval, .finished], muted: false))
+        let never = shown(DevicePush(registered: true, kinds: [.waiting, .finished], muted: false))
         #expect(never.title == "Registered: Needs You, Finished and Reports")
         #expect(never.detail == "Nothing sent yet")
         #expect(!never.isProblem)

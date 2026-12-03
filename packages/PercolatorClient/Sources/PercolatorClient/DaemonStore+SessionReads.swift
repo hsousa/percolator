@@ -76,13 +76,11 @@ extension DaemonStore {
         return projections.notifications.values
     }
 
-    /// Live sessions waiting on the person: a pending request or a pending site approval, as the host counts them for
-    /// its pushes (#1129: the phone's badge). Wakes when a live session's pending state, live membership or the site
-    /// approvals change.
+    /// Live sessions waiting on the person: a pending request, as the host counts them for
+    /// its pushes (#1129: the phone's badge). Wakes when a live session's pending state or live membership changes.
     public var needsYouCount: Int {
         access(keyPath: \.needsYouCount)
-        let sites = Set(pendingBrowserApprovals.map(\.sessionID))
-        return projections.needsYou.values.count { $0.value || sites.contains($0.key) }
+        return projections.needsYou.values.count { $0.value }
     }
 
     /// The archived sessions (no order); wakes when one changes, or a session is archived, restored or removed.

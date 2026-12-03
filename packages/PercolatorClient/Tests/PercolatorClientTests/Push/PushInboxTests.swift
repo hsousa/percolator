@@ -128,8 +128,6 @@ import PercolatorProtocol
         }
         #expect(try notice(.waiting).categoryIdentifier == PushNotice.questionCategory)
         #expect(try notice(.waiting).level == .timeSensitive)
-        #expect(try notice(.browserApproval).categoryIdentifier == nil)
-        #expect(try notice(.browserApproval).level == .timeSensitive)
         #expect(try notice(.terminal).level == .passive)
         #expect(try notice(.limitReached).level == .active)
         #expect(try notice(.reportedBlocked).categoryIdentifier == nil)

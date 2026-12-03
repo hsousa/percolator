@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorUI
 import Testing
 
-/// iOS scenes (#1141): reports, claims (one active scene per request), the site-prompt gate and the busy rule.
+/// iOS scenes (#1141): reports, claims (one active scene per request), and the busy rule.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PersonApprovalScenesTests {
     typealias A = PersonApprovalFixtures
     static let studio = HostRef.remote("studio")
@@ -54,22 +54,6 @@ import Testing
         #expect(scenes.claim("r1", by: a))
         scenes.update(a, host: .remote("laptop"), active: true, eligible: true)
         #expect(scenes.presenting(a) == nil)
-    }
-
-    @Test func aSitePromptWaitsOnlyForThePersonRequestThisSceneShowsOrWillShow() {
-        let scenes = PersonApprovalScenes()
-        scenes.update(a, host: Self.studio, active: true, eligible: true)
-        scenes.update(b, host: Self.studio, active: true, eligible: true)
-        let pending = [A.request("r1")]
-        #expect(scenes.blocksSitePrompt(scene: a, pending: pending, active: true, eligible: true, unverified: false))
-        #expect(scenes.claim("r1", by: a))
-        #expect(scenes.blocksSitePrompt(scene: a, pending: pending, active: true, eligible: false, unverified: false),
-                "presented: blocks whatever else is up")
-        #expect(!scenes.blocksSitePrompt(scene: b, pending: pending, active: true, eligible: true, unverified: false),
-                "another scene shows it")
-        #expect(!scenes.blocksSitePrompt(scene: b, pending: [], active: true, eligible: true, unverified: false))
-        #expect(!scenes.blocksSitePrompt(scene: b, pending: [A.request("r2")], active: false, eligible: true, unverified: false))
-        #expect(!scenes.blocksSitePrompt(scene: b, pending: [A.request("r2")], active: true, eligible: true, unverified: true))
     }
 
     @Test func aWindowBusyForASecondIsNoLongerEligible() {

@@ -247,6 +247,5 @@ extension SettingsTab {
             keywords: ["remote access", "devices", "pair", "iphone", "tailscale", "network"])),
         (.buildQueue, PaletteSettingsPane(id: "build-queue", title: String(localized: "Build queue"), symbol: "hammer", keywords: ["slots", "xcode"])),
         (.sessionNaming, PaletteSettingsPane(id: "session-naming", title: String(localized: "Session naming"), symbol: "textformat", keywords: ["rename"])),
-        (.browserSites, PaletteSettingsPane(id: "browser-sites", title: String(localized: "Browser sites"), symbol: "globe", keywords: ["cookies"])),
     ]
 }

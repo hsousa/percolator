@@ -29,15 +29,15 @@ import Testing
         defer { dir.remove() }
         let database = try DaemonDatabase.open(at: dir.url.appending(path: "daemon.sqlite"))
         try database.writeEntities { writer in
-            try writer.put(row("s", owner: "/a"), in: .browserGrant)
-            try writer.put(row("s", owner: "/b"), in: .browserGrant)
+            try writer.put(row("s", owner: "/a"), in: .worktreeSlot)
+            try writer.put(row("s", owner: "/b"), in: .worktreeSlot)
         }
-        try database.writeEntities { try $0.replace(.browserGrant, owner: "/a", with: [row("t", owner: "/a")]) }
-        #expect(try database.entities(.browserGrant, owner: "/a") == [row("t", owner: "/a")])
-        try database.writeEntities { try $0.delete(.browserGrant, owner: "/b", id: "s") }
-        #expect(try database.entities(.browserGrant) == [row("t", owner: "/a")])
-        try database.writeEntities { try $0.replace(.browserGrant, with: []) }
-        #expect(try database.entities(.browserGrant).isEmpty)
+        try database.writeEntities { try $0.replace(.worktreeSlot, owner: "/a", with: [row("t", owner: "/a")]) }
+        #expect(try database.entities(.worktreeSlot, owner: "/a") == [row("t", owner: "/a")])
+        try database.writeEntities { try $0.delete(.worktreeSlot, owner: "/b", id: "s") }
+        #expect(try database.entities(.worktreeSlot) == [row("t", owner: "/a")])
+        try database.writeEntities { try $0.replace(.worktreeSlot, with: []) }
+        #expect(try database.entities(.worktreeSlot).isEmpty)
     }
 
     @Test func aThrowingWriteLeavesNothing() throws {
@@ -120,17 +120,14 @@ import Testing
     }
 
     /// A revocation after the backup must not come back with it.
-    @Test func aRestoredBackupForgetsDevicesAndAllowGrants() throws {
+    @Test func aRestoredBackupForgetsDevices() throws {
         let dir = try StoreTempDir()
         defer { dir.remove() }
         let url = dir.url.appending(path: "daemon.sqlite")
         let backups = dir.url.appending(path: "backups")
         let database = try DaemonDatabase.open(at: url)
-        let denied = EntityRow(owner: "/p", id: "no.com", json: EntityTable.deniedGrant)
         try database.writeEntities { writer in
             try writer.put(EntityRow(id: "d-1", json: Data("{}".utf8)), in: .device)
-            try writer.put(EntityRow(owner: "/p", id: "yes.com", json: Data(#""allow""#.utf8)), in: .browserGrant)
-            try writer.put(denied, in: .browserGrant)
             try writer.put(EntityRow(id: "work", json: Data("{}".utf8)), in: .account)
         }
         _ = try BackupRotation.backUp(database, into: backups, now: Date(timeIntervalSince1970: 0))
@@ -144,7 +141,6 @@ import Testing
             return
         }
         #expect(try restored.entities(.device).isEmpty)
-        #expect(try restored.entities(.browserGrant) == [denied])
         #expect(try restored.entities(.account).map(\.id) == ["work"])
         #expect(try mode(url) == 0o600)
         #expect(!FileManager.default.fileExists(atPath: url.path + ".restoring"))

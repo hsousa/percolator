@@ -125,25 +125,17 @@ public enum SessionReportAnswer: Sendable, Equatable {
 
 /// A failure meant for the agent: its `message` becomes the tool result's text (`isError`).
 public struct ToolError: Error, Sendable, Equatable, CustomStringConvertible {
-    /// Why the daemon's browser site gate (#321) refused a call; `site` is the daemon's site name (nil when its text had none).
-    public enum SiteGate: Sendable, Equatable {
-        case denied(site: String?), approvalRequired(site: String?), tooManyPending
-    }
-
     public let message: String
-    /// Set only for site-gate refusals; the navigation tools use it to tell "no mark" and "redirected to an unapproved site" from errors.
-    public let gate: SiteGate?
     /// The daemon's refusal code when the error is one (#702: `session_archive` tells "branch unmerged" from a failure); not
     /// part of equality.
     public let code: ProtocolError.Code?
 
-    public init(_ message: String, gate: SiteGate? = nil, code: ProtocolError.Code? = nil) {
+    public init(_ message: String, code: ProtocolError.Code? = nil) {
         self.message = message
-        self.gate = gate
         self.code = code
     }
 
-    public static func == (lhs: ToolError, rhs: ToolError) -> Bool { lhs.message == rhs.message && lhs.gate == rhs.gate }
+    public static func == (lhs: ToolError, rhs: ToolError) -> Bool { lhs.message == rhs.message }
 
     public var description: String { message }
 }

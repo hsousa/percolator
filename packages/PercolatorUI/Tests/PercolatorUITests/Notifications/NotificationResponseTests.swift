@@ -78,9 +78,6 @@ import UserNotifications
             sessionID: Self.id, kind: .waiting, sessionName: "main", projectName: "demo", detail: "ls",
             approval: ApprovalRef(agent: Self.agent, request: "r1"), tool: "Bash")
         #expect(NotificationContent.make(from: approval, host: .local, hostName: nil).userInfo["live"] == "approval")
-        let site = SessionNotification(
-            sessionID: Self.id, kind: .browserApproval, sessionName: "main", projectName: "demo", detail: nil, title: "a.com")
-        #expect(NotificationContent.make(from: site, host: .local, hostName: nil).userInfo["live"] == "site")
         for kind in [SessionNotification.Kind.finished, .stopped, .limitReached, .reportedDone, .terminal] {
             let note = SessionNotification(sessionID: Self.id, kind: kind, sessionName: "main", projectName: "demo", detail: nil)
             #expect(NotificationContent.make(from: note, host: .local, hostName: nil).userInfo["live"] == nil, "\(kind)")

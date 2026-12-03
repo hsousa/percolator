@@ -50,17 +50,6 @@ public final class PersonApprovalScenes {
         Set(reports.compactMap { $0.key == scene || !$0.value.active ? nil : $0.value.presenting })
     }
 
-    /// Whether a site prompt in `scene` waits for a person approval (it wins, as on the Mac): one the scene presents, or
-    /// would choose now (`PersonApprovalPresentation.choose`, the window's own look aside).
-    public func blocksSitePrompt(
-        scene: UUID, pending: [PersonApprovalRequest], active: Bool, eligible: Bool, unverified: Bool
-    ) -> Bool {
-        if presenting(scene) != nil { return true }
-        return PersonApprovalPresentation.choose(
-            pending: pending, current: nil, active: active, eligible: eligible, elsewhere: presented(besides: scene),
-            unverified: unverified) != nil
-    }
-
     /// The scene's report eligibility: nothing else is up, and the window hasn't presented something else for
     /// `busyGrace` (a child's popover or sheet: its requests are notified meanwhile).
     public static func eligible(_ eligible: Bool, busySince: Date?, now: Date) -> Bool {

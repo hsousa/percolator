@@ -61,8 +61,6 @@ final class AppModel {
         open()
     }
 
-    /// The project (canonical path) Settings > Browser sites showed last, per host (in memory).
-    var browserSitesProject: [HostRef: String] = [:]
     /// The host the active main window shows (`RootView` reports it while its window is active): the Settings host
     /// picker starts there when nothing was picked yet.
     var mainWindowHost: HostRef?
@@ -908,5 +906,5 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable, CaseIterable {
-    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, sessionNaming, browserSites
+    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, sessionNaming
 }

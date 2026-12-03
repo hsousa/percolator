@@ -204,7 +204,7 @@ public struct PushNotice: Equatable, Sendable {
     /// As the host's relay hint: needs-you kinds break through Focus, a terminal's bell stays quiet.
     public var level: Level {
         switch alert.kind {
-        case .waiting, .browserApproval: .timeSensitive
+        case .waiting: .timeSensitive
         case .terminal: .passive
         default: .active
         }

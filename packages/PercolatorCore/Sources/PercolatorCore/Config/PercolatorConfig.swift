@@ -117,31 +117,18 @@ public struct SessionsConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// Global only (#962, ADR 0007).
+/// Global only. Holds only retired keys: `publicSites` (#962) is accepted and ignored since #1240 (agents use every
+/// site without asking, ADR 0039), so an older config file reads without an issue.
 public struct BrowserConfig: Codable, Sendable, Equatable {
-    /// Nil: the default (`allow`). A value that isn't a `BrowserPublicSites` reads as `ask` and sets `invalid`.
-    public var publicSites: BrowserPublicSites?
-    /// The file held something else (reported by `ConfigLoader`); never encoded.
-    private(set) var invalid = false
-
     enum CodingKeys: String, CodingKey, CaseIterable { case publicSites }
 
-    public init(publicSites: BrowserPublicSites? = nil) { self.publicSites = publicSites }
+    public init() {}
 
-    /// Never fails the layer, and never reads a mistake as `allow`.
-    public init(from decoder: any Decoder) throws {
-        guard let container = try? decoder.container(keyedBy: CodingKeys.self) else {
-            self.init(publicSites: .ask)
-            invalid = true
-            return
-        }
-        guard container.contains(.publicSites), (try? container.decodeNil(forKey: .publicSites)) != true else {
-            self.init()
-            return
-        }
-        let value = try? container.decode(BrowserPublicSites.self, forKey: .publicSites)
-        self.init(publicSites: value ?? .ask)
-        invalid = value == nil
+    /// Never fails the layer: whatever the table holds is ignored.
+    public init(from decoder: any Decoder) throws { self.init() }
+
+    public func encode(to encoder: any Encoder) throws {
+        _ = encoder.container(keyedBy: CodingKeys.self)
     }
 }
 
@@ -630,7 +617,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
-            browser: BrowserConfig(publicSites: overlay.browser?.publicSites ?? browser?.publicSites),
+            browser: overlay.browser ?? browser,
             host: HostConfig(name: overlay.host?.name ?? host?.name),
             push: PushConfig(
                 relays: overlay.push?.relays ?? push?.relays,

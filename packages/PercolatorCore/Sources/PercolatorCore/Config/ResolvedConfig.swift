@@ -98,8 +98,6 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var maxLiveChildren: Int
     /// `agent.historyAccess` (#1150, ADR 0037, global only): default `host`; a mistaken value is `off`.
     public var historyAccess: HistoryAccess
-    /// `browser.publicSites` (#962, global only): default `allow`.
-    public var browserPublicSites: BrowserPublicSites
     /// `host.name` as written (#974); `HostName.resolve` cleans it.
     public var hostName: String?
     /// `push.relays` (#1125, global only): canonical https origins (`PushRelay.origin`), deduplicated; default
@@ -175,7 +173,6 @@ public struct ResolvedConfig: Sendable, Equatable {
             referencesSet: auto?.references != nil
         )
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
-        browserPublicSites = config.browser?.publicSites ?? .allow
         historyAccess = config.agent?.historyAccess?.effective ?? .host
         hostName = config.host?.name
         pushRelays = config.push?.relays.map(ConfigLoader.validatedRelays)?.kept ?? [PushRelay.defaultOrigin]

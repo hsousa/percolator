@@ -5,8 +5,7 @@ extension Daemon {
     /// Turns on the person-only gate (ADR 0005, #490): approvals go to every connection (`publishNotice`) and a paired
     /// device counts as someone to ask. Once on, it stays on. Each approval names where its asker runs (#500: the peer
     /// pid read at accept, placed among `roots`, by default every session's terminal and agent processes as for ports)
-    /// and who last typed into that terminal (#491). The browser's site prompts name an unverified caller the same way
-    /// (#547).
+    /// and who last typed into that terminal (#491).
     func enforcePersonGate(
         clock: any Clock<Duration> = ContinuousClock(), roots: (@Sendable () async -> [SessionID: [SessionRoot]])? = nil
     ) async {
@@ -19,7 +18,6 @@ extension Daemon {
             return PersonAsker(origin: PersonOrigin.text(place, session: session), provenance: place.terminal.flatMap(typists.provenance(for:)))
         }
         await persons.enforce(approvals: approvals, paired: { await !devices.all().isEmpty }, asker: asker)
-        await browser.setAskerOrigin { await asker($0).origin }
     }
 
     /// Where the live process `peer` runs. `.unknown` when it is gone or its pid now names another process (checked

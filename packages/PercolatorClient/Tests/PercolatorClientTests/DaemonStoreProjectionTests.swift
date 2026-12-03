@@ -58,9 +58,7 @@ import PercolatorProtocol
         }
         #expect(store.sessionBadges == Dictionary(uniqueKeysWithValues: live.map { ($0.id, SessionBadgeFacts($0)) }), sourceLocation: sourceLocation)
         #expect(store.notificationFacts == all.mapValues(SessionNotificationFacts.init), sourceLocation: sourceLocation)
-        let sites = Set(store.pendingBrowserApprovals.map(\.sessionID))
-        #expect(
-            store.needsYouCount == live.count { $0.firstPendingRequest != nil || sites.contains($0.id) }, sourceLocation: sourceLocation)
+        #expect(store.needsYouCount == live.count { $0.firstPendingRequest != nil }, sourceLocation: sourceLocation)
         #expect(Set(store.archivedSessions.map(\.id)) == Set(all.values.filter { $0.status == .archived }.map(\.id)), sourceLocation: sourceLocation)
         #expect(store.archivedSessions.allSatisfy { all[$0.id] == $0 }, sourceLocation: sourceLocation)
         #expect(store.sessionNames == all.mapValues(SessionNameFacts.init), sourceLocation: sourceLocation)
@@ -293,7 +291,7 @@ import PercolatorProtocol
         await store.stop()
     }
 
-    /// #1129: the phone's badge share for this host, as the daemon counts it (a pending request or site approval on a
+    /// #1129: the phone's badge share for this host, as the daemon counts it (a pending request on a
     /// live session); wakes only when that changes.
     @Test(.timeLimit(.minutes(1)))
     func needsYouCountFollowsPendingRequestsAndSiteApprovals() async {
@@ -317,17 +315,16 @@ import PercolatorProtocol
         await h.emit(.sessionUpserted(renamed))
         #expect(changes.value == 0)
 
-        // A site approval counts its session once, even beside a pending request.
+        // A site approval from an older daemon counts for nothing.
         await h.emit(.browserApprovalRequested(BrowserApprovalRequest(id: "q1", sessionID: sessions[1].id, project: "/p", site: "a.dev")))
-        await h.emit(.browserApprovalRequested(BrowserApprovalRequest(id: "q2", sessionID: waiting.id, project: "/p", site: "b.dev")))
-        #expect(store.needsYouCount == 2)
+        #expect(store.needsYouCount == 1)
         expectMatchesFullRecomputation(store)
 
         // Archived: no longer counted.
         var archived = waiting
         archived.status = .archived
         await h.emit(.sessionUpserted(archived))
-        #expect(store.needsYouCount == 1)
+        #expect(store.needsYouCount == 0)
         await h.emit(.browserApprovalResolved("q1"))
         #expect(store.needsYouCount == 0)
         expectMatchesFullRecomputation(store)

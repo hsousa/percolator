@@ -64,7 +64,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current` (window rules: ro
 - Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`.
 
 ## Approvals
-- Browser site (77, #321, `BrowserSites.swift`; daemon: `docs/internals/browser-daemon.md` site approval): unknown answer fails decode; error messages carry the site name only. `asker` (94, #547): nil = the agent, else daemon-worded origin of an unverified caller (wrong type nil, > 256 B cut at a character; display only). `BrowserSitesWireTests`.
+- Browser site (77, #321): retired (ADR 0039, list of what stays pinned and when it goes); only `browserSites.clear` is live.
 - Person (87, #488, ADR 0005, `PersonApproval.swift`): `Hello.personTicket` invalid -> nil, never encoded. `person.approval` text daemon-worded; `origin` display only, never trust. No `NotificationKind`: `HostNotification` needs a session; clients notify from the event. `PersonApprovalWireTests`. `nonce` envelope (93, #515, ADR 0007): `ConnectionNonce{nonce}` (ticket rule; malformed fails the envelope, clients skip it), daemon's first frame on a local connection; `ConnectionNonceWireTests`. `Welcome.unverified` (95, #561): true only for an unverified local caller, else omitted; wrong type nil; display only. `WelcomeUnverifiedWireTests`.
 
 - File previews (86, #474, ADR 0004): `files.read|readRange|watch` take absolute/`~/` paths; `FileChunk.version` opaque (restart when it changes); `FileContent.oversized` without `type` and unknown `FileChange` decode tolerant. Pinned `FilePreviewWireTests`.

@@ -40,16 +40,10 @@ import PercolatorProtocol
             sessionID: session.id, kind: expected, sessionName: "main", projectName: "demo", detail: nil, body: "tests red"))
     }
 
-    @Test func aBrowserApprovalMapsWithTheSiteAsTitleAndTheMirrorsNames() {
+    @Test func aBrowserApprovalFromAnOlderDaemonMapsToNil() {
         let session = Self.session()
         let note = HostNotification(id: "n1", sessionID: session.id, kind: .browserApproval, title: "example.com")
-        #expect(map(note, [session]) == SessionNotification(
-            sessionID: session.id, kind: .browserApproval, sessionName: "main", projectName: "demo", detail: nil, title: "example.com"))
-    }
-
-    @Test func aBrowserApprovalForAnUnknownSessionMapsToNil() {
-        let note = HostNotification(id: "n1", sessionID: SessionID(host: Self.host, local: "gone"), kind: .browserApproval, title: "example.com")
-        #expect(map(note, [Self.session()]) == nil)
+        #expect(map(note, [session]) == nil)
     }
 
     @Test func anUnknownSessionMapsToNil() {

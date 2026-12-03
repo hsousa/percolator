@@ -33,7 +33,7 @@ enum NotificationEvent {
         case .limitReached: .limitReached
         case .limitReset: .limitReset
         case .terminal: .terminal
-        case .browserApproval: .browserApproval
+        case .browserApproval: nil
         case .reportedDone: .reportedDone
         case .reportedBlocked: .reportedBlocked
         case .reportedFailed: .reportedFailed

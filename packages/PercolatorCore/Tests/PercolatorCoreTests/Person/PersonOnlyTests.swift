@@ -40,6 +40,8 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.invitationCancel(id: "i")) == nil)
         #expect(PersonOnly.candidate(.projectSetUITestsScreen(ProjectUITestsScreenParams(projectID: Self.project, allowed: false))) == nil)
         #expect(PersonOnly.candidate(.projectUpdateSetting(UpdateProjectSettingParams(projectID: Self.project, key: .model, user: .remove))) == nil)
+        // #1240: a 26.1 client's retired setting changes nothing, so nobody is asked.
+        #expect(PersonOnly.candidate(.hostSetSetting(HostSettingParams(key: HostSettingKey.browserPublicSites, value: .string("ask")))) == nil)
     }
 
     @Test func permissionModesRankFromStrictToLoose() {

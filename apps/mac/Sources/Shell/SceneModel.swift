@@ -495,14 +495,6 @@ final class SceneModel {
         let model: SaveCopyModel
     }
 
-    // MARK: Browser approval (#321)
-
-    /// The pending browser approval this window presents (`BrowserApprovalPresentation`); set by the window's side effects.
-    var browserApprovalID: String?
-
-    /// The presented request's sheet model (PercolatorUI `BrowserApprovalModels`).
-    @ObservationIgnored let approvalModels = BrowserApprovalModels()
-
     // MARK: Person approval (#492)
 
     /// The pending person approval this window presents (`PersonApprovalPresentation`); set by the window's side effects.

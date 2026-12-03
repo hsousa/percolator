@@ -31,6 +31,21 @@ import Testing
         #expect(try Self.tableNames(database) == ["t_v1", "t_v2"])
     }
 
+    /// #1240: a database from before site approval went keeps no saved site decisions.
+    @Test func openingDropsTheBrowserGrantsOfAnOlderDatabase() throws {
+        let dir = try StoreTempDir()
+        defer { dir.remove() }
+        let url = dir.url.appending(path: "d.sqlite")
+        let old = try DatabaseQueue(path: url.path)
+        try Schema.migrator.migrate(old, upTo: "4-agent-logs")
+        try old.write { try $0.execute(sql: #"INSERT INTO browserGrant (owner, id, json) VALUES ('/p', 'a.com', '"allow"')"#) }
+        try old.close()
+
+        let database = try DaemonDatabase.open(at: url)
+        #expect(try database.pool.read { try $0.tableExists("browserGrant") } == false)
+        #expect(try database.pool.read { try $0.tableExists("device") })
+    }
+
     @Test func publicOpenUsesTheSchemaMigrator() throws {
         let dir = try StoreTempDir()
         defer { dir.remove() }

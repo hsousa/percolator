@@ -4,20 +4,15 @@ import PercolatorProtocol
 @testable import PercolatorCore
 
 /// Browser requests from a local client the enforcing person gate doesn't know as the person (ADR 0007, #520): its
-/// navigation, input, video and viewer requests act with agent origin (site-gated), the inspector and native answers are
-/// refused; the person and remote callers are unaffected.
+/// navigation, input, video and viewer requests act with agent origin (never asked about since #1240), the inspector and
+/// native answers are refused; the person and remote callers are unaffected.
 @Suite(.timeLimit(.minutes(1))) struct BrowserUnverifiedCallerTests {
     typealias Rig = BrowserRequestRoutingTests.Rig
 
-    private func withRig(_ body: (Rig, BrowserApprovals, BrowserGrantStore) async throws -> Void) async throws {
+    private func withRig(_ body: (Rig) async throws -> Void) async throws {
         let rig = try await Rig.make()
-        let grants = BrowserGrantStore(database: rig.f.database)
-        let approvals = BrowserApprovals(
-            store: grants, publish: { _ in }, notify: { _ in }, discoveredLoopback: { _ in [] }, clock: ManualClock()
-        )
-        await rig.service.setApprovals(approvals, grants: grants)
         do {
-            try await body(rig, approvals, grants)
+            try await body(rig)
         } catch {
             await rig.teardown()
             throw error
@@ -31,110 +26,41 @@ import PercolatorProtocol
     }
 
     static let move = ["type": "mouse", "phase": "move", "x": "1", "y": "1"]
-    static let remoteMove = BrowserRemoteInput.mouse(.init(type: .move, button: .none, x: 0.5, y: 0.5, clicks: 0, modifiers: 0))
 
-    @Test func navigationInputVideoAndViewingWaitForSiteApproval() async throws {
-        try await withRig { rig, approvals, grants in
-            let requests: [Request] = [
-                .browserOpen(BrowserOpenParams(sessionID: rig.session.id, url: "https://new.test/")),
-                .browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://new.test/")),
-                .browserBack(rig.target),
-                .browserForward(rig.target),
-                .browserReload(rig.target),
-                .browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move)),
-                .browserInput(BrowserInputParams(tabID: rig.tab, remote: Self.remoteMove)),
-                .browserMediaAttach(BrowserMediaAttachParams(tabID: rig.tab, maxPixels: 1_000_000, maxFps: 30, codecs: [.h264])),
-                .browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true))
-            ]
-            for request in requests {
-                let before = rig.fake.requests.count
-                let task = Task { await rig.unverified(request) }
-                #expect(await rig.until { await approvals.pendingCount == 1 }, "\(request.method) suspends")
-                let pending = try #require(await approvals.pendingRequests().first)
-                #expect(rig.fake.requests.count == before, "\(request.method): nothing reaches the host while waiting")
-                try await approvals.answer(requestID: pending.id, .deny)
-                #expect(await untilCancelled(task).map(code) == .some(.siteDenied), "\(request.method)")
-                #expect(rig.fake.requests.count == before, "\(request.method): nothing reaches the host when denied")
-                await grants.revoke(project: pending.project, site: pending.site)
+    /// #1240: no prompt in front of any of them, private addresses included.
+    @Test func navigationOpenAndViewingGoStraightThrough() async throws {
+        try await withRig { rig in
+            guard case .browserTab = await rig.unverified(.browserOpen(BrowserOpenParams(sessionID: rig.session.id, url: "http://localhost:4778/"))) else {
+                Issue.record("open refused"); return
             }
-            #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.count == 1, "no tab opened")
-            #expect(await !rig.service.isViewed(rig.tab), "no viewer attached")
+            #expect(await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "http://192.168.1.5/"))) == .accepted)
+            #expect(await rig.unverified(.browserReload(rig.target)) == .accepted)
+            #expect(await rig.unverified(.browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true))) == .accepted)
+            #expect(await rig.service.isViewed(rig.tab))
+            #expect(await rig.handler.pendingNotices(scope: nil).isEmpty)
         }
     }
 
-    @Test func anApprovedSiteIsDrivenAsTheAgentAndThePersonTakesItOver() async throws {
-        try await withRig { rig, approvals, _ in
+    @Test func itDrivesThePageAsTheAgentAndThePersonTakesItOver() async throws {
+        try await withRig { rig in
             let connection = UUID()
-            let navigate = Task { await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/x")), connection: connection) }
-            #expect(await rig.until { await approvals.pendingCount == 1 })
-            try await approvals.answer(requestID: #require(await approvals.pendingRequests().first).id, .allow)
-            #expect(await untilCancelled(navigate) == .accepted)
+            #expect(await rig.unverified(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/x")), connection: connection) == .accepted)
             #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.agentActive == true, "agent origin")
             #expect(await rig.person(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move))) == .accepted)
             #expect(code(await rig.unverified(.browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move)), connection: connection)) == .browserTaken)
-            let attach = BrowserViewerAttachParams(tabID: rig.tab, attached: true)
-            #expect(await rig.unverified(.browserViewerAttach(attach), connection: connection) == .accepted)
-            #expect(await rig.service.isViewed(rig.tab))
-            #expect(await approvals.pendingCount == 0)
-        }
-    }
-
-    /// #547: its prompt names where it runs, its Allow is its connection's alone (never a grant, never the agent's), the
-    /// agent's grant never covers it, and its connection's end drops its prompts.
-    @Test func itsPromptNamesItAndItsAnswersAreItsConnectionsAlone() async throws {
-        try await withRig { rig, approvals, grants in
-            await rig.service.setAskerOrigin { _ in #"from "curl" on ttys003, outside Percolator"# }
-            let project = try #require(await rig.f.store.project(rig.session.projectID)?.path)
-            await grants.set(project: project, site: "granted.test", .allow)
-            #expect(await rig.scoped(.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://granted.test/"))) == .accepted)
-            #expect(await approvals.pendingCount == 0, "the agent's grant")
-            let connection = UUID()
-            let navigate = BrowserNavigateParams(tabID: rig.tab, url: "https://granted.test/x")
-            let first = Task { await rig.unverified(.browserNavigate(navigate), connection: connection) }
-            #expect(await rig.until { await approvals.pendingCount == 1 }, "the agent's grant doesn't cover it")
-            let prompt = try #require(await approvals.pendingRequests().first)
-            #expect(prompt.asker == #"from "curl" on ttys003, outside Percolator"# && prompt.site == "granted.test")
-            try await approvals.answer(requestID: prompt.id, .allow)
-            #expect(await untilCancelled(first) == .accepted)
-            #expect(await rig.unverified(.browserNavigate(navigate), connection: connection) == .accepted, "its own Allow")
-            #expect(await grants.grants(project: project) == [BrowserSiteGrant(site: "granted.test", decision: .allow)], "no grant written")
-            // Another connection asks for itself; its closing resolves its prompt (before the server drains its requests).
-            let other = UUID()
-            let second = Task { await rig.unverified(.browserNavigate(navigate), connection: other) }
-            #expect(await rig.until { await approvals.pendingCount == 1 })
-            await rig.handler.connectionClosing(other)
-            #expect(await untilCancelled(second).map(code) == .some(.approvalRequired))
-            #expect(await approvals.pendingCount == 0)
-            // The first connection's end forgets its Allow (a reused id would ask again).
-            await rig.handler.connectionClosing(connection)
-            await rig.handler.connectionEnded(connection)
-            let third = Task { await rig.unverified(.browserNavigate(navigate), connection: connection) }
-            #expect(await rig.until { await approvals.pendingCount == 1 })
-            try await approvals.answer(requestID: #require(await approvals.pendingRequests().first).id, .deny)
-            #expect(await untilCancelled(third).map(code) == .some(.siteDenied))
-            #expect(await grants.grants(project: project) == [BrowserSiteGrant(site: "granted.test", decision: .allow)], "no deny written")
-        }
-    }
-
-    @Test func detachingNeedsNoApproval() async throws {
-        try await withRig { rig, approvals, _ in
-            let detach = BrowserViewerAttachParams(tabID: rig.tab, attached: false)
-            #expect(await rig.unverified(.browserViewerAttach(detach)) == .accepted)
-            #expect(await approvals.pendingCount == 0)
         }
     }
 
     @Test func theInspectorAndNativeAnswersAreThePersons() async throws {
-        try await withRig { rig, approvals, grants in
-            let project = try #require(await rig.f.store.project(rig.session.projectID)?.path)
-            await grants.set(project: project, site: "a.test", .allow)
+        try await withRig { rig in
+            let remoteMove = BrowserRemoteInput.mouse(.init(type: .move, button: .none, x: 0.5, y: 0.5, clicks: 0, modifiers: 0))
             let refused: [Request] = [
                 .browserInspectorOpen(rig.target),
                 .browserControl(rig.target),
                 .browserInspectorClose(rig.target),
                 .browserNativeAnswer(BrowserNativeAnswerParams(tabID: rig.tab, id: 1, answer: .paths(["/etc/passwd"]))),
                 .browserInput(BrowserInputParams(tabID: rig.tab, args: Self.move, surface: .inspector)),
-                .browserInput(BrowserInputParams(tabID: rig.tab, remote: Self.remoteMove, surface: .inspector)),
+                .browserInput(BrowserInputParams(tabID: rig.tab, remote: remoteMove, surface: .inspector)),
                 .browserMediaAttach(BrowserMediaAttachParams(tabID: rig.tab, maxPixels: 1_000_000, maxFps: 30, codecs: [.h264], surface: .inspector)),
                 .browserViewerAttach(BrowserViewerAttachParams(tabID: rig.tab, attached: true, surface: .inspector))
             ]
@@ -142,7 +68,6 @@ import PercolatorProtocol
                 #expect(code(await rig.unverified(request)) == .personRequired, "\(request.method)")
             }
             #expect(rig.fake.requests.isEmpty)
-            #expect(await approvals.pendingCount == 0)
         }
     }
 
@@ -159,13 +84,12 @@ import PercolatorProtocol
         #expect(await Plain().handle(.accountList, connection: UUID(), isRemote: false, scope: nil, unverified: true) == .accepted)
     }
 
-    @Test func thePersonAndRemoteCallersAreNotGated() async throws {
-        try await withRig { rig, approvals, _ in
+    @Test func thePersonAndRemoteCallersActAsThePerson() async throws {
+        try await withRig { rig in
             let navigate = Request.browserNavigate(BrowserNavigateParams(tabID: rig.tab, url: "https://new.test/"))
             #expect(await rig.person(navigate) == .accepted)
             #expect(await rig.handler.handle(.browserReload(rig.target), connection: UUID(), isRemote: true) == .accepted)
             #expect(await rig.handler.handle(navigate, connection: UUID(), isRemote: false, scope: nil, unverified: false) == .accepted)
-            #expect(await approvals.pendingCount == 0)
             #expect(await rig.f.store.session(rig.session.id)?.browserTabs?.first?.agentActive != true)
         }
     }

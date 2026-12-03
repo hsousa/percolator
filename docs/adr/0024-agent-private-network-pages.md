@@ -1,6 +1,6 @@
 # 0024. Agents open private-network pages behind site approval
 
-- Status: Accepted
+- Status: Approval superseded by 0039 (host isolation rules stand)
 - Issue: #958
 
 ## Context

@@ -41,8 +41,6 @@ public struct NotificationContent: Equatable, Sendable {
         case slot
         /// A terminal's OSC 9/777 notification (#194), one per terminal (nil: the daemon named none).
         case terminal(TerminalID?)
-        /// A browser site approval is waiting (#321), one per session (a newer one replaces it).
-        case site
     }
 
     public var isSlot: Bool { form == .slot }
@@ -55,15 +53,12 @@ public struct NotificationContent: Equatable, Sendable {
         case .turn: Self.identifier(host: host, session: sessionID)
         case .slot: Self.slotIdentifier(host: host, session: sessionID)
         case .terminal(let terminal): Self.terminalIdentifier(host: host, session: sessionID, terminal: terminal)
-        case .site: Self.siteIdentifier(host: host, session: sessionID)
         }
     }
 
     public static func identifier(host: HostRef, session: SessionID) -> String { "\(host.rawValue)|\(session.description)" }
 
     public static func slotIdentifier(host: HostRef, session: SessionID) -> String { identifier(host: host, session: session) + "|slot" }
-
-    public static func siteIdentifier(host: HostRef, session: SessionID) -> String { identifier(host: host, session: session) + "|site" }
 
     public static func terminalIdentifier(host: HostRef, session: SessionID, terminal: TerminalID?) -> String {
         terminalPrefix(host: host, session: session) + (terminal?.description ?? "none")
@@ -84,7 +79,7 @@ public struct NotificationContent: Equatable, Sendable {
     /// Its terminal notifications are removed by the identifiers the controller tracked (`deliveredTerminals`).
     public static func readIdentifiers(host: HostRef, session: SessionID) -> [String] {
         deliveredIdentifiers(host: host, session: session)
-            + [slotIdentifier(host: host, session: session), siteIdentifier(host: host, session: session)]
+            + [slotIdentifier(host: host, session: session)]
     }
 
     /// Whether `identifier` is a terminal notification of the session (any of its terminals).
@@ -153,7 +148,7 @@ public struct NotificationContent: Equatable, Sendable {
         return NotificationContent(host: host, hostName: hostName, sessionID: session, title: name, body: body)
     }
 
-    /// userInfo key marking a notification about a request (#438): `approval`, `question`, `site` or `person`. Only
+    /// userInfo key marking a notification about a request (#438): `approval`, `question` or `person`. Only
     /// marked ones are reconciled on connect (`NotificationReconcile`); informational ones never carry it.
     public static let liveKey = "live"
 
@@ -164,8 +159,6 @@ public struct NotificationContent: Equatable, Sendable {
             info[NotificationAction.agentKey] = request.agent.description
             info[NotificationAction.requestKey] = request.request
             info[Self.liveKey] = approval != nil ? NotificationReconcile.Live.approval.rawValue : NotificationReconcile.Live.question.rawValue
-        } else if form == .site {
-            info[Self.liveKey] = NotificationReconcile.Live.site.rawValue
         }
         return info
     }
@@ -205,18 +198,9 @@ public struct NotificationContent: Equatable, Sendable {
         )
     }
 
-    /// A browser site approval (#321): "Allow <site>?" over the session and project it is for. The site is the daemon's
-    /// validated host; tapping opens the session (where the sheet is).
-    public static func site(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
-        let text = text(of: notification, hostName: hostName)
-        return NotificationContent(
-            host: host, hostName: hostName, sessionID: notification.sessionID, title: text.title, body: text.body, form: .site)
-    }
-
     public static func make(from notification: SessionNotification, host: HostRef, hostName: String?) -> NotificationContent {
         switch notification.kind {
         case .terminal: return terminal(from: notification, host: host, hostName: hostName)
-        case .browserApproval: return site(from: notification, host: host, hostName: hostName)
         default: break
         }
         let text = text(of: notification, hostName: hostName)
@@ -237,7 +221,6 @@ extension SessionNotification.Kind {
         case .limitReached: .limitReached
         case .limitReset: .limitReset
         case .terminal: .terminal
-        case .browserApproval: .browserApproval
         case .reportedDone: .reportedDone
         case .reportedBlocked: .reportedBlocked
         case .reportedFailed: .reportedFailed

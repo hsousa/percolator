@@ -163,8 +163,6 @@ public struct ConfigLoader: Sendable {
             issues: fileIssues, globalIssues: globalIssues
         )
         var resolved = ResolvedConfig(merged)
-        // A global config that exists but can't be read may have said `ask` (#962): never fall back to `allow`.
-        if layers[0].config == nil, !globalIssues.isEmpty { resolved.browserPublicSites = .ask }
         resolved.approvedClaudeProjectFiles = shared.honoured ? claudeItems : []
         return (resolved, issues, trust, raw)
     }
@@ -274,8 +272,6 @@ public struct ConfigLoader: Sendable {
     /// `disk.lowSpace` isn't a number >= 0 (#803); the default threshold applies.
     static let lowSpaceInvalid = #""disk.lowSpace" isn't a number of GB >= 0; ignored"#
 
-    /// `browser.publicSites` isn't a known value (#962); agents ask.
-    static let publicSitesInvalid = #""browser.publicSites" isn't "ask" or "allow"; agents ask"#
     static let planApprovalInvalid = #""sessions.planApproval" isn't "ask" or "allow"; plans ask the person"#
     static let historyAccessInvalid = #""agent.historyAccess" isn't "host", "project" or "off"; agents read no history"#
 
@@ -336,9 +332,6 @@ public struct ConfigLoader: Sendable {
                 }
                 if isGlobal, config.sessions?.invalidPlanApproval == true {
                     issues.append(ConfigIssue(file: url.path, message: Self.planApprovalInvalid))
-                }
-                if isGlobal, config.browser?.invalid == true {
-                    issues.append(ConfigIssue(file: url.path, message: Self.publicSitesInvalid))
                 }
                 if isGlobal, let access = config.agent?.historyAccess, access.value == nil {
                     issues.append(ConfigIssue(file: url.path, message: Self.historyAccessInvalid))

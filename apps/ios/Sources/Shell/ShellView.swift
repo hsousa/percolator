@@ -123,14 +123,9 @@ struct ShellView: View {
         .sessionControlDialogs(
             prompts, eligible: sheet == nil && pairing == nil && palette == nil && actionError == nil
         ) { IOSPaletteActions(shell: paletteShell) }
-        // The shown host's person approvals (#1141), while nothing else is up; they win over a site prompt, as on the Mac.
+        // The shown host's person approvals (#1141), while nothing else is up.
         .personApprovals(
             host: shown, active: scenePhase == .active, eligible: nothingElseUp, sceneID: sceneID, scenes: personScenes)
-        // Site prompts (#559) of the session this scene shows, while nothing else is up.
-        .browserApprovals(
-            host: shown, viewing: scenePhase == .active ? shownSession?.session : nil,
-            eligible: nothingElseUp && !PersonApprovalPresenter.blocksSitePrompt(
-                host: shown, active: scenePhase == .active, eligible: nothingElseUp, sceneID: sceneID, scenes: personScenes))
         .focusedSceneValue(\.sceneCommands, SceneCommandFocus(context: commandTarget.context, target: commandTarget))
         // iPad New Window from a palette row (#1082): this new scene shows that session.
         .onContinueUserActivity(NewSceneRequest.activityType) { activity in

@@ -30,6 +30,8 @@ public enum PersonOnly: Hashable, Sendable {
         case .projectSetUITestsScreen(let params) where params.allowed != false:
             .approvable(summary: params.allowed == true
                 ? "Let this project's UI tests take this Mac's screen" : "Reset where this project's UI tests may run")
+        // Retired (#1240): accepted and ignored, nothing to approve.
+        case .hostSetSetting(let params) where params.key == HostSettingKey.browserPublicSites: nil
         case .hostSetSetting(let params): .approvable(summary: hostSettingSummary(params.key, params.value))
         default: nil
         }

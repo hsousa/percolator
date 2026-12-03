@@ -110,7 +110,7 @@ struct SessionProjections {
     private(set) var names = SessionProjection<SessionNameFacts> { SessionNameFacts($0) }
     /// Root sessions only, by their project (any status).
     private(set) var roots = SessionProjection<ProjectID> { $0.workspace == .root ? $0.projectID : nil }
-    /// Live sessions only: whether one has a pending request (#1129: the needs-you count, with site approvals).
+    /// Live sessions only: whether one has a pending request (#1129: the needs-you count).
     private(set) var needsYou = SessionProjection<Bool> { $0.status == .archived ? nil : $0.firstPendingRequest != nil }
 
     func updates(_ changed: [(old: Session?, new: Session?)]) -> Pending {

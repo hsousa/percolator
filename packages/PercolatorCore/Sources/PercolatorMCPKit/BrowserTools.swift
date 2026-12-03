@@ -22,8 +22,8 @@ public enum BrowserTools {
             name: "browser_open",
             description: """
                 Open a web page in a browser tab of this Percolator session, where the person can see it next to the \
-                conversation. Give url (http or https, local and private-network addresses included: some sites need the person's \
-                answer in Percolator first, private ones until approved; never open it in the system browser unless they ask) or \
+                conversation. Give url (http or https, local and private-network addresses included; never open it in the \
+                system browser unless they ask) or \
                 path: a local HTML file (a mockup or page you wrote) opens rendered as a file:// page. Answers once the page \
                 has loaded (up to 15 s). \
                 In such a page ES modules and fetch() don't load: bundle or inline its scripts; relative CSS, scripts and \
@@ -58,8 +58,8 @@ public enum BrowserTools {
         }
     }
 
-    /// The whole `browser_open` call, inside `deadline` from its start on `clock` (#1164: under the MCP client's 60 s with the
-    /// open's own approval prompt; a load-wait read can hold a second one, cancelled at the deadline).
+    /// The whole `browser_open` call, inside `deadline` from its start on `clock` (#1164: under the MCP client's 60 s; a slow
+    /// load-wait read is cancelled at the deadline).
     static func open<C: Clock<Duration>>(
         _ arguments: JSONValue, context: any ToolContext, clock: C, timeout: Duration, interval: Duration, deadline: Duration
     ) async throws -> ToolResult {
@@ -107,16 +107,15 @@ public enum BrowserTools {
         return ToolResult(text: await loaded(opened, tab: tab.id, context: context, clock: clock, timeout: timeout, interval: interval, limit: limit))
     }
 
-    /// #1164: a capture straight after the open raced the load (the host refuses a CDP call until the main frame commits the
-    /// authorized site). Waits until the page reads (the site check passed), is complete and is past the blank page a new tab
-    /// starts on; a reused tab already showing it answers at once (`fresh` is not asked). At most `timeout`, and never past
-    /// `limit`: a watcher cancels a read still held then (a redirect's approval prompt). Never fails the open: a page still
-    /// loading or a refused read is a line saying to wait with `browser_wait_for`.
+    /// #1164: a capture straight after the open raced the load. Waits until the page reads, is complete and is past the blank
+    /// page a new tab starts on; a reused tab already showing it answers at once (`fresh` is not asked). At most `timeout`, and
+    /// never past `limit`: a watcher cancels a read still held then. Never fails the open: a page still loading or a refused
+    /// read is a line saying to wait with `browser_wait_for`.
     static func loaded<C: Clock<Duration>>(
         _ opened: String, tab: BrowserTabID, context: any ToolContext, clock: C, timeout: Duration, interval: Duration, limit: C.Instant
     ) async -> String {
         let advice = "browser_wait_for with load before reading or capturing it."
-        let stopped = "\(opened)\nStopped waiting for it to load (it may wait for a site approval in Percolator): \(advice)"
+        let stopped = "\(opened)\nStopped waiting for it to load: \(advice)"
         let left = clock.now.duration(to: limit)
         guard left > .zero else { return stopped }
         do {

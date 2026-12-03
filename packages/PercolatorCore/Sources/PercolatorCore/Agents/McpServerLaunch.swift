@@ -30,8 +30,8 @@ struct McpServerLaunch: Sendable, Hashable {
         `browser_reload` reloads a page you changed (never open a new tab and close the old one: the person may have \
         moved it), `browser_wait_for` waits for text, an element or the load, and `browser_screenshot` captures what \
         it shows. Leave `region` out unless the person asked for a place. \
-        Local web apps and private-network pages work too (localhost, LAN, tailnet): the person approves the site in \
-        Percolator first. From there a page reaches only that private host: browser_navigate to go to another. Never \
+        Local web apps and private-network pages work too (localhost, LAN, tailnet). From there a page reaches only that \
+        private host: browser_navigate to go to another. Never \
         fall back to the system browser (`open`) unless the person asks. Never render or capture a page with another \
         browser engine (headless Chrome or Chromium, Safari, `screencapture`): when a browser tool fails, check \
         `browser_list`, reopen the tab, or ask the person. `browser_screenshot` with `full_page` captures a whole page. To show an HTML file you wrote rendered, call \

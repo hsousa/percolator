@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 extension DaemonStore {
-    /// The one answer rule for a pending approval list (site approvals #321, person approvals #492): the row leaves
+    /// The one answer rule for a pending approval list (person approvals #492): the row leaves
     /// `list` at once; a failed `send` puts it back where it was, except `notFound` (answered first elsewhere, expired,
     /// asker gone), when a `resolved` for it arrived meanwhile (`resolved`), or when the link changed (`adopt` reset the
     /// list and the new link's replay decided what is still pending). `answering` holds the ids in flight whose row this

@@ -100,11 +100,11 @@ actor ConversationLog {
         switch recovery {
         case let .restored(backup, damaged):
             "Percolator's database was damaged and was restored from its backup \(backup.lastPathComponent): history, " +
-                "projects and sessions after it are lost, devices must be paired again and browser sites approved again. " +
+                "projects and sessions after it are lost, and devices must be paired again. " +
                 "The damaged file is kept at \(damaged.path)."
         case .startedEmpty(let damaged):
             "Percolator's database was damaged and no backup could be restored, so history, projects, sessions, accounts, " +
-                "paired devices and browser approvals start empty. The damaged file is kept at \(damaged.path)."
+                "and paired devices start empty. The damaged file is kept at \(damaged.path)."
         }
     }
 

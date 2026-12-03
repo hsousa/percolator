@@ -35,11 +35,6 @@ public final class NotificationController {
     /// The identifiers of the terminal notifications posted per session (a set: the same terminal replaces its own), so
     /// reading removes them by identifier without fetching the delivered list. Cleared when removed.
     private var deliveredTerminals: [SessionID: Set<String>] = [:]
-    /// Sessions with a delivered site-approval banner, and whether the mirror has shown a pending approval for the session
-    /// since (the push can overtake the `browser.approval` event: until then absence is lag, not an answer).
-    private var deliveredSites: [SessionID: Bool] = [:]
-    /// The sessions the store has a pending browser approval for.
-    private let siteSessions: @MainActor () -> Set<SessionID>
     private let now: @MainActor () -> Date
     /// Identifiers posted since the link came up (#438): the connect's reconcile never removes them (a push can overtake
     /// the upsert that shows its request). Cleared when the link goes.
@@ -67,11 +62,9 @@ public final class NotificationController {
         viewing: @escaping @MainActor () -> Set<SessionID>,
         kinds: @escaping @MainActor () -> Set<NotificationKind>,
         markSeen: @escaping @MainActor (SessionID) async -> Void,
-        siteSessions: @escaping @MainActor () -> Set<SessionID> = { [] },
         now: @escaping @MainActor () -> Date = { .now }
     ) {
         self.now = now
-        self.siteSessions = siteSessions
         self.center = center
         self.host = host
         self.hostName = hostName
@@ -93,11 +86,11 @@ public final class NotificationController {
         // `notificationFacts` (#636), not the sessions: only membership, unread marks and shown approvals wake this
         // loop; it then reads the sessions as they are.
         let states = Observations { [weak store] in
-            store.map { ($0.connection, $0.notificationFacts, Set($0.pendingBrowserApprovals.map(\.sessionID)), $0.linkGeneration) }
+            store.map { ($0.connection, $0.notificationFacts, $0.linkGeneration) }
         }
         task = Task { [weak self, weak store] in
             for await state in states {
-                guard let self, let store, let (connection, _, sites, link) = state else { return }
+                guard let self, let store, let (connection, _, link) = state else { return }
                 // Only a connected mirror says what is gone (a disconnect keeps the sessions; the next Welcome replaces them).
                 if case .connected = connection {
                     if self.reconciledLink == link {
@@ -107,7 +100,6 @@ public final class NotificationController {
                         self.reconciledLink = link
                         await self.connected(store.sessionsByID)
                     }
-                    self.sitesChanged(sites)
                 } else if self.reconciledLink != nil {
                     self.disconnected()
                 }
@@ -153,14 +145,13 @@ public final class NotificationController {
         guard !viewing().contains(id), sessions()[id] != nil else { return }
         // A later turn post for the session replaces the delivered one (same identifier), approval or not; a terminal
         // notification has its own identifier and leaves a delivered approval (and its tracking) alone.
-        if notification.kind != .terminal, notification.kind != .browserApproval {
+        if notification.kind != .terminal {
             // An approval's Allow / Deny or a question's Reply (#438): withdrawn once answered elsewhere.
             deliveredApprovals[id] = (notification.approval ?? notification.question).map {
                 DeliveredApproval(request: $0.request, shown: Self.pendingRequestID(in: sessions()[id]) == $0.request)
             }
         }
         let content = NotificationContent.make(from: notification, host: host, hostName: hostName())
-        if notification.kind == .browserApproval { deliveredSites[id] = siteSessions().contains(id) }
         if notification.kind == .terminal { deliveredTerminals[id, default: []].insert(content.identifier) }
         postedOnLink.insert(content.identifier)
         await center.post(content)
@@ -229,7 +220,6 @@ public final class NotificationController {
     /// The host was removed: its delivered notifications point at nothing any more.
     public func removeAllDelivered() async {
         deliveredTerminals = [:]
-        deliveredSites = [:]
         await center.removeAllDelivered(host: host)
     }
 
@@ -241,9 +231,6 @@ public final class NotificationController {
             .filter { !postedOnLink.contains($0) }
         if !stale.isEmpty {
             center.removeDelivered(identifiers: stale)
-            for (id, _) in deliveredSites where stale.contains(NotificationContent.siteIdentifier(host: host, session: id)) {
-                deliveredSites[id] = nil
-            }
         }
         await sessionsChanged(current)
     }
@@ -263,7 +250,6 @@ public final class NotificationController {
         for id in vanished.sorted(by: { $0.description < $1.description }) {
             deliveredApprovals[id] = nil
             deliveredTerminals[id] = nil
-            deliveredSites[id] = nil
             await center.removeDelivered(host: host, session: id)
             // Its terminals' ids may predate this process or this controller: scan the delivered list.
             await center.removeDeliveredTerminals(host: host, session: id)
@@ -290,20 +276,6 @@ public final class NotificationController {
         }
     }
 
-    /// A connected snapshot of the sessions with a pending browser approval: retracts a delivered site banner once the
-    /// session has none left (answered, timed out or resolved anywhere, or a reconnect replayed nothing). A banner whose
-    /// request the mirror never showed stays (its event is behind the push).
-    public func sitesChanged(_ pending: Set<SessionID>) {
-        for (id, shown) in deliveredSites.sorted(by: { $0.key.description < $1.key.description }) {
-            if pending.contains(id) {
-                deliveredSites[id] = true
-            } else if shown {
-                deliveredSites[id] = nil
-                center.removeDelivered(identifiers: [NotificationContent.siteIdentifier(host: host, session: id)])
-            }
-        }
-    }
-
     private struct DeliveredApproval {
         let request: String
         /// The mirror has shown `request` as the session's current approval since it was posted.
@@ -322,7 +294,6 @@ public final class NotificationController {
     private func read(_ shown: Set<SessionID>, in current: [SessionID: Session]) async {
         for id in shown {
             deliveredApprovals[id] = nil
-            deliveredSites[id] = nil
             await center.removeDelivered(host: host, session: id)
             // Tracked ids only; terminal notifications from an earlier process stay until the session is gone.
             if let terminals = deliveredTerminals.removeValue(forKey: id) {

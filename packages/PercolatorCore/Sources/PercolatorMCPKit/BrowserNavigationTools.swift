@@ -10,8 +10,7 @@ import PercolatorProtocol
 enum BrowserNavigationTools {
     static let loadTimeout: Duration = .seconds(15)
     /// The whole tool call, from its start: under the 60 s MCP client tool timeout (Codex ignores cancellation, so a call past it
-    /// still navigates while the agent sees a timeout) with `BrowserApprovals.defaultTimeout` (30 s) for the one prompt a call may
-    /// hold: the navigate request's own site check. Everything after it (the load polls) gives up at this deadline.
+    /// still navigates while the agent sees a timeout). Everything after the send (the load polls) gives up at this deadline.
     static let toolDeadline: Duration = .seconds(50)
     static let all: [ToolDefinition] = make(clock: ContinuousClock())
 
@@ -34,8 +33,7 @@ enum BrowserNavigationTools {
             description: """
                 Load an http or https address in a browser tab of this Percolator session (replacing its page) and wait \
                 until it has loaded (up to 15 s). Old refs are gone afterwards: browser_snapshot again. Not repeated if \
-                the connection drops. Some sites need the person's answer in Percolator first. A page on a \
-                private address (localhost, LAN, tailnet) links and redirects only within that host (else local-network): \
+                the connection drops. A page on a private address (localhost, LAN, tailnet) links and redirects only within that host (else local-network): \
                 navigate to the other one. A local HTML file opens with browser_open and its path.
                 """,
             inputSchema: SimulatorTools.schema([
@@ -49,7 +47,6 @@ enum BrowserNavigationTools {
             guard !url.allSatisfy(\.isWhitespace), url.utf8.count <= 8192 else { throw ToolError("url must be an http or https address") }
             let step = Step(
                 verb: "Loaded the page.", unchangedNote: "No new document loaded (a same-page navigation, or none happened).",
-                oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
                 send: { try await context.navigateBrowser(tab: tab, url: url) })
             return try await run(context, tab: tab, step: step, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
         }
@@ -70,7 +67,6 @@ enum BrowserNavigationTools {
             let navigation = Step(
                 verb: wording.verb,
                 unchangedNote: wording.unchangedNote,
-                oldURL: { try await context.browserTabs().first { $0.id == tab }?.url },
                 send: { try await context.browserHistory(tab: tab, step: step) })
             return try await run(context, tab: tab, step: navigation, clock: clock, timeout: timeout, interval: interval, deadline: deadline)
         }
@@ -104,37 +100,27 @@ enum BrowserNavigationTools {
         }
     }
 
-    /// One navigation tool's own part of `run`: its wording, the tab's address before it, and the wire op.
+    /// One navigation tool's own part of `run`: its wording and the wire op.
     struct Step: Sendable {
         let verb: String
         let unchangedNote: String
-        let oldURL: @Sendable () async throws -> String?
         let send: @Sendable () async throws -> Void
     }
 
     /// One navigation: mark the current page, `send` the wire op, wait for the new document, all inside `deadline` from now.
-    /// The mark is a cdp on the CURRENT page, which the daemon gates on that page's site: a gate refusal there (denied,
-    /// approval needed, too many prompts) must neither fail the call nor ask about the old site, so it means "no mark"; the new
-    /// document is then told apart by an address that changed from `oldURL` (a same-address reload waits out the timeout). The
-    /// `send` request itself is gated on the target. A tool call holds at most that one prompt.
     static func run<C: Clock<Duration>>(
         _ context: any ToolContext, tab: BrowserTabID, step: Step, clock: C, timeout: Duration, interval: Duration, deadline: Duration
     ) async throws -> ToolResult {
         let limit = clock.now.advanced(by: deadline)
-        // The whole call races one watcher on `limit`: whatever is running (a prompt wait in `send`, a slow read) is cancelled
+        // The whole call races one watcher on `limit`: whatever is running (a slow send or read) is cancelled
         // when it fires, and the call ends with `deadlineLine`. The body wins otherwise and the watcher is cancelled.
         return try await withThrowingTaskGroup(of: ToolResult.self) { group in
             group.addTask {
-                var unmarkedURL: String??
-                do {
-                    try await BrowserPage.mark(context, tab: tab)
-                } catch let error as ToolError where error.gate != nil {
-                    unmarkedURL = .some(try? await step.oldURL())
-                }
+                try await BrowserPage.mark(context, tab: tab)
                 try await step.send()
                 return try await loaded(
                     context, tab: tab, verb: step.verb, clock: clock, timeout: timeout, interval: interval, unchangedNote: step.unchangedNote,
-                    limit: limit, unmarked: unmarkedURL)
+                    limit: limit)
             }
             group.addTask {
                 let left = clock.now.duration(to: limit)
@@ -147,49 +133,25 @@ enum BrowserNavigationTools {
         }
     }
 
-    /// What the agent reads when a site gate refusal reached the load polls: the page moved to a site the person has not allowed.
-    static func redirectLine(_ gate: ToolError.SiteGate) -> String {
-        switch gate {
-        case .approvalRequired(let site?):
-            "The page redirected to \(BrowserPage.safeLine(site)); approve it in Percolator, then call browser_snapshot."
-        case .denied(let site?):
-            "The page redirected to \(BrowserPage.safeLine(site)), which is blocked for this project; ask the user to allow it in Percolator, then call browser_snapshot."
-        case .approvalRequired(nil), .denied(nil):
-            "The page redirected to a site that needs approval; approve it in Percolator, then call browser_snapshot."
-        case .tooManyPending:
-            "The page redirected to a site that needs approval, and too many approvals are pending; answer or dismiss them in Percolator, then call browser_snapshot."
-        }
-    }
-
-    static let deadlineLine = "Stopped waiting before the page finished loading. If it redirected to a site that needs approval, approve it in Percolator, then call browser_snapshot."
+    static let deadlineLine = "Stopped waiting before the page finished loading: call browser_wait_for with load to keep waiting, then browser_snapshot."
 
     /// Polls until a new document has loaded; at the timeout a complete page (no new document: same-page navigation) is
     /// fine, one still loading is an error. Bounded by the poll count and by a deadline on `clock` (slow reads eat into the
     /// timeout instead of stretching it), and by `limit` (the whole tool call; `run` cancels whatever still runs then and ends the call with
-    /// `deadlineLine`); a read the daemon's site gate refuses (a redirect to a site not allowed) ends it with
-    /// `redirectLine`, never an error and never the old page. `unmarked` (the old address, nil = unknown) = no mark was made:
-    /// only a changed address counts as a new document.
+    /// `deadlineLine`).
     static func loaded<C: Clock<Duration>>(
         _ context: any ToolContext, tab: BrowserTabID, verb: String, clock: C, timeout: Duration, interval: Duration,
         unchangedNote: String = "No new document loaded (a same-page navigation, or none happened).",
-        limit: C.Instant? = nil, unmarked: String?? = nil
+        limit: C.Instant? = nil
     ) async throws -> ToolResult {
         let sleeps = max(1, Int((timeout / interval).rounded(.up)))
         let limit = limit ?? clock.now.advanced(by: timeout)
         let deadline = min(clock.now.advanced(by: timeout), limit)
         var last: JSONValue?
         for attempt in 0...sleeps {
-            let state: JSONValue?
-            do {
-                state = try await BrowserPage.state(context, tab: tab)
-            } catch let error as ToolError {
-                if let gate = error.gate { return ToolResult(text: redirectLine(gate)) }
-                throw error
-            }
-            if let state {
+            if let state = try await BrowserPage.state(context, tab: tab) {
                 last = state
-                let changed = unmarked.map { old in old == nil || state["url"]?.stringValue != old } ?? true
-                if state["fresh"]?.boolValue == true, changed, state["ready"]?.stringValue == "complete" {
+                if state["fresh"]?.boolValue == true, state["ready"]?.stringValue == "complete" {
                     return ToolResult(text: BrowserPage.loadedText(verb, state))
                 }
             }
@@ -228,7 +190,6 @@ enum BrowserNavigationTools {
         let tab = try await BrowserTools.tabID(try args.string("tab"), context: context)
         let capture = fullPage ? try await fullPageCapture(context, tab: tab) : Capture.viewport
         let png = try await context.browserCDP(tab: tab, method: "Page.captureScreenshot", params: capture.params(["format": .string("png")]), resend: true)
-        try await BrowserPage.refuseOffSite(png.error, context: context, tab: tab)
         if let error = png.error, isReplyTooLarge(error) {
             return try await jpegScreenshot(context, tab: tab, capture: capture)
         }
@@ -285,7 +246,6 @@ enum BrowserNavigationTools {
     /// The page's content size from `Page.getLayoutMetrics` (`cssContentSize`), as a full-page capture.
     private static func fullPageCapture(_ context: any ToolContext, tab: BrowserTabID) async throws -> Capture {
         let answer = try await context.browserCDP(tab: tab, method: "Page.getLayoutMetrics", params: nil, resend: true)
-        try await BrowserPage.refuseOffSite(answer.error, context: context, tab: tab)
         let metrics = answer.result
         let size = metrics?["cssContentSize"]
         guard answer.error == nil, let width = size?["width"]?.doubleValue, let height = size?["height"]?.doubleValue,
@@ -308,7 +268,6 @@ enum BrowserNavigationTools {
         let tooLarge = ToolError("The screenshot is too large to capture, even as a JPEG: \(capture.smaller).")
         let answer = try await context.browserCDP(
             tab: tab, method: "Page.captureScreenshot", params: capture.params(["format": .string("jpeg"), "quality": .number(80)]), resend: true)
-        try await BrowserPage.refuseOffSite(answer.error, context: context, tab: tab)
         if let error = answer.error {
             if isReplyTooLarge(error) { throw tooLarge }
             throw ToolError("The browser couldn't capture the tab: \(SimulatorFormat.sanitized(error.message, max: 200))")

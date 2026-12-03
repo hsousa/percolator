@@ -6,9 +6,9 @@ import SwiftUI
 /// Presents the shown host's oldest pending person approval (#482, #1141, ADR 0005) over the scene, as the Mac's armed
 /// `PersonApprovalSheet`: PercolatorUI `PersonApprovalPresentation` picks it (active scene, nothing else up, a presented
 /// one stays until it resolves), by its OWN `.sheet(item:)`; `PersonApprovalScenes` (app-wide) gives each request to one
-/// active scene and tells `IOSNotifications` what is on screen. Like site prompts, a request waits while the window
+/// active scene and tells `IOSNotifications` what is on screen. A request waits while the window
 /// presents anything else (`WindowPresentationProbe`), and is notified once that lasts (`PersonApprovalScenes.eligible`).
-/// Wins over a site prompt (`blocksSitePrompt`). A paired phone is always the person: `unverified` never holds on iOS.
+/// A paired phone is always the person: `unverified` never holds on iOS.
 struct PersonApprovalPresenter: ViewModifier {
     let host: HostConnection?
     /// The scene is the active one.
@@ -32,15 +32,6 @@ struct PersonApprovalPresenter: ViewModifier {
     static func pending(_ host: HostConnection?) -> [PersonApprovalRequest] {
         guard let store = host?.store, case .connected = store.connection else { return [] }
         return store.pendingPersonApprovals
-    }
-
-    /// Whether a site prompt waits for this scene's person approval (presented, or chosen next).
-    static func blocksSitePrompt(
-        host: HostConnection?, active: Bool, eligible: Bool, sceneID: UUID, scenes: PersonApprovalScenes
-    ) -> Bool {
-        guard let host else { return false }
-        return scenes.blocksSitePrompt(
-            scene: sceneID, pending: pending(host), active: active, eligible: eligible, unverified: host.store.isUnverified)
     }
 
     func body(content: Content) -> some View {

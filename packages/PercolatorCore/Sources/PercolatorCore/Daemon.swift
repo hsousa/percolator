@@ -397,9 +397,7 @@ public final class Daemon: Sendable {
         // Away routing (#1127): fed by `client.activity` on every connection; the settings are read per push.
         let awayGate = AwayGate(settings: { AwayGate.Settings(loader.load(repositoryRoot: nil).config) })
         let pushSender = await Self.makePushSender(
-            notifier: notifier, hub: hub, store: store, remote: remote, browser: browser, hostID: hostID, hostName: hostName, gate: awayGate)
-        await Self.installBrowserApprovals(on: browser, store: store, paths: paths, database: database, ports: portDiscovery,
-            notify: { [weak notifier] request in await notifier?.browserApprovalNotification(request: request) })
+            notifier: notifier, hub: hub, store: store, remote: remote, hostID: hostID, hostName: hostName, gate: awayGate)
         let vmImages = xcslotBinary.map { binary in
             VMImageSetup(
                 binary: binary, environment: base, publish: { await store.setVMImage($0) },
@@ -568,21 +566,6 @@ public final class Daemon: Sendable {
         return (simulators, lanes, hub)
     }
 
-    /// Per-site browser approval (#321): one grant store under the daemon's home, prompts published to every connection.
-    /// `notify` raises the host notification (`HostNotifier.browserApprovalNotification`); loopback lookup: `BrowserApprovals.discoveredLoopback(via:)`.
-    private static func installBrowserApprovals(
-        on browser: BrowserService, store: StateStore, paths: PercolatorPaths, database: DaemonDatabase?, ports: any PortSubscribing,
-        notify: @escaping BrowserApprovals.Notify
-    ) async {
-        let grants = BrowserGrantStore(database: database)
-        let approvals = BrowserApprovals(
-            store: grants, publish: { await store.publishNotice($0) }, notify: notify,
-            discoveredLoopback: BrowserApprovals.discoveredLoopback(via: ports),
-            publicSites: { ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserPublicSites }
-        )
-        await browser.setApprovals(approvals, grants: grants)
-    }
-
     /// Port discovery (#257) over every session's process roots.
     private static func makePorts(agents: AgentSupervisor, terminals: TerminalSupervisor) -> PortDiscovery {
         PortDiscovery(runner: ProcessRunner(), roots: sessionRoots(agents: agents, terminals: terminals))
@@ -598,18 +581,15 @@ public final class Daemon: Sendable {
 
     /// The push sender (#1126): devices and relays from `remote`, names and state from the store; told what clients view.
     private static func makePushSender(
-        notifier: HostNotifier, hub: EventHub, store: StateStore, remote: RemoteService, browser: BrowserService, hostID: HostID,
+        notifier: HostNotifier, hub: EventHub, store: StateStore, remote: RemoteService, hostID: HostID,
         hostName: @escaping @Sendable () -> String, gate: AwayGate
     ) async -> PushSender {
         let devices = remote.devices
         let sender = PushSender(
             notifications: notifier, hub: hub,
             seed: {
-                // Sites after the state: a change in between is also on the hub past `seq`, and applying a site's
-                // requested/resolved again is harmless (the reverse order would drop a resolve as already reflected).
                 let state = await store.welcomeState()
-                let sites = await browser.pendingApprovals()
-                return (state.snapshot.sessions, state.snapshot.projects, sites, state.seq)
+                return (state.snapshot.sessions, state.snapshot.projects, state.seq)
             },
             registrations: { await devices.pushRegistrations() },
             connected: { remote.foregroundDeviceIDs() }, relays: remote.pushRelays,

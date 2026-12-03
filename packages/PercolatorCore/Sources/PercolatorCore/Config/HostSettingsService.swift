@@ -48,6 +48,8 @@ actor HostSettingsService {
         /// A key path in the global `config.json`; nil removes it.
         case config([String], ConfigFileEditor.JSONValue?)
         case poolBudget(pool: String, budget: Int)
+        /// A retired key an older client still sends (`browser.publicSites`, #1240): accepted, nothing written.
+        case ignored
     }
 
     static let maxModels = 8
@@ -113,7 +115,6 @@ actor HostSettingsService {
             cliDefaults: cliDefaults, legacyAgentDefaults: Self.legacyAgentDefaults(config),
             autoCompactAfter: config.autoCompactAfter, idleCompaction: config.idleCompaction,
             autoResumeOnLimit: config.autoResumeOnLimit, planApproval: config.planApproval, maxLiveChildren: config.maxLiveChildren,
-            browserPublicSites: config.browserPublicSites,
             name: HostName.resolve(configured: config.hostName, computerName: probes.computerName()),
             xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes,
             pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway
@@ -270,6 +271,8 @@ actor HostSettingsService {
             }
             budgetWrite = write
             if let error = await write.value { throw error }
+        case .ignored:
+            return
         }
         await refresh()
     }
@@ -344,11 +347,9 @@ actor HostSettingsService {
             return .config(["sessions", "maxLiveChildren"], .int(cap))
         case (HostSettingKey.maxLiveChildren, .unset):
             return .config(["sessions", "maxLiveChildren"], nil)
-        case (HostSettingKey.browserPublicSites, .string(let mode)):
-            guard BrowserPublicSites(rawValue: mode) != nil else { throw invalid("\(key) is ask or allow") }
-            return .config(["browser", "publicSites"], .string(mode))
-        case (HostSettingKey.browserPublicSites, .unset):
-            return .config(["browser", "publicSites"], nil)
+        case (HostSettingKey.browserPublicSites, .string), (HostSettingKey.browserPublicSites, .unset):
+            // 26.1 clients' Settings > Browser sites (#962); no site approval since #1240.
+            return .ignored
         case (HostSettingKey.hostName, .string(let name)):
             return .config(["host", "name"], HostName.cleaned(name).map { .string($0) })
         case (HostSettingKey.hostName, .unset):

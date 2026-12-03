@@ -49,7 +49,7 @@ struct RealBrowserHostTests {
         try await withHost { host in
             try await host.openTestPage("t1")
             let client = host.client
-            // ADR 0024: the host loads the private address an agent asks for; the daemon's site approval gates it.
+            // ADR 0024: the host loads the private address an agent asks for (no site approval since #1240).
             let agentLoopback = await hostError { try await client.navigate(tab: "t1", url: host.url("/index.html?agent"), origin: .agent) }
             #expect(agentLoopback == nil)
             for origin in [BrowserNavigationOrigin.agent, .person] {

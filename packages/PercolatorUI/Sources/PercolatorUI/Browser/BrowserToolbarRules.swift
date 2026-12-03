@@ -70,7 +70,7 @@ public enum BrowserPortsFollow {
 }
 
 /// Clear Cookies and Storage for the tab's site (#320): the target, wording and enablement. Pure
-/// (`BrowserSiteClearTests`); the daemon-side rules are the Mac's Settings > Browser sites'.
+/// (`BrowserSiteClearTests`).
 public enum BrowserSiteClear {
     /// What clearing the tab targets (`PublicSuffix.approvalSite`: the site, or a private host's own name, `localhost`
     /// for its aliases); nil for no URL, a non-web URL, or an IPv6 literal (the host rejects it).

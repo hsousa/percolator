@@ -64,11 +64,6 @@ actor BrowserService {
     /// Per tab, the newest queued appearance apply (`BrowserService+Appearance`); each waits for the one before it.
     var appearanceTails: [BrowserTabID: (token: Int, task: Task<Void, Never>)] = [:]
     var nextAppearanceTail = 0
-    /// Site approval (#321); nil: the gate is open (tests that don't care).
-    var approvals: BrowserApprovals?
-    var grants: BrowserGrantStore?
-    /// Project root path per project, for cleanup after the store forgot a removed project.
-    var projectPaths: [ProjectID: String] = [:]
     private var started = false
     private(set) var stopped = false
     /// Test seam: hub subscriptions made (1 + one per overflow).
@@ -269,10 +264,8 @@ actor BrowserService {
         if hostTabs[tab] == nil { agentOpened.insert(tab) }
     }
 
-    /// `caller` names who an `.agent` origin is (the site gate's prompt and grant scope, #547).
-    func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin, caller: BrowserCaller = .agent) async throws {
+    func navigate(_ params: BrowserNavigateParams, origin: BrowserNavigationOrigin) async throws {
         try BrowserTabs.validate(url: params.url, allowEmpty: false)
-        if origin == .agent { try await authorizeAgent(tab: params.tabID, targetURL: params.url, caller: caller) }
         try await perform(params.tabID, origin: origin, createURL: params.url) { client, created in
             // A tab made by this request already loads `url`.
             if !created { try await client.navigate(tab: params.tabID.local, url: params.url, origin: origin) }
@@ -280,16 +273,16 @@ actor BrowserService {
         }
     }
 
-    func back(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, caller: BrowserCaller = .agent) async throws {
-        try await history(BrowserHostOp.back, target.tabID, origin: origin, caller: caller)
+    func back(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
+        try await history(BrowserHostOp.back, target.tabID, origin: origin)
     }
 
-    func forward(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, caller: BrowserCaller = .agent) async throws {
-        try await history(BrowserHostOp.forward, target.tabID, origin: origin, caller: caller)
+    func forward(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
+        try await history(BrowserHostOp.forward, target.tabID, origin: origin)
     }
 
-    func reload(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin, caller: BrowserCaller = .agent) async throws {
-        try await history(BrowserHostOp.reload, target.tabID, origin: origin, caller: caller)
+    func reload(_ target: BrowserTabTarget, origin: BrowserNavigationOrigin) async throws {
+        try await history(BrowserHostOp.reload, target.tabID, origin: origin)
     }
 
     /// The pane's size; the host rounds it (`EvenPoints`) and answers what it applied.
@@ -344,15 +337,14 @@ actor BrowserService {
         )
     }
 
-    /// `origin: .agent` (an unverified local caller, #520): site-gated on the tab's URL first, then an agent op (no
-    /// takeover; `browserTaken` after the person's). The handler refuses such a caller the inspector surface.
-    func input(_ params: BrowserInputParams, origin: BrowserNavigationOrigin = .person, caller: BrowserCaller = .agent) async throws {
+    /// `origin: .agent` (an unverified local caller, #520): an agent op (no takeover; `browserTaken` after the person's).
+    /// The handler refuses such a caller the inspector surface.
+    func input(_ params: BrowserInputParams, origin: BrowserNavigationOrigin = .person) async throws {
         guard params.remote == nil else {
             throw ProtocolError(code: .invalidRequest, message: "Remote input goes through remoteInput")
         }
         let input: BrowserHostInput
         do { input = try BrowserHostInput(args: params.args) } catch { throw Self.wireError(error) }
-        if origin == .agent { try await authorizeAgent(tab: params.tabID, targetURL: nil, caller: caller) }
         if params.surface == .inspector {
             // The person in DevTools (#416): no takeover, the agent keeps driving the page.
             _ = try await performSurface(params.tabID) { .input(tab: $0, input) }
@@ -382,12 +374,10 @@ actor BrowserService {
     /// except copy (reads only). Needs the host tab (`invalidRequest` "isn't loaded yet"). To the inspector surface (#416):
     /// never a takeover, needs the open inspector. `origin: .agent` as `input`'s.
     func remoteInput(
-        _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person,
-        caller: BrowserCaller = .agent
+        _ tab: BrowserTabID, _ input: BrowserRemoteInput, surface: BrowserSurface? = nil, origin: BrowserNavigationOrigin = .person
     ) async throws -> BrowserSelection? {
         let checked: BrowserRemoteInput
         do { checked = try input.validated() } catch { throw ProtocolError(code: .invalidRequest, message: error.message) }
-        if origin == .agent { try await authorizeAgent(tab: tab, targetURL: nil, caller: caller) }
         let reply: BrowserHostReply?
         if surface == .inspector {
             reply = try await performSurface(tab) { .remoteInput(tab: $0, checked) }
@@ -499,14 +489,8 @@ actor BrowserService {
         }
     }
 
-    /// A connection is closing (#547): its site prompts as an unverified caller end now, and it opens no more.
-    func callerClosing(_ connection: UUID) async {
-        await approvals?.dropCaller(connection)
-    }
-
-    /// A connection ended (#344): it views nothing any more, and its answers as an unverified caller go (#547).
+    /// A connection ended (#344): it views nothing any more.
     func connectionEnded(_ connection: UUID) async {
-        await approvals?.forgetCaller(connection)
         for id in Array(viewers.keys) where viewers[id]?.contains(connection) == true {
             await setViewing(id, connection: connection, attached: false)
         }
@@ -580,8 +564,7 @@ actor BrowserService {
 
     static let unavailable = ProtocolError(code: .browserUnavailable, message: "The browser isn't available")
 
-    private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin, caller: BrowserCaller) async throws {
-        if origin == .agent { try await authorizeAgent(tab: tab, targetURL: nil, caller: caller) }
+    private func history(_ op: String, _ tab: BrowserTabID, origin: BrowserNavigationOrigin) async throws {
         let request = BrowserHostRequest(op: op, tab: tab.local, args: ["origin": origin.rawValue])
         try await perform(tab, origin: origin) { client, _ in try await client.send(request) }
     }
@@ -899,17 +882,14 @@ actor BrowserService {
     private func followHub(_ first: AsyncStream<SequencedEvent>) async {
         var events = first
         while !Task.isCancelled, !stopped {
-            await rememberProjectPaths()
             await reconcile()
             for await event in events {
                 switch event.event {
                 case .sessionUpserted(let session): await upserted(session)
-                case .projectRemoved(let removal):
-                    await dropApprovals(ofRemoved: removal.projectID)
+                case .projectRemoved:
                     await reconcile()
-                case .sessionRemoved(let removal):
+                case .sessionRemoved:
                     // #667: a `.creating` session whose checkout failed; a tab opened meanwhile goes with it.
-                    await dropApprovals(ofArchived: removal.sessionID)
                     await reconcile()
                 default: break
                 }
@@ -925,7 +905,6 @@ actor BrowserService {
         // Cleared before the destroys: after them (they wait on the host) it could wipe a tab already made again.
         if await store.session(session.id)?.status == .archived {
             await store.clearBrowserLive(in: session.id)
-            await dropApprovals(ofArchived: session.id)
         }
         for id in hostTabs.filter({ $0.value == session.id }).map(\.key) where hostTabs[id] != nil {
             if (try? await liveTab(id)) == nil { await forget(id, destroy: true) }

@@ -211,20 +211,17 @@ final class HostSettingsPublished: Sendable {
         await expectInvalid("sessions.spawnBudget", .int(5))
     }
 
-    @Test func browserPublicSitesWritesPublishesAndRefusesOtherValues() async throws {
-        #expect(await service.current().browserPublicSites == .allow)
-        try await set(HostSettingKey.browserPublicSites, .string("ask"))
-        #expect(published.last?.browserPublicSites == .ask)
-        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.browserPublicSites == .ask)
-        try await set(HostSettingKey.browserPublicSites, .string("allow"))
-        #expect(published.last?.browserPublicSites == .allow)
-        try await set(HostSettingKey.browserPublicSites, .unset)
-        #expect(published.last?.browserPublicSites == .allow)
-        #expect(configText()?.contains("publicSites") != true)
-        for value: HostSettingValue in [.string("Allow"), .string(""), .bool(true), .int(1), .strings(["ask"])] {
+    /// #1240: a 26.1 client's Settings > Browser sites still sends it: accepted, nothing written or published.
+    @Test func browserPublicSitesIsAcceptedAndIgnored() async throws {
+        #expect(await service.current().browserPublicSites == nil)
+        for value: HostSettingValue in [.string("ask"), .string("allow"), .unset] {
+            try await set(HostSettingKey.browserPublicSites, value)
+        }
+        #expect(configText() == nil, "no config file made")
+        #expect(published.all.allSatisfy { $0.browserPublicSites == nil })
+        for value: HostSettingValue in [.bool(true), .int(1), .strings(["ask"])] {
             await expectInvalid(HostSettingKey.browserPublicSites, value)
         }
-        #expect(configText()?.contains("publicSites") != true)
     }
 
     /// #1150, ADR 0037: agents' reach over the host's conversation history.

@@ -1317,8 +1317,8 @@ in_order '^asc .*builds list' '^gh run list' '^xcodebuild archive' '^xcodebuild 
 check "TestFlight is read, CI checked, then archive and export" $?
 grep -q "^xcodebuild archive -project $repo/apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -configuration Release -destination generic/platform=iOS " "$work/log"
 check "the archive is the iOS app's Release scheme for devices" $?
-grep -q "^xcodebuild archive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID 234826U52B -authenticationKeyIssuerID d61f93ca-7007-43de-9376-21d2da4aaa01 " "$work/log" &&
-  grep -q "^xcodebuild -exportArchive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID 234826U52B" "$work/log"
+grep -q "^xcodebuild archive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID T9A27CZKM9 -authenticationKeyIssuerID d61f93ca-7007-43de-9376-21d2da4aaa01 " "$work/log" &&
+  grep -q "^xcodebuild -exportArchive.* -allowProvisioningUpdates -authenticationKeyPath $work/AuthKey_TEST.p8 -authenticationKeyID T9A27CZKM9" "$work/log"
 check "archive and export sign with the App Store Connect API key" $?
 grep -q "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log"; check "the iOS build number is the release commit's commit count" $?
 grep -q "^xcodebuild archive -project $repo/apps/ios/.* -disableAutomaticPackageResolution " "$work/log"

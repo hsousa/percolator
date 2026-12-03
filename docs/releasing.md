@@ -244,7 +244,7 @@ scripts/release.sh ios --dry-run          # every gate, the archive and the expo
 The Mac flow's steps, with these differences:
 
 1. **Preflight**: tools `xcodebuild`, `git`, `gh`, `asc`, `jq`; the API key's `.p8` (`PERCOLATOR_ASC_KEY_PATH`, default
-   `~/.appstoreconnect/private_keys/AuthKey_234826U52B.p8`); the version above every `ios/*` tag; one
+   `~/.appstoreconnect/private_keys/AuthKey_T9A27CZKM9.p8`); the version above every `ios/*` tag; one
    `MARKETING_VERSION` line in `apps/ios/Config/Project.xcconfig`; the protocol window against the `mac/*` tags (the
    same rule, the apps swapped); the build number above every build App Store Connect has (Xcode Cloud's 1-5
    included); the external group `Public` (`PERCOLATOR_TESTFLIGHT_GROUP`); Beta App Review contact details and Test
@@ -273,9 +273,10 @@ remaining steps; with the GitHub Release made it says it's already released.
 TestFlight builds expire after 90 days: `scripts/release.sh mac` warns when the newest `ios/*` tag is 75 or more days
 old.
 
-Signing: the export uses a cloud-managed distribution certificate, so the API key needs **Access to Cloud Managed
-Distribution Certificate** (Users and Access > Integrations > the key `Percolator`; App Manager keys don't have it
-by default). Without it the archive or export fails "No signing certificate"; tick it, re-run.
+Signing: the export uses a cloud-managed distribution certificate and creates the profiles it needs, so the API key
+must be an **Admin** Team key (One-time setup 4). A key's role and access can't be edited after creation: a key
+without them fails the export "Cloud signing permission error" / "No profiles for '<id>' were found"; create a new
+one, point `PERCOLATOR_ASC_KEY_ID` (the script's default) and the `asc` profile at it, revoke the old one.
 
 Packages: every `Package.resolved` is committed (#1216): `Package.swift` pins only direct dependencies, and both
 apps' archives (`-disableAutomaticPackageResolution`, into `build/release/SourcePackages[-ios]`) build
@@ -314,10 +315,11 @@ no provider flag, the account has one).
    Then an internal TestFlight group with the developer's Apple ID: `asc testflight groups …` / `asc testflight testers …`,
    and the external one (#440): `asc testflight groups create --app 6833256273 --name Public --feedback-enabled
    --public-link-enabled`. Beta App Review contact details and Test Information: by hand in App Store Connect > TestFlight.
-4. **API key**: an App Store Connect *Team* key with the App Manager role (Users and Access > Integrations > App Store
-   Connect API, or `asc web api-keys create --name Percolator --role APP_MANAGER --output-dir <dir>`): key `Percolator`,
-   id `234826U52B`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives outside the repo at
-   `~/.appstoreconnect/private_keys/AuthKey_234826U52B.p8` (mode 0600; the default lookup path of
+4. **API key**: an App Store Connect *Team* key with the Admin role (Users and Access > Integrations > App Store
+   Connect API): the export's cloud signing and profile management need it; an App Manager key (the first one,
+   `234826U52B`, revoked) fails "Cloud signing permission error" / "No profiles … were found", and a key's access
+   can't be edited after creation. Id `T9A27CZKM9`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives
+   outside the repo at `~/.appstoreconnect/private_keys/AuthKey_T9A27CZKM9.p8` (mode 0600; the default lookup path of
    `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The same
    key can serve `notarytool` too. Locally it is the `asc` profile `percolator` (`asc --profile percolator …`;
    not the default profile). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and

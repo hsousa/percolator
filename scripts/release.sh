@@ -56,7 +56,7 @@ ASC=${ASC:-asc}
 JQ=${JQ:-jq}
 # App Store Connect (iOS): the asc CLI's profile for reads and TestFlight steps; the API key's own files for xcodebuild.
 asc_profile=${PERCOLATOR_ASC_PROFILE:-percolator}
-asc_key_id=${PERCOLATOR_ASC_KEY_ID:-234826U52B}
+asc_key_id=${PERCOLATOR_ASC_KEY_ID:-T9A27CZKM9}
 asc_issuer=${PERCOLATOR_ASC_ISSUER_ID:-d61f93ca-7007-43de-9376-21d2da4aaa01}
 asc_key_path=${PERCOLATOR_ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$asc_key_id.p8}
 asc_app=${PERCOLATOR_ASC_APP_ID:-6833256273}
@@ -289,7 +289,7 @@ build_ios() {
     -archivePath "$archive" \
     -exportPath "$work/export" \
     -exportOptionsPlist "$work/ExportOptions.plist" \
-    "${asc_auth[@]}" || die "the iOS export failed (does key $asc_key_id have access to cloud-managed distribution certificates? docs/releasing.md)"
+    "${asc_auth[@]}" || die "the iOS export failed (is key $asc_key_id an Admin key? cloud signing needs it: docs/releasing.md)"
   compgen -G "$work/export/*.ipa" > /dev/null || die "the export made no .ipa"
   archive_digest > "$work/archive.sha256"
 }

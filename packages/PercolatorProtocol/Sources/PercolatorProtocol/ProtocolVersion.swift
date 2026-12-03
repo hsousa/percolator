@@ -240,9 +240,10 @@
 ///     `LayoutRevealParams.selection` (optional)
 public enum ProtocolVersion {
     public static let current = 171
-    /// The oldest peer `current` this build accepts. Tracks `current` until the first public release freezes it (#207);
-    /// after that it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036).
-    public static let minimumPeer = current
+    /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
+    /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
+    /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.
+    public static let minimumPeer = 171
     /// This build's window.
     public static let window = ProtocolWindow(current: current, minimumPeer: minimumPeer)
 

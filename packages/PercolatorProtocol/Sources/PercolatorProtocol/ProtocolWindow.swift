@@ -49,7 +49,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         self.since = since
     }
 
-    /// Empty while `minimumPeer == current` (#207 freezes the first floor).
+    /// One entry per request method added after the frozen floor (#1166); empty while `current` is still the floor.
     public static let all: [ProtocolFeature] = []
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

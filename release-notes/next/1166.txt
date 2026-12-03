@@ -1,0 +1,1 @@
+INTERNAL: The protocol floor is frozen at 171 for the first public release: older peers are refused, newer builds keep accepting 171. (#1166)

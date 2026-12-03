@@ -18,9 +18,9 @@
 
 ## Window (ADR 0036)
 
-- Peers connect when each `current` >= the other's `minimumPeer` (`ProtocolWindow`, THE rule: daemon `VersionGate`, `DaemonClient`, `RemoteConnector`). A peer that sends no floor (< 163) is exact match. `minimumPeer` = `current` until #207 freezes it; raising it is deliberate (90-day rule, release script).
+- Peers connect when each `current` >= the other's `minimumPeer` (`ProtocolWindow`, THE rule: daemon `VersionGate`, `DaemonClient`, `RemoteConnector`). A peer that sends no floor (< 163) is exact match. `minimumPeer` frozen at 171 for the first public release (#1166): a literal, never `current` (the release script refuses that); raising it is deliberate (90-day rule, release script).
 - Inside `minimumPeer...current` the pinned surface only grows (`ProtocolWindowGuardTests` over the `WireSurfaceTests` tables): a new request method needs a `ProtocolFeature(method:since:)` entry (clients gate on it, `DaemonClient` refuses locally with `unsupported`); a removal, a field made required or a renamed raw value keeps a shim (old request answered, old field sent) until the floor passes it.
-- `ProtocolFloorGoldenTests`: request envelopes + minimal `Hello`/`Welcome` frozen per floor must keep decoding; freeze a set (`WireSurfaceTests.allRequests()`, one envelope per line) whenever `minimumPeer` moves.
+- `ProtocolFloorGoldenTests`: request envelopes + minimal `Hello`/`Welcome` frozen per floor must keep decoding; freeze a set (`WireSurfaceTests.allRequests()`, one envelope per line) whenever `minimumPeer` moves (the floor always has its set, `aFrozenFloorHasItsGoldens`); drop a set once the floor passes it.
 - Unknown request method -> daemon answers `unsupported` (`UnknownRequestMethod`), malformed known one -> `invalidRequest`.
 - The daemon filters an event or field for an older peer only where that peer would act wrongly (explicit `since` check at the send); otherwise it relies on client tolerance (undecodable events/envelopes skipped, unknown fields ignored).
 

@@ -165,9 +165,9 @@ missing and publishes; an already published release is left alone. No verified b
 unpushed tag and release again). `--dry-run` runs every gate (CI only warns, no notes question) and the whole build,
 then drops the release commit and tag; its build can't be published.
 
-**First public release** (#313, #1142): freeze the protocol floor before it. Set `ProtocolVersion.minimumPeer` to the
-number `current` has (the script refuses `= current`), keep `ProtocolFloorGoldens`' set for that version (freeze one
-per `docs/internals/protocol.md` if `current` moved past the last set), commit, then release.
+**First public release** (#313, #1142): the protocol floor is frozen at 171 (#1166; the script refuses
+`minimumPeer = current`), with its `ProtocolFloorGoldens` set. From then on every wire change stays inside the window
+(`docs/internals/protocol.md` Window).
 
 The archive builds `Contents/Helpers/Percolator Browser Host.app` (#322) from the CEF distribution pinned in
 `scripts/browser-host/cef/VERSION`, fetched by `scripts/browser-host/fetch-cef.sh` into

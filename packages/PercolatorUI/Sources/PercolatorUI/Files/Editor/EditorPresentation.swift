@@ -20,6 +20,8 @@ public enum EditorPresentation {
         public var isEditable: Bool
         public var readOnlyReason: EditorReadOnlyReason?
         public var canUnlock: Bool
+        /// Offers "Save a Copy…" (`EditorSession.canSaveCopy`, #1175).
+        public var canSaveCopy: Bool
         public var hasPendingEdits: Bool
         /// The message of the error that made the model drop unsent edits.
         public var droppedEdits: String?
@@ -30,8 +32,10 @@ public enum EditorPresentation {
 
         public init(
             phase: Phase, isEditable: Bool, readOnlyReason: EditorReadOnlyReason? = nil, canUnlock: Bool = false,
-            hasPendingEdits: Bool = false, droppedEdits: String? = nil, editedHere: Bool = false, saveReport: EditorSaveReport? = nil
+            hasPendingEdits: Bool = false, droppedEdits: String? = nil, editedHere: Bool = false, saveReport: EditorSaveReport? = nil,
+            canSaveCopy: Bool = false
         ) {
+            self.canSaveCopy = canSaveCopy
             self.phase = phase
             self.isEditable = isEditable
             self.readOnlyReason = readOnlyReason
@@ -141,14 +145,17 @@ public enum EditorPresentation {
         public var text: String
         /// Offers "Edit Anyway" (`EditorSession.unlock`).
         public var editAnyway: Bool
+        /// Offers "Save a Copy…" (#1175).
+        public var saveCopy: Bool = false
         /// Accessibility id of the text (the bar itself is `preview-notice`).
         public var id: String
     }
 
     /// The bar under the toolbar: the file was deleted, can be unlocked, or can't be edited (why). `deleted` is the
     /// preview's own `isDeleted`; `size` the file's size (the preview's content), for "too large"; `showsText` false when
-    /// the preview renders an image or PDF (a buffer refused as binary needs no warning over it).
-    public static func notice(editor: Editor?, deleted: Bool, size: Int64?, showsText: Bool = true) -> Notice? {
+    /// the preview renders an image or PDF (a buffer refused as binary needs no warning over it); `offersSaveCopy` false when
+    /// the host has no Save a Copy sheet.
+    public static func notice(editor: Editor?, deleted: Bool, size: Int64?, showsText: Bool = true, offersSaveCopy: Bool = true) -> Notice? {
         if deleted || editor?.readOnlyReason == .deleted && editor?.showsEditor == true {
             return Notice(
                 tint: .warning, symbol: "trash", text: String(localized: "This file was deleted. Showing what it held last.", bundle: #bundle),
@@ -162,14 +169,16 @@ public enum EditorPresentation {
         case .loading, .failed: nil
         }
         guard let reason else { return nil }
-        // A file the person edited that then lost editability says so in the strip ("Can't save").
-        if editor.editedHere, reason == .noWritePermission { return nil }
+        let saveCopy = offersSaveCopy && editor.canSaveCopy
+        // A file the person edited that then lost editability says so in the strip ("Can't save"); the bar stays only
+        // to offer the copy that keeps those edits (#1175).
+        if editor.editedHere, reason == .noWritePermission, !saveCopy { return nil }
         switch reason {
         case .outsideWorkspace:
             return Notice(
                 tint: .info, symbol: "lock",
                 text: String(localized: "Outside this session's workspace. Read-only so a stray keystroke never saves here.", bundle: #bundle),
-                editAnyway: editor.canUnlock, id: "preview-notice-text"
+                editAnyway: editor.canUnlock, saveCopy: saveCopy, id: "preview-notice-text"
             )
         case .tooLarge:
             let limit = sizeText(Int64(EditorLimits.maxBytes))
@@ -179,7 +188,9 @@ public enum EditorPresentation {
             } ?? String(localized: "Too large to edit (the limit is \(limit)). Showing the first \(shown).", bundle: #bundle)
             return warning(text)
         case .noWritePermission:
-            return warning(String(localized: "Read-only: Percolator has no permission to write this file.", bundle: #bundle))
+            var notice = warning(String(localized: "Read-only: Percolator has no permission to write this file.", bundle: #bundle))
+            notice.saveCopy = saveCopy
+            return notice
         case .binary:
             return warning(String(localized: "Read-only: this file holds binary data.", bundle: #bundle))
         case .notUTF8:
@@ -214,7 +225,8 @@ extension EditorPresentation.Editor {
         self.init(
             phase: phase, isEditable: session.isEditable, readOnlyReason: session.readOnlyReason, canUnlock: session.canUnlock,
             hasPendingEdits: session.hasPendingEdits, droppedEdits: session.droppedEdits?.message, editedHere: editedHere,
-            saveReport: session.saveReport
+            saveReport: session.saveReport,
+            canSaveCopy: session.canSaveCopy
         )
     }
 }

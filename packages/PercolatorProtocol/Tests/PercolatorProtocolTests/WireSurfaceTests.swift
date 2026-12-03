@@ -127,6 +127,7 @@ import Testing
         case .editorOpen: "editor.open"
         case .editorEdit: "editor.edit"
         case .editorClose: "editor.close"
+        case .editorSaveCopy: "editor.saveCopy"
         case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -556,6 +557,7 @@ import Testing
         167: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         168: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         169: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        170: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -683,6 +685,7 @@ import Testing
         167: ["mac", "ios", "cli", "test", "tool"],
         168: ["mac", "ios", "cli", "test", "tool"],
         169: ["mac", "ios", "cli", "test", "tool"],
+        170: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -807,6 +810,7 @@ import Testing
         167: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         168: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         169: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        170: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -912,6 +916,7 @@ import Testing
             .editorOpen(EditorOpenParams(sessionID: session.id, path: "a")),
             .editorEdit(EditorEditParams(sessionID: session.id, bufferID: "b", epoch: "e", baseRevision: 0, ops: [])),
             .editorClose(EditorBufferTarget(sessionID: session.id, bufferID: "b")),
+            .editorSaveCopy(EditorSaveCopyParams(sessionID: session.id, bufferID: "b", path: "c")),
             .previewOpen(PreviewOpenParams(sessionID: session.id, path: "a")),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
@@ -1349,6 +1354,7 @@ import Testing
         167: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         168: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         169: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        170: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1544,5 +1550,6 @@ extension WireSurfaceTests {
         167: [64, 96, 96],
         168: [64, 96, 96],
         169: [64, 96, 96],
+        170: [64, 96, 96],
     ]
 }

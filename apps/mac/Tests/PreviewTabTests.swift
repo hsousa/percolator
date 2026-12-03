@@ -183,6 +183,23 @@ private enum PreviewFixture {
         #expect(actions.surfaceActions(path: "/tmp/cv.pdf", opensInDefaultApp: false) { Data() }.revealInFiles == nil)
     }
 
+    /// #1175: a file with an editor offers Save a Copy; it presents the window's sheet for that session, which goes with
+    /// the session or the host.
+    @Test func saveCopyPresentsTheWindowsSheetForTheSession() async {
+        let store = await Self.connectedStore()
+        let scene = SceneModel()
+        let actions = PreviewActions(store: store, scene: scene, session: Self.session.id, onThisMac: true)
+        #expect(actions.surfaceActions(path: "docs/spec.md", opensInDefaultApp: false) { Data() }.saveCopy == nil)
+        let editor = EditorSession(key: FilePreviewKey(session: Self.session.id, path: "docs/spec.md"), source: { nil })
+        let saveCopy = actions.surfaceActions(path: "docs/spec.md", opensInDefaultApp: false, editor: editor) { Data() }.saveCopy
+        #expect(saveCopy != nil)
+        saveCopy?()
+        #expect(scene.saveCopy?.session == Self.session.id)
+        #expect(scene.saveCopy?.model.name == "spec copy.md")
+        #expect(scene.sheet(pairing: false) == .saveCopy)
+        #expect(scene.hasOtherPresentation)
+    }
+
     @Test func copyPathCopiesTheAbsolutePath() async {
         let store = await Self.connectedStore()
         let copied = Mutex<[String]>([])

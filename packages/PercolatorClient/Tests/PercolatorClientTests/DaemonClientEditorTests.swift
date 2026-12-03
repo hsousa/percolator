@@ -53,6 +53,8 @@ import PercolatorProtocol
                     case .editorOpen:
                         try await reply(.failure(ProtocolError(code: .notFound, message: "No such file")))
                     case .editorEdit: try await reply(.editorEdited(EditorEdited(revision: 7)))
+                    case .editorSaveCopy(let params) where params.path == "taken.txt" && params.replace == nil:
+                        try await reply(.failure(ProtocolError(code: .fileExists, message: "taken.txt already exists")))
                     default: try await reply(.accepted)
                     }
                 }
@@ -139,6 +141,18 @@ import PercolatorProtocol
         var count = 0
         for await _ in try #require(opening.events) { count += 1 }
         #expect(count == DaemonClient.maxBufferedEditorEvents)
+        await client.close()
+    }
+
+    @Test func aCopyIsSentAndAnExistingPathIsRefused() async throws {
+        let (client, peer, server) = try await Self.connect()
+        defer { server.cancel() }
+        try await client.saveEditorCopy(EditorSaveCopyParams(sessionID: Self.session, bufferID: "b1", path: "copy.txt"))
+        await #expect(throws: ProtocolError(code: .fileExists, message: "taken.txt already exists")) {
+            try await client.saveEditorCopy(EditorSaveCopyParams(sessionID: Self.session, bufferID: "b1", path: "taken.txt"))
+        }
+        try await client.saveEditorCopy(EditorSaveCopyParams(sessionID: Self.session, bufferID: "b1", path: "taken.txt", replace: true))
+        #expect(peer.methods.withLock { $0.filter { $0 == "editor.saveCopy" }.count } == 3)
         await client.close()
     }
 

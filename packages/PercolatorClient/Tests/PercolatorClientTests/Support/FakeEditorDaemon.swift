@@ -222,6 +222,17 @@ actor FakeEditorDaemon {
         holders.removeValue(forKey: link)?.continuation.finish()
     }
 
+    /// `editor.saveCopy` (#1175): recorded; refused when the link holds nothing, or with the next queued refusal.
+    private(set) var copies: [EditorSaveCopyParams] = []
+    private var copyRefusals: [ProtocolError] = []
+    func refuseNextCopy(_ error: ProtocolError) { copyRefusals.append(error) }
+
+    func saveCopy(link: Int, _ params: EditorSaveCopyParams) throws {
+        guard holders[link] != nil, params.bufferID == bufferID else { throw ProtocolError(code: .notFound, message: "not held") }
+        if !copyRefusals.isEmpty { throw copyRefusals.removeFirst() }
+        copies.append(params)
+    }
+
     // MARK: OT
 
     private func apply(_ ops: [TextOp], base: Int, author: TextAuthor, validating: Bool = false) throws -> Int {
@@ -266,5 +277,9 @@ struct FakeEditorLink: EditorSource {
 
     func closeEditor(session: SessionID, bufferID: String) async throws {
         try await daemon.close(link: id, bufferID: bufferID)
+    }
+
+    func saveEditorCopy(_ params: EditorSaveCopyParams) async throws {
+        try await daemon.saveCopy(link: id, params)
     }
 }

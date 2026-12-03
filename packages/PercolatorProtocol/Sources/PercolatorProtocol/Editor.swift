@@ -278,3 +278,32 @@ public struct EditorSaved: Codable, Hashable, Sendable {
         return cut
     }
 }
+
+/// `editor.saveCopy` (170, #1175): writes the held buffer's text (its BOM kept) to `path`, a new file in the workspace
+/// (workspace-relative; anything leaving it is `outsideWorkspace`). An existing path is `fileExists` unless `replace`
+/// (the person confirmed), which overwrites a regular file in place. Answered `.accepted`; person-only.
+public struct EditorSaveCopyParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var bufferID: String
+    public var path: String
+    /// Overwrite an existing file at `path`. Only `true` is sent.
+    public var replace: Bool?
+
+    public init(sessionID: SessionID, bufferID: String, path: String, replace: Bool? = nil) {
+        self.sessionID = sessionID
+        self.bufferID = bufferID
+        self.path = path
+        self.replace = replace == true ? true : nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, bufferID, path, replace }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        bufferID = try container.decode(String.self, forKey: .bufferID)
+        path = try container.decode(String.self, forKey: .path)
+        // Strict: a malformed replace never reads as confirmed.
+        replace = try container.decodeIfPresent(Bool.self, forKey: .replace) == true ? true : nil
+    }
+}

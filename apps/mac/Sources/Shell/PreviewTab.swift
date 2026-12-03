@@ -142,7 +142,7 @@ struct PreviewTab: View {
     }
 
     private func actions(for path: String) -> FilePreviewSurface.Actions {
-        previewActions.surfaceActions(path: path, opensInDefaultApp: opensInDefaultApp) { [lease] in
+        previewActions.surfaceActions(path: path, opensInDefaultApp: opensInDefaultApp, editor: lease?.editor?.session) { [lease] in
             try await lease?.preview.fullBytes() ?? Data()
         }
     }
@@ -165,8 +165,9 @@ struct PreviewActions {
     var quarantine: @MainActor () -> FileQuarantine = { .none }
 
     /// `opensInDefaultApp`: the tab's last `opensInDefaultApp(_:)` answer for the file.
+    /// `editor`: the file's editor buffer, for Save a Copy (#1175: shown while it is held read-only).
     func surfaceActions(
-        path: String, opensInDefaultApp: Bool, bytes: @escaping @MainActor () async throws -> Data
+        path: String, opensInDefaultApp: Bool, editor: EditorSession? = nil, bytes: @escaping @MainActor () async throws -> Data
     ) -> FilePreviewSurface.Actions {
         FilePreviewSurface.Actions(
             copyPath: { pasteboard.setString(absolutePath(path) ?? path) },
@@ -176,8 +177,24 @@ struct PreviewActions {
                 let window = NSApp.currentEvent?.window ?? NSApp.keyWindow
                 Task { await save(path, window: window, bytes: bytes) }
             },
-            revealInFiles: FilePreviewPresentation.isWorkspacePath(path) ? { revealInFiles(path) } : nil
+            revealInFiles: FilePreviewPresentation.isWorkspacePath(path) ? { revealInFiles(path) } : nil,
+            saveCopy: editor.map { editor in { requestSaveCopy(path, editor: editor) } }
         )
+    }
+
+    /// Presents the window's Save a Copy sheet (#1175) for `editor`'s buffer: folders listed with `files.list` on the
+    /// file's host, the copy written by `editor.saveCopy`.
+    func requestSaveCopy(_ path: String, editor: EditorSession) {
+        let (store, session) = (store, session)
+        let model = SaveCopyModel(
+            sourcePath: path,
+            list: { folder in
+                guard let client = await store.client else { throw ClientError.connectionClosed }
+                return try await client.listFiles(session: session, path: folder)
+            },
+            save: { try await editor.saveCopy(to: $0, replace: $1) }
+        )
+        scene.saveCopy = SceneModel.SaveCopyRequest(session: session, model: model)
     }
 
     /// The file's absolute path on its host (nil while a workspace file's project is unknown).

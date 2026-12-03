@@ -113,6 +113,7 @@ actor FakeTerminals: TerminalAttaching {
         // #1168: editing a session's files needs its topic too.
         expectRefused(try await peer.request(.editorOpen(EditorOpenParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.editorEdit(EditorEditParams(sessionID: Self.sessionA, bufferID: "b", epoch: "e", baseRevision: 0, ops: []))))
+        expectRefused(try await peer.request(.editorSaveCopy(EditorSaveCopyParams(sessionID: Self.sessionA, bufferID: "b", path: "c.md"))))
         #expect(await rig.files.watches == 0)
         #expect(await rig.conversations.calls == 0)
         #expect(await rig.terminals.attached == 0)

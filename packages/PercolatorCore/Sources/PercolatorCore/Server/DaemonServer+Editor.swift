@@ -124,6 +124,20 @@ extension DaemonServer {
         }
     }
 
+    /// One `editor.saveCopy` (#1175), off the read loop: writes the copy, then answers `.accepted` or the refusal.
+    static func saveEditorCopy(
+        _ params: EditorSaveCopyParams, holder: UInt64, requestID: UInt64, files: any FilesServing, on connection: any FrameTransport
+    ) async {
+        let response: Response
+        do {
+            try await files.editorSaveCopy(params, holder: holder)
+            response = .accepted
+        } catch {
+            response = .failure(error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error)))
+        }
+        do { try await send(response, id: requestID, on: connection) } catch { connection.cancel() }
+    }
+
     /// Sends every push; a stream the service ended without a closing state (this holder fell too far behind) gets one, so
     /// the client reopens. Cancelled (closed, replaced, connection gone): stops quietly.
     private static func pushEditor(

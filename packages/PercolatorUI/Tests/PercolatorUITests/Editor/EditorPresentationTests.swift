@@ -100,6 +100,29 @@ import Testing
         #expect(EditorPresentation.notice(editor: Self.open, deleted: false, size: 10) == nil)
     }
 
+    /// #1175: a held read-only file the person can't write, or one outside the workspace, offers Save a Copy; a file the
+    /// daemon can't hold (nothing to copy) or the host can't copy offers none.
+    @Test func aHeldReadOnlyFileOffersSaveACopy() throws {
+        for reason in [EditorReadOnlyReason.noWritePermission, .outsideWorkspace] {
+            let held = Editor(phase: .open, isEditable: false, readOnlyReason: reason, canUnlock: reason == .outsideWorkspace, canSaveCopy: true)
+            let notice = try #require(EditorPresentation.notice(editor: held, deleted: false, size: nil))
+            #expect(notice.saveCopy, "\(reason)")
+            #expect(notice.editAnyway == (reason == .outsideWorkspace))
+            #expect(EditorPresentation.notice(editor: held, deleted: false, size: nil, offersSaveCopy: false)?.saveCopy == false)
+        }
+        let plain = try #require(EditorPresentation.notice(
+            editor: Editor(phase: .open, isEditable: false, readOnlyReason: .noWritePermission), deleted: false, size: nil
+        ))
+        #expect(!plain.saveCopy)
+        let large = EditorPresentation.notice(editor: Editor(phase: .previewOnly(.tooLarge), isEditable: false, canSaveCopy: true), deleted: false, size: 1)
+        #expect(large?.saveCopy == false)
+        // A file edited here that lost its write permission: the strip says "Can't save"; the bar shows only to offer
+        // the copy that keeps those edits.
+        let edited = Editor(phase: .open, isEditable: false, readOnlyReason: .noWritePermission, editedHere: true, canSaveCopy: true)
+        #expect(EditorPresentation.notice(editor: edited, deleted: false, size: nil)?.saveCopy == true)
+        #expect(EditorPresentation.notice(editor: edited, deleted: false, size: nil, offersSaveCopy: false) == nil)
+    }
+
     @Test func cantEditReasonsAreWarningsWithTextOnly() throws {
         let large = try #require(EditorPresentation.notice(editor: Editor(phase: .previewOnly(.tooLarge), isEditable: false), deleted: false,
                                                            size: 6_501_171))

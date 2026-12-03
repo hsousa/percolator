@@ -480,6 +480,15 @@ final class SceneModel {
     /// The Reclaim sheet of a project's Disk section (#805); cleared with the host or when its project goes.
     var diskReclaim: DiskReclaimModel?
 
+    /// A preview tab's Save a Copy sheet (#1175); cleared with the host or when its session goes.
+    var saveCopy: SaveCopyRequest?
+
+    struct SaveCopyRequest {
+        let id = UUID()
+        let session: SessionID
+        let model: SaveCopyModel
+    }
+
     // MARK: Browser approval (#321)
 
     /// The pending browser approval this window presents (`BrowserApprovalPresentation`); set by the window's side effects.
@@ -517,7 +526,7 @@ final class SceneModel {
 
     /// The window's own sheet. A window presents one sheet at a time (alerts and dialogs too), so the pairing prompt,
     /// a trust review and Add Host share one presentation.
-    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, addHost }
+    enum Sheet: Equatable, Sendable { case pairing, trustReview, diskReclaim, saveCopy, addHost }
 
     /// The sheet this window shows: the pairing prompt first (`pairing`: this window has it), then a trust review,
     /// then Add Host; the others wait and show once it goes. The prompt never interrupts another sheet: a window
@@ -526,6 +535,7 @@ final class SceneModel {
         if pairing { return .pairing }
         if trustReview != nil { return .trustReview }
         if diskReclaim != nil { return .diskReclaim }
+        if saveCopy != nil { return .saveCopy }
         if showsAddHost { return .addHost }
         return nil
     }
@@ -535,7 +545,7 @@ final class SceneModel {
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
             || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
-            || providerLoss != nil || personApprovalID != nil || diskReclaim != nil
+            || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil
     }
 
     /// Whether `project`'s page is this window's selection (#892). Reads its own flag only, as `isSelected(_:)`.
@@ -549,7 +559,7 @@ final class SceneModel {
         switch sheet(pairing: showingPairing) {
         case .pairing: true
         case nil: !hasOtherPresentation
-        case .trustReview, .diskReclaim, .addHost: false
+        case .trustReview, .diskReclaim, .saveCopy, .addHost: false
         }
     }
 
@@ -638,6 +648,7 @@ final class SceneModel {
         dirtyArchive = nil
         trustReview = nil
         diskReclaim = nil
+        saveCopy = nil
         personApprovalID = nil
         newSessionRequest = nil
         renameRequest = nil
@@ -849,6 +860,7 @@ final class SceneModel {
         if let id = tintProject, !projectIDs.contains(id) { tintProject = nil }
         if let review = trustReview, !projectIDs.contains(review.id) { trustReview = nil }
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
+        if let request = saveCopy, !sessionIDs.contains(request.session) { saveCopy = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
         if let session = confirmingArchive, !sessionIDs.contains(session.id) { confirmingArchive = nil }
         if let pending = confirmingDetach, !sessionIDs.contains(pending.child) { confirmingDetach = nil }

@@ -380,6 +380,7 @@ import PercolatorProtocol
             .editorOpen(EditorOpenParams(sessionID: rig.mine.id, path: "a")),
             .editorEdit(EditorEditParams(sessionID: rig.mine.id, bufferID: "b", epoch: "e", baseRevision: 0, ops: [])),
             .editorClose(EditorBufferTarget(sessionID: rig.mine.id, bufferID: "b")),
+            .editorSaveCopy(EditorSaveCopyParams(sessionID: rig.mine.id, bufferID: "b", path: "copy")),
             // #475: allowed in its own session only (`PreviewTabRequestTests`).
             .previewOpen(PreviewOpenParams(sessionID: rig.other.id, path: "a")),
             .accountList,
@@ -476,7 +477,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 184
+    static let kindCount = 185
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -666,6 +667,7 @@ import PercolatorProtocol
         case .editorOpen: 181
         case .editorEdit: 182
         case .editorClose: 183
+        case .editorSaveCopy: 184
         case .personApprovalAnswer: 136
         case .previewOpen: 137
         case .daemonCancelDrain: 138

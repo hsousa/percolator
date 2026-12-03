@@ -451,6 +451,62 @@ import PercolatorProtocol
 
     // MARK: Read-only
 
+    @Test func aReadOnlyFileOffersACopyThatGoesToTheHeldBuffer() async throws {
+        for reason in [EditorReadOnlyReason.noWritePermission, .outsideWorkspace] {
+            let daemon = FakeEditorDaemon(session: Self.session, text: "locked")
+            await daemon.setEditable(false, reason: reason)
+            let editor = make(daemon, links: Links())
+            #expect(!editor.canSaveCopy)
+            editor.start()
+            _ = await waitFor { editor.phase == .open }
+            #expect(editor.canSaveCopy, "\(reason)")
+            try await editor.saveCopy(to: "copy.txt", replace: false)
+            await daemon.refuseNextCopy(ProtocolError(code: .fileExists, message: "copy.txt already exists"))
+            await #expect(throws: ProtocolError(code: .fileExists, message: "copy.txt already exists")) {
+                try await editor.saveCopy(to: "copy.txt", replace: false)
+            }
+            try await editor.saveCopy(to: "copy.txt", replace: true)
+            #expect(await daemon.copies == [
+                EditorSaveCopyParams(sessionID: Self.session, bufferID: "b1", path: "copy.txt"),
+                EditorSaveCopyParams(sessionID: Self.session, bufferID: "b1", path: "copy.txt", replace: true),
+            ])
+            await editor.stop()
+            #expect(!editor.canSaveCopy)
+        }
+    }
+
+    /// A source that predates copies (a test double, an older link) refuses with `unsupported`.
+    @Test func aSourceWithoutCopiesRefusesThem() async {
+        struct Bare: EditorSource {
+            func openEditor(session: SessionID, path: String, unlock: Bool) async throws -> EditorOpening { throw CancellationError() }
+            func editEditor(_ params: EditorEditParams) async throws -> Int { 0 }
+            func closeEditor(session: SessionID, bufferID: String) async throws {}
+        }
+        await #expect(throws: ProtocolError(code: .unsupported, message: "Saving a copy isn't available")) {
+            try await Bare().saveEditorCopy(EditorSaveCopyParams(sessionID: Self.session, bufferID: "b", path: "c"))
+        }
+    }
+
+    @Test func anEditableOrUnholdableFileOffersNoCopy() async {
+        let (editable, held, _) = await opened("free")
+        #expect(!editable.canSaveCopy)
+        // The sheet was opened while it was read-only and the file turned writable since: the hold still copies.
+        try? await editable.saveCopy(to: "c.txt", replace: false)
+        #expect(await held.copies.map(\.path) == ["c.txt"])
+        await editable.stop()
+        await #expect(throws: ProtocolError.self) { try await editable.saveCopy(to: "d.txt", replace: false) }
+
+        let daemon = FakeEditorDaemon(session: Self.session, text: "x")
+        await daemon.setHolds(false)
+        let preview = make(daemon, links: Links())
+        preview.start()
+        _ = await waitFor { if case .previewOnly = preview.phase { true } else { false } }
+        #expect(!preview.canSaveCopy)
+        await #expect(throws: ProtocolError.self) { try await preview.saveCopy(to: "c.txt", replace: false) }
+        #expect(await daemon.copies.isEmpty)
+        await preview.stop()
+    }
+
     @Test func aFileOutsideTheWorkspaceIsReadOnlyUntilUnlocked() async {
         let daemon = FakeEditorDaemon(session: Self.session, text: "secret")
         await daemon.setEditable(false, reason: .outsideWorkspace)

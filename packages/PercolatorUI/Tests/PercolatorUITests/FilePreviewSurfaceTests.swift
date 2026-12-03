@@ -293,6 +293,39 @@ import Testing
         await preview.stop()
     }
 
+    /// #1175: a held file without write permission draws its notice with Save a Copy (the host passes the action), and
+    /// the sheet draws the workspace's folders once listed. Clicks: `PreviewTabUITests` (no AX tree hosted).
+    @Test func aReadOnlyFilesNoticeAndTheSaveCopySheetDraw() async {
+        let key = FilePreviewKey(session: Self.session, path: "a.txt")
+        let source = Source(.text("locked\n", truncated: false, size: 7))
+        let preview = FilePreviewSession(key: key, source: { source })
+        let editorSource = FakeEditorSource(text: "locked\n", editable: false, reason: .noWritePermission)
+        let session = EditorSession(key: key, source: { editorSource })
+        let editor = EditorDocument(session: session, language: nil)
+        preview.start()
+        session.start()
+        let model = SaveCopyModel(
+            sourcePath: "a.txt", list: { _ in FileListing(entries: [FileEntry(name: "docs", kind: .dir)]) }, save: { _, _ in }
+        )
+        let hosting = NSHostingView(rootView: VStack {
+            FilePreviewSurface(
+                preview: preview, onThisMac: true,
+                actions: .init(copyPath: {}, openInDefaultApp: nil, save: nil, revealInFiles: nil, saveCopy: {}), editor: editor
+            )
+            .frame(width: 600, height: 300)
+            SaveCopySheet(model: model, saved: { _ in }, cancel: {})
+        })
+        let window = TestWindow(width: 600, height: 800)
+        window.contentView = hosting
+        window.showKey()
+        #expect(await waitFor { session.canSaveCopy })
+        #expect(await waitFor { hosting.layoutSubtreeIfNeeded(); return model.folders == ["docs"] })
+        editor.close()
+        await session.stop()
+        await preview.stop()
+        window.close()
+    }
+
     /// A tab shown again with the window's focus (another session, then back, #1222) puts the caret in its editor; one
     /// without it leaves focus alone.
     @Test(arguments: [true, false]) func theEditorTakesFocusOnlyWhenTheTabHoldsIt(wantsFocus: Bool) async {

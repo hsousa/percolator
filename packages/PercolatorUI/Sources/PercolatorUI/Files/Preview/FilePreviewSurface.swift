@@ -14,10 +14,14 @@ public struct FilePreviewSurface: View {
         public var save: (() -> Void)?
         /// Workspace files: select it in the session's Files tab.
         public var revealInFiles: (() -> Void)?
+        /// A held read-only file (#1175): present the Save a Copy sheet. nil: the host has none.
+        public var saveCopy: (() -> Void)?
 
         public init(
-            copyPath: @escaping () -> Void, openInDefaultApp: (() -> Void)?, save: (() -> Void)?, revealInFiles: (() -> Void)?
+            copyPath: @escaping () -> Void, openInDefaultApp: (() -> Void)?, save: (() -> Void)?, revealInFiles: (() -> Void)?,
+            saveCopy: (() -> Void)? = nil
         ) {
+            self.saveCopy = saveCopy
             self.copyPath = copyPath
             self.openInDefaultApp = openInDefaultApp
             self.save = save
@@ -129,7 +133,8 @@ public struct FilePreviewSurface: View {
             : preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
         let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted)
         let notice = EditorPresentation.notice(
-            editor: editorState, deleted: preview.isDeleted && preview.failure == nil, size: preview.content?.size, showsText: shownText != nil
+            editor: editorState, deleted: preview.isDeleted && preview.failure == nil, size: preview.content?.size, showsText: shownText != nil,
+            offersSaveCopy: actions.saveCopy != nil
         )
         let changes = FilePreviewPresentation.changes(path: path, summary: diff?.summary)
         let shown = FilePreviewPresentation.shownMode(mode.wrappedValue, changes: changes)
@@ -146,7 +151,7 @@ public struct FilePreviewSurface: View {
                     .transition(.opacity)
             }
             if let notice {
-                EditorNoticeBar(notice: notice) { editor?.session.unlock() }
+                EditorNoticeBar(notice: notice, editAnyway: { editor?.session.unlock() }, saveCopy: { actions.saveCopy?() })
                     .transition(.opacity)
             }
             Divider()

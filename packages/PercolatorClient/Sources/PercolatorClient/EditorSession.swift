@@ -123,6 +123,10 @@ public final class EditorSession {
     public var canEdit: Bool { (phase == .open || phase == .reconnecting) && isEditable }
     /// A file outside the workspace the person may unlock ("Edit anyway").
     public var canUnlock: Bool { phase == .open && readOnlyReason == .outsideWorkspace }
+    /// "Save a Copy…" (#1175): the buffer is held, read-only because the file can't be written or is outside the workspace.
+    public var canSaveCopy: Bool {
+        phase == .open && !stopping && (readOnlyReason == .noWritePermission || readOnlyReason == .outsideWorkspace)
+    }
 
     @ObservationIgnored private let provider: @MainActor () -> (any EditorSource)?
     @ObservationIgnored private let backoff: Backoff
@@ -249,6 +253,13 @@ public final class EditorSession {
         guard canUnlock else { return }
         wantsUnlock = true
         requestReopen()
+    }
+
+    /// Writes the held buffer's text to `path` (workspace-relative) as a new file (`editor.saveCopy`); `fileExists` unless
+    /// `replace`. Any editability (the file may have turned writable since the sheet opened); not held: `notFound`.
+    public func saveCopy(to path: String, replace: Bool) async throws {
+        guard !stopping, let held else { throw ProtocolError(code: .notFound, message: "This file isn't open") }
+        try await held.source.saveEditorCopy(EditorSaveCopyParams(sessionID: key.session, bufferID: held.bufferID, path: path, replace: replace))
     }
 
     // MARK: Editing

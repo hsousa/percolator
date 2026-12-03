@@ -28,6 +28,8 @@ public enum ContentWidth {
     public static let simulatorControlsDocked: CGFloat = 300
     /// The simulator device picker popover.
     public static let simulatorPicker: CGFloat = 300
+    /// The Save a Copy sheet of a read-only file (#1175): a folder list and a name field.
+    public static let saveCopySheet: CGFloat = 460
     /// A queue row's job popover (`SlotJobPopover`, #746): the job window's layout at a little over its minimum width.
     public static let slotJobPopover: CGFloat = 600
     /// The command palette panel (⌘K), at most; narrower over a narrow window.

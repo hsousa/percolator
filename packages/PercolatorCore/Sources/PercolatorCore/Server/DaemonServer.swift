@@ -1083,6 +1083,19 @@ public final class DaemonServer: @unchecked Sendable {
                     case .editorClose(let target):
                         _ = Self.closeEditor(target, requestID: id, files: files, holds: editorHolds, on: connection)
                         continue
+                    case .editorSaveCopy(let params):
+                        // #1175: like `editor.edit`, a remote needs the session's topic and the connection must hold the buffer.
+                        if kind.isRemote, !topics.contains(params.sessionID) {
+                            try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                        guard let files, let holder = editorHolds.holder(EditorHolds.Key(session: params.sessionID, bufferID: params.bufferID)) else {
+                            try await send(.failure(ProtocolError(code: .notFound, message: "This file isn't open for editing")), id: id, on: connection)
+                            continue
+                        }
+                        // Off the read loop: it writes the file.
+                        Task { await Self.saveEditorCopy(params, holder: holder, requestID: id, files: files, on: connection) }
+                        continue
                     case .portsSubscribe(let target):
                         if kind.isRemote, !topics.contains(target.sessionID) {
                             try await send(.failure(Self.notSubscribed(target.sessionID)), id: id, on: connection)

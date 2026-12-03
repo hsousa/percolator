@@ -30,6 +30,14 @@ public protocol EditorSource: Sendable {
     func editEditor(_ params: EditorEditParams) async throws -> Int
     /// `editor.close`: ends the buffer's pushes at once, returns once the daemon let go of it (its last autosave landed).
     func closeEditor(session: SessionID, bufferID: String) async throws
+    /// `editor.saveCopy` (#1175): the held buffer's text as a new workspace file; `fileExists` unless `replace`.
+    func saveEditorCopy(_ params: EditorSaveCopyParams) async throws
+}
+
+extension EditorSource {
+    public func saveEditorCopy(_ params: EditorSaveCopyParams) async throws {
+        throw ProtocolError(code: .unsupported, message: "Saving a copy isn't available")
+    }
 }
 
 /// An `editor.open` awaiting its answer.
@@ -91,6 +99,10 @@ extension DaemonClient: EditorSource {
     public func closeEditor(session: SessionID, bufferID: String) async throws {
         editorStreams.removeValue(forKey: EditorStreamKey(session: session, bufferID: bufferID))?.finish()
         try await expectAccepted(.editorClose(EditorBufferTarget(sessionID: session, bufferID: bufferID)))
+    }
+
+    public func saveEditorCopy(_ params: EditorSaveCopyParams) async throws {
+        try await expectAccepted(.editorSaveCopy(params))
     }
 
     /// `editor.open`'s answer (any, before `receive`'s pending check: a cancelled open's too), handled as it arrives: the buffer's stream replaces any older one of this connection (the

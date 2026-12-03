@@ -114,6 +114,65 @@ enum EditorDisk {
         return .written(stamp: FileReader.stamp(info))
     }
 
+    /// `editor.saveCopy` (#1175): `text` (with the BOM when `bom`) as a new file at `url` (mode 0666 less the umask). An
+    /// existing name is `fileExists` unless `replace`, which overwrites a regular file in place (never through a symlink:
+    /// `O_NOFOLLOW_ANY`). Missing folder `notFound`; a folder, symlink or other non-regular file `invalidRequest`;
+    /// unwritable `permissionDenied`. A new file a failed write left behind is removed (a retry must not read it as taken);
+    /// a replaced one may be cut short. `path` (as the client sent it) is only for messages.
+    static func writeCopy(_ url: URL, text: String, bom withBOM: Bool, replace: Bool, path: String) throws(ProtocolError) {
+        var created = false
+        do {
+            try writeCopyBody(url, text: text, bom: withBOM, replace: replace, path: path, created: &created)
+        } catch {
+            // Only the file this call made (`O_EXCL`), never one that was there.
+            if created { unlink(url.path(percentEncoded: false)) }
+            throw error
+        }
+    }
+
+    private static func writeCopyBody(
+        _ url: URL, text: String, bom withBOM: Bool, replace: Bool, path: String, created: inout Bool
+    ) throws(ProtocolError) {
+        let flags = O_WRONLY | O_CREAT | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC | (replace ? 0 : O_EXCL)
+        var descriptor: Int32
+        repeat {
+            descriptor = Darwin.open(url.path(percentEncoded: false), flags, 0o666)
+        } while descriptor < 0 && errno == EINTR
+        guard descriptor >= 0 else {
+            switch errno {
+            case EEXIST: throw ProtocolError(code: .fileExists, message: "\(path) already exists")
+            case ENOENT, ENOTDIR: throw ProtocolError(code: .notFound, message: "No such folder for \(path)")
+            case EISDIR: throw ProtocolError(code: .invalidRequest, message: "\(path) is a folder")
+            case ELOOP: throw ProtocolError(code: .invalidRequest, message: "\(path) is a symlink; a copy never replaces one")
+            case EACCES, EPERM, EROFS: throw ProtocolError(code: .permissionDenied, message: "Percolator can't write \(path).")
+            case let code: throw ProtocolError(code: .internalError, message: "Couldn't write \(path): \(String(cString: strerror(code)))")
+            }
+        }
+        created = !replace
+        defer { close(descriptor) }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw writeError(errno, path: path) }
+        guard info.st_mode & S_IFMT == S_IFREG else {
+            throw ProtocolError(code: .invalidRequest, message: "Only a regular file can be replaced")
+        }
+        var bytes = withBOM ? bom : []
+        bytes.append(contentsOf: text.utf8)
+        var written = 0
+        while written < bytes.count {
+            let count = bytes.withUnsafeBytes { pwrite(descriptor, $0.baseAddress! + written, bytes.count - written, off_t(written)) }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw writeError(errno, path: path)
+            }
+            written += count
+        }
+        guard ftruncate(descriptor, off_t(bytes.count)) == 0 else { throw writeError(errno, path: path) }
+    }
+
+    private static func writeError(_ code: Int32, path: String) -> ProtocolError {
+        ProtocolError(code: .internalError, message: "Couldn't write \(path): \(String(cString: strerror(code)))")
+    }
+
     /// A write that failed after the open: the file's stamp as it is now (it may hold part of the new text).
     private static func failed(_ code: Int32, _ descriptor: Int32) -> Written {
         var info = stat()

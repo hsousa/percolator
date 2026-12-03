@@ -201,6 +201,61 @@ final class PreviewTabUITests: PercolatorUITestCase {
         }
     }
 
+    /// #1175: a file Percolator can't write offers Save a Copy: a workspace folder and a name; a taken name asks before
+    /// replacing; the copy is written and opens editable.
+    func testAReadOnlyFileIsSavedAsAnEditableCopy() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let file = seed.repo.appending(path: "locked.txt")
+        try "locked text\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+        try FileManager.default.createDirectory(at: seed.repo.appending(path: "docs"), withIntermediateDirectories: false)
+        let copy = seed.repo.appending(path: "docs/locked copy.txt")
+        try "an older copy\n".write(to: copy, atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+
+        _ = try await openPreview("locked.txt", in: seed.root.id)
+        let notice = element("preview-notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "no notice bar for a file without write permission")
+        XCTAssertTrue(text("no permission to write", in: notice).exists)
+        let saveCopy = element("preview-save-copy")
+        XCTAssertTrue(saveCopy.waitForExistence(timeout: 5), "no Save a Copy button")
+        saveCopy.click()
+
+        XCTAssertTrue(element("save-copy-sheet").waitForExistence(timeout: 5), "the Save a Copy sheet didn't open")
+        let docs = element("save-copy-folder-docs")
+        XCTAssertTrue(docs.waitForExistence(timeout: 10), "the workspace's folders weren't listed")
+        docs.click()
+        XCTAssertTrue(waitGone(docs), "didn't go into docs")
+        XCTAssertTrue(element("save-copy-crumb-docs").waitForExistence(timeout: 5), "no breadcrumb for docs")
+        XCTAssertEqual(shown(element("save-copy-name")), "locked copy.txt")
+        element("save-copy-save").click()
+
+        // The name is taken: nothing is written until Replace.
+        let replace = app.buttons["Replace"].firstMatch
+        XCTAssertTrue(replace.waitForExistence(timeout: 10), "no replace confirmation for a taken name")
+        XCTAssertEqual(try String(contentsOf: copy, encoding: .utf8), "an older copy\n")
+        replace.click()
+        _ = try await daemon.poll("the copy was written", timeout: .seconds(15)) {
+            (try? String(contentsOf: copy, encoding: .utf8)) == "locked text\n" ? true : nil
+        }
+        XCTAssertTrue(waitGone(element("save-copy-sheet")), "the sheet stayed after saving")
+
+        // The copy opened in its own tab, editable: no notice, and typing reaches it.
+        XCTAssertTrue(waitGone(notice), "the copy's tab still shows a read-only notice")
+        XCTAssertTrue(wait(element("preview-status-save"), toRead: "Saved"))
+        let editor = element("preview-editor")
+        editor.click()
+        editor.typeKey(.downArrow, modifierFlags: .command)
+        editor.typeText("mine")
+        _ = try await daemon.poll("the edit reached the copy", timeout: .seconds(15)) {
+            (try? String(contentsOf: copy, encoding: .utf8)) == "locked text\nmine" ? true : nil
+        }
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "locked text\n", "the original changed")
+    }
+
     /// #1171: ⌥⌘F shows the native find bar with replace; Replace All is one edit (one ⌘Z takes it back). ⌘L opens the
     /// palette on `:`; `3:2` + Return moves the caret there.
     func testReplaceAllIsOneEditAndCommandLGoesToALine() async throws {

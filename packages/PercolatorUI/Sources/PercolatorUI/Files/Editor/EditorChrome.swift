@@ -86,14 +86,16 @@ public struct PreviewTextAccessories: View {
 }
 
 /// The full-width tinted bar under a preview's toolbar (#1170): why the file can't be edited, that it was deleted, or
-/// that it is outside the workspace (with Edit Anyway). What it says is `EditorPresentation.notice`.
+/// that it is outside the workspace (with Edit Anyway), and Save a Copy… where it applies (#1175). What it says is `EditorPresentation.notice`.
 public struct EditorNoticeBar: View {
     let notice: EditorPresentation.Notice
     let editAnyway: () -> Void
+    let saveCopy: () -> Void
 
-    public init(notice: EditorPresentation.Notice, editAnyway: @escaping () -> Void) {
+    public init(notice: EditorPresentation.Notice, editAnyway: @escaping () -> Void, saveCopy: @escaping () -> Void = {}) {
         self.notice = notice
         self.editAnyway = editAnyway
+        self.saveCopy = saveCopy
     }
 
     public var body: some View {
@@ -112,6 +114,11 @@ public struct EditorNoticeBar: View {
                 Button(String(localized: "Edit Anyway", bundle: #bundle), action: editAnyway)
                     .controlSize(.small)
                     .accessibilityIdentifier("preview-edit-anyway")
+            }
+            if notice.saveCopy {
+                Button(String(localized: "Save a Copy…", bundle: #bundle), action: saveCopy)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("preview-save-copy")
             }
         }
         .font(.callout)

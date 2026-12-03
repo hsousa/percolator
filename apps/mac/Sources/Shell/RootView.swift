@@ -49,6 +49,8 @@ struct RootView: View {
                 AddHostSheet(scene: scene)
             case .diskReclaim(let model):
                 DiskReclaimSheet(model: model) { scene.diskReclaim = nil }
+            case .saveCopy(let request):
+                SaveCopySheet(model: request.model, saved: { path in savedCopy(path, of: request) }, cancel: { scene.saveCopy = nil })
             case .browserApproval(let model):
                 BrowserApprovalSheet(model: model)
             case .personApproval(let model):
@@ -188,6 +190,16 @@ struct RootView: View {
         Task { await actions.removeProject(confirmation, removeWorktrees: removeWorktrees) }
     }
 
+    /// The copy is written (#1175): the sheet goes, the copy opens in a preview tab of its session (editable: a new
+    /// workspace file).
+    private func savedCopy(_ path: String, of request: SceneModel.SaveCopyRequest) {
+        // Only the sheet still shown: a request that went (its session or host gone) opens nothing.
+        guard scene.saveCopy?.id == request.id else { return }
+        scene.saveCopy = nil
+        guard let session = host.store.session(request.session) else { return }
+        Task { await WorkspaceActions(store: host.store, scene: scene).openPreview(path: path, in: session) }
+    }
+
     /// A sheet dismissing itself clears its own request; the pairing prompt closes only when the request goes or is
     /// set aside, never by writing the binding.
     private var sheetBinding: Binding<WindowSheetItem?> {
@@ -198,6 +210,7 @@ struct RootView: View {
                 case .pairing: return pairing.map(WindowSheetItem.pairing)
                 case .trustReview: return scene.trustReview.map(WindowSheetItem.trustReview)
                 case .diskReclaim: return scene.diskReclaim.map(WindowSheetItem.diskReclaim)
+                case .saveCopy: return scene.saveCopy.map(WindowSheetItem.saveCopy)
                 case .addHost: return .addHost
                 // Last: never over another sheet (they wait behind them, kept by `SceneSideEffects`); a person approval
                 // and a site approval are never both chosen (a presented one keeps the other waiting; a tie goes to
@@ -210,6 +223,7 @@ struct RootView: View {
                 switch scene.sheet(pairing: app.pairingPrompt(for: scene.id) != nil) {
                 case .trustReview: scene.trustReview = nil
                 case .diskReclaim: scene.diskReclaim = nil
+                case .saveCopy: scene.saveCopy = nil
                 case .addHost: scene.showsAddHost = false
                 case .pairing, nil: break
                 }
@@ -594,6 +608,7 @@ private enum WindowSheetItem: Identifiable {
     case trustReview(SceneModel.TrustReview)
     case addHost
     case diskReclaim(DiskReclaimModel)
+    case saveCopy(SceneModel.SaveCopyRequest)
     case browserApproval(BrowserApprovalSheetModel)
     case personApproval(PersonApprovalSheetModel)
 
@@ -603,6 +618,7 @@ private enum WindowSheetItem: Identifiable {
         case .trustReview(let review): "trust-\(review.id.description)"
         case .addHost: "add-host"
         case .diskReclaim(let model): "disk-reclaim-\(model.id)"
+        case .saveCopy(let request): "save-copy-\(request.id)"
         case .browserApproval(let model): "browser-approval-\(model.request.id)"
         case .personApproval(let model): "person-approval-\(model.request.id)"
         }

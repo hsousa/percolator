@@ -240,6 +240,25 @@ enum PairingFixtures {
         #expect(scene.diskReclaim == nil && scene.sheet(pairing: false) == nil)
     }
 
+    /// #1175: the Save a Copy sheet keeps the pairing prompt away and goes with its session.
+    @Test func theSaveCopySheetBlocksThePromptAndGoesWithItsSession() {
+        let scene = SceneModel()
+        let project = Project(id: Self.project, name: "p", path: "/p", isGitRepository: true)
+        let session = Session(
+            id: SessionID(host: Self.project.host, local: "s"), projectID: Self.project, name: "s", workspace: .root, status: .idle,
+            agents: [], createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        )
+        let model = SaveCopyModel(sourcePath: "a.txt", list: { _ in FileListing(entries: []) }, save: { _, _ in })
+        scene.saveCopy = SceneModel.SaveCopyRequest(session: session.id, model: model)
+        #expect(scene.sheet(pairing: false) == .saveCopy)
+        #expect(!scene.canPresentPairing(showingPairing: false))
+        #expect(scene.hasOtherPresentation)
+        scene.projectsChanged([project], sessions: [session])
+        #expect(scene.saveCopy != nil)
+        scene.projectsChanged([project], sessions: [])
+        #expect(scene.saveCopy == nil && scene.sheet(pairing: false) == nil)
+    }
+
     @Test func aWindowShowingAnotherSheetCantPresentThePrompt() {
         let scene = SceneModel()
         #expect(scene.canPresentPairing(showingPairing: false))

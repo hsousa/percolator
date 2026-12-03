@@ -27,6 +27,8 @@ protocol FilesServing: Sendable {
     func editorEdit(_ params: EditorEditParams, holder: UInt64) async throws -> Int
     /// `editor.close` (or the connection gone): returns once the last holder's flush landed.
     func editorClose(_ target: EditorBufferTarget, holder: UInt64) async
+    /// `editor.saveCopy` (#1175): the held buffer's text as a new workspace file.
+    func editorSaveCopy(_ params: EditorSaveCopyParams, holder: UInt64) async throws
 }
 
 extension FilesServing {
@@ -55,6 +57,10 @@ extension FilesServing {
     }
 
     func editorClose(_ target: EditorBufferTarget, holder: UInt64) async {}
+
+    func editorSaveCopy(_ params: EditorSaveCopyParams, holder: UInt64) async throws {
+        throw ProtocolError(code: .invalidRequest, message: "Editing isn't available")
+    }
 }
 
 /// `files.list`, `files.read`, `files.search`, `files.subscribe` (#226): one session's workspace, read-only, every path
@@ -355,6 +361,40 @@ actor FileService: FilesServing {
     func editorClose(_ target: EditorBufferTarget, holder: UInt64) async {
         await editors.close(target, holder: holder)
     }
+
+    /// `editor.saveCopy` (#1175): the held buffer's text to `params.path`, workspace-relative only. The folder goes through
+    /// `Confinement` (a link out of the workspace is refused); the name itself is never resolved, so a symlink there is
+    /// refused by the write's `O_NOFOLLOW_ANY`, never written through.
+    func editorSaveCopy(_ params: EditorSaveCopyParams, holder: UInt64) async throws {
+        guard !shuttingDown else { throw ProtocolError(code: .internalError, message: "percolatord is shutting down") }
+        let path = params.path
+        // The folder's NUL is `Confinement`'s; the name's would cut the C path short (`a\0b` writing `a`).
+        guard !path.contains("\0") else { throw ProtocolError(code: .invalidRequest, message: "A path can't contain NUL") }
+        // `~/…` reads as the host's home elsewhere (previews); a copy never goes there.
+        guard !path.hasPrefix("~/") else { throw ProtocolError(code: .outsideWorkspace, message: Self.copyOutsideMessage) }
+        var components = path.split(separator: "/").filter { $0 != "." }.map(String.init)
+        guard let name = components.popLast(), name != ".." else {
+            throw ProtocolError(code: path.contains("..") ? .outsideWorkspace : .invalidRequest, message: "Name the copy")
+        }
+        let source = try await editors.copySource(EditorBufferTarget(sessionID: params.sessionID, bufferID: params.bufferID), holder: holder)
+        let root = try await resolve(params.sessionID).root
+        let folder = components.joined(separator: "/")
+        let (timeout, clock, replace) = (timeout, clock, params.replace == true)
+        try await explaining(path) {
+            try await Deadline.run(seconds: timeout, timeoutMessage: Self.timeoutMessage, clock: clock) {
+                let parent: URL
+                do {
+                    // A leading `/` or any `..` is refused here (`outsideWorkspace`, never echoing the path).
+                    parent = try Confinement.resolve(relative: path.hasPrefix("/") ? path : folder, in: root)
+                } catch let error as ProtocolError where error.code == .outsideWorkspace {
+                    throw ProtocolError(code: .outsideWorkspace, message: Self.copyOutsideMessage)
+                }
+                try EditorDisk.writeCopy(parent.appending(path: name, directoryHint: .notDirectory), text: source.text, bom: source.bom, replace: replace, path: path)
+            }
+        }
+    }
+
+    private static let copyOutsideMessage = "A copy is saved inside this session's workspace"
 
     /// `readable`'s URL, and whether it is inside the workspace (outside: read-only until unlocked). A file whose own name
     /// is a symlink (`lstat` on the name as written, parent folders canonical) is refused: its target is edited by opening

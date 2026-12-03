@@ -250,6 +250,16 @@ actor EditorBuffers {
         return buffer.revision
     }
 
+    /// `editor.saveCopy` (#1175): the buffer's text and BOM, for `holder` only (anyone else, or an unknown buffer of
+    /// another session: `notFound`). Any editability: a copy is how a read-only file gets edited.
+    func copySource(_ target: EditorBufferTarget, holder: UInt64) throws -> (text: String, bom: Bool) {
+        guard let key = keysByID[target.bufferID], let buffer = buffers[key], key.session == target.sessionID,
+              buffer.holders[holder] != nil else {
+            throw ProtocolError(code: .notFound, message: "This file isn't open for editing")
+        }
+        return (buffer.text, buffer.bom)
+    }
+
     private static func readOnlyMessage(_ reason: EditorReadOnlyReason) -> String {
         switch reason {
         case .deleted: "This file was deleted"

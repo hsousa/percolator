@@ -181,6 +181,8 @@ public enum Request: Sendable, Equatable {
     case editorEdit(EditorEditParams)
     /// Added in 167 (#1168). Result: .accepted.
     case editorClose(EditorBufferTarget)
+    /// Added in 170 (#1175). Result: .accepted.
+    case editorSaveCopy(EditorSaveCopyParams)
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
@@ -419,6 +421,7 @@ public enum Request: Sendable, Equatable {
         case .editorOpen: "editor.open"
         case .editorEdit: "editor.edit"
         case .editorClose: "editor.close"
+        case .editorSaveCopy: "editor.saveCopy"
         case .previewOpen: "preview.open"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
@@ -604,6 +607,7 @@ public enum Request: Sendable, Equatable {
         case .editorOpen(let params): try container.encode(params, forKey: key)
         case .editorEdit(let params): try container.encode(params, forKey: key)
         case .editorClose(let params): try container.encode(params, forKey: key)
+        case .editorSaveCopy(let params): try container.encode(params, forKey: key)
         case .previewOpen(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
@@ -771,6 +775,7 @@ public enum Request: Sendable, Equatable {
         case "editor.open": .editorOpen(try container.decode(EditorOpenParams.self, forKey: key))
         case "editor.edit": .editorEdit(try container.decode(EditorEditParams.self, forKey: key))
         case "editor.close": .editorClose(try container.decode(EditorBufferTarget.self, forKey: key))
+        case "editor.saveCopy": .editorSaveCopy(try container.decode(EditorSaveCopyParams.self, forKey: key))
         case "preview.open": .previewOpen(try container.decode(PreviewOpenParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))

@@ -548,6 +548,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 163 (#1142, ADR 0036): a request whose method this daemon doesn't know (a newer client that missed a
         /// `ProtocolFeature` gate), or one a client refused to send because the peer predates it. Not retryable.
         case unsupported
+        /// Added in 170 (#1175): `editor.saveCopy` to a path that already exists; sending it again with `replace` (the
+        /// person confirmed) overwrites it.
+        case fileExists
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

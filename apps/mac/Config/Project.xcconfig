@@ -13,7 +13,7 @@ ENABLE_USER_SCRIPT_SANDBOXING = NO
 CODE_SIGN_STYLE = Automatic
 DEVELOPMENT_TEAM = THP5S299RN
 // The last released version: scripts/release.sh's release commit sets it (exactly this one line, docs/releasing.md).
-MARKETING_VERSION = 0.1
+MARKETING_VERSION = 26.1
 CURRENT_PROJECT_VERSION = 1
 PRODUCT_NAME = $(TARGET_NAME)
 

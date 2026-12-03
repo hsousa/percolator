@@ -11,6 +11,8 @@
 #                                            group, Beta App Review, a GitHub Release never marked latest
 #   scripts/release.sh mac|ios --dry-run         every gate and the whole build, then drop the release commit and tag
 #   scripts/release.sh mac|ios --notes-approved  the notes a run without a terminal compiled (exit 3) are approved
+#   scripts/release.sh mac|ios --ci-waived <why> release though CI isn't green for HEAD (nothing dispatched), the
+#                                            reason recorded in the release commit; the person decides, never a default
 #   scripts/release.sh mac --no-website          publish without refreshing the website (scripts/website.sh deploy,
 #                                            run after every published Mac release; its failure only warns)
 # A re-run of a tagged version (HEAD tagged <app>/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
@@ -66,12 +68,15 @@ gh_sleep=${PERCOLATOR_RELEASE_SLEEP:-sleep}
 
 die() { echo "error: $*" >&2; exit 1; }
 step() { echo "==> $*"; }
-usage() { sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,27s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
-platform= version= dry_run=0 notes_approved=0 website=1
+platform= version= dry_run=0 notes_approved=0 website=1 ci_waived=
 while (($#)); do
   case "$1" in
     --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; shift ;;
+    --ci-waived)
+      [[ $# -ge 2 && -n "${2//[[:space:]]/}" ]] || die "--ci-waived needs a reason (--ci-waived \"<why>\")"
+      ci_waived=$2; shift ;;
     --dry-run) dry_run=1 ;;
     --notes-approved) notes_approved=1 ;;
     --no-website) website=0 ;;
@@ -670,13 +675,16 @@ dispatched() { # dispatched <sha>: the ids of manual CI runs for it
   gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$1" --event workflow_dispatch \
     --json databaseId --jq '.[].databaseId'
 }
-ci=0
+ci=0 ci_waiver=
 ci_green "$base" || ci=$?
 if ((ci == 2)); then die "can't read the CI runs of $repo (gh auth status?)"; fi
 if ((ci == 0)); then
   echo "CI is green for $(short "$base")"
 elif ((dry_run)); then
   echo "warning: CI isn't green for $(short "$base"); a release dispatches it and waits" >&2
+elif [[ -n "$ci_waived" ]]; then
+  echo "warning: CI isn't green for $(short "$base"): waived ($ci_waived)" >&2
+  ci_waiver="CI waived: $ci_waived"
 else
   step "CI isn't green for $(short "$base"): dispatching $ci_workflow on main and waiting for it"
   before=$(dispatched "$base") || die "can't read the CI runs of $repo"
@@ -759,7 +767,8 @@ awk -v v="$version" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, 
   > "$version_config.release" && mv "$version_config.release" "$version_config"
 rollback_armed=1
 g add -A -- "$version_config_rel" release-notes
-g commit -q -m "chore: release Percolator $version for $app_name" || die "can't make the release commit"
+g commit -q -m "chore: release Percolator $version for $app_name" ${ci_waiver:+-m "$ci_waiver"} ||
+  die "can't make the release commit"
 release_commit=$(g rev-parse HEAD)
 g tag -a "$tag" "$release_commit" -m "Percolator $version" || die "can't create the tag $tag"
 [[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"

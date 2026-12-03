@@ -115,7 +115,9 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    is this commit counts); otherwise the script dispatches `CI` on `main` (`gh workflow run`), waits for it (and for
    any other run of the commit still going: the nightly cancels it by concurrency), and refuses unless a `test` job
    passed. While the repo is private CI skips its tests (#313), so nothing can be
-   released; a dry run only warns.
+   released; a dry run only warns. `--ci-waived "<why>"` (the person's call, never an agent's default) releases
+   without a green `test` job: nothing is dispatched, the warning names the reason and the release commit's body
+   records it (`CI waived: <why>`); pass it on the `--notes-approved` run too.
    **Delta sources** (#1145): the newest 3 published (non-draft) `mac/*` GitHub Releases below this version; each one's
    `Percolator-<v>.zip` is downloaded into `build/release/archives/` unless already there with the asset's SHA-256
    `digest` (the cache keeps only the current 3, ~330 MB each). A release without that asset, a failed download or

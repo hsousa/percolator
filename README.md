@@ -2,7 +2,7 @@
 
 A native agentic IDE for macOS and iOS. A per-Mac daemon (`percolatord`) owns your projects, sessions (a project root or a git worktree), coding agents, terminals and git; the Mac and iOS apps are thin clients over a framed, encrypted protocol.
 
-> **Status:** early and moving fast. macOS 27 and iOS 27 only, no stability guarantees (the wire protocol, on-disk state and settings can change between releases).
+> **Status:** early and moving fast. macOS 27+ and iOS 26+ only, no stability guarantees (the wire protocol, on-disk state and settings can change between releases).
 
 ## What it does
 
@@ -42,6 +42,10 @@ Percolator has no telemetry. It contacts the update feed, the agent providers' o
 ## Private APIs
 
 The simulator integration uses undocumented system interfaces (CoreSimulator, SimulatorKit, accessibility translation, HID over XPC) and the browser uses the WebKit/Chromium inspector protocols. They can break with any Xcode or macOS update. They are isolated in `PercolatorSimWorkerKit` and the browser host so they can be removed.
+
+## Support
+
+Bugs and feature requests: [GitHub Issues](https://github.com/hsousa/percolator/issues). Anything else: the [support page](https://butitworks.com/percolator/support/). Security reports go privately, never in an issue (below).
 
 ## Security
 

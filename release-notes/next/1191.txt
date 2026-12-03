@@ -1,0 +1,1 @@
+INTERNAL: Releases can waive a red CI with a recorded reason; README states the platforms and support. (#1191)

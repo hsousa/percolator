@@ -851,6 +851,21 @@ make_repo
 run STUB_CI=none -- mac --version 26.2 --dry-run
 ((status == 0)) && ! grep -q '^gh workflow run' "$work/log" && grep -q "warning: CI isn't green" "$work/out"
 check "a dry run only warns about CI" $?
+make_repo
+run STUB_CI=none -- mac --version 26.2 --ci-waived "hosted runner flakes, verified locally"
+((status == 0)) && ! grep -q '^gh workflow run' "$work/log" && grep -q '^xcodebuild archive' "$work/log" &&
+  grep -q "warning: CI isn't green for .*: waived (hosted runner flakes, verified locally)" "$work/out"
+check "--ci-waived: CI not green, nothing dispatched, the release goes on and says so" $?
+[[ "$(git_ log -1 --format=%b)" == "CI waived: hosted runner flakes, verified locally" ]]
+check "--ci-waived: the release commit records the reason" $?
+make_repo
+run -- mac --version 26.2 --ci-waived "not needed"
+((status == 0)) && grep -q 'CI is green' "$work/out" && [[ -z "$(git_ log -1 --format=%b)" ]]
+check "--ci-waived with CI green: nothing waived, nothing recorded" $?
+make_repo
+refuses "--ci-waived without a reason" STUB_CI=none -- mac --version 26.2 --ci-waived
+grep -q -- '--ci-waived needs a reason' "$work/out"; check "the missing-reason refusal says why" $?
+refuses "--ci-waived with an empty reason" STUB_CI=none -- mac --version 26.2 --ci-waived " "
 
 # Level with origin/main, clean tree
 make_repo

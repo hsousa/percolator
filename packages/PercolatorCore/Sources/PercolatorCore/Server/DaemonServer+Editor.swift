@@ -140,12 +140,14 @@ extension DaemonServer {
 
     /// Sends every push; a stream the service ended without a closing state (this holder fell too far behind) gets one, so
     /// the client reopens. Cancelled (closed, replaced, connection gone): stops quietly.
-    private static func pushEditor(
+    static func pushEditor(
         _ pushes: AsyncStream<EditorPush>, target: EditorBufferTarget, epoch: String, on connection: any FrameTransport
     ) async {
         var closed = false
         do {
             for await push in pushes {
+                // A cancelled consumer still drains the stream's buffer: nothing queued goes out after a close (#1226).
+                guard !Task.isCancelled else { return }
                 switch push {
                 case .ops(let ops):
                     try await connection.send(Envelope.editorOps(ops).frame())

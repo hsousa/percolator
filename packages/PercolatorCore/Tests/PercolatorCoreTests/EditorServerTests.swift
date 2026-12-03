@@ -1,7 +1,18 @@
 import Foundation
 import PercolatorProtocol
+import Synchronization
 import Testing
 @testable import PercolatorCore
+
+private final class SentFrames: FrameTransport, Sendable {
+    private let state = Mutex((count: 0, cancelled: false))
+    let frames = AsyncThrowingStream<Frame, any Error> { _ in }
+    var count: Int { state.withLock { $0.count } }
+    var cancelled: Bool { state.withLock { $0.cancelled } }
+    func start() async throws {}
+    func send(_ frame: Frame) async throws { state.withLock { $0.count += 1 } }
+    func cancel() { state.withLock { $0.cancelled = true } }
+}
 
 /// `editor.*` over the server (#1168, ADR 0038): holds per connection, pushes to every holder, release on disconnect.
 @Suite(.timeLimit(.minutes(1))) struct EditorServerTests {
@@ -140,6 +151,23 @@ import Testing
         var after: [Envelope] = []
         _ = try await Self.response(4, from: &client, pushes: &after)
         #expect(after.isEmpty)
+    }
+
+    /// #1226: a closed (or replaced) hold's push task is cancelled; pushes already queued on its stream (an edit's ops, a
+    /// save outcome) are never sent after the close's answer: a cancelled consumer still drains an `AsyncStream`'s buffer.
+    @Test func aCancelledHoldSendsNoQueuedPush() async throws {
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        let (pushes, continuation) = AsyncStream.makeStream(of: EditorPush.self)
+        continuation.yield(.ops(EditorOps(sessionID: session, bufferID: "b", epoch: "e", revision: 1, ops: [], author: TextAuthor("c1"))))
+        continuation.yield(.saved(EditorSaved(sessionID: session, bufferID: "b", epoch: "e", revision: 1, failure: nil)))
+        let transport = SentFrames()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await DaemonServer.pushEditor(pushes, target: EditorBufferTarget(sessionID: session, bufferID: "b"), epoch: "e", on: transport)
+        }
+        await task.value
+        #expect(transport.count == 0)
+        #expect(!transport.cancelled)
     }
 
     @Test func aBinaryFileAnswersWithoutABufferAndStatesAndRefusalsReachTheClient() async throws {

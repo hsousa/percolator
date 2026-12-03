@@ -65,6 +65,14 @@ import Testing
         }
     }
 
+    /// The next `state` push, skipping ops and save outcomes (their order around it isn't the point).
+    private static func nextState(_ pushes: inout AsyncStream<EditorPush>.Iterator) async -> EditorState? {
+        while let push = await pushes.next() {
+            if case .state(let state) = push { return state }
+        }
+        return nil
+    }
+
     private static func code(_ work: () async throws -> some Any) async -> ProtocolError.Code? {
         do {
             _ = try await work()
@@ -468,20 +476,51 @@ import Testing
         try FileManager.default.removeItem(at: gone)
         await rig.passDebounce()
         var gonePushes = try #require(goneHold.pushes).makeAsyncIterator()
-        _ = await gonePushes.next()
-        guard case .state(let goneState)? = await gonePushes.next() else { Issue.record("expected a state push"); return }
+        guard let goneState = await Self.nextState(&gonePushes) else { Issue.record("expected a state push"); return }
         #expect(goneState.reason == .deleted, "\(goneState)")
         #expect(!FileManager.default.fileExists(atPath: gone.path))
 
+        // The gone buffer left nothing sleeping: the next debounce is the locked buffer's own (#1226).
+        #expect(await pollUntil { await rig.editors.queuedIO == 0 })
+        #expect(rig.clock.sleeperCount == 0)
         _ = try await rig.edit(lockedHold, base: 0, [TextOp(offset: 1, length: 0, text: "!")])
         #expect(chmod(locked.path, 0o444) == 0)
         defer { _ = chmod(locked.path, 0o644) }
         await rig.passDebounce()
         var lockedPushes = try #require(lockedHold.pushes).makeAsyncIterator()
-        _ = await lockedPushes.next()
-        guard case .state(let lockedState)? = await lockedPushes.next() else { Issue.record("expected a state push"); return }
+        guard let lockedState = await Self.nextState(&lockedPushes) else { Issue.record("expected a state push"); return }
         #expect(lockedState.reason == .noWritePermission)
         #expect(rig.contents(locked) == "b")
+    }
+
+    /// #1226: a disk read already queued when the autosave fired (its flush waiting behind the read) must not schedule
+    /// another autosave: the queued flush writes the text. A stray sleeper also made `passDebounce` advance the wrong one.
+    @Test func aDiskReadAheadOfAQueuedFlushSchedulesNoSecondAutosave() async throws {
+        let gate = Gate()
+        let rig = try Rig(beforeSave: { await gate.wait() })
+        defer { rig.temp.remove() }
+        let file = try rig.write("a.txt", "a")
+        let hold = try await rig.open(file)
+        let bufferID = try #require(hold.opened.buffer?.bufferID)
+        // The open's catch-up read is done: no other read lands below.
+        #expect(await pollUntil { await rig.editors.diskReads == 1 })
+
+        _ = try await rig.edit(hold, base: 0, [TextOp(offset: 1, length: 0, text: "b")])
+        await rig.passDebounce()
+        #expect(await pollUntil { gate.entered == 1 })
+        _ = try await rig.edit(hold, base: 1, [TextOp(offset: 2, length: 0, text: "c")])
+        let reading = Task { await rig.editors.checkDisk(bufferID: bufferID) }
+        #expect(await pollUntil { await rig.editors.queuedIO == 2 })
+        // The second autosave fires: its flush queues behind the read.
+        await rig.passDebounce()
+        #expect(await pollUntil { await rig.editors.queuedIO == 3 })
+
+        gate.open()
+        await reading.value
+        #expect(await pollUntil { await rig.editors.queuedIO == 0 })
+        #expect(rig.contents(file) == "abc")
+        #expect(!(await rig.editors.isAutosavePending))
+        #expect(rig.clock.sleeperCount == 0)
     }
 
     @Test func aFileTurningBinaryIsReadOnlyAndAnUnreadableOneChangesNothing() async throws {

@@ -96,6 +96,8 @@ actor EditorBuffers {
         /// Holders' selections (#1174); a holder let go takes its selection with it.
         var selections: [UInt64: Selection] = [:]
         var autosave: Task<Void, Never>?
+        /// Flushes queued on `io` that haven't started: a read landing ahead of one schedules no autosave (#1226).
+        var queuedFlushes = 0
         var io: Task<Void, Never>?
         var follow: Task<Void, Never>?
         /// Its session is ending or the daemon is stopping: the final flush took the text, so edits are refused.
@@ -138,6 +140,8 @@ actor EditorBuffers {
     private var nextGeneration: UInt64 = 1
     private var nextSelection: UInt64 = 1
     private var saving = 0
+    private var ioSteps = 0
+    private var diskReadCount = 0
     private var shuttingDown = false
 
     /// `writer` and `beforeSave` are test seams (a failing volume, a write held mid-flush).
@@ -476,7 +480,15 @@ actor EditorBuffers {
         buffer.autosave?.cancel()
         buffer.autosave = nil
         let key = buffer.key, generation = buffer.generation
-        await serially(buffer) { await $0.save(key, generation) }
+        buffer.queuedFlushes += 1
+        await serially(buffer) { editors in
+            await editors.flushStarted(key, generation)
+            await editors.save(key, generation)
+        }
+    }
+
+    private func flushStarted(_ key: Key, _ generation: UInt64) {
+        buffer(key, generation)?.queuedFlushes -= 1
     }
 
     /// Runs `work` after the buffer's queued I/O; returns once it ran.
@@ -488,7 +500,9 @@ actor EditorBuffers {
             await work(self)
         }
         buffer.io = task
+        ioSteps += 1
         await task.value
+        ioSteps -= 1
     }
 
     /// One save (on the I/O chain): only text differing from disk (or after a failed write), only over the file last
@@ -556,6 +570,7 @@ actor EditorBuffers {
         guard let buffer = buffer(key, generation) else { return }
         let (url, path) = (buffer.url, buffer.path)
         let read = await BlockingIO.runToCompletion { Result { () throws(ProtocolError) in try EditorDisk.read(url, path: path) } }
+        diskReadCount += 1
         guard let current = self.buffer(key, generation) else { return }
         switch read {
         case .failure(let error) where error.code == .notFound || error.code == .invalidRequest:
@@ -576,7 +591,10 @@ actor EditorBuffers {
                 current.diskText = disk
             }
             current.stamp = stamp
-            if current.text != current.diskText, current.reason == nil, current.autosave == nil { scheduleAutosave(current) }
+            // A flush queued behind this read writes the text: no second autosave (#1226).
+            if current.text != current.diskText, current.reason == nil, current.autosave == nil, current.queuedFlushes == 0 {
+                scheduleAutosave(current)
+            }
         }
         publishState(current)
         publishSaved(current)
@@ -607,4 +625,8 @@ actor EditorBuffers {
     var bufferCount: Int { buffers.count }
     var isSaving: Bool { saving > 0 }
     var isAutosavePending: Bool { buffers.values.contains { $0.autosave != nil } }
+    /// Steps queued or running on the buffers' I/O chains.
+    var queuedIO: Int { ioSteps }
+    /// Disk reads finished (catch-up, follower, merge before a write).
+    var diskReads: Int { diskReadCount }
 }

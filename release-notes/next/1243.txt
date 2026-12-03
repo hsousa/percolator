@@ -1,0 +1,1 @@
+FIXED: The menu bar status line and host details show the app's version for the daemon instead of 0.1.0. (#1243)

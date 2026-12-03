@@ -106,6 +106,18 @@ import Testing
         #expect(toolbar() != toolbar(clear: false))
     }
 
+    /// A folded foldable's cover screen: past the ladder's last step the bubble still takes only the width it is
+    /// offered, never widening the agent surface around it (which then centred past the screen's leading edge).
+    @Test(arguments: [false, true], [300.0, 160] as [CGFloat])
+    func theBubbleNeverAsksForMoreThanItsWidth(turn: Bool, width: CGFloat) {
+        let session = AgentSession(agent: ComposerWiringTests.agent, source: { nil })
+        let composer = Composer(
+            session: session, isTurnActive: turn, focus: .constant(false), initialText: "",
+            toolbar: Self.toolbar(Self.limited, tasks: 2), model: ComposerModel())
+        let size = NSHostingController(rootView: composer).sizeThatFits(in: CGSize(width: width, height: 1000))
+        #expect(size.width <= width)
+    }
+
     /// The compact step is narrower than the full one, so the ladder has somewhere to go.
     @Test func theCompactChipIsNarrowerThanTheFullOne() {
         var input = Self.input

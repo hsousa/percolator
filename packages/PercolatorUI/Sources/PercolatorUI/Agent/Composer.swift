@@ -427,8 +427,14 @@ struct Composer: View {
     private var toolbarRow: some View {
         HStack(spacing: ComposerMetrics.inputGap) {
             if attachmentsInput != nil { attachMenu }
-            // Equal by data: a keystroke rebuilds the row but never re-runs the toolbar's body.
-            if let toolbar { toolbar.equatable().frame(maxWidth: .infinity) } else { Spacer(minLength: 0) }
+            // Equal by data: a keystroke rebuilds the row but never re-runs the toolbar's body. `minWidth: 0`: past the
+            // ladder's last step the row overflows inside the bubble, never widening the composer (and with it the whole
+            // agent surface, centred past the screen's edge on a folded foldable's cover screen).
+            if let toolbar {
+                toolbar.equatable().frame(minWidth: 0, maxWidth: .infinity)
+            } else {
+                Spacer(minLength: 0)
+            }
             if isTurnActive {
                 Button(action: interrupt) {
                     Label { Text("Interrupt", bundle: .module) } icon: { Image(systemName: "stop.fill") }

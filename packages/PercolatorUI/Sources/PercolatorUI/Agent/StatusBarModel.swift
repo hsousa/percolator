@@ -407,6 +407,8 @@ public struct StatusBarModel: Equatable, Sendable {
         public var text: String
         /// For a narrow bar: without the shortfall.
         public var shortText: String
+        /// For the narrowest bar: the figure alone ("91%"); a limit in force keeps its text.
+        public var figureText: String
         public var level: Level
         /// "5-hour limit, 91%, 1 hr short, warning"; "Limit until …, critical".
         public var spoken: String
@@ -426,7 +428,7 @@ public struct StatusBarModel: Equatable, Sendable {
                 text = String(localized: "Limit reached", bundle: #bundle)
             }
             return LimitChip(
-                text: text, shortText: text, level: .critical, spoken: "\(text), \(String(localized: "critical", bundle: #bundle))")
+                text: text, shortText: text, figureText: text, level: .critical, spoken: "\(text), \(String(localized: "critical", bundle: #bundle))")
         }
         let behind = rows.filter { !$0.isPastReset && $0.level != .normal }
         let worst = behind.min {
@@ -439,7 +441,7 @@ public struct StatusBarModel: Equatable, Sendable {
         let short = top.shortfall.map { String(localized: "\($0) short", bundle: #bundle) }
         let brief = "\(name) \(top.percentText)"
         return LimitChip(
-            text: [brief, short].compactMap(\.self).joined(separator: " · "), shortText: brief, level: top.level,
+            text: [brief, short].compactMap(\.self).joined(separator: " · "), shortText: brief, figureText: top.percentText, level: top.level,
             spoken: [top.title, top.percentText, short, word].compactMap(\.self).joined(separator: ", "))
     }
 

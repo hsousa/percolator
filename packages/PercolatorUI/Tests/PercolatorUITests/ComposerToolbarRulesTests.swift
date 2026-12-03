@@ -32,8 +32,8 @@ import Testing
     // MARK: Ladder
 
     @Test func theLadderStepsAccumulateInOrder() {
-        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .ringOnly])
-        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesContextFigure]
+        #expect(ComposerToolbarLadder.allCases == [.full, .glyphSettings, .ringOnly, .limitFigure])
+        let flags: [(ComposerToolbarLadder) -> Bool] = [\.compactsSettings, \.hidesContextFigure, \.limitFigureOnly]
         for step in ComposerToolbarLadder.allCases {
             // Step n turns on exactly the first n flags.
             #expect(flags.map { $0(step) } == flags.indices.map { $0 < step.rawValue })
@@ -83,6 +83,14 @@ import Testing
         let ring = Self.status(step: .ringOnly)
         #expect(ring.showsGauge && ring.figure == nil)
         #expect(Self.status(Self.model(limitActive: true), step: .ringOnly).limitChip != nil, "a limit in force never drops")
+    }
+
+    /// A folded foldable's cover screen leaves the row too little for "5-hour 90%": the last step keeps the figure.
+    @Test func theLastStepShowsTheLimitFigureAlone() {
+        #expect(Self.status(Self.model(fiveHour: 0.9), step: .ringOnly).limitText == "5-hour 90%")
+        #expect(Self.status(Self.model(fiveHour: 0.9), step: .limitFigure).limitText == "90%")
+        let inForce = Self.status(Self.model(limitActive: true), step: .limitFigure)
+        #expect(inForce.limitText == inForce.limitChip?.text, "a limit in force keeps its text")
     }
 
     // MARK: Tasks

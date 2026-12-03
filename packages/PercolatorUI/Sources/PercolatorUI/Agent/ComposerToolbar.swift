@@ -77,7 +77,9 @@ struct ComposerToolbar: View {
             if let count = status.tasksBadge, let onOpenTasks {
                 TasksBadge(running: count, action: onOpenTasks).transition(.opacity)
             }
-            if let chip = status.limitChip { limitChipButton(chip, model).transition(.opacity) }
+            if let chip = status.limitChip {
+                limitChipButton(chip, text: status.limitText ?? chip.shortText, model).transition(.opacity)
+            }
             if status.showsGauge { usageButton(model, status).transition(.opacity) }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: showsChip)
@@ -183,12 +185,12 @@ struct ComposerToolbar: View {
 
     /// A critical plan limit's chip (#936): glyph + capsule carry the level without colour; a click opens the usage
     /// popover.
-    private func limitChipButton(_ chip: StatusBarModel.LimitChip, _ model: StatusBarModel) -> some View {
+    private func limitChipButton(_ chip: StatusBarModel.LimitChip, text: String, _ model: StatusBarModel) -> some View {
         @Bindable var state = state
         return Button { state.showsUsage = true } label: {
             HStack(spacing: Spacing.xs) {
                 Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).accessibilityHidden(true)
-                Text(verbatim: chip.shortText).monospacedDigit().lineLimit(1)
+                Text(verbatim: text).monospacedDigit().lineLimit(1)
                     .contentTransition(.numericText())
             }
             .foregroundStyle(chip.level.style)

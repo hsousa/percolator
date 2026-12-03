@@ -1,0 +1,1 @@
+FIXED mac: A plan-limit chip no longer pushes a narrow agent view's transcript and composer off its edge. (#1247)

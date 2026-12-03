@@ -8,7 +8,7 @@ import UIKit
 /// A language's logo (coloured, or tinted by the foreground style where its catalog entry is a template) or symbol, a
 /// fixed square so labels line up. Decorative: the label beside it names the language.
 struct CodeLanguageMark: View {
-    nonisolated static let size: CGFloat = 14
+    nonisolated static let size: CGFloat = 16
     let mark: Languages.Mark
 
     var body: some View {
@@ -54,7 +54,7 @@ struct CodeBlockHeader: View {
                 HStack(spacing: Spacing.xs) {
                     if let mark = Languages.mark(for: language) { CodeLanguageMark(mark: mark) }
                     Text(verbatim: label)
-                        .font(.caption).lineLimit(1).truncationMode(.tail)
+                        .font(.callout).lineLimit(1).truncationMode(.tail)
                         .accessibilityIdentifier("code-block-language")
                 }
                 .foregroundStyle(.secondary)
@@ -68,8 +68,8 @@ struct CodeBlockHeader: View {
             Button(action: copy) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
                     .contentTransition(.symbolEffect(.replace))
-                    .font(.caption)
-                    .frame(minWidth: CodeBlockMetrics.headerHeight, minHeight: CodeBlockMetrics.headerHeight)
+                    .font(.callout)
+                    .frame(minWidth: CodeBlockMetrics.headerRow, minHeight: CodeBlockMetrics.headerRow)
                     .contentShape(.rect)
             }
             .buttonStyle(.borderless)
@@ -80,9 +80,10 @@ struct CodeBlockHeader: View {
             .accessibilityIdentifier("code-block-copy")
         }
         .padding(.leading, CodeBlockMetrics.padding)
-        .padding(.trailing, Spacing.xs)
-        // At least the drawn header's height (macOS caption fits it); larger Dynamic Type only grows the row.
-        .frame(minHeight: CodeBlockMetrics.headerHeight)
+        .padding(.trailing, CodeBlockMetrics.headerTrailing)
+        // At least the drawn header's row (macOS callout fits it); larger Dynamic Type only grows the row.
+        .frame(minHeight: CodeBlockMetrics.headerRow)
+        .padding(.top, CodeBlockMetrics.headerInset)
         .onDisappear { flash.reset() }
     }
 
@@ -92,8 +93,8 @@ struct CodeBlockHeader: View {
             withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { isOn.wrappedValue.toggle() }
         } label: {
             Image(systemName: symbol)
-                .font(.caption)
-                .frame(minWidth: CodeBlockMetrics.headerHeight, minHeight: CodeBlockMetrics.headerHeight)
+                .font(.callout)
+                .frame(minWidth: CodeBlockMetrics.headerRow, minHeight: CodeBlockMetrics.headerRow)
                 .contentShape(.rect)
         }
         .buttonStyle(.borderless)

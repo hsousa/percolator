@@ -111,7 +111,7 @@ final class TranscriptCopyCodeUIButton: UIButton {
     }
 
     private func update() {
-        let configuration = UIImage.SymbolConfiguration(textStyle: .caption1)
+        let configuration = UIImage.SymbolConfiguration(textStyle: .callout)
         setImage(UIImage(systemName: copied ? "checkmark" : "doc.on.doc", withConfiguration: configuration), for: .normal)
         accessibilityValue = copied ? String(localized: "Copied", bundle: #bundle) : ""
     }

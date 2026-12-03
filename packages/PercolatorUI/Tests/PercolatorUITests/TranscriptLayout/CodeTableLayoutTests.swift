@@ -197,9 +197,13 @@ import Testing
         #expect(piece.decorations.contains(.border(full, radius: CodeBlockLayout.cornerRadius, .quaternary)))
         let copy = try #require(piece.decorations.compactMap { if case .copyCode(let rect, let code) = $0 { (rect, code) } else { nil } }.first)
         #expect(copy.1 == "let a = 1\nlet b = \"\(long)\"")
-        #expect(copy.0.maxX == 700 - Double(Spacing.xs) && copy.0.height == CodeBlockMetrics.headerHeight)
-        let marks = piece.decorations.compactMap { if case .languageMark(_, let mark) = $0 { mark } else { nil } }
-        #expect(marks == [.asset("language-swift")])
+        #expect(copy.0.maxX == 700 - CodeBlockMetrics.headerTrailing && copy.0.height == CodeBlockMetrics.headerRow)
+        #expect(Double(copy.0.maxY) == CodeBlockMetrics.headerHeight)
+        let marks = piece.decorations.compactMap { if case .languageMark(let rect, let mark) = $0 { (rect, mark) } else { nil } }
+        #expect(marks.map(\.1) == [.asset("language-swift")])
+        // The mark sits as far from the top edge as from the left (#92 header padding).
+        let mark = try #require(marks.first?.0)
+        #expect(mark.minX == CodeBlockMetrics.padding && mark.minY == CodeBlockMetrics.padding)
         #expect(piece.texts.first?.layout.string.string == "Swift")
         #expect(row.height([:]) == TranscriptRowInsets.replyTop + piece.height + TranscriptRowInsets.standard)
     }

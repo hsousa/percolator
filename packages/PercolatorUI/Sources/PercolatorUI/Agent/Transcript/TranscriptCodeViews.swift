@@ -168,7 +168,7 @@ final class TranscriptCopyCodeButton: NSView {
     }
 
     private func update() {
-        let configuration = NSImage.SymbolConfiguration(textStyle: .caption1)
+        let configuration = NSImage.SymbolConfiguration(textStyle: .callout)
         glyph.image = NSImage(systemSymbolName: copied ? "checkmark" : "doc.on.doc", accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration)
         setAccessibilityValue(copied ? String(localized: "Copied", bundle: #bundle) : "")

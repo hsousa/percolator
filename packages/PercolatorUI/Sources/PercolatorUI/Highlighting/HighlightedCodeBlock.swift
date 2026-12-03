@@ -103,8 +103,14 @@ enum CodeBlockMetrics {
     static let topPadding = Double(Spacing.xs)
     /// Extra space between code lines (12/18 on macOS).
     static let lineSpacing = 3.0
-    /// The language + copy strip above the code (`CodeBlockHeader`, #92).
-    static let headerHeight = 22.0
+    /// Above the header row: with the mark centred in `headerRow` its top sits `padding` from the block's edge.
+    static let headerInset = Double(Spacing.m)
+    /// The header row: the language mark and label, and each button's square.
+    static let headerRow = 24.0
+    /// Inset right of the header buttons' squares: their glyphs end near `padding` from the edge.
+    static let headerTrailing = Double(Spacing.s)
+    /// The language + copy strip above the code (`CodeBlockHeader`, #92): `headerInset` + `headerRow`.
+    static let headerHeight = headerInset + headerRow
 }
 
 /// Shows its cached highlight at once; on a miss plain monospaced text, then the highlighted text when the background

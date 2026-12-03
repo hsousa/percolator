@@ -24,10 +24,11 @@ enum CodeBlockLayout {
         var showsWrap: Bool { !previewing }
     }
 
-    /// The header buttons' rects (block-relative), Wrap, Preview, then Copy trailing, each a header-high square.
+    /// The header buttons' rects (block-relative), Wrap, Preview, then Copy trailing, each a header-row square.
     static func buttonRects(width: Double, controls: Controls?) -> (copy: CGRect, preview: CGRect?, wrap: CGRect?) {
-        let header = CodeBlockMetrics.headerHeight
-        let copy = CGRect(x: width - Double(Spacing.xs) - header, y: 0, width: header, height: header)
+        let header = CodeBlockMetrics.headerRow
+        let copy = CGRect(x: width - CodeBlockMetrics.headerTrailing - header, y: CodeBlockMetrics.headerInset,
+                          width: header, height: header)
         guard let controls else { return (copy, nil, nil) }
         let preview = controls.offersPreview ? copy.offsetBy(dx: -header, dy: 0) : nil
         let wrap = controls.showsWrap ? (preview ?? copy).offsetBy(dx: -header, dy: 0) : nil
@@ -44,24 +45,24 @@ enum CodeBlockLayout {
     private static func header(code: String, language: String?, context: TranscriptLayoutContext,
                                controls: Controls?) -> (texts: [PieceLayout.PlacedText], chrome: [PieceLayout.Decoration]) {
         let padding = CodeBlockMetrics.padding
-        let header = CodeBlockMetrics.headerHeight
+        let row = CodeBlockMetrics.headerRow, top = CodeBlockMetrics.headerInset
         var texts: [PieceLayout.PlacedText] = []
         var chrome: [PieceLayout.Decoration] = []
         var labelX = padding
         if let mark = Languages.mark(for: language) {
             let size = Double(CodeLanguageMark.size)
-            chrome.append(.languageMark(CGRect(x: padding, y: (header - size) / 2, width: size, height: size), mark))
+            chrome.append(.languageMark(CGRect(x: padding, y: top + (row - size) / 2, width: size, height: size), mark))
             labelX += size + Double(Spacing.xs)
         }
         let rects = buttonRects(width: context.width, controls: controls)
         let leftmost = rects.wrap ?? rects.preview ?? rects.copy
         if let label = Languages.label(for: language) {
-            let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+            let font = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
             let layout = TextLayout(TranscriptText.plain(label, font: font, role: .secondary), x: 0,
                                     width: max(leftmost.minX - Double(Spacing.s) - labelX, 1), lineSpacing: 0, maxLines: 1)
-            texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: (header - layout.height) / 2), role: .chrome))
+            texts.append(.init(layout: layout, origin: CGPoint(x: labelX, y: top + (row - layout.height) / 2), role: .chrome))
         }
-        let pointSize = TranscriptType.size(.caption, bodySize: context.bodySize)
+        let pointSize = TranscriptType.size(.callout, bodySize: context.bodySize)
         if let controls {
             if let wrap = rects.wrap {
                 chrome.append(.symbol(SymbolSlot(name: wrapSymbol, rect: wrap, tint: controls.wrap ? .accent : .secondary,

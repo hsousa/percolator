@@ -764,10 +764,10 @@ enum DiffLayout {
     }
 
     /// The header strip: the file name (one line, chrome) and, trailing, Open in Diff Pane (a file under `root`) then Copy,
-    /// each a header-high square as a code block's.
+    /// each a header-high square (a code block's header row).
     private static func header(_ block: DiffBlock, title: String, width: Double, bodySize: Double,
                                root: String?) -> (PieceLayout, titleRect: CGRect) {
-        let height = CodeBlockMetrics.headerHeight
+        let height = CodeBlockMetrics.headerRow
         let copy = CGRect(x: width - Double(Spacing.xs) - height, y: 0, width: height, height: height)
         var decorations: [PieceLayout.Decoration] = [.fill(CGRect(x: 0, y: 0, width: width, height: height), radius: 0, .quaternaryHalf)]
         var leftmost = copy.minX

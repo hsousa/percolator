@@ -1,0 +1,1 @@
+INTERNAL: Committed every package, tool and app Package.resolved, with a guard test and a CI check, so every clone and release builds the same dependency versions. (#1216)

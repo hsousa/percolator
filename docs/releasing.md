@@ -270,10 +270,10 @@ Signing: the export uses a cloud-managed distribution certificate, so the API ke
 Distribution Certificate** (Users and Access > Integrations > the key `Percolator`; App Manager keys don't have it
 by default). Without it the archive or export fails "No signing certificate"; tick it, re-run.
 
-Packages: the iOS project's `Package.resolved` is committed (the only one): `Package.swift` pins only direct
-dependencies, and the archive (`-disableAutomaticPackageResolution`, into `build/release/SourcePackages-ios`) builds
-exactly these transitive versions. After any dependency change run `xcodebuild -resolvePackageDependencies -project
-apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion` and commit it, else the release archive fails.
+Packages: every `Package.resolved` is committed (#1216): `Package.swift` pins only direct dependencies, and both
+apps' archives (`-disableAutomaticPackageResolution`, into `build/release/SourcePackages[-ios]`) build
+exactly these transitive versions. After any dependency change re-resolve and commit every resolved file
+(`scripts/AGENTS.md` Dependencies), else the release archive fails.
 
 Xcode Cloud (workflow `Beta`, branch `release`) is disabled and the branch deleted: never re-enable it; its builds
 would take build numbers outside the shared count.

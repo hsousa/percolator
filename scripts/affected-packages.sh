@@ -19,7 +19,8 @@
 #   guards               PercolatorProtocol filtered to `--guards-filter`: the repo-wide guard suites (they scan every
 #                        AGENTS.md and packages/, apps/, tools/, helpers/: nothing else adds this lane) and the Protocol
 #                        suites reading files outside the package (BrowserRemoteInputTests: helpers/browser-host;
-#                        LoopbackSourceTests: every Swift file)
+#                        LoopbackSourceTests: every Swift file; PackageResolvedGuardTests: manifests, resolved
+#                        files and .gitignore, which adds this lane too)
 #   --host               scripts/test.sh lane
 #   build:PercolatorUI   `scripts/test.sh PercolatorUI --build`: sources + tests built (macOS, iOS), no tests run (#753)
 #   build:--ios          `scripts/build.sh --ios`: the iOS app built, no tests run
@@ -41,7 +42,7 @@
 set -euo pipefail
 
 # A test that reads a file outside its own package adds that path's row below (or its suite here, when in Protocol).
-guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|TestWindowReleaseGuardTests|TestWindowGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests'
+guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|TestWindowReleaseGuardTests|TestWindowGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests|PackageResolvedGuardTests'
 mode=default base="" range=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,7 +90,7 @@ lanes() {
     [[ -n "$path" ]] || continue
     # What the guard suites read (#838): every AGENTS.md and the code trees; docs, release notes, scripts, commands no.
     case "$path" in
-      AGENTS.md|*/AGENTS.md|packages/*|apps/*|tools/*|helpers/*) lane_guards=1 ;;
+      AGENTS.md|*/AGENTS.md|packages/*|apps/*|tools/*|helpers/*|.gitignore) lane_guards=1 ;;
     esac
     case "$path" in
       # (`*` in a case pattern crosses `/`: package dirs come before the top-level packages/*.yml row.)
@@ -99,6 +100,8 @@ lanes() {
       # the apps). Manifest, lint configs: everything.
       packages/PercolatorProtocol/Sources/*|packages/PercolatorProtocol/Tests/*)
         add PercolatorProtocol PercolatorCore PercolatorClient; build_ui=1 build_ios=1 build_mac=1 ;;
+      # A resolved file (#1216) pins only its own package's build: dependents and apps resolve with their own.
+      packages/*/Package.resolved) name=${path#packages/}; add "${name%%/*}" ;;
       packages/PercolatorProtocol/*|.swiftlint.yml) lane_all=1 lane_mac=1 lane_ios=1 ;;
       # xcslot's cold detection (#751): its live check against real Xcode too.
       packages/PercolatorSlots/Sources/Slots/BuildState.swift|packages/PercolatorSlots/Sources/xcslot/ColdStateCommand.swift)

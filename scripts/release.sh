@@ -784,7 +784,8 @@ if [[ "$platform" == ios ]]; then
 fi
 echo "Percolator $version ($build), signed as $identity ($identity_hash)"
 
-# 4. Archive the tagged commit and export (the version comes from the committed xcconfig)
+# 4. Archive the tagged commit and export (the version comes from the committed xcconfig); packages = the committed Package.resolved
+# (#1216): a stale one fails the archive instead of re-resolving to versions nothing tested.
 step "Archiving"
 "$here/remove-stale-pbxproj.sh" "$root"
 "$XCODEBUILD" archive \
@@ -794,6 +795,7 @@ step "Archiving"
   -destination 'generic/platform=macOS' \
   -archivePath "$work/Percolator.xcarchive" \
   -clonedSourcePackagesDirPath "$release_root/SourcePackages" \
+  -disableAutomaticPackageResolution \
   -skipPackagePluginValidation \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="Developer ID Application" \

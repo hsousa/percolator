@@ -89,13 +89,13 @@ jobs:
           df -h /
           xcodebuild -version
 
-      # Remote dependencies are pinned `exact:` in each Package.swift (Package.resolved is git-ignored).
+      # Remote dependencies are pinned `exact:` in each Package.swift; every Package.resolved is committed (#1216).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             ~/Library/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/*/Package.swift', 'tools/*/Package.swift') }}
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/*/Package.swift', 'tools/*/Package.swift', '**/Package.resolved') }}
           restore-keys: swiftpm-${{ runner.os }}-
 
       # Each lane runs even when an earlier one failed: one run reports every failure.
@@ -120,3 +120,23 @@ jobs:
       - name: Browser host C++ tests
         if: ${{ !cancelled() }}
         run: scripts/test.sh --host
+
+      # The app lanes stay local: resolve their projects and the workspace here so the check below covers them.
+      - name: Resolve app packages
+        if: ${{ !cancelled() }}
+        run: |
+          xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator -quiet
+          xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -quiet
+          xcodebuild -resolvePackageDependencies -workspace apps/Percolator.xcworkspace -scheme Percolator -quiet
+      # A clean clone must build main's transitive versions (#1216): a lane or resolve that rewrote or added a
+      # Package.resolved fails the job (bump recipe: scripts/AGENTS.md Dependencies).
+      - name: Package.resolved unchanged
+        if: ${{ !cancelled() }}
+        run: |
+          changed=$(git status --porcelain --untracked-files=all -- '*Package.resolved')
+          if [[ -n "$changed" ]]; then
+            echo "::error::Resolution changed committed Package.resolved files:"
+            echo "$changed"
+            git diff -- '*Package.resolved'
+            exit 1
+          fi

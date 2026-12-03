@@ -65,9 +65,18 @@ expect "Slots cold detection -> Slots + Core + its live check" "PercolatorSlots 
 expect "other Slots sources -> no live check" "PercolatorSlots PercolatorCore $g" packages/PercolatorSlots/Sources/Slots/Ticket.swift
 rm "$repo/scripts/tests/test-xcslot-cold.sh"
 touch "$repo/scripts/tests/test-gc.sh"
-expect "repo config, gitignore -> Core + test-gc (both check this repo's disk.disposable, #807)" \
-  "PercolatorCore scripts/tests/test-gc.sh" .percolator.json .gitignore
+expect "repo config -> Core + test-gc (it checks this repo's disk.disposable, #807)" \
+  "PercolatorCore scripts/tests/test-gc.sh" .percolator.json
+expect "gitignore -> Core + test-gc + guards (PackageResolvedGuardTests reads it, #1216)" \
+  "PercolatorCore $g scripts/tests/test-gc.sh" .gitignore
 rm "$repo/scripts/tests/test-gc.sh"
+expect "a package's resolved file -> that package + guards only: dependents and apps resolve with their own (#1216)" \
+  "PercolatorProtocol PercolatorSlots PercolatorClient PercolatorUI $g" packages/PercolatorProtocol/Package.resolved \
+  packages/PercolatorSlots/Package.resolved packages/PercolatorClient/Package.resolved packages/PercolatorUI/Package.resolved
+expect "an app project's resolved file -> ProjectFormatCheck + guards + its app" "ProjectFormatCheck $g --mac" \
+  apps/mac/Percolator.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+expect "the workspace's resolved file -> ProjectFormatCheck + guards" "ProjectFormatCheck $g" \
+  apps/Percolator.xcworkspace/xcshareddata/swiftpm/Package.resolved
 expect "Core -> Core" "PercolatorCore $g" packages/PercolatorCore/Sources/PercolatorCore/C.swift
 expect "Core tests -> Core" "PercolatorCore $g" packages/PercolatorCore/Tests/PercolatorCoreTests/CTests.swift
 expect "Core / Slots manifests -> the Mac app built too (embed-daemon.sh builds their products)" \
@@ -221,7 +230,7 @@ check "no origin/main (no merge-base) exits 2" $([[ $? -eq 2 ]]; echo $?)
 # The guards lane's filter: printed by the script, the one issue.md and done.md run (kept identical).
 filter=$("$script" --guards-filter)
 for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests CancellableWaitGuardTests WallClockWaitGuardTests IndexAfterExpectGuardTests \
-  SpawnInheritanceGuardTests BlockingIOGuardTests TestWindowReleaseGuardTests TestWindowGuardTests ManualClockSyncTests BrowserRemoteInputTests LoopbackSourceTests; do
+  SpawnInheritanceGuardTests BlockingIOGuardTests TestWindowReleaseGuardTests TestWindowGuardTests ManualClockSyncTests BrowserRemoteInputTests LoopbackSourceTests PackageResolvedGuardTests; do
   [[ "|$filter|" == *"|$suite|"* ]]; check "guards filter runs $suite" $?
 done
 for command in issue done; do

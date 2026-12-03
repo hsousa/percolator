@@ -558,6 +558,8 @@ grep -q '^xcodebuild archive.*-configuration Release' "$work/log" &&
   grep -q '^xcodebuild archive.*OTHER_CODE_SIGN_FLAGS=--timestamp' "$work/log" &&
   grep -q "^xcodebuild archive.*-clonedSourcePackagesDirPath $repo/build/release/SourcePackages" "$work/log"
 check "the archive is a Release build signed with Developer ID for the team" $?
+grep -q "^xcodebuild archive -project $repo/apps/mac/.* -disableAutomaticPackageResolution " "$work/log"
+check "the Mac archive builds the committed Package.resolved, never re-resolving (#1216)" $?
 grep -q 'developer-id' "$dist/ExportOptions.plist" && grep -q 'THP5S299RN' "$dist/ExportOptions.plist"
 check "ExportOptions.plist asks for developer-id with the team" $?
 [[ $(grep -c '^codesign --verify --deep --strict' "$work/log") -ge 3 ]]; check "the app and its helpers are verified" $?

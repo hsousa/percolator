@@ -1,1 +1,1 @@
-FIXED: Line numbers in the Diff tab stayed in line with the code in files with blank lines. (#1239)
+FIXED mac: Line numbers in the Diff tab stayed in line with the code in files with blank lines. (#1239)

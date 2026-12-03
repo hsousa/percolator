@@ -19,7 +19,7 @@ Infer from the description (ask only if a required field can't be inferred):
 - **Priority label** (required) — `P1-high`, `P2-medium`, `P3-low`.
 - **`agent` label** (always): every issue this command files is opened by an agent (CONTRIBUTING.md).
 - **Area labels** (optional, any) — `area:protocol`, `area:daemon`, `area:client`, `area:mac`, `area:ios`, `area:agent`, `area:terminal`.
-- **Milestone** — `v1` if it belongs to the v1 scope in `docs/superpowers/specs/2026-10-16-percolator-v1-design.md` (historical spec, still the scope reference); otherwise none.
+- **Milestone** — `v1` if it belongs to the v1 scope (the `v1` milestone's open issues and epics define it); otherwise none.
 - **Parent epic** (optional) — open epics: `gh issue list -R hsousa/percolator --label epic`.
 - **Blocked by** (optional) — issue numbers.
 

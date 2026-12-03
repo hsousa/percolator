@@ -2,6 +2,8 @@
 import Capture from '../Capture.astro';
 
 // The hero capture (#1185): the real window on the demo world (scripts/capture-marketing.sh), 1280×760 pt.
+// #1223 (sharp on retina): shown at its native 1280 CSS px on wide viewports, 2x = the untouched lossless source,
+// so nothing resamples or re-encodes the UI text. The frame shows 1278×758 of it (1 pt rim cropped each side).
 ---
 
 <div class="bridge">
@@ -10,9 +12,10 @@ import Capture from '../Capture.astro';
     <Capture
       name="mac-window"
       alt=""
-      width={1220}
-      sizes="(min-width: 1268px) 1220px, calc(100vw - 48px)"
+      width={1280}
+      sizes="(min-width: 1326px) 1280px, calc((100vw - 48px) * 1280 / 1278)"
       loading="eager"
+      original
     />
   </div>
   <figcaption class="visually-hidden">
@@ -32,16 +35,19 @@ import Capture from '../Capture.astro';
   }
 
   .shot {
-    max-width: calc(1220px + 2 * var(--space-6));
+    max-width: calc(1278px + 2 * var(--space-6));
     margin: 0 auto;
   }
 
   .window {
-    aspect-ratio: 1280 / 760;
+    /* The capture less its 1 pt rim (a lighter line in dark mode) on every side: the mask's curve never meets a
+       second edge, and the ring in --shadow-window is the one edge. A crop, never a scale(): any transform
+       resamples the capture and softens its text on retina. */
+    aspect-ratio: 1278 / 758;
     /* One corner (#1223): the capture is the window's frame on the VM desktop, so its own continuous ~16 pt corner
        leaves wallpaper pixels up to 17.5 pt deep (measured on both appearances). The mask is a single 18 pt circle
        just outside that, so no wallpaper and no second curve show; the shadow's 0.5 px ring draws the edge. */
-    border-radius: calc(18 / 1280 * 100%) / calc(18 / 760 * 100%);
+    border-radius: calc(18 / 1278 * 100%) / calc(18 / 758 * 100%);
     overflow: hidden;
     box-shadow: var(--shadow-window);
   }
@@ -64,12 +70,17 @@ import Capture from '../Capture.astro';
     }
   }
 
-  /* Scaled past the window's own 1 pt rim (a lighter line in dark mode) so the mask's curve never meets a second
-     edge; the ring in --shadow-window is the one edge. */
+  /* 1280/1278 of the frame, pulled 1 pt up and left (percent margins resolve against the width, so -1/1278 of it is
+     the 1 pt rim on both axes): at full size exactly 1280 CSS px at a whole-pixel offset. */
+  .window :global(picture) {
+    display: block;
+  }
+
   .window :global(img) {
     display: block;
-    width: 100%;
-    height: 100%;
-    transform: scale(calc(1 + 2 / 1280), calc(1 + 2 / 760));
+    width: calc(100% * 1280 / 1278);
+    max-width: none;
+    height: auto;
+    margin: calc(-100% / 1278) 0 0 calc(-100% / 1278);
   }
 </style>

@@ -15,9 +15,13 @@ interface Props {
   sizes?: string;
   class?: string;
   loading?: 'lazy' | 'eager';
+  /** The 2x candidate is the lossless source file itself, untouched (no resample, no re-encode): for a picture shown
+   * at exactly its native point size whose small text must match the capture (the hero window). Needs `width` = half
+   * the source width. WebP only (a lossless AVIF is far larger). */
+  original?: boolean;
 }
 
-const { name, alt, width, sizes = `${width}px`, class: className, loading = 'lazy' } = Astro.props;
+const { name, alt, width, sizes = `${width}px`, class: className, loading = 'lazy', original = false } = Astro.props;
 const files = import.meta.glob<{ default: ImageMetadata }>('../assets/captures/*.webp', { eager: true });
 const source = (appearance: string) => {
   const file = files[`../assets/captures/${name}-${appearance}.webp`];
@@ -41,12 +45,26 @@ async function srcset(src: ImageMetadata, format: 'avif' | 'webp') {
   return image.srcSet.attribute;
 }
 
-const sources = [
-  { media: '(prefers-color-scheme: dark)', type: 'image/avif', srcset: await srcset(dark, 'avif') },
-  { media: '(prefers-color-scheme: dark)', type: 'image/webp', srcset: await srcset(dark, 'webp') },
-  { type: 'image/avif', srcset: await srcset(light, 'avif') },
-  { type: 'image/webp', srcset: await srcset(light, 'webp') },
-];
+if (original && (width * 2 !== light.width || width * 2 !== dark.width)) {
+  throw new Error(`capture ${name}: original needs width = ${light.width / 2} (half the source), has ${width}`);
+}
+// 1x encoded as usual; 2x = the committed source as is.
+async function originalSrcset(src: ImageMetadata) {
+  const image = await getImage({ src, width, format: 'webp', quality: quality.webp });
+  return `${image.src} ${width}w, ${src.src} ${src.width}w`;
+}
+
+const sources = original
+  ? [
+      { media: '(prefers-color-scheme: dark)', type: 'image/webp', srcset: await originalSrcset(dark) },
+      { type: 'image/webp', srcset: await originalSrcset(light) },
+    ]
+  : [
+      { media: '(prefers-color-scheme: dark)', type: 'image/avif', srcset: await srcset(dark, 'avif') },
+      { media: '(prefers-color-scheme: dark)', type: 'image/webp', srcset: await srcset(dark, 'webp') },
+      { type: 'image/avif', srcset: await srcset(light, 'avif') },
+      { type: 'image/webp', srcset: await srcset(light, 'webp') },
+    ];
 const fallback = await getImage({ src: light, width: widths[0], format: 'webp', quality: quality.webp });
 const height = Math.round((light.height / light.width) * widths[0]);
 ---

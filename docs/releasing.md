@@ -145,7 +145,10 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    `spctl`, and `appcast.xml` (this release's item only, `--maximum-versions 1`, its enclosure at
    `https://github.com/hsousa/percolator/releases/download/mac/<v>/Percolator-<v>.zip`, the public notes embedded;
    the delta sources' zips sit beside this one, so `generate_appcast --maximum-deltas 3` makes a delta from each, its
-   enclosure at the same release prefix; the old zips stay in `updates/`, never uploaded).
+   enclosure at the same release prefix; the old zips stay in `updates/`, never uploaded). The EdDSA key reaches
+   `generate_appcast` as a file (`--ed-key-file`): `generate_keys -x` (trusted by the Keychain item, so no prompt)
+   exports it into a `mktemp -d` folder (0700), removed right after and on any exit; `generate_appcast`'s own Keychain
+   read would ask for the login password and stall an unattended release.
    Output in `build/release/<v>/`; `assets/` holds the five files plus the deltas, `assets.sha256` their digests, `built` the commit.
    **Any failure drops the release commit and tag** (the compiled notes stay in the tree, the xcconfig is restored).
 5. **Push** `main` and the tag in one atomic push. Rejected while `origin/main` hasn't moved: the commit and tag stay,
@@ -246,7 +249,8 @@ The Mac flow's steps, with these differences:
    same rule, the apps swapped); the build number above every build App Store Connect has (Xcode Cloud's 1-5
    included); the external group `Public` (`PERCOLATOR_TESTFLIGHT_GROUP`); Beta App Review contact details and Test
    Information (beta description, feedback email) set in App Store Connect > TestFlight (a dry run only warns). All
-   `asc` calls use profile `percolator` (`PERCOLATOR_ASC_PROFILE`), app `6833256273`.
+   `asc` calls use profile `percolator` (`PERCOLATOR_ASC_PROFILE`), app `6833256273`. No delta sources: the Mac's
+   cached zips are neither fetched nor pruned.
 2. **Notes**: `ios` fragments compiled into `release-notes/ios/<v>.md` (none = refused), reviewed as for the Mac.
 3. **Release commit + tag** `chore: release Percolator <v> for iOS`, `ios/<v>`, local only.
 4. **Build** the tagged commit: archive scheme `PercolatorCompanion` (Release, `generic/platform=iOS`,

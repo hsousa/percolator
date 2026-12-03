@@ -224,6 +224,9 @@ cat > "$sparkle/generate_appcast" << 'STUB'
 dir="${*: -1}"
 existing=no; [[ -f "$dir/appcast.xml" ]] && existing=yes
 echo "generate_appcast $* | files: $(ls "$dir" | LC_ALL=C sort | tr '\n' ' ')| existing=$existing" >> "$STUB_LOG"
+key=; for ((i = 1; i < $#; i++)); do [[ "${!i}" == --ed-key-file ]] && { j=$((i + 1)); key=${!j}; }; done
+[[ -n "$key" && "$(cat "$key" 2> /dev/null)" == testPrivateKey= ]] && echo "appcast-key-read $key" >> "$STUB_LOG"
+[[ -n "${STUB_APPCAST_FAIL:-}" ]] && { echo "generate_appcast: error" >&2; exit 1; }
 echo '<rss><channel><item>new</item></channel></rss>' > "$dir/appcast.xml"
 args=("$@") max=5
 for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --maximum-deltas ]] && max=${args[i + 1]}; done
@@ -243,6 +246,12 @@ cat > "$sparkle/generate_keys" << 'STUB'
 #!/usr/bin/env bash
 echo "generate_keys $*" >> "$STUB_LOG"
 [[ -n "${STUB_KEYS_FAIL:-}" ]] && { echo "ERROR! There is no existing signing key in the Keychain" >&2; exit 1; }
+if [[ "${1:-}" == -x ]]; then # like the real tool: refuses an existing path; logs its folder's mode
+  [[ -n "${STUB_EXPORT_FAIL:-}" ]] && { echo "ERROR! Failed to export" >&2; exit 1; }
+  [[ ! -e "$2" ]] || { echo "ERROR: private-key-file already exists: $2" >&2; exit 1; }
+  echo "export-dir-mode $(stat -f %Lp "$(dirname "$2")")" >> "$STUB_LOG"
+  printf 'testPrivateKey=' > "$2"; exit 0
+fi
 echo "${STUB_KEYCHAIN_KEY-testPublicKey=}"
 STUB
 
@@ -1156,6 +1165,23 @@ make_repo
 git_ rm -q apps/mac/Release.entitlements; commit_all "no entitlements"
 stops "a missing Release.entitlements" "no apps/mac/Release.entitlements"
 make_repo
+
+# The EdDSA key (#1191): exported by generate_keys (trusted by the Keychain item: no prompt) into a private folder,
+# handed to generate_appcast as a file (its own Keychain read would prompt), removed right after and on every exit.
+exported_key() { sed -n 's/^generate_keys -x //p' "$work/log" | head -1; }
+run -- mac --version 26.2 --dry-run
+key=$(exported_key)
+((status == 0)) && [[ -n "$key" ]] && in_order '^generate_keys -x ' "^appcast-key-read $key\$" &&
+  grep -q '^export-dir-mode 700$' "$work/log" && [[ ! -e "$key" && ! -e "$(dirname "$key")" ]]
+check "generate_appcast signs with the key generate_keys exported into a private folder, removed afterwards" $?
+grep -q '^generate_appcast .*--ed-key-file ' "$work/log" && ! grep -q 'testPrivateKey=' "$work/out"
+check "the private key never reaches the output" $?
+stops "a key that can't be exported" "can't export the EdDSA key" STUB_EXPORT_FAIL=1
+run STUB_APPCAST_FAIL=1 -- mac --version 26.2
+key=$(exported_key)
+((status != 0)) && [[ -n "$key" && ! -e "$(dirname "$key")" ]] && rolled_back
+check "a failed generate_appcast still removes the exported key" $?
+make_repo
 browser_host_checked() { # the host app, its framework and each helper app: verified, flags read, entitlements read
   local host="/Percolator.app/Contents/Helpers/Percolator Browser Host.app" target
   for target in "$host" "$host/Contents/Frameworks/Chromium Embedded Framework.framework" \
@@ -1271,6 +1297,14 @@ ios_stops() { # ios_stops <description> <expected error pattern> [env...]: fails
   check "$description stops before the push, dropping the iOS release commit and tag" $?
 }
 ios_public() { PERCOLATOR_RELEASE_ROOT="$repo" "$here/../release-notes/read.sh" ios "$1"; }
+
+# The Mac's delta sources are the Mac's alone (#1191: an iOS release pruned the cache, its version below every zip's)
+make_repo
+mkdir -p "$repo/build/release/archives"; echo zip > "$repo/build/release/archives/Percolator-26.1.zip"
+run -- ios --version 26.2 --dry-run
+((status == 0)) && [[ -f "$repo/build/release/archives/Percolator-26.1.zip" ]] && ! grep -q 'delta sources' "$work/out" &&
+  ! grep -q '^gh api repos/owner/app/releases' "$work/log"
+check "an iOS release neither lists the Mac's releases for deltas nor prunes their cached zips" $?
 
 # Dry run
 make_repo

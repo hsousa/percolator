@@ -135,7 +135,7 @@ protocol_value() { # protocol_value <rev> <current|minimumPeer>: the constant as
 }
 
 # Exit: a release commit and tag not yet pushed are dropped (the compiled notes stay in the tree for the next run).
-release_commit= base= rollback_armed=0 fetched=
+release_commit= base= rollback_armed=0 fetched= key_dir=
 rollback() {
   g tag -d "$tag" > /dev/null 2>&1 || true
   # (No release commit yet = the commit itself failed: its staged changes are undone the same way.)
@@ -155,6 +155,7 @@ rollback() {
 on_exit() {
   if ((rollback_armed)); then rollback; fi
   if [[ -n "$fetched" ]]; then rm -rf "$fetched"; fi
+  if [[ -n "$key_dir" ]]; then rm -rf "$key_dir"; fi
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM HUP
@@ -615,48 +616,51 @@ fi
 # across releases (only what's missing or changed is downloaded; checked by the asset's SHA-256). generate_appcast
 # makes a delta from each. A release without its zip, or a failed download, gives no delta (installs of it take the
 # full zip); a release list that can't be read stops here, before the build.
-step "Fetching the last $delta_count Mac releases' zips (delta sources)"
-listed=$(gh_retry "$GH" api "repos/$repo/releases?per_page=100" --paginate \
-  --jq '.[] | select(.draft | not) | select(.tag_name | startswith("mac/")) | "\(.tag_name) \(.id)"') ||
-  die "can't list the releases of $repo (gh auth status?)"
-earlier=() # "<version> <id>", newest first
-while read -r t id; do
-  v=${t#mac/}
-  [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] && version_gt "$version" "$v" || continue
-  for ((i = 0; i < ${#earlier[@]}; i++)); do version_gt "$v" "${earlier[i]%% *}" && break; done
-  earlier=(${earlier[@]+"${earlier[@]:0:i}"} "$v $id" ${earlier[@]+"${earlier[@]:i}"})
-done <<< "$listed"
-mkdir -p "$archives"
 delta_sources=()
-for entry in ${earlier[@]+"${earlier[@]:0:delta_count}"}; do
-  read -r v id <<< "$entry"
-  name="Percolator-$v.zip"
-  state= digest=
-  read -r _ state digest <<< "$(gh_release_assets "$repo" "$id" | awk -v n="$name" '$1 == n' | head -1)" || true
-  if [[ "$state" != uploaded || "$digest" != sha256:* ]]; then
-    echo "warning: no delta from $v: mac/$v has no complete $name with a digest" >&2; continue
-  fi
-  if [[ ! -f "$archives/$name" || "sha256:$(gh_sha256 "$archives/$name")" != "$digest" ]]; then
-    rm -rf "$archives/.partial" "$archives/$name"
-    mkdir -p "$archives/.partial"
-    if ! gh_retry "$GH" release download "mac/$v" --repo "$repo" --pattern "$name" --dir "$archives/.partial" --clobber > /dev/null; then
-      echo "warning: no delta from $v: downloading $name failed" >&2; continue
+if [[ "$platform" == mac ]]; then # an iOS release never touches them (its version isn't the Mac's)
+  step "Fetching the last $delta_count Mac releases' zips (delta sources)"
+  listed=$(gh_retry "$GH" api "repos/$repo/releases?per_page=100" --paginate \
+    --jq '.[] | select(.draft | not) | select(.tag_name | startswith("mac/")) | "\(.tag_name) \(.id)"') ||
+    die "can't list the releases of $repo (gh auth status?)"
+  earlier=() # "<version> <id>", newest first
+  while read -r t id; do
+    v=${t#mac/}
+    [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] && version_gt "$version" "$v" || continue
+    for ((i = 0; i < ${#earlier[@]}; i++)); do version_gt "$v" "${earlier[i]%% *}" && break; done
+    earlier=(${earlier[@]+"${earlier[@]:0:i}"} "$v $id" ${earlier[@]+"${earlier[@]:i}"})
+  done <<< "$listed"
+  mkdir -p "$archives"
+  delta_sources=()
+  for entry in ${earlier[@]+"${earlier[@]:0:delta_count}"}; do
+    read -r v id <<< "$entry"
+    name="Percolator-$v.zip"
+    state= digest=
+    read -r _ state digest <<< "$(gh_release_assets "$repo" "$id" | awk -v n="$name" '$1 == n' | head -1)" || true
+    if [[ "$state" != uploaded || "$digest" != sha256:* ]]; then
+      echo "warning: no delta from $v: mac/$v has no complete $name with a digest" >&2; continue
     fi
-    if [[ "sha256:$(gh_sha256 "$archives/.partial/$name")" != "$digest" ]]; then
-      echo "warning: no delta from $v: the downloaded $name isn't the published one ($digest)" >&2; continue
+    if [[ ! -f "$archives/$name" || "sha256:$(gh_sha256 "$archives/$name")" != "$digest" ]]; then
+      rm -rf "$archives/.partial" "$archives/$name"
+      mkdir -p "$archives/.partial"
+      if ! gh_retry "$GH" release download "mac/$v" --repo "$repo" --pattern "$name" --dir "$archives/.partial" --clobber > /dev/null; then
+        echo "warning: no delta from $v: downloading $name failed" >&2; continue
+      fi
+      if [[ "sha256:$(gh_sha256 "$archives/.partial/$name")" != "$digest" ]]; then
+        echo "warning: no delta from $v: the downloaded $name isn't the published one ($digest)" >&2; continue
+      fi
+      mv "$archives/.partial/$name" "$archives/$name"
+      echo "  fetched $name"
+    else
+      echo "  cached $name"
     fi
-    mv "$archives/.partial/$name" "$archives/$name"
-    echo "  fetched $name"
-  else
-    echo "  cached $name"
-  fi
-  delta_sources+=("$name")
-done
-rm -rf "$archives/.partial"
-for f in "$archives"/*.zip; do # only the current sources stay (each is ~330 MB)
-  [[ -f "$f" ]] || continue
-  [[ " ${delta_sources[*]-} " == *" $(basename "$f") "* ]] || rm -f "$f"
-done
+    delta_sources+=("$name")
+  done
+  rm -rf "$archives/.partial"
+  for f in "$archives"/*.zip; do # only the current sources stay (each is ~330 MB)
+    [[ -f "$f" ]] || continue
+    [[ " ${delta_sources[*]-} " == *" $(basename "$f") "* ]] || rm -f "$f"
+  done
+fi
 
 # CI green for HEAD: a CI run on main for this commit whose `test` job passed (a nightly of the same head counts). Else
 # dispatch CI on main and wait for it. A dry run only warns.
@@ -986,7 +990,16 @@ if [[ -n "$public_notes" ]]; then
   printf '%s\n' "$public_notes" > "$updates/Percolator-$version.md"
   appcast_args+=(--embed-release-notes)
 fi
-"$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates"
+# The EdDSA key goes to generate_appcast as a file: the Keychain item trusts generate_keys (it made it), so exporting
+# asks nothing, while generate_appcast's own Keychain read prompts for the login password and an unattended release
+# hangs there. A folder only this user can read, removed right after (and on any exit, on_exit).
+key_dir=$(mktemp -d "${TMPDIR:-/tmp}/percolator-release-key.XXXXXX") || die "can't make a folder for the EdDSA key"
+chmod 700 "$key_dir"
+"$SPARKLE_BIN/generate_keys" -x "$key_dir/ed25519" > /dev/null ||
+  die "generate_keys can't export the EdDSA key from the login Keychain"
+appcast_args+=(--ed-key-file "$key_dir/ed25519")
+"$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates" || die "generate_appcast failed"
+rm -rf "$key_dir"; key_dir=
 [[ -f "$updates/appcast.xml" ]] || die "generate_appcast made no appcast.xml"
 deltas=$(cd "$updates" && find . -maxdepth 1 -type f -name '*.delta' | sed 's|^\./||' | LC_ALL=C sort)
 echo "Deltas: $(grep -c . <<< "$deltas" || true) (from ${#delta_sources[@]} earlier releases)"

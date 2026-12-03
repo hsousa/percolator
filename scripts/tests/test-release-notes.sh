@@ -279,6 +279,74 @@ out_is "## NEW
 ## FIXED
 - Broken."; check "e2e: create, compile, read public" $?
 
+# --- check.sh: shipped code needs a fragment listing its platforms (#1237) ---
+check_sh="$scripts/release-notes/check.sh"
+# change <path>...: writes each path (dirs created) and commits them all; `commit` takes an optional trailer.
+change() {
+  local p
+  for p in "$@"; do mkdir -p "$repo/$(dirname "$p")"; echo "$RANDOM" >> "$repo/$p"; done
+  git -C "$repo" add -A; git -C "$repo" commit -q -m change
+}
+based() { fresh; tag base; }   # a fresh repo whose first commit is the base
+chk() { run env -u NO_RELEASE_NOTE "$check_sh" --base base "$@"; }
+
+based; change apps/mac/Sources/A.swift
+chk; [[ $? -eq 1 ]] && out_has "mac"; check "check: Mac app code without a fragment fails, naming mac" $?
+based; change apps/mac/Sources/A.swift; note 1 "NEW mac: Thing. (#1)"; change
+chk; check "check: Mac app code with a mac fragment passes" $?
+based; change apps/mac/Sources/A.swift; note 1 "NEW ios: Thing. (#1)"; change
+chk; [[ $? -eq 1 ]] && out_has "mac"; check "check: wrong platform fails" $?
+based; change apps/ios/Sources/A.swift
+chk; [[ $? -eq 1 ]] && out_has "ios" && ! out_has "mac"; check "check: iOS app code needs ios only" $?
+based; change apps/ios/Sources/A.swift; note 1 "FIXED ios: Thing. (#1)"; change
+chk; check "check: iOS app code with an ios fragment passes" $?
+for p in helpers/browser-host/src/a.cc packages/PercolatorCore/Sources/PercolatorCore/A.swift \
+  packages/PercolatorSlots/Sources/Slots/A.swift apps/mac/MenuBar/A.swift; do
+  based; change "$p"; chk; [[ $? -eq 1 ]] && out_has "mac" && ! out_has "ios"; check "check: $p needs mac" $?
+done
+for pkg in PercolatorProtocol PercolatorClient PercolatorUI; do
+  based; change "packages/$pkg/Sources/$pkg/A.swift"; note 1 "NEW mac: Thing. (#1)"; change
+  chk; [[ $? -eq 1 ]] && out_has "ios"; check "check: $pkg needs ios too" $?
+done
+based; change packages/PercolatorUI/Sources/PercolatorUI/A.swift; note 1 "NEW mac,ios: Thing. (#1)"; change
+chk; check "check: shared package with a mac,ios fragment passes" $?
+based; change packages/PercolatorClient/Sources/PercolatorClient/A.swift; note 1 "INTERNAL: Thing. (#1)"; change
+chk; check "check: a fragment without a platform list covers every platform" $?
+based; change apps/mac/Sources/A.swift apps/ios/Sources/B.swift; noten 1 "NEW mac: A. (#1)" "FIXED ios: B. (#1)"; change
+chk; check "check: one fragment's lines together cover both platforms" $?
+based; change packages/PercolatorCore/Tests/PercolatorCoreTests/A.swift apps/mac/Tests/A.swift apps/mac/UITests/A.swift \
+  apps/ios/Tests/A.swift apps/ios/UITests/A.swift helpers/browser-host/tests/a.cc packages/PercolatorUI/Tests/T/A.swift
+chk; check "check: tests-only passes" $?
+based; change docs/a.md scripts/a.sh website/a.astro apps/mac/AGENTS.md packages/PercolatorCore/Sources/PercolatorCore/Git/AGENTS.md \
+  apps/mac/CLAUDE.md tools/ProjectFormatCheck/Sources/A.swift .github/workflows/a.yml README.md
+chk; check "check: docs, scripts, website, tools only passes" $?
+based; change apps/mac/Percolator.xcodeproj/project.pbxproj apps/mac/Config/Percolator.xcconfig \
+  packages/PercolatorCore/Package.swift packages/PercolatorCore/Package.resolved
+chk; check "check: project settings only passes" $?
+based; change apps/mac/Sources/A.swift
+NO_RELEASE_NOTE=1 run "$check_sh" --base base; [[ $? -eq 0 ]] && out_has "skipped"; check "check: NO_RELEASE_NOTE=1 skips" $?
+based; mkdir -p "$repo/apps/mac/Sources"; echo x > "$repo/apps/mac/Sources/A.swift"; git -C "$repo" add -A
+git -C "$repo" commit -q -m "refactor: x" -m "No-Release-Note: refactor only"
+change apps/mac/Sources/B.swift
+chk; [[ $? -eq 0 ]] && out_has "refactor only"; check "check: a No-Release-Note trailer in the range skips" $?
+based; change apps/mac/Sources/A.swift; git -C "$repo" commit -q --allow-empty -m "x" -m "No-Release-Note:"
+chk; [[ $? -eq 1 ]]; check "check: an empty No-Release-Note trailer does not skip" $?
+based; note 1 "NEW mac: Old. (#1)"; change; tag -f base > /dev/null; rm "$next/1.txt"; change apps/mac/Sources/A.swift
+chk; [[ $? -eq 1 ]]; check "check: a deleted fragment (a release compile) is not a note" $?
+based; note 1 "NEW ios: Old. (#1)"; change; tag -f base > /dev/null; note 1 "NEW mac,ios: Old. (#1, #2)"; change apps/mac/Sources/A.swift
+chk; check "check: a fragment line edited to add a platform counts" $?
+based; change apps/mac/Sources/A.swift; note 1 "Fixed: old style"; change
+chk; [[ $? -eq 2 ]] && out_has "malformed"; check "check: a malformed added fragment line errors" $?
+based; change apps/mac/Sources/A.swift
+run env -u NO_RELEASE_NOTE "$check_sh" --base nope; [[ $? -eq 2 ]]; check "check: unknown base -> exit 2" $?
+run env -u NO_RELEASE_NOTE "$check_sh" --bogus; [[ $? -eq 2 ]]; check "check: unknown option -> exit 2" $?
+based
+chk; check "check: nothing changed passes" $?
+based; git -C "$repo" switch -q -c side; change apps/mac/Sources/A.swift; git -C "$repo" switch -q -
+change apps/ios/Sources/B.swift; git -C "$repo" switch -q side
+run env -u NO_RELEASE_NOTE "$check_sh" --base "$(git -C "$repo" rev-parse '@{-1}')"; [[ $? -eq 1 ]] && out_has "mac" && ! out_has "ios"
+check "check: compares against the merge-base (base's own new commits ignored)" $?
+
 # --- this checkout's pending fragments parse (a malformed one stops a release, #1191); none pending is fine ---
 fragments_parse() { # fragments_parse <release root>: every line of every next/*.txt, through compile's own parser
   (

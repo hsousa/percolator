@@ -70,7 +70,7 @@ put PATCH "" << 'EOF'
 EOF
 put PUT /private-vulnerability-reporting < /dev/null
 
-# `main`: no deletion or force-push; others land through a PR, squash only, CI `test` (ci.yml) and `dco` (dco.yml)
+# `main`: no deletion or force-push; others land through a PR, squash only, CI `test` (ci.yml), `dco` (dco.yml) and `release-note` (release-note.yml)
 # green. Admins (the maintainer) bypass: /ptr:done fast-forwards main directly. 15368 = the GitHub Actions app.
 ruleset=$(cat << 'EOF'
 {
@@ -88,7 +88,7 @@ ruleset=$(cat << 'EOF'
       "required_review_thread_resolution": false, "allowed_merge_methods": ["squash"]}},
     {"type": "required_status_checks", "parameters": {
       "strict_required_status_checks_policy": false,
-      "required_status_checks": [{"context": "test", "integration_id": 15368}, {"context": "dco", "integration_id": 15368}]}}
+      "required_status_checks": [{"context": "test", "integration_id": 15368}, {"context": "dco", "integration_id": 15368}, {"context": "release-note", "integration_id": 15368}]}}
   ]
 }
 EOF

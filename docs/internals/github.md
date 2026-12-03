@@ -10,7 +10,7 @@ Read before creating, moving or cancelling an issue by hand (the `/ptr:*` comman
 ## Repo settings (#1189)
 
 - `scripts/github-settings.sh` is the source of truth: change a setting there and rerun it (idempotent), never only in the web UI. Free plan: the `main` ruleset, secret scanning + push protection, private vulnerability reporting and the fork-PR approval policy need a public repo; while private the script skips and names them. Rerun it right after the visibility flip (#1191).
-- `main` ruleset: no deletion or force-push; non-admins need a PR, squash only, required checks `test` (ci.yml) and `dco` (dco.yml), no approval count. Repository admins bypass always: `/ptr:done` fast-forwards `main` directly. A history rewrite (#1187) happens before the ruleset exists.
+- `main` ruleset: no deletion or force-push; non-admins need a PR, squash only, required checks `test` (ci.yml), `dco` (dco.yml) and `release-note` (release-note.yml, #1237), no approval count. Repository admins bypass always: `/ptr:done` fast-forwards `main` directly. A history rewrite (#1187) happens before the ruleset exists.
 - Merge: squash only, PR title + commit messages (contributors' `Signed-off-by` lines land in the squash body); head branches deleted. Web commits are signed off.
 - Actions: GitHub-owned + verified actions only, SHA pins required (an unpinned or third-party `uses:` fails the run); token read-only, can't approve PRs; every outside contributor's run waits for approval.
 - Dependabot: alerts + security-fix PRs only, no version updates (no `dependabot.yml`). Bot commits are exempt from the DCO check.

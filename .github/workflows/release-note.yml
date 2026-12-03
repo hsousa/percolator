@@ -1,0 +1,30 @@
+# A pull request that changes shipped code adds a release-note fragment for each platform it ships on, or carries a
+# `No-Release-Note: <reason>` commit trailer (#1237). Logic and tests: scripts/release-notes/check.sh,
+# scripts/tests/test-release-notes.sh. A required check of the `main` ruleset (scripts/github-settings.sh).
+# Fork safety as ci.yml: no secrets, read-only token, actions pinned by SHA, never pull_request_target, hosted runner only.
+name: Release note
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-note-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  release-note:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/release-notes/check.sh --base "$BASE"

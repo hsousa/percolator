@@ -79,7 +79,7 @@ check "ruleset: active on the default branch" 'jqb "$rs" ".name == \"main\" and 
 check "ruleset: admin always bypasses" 'jqb "$rs" ".bypass_actors == [{\"actor_id\": 5, \"actor_type\": \"RepositoryRole\", \"bypass_mode\": \"always\"}]"'
 check "ruleset: no deletion, no force-push" 'jqb "$rs" "[.rules[].type] | index(\"deletion\") and index(\"non_fast_forward\")"'
 check "ruleset: PR, squash only, no approval count" 'jqb "$rs" ".rules[] | select(.type == \"pull_request\") | .parameters.allowed_merge_methods == [\"squash\"] and .parameters.required_approving_review_count == 0"'
-check "ruleset: CI test + DCO required, from Actions" 'jqb "$rs" "[.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[] | select(.integration_id == 15368) | .context] | sort == [\"dco\", \"test\"]"'
+check "ruleset: CI test, DCO, release note required, from Actions" 'jqb "$rs" "[.rules[] | select(.type == \"required_status_checks\") | .parameters.required_status_checks[] | select(.integration_id == 15368) | .context] | sort == [\"dco\", \"release-note\", \"test\"]"'
 check "public: nothing skipped" '[[ "$out" != *"skipped while private"* ]]'
 
 # Rerun with the ruleset present: updated in place, never a duplicate.

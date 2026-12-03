@@ -1,0 +1,1 @@
+INTERNAL: Pull requests that change app code now need a release note for each platform they ship on. (#1237)

@@ -13,9 +13,6 @@ ENABLE_HARDENED_RUNTIME[config=Release] = YES
 // get-task-allow = false, stated: a hardened daemon's person check matches it (#542; LWCR can't match an absent key).
 // Debug keeps Xcode's injected true (refused by a Release daemon).
 CODE_SIGN_ENTITLEMENTS[config=Release] = Release.entitlements
-// Xcode 27.2 owns get-task-allow while it injects base entitlements and strips the stated false from the file (the
-// export then states nothing, release.sh refuses it): Release injects nothing.
-CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO
 // The app has no App Intents; skipping extraction silences "Metadata extraction skipped" (tool warning).
 // Only this target and the menu bar helper: remove it when App Intents are added.
 LM_SKIP_METADATA_EXTRACTION = YES

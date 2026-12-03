@@ -128,6 +128,8 @@ matches() { [[ -n "$1" && "$target" == *"/$1" ]]; }
 case " $* " in
   *" --verify "*)
     if matches "${STUB_VERIFY_FAIL:-}"; then echo "$target: invalid signature" >&2; exit 1; fi ;;
+  *" --force "*)
+    if matches "${STUB_RESIGN_FAIL:-}"; then echo "$target: errSecInternalComponent" >&2; exit 1; fi ;;
   *" --entitlements "*)
     # Each browser host helper app's own entitlements, as sign.sh's install mode signs them; none for the rest.
     # STUB_DROP_ENTITLEMENT / STUB_ADD_ENTITLEMENT = "<bundle>:<key>" take one away from / give one to one bundle.
@@ -478,6 +480,7 @@ ${2-}
 PERCOLATOR_SU_PUBLIC_KEY = ${1-testPublicKey=}
 XCCONFIG
   printf '// Project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/mac/Config/Project.xcconfig"
+  cp "$here/../../apps/mac/Release.entitlements" "$repo/apps/mac/Release.entitlements"
   mkdir -p "$repo/apps/ios/Config"
   printf '// iOS project settings.\nMARKETING_VERSION = 0.1\nCURRENT_PROJECT_VERSION = 1\n' > "$repo/apps/ios/Config/Project.xcconfig"
   proto 163 163
@@ -1138,6 +1141,21 @@ stops "a missing menu bar helper" "Percolator Menu.app is missing from the app" 
 stops "an app that doesn't state get-task-allow false" "Percolator.app doesn't state get-task-allow false" STUB_NO_TASK_DENY=Percolator.app
 stops "a menu bar helper that doesn't state get-task-allow false" "Percolator Menu.app doesn't state get-task-allow false" \
   "STUB_NO_TASK_DENY=Percolator Menu.app"
+# Xcode's Developer ID signing drops a stated get-task-allow false: the export's app and menu bar helper are re-signed
+# with Release.entitlements (helper first, the app's seal covers it), hardened and timestamped, before every check.
+make_repo
+run -- mac --version 26.2 --dry-run
+resign="^codesign --force --options runtime --timestamp --entitlements $repo/apps/mac/Release.entitlements"
+resign="$resign --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98"
+((status == 0)) && in_order '^xcodebuild -exportArchive' "$resign .*/Contents/Helpers/Percolator Menu.app\$" \
+  "$resign .*/export/Percolator.app\$" '^codesign --verify'
+check "the export's menu bar helper, then its app, are re-signed with Release.entitlements before the checks" $?
+stops "a failed re-sign of the app" "can't re-sign Percolator.app" STUB_RESIGN_FAIL=Percolator.app
+stops "a failed re-sign of the menu bar helper" "can't re-sign Percolator Menu.app" "STUB_RESIGN_FAIL=Percolator Menu.app"
+make_repo
+git_ rm -q apps/mac/Release.entitlements; commit_all "no entitlements"
+stops "a missing Release.entitlements" "no apps/mac/Release.entitlements"
+make_repo
 browser_host_checked() { # the host app, its framework and each helper app: verified, flags read, entitlements read
   local host="/Percolator.app/Contents/Helpers/Percolator Browser Host.app" target
   for target in "$host" "$host/Contents/Frameworks/Chromium Embedded Framework.framework" \

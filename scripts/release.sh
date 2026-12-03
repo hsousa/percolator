@@ -845,6 +845,16 @@ step "Exporting"
 app="$work/export/Percolator.app"
 [[ -d "$app" ]] || die "the export made no Percolator.app"
 
+# #542: Xcode's Developer ID signing drops the stated get-task-allow false (Release.entitlements is their whole set), so
+# the menu bar helper, then the app (its seal covers the helper), are re-signed with it; the checks below read the result.
+release_entitlements="$root/apps/mac/Release.entitlements"
+[[ -f "$release_entitlements" ]] || die "no apps/mac/Release.entitlements"
+step "Signing the app and the menu bar helper with Release.entitlements"
+for bundle in "$app/Contents/Helpers/Percolator Menu.app" "$app"; do
+  "$CODESIGN" --force --options runtime --timestamp --entitlements "$release_entitlements" --sign "$identity_hash" \
+    "$bundle" || die "can't re-sign $(basename "$bundle")"
+done
+
 # Verify
 step "Verifying the signature"
 # The menu bar helper (#110) is an app bundle in Helpers: notarization wants it hardened-runtime signed like the rest.

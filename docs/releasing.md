@@ -135,7 +135,8 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
    `git checkout -- release-notes && git clean -fd release-notes`.
 3. **Release commit + tag**, local only: `chore: release Percolator <v> for Mac` (the xcconfig version and the
    notes), annotated tag `mac/<v>`.
-4. **Build** the tagged commit: archive (Developer ID at build time, helpers included), export, `codesign --verify
+4. **Build** the tagged commit: archive (Developer ID at build time, helpers included), export, the menu bar helper then the app re-signed
+   with `apps/mac/Release.entitlements` (Xcode's Developer ID signing drops a stated `get-task-allow` false, #542), `codesign --verify
    --deep --strict` on the app and every helper, the browser host's framework and helper apps included (every `*.app`
    in its `Contents/Frameworks`; hardened runtime on, no `get-task-allow`; each CEF helper keeps exactly the
    entitlements `scripts/browser-host/sign.sh` gave it), `get-task-allow` stated false on the app and the menu bar

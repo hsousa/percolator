@@ -143,6 +143,8 @@ struct SessionWorkspace: View {
             if let scope, scope.store === host.store {
                 PreviewTab(
                     tabID: id, session: session, scope: scope, memory: memory, textOptions: textOptions,
+                    // The rendered Markdown's file links (#479).
+                    openPreview: { [actions] path in Task { await actions.openPreview(path: path) } },
                     onFocus: { [session] in
                         if scene.focus(in: session) != .preview(id) { scene.setFocus(.preview(id), in: session) }
                     }
@@ -183,7 +185,9 @@ struct SessionWorkspace: View {
                     // The composer's tasks chip and the transcript's task links (#926).
                     openTasks: { [actions, memory] key in
                         Task { await actions.openTasks(agent: id, selecting: key, model: memory.tasks(for: id)) }
-                    }
+                    },
+                    // The transcript's file links and the viewer's Open in Tab (#479).
+                    openPreview: { [actions] path in Task { await actions.openPreview(path: path) } }
                 )
                 // A replaced store is a new scope: its registries and sessions are new, so is the surface.
                 .id(ObjectIdentifier(scope))

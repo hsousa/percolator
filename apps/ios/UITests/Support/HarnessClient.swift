@@ -52,6 +52,9 @@ struct FixtureSpec: Encodable {
         /// #438: a Bash approval (`touch made-by-bash.txt`) waiting on the answer. Sent with `HarnessClient.prompt`
         /// once the app is linked (notifications are live only).
         case approval
+        /// #479: the repo holds `docs/spec.md`, `docs/notes.md` and `shot.png` (240x160); a `Read` of `shot.png` (picture
+        /// `tool-picture-toolu_read-0`), then "Read the spec and docs/notes.md.", the inline image, "THE-END-MARKER".
+        case fileLinks
 
         var prompt: String {
             switch self {

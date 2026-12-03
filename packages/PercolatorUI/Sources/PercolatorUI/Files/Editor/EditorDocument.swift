@@ -276,6 +276,13 @@ public final class EditorDocument {
 
     // MARK: Save state
 
+    /// What Share sends for this file (#479): once edited here, the text as shown (UTF-8, the file's BOM kept; an autosave
+    /// may not have reached the disk yet); nil: untouched here or not open, read the file from its host.
+    public var sharedBytes: Data? {
+        guard editedHere, session.phase == .open else { return nil }
+        return (session.hasBOM ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data((text as String).utf8)
+    }
+
     private func noteEdit() {
         editedHere = true
         savePending = true

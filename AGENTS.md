@@ -63,7 +63,7 @@ scripts/release.sh mac|ios [--version <v>] [--dry-run]   # docs/releasing.md
 - Test executables (fake CLIs, scripts, app bundles): never write a fresh one per test; Gatekeeper scans each new file and a backlog hangs runs (`scripts/AGENTS.md` Gatekeeper, `FakeExecutable`).
 - Every `@Suite` carries `.timeLimit(...)` (default `.minutes(1)`, `SuiteTimeLimitGuardTests`), and every wait observes cancellation (`CancellableWaitGuardTests`): read `docs/internals/testing.md` before writing waits, timeouts or process handling in tests.
 - Time-based logic takes `any Clock<Duration>`; tests inject `ManualClock`, never real sleeps for logic. No wall-clock waits in unit tests: `waitFor`/`staysFalse(for:)` (`WallClockWaitGuardTests`). Pattern: `docs/internals/testing.md`.
-- Only the daemon touches git, processes, PTYs, filesystem. Exceptions (`apps/mac/AGENTS.md`): Mac app reads a local cached full-res screenshot, stats This Mac preview files.
+- Only the daemon touches git, processes, PTYs, filesystem. Exceptions: Mac app reads cached full-res screenshots, stats local previews (`apps/mac/AGENTS.md`); iOS Share temp files.
 - IDs host-qualified (`QualifiedID<Tag>`, wire `"host:local"`).
 - Persisted/wire models: new fields optional (or `decodeIfPresent` + default). Breaking change: DB migration, never a version field.
 - `ProtocolVersion`: peers connect inside each other's window (`ProtocolWindow`, ADR 0036; read `docs/internals/protocol.md` Window before a removal or new request). Bump `current` on ANY wire addition (request, result kind, event, envelope, agent event, error code, frame layout, field); `WireSurfaceTests` pins it.

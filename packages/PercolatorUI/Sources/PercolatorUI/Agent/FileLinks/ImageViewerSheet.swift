@@ -5,12 +5,16 @@ import UniformTypeIdentifiers
 
 /// The transcript's picture viewer (#477): an inline image or a tool result's picture, sized to the picture fitted to the
 /// window (`ImageViewerLayout`), zoom and pan (`ImagePreviewView`), Copy, Save…, Open in sidebar (only with a path), Esc
-/// or Space closes. A file is read fresh through the daemon when the sheet opens.
+/// or Space closes. A file is read fresh through the daemon when the sheet opens. On iOS (#479, `ImageViewerChrome`) it
+/// fills the screen, Share replaces Save… and Open names a tab.
 public struct ImageViewerSheet: View {
     let item: ImageViewerItem
     let files: TranscriptFiles
     @State private var state: LoadState = .loading
     @State private var exporting = false
+    /// The loaded picture as a file for Share (touch); its folder goes with the sheet.
+    @State private var shared: URL?
+    @State private var export = SharedFileExport()
     @FocusState private var focused: Bool
     @Environment(\.dismiss) private var dismiss
 
@@ -28,12 +32,13 @@ public struct ImageViewerSheet: View {
     public var body: some View {
         // The window as it was when clicked (`ImageViewerItem.window`), never read again while the sheet is up.
         let size = ImageViewerLayout.sheetSize(imagePixels: pixels, window: item.window)
+        let fills = chrome.fillsScreen
         VStack(spacing: 0) {
             toolbar
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: fills ? nil : size.width, height: fills ? nil : size.height)
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
@@ -56,9 +61,12 @@ public struct ImageViewerSheet: View {
             Text(files.saveFailure ?? "")
         }
         .task(id: item.id) { await load() }
+        .onDisappear { [export] in export.removeAll() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("image-viewer")
     }
+
+    private var chrome: ImageViewerChrome { .here(path: item.path) }
 
     private var data: Data? {
         if case .loaded(let data, _) = state { return data }
@@ -104,12 +112,19 @@ public struct ImageViewerSheet: View {
                 if let data { PlatformServices.copyImage(data) }
             }
             .disabled(data == nil)
-            iconButton("Save…", symbol: "square.and.arrow.down", id: "image-viewer-save") { exporting = true }
-                .disabled(data == nil)
-            if let path = item.path {
-                iconButton("Open in Sidebar", symbol: "sidebar.right", id: "image-viewer-open-sidebar") {
-                    files.openInSidebar(path)
+            if chrome.saves {
+                iconButton("Save…", symbol: "square.and.arrow.down", id: "image-viewer-save") { exporting = true }
+                    .disabled(data == nil)
+            }
+            if chrome.shares { share }
+            if let path = item.path, let title = chrome.openTitle {
+                Button { files.openInSidebar(path) } label: {
+                    Label { Text(verbatim: title) } icon: { Image(systemName: "sidebar.right") }
                 }
+                .labelStyle(.iconOnly)
+                .help(Text(verbatim: title))
+                .accessibilityLabel(Text(verbatim: title))
+                .accessibilityIdentifier("image-viewer-open-sidebar")
             }
             Button(String(localized: "Done", bundle: .module)) { dismiss() }
                 .keyboardShortcut(.cancelAction)
@@ -118,6 +133,22 @@ public struct ImageViewerSheet: View {
         .buttonStyle(.borderless)
         .padding(.horizontal, Spacing.m)
         .frame(height: ImageViewerLayout.toolbarHeight)
+    }
+
+    /// The share sheet over the loaded picture's file; disabled until it is written.
+    @ViewBuilder private var share: some View {
+        let label = Label { Text("Share", bundle: .module) } icon: { Image(systemName: "square.and.arrow.up") }
+        Group {
+            if let shared {
+                ShareLink(item: shared) { label }
+            } else {
+                Button {} label: { label }.disabled(true)
+            }
+        }
+        .labelStyle(.iconOnly)
+        .help(Text("Share", bundle: .module))
+        .accessibilityLabel(Text("Share", bundle: .module))
+        .accessibilityIdentifier("image-viewer-share")
     }
 
     private func iconButton(_ title: LocalizedStringKey, symbol: String, id: String, action: @escaping () -> Void) -> some View {
@@ -134,16 +165,35 @@ public struct ImageViewerSheet: View {
         switch item.source {
         case let .picture(data, _):
             state = .loaded(data, pixels: ImageViewerLayout.pixelSize(of: data))
+            await writeShared(data)
         case .file(let path):
             do {
                 let data = try await files.read(path)
                 guard !Task.isCancelled else { return }
                 state = .loaded(data, pixels: ImageViewerLayout.pixelSize(of: data))
+                await writeShared(data)
             } catch {
                 guard !Task.isCancelled else { return }
                 state = .failed(ErrorMessage.text(for: error))
             }
         }
+    }
+}
+
+extension ImageViewerSheet {
+    /// Writes the picture for Share (touch only), off the main actor, named as its file (a picture without one: "Picture"
+    /// plus its type's extension).
+    private func writeShared(_ data: Data) async {
+        guard chrome.shares else { return }
+        let name = item.path.map(SharedFileExport.fileName)
+            ?? ImageViewerLayout.type(of: data)?.preferredFilenameExtension.map { "\(item.name).\($0)" } ?? item.name
+        let url = try? await Task.detached { [export] in try export.write(data, name: name) }.value
+        guard !Task.isCancelled else {
+            // The sheet went meanwhile (its folder already removed): drop what was written after.
+            if let url { export.remove(url) }
+            return
+        }
+        shared = url
     }
 }
 
@@ -180,3 +230,26 @@ struct ImageFileDocument: FileDocument {
         FileWrapper(regularFileWithContents: data)
     }
 }
+
+#if os(iOS)
+/// The viewer's zoom source on iOS (#479): a clear view where the tapped picture is drawn (`TranscriptFiles.zoomSource`,
+/// window coordinates), kept after the sheet goes so it zooms back into it. Takes no touches.
+struct ImageViewerZoomAnchor: View {
+    let source: ImageViewerItem.ZoomSource?
+    let namespace: Namespace.ID
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let source {
+                let origin = proxy.frame(in: .global).origin
+                Color.clear
+                    .frame(width: source.frame.width, height: source.frame.height)
+                    .matchedTransitionSource(id: source.id, in: namespace)
+                    .offset(x: source.frame.minX - origin.x, y: source.frame.minY - origin.y)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif

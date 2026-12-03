@@ -79,6 +79,16 @@ import Testing
         await session.stop()
     }
 
+    /// #479: Share sends the text as shown once it was edited here (an autosave may not have reached the disk yet);
+    /// untouched, the file is read from its host.
+    @Test func sharedBytesAreTheShownTextOnlyOnceEditedHere() async {
+        let (session, _, document, _) = await open("ab\n")
+        #expect(document.sharedBytes == nil, "not edited here: read the file")
+        #expect(document.edit(TextOp(offset: 2, length: 0, text: "X"), typing: true))
+        #expect(document.sharedBytes == Data("abX\n".utf8))
+        await session.stop()
+    }
+
     @Test func theLoadedTextReachesTheViewWithTheCaretAtTheStart() async {
         let (session, _, document, host) = await open("let a = 1\nlet b = 2\n")
         #expect(host.text == "let a = 1\nlet b = 2\n")

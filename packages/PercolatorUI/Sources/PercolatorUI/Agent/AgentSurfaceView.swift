@@ -75,6 +75,8 @@ public struct AgentSurfaceView: View {
     @State private var transcriptAttachmentsHolder = TranscriptAttachmentsHolder()
     /// Marks `surface.body` of the session switch this surface was built for (#743).
     @State private var switchMarker = SessionSwitchMarker()
+    /// The viewer's zoom (iOS, #479): `ImageViewerZoomAnchor` is its source.
+    @Namespace private var viewerZoom
     @Environment(\.sessionSwitchProbe) private var switchProbe
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
@@ -298,9 +300,22 @@ public struct AgentSurfaceView: View {
         #endif
         .environment(\.linkPreviewer, linkPreviewer)
         .environment(\.transcriptFiles, files)
+        #if os(iOS)
+        // The viewer zooms out of the tapped picture and back into it (#479): the transcript is drawn by UIKit cells, so
+        // a clear stand-in sits where the picture was (`TranscriptFiles.zoomSource`, window coordinates).
+        .background { ImageViewerZoomAnchor(source: files?.zoomSource, namespace: viewerZoom) }
+        // Full screen at every width (an iPad sheet is a form-sized card).
+        .fullScreenCover(item: viewing) { item in
+            if let files {
+                ImageViewerSheet(item: item, files: files)
+                    .navigationTransition(.zoom(sourceID: item.id, in: viewerZoom))
+            }
+        }
+        #else
         .sheet(item: viewing) { item in
             if let files { ImageViewerSheet(item: item, files: files) }
         }
+        #endif
         .environment(\.attachmentPreviews, attachments?.previews)
         .environment(\.transcriptAttachments, transcriptAttachmentsHolder.resolve(agent: session.agentID, input: attachments))
         .environment(\.openTask, TasksGating.gated(onOpenTasks.map { open in { key in open(key) } }, provider: provider))

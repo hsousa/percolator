@@ -16,16 +16,20 @@ public struct FilePreviewSurface: View {
         public var revealInFiles: (() -> Void)?
         /// A held read-only file (#1175): present the Save a Copy sheet. nil: the host has none.
         public var saveCopy: (() -> Void)?
+        /// A host that shares instead of saving (iOS, #479): hand the file's bytes to the share sheet. Given, Save… is
+        /// never offered (`FilePreviewPresentation.toolbar(sharesFiles:)`).
+        public var share: (() -> Void)?
 
         public init(
             copyPath: @escaping () -> Void, openInDefaultApp: (() -> Void)?, save: (() -> Void)?, revealInFiles: (() -> Void)?,
-            saveCopy: (() -> Void)? = nil
+            saveCopy: (() -> Void)? = nil, share: (() -> Void)? = nil
         ) {
             self.saveCopy = saveCopy
             self.copyPath = copyPath
             self.openInDefaultApp = openInDefaultApp
             self.save = save
             self.revealInFiles = revealInFiles
+            self.share = share
         }
     }
 
@@ -131,7 +135,9 @@ public struct FilePreviewSurface: View {
     public var body: some View {
         let kind = editing ? FilePreviewPresentation.editedKind(path: path)
             : preview.content.map { FilePreviewPresentation.kind(path: path, content: $0) }
-        let toolbar = FilePreviewPresentation.toolbar(path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted)
+        let toolbar = FilePreviewPresentation.toolbar(
+            path: path, kind: kind, onThisMac: onThisMac, unavailable: preview.failure != nil || preview.isDeleted,
+            sharesFiles: actions.share != nil)
         let notice = EditorPresentation.notice(
             editor: editorState, deleted: preview.isDeleted && preview.failure == nil, size: preview.content?.size, showsText: shownText != nil,
             offersSaveCopy: actions.saveCopy != nil
@@ -334,6 +340,10 @@ public struct FilePreviewSurface: View {
             }
             if toolbar.save, let save = actions.save {
                 iconButton("Save…", symbol: "square.and.arrow.down", id: "preview-save", action: save)
+                    .disabled(preview.content == nil)
+            }
+            if toolbar.share, let share = actions.share {
+                iconButton("Share", symbol: "square.and.arrow.up", id: "preview-share", action: share)
                     .disabled(preview.content == nil)
             }
         }

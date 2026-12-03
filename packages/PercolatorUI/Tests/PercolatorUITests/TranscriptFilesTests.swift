@@ -191,6 +191,32 @@ import UniformTypeIdentifiers
         #expect(files.viewing?.window == nil)
     }
 
+    /// #479: the viewer zooms out of the tapped picture and back into it, so the source outlives the sheet; a picture
+    /// opened from nowhere (no frame) zooms from nothing.
+    @Test func theViewerZoomsFromThePictureTappedAndBackIntoIt() throws {
+        let files = TranscriptFiles(session: Self.session, thumbnails: TranscriptThumbnails(), open: { _ in }, read: { _ in Data() })
+        let frame = CGRect(x: 20, y: 300, width: 160, height: 120)
+        files.view(.file("a.png"), window: nil, from: frame)
+        let item = try #require(files.viewing)
+        #expect(item.sourceFrame == frame)
+        #expect(files.zoomSource == ImageViewerItem.ZoomSource(id: item.id, frame: frame))
+        files.viewing = nil
+        #expect(files.zoomSource?.id == item.id, "kept while the sheet zooms back")
+        files.view(.file("b.png"), window: nil)
+        #expect(files.viewing?.sourceFrame == nil)
+        #expect(files.zoomSource == nil)
+    }
+
+    @Test func theViewerChromeSavesOnTheMacAndSharesOnTouch() {
+        let mac = ImageViewerChrome(path: "shots/a.png", touch: false)
+        #expect(mac.saves && !mac.shares && !mac.fillsScreen)
+        #expect(mac.openTitle == "Open in Sidebar")
+        let touch = ImageViewerChrome(path: "shots/a.png", touch: true)
+        #expect(!touch.saves && touch.shares && touch.fillsScreen)
+        #expect(touch.openTitle == "Open in Tab")
+        #expect(ImageViewerChrome(path: nil, touch: true).openTitle == nil, "no path: nothing to open")
+    }
+
     // MARK: Hosted
 
     /// A view in an offscreen window; `until` lays it out while polling (no wall-clock deadline: the suite's limit bounds

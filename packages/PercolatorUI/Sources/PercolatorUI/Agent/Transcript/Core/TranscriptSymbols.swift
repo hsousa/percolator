@@ -21,3 +21,30 @@ enum TranscriptThumbnail: Equatable {
 
     var isImage: Bool { if case .image = self { true } else { false } }
 }
+
+/// A reply's file image as a drawn cell exposes it to accessibility (iOS, #479; the Mac's `configureImage`).
+struct InlineImageAccessibility: Equatable {
+    let id: String
+    let label: String?
+    let value: String?
+    let isButton: Bool
+
+    init(id: String, label: String?, value: String?, isButton: Bool) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.isButton = isButton
+    }
+
+    /// Loaded = a button named as the image (opens the viewer), unreadable = a note; nil while it loads (no element).
+    init?(slot: InlineImageSlot, thumbnail: TranscriptThumbnail?) {
+        switch thumbnail {
+        case .image:
+            self.init(id: "inline-image-\(slot.path ?? "")", label: slot.name, value: nil, isButton: true)
+        case .unavailable:
+            self.init(id: "inline-image-unavailable", label: nil, value: String(localized: "Image unavailable", bundle: .module), isButton: false)
+        case .loading, nil:
+            return nil
+        }
+    }
+}

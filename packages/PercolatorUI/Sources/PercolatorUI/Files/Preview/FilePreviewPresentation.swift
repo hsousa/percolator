@@ -163,18 +163,24 @@ public enum FilePreviewPresentation {
         public let sourceToggle: Bool
         /// The file is on this Mac: hand it to its default app.
         public let openInDefaultApp: Bool
-        /// A remote file: write the fetched bytes where the person picks.
+        /// A remote file on a host that saves (the Mac): write the fetched bytes where the person picks.
         public let save: Bool
         /// A workspace file: select it in the session's Files tab.
         public let revealInFiles: Bool
+        /// A host that shares files (iOS, #479, no Open in Default App there): the file's bytes to the share sheet, in
+        /// place of Save…; not for a preview that failed or is gone.
+        public let share: Bool
     }
 
     /// `path` is the tab's stored path (workspace-relative for a workspace file, else absolute). A preview that failed or
-    /// whose file is gone (`unavailable`) offers no Open in Default App (#522).
-    public static func toolbar(path: String, kind: Kind?, onThisMac: Bool, unavailable: Bool = false) -> Toolbar {
+    /// whose file is gone (`unavailable`) offers no Open in Default App (#522) and no Share. `sharesFiles`: the host shares
+    /// instead of saving (iOS, #479).
+    public static func toolbar(
+        path: String, kind: Kind?, onThisMac: Bool, unavailable: Bool = false, sharesFiles: Bool = false
+    ) -> Toolbar {
         Toolbar(
-            name: name(path), path: path, sourceToggle: kind == .markdown, openInDefaultApp: onThisMac && !unavailable, save: !onThisMac,
-            revealInFiles: isWorkspacePath(path)
+            name: name(path), path: path, sourceToggle: kind == .markdown, openInDefaultApp: onThisMac && !unavailable,
+            save: !onThisMac && !sharesFiles, revealInFiles: isWorkspacePath(path), share: sharesFiles && !unavailable
         )
     }
 

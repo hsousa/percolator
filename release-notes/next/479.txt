@@ -1,0 +1,1 @@
+INTERNAL ios: Transcript file links, inline images and Share open on iOS, with a zooming image viewer. (#479)

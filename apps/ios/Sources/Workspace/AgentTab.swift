@@ -6,8 +6,9 @@ import SwiftUI
 /// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
 /// shared agent surface over it. One tab for every agent its column shows (ADR 0016, #796): the lease is retargeted in
 /// the body pass that first shows another agent, its per-agent view state is the scene's (`state`), and the transcript
-/// retargets on the agent's layout source. Mac-only parts (links, files, account switching) are left out
-/// until their iOS twins land; the composer field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
+/// retargets on the agent's layout source. File links and pictures (#479) open preview tabs and the viewer
+/// (`TranscriptFilesHolder`); link previews and account switching are left out until their iOS twins land; the composer
+/// field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
 struct AgentTab: View {
     let agentID: AgentID
     let session: Session
@@ -24,9 +25,13 @@ struct AgentTab: View {
     /// Opens the agent's Tasks tab, a task selected when given (#926): the composer's tasks chip, the transcript's task
     /// links. The surface gates it by the provider (`TasksGating`).
     let openTasks: (String?) -> Void
+    /// Opens a file's preview tab (#479): the transcript's file links and the viewer's Open in Tab.
+    let openPreview: @MainActor (String) -> Void
 
     /// Unobserved: retargeting from the body invalidates nothing.
     @State private var lease = RetargetingLease<AgentID, AgentSession>()
+    /// Unobserved: one `TranscriptFiles` per session shown.
+    @State private var transcriptFiles = TranscriptFilesHolder()
     /// A refused model fix, per agent (this view is kept across agents, #796): the alert shows only over its own agent.
     @State private var fixErrors: [AgentID: String] = [:]
     /// Refused settings picks, per agent (this view is kept across agents): shown by the surface, once its settings sheet
@@ -57,6 +62,7 @@ struct AgentTab: View {
     private func surface(_ agentSession: AgentSession) -> some View {
         let store = scope.store
         let (sessionID, agentID) = (session.id, agentID)
+        transcriptFiles.open = openPreview
         let inputs = AgentSurfaceInputs(
             agentID: agentID, activity: AgentActivity(agent: agentID, in: session), session: session, store: store,
             wantsFocus: false, hasSurfaceFocus: hasSurfaceFocus, startError: nil
@@ -92,6 +98,7 @@ struct AgentTab: View {
                 Task { try? await store.recordSlashCommandUse(name, provider: provider) }
             },
             provider: inputs.providerInfo,
+            files: transcriptFiles.files(for: sessionID, scope: scope),
             // Fork from Here (#1084): the palette's Fork page at the reply; the surface offers it only for a provider that
             // can fork.
             onFork: forkFromHere.map { fork in

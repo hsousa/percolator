@@ -23,6 +23,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             dropThumbnails()
             if let rowLayout { loadThumbnails(rowLayout) }
             canvas.setNeedsDisplay()
+            updateAccessibilityElements()
         }
     }
     /// A tap on a toggle: its `TranscriptRowState` key and default.
@@ -383,13 +384,15 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             for placed in rowLayout.pieces where TranscriptRowPainter.isShown(placed, in: rowLayout, expansion: shownExpansion) {
                 for decoration in placed.layout.decorations {
                     let origin = CGPoint(x: x + placed.origin.x, y: geometry.y(placed.origin.y))
+                    // The viewer zooms out of the picture as drawn (#479): its rect in window coordinates.
                     switch decoration {
                     case .picture(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
-                        files.view(.picture(slot.picture.data, path: slot.path))
+                        let frame = contentView.convert(slot.rect.offsetBy(dx: origin.x, dy: origin.y), to: nil)
+                        files.view(.picture(slot.picture.data, path: slot.path), from: frame)
                         return true
                     case .image(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
                         guard let path = slot.path, thumbnails[path]?.isImage == true else { continue }
-                        files.view(.file(path))
+                        files.view(.file(path), from: contentView.convert(slot.rect.offsetBy(dx: origin.x, dy: origin.y), to: nil))
                         return true
                     default: continue
                     }
@@ -472,6 +475,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                 self.thumbnailLoads[key] = nil
                 self.thumbnails[key] = image.map(TranscriptThumbnail.image) ?? .unavailable
                 self.canvas.setNeedsDisplay()
+                // The image's element appears once it is known (#479).
+                self.updateAccessibilityElements()
             }
         }
     }
@@ -525,8 +530,9 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
 
     // MARK: Accessibility
 
-    /// The row's regions as elements (text read as static text, toggles as buttons with their state), then its native
-    /// views: what VoiceOver and UI tests reach. Links, images and the full Mac set are #643 E.
+    /// The row's regions as elements (text read as static text, toggles as buttons with their state, pictures and loaded
+    /// file images as buttons opening the viewer, #479), then its native views: what VoiceOver and UI tests reach. Links
+    /// and the full Mac set are #643 E.
     private func updateAccessibilityElements() {
         // On the content view: a collection view cell's accessibility walks it, never the cell's own list.
         guard let rowLayout else {
@@ -536,8 +542,10 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         let x = TranscriptRowPainter.contentX(width: Double(bounds.width))
         let geometry = FoldGeometry(folds: rowLayout.folds, expansion: expansion)
         let regions = (rowLayout.regions.isEmpty ? rowLayout.textRegions() : rowLayout.regions).filter { region in
-            !geometry.hides(top: region.rect.minY, bottom: region.rect.maxY) && (!region.expandedOnly || isExpanded)
-                && { if case .image = region.kind { false } else { true } }()
+            guard !geometry.hides(top: region.rect.minY, bottom: region.rect.maxY), !region.expandedOnly || isExpanded else { return false }
+            // A file image only once its thumbnail is known (none while it loads).
+            if case .image(let slot) = region.kind { return InlineImageAccessibility(slot: slot, thumbnail: thumbnails[slot.path ?? ""]) != nil }
+            return true
         }
         if regionElements.count != regions.count { regionElements = regions.map { _ in RegionElement(accessibilityContainer: contentView) } }
         for (element, region) in zip(regionElements, regions) {
@@ -546,6 +554,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             element.cell = self
             element.toggleKey = region.kind == .toggle
                 ? (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false) : nil
+            element.viewerSource = nil
             element.accessibilityIdentifier = region.id
             element.accessibilityFrameInContainerSpace = geometry.rect(region.rect(expanded: expanded)).offsetBy(dx: x, dy: 0)
             let text = region.text(expanded: expanded)
@@ -554,11 +563,19 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                 element.accessibilityTraits = .button
                 element.accessibilityLabel = text
                 element.accessibilityValue = AccessibleRegion.toggleValue(onOff: region.onOff, expanded: expanded)
-            case .picture:
+            case .picture(let slot):
                 element.accessibilityTraits = .button
                 element.accessibilityLabel = text
                 element.accessibilityValue = nil
-            case .text, .container, .image:
+                element.viewerSource = .picture(slot.picture.data, path: slot.path)
+            case .image(let slot):
+                guard let image = InlineImageAccessibility(slot: slot, thumbnail: thumbnails[slot.path ?? ""]) else { continue }
+                element.accessibilityIdentifier = image.id
+                element.accessibilityTraits = image.isButton ? .button : .staticText
+                element.accessibilityLabel = image.label
+                element.accessibilityValue = image.value
+                element.viewerSource = image.isButton ? slot.path.map(ImageViewerItem.Source.file) : nil
+            case .text, .container:
                 element.accessibilityTraits = .staticText
                 element.accessibilityLabel = text
                 element.accessibilityValue = text
@@ -577,9 +594,16 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     private final class RegionElement: UIAccessibilityElement {
         weak var cell: TranscriptDrawnUICell?
         var toggleKey: (String, Bool)?
+        /// A picture or loaded file image: activating it opens it in the viewer (zooming from the element), as a tap does.
+        var viewerSource: ImageViewerItem.Source?
 
         override func accessibilityActivate() -> Bool {
-            guard let toggleKey, let cell else { return false }
+            guard let cell else { return false }
+            if let viewerSource, let files = cell.files {
+                files.view(viewerSource, from: accessibilityFrame)
+                return true
+            }
+            guard let toggleKey else { return false }
             cell.onToggle?(toggleKey.0, toggleKey.1)
             return true
         }

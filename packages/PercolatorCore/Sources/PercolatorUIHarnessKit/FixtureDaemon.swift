@@ -233,7 +233,7 @@ actor FixtureDaemon {
         }
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
-        let repo = try await makeRepo(spec.project)
+        let repo = try await makeRepo(spec.project, files: spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:])
         for name in spec.folders { _ = try await makeRepo(name) }
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
@@ -241,13 +241,18 @@ actor FixtureDaemon {
         }
     }
 
-    /// A git repo named `name` with one commit.
-    private func makeRepo(_ name: String) async throws -> URL {
+    /// A git repo named `name` with one commit: a README and `files` (repo-relative path -> bytes).
+    private func makeRepo(_ name: String, files: [String: Data] = [:]) async throws -> URL {
         let repo = home.appending(path: "repos/\(name)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         try Data("# \(name)\n".utf8).write(to: repo.appending(path: "README.md"))
+        for (path, data) in files {
+            let url = repo.appending(path: path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
         try await git(["init", "-b", "main"], in: repo)
-        try await git(["add", "README.md"], in: repo)
+        try await git(["add", "."], in: repo)
         try await git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
         return repo
     }

@@ -21,6 +21,9 @@ import SwiftUI
     @ObservationIgnored let openLocal: (@MainActor (URL) -> Void)?
     /// The viewer sheet's picture; nil: no sheet.
     public var viewing: ImageViewerItem?
+    /// Where the shown (or last shown) viewer zooms from and back into (#479): kept past the sheet's dismissal, which zooms
+    /// back into it; nil: the sheet's own transition.
+    public private(set) var zoomSource: ImageViewerItem.ZoomSource?
     /// A saved file that couldn't be marked (it was removed): the sheet's own alert (a window alert can't show over it).
     public var saveFailure: String?
 
@@ -50,9 +53,11 @@ import SwiftUI
     }
 
     /// Shows `source` in the viewer sheet, fitted to `window` (the clicked window, taken now: once the sheet is up the key
-    /// window is the sheet itself).
-    func view(_ source: ImageViewerItem.Source, window: CGSize? = PlatformServices.keyWindowSize) {
-        viewing = ImageViewerItem(source: source, window: window)
+    /// window is the sheet itself), zooming out of `frame` (the tapped picture, window coordinates; iOS) when given.
+    func view(_ source: ImageViewerItem.Source, window: CGSize? = PlatformServices.keyWindowSize, from frame: CGRect? = nil) {
+        let item = ImageViewerItem(source: source, window: window, sourceFrame: frame)
+        zoomSource = frame.map { ImageViewerItem.ZoomSource(id: item.id, frame: $0) }
+        viewing = item
     }
 
     /// The viewer's Open in sidebar: closes the sheet, opens the preview tab.
@@ -85,6 +90,20 @@ public struct ImageViewerItem: Identifiable, Equatable {
     public let source: Source
     /// The window the sheet is fitted to, as it was when clicked; nil: `ImageViewerLayout.defaultWindow`.
     public var window: CGSize?
+    /// The tapped picture in window coordinates, the viewer zooms out of it (iOS); nil: no zoom.
+    public var sourceFrame: CGRect?
+
+    /// A zoom transition's source: the item it opened and where.
+    public struct ZoomSource: Equatable {
+        public let id: UUID
+        public let frame: CGRect
+    }
+
+    init(source: Source, window: CGSize?, sourceFrame: CGRect? = nil) {
+        self.source = source
+        self.window = window
+        self.sourceFrame = sourceFrame
+    }
 
     /// The file Open in sidebar opens; nil hides it.
     public var path: String? {
@@ -185,6 +204,33 @@ enum ImageViewerLayout {
             picture = CGSize(width: max(minimum.width, (pixels.width * scale).rounded()), height: max(minimum.height, (pixels.height * scale).rounded()))
         }
         return CGSize(width: picture.width, height: picture.height + toolbarHeight)
+    }
+}
+
+/// The viewer's chrome per platform (#479): the Mac saves and fits a sheet to the window; touch shares (no Save panel,
+/// no default app) and fills the screen, and its Open names a tab (no sidebar there).
+struct ImageViewerChrome: Equatable {
+    let saves: Bool
+    let shares: Bool
+    let fillsScreen: Bool
+    /// Open's title; nil without a path (nothing to open).
+    let openTitle: String?
+
+    init(path: String?, touch: Bool) {
+        saves = !touch
+        shares = touch
+        fillsScreen = touch
+        openTitle = path == nil ? nil : touch
+            ? String(localized: "Open in Tab", bundle: #bundle) : String(localized: "Open in Sidebar", bundle: #bundle)
+    }
+
+    /// This platform's.
+    static func here(path: String?) -> ImageViewerChrome {
+        #if os(iOS)
+        ImageViewerChrome(path: path, touch: true)
+        #else
+        ImageViewerChrome(path: path, touch: false)
+        #endif
     }
 }
 

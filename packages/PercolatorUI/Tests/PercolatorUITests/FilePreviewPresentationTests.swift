@@ -104,6 +104,17 @@ import PercolatorProtocol
         #expect(remote.save)
     }
 
+    /// #479: a host that shares files (iOS) offers Share instead of Save…, never for a preview that failed or is gone.
+    @Test func aHostThatSharesOffersShareInsteadOfSave() {
+        let shared = P.toolbar(path: "docs/spec.md", kind: .markdown, onThisMac: false, sharesFiles: true)
+        #expect(shared.share)
+        #expect(!shared.save)
+        #expect(!shared.openInDefaultApp)
+        #expect(!P.toolbar(path: "docs/spec.md", kind: nil, onThisMac: false, unavailable: true, sharesFiles: true).share)
+        #expect(!P.toolbar(path: "docs/spec.md", kind: .markdown, onThisMac: false).share)
+        #expect(!P.toolbar(path: "docs/spec.md", kind: .markdown, onThisMac: true).share)
+    }
+
     /// #522: a preview that failed (refused, not found, unreadable) or whose file is gone offers no Open in Default App.
     @Test func anUnavailablePreviewOffersNoOpenInDefaultApp() {
         #expect(!P.toolbar(path: "docs/spec.md", kind: nil, onThisMac: true, unavailable: true).openInDefaultApp)

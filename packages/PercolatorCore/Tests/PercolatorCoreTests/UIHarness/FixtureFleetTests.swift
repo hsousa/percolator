@@ -264,6 +264,25 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// `.fileLinks` (#479): the repo holds the files (committed), the turn runs its `Read` of `shot.png`, then the reply
+    /// names the files. The picture the result carries is the iOS lane's (`TranscriptFileLinksUITests`).
+    @Test func theFileLinksTurnReadsThePictureFromTheRepoAndNamesTheFiles() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app", fakeClaudeTurn: .fileLinks))
+        for (path, data) in FixtureSpec.FakeTurn.fileLinksFiles where path.hasSuffix(".md") {
+            #expect(try await fleet.readFile(info.id, FixtureFileRead(project: "app", path: path))?.text == String(decoding: data, as: UTF8.self))
+        }
+        let (snapshot, client, _) = try await Self.rootSnapshot(info, in: fleet)
+        let text = String(describing: snapshot.conversation.items)
+        #expect(text.contains("toolu_read"))
+        #expect(text.contains("THE-END-MARKER"))
+        #expect(text.contains("docs/spec.md"))
+        await client.close()
+        #expect(await fleet.stop(info.id))
+    }
+
     /// `.todos` (#926): the seeded turn writes two open tasks; the next prompt finishes both, the one after only answers.
     @Test func theTodosTurnOpensAListTheNextPromptsFinishAndPass() async throws {
         let temp = try TempDir()

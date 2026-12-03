@@ -4,22 +4,33 @@ import PercolatorUI
 import SwiftUI
 import UIKit
 
-/// A file preview tab (#1173; the rest of #479 later): holds the file's shared `FilePreviewSession` while on screen and
+/// A file preview tab (#1173, #479): holds the file's shared `FilePreviewSession` while on screen and
 /// draws the shared `FilePreviewSurface`. A text file also holds its `EditorSession` with this tab's own `EditorDocument`:
 /// edited in place, as on the Mac. A workspace file holds the session's `DiffSession` (File | Changes). Keyed
-/// `.id` per scope + tab by the workspace; a tab the session no longer lists says it closed.
+/// `.id` per scope + tab by the workspace; a tab the session no longer lists says it closed. Share (#479) hands the file's
+/// bytes to the share sheet (no Save… or Open in Default App on iOS); rendered Markdown's file links open preview tabs.
 struct PreviewTab: View {
     let tabID: PreviewTabID
     let session: Session
     let scope: HostScope
     let memory: SceneViewMemory
     let textOptions: PreviewTextOptions
+    /// Opens a file's preview tab (the rendered Markdown's file links).
+    let openPreview: @MainActor (String) -> Void
     /// The editor took the caret: the workspace records the tab's focus.
     let onFocus: @MainActor () -> Void
     @State private var lease: Lease?
     @State private var diff: SessionLease<DiffSession>?
     @State private var mode = FilePreviewPresentation.Mode.file
     @State private var showsSource = false
+    /// Unobserved: the rendered Markdown's file links.
+    @State private var transcriptFiles = TranscriptFilesHolder()
+    /// The file Share wrote, while its sheet is up; its folder goes with the tab.
+    @State private var sharing: SharedFile?
+    @State private var export = SharedFileExport()
+    @State private var shareError: String?
+    /// The export under way; another tap waits for it, leaving the tab cancels it.
+    @State private var shareTask: Task<Void, Never>?
 
     private struct Lease {
         let key: FilePreviewKey
@@ -36,7 +47,8 @@ struct PreviewTab: View {
                 // No `wantsFocus`: the caret on appear would bring the keyboard up over half the file; a tap or Source
                 // takes it. The editor is Go to Line's once it has the caret (`SceneViewMemory.activate`).
                 FilePreviewSurface(
-                    preview: lease.preview, onThisMac: false, actions: actions(path: lease.key.path), diff: diff?.session, mode: $mode,
+                    preview: lease.preview, onThisMac: false, actions: actions(path: lease.key.path, preview: lease.preview, editor: lease.editor),
+                    files: files, diff: diff?.session, mode: $mode,
                     editor: lease.editor, onEditorFocus: { [memory, tabID, session] in
                         if let editor = lease.editor { memory.activate(Self.active(editor, tab: tabID, session: session.id, path: lease.key.path)) }
                         onFocus()
@@ -55,7 +67,24 @@ struct PreviewTab: View {
         .onChange(of: session.status) { old, new in
             if old == .archived, new != .archived { lease?.preview.restart() }
         }
-        .onDisappear { release() }
+        .onDisappear { [export] in
+            shareTask?.cancel()
+            release()
+            export.removeAll()
+        }
+        .sheet(item: $sharing) { file in
+            ActivityShareSheet(file: file).presentationDetents([.medium, .large])
+        }
+        .alert("Couldn’t Share", isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(shareError ?? "")
+        }
+    }
+
+    private var files: TranscriptFiles {
+        transcriptFiles.open = openPreview
+        return transcriptFiles.files(for: session.id, scope: scope)
     }
 
     private static func active(_ editor: EditorDocument, tab: PreviewTabID, session: SessionID, path: String) -> SceneViewMemory.ActiveEditor {
@@ -103,14 +132,40 @@ struct PreviewTab: View {
         }
     }
 
-    /// Copy Path only for now: Share, Reveal in Files and Save… come with #479/#442.
-    private func actions(path: String) -> FilePreviewSurface.Actions {
+    /// Copy Path and Share (#479); Reveal in Files comes with #442.
+    private func actions(path: String, preview: FilePreviewSession, editor: EditorDocument?) -> FilePreviewSurface.Actions {
         FilePreviewSurface.Actions(
             copyPath: { [store = scope.store, session] in
                 let root = store.session(session.id).flatMap { AgentSurfaceInputs.workspaceRoot(of: $0, projects: store.projects) }
                 UIPasteboard.general.string = FilePreviewPresentation.absolutePath(stored: path, workspaceRoot: root) ?? path
             },
-            openInDefaultApp: nil, save: nil, revealInFiles: nil
+            openInDefaultApp: nil, save: nil, revealInFiles: nil,
+            share: { share(path: path, preview: preview, editor: editor) }
         )
+    }
+
+    /// The file as shown when edited here (`EditorDocument.sharedBytes`), else read whole from its host (a text preview
+    /// may hold only its first part), written under its name, then the sheet. One at a time; a tab left meanwhile drops it.
+    private func share(path: String, preview: FilePreviewSession, editor: EditorDocument?) {
+        guard shareTask == nil else { return }
+        let edited = editor?.sharedBytes
+        shareTask = Task {
+            defer { shareTask = nil }
+            do {
+                let data: Data
+                if let edited { data = edited } else { data = try await preview.fullBytes() }
+                try Task.checkCancellation()
+                let url = try await Task.detached { [export] in try export.write(data, name: path) }.value
+                guard !Task.isCancelled else {
+                    export.remove(url)
+                    return
+                }
+                sharing = SharedFile(url: url)
+            } catch is CancellationError {
+                return
+            } catch {
+                shareError = ErrorMessage.text(for: error)
+            }
+        }
     }
 }

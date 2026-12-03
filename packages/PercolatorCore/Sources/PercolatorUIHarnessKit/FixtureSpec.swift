@@ -78,8 +78,27 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         /// #438: the recorded Bash approval (`touch made-by-bash.txt`), waiting on the answer, then the rest of the turn.
         /// Meant for `POST /daemons/<id>/prompt` (pushes are live only); as a seed it returns while it waits.
         case approval
+        /// #479: the repo also holds `fileLinksFiles` (committed); the turn reads `shot.png` (a `Read` whose result carries
+        /// the picture, `tool-picture-toolu_read-0`), then answers `fileLinksReply`: a link to `docs/spec.md`, the code
+        /// span `docs/notes.md` and the inline image `shot.png`.
+        case fileLinks
 
         public static let longParagraphs = 60
+        /// What `fake-claude` replies to `.fileLinks` (kept in step with it).
+        public static let fileLinksReply = "Read [the spec](docs/spec.md) and `docs/notes.md`.\n\n![Screenshot](shot.png)\n\nTHE-END-MARKER"
+        /// A 240x160 solid PNG: `shot.png` of `.fileLinks` (fake-claude sends the file it finds, base64).
+        public static let fileLinksPicture = Data(base64Encoded: """
+            iVBORw0KGgoAAAANSUhEUgAAAPAAAACgCAIAAAC9uXYyAAABRElEQVR42u3SQQ0AAAjEsPOEQdSiAxV8SJMqWJbqgTciAYYGQ4Oh\
+            wdAYGgwNhgZDg6ExNBgaDA2GBkNjaDA0GBoMDYbG0GBoMDQYGgyNocHQYGgwNBgaQ4OhwdBgaDA0hgZDg6HB0BgaDA2GBkODoTE0\
+            GBoMDYYGQ2NoMDQYGgwNhsbQYGgwNBgaDI2hwdBgaDA0GBpDg6HB0GBoMDSGBkODocHQYGgMDYYGQ4OhMTQYGgwNhgZDY2gwNBga\
+            DA2GxtBgaDA0GBoMjaHB0GBoMDQYGkODocHQYGgwNIYGQ4OhwdBgaAwNhgZDg6ExtAoYGgwNhgZDY2gwNBgaDA2GxtBgaDA0GBoM\
+            jaHB0GBoMDQYGkODocHQYGgwNIYGQ4OhwdBgaAwNhgZDg6HB0BgaDA2GBkNjaDA0GBoMDYbG0GBoMDTcWETRtAL9FBKJAAAAAElF\
+            TkSuQmCC
+            """)!
+        /// The files `.fileLinks` puts in the repo, by repo-relative path.
+        public static var fileLinksFiles: [String: Data] {
+            ["docs/spec.md": Data("# Spec\n\nThe spec.\n".utf8), "docs/notes.md": Data("# Notes\n".utf8), "shot.png": fileLinksPicture]
+        }
         /// What `fake-claude` replies to `.link` (kept in step with it).
         public static let linkReply = "Read [the manual](ftp://example.com/manual.txt) first."
 
@@ -93,6 +112,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             case .todos: "Plan the work on the phone"
             case .backgroundTask: "Build it in the background on the phone"
             case .approval: "Ask the phone for approval"
+            case .fileLinks: "Show the phone some files"
             }
         }
     }

@@ -431,18 +431,22 @@ private struct RemoteDevicesSection<Policy: View>: View {
                     .accessibilityIdentifier("devices-empty")
             } else {
                 ForEach(devices.rows) { row in
-                    HStack {
+                    // The details take the width; the buttons keep their size (they never wrap the details into
+                    // one-word columns).
+                    HStack(spacing: Spacing.m) {
                         DeviceRow(row: row)
-                        Spacer()
+                            .layoutPriority(1)
                         if row.push?.canTest == true {
                             DevicePushTestButton(row: row, model: pushTests, store: host.store, disabled: readOnly)
                         }
                         Button("Revoke…", role: .destructive) {
                             if let device = host.store.devices.first(where: { $0.id == row.id }) { flow.ask(device) }
                         }
+                        .fixedSize()
                         .disabled(!DevicesPaneModel.canEdit(readOnly: readOnly))
                         .accessibilityIdentifier("device-revoke-\(row.id)")
                     }
+                    .controlSize(.small)
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier(row.accessibilityID)
                 }

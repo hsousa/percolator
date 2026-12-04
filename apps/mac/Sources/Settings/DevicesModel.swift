@@ -177,11 +177,13 @@ struct DeviceRow: View {
                         .accessibilityIdentifier("device-current-\(row.id)")
                 }
             }
-            HStack(spacing: Spacing.xs) {
+            // One Text per line, so a narrow row wraps it as a sentence, never word by word in columns.
+            Group {
                 if let kind = row.kind {
-                    Text(verbatim: "\(kind) ·").accessibilityIdentifier("device-kind-\(row.id)")
+                    Text(verbatim: "\(kind) · \(row.added)").accessibilityIdentifier("device-kind-\(row.id)")
+                } else {
+                    Text(verbatim: row.added)
                 }
-                Text(verbatim: "\(row.added) ·")
                 if row.isConnected {
                     HStack(spacing: Spacing.xs) {
                         Circle().fill(.green).frame(width: 6, height: 6).accessibilityHidden(true)
@@ -196,8 +198,10 @@ struct DeviceRow: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
             if let push = row.push { pushLine(push) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, Spacing.xs)
         // A join can flip it twice in quick succession (the invited handshake's connection, then the paired one).
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: row.isConnected)
@@ -229,6 +233,7 @@ struct DevicePushTestButton: View {
                 let (model, store, id) = (model, store, row.id)
                 Task { await model.send(deviceID: id) { try await store.sendPushTest(deviceID: $0) } }
             }
+            .fixedSize()
             .disabled(disabled || model.isSending(row.id))
             .accessibilityIdentifier("device-push-test-\(row.id)")
             if let result = model.result(for: row.id) {

@@ -1,0 +1,1 @@
+FIXED mac: Settings > Remote: paired device details read as tidy lines again, not one-word columns. (#1276)

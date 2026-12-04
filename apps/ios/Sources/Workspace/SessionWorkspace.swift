@@ -3,10 +3,11 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The selected session (#435): its daemon layout without tab strips. Compact width shows one tab; regular width shows
-/// main's tab beside one secondary column (side or bottom). No captions (#1262): every pane scrolls under the glass nav
-/// bar, whose title menu (`TabsMenu`) names the pane shown, lists every open tab by area and changes the layout only
-/// through the daemon (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`.
+/// The selected session (#435): its daemon layout without tab strips. One pane, or a local split of any two tabs (#1263:
+/// `SessionSplit` in `ClientSceneState`, the default at 900 pt and wider; never the daemon's collapse or fractions) with
+/// a draggable divider. No captions (#1262): every pane scrolls under the glass nav bar, where each pane's title menu
+/// (`TabsMenu`) names its tab, lists every open tab by area and changes the tab set only through the daemon
+/// (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`, `WorkspaceSplitGeometry`.
 /// Showing the session clears its unread mark while the app is in front (`SessionsListRules.marksSeen`).
 /// Kept across sessions (ADR 0016, #796): its view state is the shown session's `WorkspaceViewState` in the scene's
 /// `SceneViewMemory`, never `@State`, so the agent surface below stays when another session is shown.
@@ -22,30 +23,32 @@ struct SessionWorkspace: View {
     let memory: SceneViewMemory
     /// Preview tabs' language and Wrap Lines (#1172), app-wide.
     let textOptions: PreviewTextOptions
+    /// The window's width (the shell's) and the workspace's (written here): the split's rules read both.
+    let width: SceneWidth
 
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// This session's dots (#67), last secondary region, New Tab sheet and alerts.
     private var state: WorkspaceViewState { memory.workspace(for: session.id) }
 
     private var isCompact: Bool { sizeClass != .regular }
 
-    private var presentation: WorkspacePresentation { presentation(of: session) }
-
-    /// `session` as this workspace presents it (the shown one, or the one a reveal names: `followReveals`).
-    private func presentation(of session: Session) -> WorkspacePresentation {
+    /// `session` as this workspace presents it (the shown one, or the one a reveal names: `followReveals`) at `widths`.
+    private func presentation(of session: Session, _ widths: WorkspaceWidth) -> WorkspacePresentation {
         let state = memory.workspace(for: session.id)
         return WorkspacePresentation(
             session: session, selection: scene.selections[session.id.description] ?? SurfaceSelection(),
-            focus: scene.focus(in: session), lastSecondary: state.lastSecondary, unseen: state.unseen, isCompact: isCompact
+            focus: scene.focus(in: session), lastSecondary: state.lastSecondary, unseen: state.unseen,
+            split: scene.split(for: session.id), width: widths
         )
     }
 
-    private var actions: WorkspaceActions {
+    private func actions(_ widths: WorkspaceWidth) -> WorkspaceActions {
         let state = Bindable(state)
         return WorkspaceActions(
-            store: host.store, session: session, isCompact: isCompact, scene: $scene, lastSecondary: state.lastSecondary,
+            store: host.store, session: session, width: widths, scene: $scene, lastSecondary: state.lastSecondary,
             errorMessage: state.errorMessage
         )
     }
@@ -53,9 +56,17 @@ struct SessionWorkspace: View {
     private var projectName: String? { host.store.projects.first { $0.id == session.projectID }?.name }
 
     var body: some View {
-        let presentation = presentation
+        // The workspace's own width decides whether two panes fit: read in the same pass that draws them.
+        GeometryReader { proxy in
+            let widths = WorkspaceWidth(window: width.window, workspace: proxy.size.width)
+            workspace(presentation(of: session, widths), actions(widths))
+                .onChange(of: proxy.size.width, initial: true) { _, new in width.workspace = new }
+        }
+    }
+
+    @ViewBuilder private func workspace(_ presentation: WorkspacePresentation, _ actions: WorkspaceActions) -> some View {
         let state = state
-        content(presentation)
+        content(presentation, actions)
             // A marker behind the content, never a container around it: SwiftUI merges a container with the one the
             // shown surface makes, and one of the two ids (`agent-surface`) is lost.
             // One point at the top leading corner: an element as large as the detail answered accessibility hit tests
@@ -70,7 +81,7 @@ struct SessionWorkspace: View {
             // The title menu draws the title; this one names the screen (accessibility, the system's back menu).
             .navigationTitle(session.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { toolbar(presentation) }
+            .toolbar { toolbar(presentation, actions) }
             .sheet(isPresented: Bindable(state).showsNewTab) {
                 NewTabSheet(layout: presentation.layout, actions: actions)
             }
@@ -82,6 +93,10 @@ struct SessionWorkspace: View {
             // One subscription per store, never per session (the stream replays nothing: a resubscribe on each switch
             // could miss a reveal); each reveal is matched against the session shown when it arrives.
             .task(id: ObjectIdentifier(host.store)) { await followReveals() }
+            // A drag cut short by the split going (its `onEnded` never runs) leaves no live share behind.
+            .onChange(of: presentation.split == nil) { _, gone in if gone { state.dragFraction = nil } }
+            // Show and hide animate (#1263): the right half moves in from the trailing edge.
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: presentation.split.map { [$0.left, $0.right] })
             .alert("Couldn’t change the tabs", isPresented: Binding(
                 get: { state.errorMessage != nil }, set: { if !$0 { state.errorMessage = nil } }
             )) {
@@ -103,21 +118,36 @@ struct SessionWorkspace: View {
             }
     }
 
-    @ViewBuilder private func content(_ presentation: WorkspacePresentation) -> some View {
+    /// One pane, or the split: the left half keeps the one pane's place, so its surface stays when the split opens or
+    /// closes; the right half moves in from the trailing edge.
+    @ViewBuilder private func content(_ presentation: WorkspacePresentation, _ actions: WorkspaceActions) -> some View {
         if presentation.isEmpty {
             NoTabsView { [state] in state.showsNewTab = true }
-        } else if isCompact {
-            surface(presentation.compactShown)
         } else {
             GeometryReader { proxy in
+                let total = proxy.size.width
+                // A drag's live share only while a split shows (one cut short by the split going never narrows the pane).
+                let fraction = presentation.split.map { state.dragFraction ?? $0.rightFraction }
+                let right = fraction.map { WorkspaceSplitGeometry.rightWidth($0, width: total) }
                 HStack(spacing: 0) {
-                    column(presentation.mainShown)
-                    if presentation.secondaryRegion != nil {
-                        Divider()
-                        column(presentation.secondaryShown)
-                            .frame(width: proxy.size.width * presentation.layout.sideFraction.clamped(to: 0.3 ... 0.5))
+                    pane(presentation.surface(in: nil), presentation, actions)
+                        .frame(width: right.map { max(0, total - $0 - 1) })
+                        .frame(maxWidth: .infinity)
+                        .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxX } action: { state.dividerX = $0 }
+                    if let split = presentation.split, let right, let fraction {
+                        SplitDivider(width: total, fraction: fraction, state: state) { end in
+                            switch end {
+                            case .resize(let value): actions.setSplit(presentation.splitResized(value))
+                            case .close(let kept): closeSplit(keeping: kept, presentation, actions)
+                            }
+                        } adjust: { value in
+                            actions.setSplit(presentation.splitResized(value))
+                        }
+                        .zIndex(1)
+                        pane(split.right, presentation, actions)
+                            .frame(width: right)
                             .accessibilityElement(children: .contain)
-                            .accessibilityIdentifier("workspace.secondary")
+                            .accessibilityIdentifier("workspace.split.right")
                             .transition(.move(edge: .trailing))
                     }
                 }
@@ -126,13 +156,22 @@ struct SessionWorkspace: View {
     }
 
     /// A pane without a caption (#1262): it meets the nav bar, so its scroll view runs under the glass.
-    private func column(_ surface: Surface?) -> some View {
-        self.surface(surface).frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func pane(
+        _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
+    ) -> some View {
+        self.surface(surface, presentation, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Show Alone, Close Split or a fling: the split hides (marked closed) and the one pane shows the half kept.
+    private func closeSplit(keeping pane: SplitSide, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions) {
+        actions.setSplit(presentation.splitClosed(), focus: presentation.split?[pane])
     }
 
     /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173) and diff (#441) surfaces; every
     /// other surface is a placeholder until its iOS twin lands (#437-#443).
-    @ViewBuilder private func surface(_ surface: Surface?) -> some View {
+    @ViewBuilder private func surface(
+        _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
+    ) -> some View {
         if case .diff? = surface {
             if let scope, scope.store === host.store {
                 DiffTab(
@@ -168,7 +207,7 @@ struct SessionWorkspace: View {
         } else if case .simulator(let id)? = surface {
             if let scope, scope.store === host.store {
                 SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
-                             revealAgent: { agent in await actions.show(.agent(agent)) })
+                             revealAgent: { agent in actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,28 +246,48 @@ struct SessionWorkspace: View {
         }
     }
 
-    @ToolbarContentBuilder private func toolbar(_ presentation: WorkspacePresentation) -> some ToolbarContent {
+    /// The one pane's title menu centred; a split's two titles, each leading in its half (the right one at the divider).
+    /// ◫ toggles the session's last split at 900 pt and wider.
+    @ToolbarContentBuilder private func toolbar(
+        _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
+    ) -> some ToolbarContent {
+        let subtitle = WorkspacePresentation.subtitle(
+            session: session.name, project: projectName, host: host.name, isCompact: isCompact)
         ToolbarItem(placement: .principal) {
-            TabsMenu(
-                presentation: presentation,
-                subtitle: WorkspacePresentation.subtitle(
-                    session: session.name, project: projectName, host: host.name, isCompact: isCompact),
-                actions: actions, newTab: { [state] in state.showsNewTab = true }, confirmClose: confirmClose
-            )
-        }
-        if !isCompact, presentation.canToggleSecondary {
-            ToolbarItem(placement: .topBarTrailing) {
-                let shown = presentation.secondaryRegion != nil
-                Button(shown ? "Hide Side Column" : "Show Side Column", systemImage: "sidebar.trailing") {
-                    Task { await actions.toggleSecondary(show: !shown) }
+            if presentation.split != nil {
+                SplitTitleBar(state: state) {
+                    tabsMenu(presentation, actions, pane: .left, subtitle: subtitle)
+                } right: {
+                    tabsMenu(presentation, actions, pane: .right, subtitle: nil)
                 }
-                .accessibilityIdentifier("workspace.secondary.toggle")
+            } else {
+                tabsMenu(presentation, actions, pane: nil, subtitle: subtitle)
+            }
+        }
+        if presentation.showsSplitToggle {
+            ToolbarItem(placement: .topBarTrailing) {
+                let shown = presentation.split != nil
+                Button(shown ? "Hide Split" : "Show Split", systemImage: "rectangle.split.2x1") {
+                    actions.setSplit(presentation.splitToggled())
+                }
+                .accessibilityIdentifier("workspace.split.toggle")
             }
         }
     }
 
+    private func tabsMenu(
+        _ presentation: WorkspacePresentation, _ actions: WorkspaceActions, pane: SplitSide?, subtitle: String?
+    ) -> TabsMenu {
+        TabsMenu(
+            presentation: presentation, pane: pane, subtitle: subtitle, actions: actions,
+            newTab: { [state] in state.showsNewTab = true },
+            confirmClose: { confirmClose($0, actions) },
+            closeSplit: { closeSplit(keeping: $0, presentation, actions) }
+        )
+    }
+
     /// Asks first where the shared rule says so (an agent tab); closes at once otherwise.
-    private func confirmClose(_ surface: Surface) {
+    private func confirmClose(_ surface: Surface, _ actions: WorkspaceActions) {
         if let confirmation = TabCloseConfirmation(closing: surface, in: session) {
             state.confirmingClose = confirmation
         } else {
@@ -236,25 +295,28 @@ struct SessionWorkspace: View {
         }
     }
 
-    /// `layout.revealed` (#67): selects the tab in its region (`ClientSceneState.reveal`); regular width shows it (its
-    /// column switches to that region), compact keeps what it shows and dots the tab. A range goes to the tab's editor.
+    /// `layout.revealed` (#67): selects the tab in its region (`ClientSceneState.reveal`). At 900 pt and wider it splits
+    /// beside the agent unless the person closed the split here (`splitAfterRevealing`); otherwise the pane keeps what it
+    /// shows and the tab gets its dot. A range goes to the tab's editor.
     private func followReveals() async {
         for await reveal in host.store.layoutReveals() {
             // The session shown now: the workspace is kept across sessions (#796), its task outlives the one it began on.
             guard let current = host.store.session(reveal.sessionID), current.id == scene.selectedSession else { continue }
-            let before = presentation(of: current)
-            // Compact shows main's selection when nothing has focus: pin what is shown, so the reveal never switches it.
-            if before.isCompact, scene.focus(in: current) == nil, let shown = before.compactShown {
+            let before = presentation(of: current, width.value)
+            // The one pane shows main's selection when nothing has focus: pin what is shown, so the reveal never switches it.
+            if before.split == nil, scene.focus(in: current) == nil, let shown = before.single {
                 scene.setFocus(shown, in: current)
             }
             guard scene.reveal(reveal, on: host.ref, session: current) else { continue }
             // A range (#1174, #1227): the preview tab's editor selects it, now or once it is up.
             memory.revealSelection(of: reveal, in: current)
-            if !isCompact, let region = current.effectiveLayout.region(of: reveal.surface), region != .main {
-                memory.workspace(for: current.id).lastSecondary = region
-            }
             let state = memory.workspace(for: current.id)
-            state.unseen = before.isCompact ? before.unseen(afterRevealing: reveal.surface, current: state.unseen) : state.unseen
+            if let region = current.effectiveLayout.region(of: reveal.surface), region != .main { state.lastSecondary = region }
+            if let split = before.splitAfterRevealing(reveal.surface) {
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { scene.setSplit(split, for: current.id) }
+            } else {
+                state.unseen = before.unseen(afterRevealing: reveal.surface, current: state.unseen)
+            }
         }
     }
 
@@ -292,8 +354,81 @@ struct SessionWorkspace: View {
     }
 }
 
-private extension Double {
-    func clamped(to range: ClosedRange<Double>) -> Double { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
+/// The split's divider (#1263): a 1 pt line through the bar, in a 44 pt hit area. A drag resizes live (memory) and stores
+/// the share on release; a release past a pane's minimum closes the split keeping the other pane. VoiceOver adjusts it
+/// in steps. Rules: PercolatorUI `WorkspaceSplitGeometry`.
+private struct SplitDivider: View {
+    let width: Double
+    let fraction: Double
+    let state: WorkspaceViewState
+    let end: (WorkspaceSplitGeometry.DragEnd) -> Void
+    let adjust: (Double) -> Void
+    /// The share when the drag began (the live one moves under it).
+    @State private var start: Double?
+
+    var body: some View {
+        Rectangle()
+            .fill(.separator)
+            .frame(width: 1)
+            .frame(maxHeight: .infinity)
+            .ignoresSafeArea(edges: .vertical)
+            .overlay {
+                Color.clear
+                    .frame(width: WorkspaceSplitGeometry.dividerHitWidth)
+                    .contentShape(Rectangle())
+                    .gesture(drag)
+                    .ignoresSafeArea(edges: .bottom)
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Split Divider")
+            .accessibilityValue("\(WorkspaceSplitGeometry.percent(fraction, width: width))%")
+            .accessibilityHint("Adjusts the right pane’s width.")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: adjust(WorkspaceSplitGeometry.adjusted(fraction, increment: true, width: width))
+                case .decrement: adjust(WorkspaceSplitGeometry.adjusted(fraction, increment: false, width: width))
+                @unknown default: break
+                }
+            }
+            .accessibilityIdentifier("workspace.split.divider")
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .global)
+            .onChanged { value in
+                let from = start ?? fraction
+                if start == nil { start = fraction }
+                state.dragFraction = WorkspaceSplitGeometry.live(from: from, translation: value.translation.width, width: width)
+            }
+            .onEnded { value in
+                let from = start ?? fraction
+                start = nil
+                state.dragFraction = nil
+                end(WorkspaceSplitGeometry.dragEnd(
+                    from: from, translation: value.translation.width, predicted: value.predictedEndTranslation.width,
+                    width: width))
+            }
+    }
+}
+
+/// A split's nav bar title area (#1263): the left half's title menu leading, the right half's leading at the divider, so
+/// each half of the bar belongs to its pane and follows the divider. Positions in window points (`WorkspaceViewState`).
+private struct SplitTitleBar<Left: View, Right: View>: View {
+    let state: WorkspaceViewState
+    @ViewBuilder let left: Left
+    @ViewBuilder let right: Right
+
+    var body: some View {
+        HStack(spacing: 0) {
+            left
+                .frame(width: max(0, state.dividerX - state.titleAreaMinX - Spacing.s), alignment: .leading)
+            right
+                .padding(.leading, Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Double.self) { $0.frame(in: .global).minX } action: { state.titleAreaMinX = $0 }
+    }
 }
 
 /// On an iPhone (the Duo's unfolded screen above all) the nav bar minimizes while the person scrolls up through the

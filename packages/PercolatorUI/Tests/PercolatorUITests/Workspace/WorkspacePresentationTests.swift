@@ -40,13 +40,21 @@ import Testing
         bottomCollapsed: false, sideCollapsed: false
     )
 
+    /// An iPhone in portrait: no room for a split.
+    static let narrow = WorkspaceWidth(window: 402, workspace: 402)
+    /// An iPhone in landscape: room for a split, below the threshold.
+    static let phoneLandscape = WorkspaceWidth(window: 874, workspace: 874)
+    /// An iPad in landscape: a split by default.
+    static let wide = WorkspaceWidth(window: 1194, workspace: 1000)
+
     static func presentation(
         _ layout: SessionLayout = full, selection: SurfaceSelection = SurfaceSelection(),
-        focus: Surface? = nil, lastSecondary: LayoutRegion? = nil, unseen: Set<Surface> = [], isCompact: Bool = true
+        focus: Surface? = nil, lastSecondary: LayoutRegion? = nil, unseen: Set<Surface> = [],
+        split: SessionSplit? = nil, width: WorkspaceWidth = narrow
     ) -> WorkspacePresentation {
         WorkspacePresentation(
             session: session(layout: layout), selection: selection, focus: focus,
-            lastSecondary: lastSecondary, unseen: unseen, isCompact: isCompact
+            lastSecondary: lastSecondary, unseen: unseen, split: split, width: width
         )
     }
 
@@ -85,7 +93,7 @@ import Testing
         #expect(p.row(for: .terminal(Self.zsh))?.isExited == false)
         let clean = WorkspacePresentation(
             session: Self.session(layout: Self.full, git: GitSummary(branch: "b")),
-            selection: SurfaceSelection(), focus: nil, lastSecondary: nil, unseen: [], isCompact: true
+            selection: SurfaceSelection(), focus: nil, lastSecondary: nil, unseen: [], split: nil, width: Self.narrow
         )
         #expect(clean.row(for: .diff)?.added == nil)
     }
@@ -108,30 +116,31 @@ import Testing
         let p = Self.presentation(SessionLayout(main: []))
         #expect(p.sections.isEmpty)
         #expect(p.isEmpty)
-        #expect(p.compactShown == nil)
-        #expect(p.mainShown == nil)
-        #expect(p.secondaryRegion == nil)
+        #expect(p.single == nil)
+        #expect(p.split == nil)
+        #expect(p.pair == nil)
     }
 
-    // MARK: Compact shown tab
+    // MARK: One pane
 
-    @Test func compactShowsTheFocusThenMainsSelectionThenTheFirstTab() {
-        #expect(Self.presentation(focus: .terminal(Self.dev)).compactShown == .terminal(Self.dev))
-        #expect(Self.presentation(selection: SurfaceSelection(main: .files)).compactShown == .files)
-        #expect(Self.presentation().compactShown == .agent(Self.core))
+    @Test func onePaneShowsTheFocusThenMainsSelectionThenTheFirstTab() {
+        #expect(Self.presentation(focus: .terminal(Self.dev)).single == .terminal(Self.dev))
+        #expect(Self.presentation(selection: SurfaceSelection(main: .files)).single == .files)
+        #expect(Self.presentation().single == .agent(Self.core))
         let onlyBottom = SessionLayout(main: [], bottom: [.terminal(Self.zsh)], bottomCollapsed: true)
-        #expect(Self.presentation(onlyBottom).compactShown == .terminal(Self.zsh))
+        #expect(Self.presentation(onlyBottom).single == .terminal(Self.zsh))
     }
 
     @Test func aClosedFocusOrSelectionFallsBack() {
         let p = Self.presentation(selection: SurfaceSelection(main: .settings), focus: .terminal(Self.gone))
-        #expect(p.compactShown == .agent(Self.core))
+        #expect(p.single == .agent(Self.core))
     }
 
-    @Test func compactMarksOnlyTheShownTab() {
+    @Test func onePaneMarksOnlyTheShownTab() {
         let p = Self.presentation(focus: .diff)
         #expect(p.sections.flatMap(\.rows).filter(\.isShown).map(\.surface) == [.diff])
         #expect(p.shown == [.diff])
+        #expect(p.split == nil)
     }
 
     // MARK: Surface focus
@@ -140,153 +149,226 @@ import Testing
     @Test func oneShownTabHoldsTheSurfaceFocus() {
         let first = Surface.agent(Self.core)
         let beside = Surface.agent(Self.second)
-        let layout = SessionLayout(main: [first], side: [beside], sideCollapsed: false)
+        let layout = SessionLayout(main: [first], side: [beside], sideCollapsed: true)
         let holders = { (p: WorkspacePresentation) in [first, beside].filter(p.holdsSurfaceFocus) }
-        #expect(holders(Self.presentation(layout, isCompact: false)) == [first])
-        #expect(holders(Self.presentation(layout, focus: beside, isCompact: false)) == [beside])
-        #expect(holders(Self.presentation(layout, focus: .terminal(Self.gone), isCompact: false)) == [first])
+        #expect(holders(Self.presentation(layout, width: Self.wide)) == [first])
+        #expect(holders(Self.presentation(layout, focus: beside, width: Self.wide)) == [beside])
+        #expect(holders(Self.presentation(layout, focus: .terminal(Self.gone), width: Self.wide)) == [first])
         #expect(holders(Self.presentation(layout)) == [first])
         #expect(holders(Self.presentation(layout, focus: beside)) == [beside])
-        var collapsed = layout
-        collapsed.sideCollapsed = true
-        #expect(holders(Self.presentation(collapsed, focus: beside, isCompact: false)) == [first], "a hidden tab")
+        let closed = SessionSplit(isShown: false)
+        #expect(holders(Self.presentation(layout, focus: beside, split: closed, width: Self.wide)) == [beside])
+        let other = SessionSplit(isShown: true, left: first, right: .terminal(Self.zsh))
+        let three = SessionLayout(main: [first], bottom: [.terminal(Self.zsh)], side: [beside])
+        #expect(holders(Self.presentation(three, focus: beside, split: other, width: Self.wide)) == [first], "a hidden tab")
     }
 
-    // MARK: Regular columns
+    // MARK: Split (#1263)
 
-    @Test func regularShowsMainsSelectionAndTheLastPickedSecondaryRegion() {
-        let selection = SurfaceSelection(main: .files, bottom: .terminal(Self.dev), side: .diff)
-        let side = Self.presentation(selection: selection, isCompact: false)
-        #expect(side.mainShown == .files)
-        #expect(side.secondaryRegion == .side)
-        #expect(side.secondaryShown == .diff)
-        let bottom = Self.presentation(selection: selection, lastSecondary: .bottom, isCompact: false)
-        #expect(bottom.secondaryRegion == .bottom)
-        #expect(bottom.secondaryShown == .terminal(Self.dev))
-        #expect(bottom.shown == [.files, .terminal(Self.dev)])
-        #expect(bottom.sections.flatMap(\.rows).filter(\.isShown).map(\.surface) == [.files, .terminal(Self.dev)])
+    @Test func theWidthThresholdIs900AndASplitNeedsTwoMinimumPanes() {
+        #expect(WorkspaceWidth(window: 900, workspace: 600).isWide)
+        #expect(!WorkspaceWidth(window: 899, workspace: 899).isWide)
+        #expect(WorkspaceWidth(window: 669, workspace: 560).fitsSplit)
+        #expect(!WorkspaceWidth(window: 669, workspace: 559).fitsSplit)
     }
 
-    @Test func theSecondaryColumnSkipsCollapsedAndEmptyRegions() {
-        var layout = Self.full
-        layout.sideCollapsed = true
-        #expect(Self.presentation(layout, lastSecondary: .side, isCompact: false).secondaryRegion == .bottom)
-        layout.bottomCollapsed = true
-        let hidden = Self.presentation(layout, isCompact: false)
-        #expect(hidden.secondaryRegion == nil)
-        #expect(hidden.secondaryShown == nil)
-        #expect(hidden.canToggleSecondary)
-        let noSecondary = Self.presentation(SessionLayout(main: [.agent(Self.core)], sideCollapsed: false), isCompact: false)
-        #expect(noSecondary.secondaryRegion == nil)
-        #expect(!noSecondary.canToggleSecondary)
-    }
-
-    @Test func theToggleCollapsesOrRevealsEveryNonEmptySecondaryRegion() {
-        #expect(WorkspacePresentation.secondaryToggleOps(show: false, in: Self.full) == [
-            .setCollapsed(.side, true), .setCollapsed(.bottom, true),
-        ])
+    @Test func wideDefaultsToTheAgentBesideTheLastSideOrBottomTab() {
+        let p = Self.presentation(selection: SurfaceSelection(main: .files, bottom: .terminal(Self.dev)), width: Self.wide)
+        #expect(p.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.4))
+        #expect(p.shown == [.agent(Self.core), .diff])
+        let bottom = Self.presentation(
+            selection: SurfaceSelection(bottom: .terminal(Self.dev)), lastSecondary: .bottom, width: Self.wide)
+        #expect(bottom.split?.right == .terminal(Self.dev))
+        // The daemon's collapse is the Mac's: iOS pairs any open tabs.
         var collapsed = Self.full
         collapsed.sideCollapsed = true
         collapsed.bottomCollapsed = true
-        #expect(WorkspacePresentation.secondaryToggleOps(show: true, in: collapsed) == [
-            .setCollapsed(.side, false), .setCollapsed(.bottom, false),
-        ])
-        // An empty region is left alone; one already as asked sends nothing.
-        let onlySide = SessionLayout(main: [.agent(Self.core)], side: [.diff], bottomCollapsed: true, sideCollapsed: false)
-        #expect(WorkspacePresentation.secondaryToggleOps(show: false, in: onlySide) == [.setCollapsed(.side, true)])
-        #expect(WorkspacePresentation.secondaryToggleOps(show: true, in: onlySide).isEmpty)
+        #expect(Self.presentation(collapsed, width: Self.wide).split?.right == .diff)
+        // No side or bottom tab: the next open one.
+        #expect(Self.presentation(SessionLayout(main: [.files, .agent(Self.core)]), width: Self.wide).split
+            == .init(left: .agent(Self.core), right: .files, rightFraction: 0.4))
     }
 
-    @Test func showingATabInACollapsedRegionRevealsItOnlyAtRegularWidth() {
-        var layout = Self.full
-        layout.bottomCollapsed = true
-        #expect(WorkspacePresentation.showOps(.terminal(Self.zsh), in: layout, isCompact: false) == [.setCollapsed(.bottom, false)])
-        #expect(WorkspacePresentation.showOps(.terminal(Self.zsh), in: layout, isCompact: true).isEmpty)
-        #expect(WorkspacePresentation.showOps(.agent(Self.core), in: layout, isCompact: false).isEmpty)
-        #expect(WorkspacePresentation.showOps(.settings, in: layout, isCompact: false).isEmpty)
+    @Test func belowTheThresholdOnePaneUntilASplitIsStarted() {
+        let landscape = Self.presentation(width: Self.phoneLandscape)
+        #expect(landscape.split == nil)
+        #expect(landscape.canSplit)
+        #expect(!landscape.showsSplitToggle)
+        let started = Self.presentation(split: landscape.splitStarting(with: .diff), width: Self.phoneLandscape)
+        #expect(started.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.4))
+        // A portrait iPhone has no room: no split, even a stored one.
+        let portrait = Self.presentation(split: SessionSplit(isShown: true), width: Self.narrow)
+        #expect(portrait.split == nil)
+        #expect(!portrait.canSplit)
+        #expect(portrait.single == .agent(Self.core))
+    }
+
+    @Test func oneOpenTabNeverSplits() {
+        let p = Self.presentation(SessionLayout(main: [.agent(Self.core)]), split: SessionSplit(isShown: true), width: Self.wide)
+        #expect(p.split == nil)
+        #expect(p.pair == nil)
+        #expect(!p.canSplit)
+        #expect(!p.showsSplitToggle)
+        #expect(p.splitToggled() == nil)
+    }
+
+    /// A wide window whose detail can't hold two panes (a wide sidebar): no ◫, as it couldn't show a split.
+    @Test func theToggleNeedsRoomForTwoPanes() {
+        let cramped = Self.presentation(width: WorkspaceWidth(window: 1000, workspace: 500))
+        #expect(cramped.split == nil)
+        #expect(!cramped.showsSplitToggle)
+        #expect(cramped.splitToggled() == nil)
+    }
+
+    @Test func anyTwoOpenTabsPairWhateverTheirRegion() {
+        let split = SessionSplit(isShown: true, left: .terminal(Self.zsh), right: .terminal(Self.dev))
+        let p = Self.presentation(split: split, width: Self.phoneLandscape)
+        #expect(p.split?.left == .terminal(Self.zsh))
+        #expect(p.split?.right == .terminal(Self.dev))
+        #expect(p.titleRow(for: .left)?.surface == .terminal(Self.zsh))
+        #expect(p.titleRow(for: .right)?.title == "dev server")
+        #expect(p.titleRow(for: nil)?.surface == .terminal(Self.zsh), "the left half is the primary pane")
+    }
+
+    @Test func aClosedHalfTakesTheDefaultsTab() {
+        let goneRight = SessionSplit(isShown: true, left: .files, right: .terminal(Self.gone))
+        #expect(Self.presentation(split: goneRight, width: Self.wide).split?.right == .diff)
+        let goneLeft = SessionSplit(isShown: true, left: .terminal(Self.gone), right: .diff)
+        #expect(Self.presentation(split: goneLeft, width: Self.wide).split?.left == .agent(Self.core))
+        // The default left is the stored right: the next open tab takes the left.
+        let agentRight = SessionSplit(isShown: true, left: .terminal(Self.gone), right: .agent(Self.core))
+        let p = Self.presentation(split: agentRight, width: Self.wide)
+        #expect(p.split?.left == .files)
+        #expect(p.split?.right == .agent(Self.core))
+    }
+
+    @Test func theRatioIsClampedToBothMinimums() {
+        #expect(WorkspaceSplitGeometry.clamped(0.4, width: 1000) == 0.4)
+        #expect(WorkspaceSplitGeometry.clamped(0.1, width: 1000) == 0.28)
+        #expect(WorkspaceSplitGeometry.clamped(0.95, width: 1000) == 0.72)
+        #expect(WorkspaceSplitGeometry.clamped(.nan, width: 1000) == 0.4)
+        #expect(WorkspaceSplitGeometry.clamped(0.2, width: 400) == 0.5, "no room for two panes")
+        #expect(WorkspaceSplitGeometry.rightWidth(0.4, width: 1000) == 400)
+        let p = Self.presentation(split: SessionSplit(rightFraction: 0.05), width: Self.wide)
+        #expect(p.split?.rightFraction == WorkspaceSplitGeometry.minimumPane / Self.wide.workspace)
+        #expect(p.splitResized(2)?.rightFraction == 1 - WorkspaceSplitGeometry.minimumPane / Self.wide.workspace)
+    }
+
+    @Test func aDragFollowsTheFingerAndAFlingPastTheMinimumCloses() {
+        // 1000 pt, right half 400: dragging 100 right leaves it 300.
+        #expect(WorkspaceSplitGeometry.live(from: 0.4, translation: 100, width: 1000) == 0.3)
+        #expect(WorkspaceSplitGeometry.live(from: 0.4, translation: 300, width: 1000) == 0.28, "clamped while dragging")
+        #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: 100, predicted: 110, width: 1000) == .resize(0.3))
+        #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: 60, predicted: 200, width: 1000)
+            == .close(keeping: .left))
+        #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: -100, predicted: -400, width: 1000)
+            == .close(keeping: .right))
+        #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: -100, predicted: -300, width: 1000) == .resize(0.5))
+    }
+
+    @Test func voiceOverAdjustsInStepsWithinTheMinimums() {
+        #expect(WorkspaceSplitGeometry.adjusted(0.4, increment: true, width: 1000) == 0.5)
+        #expect(abs(WorkspaceSplitGeometry.adjusted(0.4, increment: false, width: 1000) - 0.3) < 1e-9)
+        #expect(WorkspaceSplitGeometry.adjusted(0.3, increment: false, width: 1000) == 0.28)
+        #expect(WorkspaceSplitGeometry.adjusted(0.72, increment: true, width: 1000) == 0.72)
+        #expect(WorkspaceSplitGeometry.percent(0.4, width: 1000) == 40)
+    }
+
+    @Test func theToggleHidesMarkingClosedAndShowsTheLastSplit() {
+        let shown = Self.presentation(split: SessionSplit(left: .files, right: .terminal(Self.zsh)), width: Self.wide)
+        let hidden = shown.splitToggled()
+        #expect(hidden == SessionSplit(isShown: false, left: .files, right: .terminal(Self.zsh), userClosed: true))
+        let p = Self.presentation(split: hidden, width: Self.wide)
+        #expect(p.split == nil)
+        #expect(p.showsSplitToggle)
+        #expect(p.splitToggled() == SessionSplit(isShown: true, left: .files, right: .terminal(Self.zsh)))
+    }
+
+    @Test func showingATabInAHalfSwapsWhenTheOtherHalfHasIt() {
+        let p = Self.presentation(width: Self.wide)
+        #expect(p.splitShowing(.files, in: .right) == SessionSplit(left: .agent(Self.core), right: .files))
+        #expect(p.splitShowing(.agent(Self.core), in: .right) == SessionSplit(left: .diff, right: .agent(Self.core)))
+        #expect(p.splitShowing(.diff, in: .right) == nil, "already there")
+        #expect(Self.presentation().splitShowing(.files, in: .left) == nil, "no split")
+        #expect(p.splitSwapped() == SessionSplit(left: .diff, right: .agent(Self.core)))
+        var stored = SessionSplit(left: .files)
+        stored[.right] = .diff
+        #expect(stored[.left] == .files && stored[.right] == .diff)
+        #expect(p.split?[.right] == .diff && SplitSide.right.other == .left)
+    }
+
+    @Test func closingKeepsTheHalvesAndMarksClosed() {
+        let p = Self.presentation(split: SessionSplit(rightFraction: 0.3), width: Self.wide)
+        #expect(p.splitClosed() == SessionSplit(
+            isShown: false, left: .agent(Self.core), right: .diff, rightFraction: 0.3, userClosed: true))
+        #expect(Self.presentation().splitClosed() == nil)
+    }
+
+    @Test func splitWithListsTheTabsNotShownAndClearsTheClosedMark() {
+        let p = Self.presentation(focus: .files, split: SessionSplit(isShown: false, userClosed: true), width: Self.wide)
+        #expect(p.split == nil)
+        #expect(p.splitCandidates.map(\.surface) == [.agent(Self.core), .diff, .terminal(Self.zsh), .terminal(Self.dev), .terminal(Self.done)])
+        #expect(p.splitStarting(with: .diff) == SessionSplit(isShown: true, left: .files, right: .diff))
+        #expect(p.splitStarting(with: .files) == nil, "the shown tab")
+    }
+
+    @Test func aTabOpenedInsideASplitTakesTheRightHalf() {
+        let p = Self.presentation(width: Self.wide)
+        #expect(p.splitPlacing(.terminal(Self.zsh)) == SessionSplit(left: .agent(Self.core), right: .terminal(Self.zsh)))
+        #expect(p.splitPlacing(.diff) == nil)
+        #expect(Self.presentation().splitPlacing(.diff) == nil, "one pane: focus shows it")
     }
 
     // MARK: Transcript jump (#1085)
 
-    @Test func aJumpShowsAnOpenAgentTabRevealingItsRegionAtRegularWidth() {
-        var layout = SessionLayout(main: [.files], side: [.agent(Self.second)], sideCollapsed: true)
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false)
-            == [.setCollapsed(.side, false)])
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: true, isArchived: false) == [])
-        layout.sideCollapsed = false
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false) == [])
+    @Test func aJumpShowsAnOpenAgentTabWithoutALayoutChange() {
+        let layout = SessionLayout(main: [.files], side: [.agent(Self.second)], sideCollapsed: true)
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isArchived: false) == [])
     }
 
-    @Test func aJumpOpensAClosedAgentTabWhereTabsOpen() {
-        let layout = SessionLayout(main: [.agent(Self.core)])
-        let region = layout.openingRegion(for: .agent(Self.second))
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: true, isArchived: false)
-            == [.openTab(.agent(Self.second), in: region, at: nil)])
-    }
-
-    @Test func aJumpOpensAClosedAgentTabInACollapsedRegionShown() {
+    @Test func aJumpOpensAClosedAgentTabWhereTabsOpenShowingItsRegion() {
         let layout = SessionLayout(main: [.files], side: [.diff], sideCollapsed: true)
-        let ops = WorkspacePresentation.agentJumpOps(Self.second, in: layout, isCompact: false, isArchived: false)
+        let ops = WorkspacePresentation.agentJumpOps(Self.second, in: layout, isArchived: false)
         let region = layout.openingRegion(for: .agent(Self.second))
         let reveal: [LayoutOp] = layout.isCollapsed(region) ? [.setCollapsed(region, false)] : []
         #expect(ops == [.openTab(.agent(Self.second), in: region, at: nil)] + reveal)
     }
 
-    /// An archived session's layout can't change: only a tab already showing (or shown by a selection) is jumped to.
-    @Test func anArchivedSessionJumpsOnlyToATabThatShows() {
+    /// An archived session's layout can't change: only an open tab is jumped to.
+    @Test func anArchivedSessionJumpsOnlyToAnOpenTab() {
         let open = SessionLayout(main: [.agent(Self.core)], side: [.agent(Self.second)], sideCollapsed: true)
-        #expect(WorkspacePresentation.agentJumpOps(Self.core, in: open, isCompact: false, isArchived: true) == [])
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: open, isCompact: true, isArchived: true) == [])
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: open, isCompact: false, isArchived: true) == nil)
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: open, isArchived: true) == [])
         let closed = SessionLayout(main: [.agent(Self.core)])
-        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: closed, isCompact: true, isArchived: true) == nil)
+        #expect(WorkspacePresentation.agentJumpOps(Self.second, in: closed, isArchived: true) == nil)
     }
 
-    /// #926: the composer's tasks chip on iOS opens the agent's Tasks tab where tabs open (#666: side), its region shown at
-    /// regular width; an open one only shows.
+    /// #926: the composer's tasks chip on iOS opens the agent's Tasks tab where tabs open (#666: side); an open one only
+    /// shows, never touching the daemon's collapse (#1263).
     @Test func aTasksTabOpensWhereTabsOpenAndAnOpenOneShows() {
         let tasks = Surface.tasks(Self.core)
         let closed = SessionLayout(main: [.agent(Self.core)], sideCollapsed: true)
         #expect(closed.openingRegion(for: tasks) == .side)
-        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: false)
-            == [.openTab(tasks, in: .side, at: nil), .setCollapsed(.side, false)])
-        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true) == [.openTab(tasks, in: .side, at: nil)])
-        // Another agent's Tasks tab is not this one's.
+        #expect(WorkspacePresentation.openOps(tasks, in: closed) == [.openTab(tasks, in: .side, at: nil), .setCollapsed(.side, false)])
         let others = SessionLayout(main: [.agent(Self.core)], side: [.tasks(Self.second)], sideCollapsed: false)
-        #expect(WorkspacePresentation.openOps(tasks, in: others, isCompact: false) == [.openTab(tasks, in: .side, at: nil)])
-
+        #expect(WorkspacePresentation.openOps(tasks, in: others) == [.openTab(tasks, in: .side, at: nil)])
         let open = SessionLayout(main: [.agent(Self.core)], side: [tasks], sideCollapsed: true)
-        #expect(WorkspacePresentation.openOps(tasks, in: open, isCompact: false) == [.setCollapsed(.side, false)])
-        #expect(WorkspacePresentation.openOps(tasks, in: open, isCompact: true).isEmpty)
-        // Moved to main by the person: it stays there.
-        #expect(WorkspacePresentation.openOps(tasks, in: SessionLayout(main: [.agent(Self.core), tasks]), isCompact: false).isEmpty)
-    }
-
-    /// An archived session's layout can't change: its Tasks tab opens only when it shows without a change.
-    @Test func anArchivedSessionShowsOnlyATasksTabThatShows() {
-        let tasks = Surface.tasks(Self.core)
-        let closed = SessionLayout(main: [.agent(Self.core)])
-        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true, isArchived: true) == nil)
-        let hidden = SessionLayout(main: [.agent(Self.core)], side: [tasks], sideCollapsed: true)
-        #expect(WorkspacePresentation.openOps(tasks, in: hidden, isCompact: true, isArchived: true) == [])
-        #expect(WorkspacePresentation.openOps(tasks, in: hidden, isCompact: false, isArchived: true) == nil)
-        #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true, isArchived: false) == [.openTab(tasks, in: .side, at: nil)])
+        #expect(WorkspacePresentation.openOps(tasks, in: open).isEmpty)
+        #expect(WorkspacePresentation.openOps(tasks, in: closed, isArchived: true) == nil)
+        #expect(WorkspacePresentation.openOps(tasks, in: open, isArchived: true) == [])
     }
 
     // MARK: Title menu (#1262)
 
-    @Test func theTitleNamesTheShownPane() {
-        let compact = Self.presentation(focus: .terminal(Self.dev))
-        #expect(compact.titleRow?.surface == .terminal(Self.dev))
-        #expect(compact.titleRow?.title == "dev server")
-        #expect(compact.titleRow?.symbol == compact.row(for: .terminal(Self.dev))?.symbol)
-        // Regular width: main's pane (the split's own titles come with the local split).
-        let regular = Self.presentation(selection: SurfaceSelection(main: .files, side: .diff), isCompact: false)
-        #expect(regular.titleRow?.surface == .files)
-        // Main empty at regular width: the secondary column's pane.
-        let sideOnly = Self.presentation(SessionLayout(main: [], side: [.diff], sideCollapsed: false), isCompact: false)
-        #expect(sideOnly.titleRow?.surface == .diff)
-        #expect(Self.presentation(SessionLayout(main: [])).titleRow == nil)
+    @Test func theTitleNamesThePanesTab() {
+        let one = Self.presentation(focus: .terminal(Self.dev))
+        #expect(one.titleRow(for: nil)?.surface == .terminal(Self.dev))
+        #expect(one.titleRow(for: nil)?.title == "dev server")
+        #expect(one.titleRow(for: nil)?.symbol == one.row(for: .terminal(Self.dev))?.symbol)
+        #expect(one.titleRow(for: .right) == nil, "no split")
+        let split = Self.presentation(width: Self.wide)
+        #expect(split.titleRow(for: .left)?.surface == .agent(Self.core))
+        #expect(split.titleRow(for: .right)?.surface == .diff)
+        #expect(Self.presentation(SessionLayout(main: [])).titleRow(for: nil) == nil)
     }
 
     @Test func aRowsDetailCarriesTheDiffStatExitedAndANewReveal() {
@@ -304,13 +386,16 @@ import Testing
         #expect(zsh?.menuSymbol == zsh?.symbol)
     }
 
-    @Test func theTitleSaysWhenATabWasRevealed() {
+    @Test func theTitleSaysWhichPaneAndWhenATabWasRevealed() {
         let p = Self.presentation(focus: .agent(Self.core))
-        let title = p.titleRow?.title ?? ""
-        #expect(p.titleAccessibilityLabel == "Tabs, \(title)")
+        let title = p.titleRow(for: nil)?.title ?? ""
+        #expect(p.titleAccessibilityLabel(for: nil) == "Tabs, \(title)")
         let revealed = Self.presentation(focus: .agent(Self.core), unseen: [.diff])
-        #expect(revealed.titleAccessibilityLabel == "Tabs, \(title), new tab revealed")
-        #expect(Self.presentation(SessionLayout(main: [])).titleAccessibilityLabel == "Tabs")
+        #expect(revealed.titleAccessibilityLabel(for: nil) == "Tabs, \(title), new tab revealed")
+        #expect(Self.presentation(SessionLayout(main: [])).titleAccessibilityLabel(for: nil) == "Tabs")
+        let split = Self.presentation(unseen: [.files], width: Self.wide)
+        #expect(split.titleAccessibilityLabel(for: .left) == "Left Tabs, \(title), new tab revealed")
+        #expect(split.titleAccessibilityLabel(for: .right) == "Right Tabs, Diff")
     }
 
     @Test func theSubtitleNamesTheSessionThenItsProjectAndAtRegularWidthItsHost() {
@@ -319,10 +404,11 @@ import Testing
         #expect(WorkspacePresentation.subtitle(session: "fix", project: nil, host: "Mac", isCompact: true) == "fix")
     }
 
-    // MARK: Reveal dots
+    // MARK: Reveal dots and auto-split (#67, #1263)
 
     @Test func aRevealOfAHiddenTabMarksItUnseenUntilShown() {
         let p = Self.presentation(focus: .agent(Self.core))
+        #expect(p.splitAfterRevealing(.diff) == nil, "narrow: only the dot")
         let unseen = p.unseen(afterRevealing: .diff, current: [])
         #expect(unseen == [.diff])
         let marked = Self.presentation(focus: .agent(Self.core), unseen: unseen)
@@ -337,10 +423,33 @@ import Testing
         #expect(Self.presentation(SessionLayout(main: [.agent(Self.core)]), unseen: [.diff]).prunedUnseen.isEmpty)
     }
 
-    @Test func aRevealAtRegularWidthShowsTheTabSoNoDot() {
-        let selection = SurfaceSelection(main: .agent(Self.core), side: .diff)
-        let p = Self.presentation(selection: selection, isCompact: false)
+    @Test func aRevealOfATabInTheSplitMarksNothing() {
+        let p = Self.presentation(width: Self.wide)
         #expect(p.unseen(afterRevealing: .diff, current: []).isEmpty)
+        #expect(p.splitAfterRevealing(.diff) == nil)
+    }
+
+    @Test func aWideRevealSplitsBesideTheAgent() {
+        let shown = Self.presentation(width: Self.wide)
+        #expect(shown.splitAfterRevealing(.terminal(Self.zsh))
+            == SessionSplit(isShown: true, left: .agent(Self.core), right: .terminal(Self.zsh)))
+        // One pane showing Files (the person never closed the split, it was hidden by a narrower width).
+        let one = Self.presentation(focus: .files, split: SessionSplit(isShown: false), width: Self.wide)
+        #expect(one.splitAfterRevealing(.diff) == SessionSplit(isShown: true, left: .agent(Self.core), right: .diff))
+        #expect(one.splitAfterRevealing(.agent(Self.core)) == SessionSplit(isShown: true, left: .agent(Self.core), right: .files))
+        // The agent shown alone: a reveal of it changes nothing.
+        #expect(Self.presentation(focus: .agent(Self.core), split: SessionSplit(isShown: false), width: Self.wide)
+            .splitAfterRevealing(.agent(Self.core)) == nil)
+    }
+
+    @Test func aRevealAfterThePersonClosedTheSplitOnlyDots() {
+        let closed = Self.presentation(split: SessionSplit(isShown: false, userClosed: true), width: Self.wide)
+        #expect(closed.splitAfterRevealing(.diff) == nil)
+        #expect(closed.unseen(afterRevealing: .diff, current: []) == [.diff])
+        // Opening one by hand clears the mark: reveals split again.
+        let reopened = Self.presentation(split: closed.splitStarting(with: .files), width: Self.wide)
+        #expect(reopened.stored?.userClosed == false)
+        #expect(reopened.splitAfterRevealing(.diff)?.right == .diff)
     }
 
     // MARK: Row actions

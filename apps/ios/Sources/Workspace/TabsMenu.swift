@@ -3,23 +3,29 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The workspace's title (#1262): a menu naming the pane shown (icon, name, chevron; a dot on the chevron while a revealed
-/// tab is unseen), the session under it. It lists the open tabs by area (Main, Side, Bottom): tap shows one. Then the shown
-/// pane's Move ▸ and Close (a system menu row has no long-press of its own: a nested menu's `primaryAction` is ignored,
-/// its tap opens the submenu), then Full Screen, Split With and New Tab…. Rules: PercolatorUI `WorkspacePresentation`.
+/// A pane's title (#1262): a menu naming the tab the pane shows (icon, name, chevron; a dot on the chevron while a revealed
+/// tab is unseen), the session under it. It lists the open tabs by area (Main, Side, Bottom): tap shows one in this pane
+/// (#1263: in a split, the other half's tab swaps over). Then the pane's Move ▸ and Close (a system menu row has no
+/// long-press of its own: a nested menu's `primaryAction` is ignored, its tap opens the submenu), then the split's
+/// commands (Swap Sides, Show Alone, Close Split) or Split With ▸, Full Screen, and New Tab…. In a split each half has
+/// one (`workspace.tabs` left, `workspace.tabs.right`). Rules: PercolatorUI `WorkspacePresentation`.
 struct TabsMenu: View {
     let presentation: WorkspacePresentation
-    let subtitle: String
+    /// The half it titles; nil = the one pane.
+    let pane: SplitSide?
+    let subtitle: String?
     let actions: WorkspaceActions
     let newTab: () -> Void
     let confirmClose: (Surface) -> Void
+    /// Show Alone / Close Split: the split hides keeping that half's tab.
+    let closeSplit: (SplitSide) -> Void
 
     var body: some View {
         Menu {
             ForEach(presentation.sections) { section in
                 Section(Self.title(section.region)) {
                     ForEach(section.rows) { row in
-                        Button { Task { await actions.show(row.surface) } } label: {
+                        Button { actions.show(row.surface, in: pane) } label: {
                             Label(row.title, systemImage: row.menuSymbol)
                             if let detail = row.detail { Text(verbatim: detail) }
                         }
@@ -27,28 +33,42 @@ struct TabsMenu: View {
                 }
             }
             // Items carry no ids: a system menu drops them (UI tests find them by title).
-            if let row = presentation.titleRow {
+            if let row = presentation.titleRow(for: pane) {
                 PaneActions(row: row, presentation: presentation, actions: actions, confirmClose: confirmClose)
             }
             Section {
-                // Full screen and the local split come with their own issues (#1261): listed, not yet wired. An empty
-                // submenu isn't drawn, so Split With lists the tabs it will pair with.
-                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {}
-                    .disabled(true)
-                // A disabled submenu still opens (`.disabled` on it is ignored): its items are disabled.
-                Menu("Split With", systemImage: "rectangle.split.2x1") {
-                    ForEach(presentation.sections.flatMap(\.rows).filter { !$0.isShown }) { row in
-                        Button(row.title, systemImage: row.symbol) {}.disabled(true)
+                if presentation.split != nil, let pane {
+                    Button("Swap Sides", systemImage: "arrow.left.arrow.right") {
+                        actions.setSplit(presentation.splitSwapped())
+                    }
+                    // The left half's Show Alone would be Close Split.
+                    if pane == .right {
+                        Button("Show Alone", systemImage: "rectangle") { closeSplit(pane) }
+                    }
+                    Button("Close Split", systemImage: "xmark.rectangle") { closeSplit(.left) }
+                } else if presentation.canSplit {
+                    // An empty submenu isn't drawn: shown only with a tab to pair (`canSplit`).
+                    Menu("Split With", systemImage: "rectangle.split.2x1") {
+                        ForEach(presentation.splitCandidates) { row in
+                            Button(row.title, systemImage: row.symbol) {
+                                actions.setSplit(presentation.splitStarting(with: row.surface))
+                            }
+                        }
                     }
                 }
+                // Full screen comes with its own issue (#1261): listed, not yet wired.
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {}
+                    .disabled(true)
                 Button("New Tab…", systemImage: "plus", action: newTab)
             }
         } label: {
-            TitleLabel(row: presentation.titleRow, subtitle: subtitle, hasUnseen: presentation.hasUnseen)
+            TitleLabel(
+                row: presentation.titleRow(for: pane), subtitle: subtitle ?? "",
+                hasUnseen: presentation.hasUnseen && pane != .right)
         }
         .menuOrder(.fixed)
-        .accessibilityLabel(presentation.titleAccessibilityLabel)
-        .accessibilityIdentifier("workspace.tabs")
+        .accessibilityLabel(presentation.titleAccessibilityLabel(for: pane))
+        .accessibilityIdentifier(pane == .right ? "workspace.tabs.right" : "workspace.tabs")
     }
 
     static func title(_ region: LayoutRegion) -> LocalizedStringKey {

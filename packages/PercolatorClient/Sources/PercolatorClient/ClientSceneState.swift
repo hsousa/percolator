@@ -168,12 +168,15 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
     public var files: [String: FilesViewState]
     /// Whether simulator tabs draw the device's 2D frame (#351); one switch per window, default on.
     public var simulatorShowsFrame: Bool
+    /// iOS's local split per session (#1263), keyed like `selections`; the Mac ignores it. Empty splits are not stored.
+    public var splits: [String: SessionSplit]
 
     public init(
         selectedHost: HostRef? = nil, selectedSession: SessionID? = nil, selectedProject: ProjectID? = nil, selections: [String: SurfaceSelection] = [:],
         focus: [String: Surface] = [:], drafts: [String: String] = [:],
         draftAttachments: [String: ComposerAttachments] = [:], collapsedGroups: Set<String> = [],
-        collapsedProjectKeys: Set<String> = [], collapsedParentKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true
+        collapsedProjectKeys: Set<String> = [], collapsedParentKeys: Set<String> = [], files: [String: FilesViewState] = [:], simulatorShowsFrame: Bool = true,
+        splits: [String: SessionSplit] = [:]
     ) {
         self.selectedHost = selectedHost == .local ? nil : selectedHost
         self.selectedSession = selectedSession
@@ -188,11 +191,12 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         self.collapsedParentKeys = collapsedParentKeys
         self.files = files.filter { !$0.value.isEmpty }
         self.simulatorShowsFrame = simulatorShowsFrame
+        self.splits = splits.filter { !$0.value.isEmpty }
     }
 
     private enum CodingKeys: String, CodingKey {
         case selectedHost, selectedSession, selectedProject, selections, focus, drafts, draftAttachments, collapsedGroups, collapsedProjectKeys, collapsedParentKeys, files,
-             simulatorShowsFrame, history
+             simulatorShowsFrame, history, splits
     }
 
     /// Tolerant: any field may be missing (an older app version wrote the string); unknown keys (an older version's
@@ -220,6 +224,8 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         let files = (try? container.decodeIfPresent([String: TolerantFilesViewState].self, forKey: .files)) ?? nil
         self.files = (files ?? [:]).compactMapValues { entry in entry.state.flatMap { $0.isEmpty ? nil : $0 } }
         simulatorShowsFrame = (try? container.decodeIfPresent(Bool.self, forKey: .simulatorShowsFrame)) ?? true
+        let splits = (try? container.decodeIfPresent([String: TolerantSessionSplit].self, forKey: .splits)) ?? nil
+        self.splits = (splits ?? [:]).compactMapValues { entry in entry.split.flatMap { $0.isEmpty ? nil : $0 } }
     }
 
     public func selection(in session: Session) -> SurfaceSelection {
@@ -286,6 +292,15 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         draftAttachments[agent.description] = value.isEmpty ? nil : value
     }
 
+    // MARK: Split (#1263)
+
+    public func split(for session: SessionID) -> SessionSplit? { splits[session.description] }
+
+    /// An empty split is removed rather than kept.
+    public mutating func setSplit(_ split: SessionSplit, for session: SessionID) {
+        splits[session.description] = split.isEmpty ? nil : split
+    }
+
     // MARK: Files (#226)
 
     public func filesState(for session: SessionID) -> FilesViewState { files[session.description] ?? FilesViewState() }
@@ -309,6 +324,7 @@ public struct ClientSceneState: Codable, Equatable, Sendable {
         result.drafts = result.drafts.filter { keptAgents.contains($0.key) }
         result.draftAttachments = result.draftAttachments.filter { keptAgents.contains($0.key) }
         result.files = result.files.filter { keptKeys.contains($0.key) }
+        result.splits = result.splits.filter { keptKeys.contains($0.key) }
         return result
     }
 

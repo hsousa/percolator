@@ -44,6 +44,8 @@ public struct HarnessResponse: Equatable, Sendable {
 ///   an edit made on the phone); 400 bad body; 404 unknown id; 500 missing or unreadable
 /// - `POST /daemons/<id>/preview-open` (`FixturePreviewOpen` JSON) → 204 once the daemon opened the tab (#1173); 400 bad
 ///   body; 404 unknown id; 500 failed
+/// - `POST /daemons/<id>/layout` (`FixtureLayoutRead` JSON) → 200 `SessionLayout`: the session's daemon layout now
+///   (#1263: the iOS split leaves it untouched); 400 bad body; 404 unknown id; 500 failed
 /// - `POST /daemons/<id>/restart-when-idle` → 204 once the fixture's daemon drains holding new prompts (#1248: what a
 ///   paired device sees while its host waits to restart); 404 unknown id; 500 failed
 /// - `POST /simulators/<udid>/look` (`SimulatorLook` JSON) → 204 once the simulator shows 9:41 and that appearance
@@ -84,9 +86,11 @@ public struct HarnessRouter: Sendable {
             return await readFile(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "preview-open":
             return await openPreview(String(parts[1]), request.body)
+        case ("POST", 3, "daemons") where parts[2] == "layout":
+            return await layout(String(parts[1]), request.body)
         case ("POST", 3, "daemons") where parts[2] == "restart-when-idle":
             return await restartWhenIdle(String(parts[1]))
-        case (_, 3, "daemons") where ["prompt", "person-gate", "person-ask", "file", "preview-open", "restart-when-idle"].contains(parts[2]):
+        case (_, 3, "daemons") where ["prompt", "person-gate", "person-ask", "file", "preview-open", "layout", "restart-when-idle"].contains(parts[2]):
             return .error(405, "\(request.method) \(path)")
         case ("POST", 3, "simulators") where parts[2] == "look":
             return await look(String(parts[1]), request.body)
@@ -127,6 +131,22 @@ public struct HarnessRouter: Sendable {
         do {
             guard let content = try await fixtures.readFile(id, read) else { return .error(404, "no fixture \(id)") }
             return HarnessResponse(status: 200, body: try JSONEncoder().encode(content))
+        } catch {
+            return .error(500, String(describing: error))
+        }
+    }
+
+    private func layout(_ id: String, _ body: Data) async -> HarnessResponse {
+        let read: FixtureLayoutRead
+        do {
+            read = try JSONDecoder().decode(FixtureLayoutRead.self, from: body)
+        } catch {
+            return .error(400, "invalid layout JSON: \(error)")
+        }
+        if let problem = read.problem { return .error(400, problem) }
+        do {
+            guard let layout = try await fixtures.layout(id, read) else { return .error(404, "no fixture \(id)") }
+            return HarnessResponse(status: 200, body: try JSONEncoder().encode(layout))
         } catch {
             return .error(500, String(describing: error))
         }

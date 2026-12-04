@@ -42,6 +42,12 @@ public final class WorkspaceViewState {
     public var confirmingClose: TabCloseConfirmation?
     /// The window's review of the session's diff (#441: scope, Viewed, collapse, Wrap Lines); nil until its Diff tab shows.
     public var diffReview: DiffReviewState?
+    /// The split's right share while the divider is dragged (#1263); stored in `ClientSceneState` on release.
+    public var dragFraction: Double?
+    /// Where the nav bar's title area starts and the divider stands, in window points: the right half's title menu
+    /// starts at the divider.
+    public var titleAreaMinX = 0.0
+    public var dividerX = 0.0
 
     public init() {}
 }

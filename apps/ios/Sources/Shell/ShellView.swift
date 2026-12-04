@@ -135,7 +135,8 @@ struct ShellView: View {
             newWindowTarget = NewSceneRequest.target(of: activity)
             showNewWindowTarget()
         }
-        .onChange(of: sizeClass, initial: true) { _, size in width.isCompact = size != .regular }
+        // The window's width (#1263): the split's 900 pt threshold names window widths (Duo, iPad landscape).
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { width.window = $0 }
         // A `percolator(-dev)://pair` link opened from elsewhere: the pairing sheet confirms it (never pairs by itself).
         .onOpenURL { url in
             showPairing()
@@ -312,7 +313,8 @@ struct ShellView: View {
                 // the session's in `memory`.
                 SessionWorkspace(
                     session: session, host: host, scope: app.scopes?.scope(for: host.ref), drafts: drafts,
-                    testAttachFile: app.testAttachFile, scene: $scene, memory: memory, textOptions: app.previewTextOptions)
+                    testAttachFile: app.testAttachFile, scene: $scene, memory: memory, textOptions: app.previewTextOptions,
+                    width: width)
                     // The editor's Go to Line button (#1173): the palette on `:`.
                     .environment(\.editorGoToLine, { openGoToLine() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.

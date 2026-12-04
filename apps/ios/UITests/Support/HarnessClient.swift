@@ -155,6 +155,24 @@ struct HarnessClient {
         _ = try await send(request, expecting: 204)
     }
 
+    /// `session`'s daemon layout's collapse and fractions now (#1263: what the iOS split must leave as the Mac had it).
+    func layoutChrome(_ fixture: Fixture, session: String) async throws -> LayoutChrome {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/layout"))
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["session": session])
+        request.timeoutInterval = 30
+        let data = try await send(request, expecting: 200)
+        return try JSONDecoder().decode(LayoutChrome.self, from: data)
+    }
+
+    /// The part of a `SessionLayout` the Mac's columns read (the runner doesn't link the Protocol package).
+    struct LayoutChrome: Decodable, Equatable {
+        var sideCollapsed: Bool?
+        var bottomCollapsed: Bool?
+        var sideFraction: Double?
+        var bottomFraction: Double?
+    }
+
     /// A file of the fixture's `project` repo as on the Mac's disk now (#1173: an edit made on the phone, autosaved).
     func readFile(_ fixture: Fixture, project: String, path: String) async throws -> String {
         struct Content: Decodable { var text: String }

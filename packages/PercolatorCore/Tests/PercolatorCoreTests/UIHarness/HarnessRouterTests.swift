@@ -50,6 +50,14 @@ private actor FakeFixtures: FixtureProvider {
         return known.contains(id) ? FixtureFileContent(text: "# demo\nhello") : nil
     }
 
+    var layoutReads: [(String, FixtureLayoutRead)] = []
+
+    func layout(_ id: String, _ read: FixtureLayoutRead) async throws -> SessionLayout? {
+        layoutReads.append((id, read))
+        if let failure { throw failure }
+        return known.contains(id) ? SessionLayout(main: [.diff], sideFraction: 0.3, sideCollapsed: true) : nil
+    }
+
     var previews: [(String, FixturePreviewOpen)] = []
 
     func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool {
@@ -329,6 +337,25 @@ private struct Boom: Error, CustomStringConvertible {
         }
         await fixtures.fail(with: Boom())
         #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/preview-open", body: body)).status == 500)
+    }
+
+    /// #1263: a session's daemon layout as a local client reads it (the iOS split must leave it untouched).
+    @Test func layoutReadsASessionsDaemonLayout() async throws {
+        let fixtures = FakeFixtures()
+        let body = Data(#"{"session":"ui-f1:s1"}"#.utf8)
+        let router = HarnessRouter(fixtures: fixtures)
+        let response = await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/layout", body: body))
+        #expect(response.status == 200)
+        let layout = try JSONDecoder().decode(SessionLayout.self, from: response.body)
+        #expect(layout.sideCollapsed && layout.sideFraction == 0.3 && layout.main == [.diff])
+        #expect(await fixtures.layoutReads.map(\.1) == [FixtureLayoutRead(session: "ui-f1:s1")])
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/nope/layout", body: body)).status == 404)
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/layout")).status == 405)
+        for bad in ["", #"{"session":"nohost"}"#] {
+            #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/layout", body: Data(bad.utf8))).status == 400)
+        }
+        await fixtures.fail(with: Boom())
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/layout", body: body)).status == 500)
     }
 
     /// #1141: `person-gate` restarts the fixture gated (204), `person-ask` returns the asker's outcome (200).

@@ -1,0 +1,2 @@
+NEW ios: Split any two tabs side by side with Split With in the title menu or the split button, drag the divider to resize it or fling it shut; the split is this device's own and never changes the Mac's layout. Wide screens split by default and a revealed tab opens beside the agent. (#1263)
+INTERNAL mac: Shared workspace and scene-state code for the iOS local split (no visible Mac change). (#1263)

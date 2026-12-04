@@ -5,12 +5,13 @@ import SwiftUI
 
 /// Turns the workspace's intents into daemon calls (#435): every tab change goes out as `layout.apply` (terminals via
 /// `terminal.open`/`terminal.close`) and the view redraws from the next `session.upserted`; nothing is applied locally.
-/// Selection and focus are this device's (`ClientSceneState`). A refusal shows in the workspace's alert.
+/// Selection, focus and the split (#1263) are this device's (`ClientSceneState`): showing a tab or changing the split never
+/// writes the daemon layout, so the Mac's stays as it was. A refusal shows in the workspace's alert.
 @MainActor
 struct WorkspaceActions {
     let store: DaemonStore
     let session: Session
-    let isCompact: Bool
+    let width: WorkspaceWidth
     @Binding var scene: ClientSceneState
     @Binding var lastSecondary: LayoutRegion?
     @Binding var errorMessage: String?
@@ -18,15 +19,34 @@ struct WorkspaceActions {
     /// The store's current copy: another client may have changed the layout since the view's.
     private var layout: SessionLayout { (store.session(session.id) ?? session).effectiveLayout }
 
-    /// Shows an open tab: reveals its collapsed region first at regular width, then selects and focuses it.
-    func show(_ surface: Surface) async {
-        var target = store.session(session.id) ?? session
-        let ops = WorkspacePresentation.showOps(surface, in: target.effectiveLayout, isCompact: isCompact)
-        if !ops.isEmpty {
-            guard let updated = await apply(ops) else { return }
-            target = updated
+    /// Shows an open tab, in `pane` while a split shows (its title menu's row; the other half's tab swaps over), else in
+    /// the split's right half when it isn't on screen (a link, a jump), else as the one pane's: selected and focused.
+    func show(_ surface: Surface, in pane: SplitSide? = nil) {
+        let target = store.session(session.id) ?? session
+        let presentation = presentation(of: target)
+        if let pane, let next = presentation.splitShowing(surface, in: pane) {
+            scene.setSplit(next, for: session.id)
+        } else if pane == nil, let next = presentation.splitPlacing(surface) {
+            scene.setSplit(next, for: session.id)
         }
         select(surface, in: target)
+    }
+
+    /// This session as the workspace presents it now: what the split rules read.
+    func presentation(of target: Session? = nil) -> WorkspacePresentation {
+        let target = target ?? store.session(session.id) ?? session
+        return WorkspacePresentation(
+            session: target, selection: scene.selections[target.id.description] ?? SurfaceSelection(),
+            focus: scene.focus(in: target), lastSecondary: lastSecondary, unseen: [], split: scene.split(for: target.id),
+            width: width)
+    }
+
+    /// Stores a split change (nil = none), focusing `focus` (the tab kept alone when the split closes).
+    func setSplit(_ split: SessionSplit?, focus: Surface? = nil) {
+        guard let split else { return }
+        scene.setSplit(split, for: session.id)
+        let target = store.session(session.id) ?? session
+        if let focus { scene.setFocus(focus, in: target) }
     }
 
     /// Shows and focuses `agent`'s tab for a transcript jump (#1085, `WorkspacePresentation.agentJumpOps`): a closed one
@@ -36,7 +56,7 @@ struct WorkspaceActions {
     func openAgentTab(_ agent: AgentID) async -> Bool {
         var target = store.session(session.id) ?? session
         guard let ops = WorkspacePresentation.agentJumpOps(
-            agent, in: target.effectiveLayout, isCompact: isCompact, isArchived: target.status == .archived) else {
+            agent, in: target.effectiveLayout, isArchived: target.status == .archived) else {
             errorMessage = String(localized: "Restore \(target.name) to open that agent's tab.")
             return false
         }
@@ -44,7 +64,7 @@ struct WorkspaceActions {
             guard let updated = await apply(ops) else { return false }
             target = updated
         }
-        select(.agent(agent), in: target)
+        place(.agent(agent), in: target)
         return true
     }
 
@@ -56,7 +76,7 @@ struct WorkspaceActions {
         var target = store.session(session.id) ?? session
         // An archived session's layout can't change: only a Tasks tab that shows is selected, else the workspace says why.
         guard let ops = WorkspacePresentation.openOps(
-            surface, in: target.effectiveLayout, isCompact: isCompact, isArchived: target.status == .archived) else {
+            surface, in: target.effectiveLayout, isArchived: target.status == .archived) else {
             errorMessage = String(localized: "Restore \(target.name) to open its tasks.")
             return
         }
@@ -66,7 +86,7 @@ struct WorkspaceActions {
             target = updated
         }
         if let key { model.select(key) }
-        select(surface, in: target)
+        place(surface, in: target)
     }
 
     func apply(_ ops: [LayoutOp]) async -> Session? {
@@ -102,7 +122,7 @@ struct WorkspaceActions {
         let before = layout
         if let surface = kind.surface {
             guard let updated = await apply(kind.openOps(in: region, layout: before)) else { return }
-            select(surface, in: updated)
+            place(surface, in: updated)
             return
         }
         if kind == .simulator {
@@ -117,9 +137,7 @@ struct WorkspaceActions {
             let info = try await store.openTerminal(session: session.id)
             let surface = Surface.terminal(info.id)
             // The tab may not be in the mirror yet: remembered, resolved on read.
-            scene.rememberSelection(surface, in: region, session: session.id)
-            scene.rememberFocus(surface, in: session.id)
-            if region != .main { lastSecondary = region }
+            remember(surface, in: region)
             let ops = NewTabKind.placeTerminalOps(surface, in: region, layout: before)
             if !ops.isEmpty { _ = try await store.applyLayout(ops, to: session.id) }
         } catch {
@@ -146,9 +164,7 @@ struct WorkspaceActions {
     private func openNewTab(in region: LayoutRegion, _ open: () async throws -> Surface) async {
         do {
             let surface = try await open()
-            scene.rememberSelection(surface, in: region, session: session.id)
-            scene.rememberFocus(surface, in: session.id)
-            if region != .main { lastSecondary = region }
+            remember(surface, in: region)
             if region != .main, layout.isCollapsed(region) {
                 _ = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
             }
@@ -164,11 +180,11 @@ struct WorkspaceActions {
         do {
             let tab = try await store.openPreviewTab(session: session.id, path: path, region: nil)
             let surface = Surface.preview(tab.id)
+            let wasOpen = before.region(of: surface) != nil
             let region = before.region(of: surface) ?? before.openingRegion(for: surface)
-            scene.rememberSelection(surface, in: region, session: session.id)
-            scene.rememberFocus(surface, in: session.id)
-            if region != .main { lastSecondary = region }
-            if region != .main, layout.isCollapsed(region) {
+            remember(surface, in: region)
+            // A new tab shows its region as one opened on the Mac would; showing an open one changes nothing there.
+            if !wasOpen, region != .main, layout.isCollapsed(region) {
                 _ = try await store.applyLayout(.setCollapsed(region, false), to: session.id)
             }
         } catch {
@@ -176,8 +192,19 @@ struct WorkspaceActions {
         }
     }
 
-    func toggleSecondary(show: Bool) async {
-        _ = await apply(WorkspacePresentation.secondaryToggleOps(show: show, in: layout))
+    /// A tab opened here: shown where `show` puts it (a split's right half, else the one pane).
+    private func place(_ surface: Surface, in target: Session) {
+        if let next = presentation(of: target).splitPlacing(surface) { scene.setSplit(next, for: session.id) }
+        select(surface, in: target)
+    }
+
+    /// A tab the daemon is about to add (the mirror may not have it yet): selected, focused and, while a split shows,
+    /// stored as its right half; all resolved on read.
+    private func remember(_ surface: Surface, in region: LayoutRegion) {
+        if let next = presentation().splitPlacing(surface) { scene.setSplit(next, for: session.id) }
+        scene.rememberSelection(surface, in: region, session: session.id)
+        scene.rememberFocus(surface, in: session.id)
+        if region != .main { lastSecondary = region }
     }
 
     private func select(_ surface: Surface, in session: Session) {

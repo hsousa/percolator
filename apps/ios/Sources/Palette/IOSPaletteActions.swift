@@ -62,7 +62,7 @@ import UIKit
     func workspace(_ session: Session, on connection: HostConnection) -> WorkspaceActions {
         let state = Bindable(memory.workspace(for: session.id))
         return WorkspaceActions(
-            store: connection.store, session: session, isCompact: width.isCompact, scene: $scene,
+            store: connection.store, session: session, width: width.value, scene: $scene,
             lastSecondary: state.lastSecondary, errorMessage: state.errorMessage)
     }
 
@@ -73,7 +73,7 @@ import UIKit
         let layout = target.effectiveLayout
         Task {
             if let surface = kind.surface, layout.region(of: surface) != nil {
-                await actions.show(surface)
+                actions.show(surface)
             } else {
                 await actions.open(kind, in: kind.openingRegion(in: layout))
             }
@@ -96,9 +96,13 @@ import UIKit
     }
 }
 
-/// The scene's width class, read by palette actions when they run.
-@MainActor final class SceneWidth {
-    var isCompact = true
+/// The scene's widths (#1263: the window's from the shell, the workspace's from `SessionWorkspace`), read by palette
+/// actions when they run and by the workspace's split.
+@MainActor @Observable final class SceneWidth {
+    var window = 0.0
+    var workspace = 0.0
+
+    var value: WorkspaceWidth { WorkspaceWidth(window: window, workspace: workspace) }
 }
 
 /// The built-in plugins' reads (#1082) from this device's host stores.

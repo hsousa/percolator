@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// What the harness's HTTP routes drive (a fake in tests).
 public protocol FixtureProvider: Sendable {
@@ -13,6 +14,8 @@ public protocol FixtureProvider: Sendable {
     func readFile(_ id: String, _ read: FixtureFileRead) async throws -> FixtureFileContent?
     /// Opens a file's preview tab in a session (#1173); false when no running fixture has that id.
     func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool
+    /// A session's daemon layout (#1263); nil when no running fixture has that id.
+    func layout(_ id: String, _ read: FixtureLayoutRead) async throws -> SessionLayout?
     /// Restarts the fixture's daemon with the person-only gate on (#1141); false when no running fixture has that id.
     func personGate(_ id: String) async throws -> Bool
     /// A plain local client asks for a person-only change (#1141); nil when no running fixture has that id.
@@ -94,6 +97,11 @@ public actor FixtureFleet: FixtureProvider {
     public func readFile(_ id: String, _ read: FixtureFileRead) async throws -> FixtureFileContent? {
         guard let daemon = daemons[id] else { return nil }
         return try await daemon.readFile(read)
+    }
+
+    public func layout(_ id: String, _ read: FixtureLayoutRead) async throws -> SessionLayout? {
+        guard let daemon = daemons[id] else { return nil }
+        return try await daemon.layout(read)
     }
 
     public func openPreview(_ id: String, _ open: FixturePreviewOpen) async throws -> Bool {

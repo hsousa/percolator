@@ -143,6 +143,23 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #1263: a session's daemon layout as a local client reads it; an unknown session throws, an unknown fixture has none.
+    @Test func aSessionsLayoutReadsThroughTheFleet() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        let session = try #require(info.sessions.first).id
+        let layout = try #require(try await fleet.layout(info.id, FixtureLayoutRead(session: session)))
+        #expect(!layout.main.isEmpty)
+        #expect(try await fleet.layout("nope", FixtureLayoutRead(session: session)) == nil)
+        await #expect(throws: FixtureError.self) { try await fleet.layout(info.id, FixtureLayoutRead(session: "bad")) }
+        await #expect(throws: FixtureError.self) {
+            try await fleet.layout(info.id, FixtureLayoutRead(session: "\(info.hostID):missing"))
+        }
+        #expect(await fleet.stop(info.id))
+    }
+
     /// #1248: the fixture's daemon accepts a holding restart when idle (an idle one stops at once: no launchd here).
     @Test func aRestartWhenIdleReachesTheFixturesDaemon() async throws {
         let temp = try TempDir()

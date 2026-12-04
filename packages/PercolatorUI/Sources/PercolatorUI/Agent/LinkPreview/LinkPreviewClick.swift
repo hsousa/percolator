@@ -131,7 +131,7 @@ struct LinkPreviewsModifier: ViewModifier {
                 .popover(
                     isPresented: isPresented,
                     attachmentAnchor: .rect(.rect(CGRect(origin: state.anchor, size: CGSize(width: 1, height: 1)))),
-                    arrowEdge: .bottom
+                    opening: .bottom
                 ) {
                     if let presented = state.presented {
                         LinkPreviewCard(

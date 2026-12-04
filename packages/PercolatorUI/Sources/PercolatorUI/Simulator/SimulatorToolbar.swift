@@ -75,7 +75,7 @@ struct SimulatorToolbar: View {
                         withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { controls = controls.toggledByButton }
                     }
                     .accessibilityValue(Text(verbatim: controls.accessibilityValue))
-                    .popover(isPresented: popoverPresented, arrowEdge: .bottom) { controlsPopover }
+                    .popover(isPresented: popoverPresented, opening: .bottom) { controlsPopover }
                     // The intent is one-shot: whatever leaves `.pinned` (unpin, button, device gone) drops a setter-less one.
                     .onChange(of: controls) { _, new in if new != .pinned { pinRequested = false } }
                 }
@@ -137,7 +137,7 @@ struct SimulatorToolbar: View {
         .help(compact ? Text(verbatim: Self.fullName(label)) : Text("Choose Simulator", bundle: #bundle))
         .accessibilityLabel(Text(verbatim: Self.deviceAccessibilityLabel(label)))
         .accessibilityIdentifier("simulator-device-button")
-        .popover(isPresented: $showsPicker, arrowEdge: .bottom) {
+        .popover(isPresented: $showsPicker, opening: .bottom) {
             SimulatorDevicePicker(sections: sections, current: current, actions: actions) {
                 if erase.request(popoverShown: showsPicker) { onConfirmErase() }
             }

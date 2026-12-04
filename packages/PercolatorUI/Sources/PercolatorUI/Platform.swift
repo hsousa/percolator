@@ -125,6 +125,23 @@ typealias UnitRGB = (red: Double, green: Double, blue: Double)
     }
 }
 
+/// The `arrowEdge` that opens a popover on a given side of its anchor (#1212). macOS `arrowEdge` is the anchor's edge
+/// the popover attaches to (`.top` = above); iOS it is the popover's edge the arrow sits on (`.top` = below).
+enum PopoverSide {
+    static func arrowEdge(opening side: Edge) -> Edge {
+        #if os(macOS)
+        side
+        #else
+        switch side {
+        case .top: .bottom
+        case .bottom: .top
+        case .leading: .trailing
+        case .trailing: .leading
+        }
+        #endif
+    }
+}
+
 /// Styles one platform lacks, mapped to the nearest the other has, so a shared view builds for both.
 extension View {
     /// macOS `.link` (accent text, pointing hand); iOS has no link button style: `.borderless` (accent text).
@@ -136,15 +153,18 @@ extension View {
         #endif
     }
 
-    /// A popover that opens above its anchor (a control at the bottom of the window, like the composer's). The edges
-    /// mean opposite things: macOS `arrowEdge` is the anchor's edge the popover attaches to, iOS the popover's edge
-    /// the arrow sits on (`.top` there opens it below the anchor, squeezed against the screen's bottom). iOS keeps it a
-    /// popover at compact width, never a sheet.
-    @ViewBuilder func popoverAbove(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
+    /// A popover that opens on `side` of its anchor (`.top` = above it). Shared views never pass a raw `arrowEdge`:
+    /// its meaning flips between platforms (`PopoverSide.arrowEdge`), so one edge opens a bar's popover off-screen or
+    /// squeezed on the other. iOS keeps it a popover at compact width, never a sheet.
+    @ViewBuilder func popover(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds),
+                              opening side: Edge, @ViewBuilder content: @escaping () -> some View) -> some View {
         #if os(macOS)
-        popover(isPresented: isPresented, arrowEdge: .top, content: content)
+        popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: PopoverSide.arrowEdge(opening: side),
+                content: content)
         #else
-        popover(isPresented: isPresented, arrowEdge: .bottom) { content().presentationCompactAdaptation(.popover) }
+        popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: PopoverSide.arrowEdge(opening: side)) {
+            content().presentationCompactAdaptation(.popover)
+        }
         #endif
     }
 

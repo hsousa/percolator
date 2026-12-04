@@ -86,7 +86,7 @@ struct AccountUsageRow: View {
         Button { showsPopover = true } label: { line }
             .buttonStyle(.plain)
             .help(Text(verbatim: AccountUsageRowText.help(row)))
-            .popover(isPresented: $showsPopover, arrowEdge: .trailing) { AccountUsagePopover(row: row) }
+            .popover(isPresented: $showsPopover, opening: .trailing) { AccountUsagePopover(row: row) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: AccountUsageRowText.label(row)))
             .accessibilityValue(Text(verbatim: AccountUsageRowText.value(row)))

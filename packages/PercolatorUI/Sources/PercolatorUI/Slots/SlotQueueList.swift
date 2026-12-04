@@ -115,7 +115,7 @@ public struct SlotQueueList<Detail: View>: View {
             onRunNext: finished ? nil : onRunNext, onCancel: finished ? nil : onCancel,
             onOpen: detail != nil ? { openJob = $0.id } : onOpen
         )
-        .popover(isPresented: presented(entry.id), arrowEdge: .trailing) {
+        .popover(isPresented: presented(entry.id), opening: .trailing) {
             if let detail { detail(entry.job) }
         }
     }

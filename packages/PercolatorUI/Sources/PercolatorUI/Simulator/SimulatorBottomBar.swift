@@ -109,7 +109,7 @@ struct SimulatorBottomBar: View {
                         showsHinge.toggle()
                     }
                     .accessibilityValue(showsHinge ? Text(verbatim: "shown") : Text(verbatim: "hidden"))
-                    .popover(isPresented: $showsHinge, arrowEdge: .top) {
+                    .popover(isPresented: $showsHinge, opening: .top) {
                         SimulatorHingeControl(model: hinge, hinge: state.hinge, enabled: enabled, fold: actions.fold)
                             .padding(Spacing.l)
                     }

@@ -1,0 +1,1 @@
+FIXED: Claude settings: a session whose checkout's Claude files aren't approved now says so and can approve them. (#1271)

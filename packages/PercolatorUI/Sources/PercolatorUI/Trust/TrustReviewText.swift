@@ -43,13 +43,41 @@ public enum TrustReviewText {
         case (.commands, false):
             String(localized: "This repo asks Percolator to run the following. Percolator ignores them until you approve.", bundle: #bundle)
         case (.files, true):
-            String(localized: "This repo's \(claude) settings changed since you approved them. \(claude) Code runs without them until you review them again.", bundle: #bundle)
+            // One localized literal: a split key would change the string catalog entry.
+            // swiftlint:disable:next line_length
+            String(localized: "This repo's \(claude) settings changed since you approved them. Until you review them again, \(claude) Code runs without the project's settings, CLAUDE.md and slash commands.", bundle: #bundle)
         case (.files, false):
-            String(localized: "This repo commits \(claude) Code settings that run on their own. \(claude) Code runs without them until you approve.", bundle: #bundle)
+            // One localized literal: a split key would change the string catalog entry.
+            // swiftlint:disable:next line_length
+            String(localized: "This repo commits \(claude) Code settings that run on their own. Until you approve, \(claude) Code runs without the project's settings, CLAUDE.md and slash commands.", bundle: #bundle)
         case (.both, true):
             String(localized: "What this repo asks for changed since you approved it. Percolator ignores it until you review it again.", bundle: #bundle)
         case (.both, false):
             String(localized: "This repo asks Percolator to run commands and commits \(claude) Code settings. Percolator ignores them until you approve.", bundle: #bundle)
+        }
+    }
+
+    /// The one-line notice above a session (#1271): what is ignored and what that costs. A session's status judges its own
+    /// workspace's Claude files, so the files' cost (no project settings, CLAUDE.md or slash commands for Claude Code) is
+    /// named whenever they are part of what waits for review.
+    public static func banner(_ status: ProjectTrustStatus) -> String {
+        let subject = subject(of: status.items)
+        let changed = status.state == .changed
+        let count = status.items.count { !$0.isClaudeFile }
+        switch subject {
+        case .commands:
+            if changed {
+                return String(localized: "This repo's commands changed since you approved them. They are ignored until you review them again.", bundle: #bundle)
+            }
+            return count == 1
+                ? String(localized: "This repo wants to run 1 command. It is ignored until you approve it.", bundle: #bundle)
+                : String(localized: "This repo wants to run \(count) commands. They are ignored until you approve them.", bundle: #bundle)
+        case .files, .both:
+            return changed
+                // One localized literal: a split key would change the string catalog entry.
+                // swiftlint:disable:next line_length
+                ? String(localized: "This checkout's \(claude) settings changed since you approved them. \(claude) Code runs without the project's settings, CLAUDE.md and slash commands until you review them.", bundle: #bundle)
+                : String(localized: "\(claude) Code runs without this checkout's project settings, CLAUDE.md and slash commands until you approve its \(claude) settings.", bundle: #bundle)
         }
     }
 

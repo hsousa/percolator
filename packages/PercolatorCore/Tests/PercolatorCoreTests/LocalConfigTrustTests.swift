@@ -9,7 +9,7 @@ import Testing
     static let codex: ProviderID = "codex"
 
     static func trust(_ f: ManagerFixture, _ project: Project) async throws -> ProjectTrustStatus {
-        try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
     }
 
     /// Writes the local file as an agent or a hand edit would (not through the daemon) and lets the watcher's refresh run.

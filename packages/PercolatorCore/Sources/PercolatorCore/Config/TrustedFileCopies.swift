@@ -3,11 +3,11 @@ import PercolatorProtocol
 internal import PercolatorStore
 
 /// The approved versions of a project's Claude project files (#744), so a review of a changed file can show what changed.
-/// The list of the files an approval covered (by item value) and the `Project.trustedConfigHash` it was recorded for is
-/// a database row (`trustedFiles`, by project); each kept file is a `<sha256 hex>` copy in the daemon's project folder
+/// The list of the files an approval covered (by item value) and the approval it was recorded for (`binding` of
+/// `Project.trustedClaudeFiles`, #1271) is a database row (`trustedFiles`, by project); each kept file is a `<sha256 hex>` copy in the daemon's project folder
 /// (`<project dir>/trusted-files`, never the repo). Written on approval, deleted on revoke and on project removal; read
-/// only while the project's hash is the recorded one, so a failed or older write never passes for the current approval.
-/// Only an aid to review: trust is the hash.
+/// only while the project's approval is the recorded one, so a failed or older write never passes for the current one.
+/// Only an aid to review: trust is the approved items.
 /// Synchronous file work: callers on an actor run it in `BlockingIO`.
 struct TrustedFileCopies: Sendable {
     let directory: URL
@@ -19,6 +19,9 @@ struct TrustedFileCopies: Sendable {
         self.project = project
         self.database = database
     }
+
+    /// What a record of `items` (`Project.trustedClaudeFiles`) is bound to.
+    static func binding(_ items: [TrustItem]) -> String { ConfigLoader.hash(of: items) }
 
     /// Largest stored manifest read; a real one lists two files.
     static let maxManifestBytes = 64 * 1024
@@ -32,7 +35,7 @@ struct TrustedFileCopies: Sendable {
             var kept: Bool
         }
 
-        /// The shared gate hash this approval pinned (`Project.trustedConfigHash`); nil when it pinned none.
+        /// The approval it was recorded for (`binding` of the approved items; before #1271 the shared gate hash).
         var trustHash: String?
         var files: [Entry]
     }

@@ -26,7 +26,7 @@ private actor Seen {
     }
 
     private func trust(_ f: ManagerFixture, _ project: Project) async throws -> ProjectTrustStatus {
-        try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
     }
 
     private func entry(_ name: String = "Kept", account: AccountID? = nil, provider: ProviderID? = nil) -> RememberedProjects.Entry {

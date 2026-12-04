@@ -1,8 +1,8 @@
 import Foundation
 
 extension CodingUserInfoKey {
-    /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248) and
-    /// `trustedLocalHash` (#517). Never set on the wire.
+    /// `true` makes `Project.encode` write its persistence-only fields: the legacy `tint`/`agentDefaults` (#248),
+    /// `trustedLocalHash` (#517) and `trustedClaudeFiles` (#1271). Never set on the wire.
     public static let persistsLegacyProjectSettings = CodingUserInfoKey(rawValue: "persistsLegacyProjectSettings")!
 }
 
@@ -18,6 +18,10 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// Hash of the untracked `.percolator.local.json`'s gated items the daemon last wrote or the person approved; its
     /// gated keys apply only while they still hash to this (#517). Persistence only: decoded, encoded only for the daemon's project row.
     public var trustedLocalHash: String?
+    /// The Claude project file items (`TrustItem.isClaudeFile`) the person last approved, from whichever workspace they
+    /// were reviewed in; an agent launches with the project's Claude files only while its workspace's are exactly these
+    /// (#518, #1271). Nil = never approved. Persistence only, like `trustedLocalHash`.
+    public var trustedClaudeFiles: [TrustItem]?
     /// Legacy, migration only (#248): a pre-44 stored project tint; decoded, never encoded. Clients read `settings?.effectiveTint`.
     public var tint: String?
     /// The account new sessions in this project start with; nil means the default account.
@@ -55,7 +59,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
-        planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil
+        planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil
     ) {
         self.id = id
         self.name = name
@@ -75,11 +79,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.xcode = xcode
         self.planApproval = planApproval
         self.uiTestsScreen = uiTestsScreen
+        self.trustedClaudeFiles = trustedClaudeFiles
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
+        case trustedClaudeFiles
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -108,9 +114,12 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil
         planApproval = (try? container.decodeIfPresent(PlanApproval.self, forKey: .planApproval)) ?? nil
         uiTestsScreen = (try? container.decodeIfPresent(Bool.self, forKey: .uiTestsScreen)) ?? nil
+        // Malformed reads nil: never approved (the safe reading).
+        trustedClaudeFiles = (try? container.decodeIfPresent([TrustItem].self, forKey: .trustedClaudeFiles)) ?? nil
     }
 
-    /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248) and `trustedLocalHash` (#517) unless the
+    /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
+    /// `trustedClaudeFiles` (#1271) unless the
     /// encoder's userInfo sets `persistsLegacyProjectSettings` (the daemon's project row writer).
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -118,6 +127,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
             try container.encodeIfPresent(tint, forKey: .tint)
             try container.encodeIfPresent(agentDefaults, forKey: .agentDefaults)
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
+            try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
         }
         try container.encode(id, forKey: .id)
         try container.encode(name, forKey: .name)

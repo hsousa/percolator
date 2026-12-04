@@ -122,7 +122,7 @@ actor AttemptLog {
             }
             let added = try await f.manager.addProject(path: f.repo.path)
             // A local file's `resolve` argv runs only once approved (#517): the person trusted it.
-            let trust = try await f.manager.projectTrust(ProjectTarget(projectID: added.id))
+            let trust = try await f.manager.projectTrust(ProjectTrustTarget(projectID: added.id))
             project = if trust.hash != nil {
                 try await f.manager.setProjectTrust(SetTrustParams(projectID: added.id, hash: trust.hash))
             } else {

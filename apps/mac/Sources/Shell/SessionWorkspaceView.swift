@@ -91,7 +91,7 @@ struct SessionWorkspaceView: View {
             transaction.disablesAnimations = true
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            TrustBanner(projectID: facts.projectID, scene: scene, host: host)
+            TrustBanner(projectID: facts.projectID, sessionID: facts.sessionID, scene: scene, host: host)
         }
         // One frosted layer behind the whole toolbar (#886), over every region's content: one layer blurs across the
         // regions' edges, where a layer per region stopped hard at the divider (a seam when the regions' content

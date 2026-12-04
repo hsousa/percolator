@@ -289,7 +289,7 @@ import PercolatorProtocol
             .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: "x")),
             .projectAdd(ProjectAddParams(path: rig.f.repo.path)),
             .hostBrowse(HostBrowseParams(path: "/")),
-            .projectTrust(ProjectTarget(projectID: project)),
+            .projectTrust(ProjectTrustTarget(projectID: project)),
             .projectSetTrust(SetTrustParams(projectID: project, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project, key: .tint, user: .remove)),

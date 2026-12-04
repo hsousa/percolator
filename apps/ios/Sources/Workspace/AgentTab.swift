@@ -53,6 +53,8 @@ struct AgentTab: View {
                         DaemonHoldingNotice(notice)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
+                    // The session's checkout's unapproved commands or Claude files, and what that costs (#1271).
+                    TrustNotice(scope: TrustScope(projectID: session.projectID, sessionID: session.id), trust: scope.trust)
                 }
                 .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
             }

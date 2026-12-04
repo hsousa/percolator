@@ -24,7 +24,7 @@ import Testing
     /// Approves whatever the project shows now.
     @discardableResult
     static func approve(_ f: ManagerFixture, _ project: Project) async throws -> Project {
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         return try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
     }
 
@@ -53,7 +53,7 @@ import Testing
         let file = try await Self.file(f, project, Self.settings)
         #expect(file.current.text == Self.changedText)
         #expect(file.approved == TrustFileVersion(exists: true, text: Self.approvedText))
-        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: project.id)).state == .changed)
+        #expect(try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id)).state == .changed)
     }
 
     @Test func aFileAddedAfterApprovalWasAbsentWhenApproved() async throws {
@@ -126,7 +126,7 @@ import Testing
         _ = try await f.manager.removeProject(project.id, removeWorktrees: false, force: true)
         #expect(!FileManager.default.fileExists(atPath: Self.copies(f, project).path))
         let readded = try await f.manager.addProject(path: f.repo.path)
-        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: readded.id)).state == .trusted)
+        #expect(try await f.manager.projectTrust(ProjectTrustTarget(projectID: readded.id)).state == .trusted)
         #expect(try await Self.file(f, readded, Self.settings).approved == nil)
     }
 
@@ -185,7 +185,7 @@ import Testing
         #expect(binary.exists && binary.text == nil && binary.unshownReason == "It isn't text, so it can't be shown.")
         // Approved past the shown limit: listed without a copy, so the next review explains instead of diffing.
         let approved = try await Self.approve(f, project)
-        #expect(approved.trustedConfigHash != nil)
+        #expect(approved.trustedClaudeFiles != nil)
         #expect(try await Self.file(f, project, Self.mcp).approved?.unshownReason != nil)
     }
 
@@ -208,8 +208,8 @@ import Testing
         // A file where the copies' folder goes: the copy fails, the approval doesn't.
         try "x".write(to: Self.copies(f, project), atomically: true, encoding: .utf8)
         let approved = try await Self.approve(f, project)
-        #expect(approved.trustedConfigHash != nil)
-        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: project.id)).state == .trusted)
+        #expect(approved.trustedClaudeFiles != nil)
+        #expect(try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id)).state == .trusted)
         #expect(try await Self.file(f, project, Self.settings).approved == nil)
     }
 
@@ -239,7 +239,7 @@ import Testing
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: blocker.appending(path: "keep"), withIntermediateDirectories: true)
         try await Self.approve(f, project)
-        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: project.id)).state == .trusted)
+        #expect(try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id)).state == .trusted)
         #expect(try await Self.file(f, project, Self.settings).approved?.text != Self.approvedText)
     }
 
@@ -255,7 +255,9 @@ import Testing
         #expect(try await Self.file(f, project, Self.settings).approved?.text == Self.approvedText)
     }
 
-    @Test func aRepinThatCantMoveTheCopyLeavesNoApprovedVersion() async throws {
+    /// The copies are bound to the Claude files' approval (#1271), which a mode re-pin of the shared hash never moves: no
+    /// write to the copies' record, so a record that can't be written loses nothing.
+    @Test func aRepinNeverRewritesTheCopiesRecord() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         try Self.write(f, Self.approvedText, Self.settings)
@@ -264,7 +266,6 @@ import Testing
         try await Self.approve(f, project)
         try f.database.blockWrites(to: .trustedFiles)
         _ = try await f.update(project, .permissionMode, shared: .set(.string("acceptEdits")))
-        // The record still names the old hash: unknown rather than wrongly current.
-        #expect(try await Self.file(f, project, Self.settings).approved == nil)
+        #expect(try await Self.file(f, project, Self.settings).approved?.text == Self.approvedText)
     }
 }

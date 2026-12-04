@@ -567,6 +567,7 @@ import Testing
         174: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         175: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         176: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        177: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -701,6 +702,7 @@ import Testing
         174: ["mac", "ios", "cli", "test", "tool"],
         175: ["mac", "ios", "cli", "test", "tool"],
         176: ["mac", "ios", "cli", "test", "tool"],
+        177: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -832,6 +834,7 @@ import Testing
         174: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         175: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         176: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        177: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -855,7 +858,7 @@ import Testing
             .hello(Hello(protocolVersion: 0, clientKind: .test)),
             .projectAdd(ProjectAddParams(path: "/")),
             .hostBrowse(HostBrowseParams(path: "/")),
-            .projectTrust(ProjectTarget(projectID: project.id)),
+            .projectTrust(ProjectTrustTarget(projectID: project.id)),
             .projectSetTrust(SetTrustParams(projectID: project.id, hash: nil)),
             .projectTrustFile(TrustFileParams(projectID: project.id, file: ".mcp.json")),
             .projectUpdateSetting(UpdateProjectSettingParams(projectID: project.id, key: .tint, user: .remove)),
@@ -1385,6 +1388,7 @@ import Testing
         174: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         175: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         176: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        177: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1587,5 +1591,6 @@ extension WireSurfaceTests {
         174: [64, 96, 96],
         175: [64, 96, 96],
         176: [64, 96, 96],
+        177: [64, 96, 96],
     ]
 }

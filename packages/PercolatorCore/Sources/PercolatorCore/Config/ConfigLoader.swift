@@ -23,15 +23,31 @@ public struct ConfigLoader: Sendable {
 
     /// What the gated layers ask to run, and whether it is honoured.
     public struct Trust: Sendable, Equatable {
-        /// Identifies exactly `items` (both gates); nil when there are none. What the person is shown and approves.
+        /// Identifies exactly `items` (every gate); nil when there are none. What the person is shown and approves.
         public var hash: String?
         public var items: [TrustItem]
-        /// True when there are items and both gates are honoured, so all of them were applied.
+        /// True when there are items and every gate is honoured, so all of them were applied.
         public var honoured: Bool
         /// `.percolator.json` and a local file git tracks: approved by `Project.trustedConfigHash`.
         public var shared: Gate
         /// An untracked local file: approved by `Project.trustedLocalHash` (the daemon's own write or the person, #517).
         public var local: Gate
+        /// The checkout's `.claude/settings.json`/`.mcp.json` (#518): approved by `Project.trustedClaudeFiles`, judged on the
+        /// workspace a launch runs in (#1271), never part of the shared hash.
+        public var claude: ClaudeGate
+    }
+
+    /// The Claude project files of one checkout and whether a launch there uses them.
+    public struct ClaudeGate: Sendable, Equatable {
+        public var items: [TrustItem]
+        /// No files, or the items are exactly the approved ones. A link, oversized or unreadable file still launches without
+        /// them (the launch also wants every item hashed).
+        public var honoured: Bool
+
+        init(items: [TrustItem], approved: [TrustItem]?) {
+            self.items = items
+            honoured = items.isEmpty || items == approved
+        }
     }
 
     /// One approval's items and whether they apply.
@@ -69,9 +85,11 @@ public struct ConfigLoader: Sendable {
     /// `userSettings` are always trusted. `userSettings` (`Project.userSettings`) sits after `.percolator.json` and before
     /// `.percolator.local.json`. A `userSettings` image icon must lie inside `userSettingsRoot` (the project folder, also for
     /// a project without repo layers); `layers` are the raw per-file configs this same read produced.
+    /// `approvedClaudeFiles` (`Project.trustedClaudeFiles`) gates the Claude files found in `claudeRoot` (the workspace a
+    /// status is asked for; nil = the repo root, else `userSettingsRoot`), separately from the config hash (#1271).
     public func loadWithTrust(
         repositoryRoot: URL?, localLayer: LocalLayer = .repo, approvedHash: String?, userSettings: ProjectUserSettings? = nil,
-        userSettingsRoot: URL? = nil
+        userSettingsRoot: URL? = nil, approvedClaudeFiles: [TrustItem]? = nil, claudeRoot: URL? = nil
     ) -> (config: ResolvedConfig, issues: [ConfigIssue], trust: Trust, layers: ConfigLayers) {
         var issues: [ConfigIssue] = []
         var fileIssues: [ConfigIssue] = []
@@ -105,14 +123,16 @@ public struct ConfigLoader: Sendable {
         func items(_ gate: LayerGate) -> [TrustItem] {
             layers.filter { $0.gate == gate }.flatMap { $0.config?.trustGatedItems(file: $0.name) ?? [] }
         }
-        // What `claude -p` loads from the project folder on its own (#518); the repo root, else the non-git project folder.
-        let claudeItems = (repositoryRoot ?? userSettingsRoot).map(ClaudeProjectFiles.items(root:)) ?? []
-        let shared = Gate(items: items(.shared) + claudeItems, approvedHash: approvedHash)
+        // What `claude -p` loads from its folder on its own (#518): the asked workspace, else the repo root, else the non-git
+        // project folder.
+        let claudeItems = (claudeRoot ?? repositoryRoot ?? userSettingsRoot).map(ClaudeProjectFiles.items(root:)) ?? []
+        let shared = Gate(items: items(.shared), approvedHash: approvedHash)
         let local = Gate(items: items(.local), approvedHash: approvedLocalHash)
-        let all = shared.items + local.items
+        let claude = ClaudeGate(items: claudeItems, approved: approvedClaudeFiles)
+        let all = shared.items + local.items + claude.items
         let trust = Trust(
-            hash: all.isEmpty ? nil : Self.hash(of: all), items: all, honoured: !all.isEmpty && shared.honoured && local.honoured,
-            shared: shared, local: local
+            hash: all.isEmpty ? nil : Self.hash(of: all), items: all,
+            honoured: !all.isEmpty && shared.honoured && local.honoured && claude.honoured, shared: shared, local: local, claude: claude
         )
         var merged = PercolatorConfig()
         for layer in layers {
@@ -163,7 +183,8 @@ public struct ConfigLoader: Sendable {
             issues: fileIssues, globalIssues: globalIssues
         )
         var resolved = ResolvedConfig(merged)
-        resolved.approvedClaudeProjectFiles = shared.honoured ? claudeItems : []
+        // A launch judges its own workspace against these (the Claude provider's launch).
+        resolved.approvedClaudeProjectFiles = approvedClaudeFiles ?? []
         return (resolved, issues, trust, raw)
     }
 

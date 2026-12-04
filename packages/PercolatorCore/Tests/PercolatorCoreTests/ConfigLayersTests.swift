@@ -191,7 +191,7 @@ import Testing
         #expect(await configs.config(for: git).tint == "#000003")
     }
 
-    /// A non-git project's `.claude/settings.json` is a trust item, approved by `trustedConfigHash` (#518).
+    /// A non-git project's `.claude/settings.json` is a trust item, approved by `trustedClaudeFiles` (#518, #1271).
     @Test func aNonGitProjectsClaudeFilesAreGatedByItsTrustHash() async throws {
         let f = try Fixture()
         defer { f.temp.remove() }
@@ -203,7 +203,7 @@ import Testing
         let status = await configs.trustStatus(for: project)
         #expect(status.state == .untrusted && status.items.map(\.file) == [".claude/settings.json"])
         #expect(await configs.config(for: project).approvedClaudeProjectFiles.isEmpty)
-        project.trustedConfigHash = status.hash
+        project.trustedClaudeFiles = status.items
         #expect(await configs.trustStatus(for: project).state == .trusted)
         #expect(await configs.config(for: project).approvedClaudeProjectFiles.count == 1)
     }

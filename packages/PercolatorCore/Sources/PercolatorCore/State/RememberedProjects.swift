@@ -26,12 +26,15 @@ actor RememberedProjects {
         var removedAt: Date
         /// `Project.trustedLocalHash` (#517).
         var trustedLocalHash: String?
+        /// `Project.trustedClaudeFiles` (#1271).
+        var trustedClaudeFiles: [TrustItem]?
 
         init(
             name: String, trustedConfigHash: String?, defaultAccountID: AccountID?, defaultProvider: ProviderID?, removedAt: Date,
-            trustedLocalHash: String? = nil
+            trustedLocalHash: String? = nil, trustedClaudeFiles: [TrustItem]? = nil
         ) {
             self.name = name
+            self.trustedClaudeFiles = trustedClaudeFiles
             self.trustedConfigHash = trustedConfigHash
             self.trustedLocalHash = trustedLocalHash
             self.defaultAccountID = defaultAccountID
@@ -39,7 +42,7 @@ actor RememberedProjects {
             self.removedAt = removedAt
         }
 
-        private enum CodingKeys: String, CodingKey { case name, trustedConfigHash, defaultAccountID, defaultProvider, removedAt, trustedLocalHash }
+        private enum CodingKeys: String, CodingKey { case name, trustedConfigHash, defaultAccountID, defaultProvider, removedAt, trustedLocalHash, trustedClaudeFiles }
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +52,7 @@ actor RememberedProjects {
             defaultProvider = try container.decodeIfPresent(String.self, forKey: .defaultProvider).map { ProviderID($0) }
             removedAt = try container.decode(Date.self, forKey: .removedAt)
             trustedLocalHash = try container.decodeIfPresent(String.self, forKey: .trustedLocalHash)
+            trustedClaudeFiles = try container.decodeIfPresent([TrustItem].self, forKey: .trustedClaudeFiles)
         }
 
         func encode(to encoder: any Encoder) throws {
@@ -59,6 +63,7 @@ actor RememberedProjects {
             try container.encodeIfPresent(defaultProvider?.rawValue, forKey: .defaultProvider)
             try container.encode(removedAt, forKey: .removedAt)
             try container.encodeIfPresent(trustedLocalHash, forKey: .trustedLocalHash)
+            try container.encodeIfPresent(trustedClaudeFiles, forKey: .trustedClaudeFiles)
         }
 
         /// Bounds that keep a hostile row from putting absurd values into a project.
@@ -67,6 +72,9 @@ actor RememberedProjects {
             return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name.utf8.count <= limit
                 && (trustedConfigHash?.utf8.count ?? 0) <= limit
                 && (trustedLocalHash?.utf8.count ?? 0) <= limit
+                && (trustedClaudeFiles.map { items in
+                    items.count <= TrustItem.claudeFiles.count && items.allSatisfy { $0.isClaudeFile && $0.value.utf8.count <= limit }
+                } ?? true)
                 && (defaultAccountID.map { !$0.isEmpty && $0.utf8.count <= limit } ?? true)
                 && (defaultProvider.map { !$0.rawValue.isEmpty && $0.rawValue.utf8.count <= limit } ?? true)
         }

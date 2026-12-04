@@ -9,6 +9,8 @@ struct TrustReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     let status: ProjectTrustStatus
     let changedWhileReviewing: Bool
+    /// The session whose workspace `status` judged (#1271): approval and file reads go to that checkout.
+    let sessionID: SessionID?
     let scene: SceneModel
     let host: HostScope
     @State private var isApproving = false
@@ -121,8 +123,8 @@ struct TrustReviewSheet: View {
                 Text(fingerprint).font(.caption.monospaced()).foregroundStyle(.tertiary)
             }
             if isOpen {
-                TrustFileView(file: file) { [trust = host.trust, projectID = status.projectID] in
-                    try await trust.file(file, of: projectID)
+                TrustFileView(file: file) { [trust = host.trust, projectID = status.projectID, sessionID] in
+                    try await trust.file(file, of: projectID, session: sessionID)
                 }
                 // A status refreshed in place (`changedWhileReviewing`) with a new value re-reads the file, so what is
                 // shown is never older than what the approve button names.
@@ -161,13 +163,14 @@ struct TrustReviewSheet: View {
         failure = nil
         Task {
             do {
-                switch try await host.trust.approve(status) {
+                switch try await host.trust.approve(status, session: sessionID) {
                 case .approved:
                     dismiss()
                 case .changedSinceShown:
                     // Show what the repo asks for now, in this same sheet, so nothing is approved unseen.
-                    if host.trust.needsReview(status.projectID), let fresh = host.trust.status(for: status.projectID) {
-                        scene.trustReview = SceneModel.TrustReview(status: fresh, changedWhileReviewing: true)
+                    let scope = TrustScope(projectID: status.projectID, sessionID: sessionID)
+                    if host.trust.needsReview(scope), let fresh = host.trust.status(for: scope) {
+                        scene.trustReview = SceneModel.TrustReview(status: fresh, changedWhileReviewing: true, sessionID: sessionID)
                         isApproving = false
                     } else {
                         dismiss()
@@ -179,5 +182,17 @@ struct TrustReviewSheet: View {
                 isApproving = false
             }
         }
+    }
+}
+
+extension SceneModel {
+    struct TrustReview: Identifiable {
+        /// What the person is shown, and therefore what an approval names.
+        let status: ProjectTrustStatus
+        /// The repo's commands changed while the person was reviewing an earlier version.
+        var changedWhileReviewing = false
+        /// The session whose workspace's Claude files `status` judged (#1271); nil = the project root.
+        var sessionID: SessionID?
+        var id: ProjectID { status.projectID }
     }
 }

@@ -62,7 +62,7 @@ import Testing
         try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".percolator.json", in: f.repo)
         let project = try await f.manager.addProject(path: f.repo.path)
         #expect(project.settings?[.permissionMode].sharedApplied == false)
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         // `setProjectTrust` refreshes the settings.
         let trusted = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
         #expect(trusted.settings?[.permissionMode] == ProjectSettingEntry(shared: .string("plan"), sharedApplied: true))

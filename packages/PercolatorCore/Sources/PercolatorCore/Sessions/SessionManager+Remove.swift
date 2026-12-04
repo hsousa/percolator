@@ -86,7 +86,8 @@ extension SessionManager {
             path: current.path,
             entry: RememberedProjects.Entry(
                 name: current.name, trustedConfigHash: current.trustedConfigHash, defaultAccountID: current.defaultAccountID,
-                defaultProvider: current.defaultProvider, removedAt: now(), trustedLocalHash: current.trustedLocalHash
+                defaultProvider: current.defaultProvider, removedAt: now(), trustedLocalHash: current.trustedLocalHash,
+                trustedClaudeFiles: current.trustedClaudeFiles
             ),
             caseInsensitive: caseInsensitive
         )
@@ -184,6 +185,7 @@ extension SessionManager {
         let name = entry.name
         let hash = entry.trustedConfigHash
         let localHash = entry.trustedLocalHash
+        let claudeFiles = entry.trustedClaudeFiles
         let storedAccount = account
         let storedProvider = provider
         if let hook = afterRestoreAccountCheck { await hook() }
@@ -192,6 +194,7 @@ extension SessionManager {
                 $0.name = name
                 $0.trustedConfigHash = hash
                 $0.trustedLocalHash = localHash
+                $0.trustedClaudeFiles = claudeFiles
                 $0.defaultAccountID = storedAccount
                 $0.defaultProvider = storedProvider
             }
@@ -206,6 +209,7 @@ extension SessionManager {
             _ = try? await store.updateProject(project.id) { if $0.defaultAccountID == id { $0.defaultAccountID = nil } }
         }
         await rememberedProjects.forget(path: root.path, caseInsensitive: caseInsensitive)
+        if let restored = await store.project(project.id) { await carryOverClaudeTrust(restored) }
     }
 
     /// `LiveWork`'s definition (running terminals, agents with a turn, background tasks, in sessions not archived) plus

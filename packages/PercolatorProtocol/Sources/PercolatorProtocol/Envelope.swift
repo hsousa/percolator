@@ -6,7 +6,7 @@ public enum Request: Sendable, Equatable {
     case projectAdd(ProjectAddParams)
     /// Added in 42 (#208). Result: .hostDirectory.
     case hostBrowse(HostBrowseParams)
-    case projectTrust(ProjectTarget)
+    case projectTrust(ProjectTrustTarget)
     case projectSetTrust(SetTrustParams)
     /// One Claude project file a trust review lists, now and as approved. Result: .trustFile. Added in 115 (#744).
     case projectTrustFile(TrustFileParams)
@@ -681,7 +681,7 @@ public enum Request: Sendable, Equatable {
         case "hello": .hello(try container.decode(Hello.self, forKey: key))
         case "project.add": .projectAdd(try container.decode(ProjectAddParams.self, forKey: key))
         case "host.browse": .hostBrowse(try container.decodeIfPresent(HostBrowseParams.self, forKey: key) ?? HostBrowseParams())
-        case "project.trust": .projectTrust(try container.decode(ProjectTarget.self, forKey: key))
+        case "project.trust": .projectTrust(try container.decode(ProjectTrustTarget.self, forKey: key))
         case "project.setTrust": .projectSetTrust(try container.decode(SetTrustParams.self, forKey: key))
         case "project.trustFile": .projectTrustFile(try container.decode(TrustFileParams.self, forKey: key))
         case "project.updateSetting": .projectUpdateSetting(try container.decode(UpdateProjectSettingParams.self, forKey: key))

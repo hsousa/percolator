@@ -68,6 +68,18 @@ public struct ProjectTarget: Codable, Hashable, Sendable {
     public init(projectID: ProjectID) { self.projectID = projectID }
 }
 
+/// `project.trust`: the project's trust as one checkout launches it. `sessionID` (added in 177, #1271) judges the Claude
+/// project files in that session's workspace (what its agents launch with) instead of the project root's; nil = the root.
+public struct ProjectTrustTarget: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var sessionID: SessionID?
+
+    public init(projectID: ProjectID, sessionID: SessionID? = nil) {
+        self.projectID = projectID
+        self.sessionID = sessionID
+    }
+}
+
 /// A project's trust state, evaluated from the repo's config files when asked.
 public struct ProjectTrustStatus: Codable, Hashable, Sendable {
     public var projectID: ProjectID
@@ -86,25 +98,30 @@ public struct ProjectTrustStatus: Codable, Hashable, Sendable {
 
 /// Approves (`hash` set) or revokes (`hash` nil) a project's repo-committed commands. An approval names the hash the person
 /// reviewed and is refused if the repo's commands no longer hash to it.
+/// `sessionID` (added in 177, #1271): approve what `project.trust` showed for that session's workspace.
 public struct SetTrustParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var hash: String?
+    public var sessionID: SessionID?
 
-    public init(projectID: ProjectID, hash: String?) {
+    public init(projectID: ProjectID, hash: String?, sessionID: SessionID? = nil) {
         self.projectID = projectID
         self.hash = hash
+        self.sessionID = sessionID
     }
 }
 
 /// `project.trustFile`: one of the Claude project files a trust review lists (`TrustItem.file`, e.g. `.claude/settings.json`).
-/// Added in 115 (#744).
+/// Added in 115 (#744). `sessionID` (added in 177, #1271): the file in that session's workspace instead of the root's.
 public struct TrustFileParams: Codable, Hashable, Sendable {
     public var projectID: ProjectID
     public var file: String
+    public var sessionID: SessionID?
 
-    public init(projectID: ProjectID, file: String) {
+    public init(projectID: ProjectID, file: String, sessionID: SessionID? = nil) {
         self.projectID = projectID
         self.file = file
+        self.sessionID = sessionID
     }
 }
 

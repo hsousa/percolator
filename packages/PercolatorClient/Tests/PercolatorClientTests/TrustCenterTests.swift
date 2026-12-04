@@ -161,4 +161,86 @@ import PercolatorProtocol
         await #expect(throws: ClientError.self) { try await trust.file(".mcp.json", of: Self.project.id) }
         await store.stop()
     }
+
+    // MARK: Session scopes (#1271)
+
+    nonisolated static let session = SessionID(host: project.id.host, local: "s1")
+    nonisolated static var scope: TrustScope { TrustScope(projectID: project.id, sessionID: session) }
+
+    /// A session's status is asked for its workspace and kept apart from the project root's.
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionScopeAsksForItsWorkspaceAndIsKeptApart() async {
+        let (trust, store, link) = await make { request in
+            if case .projectTrust(let target) = request, target.sessionID != nil { return .projectTrust(Self.status(.untrusted, hash: "ws")) }
+            return .projectTrust(Self.status(.noCommands, hash: nil))
+        }
+        await trust.refresh(Self.project.id)
+        await trust.refresh(Self.scope)
+        #expect(link.requests.contains(.projectTrust(ProjectTrustTarget(projectID: Self.project.id, sessionID: Self.session))))
+        #expect(!trust.needsReview(Self.project.id))
+        #expect(trust.needsReview(Self.scope))
+        #expect(trust.status(for: Self.scope)?.hash == "ws")
+        await store.stop()
+    }
+
+    /// Approving a session's review names its session, then refreshes the root's and the session's statuses.
+    @Test(.timeLimit(.minutes(1)))
+    func approvingForASessionSendsItAndRefreshesEveryScopeOfTheProject() async throws {
+        let approved = CallCounter()
+        let (trust, store, link) = await make { request in
+            switch request {
+            case .projectSetTrust:
+                approved.increment()
+                return .project(Self.project)
+            default: return .projectTrust(Self.status(approved.value > 0 ? .trusted : .untrusted, hash: "ws"))
+            }
+        }
+        await trust.refresh(Self.project.id)
+        await trust.refresh(Self.scope)
+        let outcome = try await trust.approve(Self.status(.untrusted, hash: "ws"), session: Self.session)
+        #expect(outcome == .approved)
+        #expect(link.requests.contains(.projectSetTrust(SetTrustParams(projectID: Self.project.id, hash: "ws", sessionID: Self.session))))
+        #expect(trust.status(for: Self.scope)?.state == .trusted)
+        #expect(trust.isTrusted(Self.project.id))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionsFileIsReadFromItsWorkspace() async throws {
+        let answer = TrustFile(file: ".mcp.json", current: TrustFileVersion(exists: true, text: "{}"), approved: nil)
+        let (trust, store, link) = await make { request in
+            if case .projectTrustFile = request { return .trustFile(answer) }
+            return .projectTrust(Self.status(.changed))
+        }
+        #expect(try await trust.file(".mcp.json", of: Self.project.id, session: Self.session) == answer)
+        #expect(link.requests.contains(.projectTrustFile(TrustFileParams(projectID: Self.project.id, file: ".mcp.json", sessionID: Self.session))))
+        await store.stop()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aRemovedProjectForgetsItsSessionScopes() async {
+        let (trust, store, _) = await make { _ in .projectTrust(Self.status(.untrusted)) }
+        await trust.refresh(Self.scope)
+        trust.forget(Self.project.id)
+        #expect(trust.status(for: Self.scope) == nil)
+        await store.stop()
+    }
+
+    /// Connecting or the window turning active re-reads every session scope shown so far, not only the projects.
+    @Test(.timeLimit(.minutes(1)))
+    func refreshAllReReadsTheSessionScopes() async {
+        let approved = CallCounter()
+        let (trust, store, _) = await make { request in
+            if case .projectTrust(let target) = request, target.sessionID != nil {
+                approved.increment()
+                return .projectTrust(Self.status(approved.value > 1 ? .trusted : .untrusted, hash: "ws"))
+            }
+            return .projectTrust(Self.status(.noCommands, hash: nil))
+        }
+        await trust.refresh(Self.scope)
+        #expect(trust.needsReview(Self.scope))
+        await trust.refreshAll()
+        #expect(trust.status(for: Self.scope)?.state == .trusted)
+        await store.stop()
+    }
 }

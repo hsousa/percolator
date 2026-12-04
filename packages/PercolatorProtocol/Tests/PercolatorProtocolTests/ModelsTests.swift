@@ -69,7 +69,7 @@ import Testing
         #expect(String(decoding: try encoder.encode(status), as: UTF8.self)
             == #"{"hash":"h","items":[{"file":".percolator.json","key":"terminals.build.command","value":"make"}],"projectID":"studio:p1","state":"changed"}"#)
         for envelope in [
-            Envelope.request(id: 1, .projectTrust(ProjectTarget(projectID: status.projectID))),
+            Envelope.request(id: 1, .projectTrust(ProjectTrustTarget(projectID: status.projectID))),
             .request(id: 2, .projectSetTrust(SetTrustParams(projectID: status.projectID, hash: "h"))),
             .request(id: 3, .projectSetTrust(SetTrustParams(projectID: status.projectID, hash: nil))),
             .response(id: 1, .projectTrust(status)),

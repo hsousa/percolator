@@ -27,9 +27,15 @@ struct ProjectConfigs: Sendable {
         var issues: [ConfigIssue]
     }
 
-    /// The project's trust, evaluated from the repo's files now.
-    func trustStatus(for project: Project) async -> ProjectTrustStatus {
-        Self.status(of: await resolve(project).trust, project: project)
+    /// The project's trust, evaluated from the repo's files now. `workspace` (a session's checkout, #1271) supplies the
+    /// Claude project files, as its agents' launches judge them; nil = the project root's.
+    func trustStatus(for project: Project, workspace: URL? = nil) async -> ProjectTrustStatus {
+        Self.status(of: await resolve(project, claudeRoot: workspace).trust, project: project)
+    }
+
+    /// One read with the Claude project files taken from `workspace` (nil = the project root).
+    func layers(for project: Project, workspace: URL?) async -> Read {
+        await resolve(project, claudeRoot: workspace)
     }
 
     /// The trust status a read's `trust` gives the project.
@@ -43,6 +49,7 @@ struct ProjectConfigs: Sendable {
             // `changed` when a gate that no longer holds was approved before; a gate never approved is `untrusted`.
             let changed = (!trust.shared.honoured && project.trustedConfigHash != nil)
                 || (!trust.local.honoured && project.trustedLocalHash != nil)
+                || (!trust.claude.honoured && project.trustedClaudeFiles != nil)
             state = changed ? .changed : .untrusted
         }
         return ProjectTrustStatus(projectID: project.id, state: state, hash: trust.hash, items: trust.items)
@@ -63,11 +70,12 @@ struct ProjectConfigs: Sendable {
         return .regular
     }
 
-    private func resolve(_ project: Project) async -> Read {
+    private func resolve(_ project: Project, claudeRoot: URL? = nil) async -> Read {
         let root = URL(fileURLWithPath: project.path, isDirectory: true)
         guard project.isGitRepository else {
             let result = loader.loadWithTrust(
-                repositoryRoot: nil, approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root
+                repositoryRoot: nil, approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root,
+                approvedClaudeFiles: project.trustedClaudeFiles, claudeRoot: claudeRoot
             )
             return Read(config: result.config, trust: result.trust, localTracked: false, layers: result.layers, issues: result.issues)
         }
@@ -81,7 +89,8 @@ struct ProjectConfigs: Sendable {
         }
         let result = loader.loadWithTrust(
             repositoryRoot: root, localLayer: tracked ? .repo : .person(approvedHash: project.trustedLocalHash),
-            approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root
+            approvedHash: project.trustedConfigHash, userSettings: project.userSettings, userSettingsRoot: root,
+            approvedClaudeFiles: project.trustedClaudeFiles, claudeRoot: claudeRoot
         )
         return Read(config: result.config, trust: result.trust, localTracked: tracked, layers: result.layers, issues: result.issues)
     }

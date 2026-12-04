@@ -245,7 +245,9 @@
 ///     `childrenWouldLoseWork`, `ProtocolError.children` (`ArchiveChild`, `ArchiveChildLoss`) (all optional) (#1268)
 /// 176: `BrowserMenuItem.copy` (optional): Copy Link's text, copied by the viewer (#1228)
 public enum ProtocolVersion {
-    public static let current = 176
+/// 177: `project.trust` takes `ProjectTrustTarget` (`sessionID` optional); `SetTrustParams.sessionID`,
+///      `TrustFileParams.sessionID` (optional): trust judged on a session's workspace (#1271)
+    public static let current = 177
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

@@ -13,12 +13,12 @@ import Testing
         try GitFixture.write(#"{"agent": {"permissionMode": "plan"}}"#, to: ".percolator.json", in: f.repo)
         let project = try await f.manager.addProject(path: f.repo.path)
         guard approve else { return project }
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         return try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
     }
 
     static func trust(_ f: ManagerFixture, _ project: Project) async throws -> ProjectTrustStatus {
-        try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
     }
 
     @Test func sharingAGatedValueOnATrustedProjectRepinsTheHash() async throws {

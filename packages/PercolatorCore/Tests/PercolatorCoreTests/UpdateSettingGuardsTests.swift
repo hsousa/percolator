@@ -13,7 +13,7 @@ import Testing
     }
 
     static func approve(_ f: ManagerFixture, _ project: Project) async throws -> Project {
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         return try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
     }
 
@@ -88,7 +88,7 @@ import Testing
         let project = try await Self.approve(f, try await f.manager.addProject(path: f.repo.path))
         let old = try #require(project.trustedConfigHash)
         let updated = try await f.update(project, .permissionMode, user: .set(.string("acceptEdits")))
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         #expect(status.state == .trusted)
         #expect(updated.trustedConfigHash == status.hash && updated.trustedConfigHash != old)
         #expect(updated.settings?[.permissionMode] == ProjectSettingEntry(user: .string("acceptEdits")))
@@ -180,7 +180,7 @@ import Testing
         #expect(ManagerFixture.value(.permissionMode, in: f.localFile) == nil)
         #expect(updated.userSettings == ProjectUserSettings(permissionMode: "acceptEdits"))
         #expect(updated.trustedConfigHash == added.trustedConfigHash)
-        #expect(try await f.manager.projectTrust(ProjectTarget(projectID: added.id)).state == .trusted)
+        #expect(try await f.manager.projectTrust(ProjectTrustTarget(projectID: added.id)).state == .trusted)
         #expect(updated.settings?[.permissionMode].user == .string("acceptEdits"))
         #expect(updated.settings?[.permissionMode].userApplied == true)
     }

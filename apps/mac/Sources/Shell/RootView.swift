@@ -51,8 +51,8 @@ struct RootView: View {
                 )
             case .trustReview(let review):
                 TrustReviewSheet(
-                    status: review.status, changedWhileReviewing: review.changedWhileReviewing, scene: scene,
-                    host: host
+                    status: review.status, changedWhileReviewing: review.changedWhileReviewing, sessionID: review.sessionID,
+                    scene: scene, host: host
                 )
             case .addHost:
                 AddHostSheet(scene: scene)

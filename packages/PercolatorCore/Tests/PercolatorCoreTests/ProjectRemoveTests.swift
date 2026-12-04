@@ -84,7 +84,7 @@ private actor HookRecorder {
         try "{}".write(to: f.repo.appending(path: ".mcp.json"), atomically: true, encoding: .utf8)
         try await GitFixture.commitAll("mcp", in: f.repo)
         let project = try await f.manager.addProject(path: f.repo.path)
-        let status = try await f.manager.projectTrust(ProjectTarget(projectID: project.id))
+        let status = try await f.manager.projectTrust(ProjectTrustTarget(projectID: project.id))
         _ = try await f.manager.setProjectTrust(SetTrustParams(projectID: project.id, hash: status.hash))
         _ = try await f.manager.createSession(
             SessionCreateParams(projectID: project.id, name: "pooled", workspace: .newWorktree(branch: nil, baseRef: nil)))

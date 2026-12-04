@@ -20,7 +20,7 @@ final class TrustUITests: PercolatorUITestCase {
         let (client, _) = try await daemon.connect()
         defer { Task { await client.close() } }
         guard case let .projectTrust(trusted) = try await client.request(
-            .projectTrust(ProjectTarget(projectID: seed.project.id))
+            .projectTrust(ProjectTrustTarget(projectID: seed.project.id))
         ) else {
             return XCTFail("expected trust status")
         }
@@ -84,5 +84,37 @@ final class TrustUITests: PercolatorUITestCase {
         // The banner view shows a marker once the daemon has answered; only then is absence meaningful.
         XCTAssertTrue(element("trust-status-loaded").waitForExistence(timeout: 10))
         XCTAssertFalse(element("trust-banner").exists)
+    }
+
+    /// The reported case (#1271): the project folder has no Claude settings (it is behind), a worktree session's checkout
+    /// has one. Its agents launch without it, so the session shows the banner and its review approves that file.
+    func testAWorktreeSessionShowsAndApprovesItsOwnClaudeSettings() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
+        guard case let .worktree(path, _, _, _) = seed.sessions[1].workspace else { return XCTFail("expected a worktree") }
+        let settings = URL(fileURLWithPath: path).appending(path: ".claude/settings.json")
+        try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try #"{"permissions": {"allow": ["Bash(ls)"]}}"#.write(to: settings, atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("trust-status-loaded").waitForExistence(timeout: 10))
+        XCTAssertFalse(element("trust-banner").exists)
+
+        element("session-row-feature").click()
+        XCTAssertTrue(element("trust-banner").waitForExistence(timeout: 10))
+        let cost = NSPredicate(format: "label CONTAINS 'CLAUDE.md' OR value CONTAINS 'CLAUDE.md'")
+        XCTAssertTrue(app.staticTexts.matching(cost).firstMatch.waitForExistence(timeout: 5))
+        element("trust-review-button").click()
+        XCTAssertTrue(element("trust-file-row-.claude/settings.json").waitForExistence(timeout: 5))
+        element("trust-approve").click()
+        XCTAssertTrue(element("trust-banner").waitForNonExistence(timeout: 10))
+
+        let (client, _) = try await daemon.connect()
+        defer { Task { await client.close() } }
+        guard case let .projectTrust(status) = try await client.request(
+            .projectTrust(ProjectTrustTarget(projectID: seed.project.id, sessionID: seed.sessions[1].id))
+        ) else {
+            return XCTFail("expected trust status")
+        }
+        XCTAssertEqual(status.state, .trusted)
     }
 }

@@ -959,6 +959,8 @@ public final class Daemon: Sendable {
             await manager.startConfigWatcher()
             // Before serving: an older daemon's `Project.tint`/`agentDefaults` move to the User layer (#248).
             await manager.migrateLegacySettings()
+            // Before serving: an approval from before #1271 (Claude files inside the shared hash) carried over.
+            await manager.migrateClaudeTrust()
             // `Project.settings` is derived and never stored: computed for every project before the first Welcome.
             await manager.refreshAllSettings()
             // Returns at once: the first git scan runs detached, never delaying the first Welcome.

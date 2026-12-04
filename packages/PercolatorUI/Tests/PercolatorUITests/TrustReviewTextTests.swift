@@ -26,7 +26,9 @@ import Testing
         #expect(TrustReviewText.title(.both) == "Trust this repo's commands and Claude settings?")
         #expect(TrustReviewText.approveButton(.both) == "Trust Repo")
         #expect(TrustReviewText.intro(.files, state: .changed).hasPrefix("This repo's Claude settings changed since you approved them."))
-        #expect(!TrustReviewText.intro(.files, state: .untrusted).contains("command"))
+        // What skipping the files costs, not Percolator's commands (#1271).
+        #expect(TrustReviewText.intro(.files, state: .untrusted).contains("CLAUDE.md and slash commands"))
+        #expect(!TrustReviewText.intro(.files, state: .untrusted).contains("run the following"))
         #expect(TrustReviewText.intro(.commands, state: .changed).hasPrefix("These commands changed"))
     }
 
@@ -154,5 +156,28 @@ import Testing
         // Numbers are formatted for the locale ("2,000"), so only the sentence is pinned.
         #expect(body.notes.last?.hasPrefix("Showing the first ") == true)
         #expect(body.notes.last?.hasSuffix(" lines.") == true)
+    }
+
+    static func status(_ state: TrustState, commands: Int, files: [String] = []) -> ProjectTrustStatus {
+        let items = (0..<commands).map { TrustItem(file: ".percolator.json", key: "terminals.t\($0).command", value: "make") }
+            + files.map { TrustItem(file: $0, key: TrustItem.contentsKey, value: "sha256:x") }
+        return ProjectTrustStatus(projectID: ProjectID(host: HostID(rawValue: "h"), local: "p"), state: state, hash: "h", items: items)
+    }
+
+    @Test func theBannerCountsCommands() {
+        #expect(TrustReviewText.banner(Self.status(.untrusted, commands: 1)) == "This repo wants to run 1 command. It is ignored until you approve it.")
+        #expect(TrustReviewText.banner(Self.status(.untrusted, commands: 3)) == "This repo wants to run 3 commands. They are ignored until you approve them.")
+        #expect(TrustReviewText.banner(Self.status(.changed, commands: 2)).hasPrefix("This repo's commands changed"))
+    }
+
+    /// The banner names what Claude Code loses while its files wait (#1271), not only "commands".
+    @Test(arguments: [TrustState.untrusted, .changed])
+    func theBannerNamesWhatClaudeLosesWithoutItsFiles(state: TrustState) {
+        for text in [
+            TrustReviewText.banner(Self.status(state, commands: 0, files: [".claude/settings.json"])),
+            TrustReviewText.banner(Self.status(state, commands: 2, files: [".mcp.json"])),
+        ] {
+            #expect(text.contains("settings, CLAUDE.md and slash commands"))
+        }
     }
 }

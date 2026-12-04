@@ -481,14 +481,6 @@ final class SceneModel {
         return true
     }
 
-    struct TrustReview: Identifiable {
-        /// What the person is shown, and therefore what an approval names.
-        let status: ProjectTrustStatus
-        /// The repo's commands changed while the person was reviewing an earlier version.
-        var changedWhileReviewing = false
-        var id: ProjectID { status.projectID }
-    }
-
     var trustReview: TrustReview?
 
     /// The Reclaim sheet of a project's Disk section (#805); cleared with the host or when its project goes.

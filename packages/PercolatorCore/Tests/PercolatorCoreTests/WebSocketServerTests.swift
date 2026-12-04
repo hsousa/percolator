@@ -45,7 +45,7 @@ private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: 
         #expect(welcome.hostID == HostID(rawValue: "t"))
         #expect(welcome.protocolVersion == ProtocolVersion.current)
         #expect(welcome.snapshot.projects.isEmpty)
-        let trust = try await client.request(.projectTrust(ProjectTarget(projectID: project.id)))
+        let trust = try await client.request(.projectTrust(ProjectTrustTarget(projectID: project.id)))
         guard case .project = trust else {
             Issue.record("expected the handler's answer, got \(trust)")
             await client.close(); await rig.teardown(); return
@@ -117,7 +117,7 @@ private let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: 
         let (client, _) = try await DaemonClient.connect(transport: rig.dial(), clientKind: .test)
         await rig.server.stop()
         for await _ in client.events {}
-        await #expect(throws: ClientError.connectionClosed) { _ = try await client.request(.projectTrust(ProjectTarget(projectID: project.id))) }
+        await #expect(throws: ClientError.connectionClosed) { _ = try await client.request(.projectTrust(ProjectTrustTarget(projectID: project.id))) }
         await rig.teardown()
     }
 

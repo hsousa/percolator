@@ -1179,14 +1179,17 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         guard case .accepted = try await send(.terminalClose(TerminalTarget(terminalID: id))) else { throw ClientError.unexpectedResponse }
     }
 
-    public func projectTrust(_ id: ProjectID) async throws -> ProjectTrustStatus {
-        guard case .projectTrust(let status) = try await send(.projectTrust(ProjectTarget(projectID: id))) else { throw ClientError.unexpectedResponse }
+    /// `session`: judged on that session's workspace (#1271); an older daemon answers for the project root.
+    public func projectTrust(_ id: ProjectID, session: SessionID? = nil) async throws -> ProjectTrustStatus {
+        let target = ProjectTrustTarget(projectID: id, sessionID: session)
+        guard case .projectTrust(let status) = try await send(.projectTrust(target)) else { throw ClientError.unexpectedResponse }
         return status
     }
 
     @discardableResult
-    public func setProjectTrust(_ id: ProjectID, hash: String?) async throws -> Project {
-        guard case .project(let project) = try await send(.projectSetTrust(SetTrustParams(projectID: id, hash: hash))) else { throw ClientError.unexpectedResponse }
+    public func setProjectTrust(_ id: ProjectID, hash: String?, session: SessionID? = nil) async throws -> Project {
+        let params = SetTrustParams(projectID: id, hash: hash, sessionID: session)
+        guard case .project(let project) = try await send(.projectSetTrust(params)) else { throw ClientError.unexpectedResponse }
         if projects.contains(where: { $0.id == project.id }) { upsert(project) }
         return project
     }

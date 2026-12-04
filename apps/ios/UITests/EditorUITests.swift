@@ -16,11 +16,10 @@ final class EditorUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
 
         // The file's preview tab, opened on the Mac (an iPhone's palette shows only from the sessions list), then shown
-        // from the tabs popover.
+        // from the title menu.
         try await harness.openPreview(fixture, session: fixture.sessions[0].id, path: "README.md")
-        element(app, "workspace.tabs").tap()
-        XCTAssertTrue(element(app, "workspace.tabs.popover").waitForExistence(timeout: 5))
-        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace-tab-preview:")).firstMatch
+        openTabsMenu(app)
+        let tab = tabsMenuItem(app, "README.md")
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
         tab.tap()
 

@@ -1,20 +1,17 @@
 import XCTest
 
-/// The session workspace (#435) against a fixture daemon: the tab button's popover lists the daemon layout by area,
-/// New Tab… opens a tab where asked (Side by default), the agent tab shows its surface and the others their
-/// placeholder, and a tab closes through the daemon. Regular width shows the secondary column.
+/// The session workspace (#435) against a fixture daemon: the title menu (#1262) names the pane shown and lists the daemon
+/// layout by area, New Tab… opens a tab where asked (Side by default), the agent tab shows its surface and the others
+/// their placeholder, and a tab closes through the daemon. Regular width shows the secondary column. No captions: the
+/// transcript runs under the nav bar at both widths.
 final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    private func tab(_ app: XCUIApplication, prefix: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace-tab-\(prefix)")).firstMatch
-    }
-
-    /// Paired with a fixture, the `feature` session opened.
+    /// Paired with a fixture, the `feature` session opened (a turn in it: its transcript has rows).
     private func openFeature() async throws -> XCUIApplication {
-        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"], fakeClaudeTurn: .text, turnInEverySession: true))
         let app = launchApp(pairedWith: fixture)
         let row = element(app, "session-row-feature")
         XCTAssertTrue(row.waitForExistence(timeout: 30))
@@ -23,61 +20,76 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         return app
     }
 
-    private func openTabs(_ app: XCUIApplication) {
-        let button = element(app, "workspace.tabs")
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        button.tap()
-        XCTAssertTrue(element(app, "workspace.tabs.popover").waitForExistence(timeout: 5))
+    /// The transcript starts above the title menu's bottom edge: it runs under the nav bar.
+    private func assertTranscriptRunsUnderTheBar(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let transcript = element(app, "transcript")
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        let title = element(app, "workspace.tabs")
+        XCTAssertLessThan(transcript.frame.minY, title.frame.maxY, "the transcript stops under the bar", file: file, line: line)
     }
 
     func testTheAgentTabShowsItsSurfaceAndIsListedInMain() async throws {
         let app = try await openFeature()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         XCTAssertFalse(element(app, "workspace.placeholder").exists)
+        assertTranscriptRunsUnderTheBar(app)
 
-        openTabs(app)
-        XCTAssertTrue(element(app, "workspace.section.main").exists)
-        let agent = tab(app, prefix: "agent:")
-        XCTAssertTrue(agent.exists, app.debugDescription)
-        XCTAssertEqual(agent.value as? String, "selected")
-        XCTAssertFalse(element(app, "workspace.section.side").exists, "an empty area is listed")
+        // The title names the agent's pane; its menu lists it under Main, then the pane commands.
+        XCTAssertEqual(element(app, "workspace.tabs").label, "Tabs, Agent")
+        openTabsMenu(app)
+        XCTAssertTrue(tabsMenuItem(app, "Agent").exists, app.debugDescription)
+        XCTAssertTrue(app.collectionViews.staticTexts["Main"].exists, app.debugDescription)
+        XCTAssertFalse(app.collectionViews.staticTexts["Side"].exists, "an empty area is listed")
+        XCTAssertFalse(tabsMenuItem(app, "Full Screen").isEnabled)
     }
 
     func testNewTabOpensFilesInSideShowsItAndClosesIt() async throws {
         let app = try await openFeature()
-        openTabs(app)
-        element(app, "workspace.newTab").tap()
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab…").tap()
         let region = element(app, "workspace.newTab.region")
         XCTAssertTrue(region.waitForExistence(timeout: 5))
         XCTAssertEqual(region.value as? String, "side")
         element(app, "workspace.newTab.kind.files").tap()
 
-        // The daemon's layout now has Files in Side, shown here.
+        // The daemon's layout now has Files in Side, shown here and named by the title.
         let placeholder = element(app, "workspace.placeholder")
         XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"), placeholder.label)
-        openTabs(app)
-        XCTAssertTrue(element(app, "workspace.section.side").waitForExistence(timeout: 5))
-        let files = element(app, "workspace-tab-files")
-        XCTAssertEqual(files.value as? String, "selected")
+        XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Files"), element(app, "workspace.tabs").label)
+        openTabsMenu(app)
+        XCTAssertTrue(app.collectionViews.staticTexts["Side"].exists, app.debugDescription)
+        XCTAssertTrue(tabsMenuItem(app, "Files").exists, app.debugDescription)
+        // Split With lists the tab it would pair with (disabled: wired by the split issue, #1261).
+        XCTAssertTrue(tabsMenuItem(app, "Split With").exists, app.debugDescription)
 
         // Files can't be opened twice.
-        element(app, "workspace.newTab").tap()
+        tabsMenuItem(app, "New Tab…").tap()
         XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
         XCTAssertFalse(element(app, "workspace.newTab.kind.files").isEnabled)
-        app.navigationBars.buttons.firstMatch.tap()
+        element(app, "workspace.newTab.cancel").tap()
+        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForNonExistence(timeout: 5))
 
-        // Long-press: close it; the agent tab is shown again.
-        XCTAssertTrue(files.waitForExistence(timeout: 5))
-        files.press(forDuration: 1)
-        let close = app.buttons["Close Tab"]
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
+        // Tap a row: the agent's pane shows again.
+        openTabsMenu(app)
+        tabsMenuItem(app, "Agent").tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
-        // The popover stays up after a row action: the row and its emptied area are gone from it.
-        XCTAssertTrue(files.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(element(app, "workspace.section.side").exists)
+
+        // The agent tab can't close (the session's last agent): no Close for it, Move only.
+        openTabsMenu(app)
+        XCTAssertTrue(tabsMenuItem(app, "Move Tab").exists, app.debugDescription)
+        XCTAssertFalse(tabsMenuItem(app, "Close Tab").exists)
+        // Show Files, then close it from the menu: it and its emptied area leave the menu.
+        tabsMenuItem(app, "Files").tap()
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        tabsMenuItem(app, "Close Tab").tap()
+        XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        XCTAssertTrue(tabsMenuItem(app, "Agent").exists)
+        XCTAssertFalse(tabsMenuItem(app, "Files").exists)
+        XCTAssertFalse(app.collectionViews.staticTexts["Side"].exists)
     }
 
     /// The live compact <-> regular switch: regular shows Files (side) in the secondary column beside main's Agent, back to
@@ -85,8 +97,8 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
     /// forced split overlays the detail): the column toggle is covered by `WorkspacePresentationTests` + a manual check.
     func testRegularWidthShowsTheSecondaryColumn() async throws {
         let app = try await openFeature()
-        openTabs(app)
-        element(app, "workspace.newTab").tap()
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab…").tap()
         XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
         element(app, "workspace.newTab.kind.files").tap()
         let placeholder = element(app, "workspace.placeholder")
@@ -98,6 +110,9 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(secondary.waitForExistence(timeout: 10), "no secondary column at regular width")
         XCTAssertTrue(secondary.descendants(matching: .any)["workspace.placeholder"].label.contains("Files tabs"))
         XCTAssertEqual(element(app, "workspace.secondary.toggle").label, "Hide Side Column")
+        // No caption over either column: main's transcript runs under the bar, the title names main's pane.
+        assertTranscriptRunsUnderTheBar(app)
+        XCTAssertEqual(element(app, "workspace.tabs").label, "Tabs, Agent")
 
         toggleSize.tap()
         XCTAssertTrue(secondary.waitForNonExistence(timeout: 10))

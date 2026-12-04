@@ -4,8 +4,9 @@ import PercolatorUI
 import SwiftUI
 
 /// The selected session (#435): its daemon layout without tab strips. Compact width shows one tab; regular width shows
-/// main's tab beside one secondary column (side or bottom). The tab button's popover lists every open tab by area and
-/// changes the layout only through the daemon (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`.
+/// main's tab beside one secondary column (side or bottom). No captions (#1262): every pane scrolls under the glass nav
+/// bar, whose title menu (`TabsMenu`) names the pane shown, lists every open tab by area and changes the layout only
+/// through the daemon (`WorkspaceActions`). Rules: PercolatorUI `WorkspacePresentation`.
 /// Showing the session clears its unread mark while the app is in front (`SessionsListRules.marksSeen`).
 /// Kept across sessions (ADR 0016, #796): its view state is the shown session's `WorkspaceViewState` in the scene's
 /// `SceneViewMemory`, never `@State`, so the agent surface below stays when another session is shown.
@@ -25,7 +26,7 @@ struct SessionWorkspace: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var scenePhase
 
-    /// This session's dots (#67), last secondary region, popover and alerts.
+    /// This session's dots (#67), last secondary region, New Tab sheet and alerts.
     private var state: WorkspaceViewState { memory.workspace(for: session.id) }
 
     private var isCompact: Bool { sizeClass != .regular }
@@ -57,16 +58,22 @@ struct SessionWorkspace: View {
         content(presentation)
             // A marker behind the content, never a container around it: SwiftUI merges a container with the one the
             // shown surface makes, and one of the two ids (`agent-surface`) is lost.
-            .background {
+            // One point at the top leading corner: an element as large as the detail answered accessibility hit tests
+            // over the transcript once it ran under the bar (#1262), above the rows' own elements.
+            .background(alignment: .topLeading) {
                 Color.clear
+                    .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityLabel(session.name)
                     .accessibilityIdentifier("session.detail")
             }
+            // The title menu draws the title; this one names the screen (accessibility, the system's back menu).
             .navigationTitle(session.name)
-            .navigationSubtitle(subtitle(presentation))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(presentation) }
+            .sheet(isPresented: Bindable(state).showsNewTab) {
+                NewTabSheet(layout: presentation.layout, actions: actions)
+            }
             .onChange(of: presentation.prunedUnseen) { _, pruned in if pruned != state.unseen { state.unseen = pruned } }
             .task(id: SeenKey(id: session.id, unread: session.unread, active: scenePhase == .active)) {
                 guard SessionsListRules.marksSeen(session, isActive: scenePhase == .active) else { return }
@@ -98,19 +105,16 @@ struct SessionWorkspace: View {
 
     @ViewBuilder private func content(_ presentation: WorkspacePresentation) -> some View {
         if presentation.isEmpty {
-            NoTabsView { [state] in
-                state.startsOnNewTab = true
-                state.showsTabs = true
-            }
+            NoTabsView { [state] in state.showsNewTab = true }
         } else if isCompact {
             surface(presentation.compactShown)
         } else {
             GeometryReader { proxy in
                 HStack(spacing: 0) {
-                    column(presentation.mainShown, caption: true)
+                    column(presentation.mainShown)
                     if presentation.secondaryRegion != nil {
                         Divider()
-                        column(presentation.secondaryShown, caption: true)
+                        column(presentation.secondaryShown)
                             .frame(width: proxy.size.width * presentation.layout.sideFraction.clamped(to: 0.3 ... 0.5))
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("workspace.secondary")
@@ -121,19 +125,9 @@ struct SessionWorkspace: View {
         }
     }
 
-    private func column(_ surface: Surface?, caption: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if caption, let surface {
-                let tab = TabPresentation(surface: surface, session: session)
-                Label(tab.title, systemImage: tab.symbol)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, Spacing.l)
-                    .padding(.top, Spacing.s)
-            }
-            self.surface(surface)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// A pane without a caption (#1262): it meets the nav bar, so its scroll view runs under the glass.
+    private func column(_ surface: Surface?) -> some View {
+        self.surface(surface).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173) and diff (#441) surfaces; every
@@ -202,6 +196,7 @@ struct SessionWorkspace: View {
                 )
                 // A replaced store is a new scope: its registries and sessions are new, so is the surface.
                 .id(ObjectIdentifier(scope))
+                .modifier(TranscriptBarMinimizing())
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -212,17 +207,13 @@ struct SessionWorkspace: View {
         }
     }
 
-    private func subtitle(_ presentation: WorkspacePresentation) -> String {
-        let shown = isCompact ? presentation.compactShown.map { TabPresentation(surface: $0, session: session).title } : nil
-        return [shown, projectName, isCompact ? nil : host.name].compactMap(\.self).joined(separator: " · ")
-    }
-
     @ToolbarContentBuilder private func toolbar(_ presentation: WorkspacePresentation) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            let state = Bindable(state)
-            TabsButton(
-                presentation: presentation, isPresented: state.showsTabs, startsOnNewTab: state.startsOnNewTab,
-                actions: actions, confirmClose: confirmClose
+        ToolbarItem(placement: .principal) {
+            TabsMenu(
+                presentation: presentation,
+                subtitle: WorkspacePresentation.subtitle(
+                    session: session.name, project: projectName, host: host.name, isCompact: isCompact),
+                actions: actions, newTab: { [state] in state.showsNewTab = true }, confirmClose: confirmClose
             )
         }
         if !isCompact, presentation.canToggleSecondary {
@@ -303,6 +294,21 @@ struct SessionWorkspace: View {
 
 private extension Double {
     func clamped(to range: ClosedRange<Double>) -> Double { Swift.min(Swift.max(self, range.lowerBound), range.upperBound) }
+}
+
+/// On an iPhone (the Duo's unfolded screen above all) the nav bar minimizes while the person scrolls up through the
+/// transcript and comes back on a scroll down or a tap (#1262). The safe area stays put as it does: the transcript already
+/// runs under the bar, and a viewport that resized with the bar would re-pin under the finger (#1106).
+private struct TranscriptBarMinimizing: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27, *), UIDevice.current.userInterfaceIdiom == .phone {
+            content
+                .toolbarMinimizationBehavior(.onScrollUp, for: .navigationBar)
+                .toolbarMinimizationSafeAreaAdjustment(.disabled, for: .navigationBar)
+        } else {
+            content
+        }
+    }
 }
 
 /// A tab without an iOS surface yet: its symbol, title and where to use it. Never a blank view.

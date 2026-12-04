@@ -273,6 +273,52 @@ import Testing
         #expect(WorkspacePresentation.openOps(tasks, in: closed, isCompact: true, isArchived: false) == [.openTab(tasks, in: .side, at: nil)])
     }
 
+    // MARK: Title menu (#1262)
+
+    @Test func theTitleNamesTheShownPane() {
+        let compact = Self.presentation(focus: .terminal(Self.dev))
+        #expect(compact.titleRow?.surface == .terminal(Self.dev))
+        #expect(compact.titleRow?.title == "dev server")
+        #expect(compact.titleRow?.symbol == compact.row(for: .terminal(Self.dev))?.symbol)
+        // Regular width: main's pane (the split's own titles come with the local split).
+        let regular = Self.presentation(selection: SurfaceSelection(main: .files, side: .diff), isCompact: false)
+        #expect(regular.titleRow?.surface == .files)
+        // Main empty at regular width: the secondary column's pane.
+        let sideOnly = Self.presentation(SessionLayout(main: [], side: [.diff], sideCollapsed: false), isCompact: false)
+        #expect(sideOnly.titleRow?.surface == .diff)
+        #expect(Self.presentation(SessionLayout(main: [])).titleRow == nil)
+    }
+
+    @Test func aRowsDetailCarriesTheDiffStatExitedAndANewReveal() {
+        let p = Self.presentation(focus: .agent(Self.core), unseen: [.diff, .terminal(Self.done)])
+        #expect(p.row(for: .diff)?.detail == "New · +42 −8")
+        #expect(p.row(for: .terminal(Self.done))?.detail == "New · Exited")
+        #expect(p.row(for: .terminal(Self.zsh))?.detail == nil)
+        #expect(p.row(for: .agent(Self.core))?.detail == nil)
+    }
+
+    @Test func aShownRowIsCheckedInsteadOfItsSymbol() {
+        let p = Self.presentation(focus: .files)
+        #expect(p.row(for: .files)?.menuSymbol == "checkmark")
+        let zsh = p.row(for: .terminal(Self.zsh))
+        #expect(zsh?.menuSymbol == zsh?.symbol)
+    }
+
+    @Test func theTitleSaysWhenATabWasRevealed() {
+        let p = Self.presentation(focus: .agent(Self.core))
+        let title = p.titleRow?.title ?? ""
+        #expect(p.titleAccessibilityLabel == "Tabs, \(title)")
+        let revealed = Self.presentation(focus: .agent(Self.core), unseen: [.diff])
+        #expect(revealed.titleAccessibilityLabel == "Tabs, \(title), new tab revealed")
+        #expect(Self.presentation(SessionLayout(main: [])).titleAccessibilityLabel == "Tabs")
+    }
+
+    @Test func theSubtitleNamesTheSessionThenItsProjectAndAtRegularWidthItsHost() {
+        #expect(WorkspacePresentation.subtitle(session: "fix", project: "demo", host: "Mac", isCompact: true) == "fix · demo")
+        #expect(WorkspacePresentation.subtitle(session: "fix", project: "demo", host: "Mac", isCompact: false) == "fix · demo · Mac")
+        #expect(WorkspacePresentation.subtitle(session: "fix", project: nil, host: "Mac", isCompact: true) == "fix")
+    }
+
     // MARK: Reveal dots
 
     @Test func aRevealOfAHiddenTabMarksItUnseenUntilShown() {

@@ -28,7 +28,7 @@ public final class AgentSurfaceStates {
 }
 
 /// One session's workspace view state (iOS `SessionWorkspace`, #796): kept with the session, not the view, so one
-/// workspace (and the agent surface in it) serves every session the window shows without one's dots, popover or
+/// workspace (and the agent surface in it) serves every session the window shows without one's dots, sheet or
 /// alerts showing over another's.
 @MainActor @Observable
 public final class WorkspaceViewState {
@@ -36,10 +36,8 @@ public final class WorkspaceViewState {
     public var unseen: Set<Surface> = []
     /// The side or bottom region picked last: the secondary column's (regular width).
     public var lastSecondary: LayoutRegion?
-    /// The tabs popover is up.
-    public var showsTabs = false
-    /// The next popover opens on its New Tab page (the empty state's button).
-    public var startsOnNewTab = false
+    /// The New Tab sheet is up (the title menu's New Tab…, the empty state's button).
+    public var showsNewTab = false
     public var errorMessage: String?
     public var confirmingClose: TabCloseConfirmation?
     /// The window's review of the session's diff (#441: scope, Viewed, collapse, Wrap Lines); nil until its Diff tab shows.

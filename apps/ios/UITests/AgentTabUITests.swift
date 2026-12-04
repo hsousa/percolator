@@ -24,6 +24,11 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         guard element.exists else { return false }
         let frame = element.frame
         var visible = transcript(app).frame
+        // The transcript runs under the nav bar (#1262): what the glass covers isn't shown.
+        let bar = app.navigationBars.firstMatch
+        if bar.exists, bar.frame.maxY > visible.minY {
+            visible = CGRect(x: visible.minX, y: bar.frame.maxY, width: visible.width, height: max(0, visible.maxY - bar.frame.maxY))
+        }
         let field = self.element(app, "composer-field")
         if field.exists { visible.size.height = max(0, min(visible.maxY, field.frame.minY) - visible.minY) }
         return visible.contains(CGPoint(x: frame.midX, y: frame.midY))
@@ -339,13 +344,13 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 10), app.debugDescription)
 
         // Files (opened in Side, shown at compact), then back to the agent: its lease is taken again.
-        element(app, "workspace.tabs").tap()
-        element(app, "workspace.newTab").tap()
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab…").tap()
         XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
         element(app, "workspace.newTab.kind.files").tap()
         XCTAssertTrue(element(app, "workspace.placeholder").waitForExistence(timeout: 10))
-        element(app, "workspace.tabs").tap()
-        let agent = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace-tab-agent:")).firstMatch
+        openTabsMenu(app)
+        let agent = tabsMenuItem(app, "Agent")
         XCTAssertTrue(agent.waitForExistence(timeout: 5))
         agent.tap()
         XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 10), app.debugDescription)

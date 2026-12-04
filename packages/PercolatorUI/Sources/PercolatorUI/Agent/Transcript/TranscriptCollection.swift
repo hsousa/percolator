@@ -18,6 +18,8 @@ struct TranscriptCollection: UIViewRepresentable {
     let jumpRequest: Int
     let memory: TranscriptMemory?
     var reveal: TranscriptReveal?
+    /// How far the nav bar covers the view's top (#1262): added to the top spacer.
+    var obscuredTop = 0.0
     /// How far the composer covers the view's bottom (#1105): added to the bottom spacer.
     var obscuredBottom = 0.0
     @Binding var jumpPill: JumpPillState.Mirror
@@ -34,6 +36,7 @@ struct TranscriptCollection: UIViewRepresentable {
         coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.core.textMotion = context.environment.textMotion
         coordinator.setSideInset(Double(AgentSurfaceRules.blockInset(context.environment.horizontalSizeClass)))
+        coordinator.setObscuredTop(obscuredTop)
         coordinator.setObscuredBottom(obscuredBottom)
         coordinator.update(TranscriptCollectionCoordinator.Input(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: showsLoadEarlier,
@@ -290,6 +293,15 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         guard outset != self.outset else { return }
         self.outset = outset
         scheduleWidthPass()
+    }
+
+    /// How far the nav bar covers the view's top (#1262): the top spacer grows by it, the scroll indicator starts below it,
+    /// so the first row opens clear of the bar and scrolls under its glass.
+    func setObscuredTop(_ inset: Double) {
+        let inset = max(0, inset.rounded())
+        guard inset != core.obscuredTop else { return }
+        collectionView?.verticalScrollIndicatorInsets.top = inset
+        _ = core.setObscuredTop(inset)
     }
 
     /// How far the composer covers the view's bottom (#1105): the bottom spacer grows by it, the scroll indicator ends

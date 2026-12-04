@@ -20,10 +20,9 @@ public struct TranscriptView: View {
     /// Mirrors the table (same for every agent: the table sets it on its first update).
     @State private var jumpPill = JumpPillState.Mirror()
     @Environment(\.messageActionContext) private var messageActionContext
-    #if os(macOS)
-    /// How far the table runs under a top bar (#886: the tab strip, the toolbar): its first row starts below it.
+    /// How far the transcript runs under a top bar (#886: the Mac's tab strip and toolbar; #1262: the iOS nav bar): its
+    /// first row starts below it.
     @State private var obscuredTop = 0.0
-    #endif
     /// How far the composer (the surface's bottom safe-area inset) covers the transcript (#1105): it scrolls behind it.
     @State private var obscuredBottom = 0.0
     /// Runs under the bottom safe-area inset (the agent surface's composer, #1105); elsewhere (Tasks detail) it ends there.
@@ -96,12 +95,17 @@ public struct TranscriptView: View {
         TranscriptCollection(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, reveal: requests.reveal, obscuredBottom: obscuredBottom, jumpPill: $jumpPill
+            memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, obscuredBottom: obscuredBottom,
+            jumpPill: $jumpPill
         )
-        // Scrolls behind the glass composer (#1105, the surface's bottom safe-area inset), the home indicator and the
-        // keyboard: the inset it runs under (all of them) becomes the bottom spacer. Ignoring the container alone, the
-        // frame stopped at the keyboard while the reported inset still counted it (the keyboard counted twice).
+        // Scrolls under the glass nav bar (#1262, as the Mac's under its top bar, #886): extends only when the view meets
+        // the top edge; the inset it runs under becomes the top spacer. Scrolls behind the glass composer (#1105, the
+        // surface's bottom safe-area inset), the home indicator and the keyboard: the inset it runs under (all of them)
+        // becomes the bottom spacer. Ignoring the container alone at the bottom, the frame stopped at the keyboard while
+        // the reported inset still counted it (the keyboard counted twice).
+        .ignoresSafeArea(.container, edges: .top)
         .ignoresSafeArea(.all, edges: scrollsUnderBottom ? .bottom : [])
+        .onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.top) } action: { obscuredTop = $0 }
         .onGeometryChange(for: Double.self) { [scrollsUnderBottom] proxy in scrollsUnderBottom ? Double(proxy.safeAreaInsets.bottom) : 0 } action: { obscuredBottom = $0 }
         #endif
     }

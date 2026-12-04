@@ -29,6 +29,20 @@ class PercolatorCompanionUITestCase: XCTestCase {
         app.navigationBars.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
+    /// Opens the workspace's title menu (#1262). Its items carry no ids (a system menu drops them): find them by title
+    /// with `tabsMenuItem`.
+    func openTabsMenu(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let title = app.descendants(matching: .any)["workspace.tabs"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+        title.tap()
+        XCTAssertTrue(tabsMenuItem(app, "New Tab…").waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+    }
+
+    /// An item of the open title menu by its title: a tab row (its tab's title), Full Screen, Split With, New Tab….
+    func tabsMenuItem(_ app: XCUIApplication, _ title: String) -> XCUIElement {
+        app.collectionViews.buttons[title].firstMatch
+    }
+
     /// Launches the app paired with `fixture` (nil: unpaired).
     /// `textSize`: a content size category to launch at (`UICTContentSizeCategoryAccessibilityXL`); nil = the device's.
     /// `attachFile`: what the composer's Files attaches without the system picker.

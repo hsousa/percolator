@@ -2,8 +2,8 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// How a client without tab strips (iOS, #435) presents a session's daemon layout: one tab button whose popover lists
-/// the open tabs by area (Main, Side, Bottom), the tab(s) shown, and every row action as `layout.apply` ops. Pure, so
+/// How a client without tab strips (iOS, #435) presents a session's daemon layout: a title menu (#1262) naming the pane
+/// shown and listing the open tabs by area (Main, Side, Bottom), the tab(s) shown, and every row action as `layout.apply` ops. Pure, so
 /// the rules are tested; the daemon's layout stays the only tab list.
 ///
 /// Compact width shows ONE tab: this device's focus, else main's selection, else the first open tab. Regular width shows
@@ -29,6 +29,19 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let moveTargets: [LayoutRegion]
 
         public var id: String { surface.id }
+
+        /// The title menu row's second line (#1262): a reveal's "New", the Diff tab's stat, an exited terminal.
+        public var detail: String? {
+            let stat = added.flatMap { added in removed.map { "\(added) \($0)" } }
+            let parts = [
+                isUnseen ? String(localized: "New", bundle: #bundle) : nil, stat,
+                isExited ? String(localized: "Exited", bundle: #bundle) : nil,
+            ].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+
+        /// A menu row can't draw a trailing checkmark: a shown tab is checked in place of its symbol.
+        public var menuSymbol: String { isShown ? "checkmark" : symbol }
     }
 
     public struct Section: Equatable, Sendable, Identifiable {
@@ -37,7 +50,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public var id: String { region.rawValue }
     }
 
-    /// The popover's order.
+    /// The title menu's order.
     public static let regions: [LayoutRegion] = [.main, .side, .bottom]
 
     public let layout: SessionLayout
@@ -103,6 +116,26 @@ public struct WorkspacePresentation: Equatable, Sendable {
         guard let git, git.additions > 0 || git.deletions > 0 else { return nil }
         let capped = { (count: Int) in count > 999 ? "999+" : "\(count)" }
         return ("+\(capped(git.additions))", "−\(capped(git.deletions))")
+    }
+
+    /// The title menu's pane (#1262): compact's one, else main's (else the secondary column's, else the first tab).
+    public var titleRow: Row? {
+        let surface = isCompact ? compactShown : mainShown ?? secondaryShown ?? compactShown
+        return surface.flatMap(row(for:))
+    }
+
+    /// The title menu's label: what it is, the pane shown, and a reveal waiting (the chevron's dot).
+    public var titleAccessibilityLabel: String {
+        let parts = [
+            String(localized: "Tabs", bundle: #bundle), titleRow?.title,
+            hasUnseen ? String(localized: "new tab revealed", bundle: #bundle) : nil,
+        ]
+        return parts.compactMap(\.self).joined(separator: ", ")
+    }
+
+    /// The nav bar's subtitle under the title menu: the session, its project, and at regular width its host.
+    public static func subtitle(session: String, project: String?, host: String, isCompact: Bool) -> String {
+        [session, project, isCompact ? nil : host].compactMap(\.self).joined(separator: " · ")
     }
 
     public var isEmpty: Bool { sections.isEmpty }

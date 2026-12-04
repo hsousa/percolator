@@ -1,0 +1,2 @@
+NEW ios: The session title is now a menu: it names the pane shown, lists every open tab by area and moves, closes or adds tabs; every pane scrolls under the glass bar, which shrinks on an iPhone while you read back. (#1262)
+INTERNAL mac: Shared transcript and workspace code for the iOS title menu (no visible Mac change). (#1262)

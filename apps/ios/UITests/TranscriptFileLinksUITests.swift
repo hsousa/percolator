@@ -24,14 +24,15 @@ final class TranscriptFileLinksUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(shown.waitForExistence(timeout: 20), "\(message): \(app.debugDescription)", line: line)
     }
 
-    /// Back to the agent's tab from the tabs popover (compact shows one tab).
+    /// Back to the agent's tab from the title menu (compact shows one tab).
     private func showAgent(_ app: XCUIApplication) {
-        element(app, "workspace.tabs").tap()
-        XCTAssertTrue(element(app, "workspace.tabs.popover").waitForExistence(timeout: 5))
-        let tab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workspace-tab-agent:")).firstMatch
+        openTabsMenu(app)
+        let tab = tabsMenuItem(app, "Agent")
         XCTAssertTrue(tab.waitForExistence(timeout: 10), app.debugDescription)
         tab.tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10), app.debugDescription)
+        // The menu's dismissal still covers the window for a moment: nothing under it takes a tap until it is gone.
+        XCTAssertTrue(tabsMenuItem(app, "New Tab…").waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     func testFileLinksOpenPreviewsAndPicturesOpenTheViewer() async throws {
@@ -60,6 +61,7 @@ final class TranscriptFileLinksUITests: PercolatorCompanionUITestCase {
         // The image opens the viewer: Copy, Share, Open in Tab; Open in Tab closes it and opens the picture's preview.
         showAgent(app)
         XCTAssertTrue(thumbnail.waitForExistence(timeout: 10))
+        XCTAssertTrue(thumbnail.isHittable, app.debugDescription)
         thumbnail.tap()
         let viewer = element(app, "image-viewer")
         XCTAssertTrue(viewer.waitForExistence(timeout: 10), "the viewer didn't open: \(app.debugDescription)")

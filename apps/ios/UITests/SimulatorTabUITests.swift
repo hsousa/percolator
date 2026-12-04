@@ -22,9 +22,8 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
 
         // New Tab… > Simulator: a tab with no device yet.
-        element(app, "workspace.tabs").tap()
-        XCTAssertTrue(element(app, "workspace.tabs.popover").waitForExistence(timeout: 5))
-        element(app, "workspace.newTab").tap()
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab…").tap()
         let kind = element(app, "workspace.newTab.kind.simulator")
         XCTAssertTrue(kind.waitForExistence(timeout: 5))
         kind.tap()

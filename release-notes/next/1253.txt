@@ -1,2 +1,0 @@
-FIXED mac: Restart and Quit Daemon now count running background tasks, so they offer When Idle and Now instead of stopping the task at once. (#1253)
-INTERNAL ios: Daemon restart prompts count background tasks (shared client code; no visible iOS change). (#1253)

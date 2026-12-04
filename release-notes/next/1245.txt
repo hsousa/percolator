@@ -1,1 +1,0 @@
-INTERNAL mac: Release the Mac and iOS apps together from one notes review and one release commit (scripts/release.sh all). (#1245)

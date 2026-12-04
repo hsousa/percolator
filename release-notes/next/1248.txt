@@ -1,1 +1,0 @@
-NEW: Daemon restarts: a pending restart no longer blocks the app, and new work keeps running meanwhile. (#1248)

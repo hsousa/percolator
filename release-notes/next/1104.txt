@@ -1,1 +1,0 @@
-NEW: Agents can open a simulator of a given device type (an iPhone Duo, an iPad) as the session's own, cleaned up with it; an unknown type names the valid ones. (#1104)

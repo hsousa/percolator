@@ -1,1 +1,0 @@
-INTERNAL: Hosted tests pin overlay scrollers at test discovery, whatever the test order. (#1246)

@@ -1,1 +1,0 @@
-FIXED ios: The simulator's device picker and Controls open below the toolbar with all their options showing, no longer squeezed and clipped above it. (#1254)

@@ -1,1 +1,0 @@
-FIXED: Code block headers have larger text and icons, even padding, and the Swift logo draws correctly. (#1251)

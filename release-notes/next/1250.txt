@@ -1,1 +1,0 @@
-INTERNAL: Transcript jump tests run on a small wait budget, so a busy main actor can't time them out. (#1250)

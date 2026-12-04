@@ -1,2 +1,0 @@
-NEW ios: Settings: Export Logs… shares the app's connection log as a text file, to help diagnose host links. (#1258)
-INTERNAL mac: Link lifecycle lines and app loggers now log under dev.percolator.* in Console. (#1258)

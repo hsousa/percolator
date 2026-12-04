@@ -19,6 +19,7 @@ Read before writing a suite with waits, timeouts, child processes or clocks. Inv
 - Production code with sleeps/timeouts/graces takes `any Clock<Duration>` (default `ContinuousClock()`); tests inject `ManualClock`.
 - One `ManualClock` copy per test `Support`; all identical (`ManualClockSyncTests`): edit all copies together.
 - Pattern: `await clock.waitForSleepers(n)`, assert `sleeperCount`, `advance(by:)`. Pair every wait with an advance, else the test fails at `.timeLimit`. Never real sleeps for logic. Model: `SimulatorWarmGraceTests`.
+- A timer that replaces another (a hold shortened to a grace): `waitForSleeper(dueWithin:)` the new one. `waitForSleepers(n)` can return on the old one before the swap, and the advance then never fires the new one (#1138).
 
 ## Wall clock (#774, `WallClockWaitGuardTests`)
 

@@ -75,8 +75,9 @@ import PercolatorProtocol
         await run.clock.waitForSleepers(1)
         try run.f.fake.touch("go")
         #expect(await waitFor { (try? await run.stored().agents[0].runningTasks) == .some(nil) })
-        // The limit's timer gave way to the grace's.
-        await run.clock.waitForSleepers(1)
+        // The limit's timer gave way to the grace's. The store shows the stop before the supervisor swaps them (#1138):
+        // wait for the grace's timer itself, else the advance below lands while only the limit's sleeps.
+        await run.clock.waitForSleeper(dueWithin: AgentSupervisor.heldUnreadGrace)
         #expect(run.clock.sleeperCount == 1)
         #expect(try await !run.stored().unread)
         run.clock.advance(by: AgentSupervisor.heldUnreadGrace)

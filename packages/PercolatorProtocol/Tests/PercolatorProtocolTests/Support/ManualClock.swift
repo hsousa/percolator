@@ -21,7 +21,7 @@ final class ManualClock: Clock, @unchecked Sendable {
     private var nextID = 0
     private var sleepers: [Sleeper] = []
     private var cancelledEarly = Set<Int>()
-    private var waiters: [(id: Int, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+    private var waiters: [(id: Int, isReady: ([Instant]) -> Bool, continuation: CheckedContinuation<Void, Never>)] = []
     private var cancelledWaiters = Set<Int>()
 
     var now: Instant { lock.withLock { current } }
@@ -41,9 +41,9 @@ final class ManualClock: Clock, @unchecked Sendable {
                         done = true
                     } else {
                         sleepers.append(Sleeper(id: id, deadline: deadline, continuation: continuation))
-                        let count = sleepers.count
-                        ready = waiters.filter { $0.count <= count }.map(\.continuation)
-                        waiters.removeAll { $0.count <= count }
+                        let deadlines = sleepers.map(\.deadline)
+                        ready = waiters.filter { $0.isReady(deadlines) }.map(\.continuation)
+                        waiters.removeAll { $0.isReady(deadlines) }
                     }
                 }
                 if let immediate { continuation.resume(throwing: immediate) } else if done { continuation.resume() }
@@ -72,12 +72,23 @@ final class ManualClock: Clock, @unchecked Sendable {
     /// Returns once at least `count` tasks are sleeping on this clock, or as soon as the calling task is cancelled (a
     /// timed-out test then fails on its next expectation instead of hanging).
     func waitForSleepers(_ count: Int = 1) async {
+        await waitForSleepers { $0.count >= count }
+    }
+
+    /// Returns once a task sleeps until at most `duration` from now: the timer that replaced a later one, not the later
+    /// one still cancelling (#1138). Cancellation as `waitForSleepers(_:)`.
+    func waitForSleeper(dueWithin duration: Duration) async {
+        let due = now.advanced(by: duration)
+        await waitForSleepers { deadlines in deadlines.contains { $0 <= due } }
+    }
+
+    private func waitForSleepers(until isReady: @escaping ([Instant]) -> Bool) async {
         let id = lock.withLock { () -> Int in nextID += 1; return nextID }
         await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 let ready = lock.withLock { () -> Bool in
-                    if sleepers.count >= count || cancelledWaiters.remove(id) != nil { return true }
-                    waiters.append((id, count, continuation))
+                    if isReady(sleepers.map(\.deadline)) || cancelledWaiters.remove(id) != nil { return true }
+                    waiters.append((id, isReady, continuation))
                     return false
                 }
                 if ready { continuation.resume() }

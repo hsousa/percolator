@@ -41,16 +41,22 @@ enum TranscriptJump {
     /// The largest page the daemon answers (`ConversationWindow`).
     static let pageLimit = 1000
     static let retryDelay = Duration.milliseconds(100)
-    /// Waits (`retryDelay` each) with no page landing before giving up: another load that never ends, a position past
-    /// the conversation's end.
-    static let maxWaits = 100
-    /// Waits for the session to be live (a cold agent, a slow host), counted apart.
-    static let maxConnectingWaits = 600
-    static let maxFailedLoads = 3
+
+    /// When a jump gives up. Tests pass a small one: every wait is a main-actor round trip, and a full package run keeps
+    /// the main actor busy (#1250).
+    struct Budget {
+        /// Waits (`retryDelay` each) with no page landing before giving up: another load that never ends, a position
+        /// past the conversation's end.
+        var maxWaits = 100
+        /// Waits for the session to be live (a cold agent, a slow host), counted apart.
+        var maxConnectingWaits = 600
+        var maxFailedLoads = 3
+    }
 
     /// Pages older items until the target is loaded. A resubscribe replacing the window just pages again.
     @MainActor static func run(
-        _ target: TranscriptTarget, in paging: any TranscriptPaging, clock: any Clock<Duration> = ContinuousClock()
+        _ target: TranscriptTarget, in paging: any TranscriptPaging, clock: any Clock<Duration> = ContinuousClock(),
+        budget: Budget = Budget()
     ) async -> Outcome {
         var waits = 0, connecting = 0, failures = 0
         while !Task.isCancelled {
@@ -66,14 +72,14 @@ enum TranscriptJump {
                     // Not a failure when the window changed under the load.
                     if paging.isLive, !paging.isLoadingOlder, paging.conversation.baseIndex == base {
                         failures += 1
-                        if failures >= maxFailedLoads { return .timedOut }
+                        if failures >= budget.maxFailedLoads { return .timedOut }
                     }
                 }
             } else if paging.isLive, target.position - base < paging.conversation.items.count {
                 return rowID(for: target, in: paging.conversation).map(Outcome.found) ?? .unreachable
             }
             if paging.isLive { waits += 1 } else { connecting += 1 }
-            guard waits <= maxWaits, connecting <= maxConnectingWaits else { return .timedOut }
+            guard waits <= budget.maxWaits, connecting <= budget.maxConnectingWaits else { return .timedOut }
             do { try await clock.sleep(for: retryDelay) } catch { return .cancelled }
         }
         return .cancelled

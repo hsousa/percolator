@@ -40,6 +40,8 @@ import Testing
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct TranscriptJumpTests {
     let clock = ManualClock()
+    /// Small, so a jump that waits out its budget takes a few main-actor round trips, not 700 (#1250).
+    static let budget = TranscriptJump.Budget(maxWaits: 4, maxConnectingWaits: 12, maxFailedLoads: 3)
 
     static func prompt(_ id: String, _ text: String = "hello") -> ConversationItem {
         .user(UserMessage(id: id, text: text, parentToolUseID: nil))
@@ -56,9 +58,9 @@ import Testing
     /// Runs the jump, advancing the clock through its waits.
     func run(_ target: TranscriptTarget, in paging: FakePaging, change: ((Int) -> Void)? = nil) async -> TranscriptJump.Outcome {
         var outcome: TranscriptJump.Outcome?
-        let task = Task { outcome = await TranscriptJump.run(target, in: paging, clock: clock) }
+        let task = Task { outcome = await TranscriptJump.run(target, in: paging, clock: clock, budget: Self.budget) }
         var tick = 0
-        while outcome == nil, tick < 1000 {
+        while outcome == nil, tick < 100 {
             if clock.sleeperCount > 0 {
                 change?(tick)
                 clock.advance(by: TranscriptJump.retryDelay)
@@ -155,11 +157,20 @@ import Testing
         let paging = FakePaging(base: 0, items: [])
         paging.isLive = false
         let outcome = await run(Self.target(0), in: paging) { tick in
-            guard tick == TranscriptJump.maxWaits * 2 else { return }
+            guard tick == Self.budget.maxWaits * 2 else { return }
             paging.conversation = Conversation(items: [Self.prompt("a")])
             paging.isLive = true
         }
         #expect(outcome == .found("a"))
+    }
+
+    /// What a jump in the app waits for before giving up: 10 s paging, a minute connecting, 3 failed loads.
+    @Test func theAppsBudget() {
+        let budget = TranscriptJump.Budget()
+        #expect(budget.maxWaits == 100)
+        #expect(budget.maxConnectingWaits == 600)
+        #expect(budget.maxFailedLoads == 3)
+        #expect(TranscriptJump.retryDelay == .milliseconds(100))
     }
 
     @Test func aJumpCancelledDuringALoadStops() async {

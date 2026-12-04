@@ -111,6 +111,7 @@ struct SettingsSheet: View {
                     .id(IOSSettingsSection.about)
                 LabeledContent("Build", value: flavor.build.rawValue)
                 LabeledContent("Protocol", value: "\(ProtocolVersion.current)")
+                LogExportRow(hosts: hosts, flavor: flavor, isUITesting: isUITesting)
             } header: {
                 Text("About")
             } footer: {

@@ -54,10 +54,13 @@
 - `setBrowserAppearance(tab:appearance:)` (v79): plain request (nil clears); the stored value arrives with `session.upserted`.
 - `BrowserTabModel` geometry/input queue/context changes, inspector surface (#417, #418): read `docs/internals/client.md` Browser tab model before changing them. Native UI refusal = `.dismiss` for every kind (never `.allow(false)`: DENY sticks to the origin; only the person's Deny).
 
+## Link log (#1258)
+- `LinkLog` (`dev.percolator.client`/`link`, `.notice`: kept in Release) = THE link lifecycle log (connect, Welcome counts, upsert diffs, drops, backoff, checks, background). Interpolate ids/names/counts/routes (`LinkLog.route`), errors (`LinkLog.reason`) `.public` (else `<private>` in the export); never prompts, text, tokens, keys, payloads of `RemoteHostStatus`. Logs stay under `dev.percolator.*` (`LogExport` keeps only those).
+
 ## Person verification (#561)
 - `DaemonStore.isUnverified` = the link's `Welcome.unverified` (false when stopped). `SocketConnector` with a `personTicket` source: an unverified welcome is closed and connected ONCE more with a fresh ticket (second answer stands); each nil-ticket reason logged (`dev.percolator.client`/`person`). `PersonVerification` = ONE wording (`refusal`, `banner`); `AgentSession.failure` maps `personRequired` to `refusal`.
 
-- Spawn plans (#1069, `DaemonStore+SpawnPlans.swift`): `pendingSpawnPlans` = unarchived sessions' pending `Session.plan`, oldest first, rebuilt in `applySessions` only when a plan or archived state changes (no events of their own); `answerSpawnPlan` sends the shown `itemIDs` and hides the card until the upsert ends the plan (`answeringSpawnPlans`, pruned in the rebuild; a failure re-shows it); views key cards on `cardKey` (a grown plan re-arms); `revokeSpawnPlan`, `setProjectPlanApproval` plain requests. No decision mark (the calls were answered at once). No notification (UI shows the card).
+- Spawn plans (#1069, `DaemonStore+SpawnPlans.swift`): read `docs/internals/client.md` Spawn plans before changing them.
 - Held messages (#701, `DaemonStore+HeldMessages.swift`): `heldMessages` = `session.messageHeld` by id minus `.resolved`, before the seq guard, reset by `adopt`; `answerHeldMessage(id, release:)` through `answerPending`.
 
 ## Person approvals (#492, ADR 0005; `DaemonStore+PersonApprovals.swift`)

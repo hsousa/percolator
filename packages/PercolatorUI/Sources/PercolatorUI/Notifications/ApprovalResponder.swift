@@ -41,7 +41,7 @@ public struct ApprovalResponder {
     public let hostName: @MainActor (HostRef) -> String?
     public let clock: any Clock<Duration>
     public let budget: Duration
-    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "notifications")
+    private static let log = Logger(subsystem: "dev.percolator.ui", category: "notifications")
 
     /// What became of one answer.
     enum Outcome: Equatable, Sendable {

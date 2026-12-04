@@ -12,7 +12,7 @@ import UserNotifications
 /// bundle): the rules it applies live in `NotificationContent`/`NotificationAction`.
 public final class UserNotificationCenter: NSObject, @unchecked Sendable {
     private let center = UNUserNotificationCenter.current()
-    private let log = Logger(subsystem: "com.butitworks.percolator", category: "notifications")
+    private let log = Logger(subsystem: "dev.percolator.ui", category: "notifications")
     private let onResponse: @MainActor @Sendable (NotificationAction) async -> Void
     /// Whether a person approval carries Allow Once / Deny (iOS); the Mac answers only in its armed sheet.
     private let answersPersonApprovals: Bool

@@ -7,7 +7,7 @@ import os
 /// draw a layout of the row's height for that row. A mismatch is logged at error level (kept by the system, unlike the
 /// table's info logs) with the table's recent geometry changes; it is never repaired here.
 extension TranscriptTableCoordinator {
-    private static let geometryLog = Logger(subsystem: "com.butitworks.percolator", category: "transcript")
+    private static let geometryLog = Logger(subsystem: "dev.percolator.ui", category: "transcript")
     /// Recent geometry changes kept for a log line.
     static let geometryTrailLength = 10
     /// Mismatches logged per agent at most.

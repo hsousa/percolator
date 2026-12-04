@@ -83,3 +83,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 - `stop`: waits (<= `farewellLimit` 1 s, injected clock) for pending edits to land, ends the run loop (its wait for a replaced hold's edit answer is cancellable: a hung edit never holds it), closes the buffer from an unstructured task (bounded: the close answer waits for the daemon's flush), leaves the topic.
 - `DaemonClient`: a cancelled open's late answer closes the hold only when no newer open of the session is pending or answered for that buffer (it would end that one); `openEditor` cancelled before sending registers nothing.
 - Save a Copy (#1175): `canSaveCopy` (held, read-only `noWritePermission`/`outsideWorkspace`) gates the UI only; `saveCopy(to:replace:)` needs just a live hold (the daemon takes any editability). `EditorSource.saveEditorCopy` defaults to `unsupported` (test doubles, older links).
+
+## Spawn plans
+
+`pendingSpawnPlans` = unarchived sessions' pending `Session.plan`, oldest first, rebuilt in `applySessions` only when a plan or archived state changes (no events of their own); `answerSpawnPlan` sends the shown `itemIDs` and hides the card until the upsert ends the plan (`answeringSpawnPlans`, pruned in the rebuild; a failure re-shows it); views key cards on `cardKey` (a grown plan re-arms); `revokeSpawnPlan`, `setProjectPlanApproval` plain requests. No decision mark (the calls were answered at once). No notification (UI shows the card).

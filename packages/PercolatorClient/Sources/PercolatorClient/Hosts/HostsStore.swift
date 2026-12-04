@@ -40,7 +40,9 @@ public final class HostConnection {
     /// The demo host (#485): a stand-in daemon in this process, not in the registry.
     public var isDemo: Bool { ref == HostsStore.demoRef }
     /// Replaced (stopped, then a new one) only when the host's URL changes.
-    public private(set) var store: DaemonStore
+    public private(set) var store: DaemonStore {
+        didSet { store.logName = ref.rawValue }
+    }
     /// The current connector's last report, in order. Meaningless for This Mac (it has no connector status).
     private var reported: RemoteHostStatus = .connecting
     /// Reports received so far, including dropped ones from replaced connectors (lets tests wait for one).
@@ -91,6 +93,7 @@ public final class HostConnection {
         let (statuses, continuation) = AsyncStream.makeStream(of: (Int, RemoteHostStatus).self)
         statusContinuation = continuation
         store = makeStore(connector(Self.sink(continuation, generation: 0)))
+        store.logName = ref.rawValue
         // A stream keeps the connector's reports in order (they come from off the main actor).
         statusTask = Task { [weak self] in
             for await (generation, status) in statuses {

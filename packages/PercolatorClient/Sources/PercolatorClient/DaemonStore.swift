@@ -223,6 +223,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var blockingError: (any PermanentConnectError)?
 
     @ObservationIgnored static let logger = Logger(subsystem: "dev.percolator.client", category: "store")
+    /// The host this store's `LinkLog` lines name (#1258): its `HostRef`, set by `HostConnection`.
+    @ObservationIgnored public var logName = "unnamed"
     /// Sessions whose topic callers hold, with how many holds; re-sent on every connect (`DaemonStore+Topics.swift`).
     @ObservationIgnored var topicHolds: [SessionID: Int] = [:]
     /// `browser.viewer` streams per tab (#323, `DaemonStore+Browser.swift`; internal for that extension). Not observed.
@@ -457,6 +459,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         await old?.value
         // A start() came in while the old loop wound down: the state is the new loop's now.
         guard lifecycle == mine else { return }
+        LinkLog.logger.notice("\(self.logName, privacy: .public) stopped")
         connection = .connecting
         isUnverified = false
         mismatchPersists = false
@@ -482,7 +485,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         checkingLink = true
         defer { checkingLink = false }
         let generation = linkGeneration
-        guard await !checked.checkAlive() else { return }
+        let alive = await checked.checkAlive()
+        LinkLog.logger.notice("\(self.logName, privacy: .public) link check: \(alive ? "alive" : "dead", privacy: .public)")
+        guard !alive else { return }
         guard isRunning, linkGeneration == generation else { return }
         if let nap = backoffNap { nap.cancel() } else { skipNextBackoff = true }
         await checked.close()
@@ -507,6 +512,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         var attempt = 0
         while !Task.isCancelled {
             if connection != .versionMismatch { connection = attempt == 0 ? .connecting : .reconnecting(attempt: attempt) }
+            LinkLog.logger.notice("\(self.logName, privacy: .public) connecting (attempt \(attempt))")
             do {
                 let link = try await connector.connect(restartWhenIdle: asksRestartWhenIdle && !drainSeen)
                 guard !Task.isCancelled else {
@@ -536,6 +542,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 for await sequenced in link.events {
                     apply(cleansNames ? SequencedEvent(seq: sequenced.seq, event: RemoteNames.clean(sequenced.event)) : sequenced)
                 }
+                let lasted = connectedAt.duration(to: now())
+                let why = Task.isCancelled ? " (stopped)" : stopAnnounced ? " (daemon stopping)" : ""
+                LinkLog.logger.notice("\(self.logName, privacy: .public) link ended after \(lasted, privacy: .public) at seq \(self.lastSeq)\(why, privacy: .public)")
                 if linkOwner == loop {
                     self.link = nil
                     peerProtocol = nil
@@ -548,10 +557,11 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                     runEnded = true
                     return
                 }
-                attempt = connectedAt.duration(to: now()) >= stableAfter ? 1 : attempt + 1
+                attempt = lasted >= stableAfter ? 1 : attempt + 1
                 connection = .reconnecting(attempt: attempt)
             } catch let error as ProtocolError where error.code == .versionMismatch {
                 guard !Task.isCancelled else { return }
+                LinkLog.logger.notice("\(self.logName, privacy: .public) version mismatch: \(error.message, privacy: .public)")
                 attempt += 1
                 connection = .versionMismatch
                 switch await handleMismatch(error) {
@@ -564,18 +574,22 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 }
             } catch let error as any PermanentConnectError {
                 guard !Task.isCancelled else { return }
+                LinkLog.logger.notice("\(self.logName, privacy: .public) blocked: \(String(describing: type(of: error)), privacy: .public)")
                 // Retrying can't fix it: stop here until the person acts (`start()`/`restart()`).
                 block(error)
                 return
             } catch {
                 guard !Task.isCancelled else { return }
+                LinkLog.logger.notice("\(self.logName, privacy: .public) connect failed: \(LinkLog.reason(error), privacy: .public)")
                 attempt += 1
                 connection = .reconnecting(attempt: attempt)
             }
             if skipNextBackoff {
                 skipNextBackoff = false
+                LinkLog.logger.notice("\(self.logName, privacy: .public) redialling at once")
                 continue
             }
+            LinkLog.logger.notice("\(self.logName, privacy: .public) backing off \(self.backoff.delay(forAttempt: attempt), privacy: .public)")
             // Woken by `reconnectNow()` (the nap cancelled, not this loop): redial at once.
             let nap = Task.immediate { [sleep, delay = backoff.delay(forAttempt: attempt)] in try await sleep(delay) }
             backoffNap = nap
@@ -660,6 +674,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
 
     private func adopt(_ link: any DaemonLink) {
         let welcome = cleansNames ? RemoteNames.clean(link.welcome) : link.welcome
+        for line in LinkLog.welcome(welcome) { LinkLog.logger.notice("\(self.logName, privacy: .public) \(line, privacy: .public)") }
         self.link = link
         linkGeneration += 1
         peerProtocol = welcome.protocolVersion
@@ -721,8 +736,12 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         guard sequenced.seq > lastSeq else { return }
         lastSeq = sequenced.seq
         switch sequenced.event {
-        case .projectUpserted(let project): upsert(project)
-        case .projectRemoved(let removed): dropProject(removed.projectID)
+        case .projectUpserted(let project):
+            LinkLog.logger.notice("\(self.logName, privacy: .public) \(LinkLog.projectChanges(old: self.project(project.id), new: project), privacy: .public)")
+            upsert(project)
+        case .projectRemoved(let removed):
+            LinkLog.logger.notice("\(self.logName, privacy: .public) project \(removed.projectID, privacy: .public) removed")
+            dropProject(removed.projectID)
         case .sidebar(let layout): applySidebarEvent(layout)
         case .accountsDefault(let value): defaultAccountIDs[value.provider ?? .claude] = value.accountID
         case .sessionUpserted(let session): setSession(session)

@@ -27,7 +27,7 @@ final class BrowserSurfaceView: NSView {
     static let swapOverlap: Duration = .milliseconds(250)
     static let layerHostClassName = "CALayerHost"
     static let spaceKeyCode: UInt16 = 49
-    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser-surface")
+    private static let log = Logger(subsystem: "dev.percolator.app", category: "browser-surface")
 
     let model: BrowserTabModel
     /// The view became first responder (the window remembers the tab as focused).

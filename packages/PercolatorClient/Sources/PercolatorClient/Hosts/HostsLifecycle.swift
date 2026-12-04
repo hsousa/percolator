@@ -32,7 +32,7 @@ public final class HostsLifecycle {
     /// Paths received so far (lets tests wait for one).
     private(set) var handledPaths = 0
 
-    private enum Seen {
+    private enum Seen: Equatable {
         case nothing
         case unsatisfied
         case satisfied(Set<String>)
@@ -128,6 +128,9 @@ public final class HostsLifecycle {
         let unblocked = hosts.hosts.filter { !Self.isBlocked($0) }
         let kept = unblocked.filter { Self.isConnected($0) }
         parked = unblocked.filter { !Self.isConnected($0) }.map(\.ref)
+        LinkLog.logger.notice(
+            "background: keeping \(kept.map(\.ref.rawValue).joined(separator: " "), privacy: .public); parking \(self.parked.map(\.rawValue).joined(separator: " "), privacy: .public)"
+        )
         for connection in kept { watch(connection) }
         // A link a notification answer holds stays until its last release stops it (#1130).
         let stopping = unblocked.filter { !Self.isConnected($0) && holds[$0.ref] == nil }
@@ -164,6 +167,7 @@ public final class HostsLifecycle {
                 guard let self, !Task.isCancelled, self.inBackground else { return }
                 guard !connected else { continue }
                 self.keptWatches[ref] = nil
+                LinkLog.logger.notice("background: \(ref.rawValue, privacy: .public) lost its kept link, parked")
                 if !self.parked.contains(ref) { self.parked.append(ref) }
                 if self.holds[ref] == nil { connection.stop() }
                 return
@@ -190,6 +194,7 @@ public final class HostsLifecycle {
         keptWatches = [:]
         let refs = parked
         parked = []
+        LinkLog.logger.notice("foreground: checking kept links, starting \(refs.map(\.rawValue).joined(separator: " "), privacy: .public)")
         for connection in hosts?.remotes ?? [] where !refs.contains(connection.ref) && !Self.isBlocked(connection) {
             if Self.isConnected(connection) {
                 Self.check(connection)
@@ -212,6 +217,7 @@ public final class HostsLifecycle {
     /// The machine woke: every link may have died under the sleep.
     private func handleWake() {
         guard !inBackground else { return }
+        LinkLog.logger.notice("wake: checking links")
         for connection in hosts?.remotes ?? [] {
             if Self.isBlocked(connection) { continue }
             if case .awaitingPairing = connection.status { continue }
@@ -240,11 +246,13 @@ public final class HostsLifecycle {
     private func handle(_ path: NetworkPath) {
         handledPaths += 1
         guard case .satisfied(let interfaces) = path else {
+            if seen != .unsatisfied { LinkLog.logger.notice("network path: unsatisfied") }
             seen = .unsatisfied
             return
         }
         let previous = seen
         seen = .satisfied(interfaces)
+        if previous != seen { LinkLog.logger.notice("network path: \(interfaces.sorted().joined(separator: " "), privacy: .public)") }
         guard !inBackground else { return }
         switch previous {
         case .nothing: return

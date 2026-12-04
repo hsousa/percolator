@@ -268,6 +268,9 @@ public struct RemoteConnector: DaemonConnecting {
         let headers = try await headers()
         let deviceKey = try await identity.privateKey()
         guard !routes.isEmpty else { throw RemoteConnectError.noRoutes }
+        LinkLog.logger.notice(
+            "\(HostRef.remote(self.hostID).rawValue, privacy: .public) racing routes \(routes.map { LinkLog.route($0.url) }.joined(separator: " "), privacy: .public)"
+        )
         let attempts = RouteAttempts()
         return try await withTaskCancellationHandler {
             do {
@@ -417,6 +420,9 @@ public struct RemoteConnector: DaemonConnecting {
         // Atomic with the cancellation handler: either the attempt was cancelled (the connection is closed
         // and this throws) or the link is handed over and a later cancellation leaves it alone.
         guard opened.commit() else { throw CancellationError() }
+        LinkLog.logger.notice(
+            "\(HostRef.remote(self.hostID).rawValue, privacy: .public) welcomed on \(LinkLog.route(url), privacy: .public), protocol \(welcome.protocolVersion)"
+        )
         status(.connected)
         await routeWorked(url)
         // A bounded prefix only: a hostile host can't make the registry do unbounded work.

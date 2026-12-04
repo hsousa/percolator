@@ -6,7 +6,7 @@ import os
 /// next update. Nothing else asks a shown row to draw then (no update, no scroll, no landing), so the table does:
 /// every shown row takes its current kind (a placeholder whose layout landed is replaced) and redraws.
 extension TranscriptTableCoordinator {
-    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "transcript")
+    private static let log = Logger(subsystem: "dev.percolator.ui", category: "transcript")
 
     /// The table moved to `window` (or out of one): it follows that window's occlusion only.
     func tableMovedToWindow(_ window: NSWindow?) {

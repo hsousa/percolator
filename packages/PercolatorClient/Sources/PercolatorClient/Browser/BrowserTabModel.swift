@@ -64,7 +64,7 @@ public final class BrowserTabModel {
     public static let maxQueuedInputs = 256
     /// Hard cap on queued inputs: edges, keys, text and focus are taken past `maxQueuedInputs` (only motion is shed there).
     public static let hardQueuedInputs = 4 * maxQueuedInputs
-    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser-tab")
+    private static let log = Logger(subsystem: "dev.percolator.client", category: "browser-tab")
 
     public let key: BrowserTabKey
     /// The page's cursor (`cef_cursor_type_t`; 0 = pointer).

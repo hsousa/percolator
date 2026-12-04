@@ -52,7 +52,7 @@ public final class BrowserMediaSession {
     /// How long a started lane may wait for its config before it is re-attached (once), then `.startTimedOut`.
     public static let defaultStartTimeout: Duration = .seconds(5)
     static let decoderFailedMessage = "The video decoder couldn't decode this page's stream."
-    private static let log = Logger(subsystem: "com.butitworks.percolator", category: "browser-media")
+    private static let log = Logger(subsystem: "dev.percolator.client", category: "browser-media")
 
     public let key: BrowserTabKey
     public private(set) var phase: BrowserMediaPhase = .idle

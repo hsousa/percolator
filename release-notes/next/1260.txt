@@ -1,0 +1,1 @@
+FIXED mac: A browser refusing Percolator's service says to restart Percolator, not that it crashed twice. (#1260)

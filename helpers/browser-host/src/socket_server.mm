@@ -293,6 +293,9 @@ void SocketServer::State::Accept() {
       continue;
     }
     if (verifier && !verifier->Accept(c)) {
+      // Best effort (fresh socket, empty send buffer): the daemon reads it as its own signature being refused.
+      fcntl(c, F_SETFL, fcntl(c, F_GETFL) | O_NONBLOCK);
+      WriteSmall(c, kPeerRefusedLine);
       close(c);
       AuthFailed("peer code signature rejected");
       continue;

@@ -409,6 +409,7 @@ import PercolatorProtocol
     @Test func hostErrorsMapToWireCodes() {
         let cases: [(any Error, ProtocolError.Code)] = [
             (BrowserHostError.unavailable("not installed"), .browserUnavailable), (BrowserHostError.fused, .browserUnavailable),
+            (BrowserHostError.peerRefused, .browserUnavailable),
             (BrowserHostError.tabLimit, .browserUnavailable), (BrowserHostError.unknownTab("x"), .notFound),
             (BrowserHostError.blocked("loopback"), .invalidRequest), (BrowserHostError.host(code: "busy", message: "m"), .invalidRequest),
             (BrowserHostError.host(code: "unknownTab", message: "m"), .notFound), (BrowserHostInputError.notFinite, .invalidRequest)
@@ -416,6 +417,10 @@ import PercolatorProtocol
         for (error, code) in cases { #expect((BrowserService.wireError(error) as? ProtocolError)?.code == code, "\(error)") }
         let passthrough = ProtocolError(code: .browserTaken, message: "m")
         #expect((BrowserService.wireError(passthrough) as? ProtocolError) == passthrough)
+        // #1260: the existing code (no wire addition), a message pointing at the daemon's copy, never "crashing".
+        let refused = BrowserService.wireError(BrowserHostError.peerRefused) as? ProtocolError
+        #expect(refused == ProtocolError(code: .browserUnavailable,
+                                         message: "The browser refused this copy of Percolator's background service: restart Percolator"))
     }
 
     @Test func noHostInstalledIsBrowserUnavailable() async throws {

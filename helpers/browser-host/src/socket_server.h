@@ -8,7 +8,9 @@
 //   timeout. Success: reply `ok` (no result), then on_owner_connected, then any pipelined lines as requests; it is the
 //   owner for life and every other pending connection is closed. Failure (wrong uid, verifier, wrong token, another
 //   line first, line over kMaxPreAuthLine, timeout, garbage then EOF): closed silently, nothing answered, counted in
-//   auth_failures; kMaxAuthFailures in the server's lifetime -> on_auth_exhausted once and every connection refused
+//   auth_failures. One exception (#1260): a verifier refusal writes kPeerRefusedLine before closing, so the daemon
+//   reports its own signature as the cause instead of a crash (the peer learns nothing it can't check itself; the
+//   token stays the gate); kMaxAuthFailures in the server's lifetime -> on_auth_exhausted once and every connection refused
 //   from then on. A connect + close with no byte sent (the launcher's liveness probe) is not a failure.
 //   After the owner left every connection is accepted and closed at once; nothing ever replaces the owner.
 //   accept() out of descriptors (EMFILE/ENFILE/ENOBUFS/ENOMEM): the accept source is suspended
@@ -59,6 +61,9 @@ class SocketServer {
  public:
   static constexpr int64_t kAcceptBackoffMs = 100;
   static constexpr size_t kMaxPending = 4;     // unauthenticated connections at once
+  // Written to a peer the PeerVerifier refused, then closed (#1260). Twin: `HostAuth.peerRefusedCode` (Swift).
+  static constexpr const char* kPeerRefusedLine =
+      "{\"id\":0,\"ok\":false,\"code\":\"peerRefused\",\"message\":\"peer code signature rejected\"}\n";
   static constexpr int kMaxAuthFailures = 3;   // in the server's lifetime, then on_auth_exhausted
   static constexpr double kPreAuthTimeout = 5;  // s from accept to a valid auth line (media: to the `media` line)
   static constexpr size_t kMaxMediaControlLine = size_t{64} << 10;  // longer drops the media connection

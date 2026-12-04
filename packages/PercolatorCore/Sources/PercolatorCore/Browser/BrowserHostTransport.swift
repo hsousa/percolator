@@ -37,6 +37,8 @@ enum BrowserHostError: Error, Equatable, Sendable {
     /// Not installed / launch failed / crashed / timed out / stopped.
     case unavailable(String)
     case fused
+    /// The host refused this daemon's code signature (#1260, host `kPeerRefusedLine`): not a crash, never retried.
+    case peerRefused
     /// `BrowserHostClient.maxTabs` live tabs.
     case tabLimit
     case unknownTab(String)
@@ -353,18 +355,27 @@ enum HostAuth {
     static let requestID = 1
     /// A reply line longer than this (no newline yet) is not an auth reply.
     static let maxReplyLine = 4096
+    /// The code of the host's one pre-auth answer: its `PeerVerifier` refused our code signature (#1260, host
+    /// `socket_server.h` `kPeerRefusedLine`).
+    static let peerRefusedCode = "peerRefused"
 
     /// Sends `auth{token}` on the connected non-blocking `fd` and waits (≤ `deadline`) for `{"id":1,"ok":true}`; returns
-    /// the bytes the host sent after that reply (e.g. `ready`). Anything else, EOF or the deadline =
-    /// `.unavailable("host rejected authentication")`. The caller closes `fd` when it throws. Cancellable.
+    /// the bytes the host sent after that reply (e.g. `ready`). A `peerRefused` reply = `.peerRefused`; anything else, EOF
+    /// or the deadline = `.unavailable("host rejected authentication")`. The caller closes `fd` when it throws. Cancellable.
     static func authenticate(
         _ fd: Int32, token: String, deadline: ContinuousClock.Instant, now: @Sendable () -> ContinuousClock.Instant = { .now }
     ) async throws -> Data {
         let rejected = BrowserHostError.unavailable("host rejected authentication")
         var request = BrowserHostRequest(op: BrowserHostOp.auth, args: ["token": token])
         request.id = requestID
-        try await writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: rejected, now: now)
+        do {
+            try await writeLine(try BrowserHostCodec.encode(request), to: fd, deadline: deadline, or: rejected, now: now)
+        } catch let error as BrowserHostError where error == rejected {
+            // The host refuses at accept (its refusal line, then closed), maybe before our write: the line is still
+            // readable, so read the answer anyway (EOF or the passed deadline still end it as `rejected`).
+        }
         let (reply, tail) = try await readReply(fd, after: Data(), deadline: deadline, or: rejected, now: now)
+        if !reply.ok, reply.code == peerRefusedCode { throw BrowserHostError.peerRefused }
         guard reply.id == requestID, reply.ok else { throw rejected }
         return tail
     }

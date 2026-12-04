@@ -6,7 +6,8 @@
 // pre-auth line over 512 B / timeout closed silently and counted, split auth, auth + pipelined request in order,
 // 4 pending max (5th closed), squatters do not lock out a valid auth, first valid auth closes other pending, second
 // auth = invalidRequest, owner for life (re-auth after leaving refused), 3 failures -> on_auth_exhausted, verifier
-// reject, wrong uid (seam), probe connect+close not counted, Close() with pending connections.
+// reject (the peerRefused line, then closed; #1260), wrong uid (seam), probe connect+close not counted, Close()
+// with pending connections.
 // Media connection (#317): handshake (auth ok, then `media` -> ready), `media` on the owner = invalidRequest, a
 // candidate before any owner / wrong token / no `media` / timeout closed and counted, one candidate while owned (others
 // closed at once), replacement, control lines (parsed delivered, malformed dropped silently, oversize drops media),
@@ -203,6 +204,14 @@ bool ClosedSilently(int fd, double seconds = 2) {
   bool eof = false;
   std::string got = ReadFor(fd, seconds, &eof);
   return eof && got.empty();
+}
+
+// A verifier refusal (#1260): exactly the refusal line, then EOF. Byte-identical to the Swift twin's
+// `UnixSocketHostLauncherTests` refusal line.
+bool RefusedAsPeer(int fd, double seconds = 2) {
+  bool eof = false;
+  std::string got = ReadFor(fd, seconds, &eof);
+  return eof && got == "{\"id\":0,\"ok\":false,\"code\":\"peerRefused\",\"message\":\"peer code signature rejected\"}\n";
 }
 
 struct FakeVerifier final : pbh::PeerVerifier {
@@ -786,7 +795,7 @@ void TestVerifierAndUid() {
     rig.verifier.accept = false;
     int c = Connect(rig.path);
     Write(c, AuthLine(kToken));  // the right token, but the signature check already refused it
-    CHECK(ClosedSilently(c));
+    CHECK(RefusedAsPeer(c));
     close(c);
     CHECK(WaitFor([&] { return rig.Stats().auth_failures == 1; }));
     CHECK(rig.verifier.calls == 1 && rig.r.connected == 0);
@@ -1069,7 +1078,7 @@ void TestMediaHandshakeRefusals() {
     rig.verifier.accept = false;
     int c = Connect(rig.path);
     Write(c, AuthLine(kToken));
-    CHECK(ClosedSilently(c));
+    CHECK(RefusedAsPeer(c));
     close(c);
     CHECK(WaitFor([&] { return rig.Stats().auth_failures == 1; }));
     CHECK(rig.verifier.calls == 2 && !rig.Stats().media && rig.Stats().owner);

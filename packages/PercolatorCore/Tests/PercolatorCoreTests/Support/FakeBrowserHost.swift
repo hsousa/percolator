@@ -31,6 +31,8 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
         var readyDelay: Duration?
         var neverReady = false
         var failLaunches = 0
+        var launchError: (any Error)?
+        var launchAttempts = 0
         var overrides: [String: Override] = [:]
         var refusedTabs: [String: Override] = [:]
         var hung: Set<String> = []
@@ -56,7 +58,15 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
     func setReadyDelay(_ delay: Duration?) { state.withLock { $0.readyDelay = delay } }
     func setNeverReady(_ never: Bool) { state.withLock { $0.neverReady = never } }
     /// The next `count` launches throw.
-    func failNextLaunch(_ count: Int = 1) { state.withLock { $0.failLaunches = count } }
+    /// The next `count` launches throw `error` (default `LaunchFailure`, i.e. any failure the launcher can't name).
+    func failNextLaunch(_ count: Int = 1, with error: (any Error)? = nil) {
+        state.withLock {
+            $0.failLaunches = count
+            $0.launchError = error
+        }
+    }
+    /// Every `launch()` call, failed ones included.
+    var launchAttempts: Int { state.withLock { $0.launchAttempts } }
     /// Every `op` request answers this way from now on (`result` = the reply's result map, e.g. a scripted `cdp` answer).
     func reply(for op: String, ok: Bool, code: String? = nil, message: String? = nil, result: [String: String]? = nil) {
         state.withLock { $0.overrides[op] = Override(ok: ok, code: code, message: message, result: result) }
@@ -120,9 +130,10 @@ final class FakeBrowserHost: BrowserHostLaunching, Sendable {
 
     func launch() async throws -> any BrowserHostConnection {
         let (connection, ready, delay) = try state.withLock { state -> (FakeBrowserConnection, BrowserHostEvent?, Duration?) in
+            state.launchAttempts += 1
             if state.failLaunches > 0 {
                 state.failLaunches -= 1
-                throw LaunchFailure()
+                throw state.launchError ?? LaunchFailure()
             }
             let connection = FakeBrowserConnection(index: state.connections.count + 1, host: self)
             state.connections.append(connection)

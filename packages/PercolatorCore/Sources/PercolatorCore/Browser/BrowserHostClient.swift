@@ -14,7 +14,8 @@ import Foundation
 /// Crash policy (= `SimWorkerClient`): a crash or failed launch fails pending requests `.unavailable("crashed")`, status
 /// `.restarting`, the next request relaunches after `restartDelay` (measured from the crash). A second crash with less than
 /// `healthyUptime` of running time since the last ready trips the fuse (`.fused`) until `recover()`. An idle/stale teardown
-/// after ≥ `healthyUptime` of running refills the budget too.
+/// after ≥ `healthyUptime` of running refills the budget too. A launch the host refused for this daemon's code signature
+/// (`.peerRefused`, #1260) is no crash: `.stopped`, nothing spent, thrown as is.
 ///
 /// Stale (`isStale`: the host's `ready.build` ≠ `bundledBuild()`, the provider read at each decision, so a bundle updated
 /// under a running daemon is seen and a relaunch of the new binary is current): a request finding no tracked tabs and nothing pending
@@ -409,6 +410,10 @@ actor BrowserHostClient {
         let launched: any BrowserHostConnection
         do {
             launched = try await launcher.launch()
+        } catch BrowserHostError.peerRefused {
+            // #1260: the host refused this daemon's code signature. Not a crash and a relaunch can't help: stays `.stopped`,
+            // no relaunch budget spent, no `host.lost`; the next request tries once more (e.g. after a fixed install).
+            throw BrowserHostError.peerRefused
         } catch {
             if !closed { registerCrash() }
             throw BrowserHostError.unavailable("launch failed")

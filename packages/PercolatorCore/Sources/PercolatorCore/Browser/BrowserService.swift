@@ -701,6 +701,9 @@ actor BrowserService {
             switch error {
             case .unavailable(let reason): return ProtocolError(code: .browserUnavailable, message: "The browser isn't available (\(reason))")
             case .fused: return ProtocolError(code: .browserUnavailable, message: "The browser stopped after crashing twice")
+            case .peerRefused:
+                return ProtocolError(code: .browserUnavailable,
+                                     message: "The browser refused this copy of Percolator's background service: restart Percolator")
             case .tabLimit:
                 return ProtocolError(code: .browserUnavailable, message: "At most \(BrowserHostClient.maxTabs) browser tabs can be open at once")
             case .unknownTab(let id): return ProtocolError(code: .notFound, message: "No such browser tab \(id)")

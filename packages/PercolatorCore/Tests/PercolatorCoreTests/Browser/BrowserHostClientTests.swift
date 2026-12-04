@@ -323,6 +323,30 @@ struct BrowserHostClientTests {
         await client.stop()
     }
 
+    /// #1260: a host refusing the daemon's code signature isn't a crash: no relaunch budget spent, no `host.lost`, never
+    /// fused, one launch per request (the cause is this daemon's own signature, so a relaunch can't help).
+    @Test func aHostRefusingOurSignatureIsNotACrash() async throws {
+        let fake = FakeBrowserHost()
+        fake.failNextLaunch(3, with: BrowserHostError.peerRefused)
+        let client = makeClient(fake)
+        let events = await client.events
+        for _ in 0 ..< 3 {
+            let refused = await hostError { try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1) }
+            #expect(refused == .peerRefused)
+            #expect(await client.status == .stopped)
+        }
+        #expect(fake.launchAttempts == 3, "one launch per request, none retried")
+        // The refusals spent nothing: a later real crash still gets its relaunch, and only a second one fuses.
+        try await client.createTab(id: "t1", url: "https://a.example", width: 1, height: 1)
+        fake.crash()
+        #expect(await eventually { await client.status == .restarting })
+        await client.stop()
+        var seen: [BrowserHostEvent] = []
+        for await event in events { seen.append(event) }
+        #expect(seen.filter { $0.event == BrowserHostEventName.hostLost }
+            == [BrowserHostEvent(event: BrowserHostEventName.hostLost, data: ["status": "restarting"])])
+    }
+
     // #453: the host's own quit path (cookie flush <= 2 s, CefShutdown, its 5 s hard exit from quit start) must finish
     // before the daemon SIGKILLs it: a kill mid-CefShutdown drops the browser's pending Preferences/History writes.
     @Test func defaultKillAfterOutlastsTheHostsOwnShutdownLimit() async throws {

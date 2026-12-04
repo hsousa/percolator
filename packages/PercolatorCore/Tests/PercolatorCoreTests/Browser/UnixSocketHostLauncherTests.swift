@@ -799,6 +799,27 @@ struct UnixSocketHostLauncherTests {
         }
     }
 
+    /// The host's refusal of our code signature (#1260): byte-identical to `socket_server.h` `kPeerRefusedLine`
+    /// (`socket_server_tests.mm` `RefusedAsPeer`), without its newline.
+    static let peerRefusedLine = "{\"id\":0,\"ok\":false,\"code\":\"peerRefused\",\"message\":\"peer code signature rejected\"}"
+
+    @Test func aHostRefusingOurSignatureFailsTheLaunchAsPeerRefused() async throws {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let serving = Self.serve(rig, auth: .reply(Self.peerRefusedLine))
+        await #expect(throws: BrowserHostError.peerRefused) {
+            _ = try await rig.launcher(timeout: .seconds(30), now: TestNow().now).launch()
+        }
+        let (listener, peer) = try await Self.value(of: serving)
+        defer {
+            peer.close()
+            listener.close()
+        }
+        let pid = try #require(await rig.pid())
+        #expect(await Self.gone(pid), "the host is terminated")
+        #expect(await peer.readLineResult() == .endOfFile)
+    }
+
     /// `HostAuth` on a socketpair: the launcher's end non-blocking like a connected host socket.
     static func authPair() throws -> (fd: Int32, peer: TestPeer) {
         var fds: [Int32] = [-1, -1]
@@ -847,6 +868,45 @@ struct UnixSocketHostLauncherTests {
         default: clock.jump(.seconds(3600))
         }
         await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) { _ = try await Self.value(of: authenticating) }
+    }
+
+    /// #1260: the host refuses at accept, before reading a byte (refusal line, then closed): whether our auth line went
+    /// out before the close (`afterOurLine`) or failed on the closed socket (`!afterOurLine`), the buffered refusal is
+    /// what we report.
+    @Test(arguments: [false, true])
+    func authReportsAHostRefusingOurSignature(_ afterOurLine: Bool) async throws {
+        let (fd, peer) = try Self.authPair()
+        defer { close(fd); peer.close() }
+        let clock = TestNow()
+        let deadline = clock.now() + .seconds(30)
+        let refusal = Data((Self.peerRefusedLine + "\n").utf8)
+        if !afterOurLine {
+            peer.send(refusal)
+            peer.close() // gone before our write: it fails (EPIPE), the refusal is still in our receive buffer
+        }
+        let authenticating = Task {
+            try await HostAuth.authenticate(fd, token: String(repeating: "0", count: 64), deadline: deadline, now: clock.now)
+        }
+        defer { authenticating.cancel() }
+        if afterOurLine {
+            _ = try #require(await peer.readLine())
+            peer.send(refusal)
+            shutdown(peer.fd, SHUT_RDWR)
+        }
+        await #expect(throws: BrowserHostError.peerRefused) { _ = try await Self.value(of: authenticating) }
+    }
+
+    /// Only the refusal's own code means "refused our signature": another `ok:false` stays a rejected authentication.
+    @Test func anotherRefusalCodeStaysARejectedAuthentication() async throws {
+        let (fd, peer) = try Self.authPair()
+        defer { close(fd); peer.close() }
+        let clock = TestNow()
+        let deadline = clock.now() + .seconds(30)
+        peer.send(Data("{\"id\":0,\"ok\":false,\"code\":\"invalidRequest\"}\n".utf8))
+        shutdown(peer.fd, SHUT_RDWR)
+        await #expect(throws: BrowserHostError.unavailable("host rejected authentication")) {
+            _ = try await HostAuth.authenticate(fd, token: String(repeating: "0", count: 64), deadline: deadline, now: clock.now)
+        }
     }
 
     // MARK: - Log

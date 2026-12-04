@@ -36,6 +36,10 @@ public struct DiffSurfaceView: View {
     let wantsFocus: Bool
     let onFocusGained: (() -> Void)?
     let layout: DiffSurfaceLayout
+    /// ≡ and ⋯ go to the host's nav bar (iOS, #1264: published as `paneBar`); the pane keeps the scope menu and counts.
+    let barInNavigation: Bool
+    /// This view's own controls in the nav bar (another surface instance publishes another id).
+    @State private var paneBarID = UUID()
     /// Used when the caller passes no `state` (previews, layout tests).
     @State private var ownState = DiffReviewState()
     private let externalState: Binding<DiffReviewState>?
@@ -51,9 +55,11 @@ public struct DiffSurfaceView: View {
     /// scope's `source`); nil keeps it in the view. `layout`: `.compact` at an iPhone's width (#441).
     public init(
         source: any DiffSource, scopes: Scopes? = nil, state: Binding<DiffReviewState>? = nil, actions: Actions = Actions(),
-        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil, layout: DiffSurfaceLayout = .standard
+        wantsFocus: Bool = false, onFocusGained: (() -> Void)? = nil, layout: DiffSurfaceLayout = .standard,
+        barInNavigation: Bool = false
     ) {
         self.layout = layout
+        self.barInNavigation = barInNavigation
         self.source = source
         self.scopes = scopes
         externalState = state
@@ -105,17 +111,17 @@ public struct DiffSurfaceView: View {
             let order = tree.filePaths
             let byPath = Dictionary(files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             let nextNotViewed = { reveal(state.wrappedValue.nextNotViewed(after: spy.current, order: order, files: files)) }
+            let mode = state.wrappedValue.navigatorMode(width: width, layout: layout)
             VStack(spacing: 0) {
-                if layout == .compact {
+                if layout == .compact || barInNavigation {
                     DiffCompactBar(
-                        files: files, scopes: scopes, state: state,
+                        files: files, scopes: scopes, state: state, showsButtons: !barInNavigation,
                         onShowFiles: { showsNavigatorSheet = true }, onNextNotViewed: nextNotViewed
                     )
                 } else {
                     DiffBar(files: files, base: source.summary?.base, scopes: scopes, state: state, width: width, onNextNotViewed: nextNotViewed)
                 }
                 Divider()
-                let mode = state.wrappedValue.navigatorMode(width: width, layout: layout)
                 // One structure for every mode: the cards keep their identity (and scroll position) when the navigator
                 // comes, goes or switches between beside and over them.
                 HStack(spacing: 0) {
@@ -137,6 +143,10 @@ public struct DiffSurfaceView: View {
                         }
                 }
             }
+            .modifier(DiffPaneBarChrome(
+                enabled: barInNavigation, id: paneBarID, layout: layout, files: files, state: state,
+                navigatorShown: layout == .compact ? showsNavigatorSheet : mode != .hidden,
+                onShowFiles: showFiles, onNextNotViewed: nextNotViewed))
             .onChange(of: files, initial: true) { _, current in
                 state.wrappedValue.prune(keeping: current)
                 spy.keep(Set(current.map(\.path)))
@@ -147,6 +157,15 @@ public struct DiffSurfaceView: View {
                     showsNavigatorSheet = false
                 }
             }
+        }
+    }
+
+    /// ≡: the sheet at compact width, else the navigator beside or over the cards (as the Mac bar's toggle).
+    private func showFiles() {
+        if layout == .compact {
+            showsNavigatorSheet = true
+        } else {
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { state.wrappedValue.toggleNavigator(width: width) }
         }
     }
 
@@ -369,4 +388,31 @@ struct FocusRestoreOnce: Equatable {
     func isPending(wanted: Bool) -> Bool { wanted && !spent }
 
     mutating func spend() { spent = true }
+}
+
+/// Publishes the diff's ≡ and ⋯ for the host's nav bar (#1264), keyed by what they show.
+private struct DiffPaneBarChrome: ViewModifier {
+    let enabled: Bool
+    let id: UUID
+    let layout: DiffSurfaceLayout
+    let files: [DiffFileSummary]
+    let state: Binding<DiffReviewState>
+    let navigatorShown: Bool
+    let onShowFiles: () -> Void
+    let onNextNotViewed: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            let review = state.wrappedValue
+            content.paneBar(id: id, key: DiffPaneBarKey(
+                files: files, viewed: review.viewedCount(in: files), wrapLines: review.wrapLines,
+                navigatorShown: navigatorShown, layout: layout
+            )) {
+                DiffPaneBar(files: files, state: state, navigatorShown: navigatorShown, onShowFiles: onShowFiles,
+                            onNextNotViewed: onNextNotViewed)
+            }
+        } else {
+            content
+        }
+    }
 }

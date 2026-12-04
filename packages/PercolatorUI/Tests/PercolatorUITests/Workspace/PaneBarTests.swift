@@ -1,0 +1,121 @@
+import Foundation
+import PercolatorProtocol
+import SwiftUI
+import Testing
+
+@testable import PercolatorUI
+
+/// iOS pane controls in the nav bar (#1264): one control size, at most two glass groups per pane.
+@Suite(.timeLimit(.minutes(1))) struct PaneBarTests {
+    private static let allOn = SimulatorToolbarState(home: true, lock: true, rotate: true, screenshot: true, controls: true)
+    private static let fitZoom = SimulatorZoomButtons(zoomIn: true, zoomOut: false, fit: false, actualSize: true, isFit: true)
+
+    @Test func everyControlIsFortyFourPoints() {
+        #expect(PaneBarMetrics.control == 44)
+        #expect(PaneBarMetrics.maxGroups == 2)
+    }
+
+    @Test func simulatorActionsAreHomeRotateScreenshotAndTheRestIsUnderMore() {
+        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 600)
+        #expect(bar.actions.map(\.action) == [.home, .rotate, .screenshot])
+        #expect(bar.actions.allSatisfy { $0.enabled })
+        #expect(bar.actions.map(\.action.identifier) == ["simulator-home", "simulator-rotate", "simulator-screenshot"])
+        #expect(bar.more == [
+            .controls(enabled: true), .lock(enabled: true),
+            .zoomIn(enabled: true), .zoomOut(enabled: false), .fit(enabled: false), .actualSize(enabled: true),
+        ])
+        #expect(bar.moreEnabled)
+        #expect(bar.groupCount <= PaneBarMetrics.maxGroups)
+    }
+
+    @Test func aFoldableAddsItsPosesAndHingeUnderMore() {
+        var state = Self.allOn
+        state.foldable = true
+        state.pose = true
+        state.hinge = 90
+        let bar = SimulatorPaneBarModel.make(state: state, zoom: Self.fitZoom, paneWidth: 600)
+        let poses = bar.more.compactMap { item -> SimulatorPose? in
+            if case .pose(let pose, let enabled, _) = item, enabled { pose } else { nil }
+        }
+        #expect(poses == SimulatorPose.allCases)
+        #expect(bar.more.contains(.pose(.half, enabled: true, active: true)))
+        #expect(bar.more.contains(.hinge(enabled: true)))
+        #expect(bar.actions.count == 3)
+        #expect(bar.groupCount == 2)
+    }
+
+    @Test func nothingBootedDisablesEveryControlAndMore() {
+        let off = SimulatorToolbarState(home: false, lock: false, rotate: false, screenshot: false, controls: false)
+        let bar = SimulatorPaneBarModel.make(state: off, zoom: .make(zoom: .fit, enabled: false), paneWidth: 600)
+        #expect(bar.actions.allSatisfy { !$0.enabled })
+        #expect(!bar.moreEnabled)
+    }
+
+    /// A phone's pane: the chip, Screenshot and ⋯ leave the title menu its room; Home and Rotate lead ⋯.
+    @Test func aNarrowPaneKeepsScreenshotOutAndHomeAndRotateUnderMore() {
+        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 402)
+        #expect(bar.actions.map(\.action) == [.screenshot])
+        #expect(Array(bar.more.prefix(4)) == [.home(enabled: true), .rotate(enabled: true), .controls(enabled: true), .lock(enabled: true)])
+        #expect(bar.groupCount == 2)
+    }
+
+    @Test(arguments: [(Double.nan, false), (0, false), (402, false), (499.9, false), (500, true), (900, true)])
+    func theDeviceChipNamesTheDeviceOnlyInAWidePane(_ width: Double, _ named: Bool) {
+        #expect(SimulatorPaneBarModel.chipShowsName(paneWidth: width) == named)
+    }
+
+    @Test func theIOSControlsPanelHasNoDeviceFrameRow() {
+        #expect(SimulatorControlsModel.displayRows(offersFrame: false) == [.appearance, .textSize, .increaseContrast])
+        #expect(SimulatorControlsModel.displayRows(offersFrame: true) == SimulatorControlsModel.displayRows)
+    }
+
+    @Test func previewBarSharesAndTogglesSourceWithModeAndCopyPathUnderMore() {
+        let toolbar = FilePreviewPresentation.toolbar(path: "docs/a.md", kind: .markdown, onThisMac: false, sharesFiles: true)
+        let bar = FilePreviewPresentation.paneBar(toolbar, offersChanges: true, shown: .file)
+        #expect(bar.primary == [.source, .share])
+        #expect(bar.more == [.mode, .copyPath])
+        #expect(bar.groupCount == 2)
+    }
+
+    @Test func previewBarDropsSourceOnChangesAndModeWithoutChanges() {
+        let toolbar = FilePreviewPresentation.toolbar(
+            path: "a.md", kind: .markdown, onThisMac: false, unavailable: true, sharesFiles: true)
+        #expect(FilePreviewPresentation.paneBar(toolbar, offersChanges: true, shown: .changes).primary.isEmpty)
+        let plain = FilePreviewPresentation.paneBar(toolbar, offersChanges: false, shown: .file)
+        #expect(plain.primary == [.source])
+        #expect(plain.more == [.copyPath])
+    }
+
+    @MainActor @Test func aPaneShowsOnlyTheControlsItsOwnSurfacePublished() {
+        let state = WorkspaceViewState()
+        let bar = PaneBarContent(id: AnyHashable("diff"), key: 1, view: AnyView(EmptyView()))
+        state.setPaneBar(bar, for: .left, showing: .diff)
+        #expect(state.paneBar(for: .left, showing: .diff) == bar)
+        // The pane now shows another tab whose surface published nothing (yet): no leftover controls.
+        #expect(state.paneBar(for: .left, showing: .files) == nil)
+        #expect(state.paneBar(for: .right, showing: .diff) == nil)
+        state.setPaneBar(nil, for: .left, showing: .diff)
+        #expect(state.paneBar(for: .left, showing: .diff) == nil)
+    }
+
+    /// A closed split's right half and a session left behind keep no views (their closures hold the surfaces' objects).
+    @MainActor @Test func clearingDropsTheStoredControls() {
+        let state = WorkspaceViewState()
+        let bar = PaneBarContent(id: AnyHashable("diff"), key: 1, view: AnyView(EmptyView()))
+        state.setPaneBar(bar, for: .left, showing: .diff)
+        state.setPaneBar(bar, for: .right, showing: .files)
+        state.clearPaneBars(.right)
+        #expect(state.paneBar(for: .right, showing: .files) == nil)
+        #expect(state.paneBar(for: .left, showing: .diff) == bar)
+        state.clearPaneBars()
+        #expect(state.paneBar(for: .left, showing: .diff) == nil)
+    }
+
+    @MainActor @Test func paneBarsCompareByIdAndKey() {
+        let view = AnyView(EmptyView())
+        #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) == PaneBarContent(id: AnyHashable("a"), key: 1, view: view))
+        #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("b"), key: 1, view: view))
+        #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("a"), key: 2, view: view))
+        #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("a"), key: "1", view: view))
+    }
+}

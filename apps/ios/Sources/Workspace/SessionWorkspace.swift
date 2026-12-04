@@ -94,7 +94,15 @@ struct SessionWorkspace: View {
             // could miss a reveal); each reveal is matched against the session shown when it arrives.
             .task(id: ObjectIdentifier(host.store)) { await followReveals() }
             // A drag cut short by the split going (its `onEnded` never runs) leaves no live share behind.
-            .onChange(of: presentation.split == nil) { _, gone in if gone { state.dragFraction = nil } }
+            // ... and no right half's controls (their closures hold its surface's objects).
+            .onChange(of: presentation.split == nil) { _, gone in
+                if gone {
+                    state.dragFraction = nil
+                    state.clearPaneBars(.right)
+                }
+            }
+            // A session left behind keeps no controls: shown again, its surfaces publish anew.
+            .onChange(of: session.id) { old, _ in memory.workspace(for: old).clearPaneBars() }
             // Show and hide animate (#1263): the right half moves in from the trailing edge.
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: presentation.split.map { [$0.left, $0.right] })
             .alert("Couldn’t change the tabs", isPresented: Binding(
@@ -130,7 +138,7 @@ struct SessionWorkspace: View {
                 let fraction = presentation.split.map { state.dragFraction ?? $0.rightFraction }
                 let right = fraction.map { WorkspaceSplitGeometry.rightWidth($0, width: total) }
                 HStack(spacing: 0) {
-                    pane(presentation.surface(in: nil), presentation, actions)
+                    pane(presentation.surface(in: nil), side: .left, presentation, actions)
                         .frame(width: right.map { max(0, total - $0 - 1) })
                         .frame(maxWidth: .infinity)
                         .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxX } action: { state.dividerX = $0 }
@@ -144,7 +152,7 @@ struct SessionWorkspace: View {
                             actions.setSplit(presentation.splitResized(value))
                         }
                         .zIndex(1)
-                        pane(split.right, presentation, actions)
+                        pane(split.right, side: .right, presentation, actions)
                             .frame(width: right)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("workspace.split.right")
@@ -155,11 +163,17 @@ struct SessionWorkspace: View {
         }
     }
 
-    /// A pane without a caption (#1262): it meets the nav bar, so its scroll view runs under the glass.
+    /// A pane without a caption (#1262): it meets the nav bar, so its scroll view runs under the glass. Its surface's
+    /// controls (#1264, `paneBar`) are kept for the bar with the surface that published them (`side` = .left for the
+    /// one pane).
     private func pane(
-        _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
+        _ surface: Surface?, side: SplitSide, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some View {
-        self.surface(surface, presentation, actions).frame(maxWidth: .infinity, maxHeight: .infinity)
+        self.surface(surface, presentation, actions)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(PaneBarKey.self) { [state] bar in
+                MainActor.assumeIsolated { state.setPaneBar(bar, for: side, showing: surface) }
+            }
     }
 
     /// Show Alone, Close Split or a fling: the split hides (marked closed) and the one pane shows the half kept.
@@ -246,8 +260,9 @@ struct SessionWorkspace: View {
         }
     }
 
-    /// The one pane's title menu centred; a split's two titles, each leading in its half (the right one at the divider).
-    /// ◫ toggles the session's last split at 900 pt and wider.
+    /// The one pane's title menu centred, its controls (#1264) trailing; a split's two titles, each leading in its half
+    /// (the right one at the divider), each half's controls trailing in it. ◫ toggles the session's last split at 900 pt
+    /// and wider.
     @ToolbarContentBuilder private func toolbar(
         _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some ToolbarContent {
@@ -257,12 +272,21 @@ struct SessionWorkspace: View {
             if presentation.split != nil {
                 SplitTitleBar(state: state) {
                     tabsMenu(presentation, actions, pane: .left, subtitle: subtitle)
+                } leftControls: {
+                    state.paneBar(for: .left, showing: presentation.surface(in: nil))?.view
                 } right: {
                     tabsMenu(presentation, actions, pane: .right, subtitle: nil)
+                } rightControls: {
+                    state.paneBar(for: .right, showing: presentation.split?.right)?.view
                 }
             } else {
                 tabsMenu(presentation, actions, pane: nil, subtitle: subtitle)
             }
+        }
+        if presentation.split == nil, let controls = state.paneBar(for: .left, showing: presentation.surface(in: nil)) {
+            // Its own glass groups (`PaneBarGroup`), as in a split's half: the system's shared capsule would wrap them.
+            ToolbarItem(placement: .topBarTrailing) { controls.view }
+                .sharedBackgroundVisibility(.hidden)
         }
         if presentation.showsSplitToggle {
             ToolbarItem(placement: .topBarTrailing) {
@@ -412,19 +436,33 @@ private struct SplitDivider: View {
 }
 
 /// A split's nav bar title area (#1263): the left half's title menu leading, the right half's leading at the divider, so
-/// each half of the bar belongs to its pane and follows the divider. Positions in window points (`WorkspaceViewState`).
-private struct SplitTitleBar<Left: View, Right: View>: View {
+/// each half of the bar belongs to its pane and follows the divider; each half's controls (#1264) trailing in it.
+/// Positions in window points (`WorkspaceViewState`).
+private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightControls: View>: View {
     let state: WorkspaceViewState
     @ViewBuilder let left: Left
+    @ViewBuilder let leftControls: LeftControls
     @ViewBuilder let right: Right
+    @ViewBuilder let rightControls: RightControls
+
+    /// The halves are measured: before that the left half has no width and its controls would draw over the right one.
+    private var measured: Bool { state.dividerX > state.titleAreaMinX }
 
     var body: some View {
         HStack(spacing: 0) {
-            left
-                .frame(width: max(0, state.dividerX - state.titleAreaMinX - Spacing.s), alignment: .leading)
-            right
-                .padding(.leading, Spacing.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: Spacing.s) {
+                left.layoutPriority(-1)
+                Spacer(minLength: 0)
+                if measured { leftControls }
+            }
+            .frame(width: max(0, state.dividerX - state.titleAreaMinX - Spacing.s), alignment: .leading)
+            HStack(spacing: Spacing.s) {
+                right.layoutPriority(-1)
+                Spacer(minLength: 0)
+                if measured { rightControls }
+            }
+            .padding(.leading, Spacing.m)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Double.self) { $0.frame(in: .global).minX } action: { state.titleAreaMinX = $0 }

@@ -54,7 +54,8 @@ private struct SimulatorTabContent: View {
                 SimulatorSurface(session: lease.session, stream: stream, decoder: controller.decoder, toast: controller.toast,
                                  isLocalHost: false, showsFrame: scene.simulatorShowsFrame,
                                  frameImage: { [controller] frame in await controller.frameImage(for: frame) },
-                                 actions: controller.actions)
+                                 // Its controls in the nav bar, the device frameless (#1264).
+                                 actions: controller.actions, chrome: .navigationBar)
                     .id(lease.session.key)
                 Color.white
                     .opacity(flashOpacity)

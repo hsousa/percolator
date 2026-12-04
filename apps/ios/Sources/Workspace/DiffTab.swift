@@ -47,7 +47,9 @@ struct DiffTab: View {
                         }
                     ),
                     actions: actions,
-                    layout: layout
+                    layout: layout,
+                    // ≡ and ⋯ in the nav bar (#1264).
+                    barInNavigation: true
                 )
                 // A new source is a new diff: its cards start over.
                 .id(choice)

@@ -53,7 +53,9 @@ struct PreviewTab: View {
                         if let editor = lease.editor { memory.activate(Self.active(editor, tab: tabID, session: session.id, path: lease.key.path)) }
                         onFocus()
                     },
-                    textOptions: options(path: lease.key.path), source: $showsSource
+                    textOptions: options(path: lease.key.path), source: $showsSource,
+                    // Its controls in the nav bar (#1264).
+                    barInNavigation: true
                 )
             } else if path == nil {
                 ContentUnavailableView("Preview tab closed", systemImage: "doc")

@@ -52,6 +52,10 @@ public struct FilePreviewSurface: View {
     let textOptions: TextOptions?
     /// The tab holds the window's remembered focus as it appears (a session shown again): the editor takes the caret.
     let wantsFocus: Bool
+    /// The controls go to the host's nav bar (iOS, #1264: published as `paneBar`); the pane keeps the name and path.
+    let barInNavigation: Bool
+    /// This view's own controls in the nav bar (another surface instance publishes another id).
+    @State private var paneBarID = UUID()
 
     /// A text preview's language pop-up and wrap toggle, at the right end of its status strip (#1172).
     public struct TextOptions {
@@ -79,8 +83,9 @@ public struct FilePreviewSurface: View {
         preview: FilePreviewSession, onThisMac: Bool, actions: Actions, linkPreviewer: LinkPreviewer? = nil, files: TranscriptFiles? = nil,
         diff: (any DiffSource)? = nil, mode: Binding<FilePreviewPresentation.Mode>? = nil, editor: EditorDocument? = nil,
         onEditorFocus: (@MainActor () -> Void)? = nil, textOptions: TextOptions? = nil, source: Binding<Bool>? = nil,
-        wantsFocus: Bool = false
+        wantsFocus: Bool = false, barInNavigation: Bool = false
     ) {
+        self.barInNavigation = barInNavigation
         externalSource = source
         self.wantsFocus = wantsFocus
         self.preview = preview
@@ -181,6 +186,14 @@ public struct FilePreviewSurface: View {
                 statusStrip(text: text)
             }
         }
+        .modifier(PreviewPaneBarChrome(
+            enabled: barInNavigation, id: paneBarID, path: path,
+            bar: FilePreviewPresentation.paneBar(toolbar, offersChanges: changes != nil, shown: shown),
+            shown: shown, showsSource: showsSource, shareEnabled: preview.content != nil,
+            mode: Binding(get: { shown }, set: { new in
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { mode.wrappedValue = new }
+            }),
+            source: sourceToggle, actions: actions))
         // The pop-up's language re-highlights the editor (a new document starts in it: the host passes it).
         .onChange(of: PreviewLanguageMenu.resolve(languageChoice, path: path)) { _, language in editor?.setLanguage(language) }
         // A file that stops changing is back on File for good: changing again later doesn't jump to its diff.
@@ -307,45 +320,8 @@ public struct FilePreviewSurface: View {
                 }
             }
             Spacer(minLength: Spacing.m)
-            if offersChanges {
-                Picker(selection: Binding(get: { shown }, set: { new in
-                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { mode.wrappedValue = new }
-                })) {
-                    Text("File", bundle: .module).tag(FilePreviewPresentation.Mode.file)
-                    Text("Changes", bundle: .module).tag(FilePreviewPresentation.Mode.changes)
-                } label: {
-                    Text("Show", bundle: .module)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .accessibilityIdentifier("preview-mode")
-                .transition(.opacity)
-            }
-            if toolbar.sourceToggle, shown == .file {
-                Toggle(isOn: sourceToggle) {
-                    Label { Text("Source", bundle: .module) } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
-                }
-                .toggleStyle(.button)
-                .labelStyle(.iconOnly)
-                .help(Text("Show Source", bundle: .module))
-                .accessibilityLabel(Text("Show Source", bundle: .module))
-                .accessibilityIdentifier("preview-source-toggle")
-            }
-            iconButton("Copy Path", symbol: "doc.on.doc", id: "preview-copy-path", action: actions.copyPath)
-            if toolbar.revealInFiles, let reveal = actions.revealInFiles {
-                iconButton("Reveal in Files Tab", symbol: "folder", id: "preview-reveal-files", action: reveal)
-            }
-            if toolbar.openInDefaultApp, let open = actions.openInDefaultApp {
-                iconButton("Open in Default App", symbol: "arrow.up.forward.app", id: "preview-open-default", action: open)
-            }
-            if toolbar.save, let save = actions.save {
-                iconButton("Save…", symbol: "square.and.arrow.down", id: "preview-save", action: save)
-                    .disabled(preview.content == nil)
-            }
-            if toolbar.share, let share = actions.share {
-                iconButton("Share", symbol: "square.and.arrow.up", id: "preview-share", action: share)
-                    .disabled(preview.content == nil)
+            if !barInNavigation {
+                controls(toolbar, offersChanges: offersChanges, shown: shown)
             }
         }
         .buttonStyle(.borderless)
@@ -353,6 +329,51 @@ public struct FilePreviewSurface: View {
         .padding(.vertical, Spacing.s)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preview-toolbar")
+    }
+
+    /// The in-pane bar's controls (the Mac's; iOS puts them in the nav bar).
+    @ViewBuilder
+    private func controls(_ toolbar: FilePreviewPresentation.Toolbar, offersChanges: Bool, shown: FilePreviewPresentation.Mode) -> some View {
+        if offersChanges {
+            Picker(selection: Binding(get: { shown }, set: { new in
+                withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { mode.wrappedValue = new }
+            })) {
+                Text("File", bundle: .module).tag(FilePreviewPresentation.Mode.file)
+                Text("Changes", bundle: .module).tag(FilePreviewPresentation.Mode.changes)
+            } label: {
+                Text("Show", bundle: .module)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier("preview-mode")
+            .transition(.opacity)
+        }
+        if toolbar.sourceToggle, shown == .file {
+            Toggle(isOn: sourceToggle) {
+                Label { Text("Source", bundle: .module) } icon: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
+            }
+            .toggleStyle(.button)
+            .labelStyle(.iconOnly)
+            .help(Text("Show Source", bundle: .module))
+            .accessibilityLabel(Text("Show Source", bundle: .module))
+            .accessibilityIdentifier("preview-source-toggle")
+        }
+        iconButton("Copy Path", symbol: "doc.on.doc", id: "preview-copy-path", action: actions.copyPath)
+        if toolbar.revealInFiles, let reveal = actions.revealInFiles {
+            iconButton("Reveal in Files Tab", symbol: "folder", id: "preview-reveal-files", action: reveal)
+        }
+        if toolbar.openInDefaultApp, let open = actions.openInDefaultApp {
+            iconButton("Open in Default App", symbol: "arrow.up.forward.app", id: "preview-open-default", action: open)
+        }
+        if toolbar.save, let save = actions.save {
+            iconButton("Save…", symbol: "square.and.arrow.down", id: "preview-save", action: save)
+                .disabled(preview.content == nil)
+        }
+        if toolbar.share, let share = actions.share {
+            iconButton("Share", symbol: "square.and.arrow.up", id: "preview-share", action: share)
+                .disabled(preview.content == nil)
+        }
     }
 
     private func iconButton(_ title: LocalizedStringKey, symbol: String, id: String, action: @escaping () -> Void) -> some View {
@@ -424,5 +445,100 @@ private struct ReadOnlyStatusStrip<Accessories: View>: View {
         EditorStatusStrip(strip: EditorPresentation.strip(
             editor: editor, savePending: false, selection: nil, lines: EditorLineIndex(text), bom: bom
         )) { accessories }
+    }
+}
+
+/// What the preview's nav-bar controls show (the `paneBar` key).
+private struct PreviewPaneBarKey: Equatable {
+    /// The file: Copy Path and Share act on it (a tab moved to another file keeps this surface).
+    var path: String
+    var bar: FilePreviewPresentation.PaneBar
+    var shown: FilePreviewPresentation.Mode
+    var showsSource: Bool
+    var shareEnabled: Bool
+}
+
+/// Publishes the preview's controls for the host's nav bar (#1264): Source and Share, then ⋯ with File/Changes and Copy
+/// Path. Ids as the in-pane bar's.
+private struct PreviewPaneBarChrome: ViewModifier {
+    let enabled: Bool
+    let id: UUID
+    let path: String
+    let bar: FilePreviewPresentation.PaneBar
+    let shown: FilePreviewPresentation.Mode
+    let showsSource: Bool
+    let shareEnabled: Bool
+    let mode: Binding<FilePreviewPresentation.Mode>
+    let source: Binding<Bool>
+    let actions: FilePreviewSurface.Actions
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.paneBar(id: id, key: PreviewPaneBarKey(path: path, bar: bar, shown: shown, showsSource: showsSource, shareEnabled: shareEnabled)) {
+                PreviewPaneBar(bar: bar, shareEnabled: shareEnabled, mode: mode, source: source, actions: actions)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct PreviewPaneBar: View {
+    let bar: FilePreviewPresentation.PaneBar
+    let shareEnabled: Bool
+    let mode: Binding<FilePreviewPresentation.Mode>
+    let source: Binding<Bool>
+    let actions: FilePreviewSurface.Actions
+
+    var body: some View {
+        GlassEffectContainer(spacing: Spacing.s) {
+            HStack(spacing: Spacing.s) {
+                if !bar.primary.isEmpty {
+                    PaneBarGroup {
+                        ForEach(bar.primary, id: \.self) { item in primary(item) }
+                    }
+                }
+                PaneBarGroup { more }
+            }
+        }
+    }
+
+    @ViewBuilder private func primary(_ item: FilePreviewPresentation.PaneBar.Primary) -> some View {
+        switch item {
+        case .source:
+            Toggle(isOn: source) { PaneBarIcon(systemImage: "chevron.left.forwardslash.chevron.right") }
+                .toggleStyle(.button)
+                .buttonStyle(.borderless)
+                .help(Text("Show Source", bundle: .module))
+                .accessibilityLabel(Text("Show Source", bundle: .module))
+                .accessibilityIdentifier("preview-source-toggle")
+        case .share:
+            PaneBarButton(systemImage: "square.and.arrow.up", title: Text("Share", bundle: .module), id: "preview-share",
+                          enabled: shareEnabled) { actions.share?() }
+        }
+    }
+
+    private var more: some View {
+        PaneBarMenu {
+            ForEach(bar.more, id: \.self) { item in
+                switch item {
+                case .mode:
+                    Picker(selection: mode) {
+                        Text("File", bundle: .module).tag(FilePreviewPresentation.Mode.file)
+                        Text("Changes", bundle: .module).tag(FilePreviewPresentation.Mode.changes)
+                    } label: {
+                        Text("Show", bundle: .module)
+                    }
+                    .pickerStyle(.inline)
+                case .copyPath:
+                    Button(action: actions.copyPath) {
+                        Label { Text("Copy Path", bundle: .module) } icon: { Image(systemName: "doc.on.doc") }
+                    }
+                }
+            }
+        }
+        .help(Text("More", bundle: .module))
+        .accessibilityLabel(Text("More", bundle: .module))
+        .accessibilityIdentifier("preview-more-menu")
     }
 }

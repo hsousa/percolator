@@ -1,9 +1,9 @@
 import XCTest
 
 /// The simulator tab on iOS (#294) against a fixture daemon running the fake simulator (`FixtureSimulator`): New Tab…
-/// opens one with no device, its picker chooses the booted iPhone, the shared surface shows it with the top and bottom
-/// bars, and a screenshot shows the toast with Save… and nothing to reveal (iOS keeps no file of
-/// ours). The fake worker streams no frames, so touch over a remote lane is covered by `TouchGestureTrackerTests` and
+/// opens one with no device, its picker chooses the booted iPhone, the shared surface shows it with its controls in the nav
+/// bar beside the title menu (#1264; a phone's pane: device chip + Screenshot, ⋯ = Home, Rotate, Controls…, Lock, zoom;
+/// all 44 pt, no in-pane bars, no frame toggle), and a screenshot shows the toast with Save… and nothing to reveal (iOS keeps no file of ours). The fake worker streams no frames, so touch over a remote lane is covered by `TouchGestureTrackerTests` and
 /// a manual check.
 final class SimulatorTabUITests: PercolatorCompanionUITestCase {
     /// The fake simulator's booted "iPhone 17 Pro" (`FixtureSimulator.booted`).
@@ -38,14 +38,39 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
                       "the shut-down iPad is listed too")
         element(app, "simulator-picker-device-\(Self.booted)").tap()
 
-        // Its bars; the fake worker has no framebuffer (no picture, so no frame size either).
+        // The fake worker has no framebuffer (no picture, so no frame size either).
         XCTAssertTrue(element(app, "simulator-no-picture").waitForExistence(timeout: 20), app.debugDescription)
         let named = NSPredicate(format: "label CONTAINS %@", "iPhone 17 Pro")
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: named, evaluatedWith: deviceButton)], timeout: 10), .completed,
                        deviceButton.label)
-        for id in ["simulator-home", "simulator-lock", "simulator-rotate", "simulator-controls"] {
-            XCTAssertTrue(element(app, id).exists, id)
+        // Its controls sit in the nav bar with the title menu, one size; the pane draws no bars of its own.
+        let bar = app.navigationBars.firstMatch
+        XCTAssertTrue(bar.descendants(matching: .any)["workspace.tabs"].firstMatch.exists, "the title menu keeps its room")
+        for id in ["simulator-device-button", "simulator-screenshot", "simulator-controls"] {
+            let control = bar.descendants(matching: .any)[id].firstMatch
+            XCTAssertTrue(control.exists, "\(id) in the nav bar")
+            XCTAssertEqual(control.frame.height, 44, accuracy: 0.5, id)
         }
+        XCTAssertFalse(element(app, "simulator-bottom-bar").exists)
+        for id in ["simulator-home", "simulator-rotate", "simulator-lock"] {
+            XCTAssertFalse(element(app, id).exists, "\(id) is under ⋯ on a phone")
+        }
+
+        // ⋯: Home, Rotate, Lock and zoom are there; Controls… opens the panel below the bar, without the frame toggle (frameless).
+        element(app, "simulator-controls").tap()
+        XCTAssertTrue(app.buttons["Lock"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Home"].exists)
+        XCTAssertTrue(app.buttons["Rotate"].exists)
+        XCTAssertTrue(app.buttons["Zoom to Fit"].exists)
+        app.buttons["Controls…"].tap()
+        let popover = element(app, "simulator-controls-popover")
+        XCTAssertTrue(popover.waitForExistence(timeout: 5), app.debugDescription)
+        // #1254: never squeezed into the strip above the bar (a bar item's popover grows out of its glass, over the bar).
+        XCTAssertGreaterThanOrEqual(popover.frame.minY, bar.frame.minY, "not above the bar (#1254)")
+        XCTAssertGreaterThanOrEqual(popover.frame.height, 400, "its full height (#1254)")
+        XCTAssertFalse(element(app, "simulator-frame-toggle").exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 5))
 
         // A screenshot: the toast (copied), Save… offered, nothing to reveal.
         element(app, "simulator-screenshot").tap()

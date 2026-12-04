@@ -1,0 +1,2 @@
+NEW ios: Simulator, diff and preview controls now sit in the nav bar beside the tab's title, all one size; the simulator shows its bare screen, with Lock, zoom, the controls panel and a foldable's poses under the More menu. (#1264)
+INTERNAL mac: Shared simulator, diff and preview code for the iOS nav-bar controls (no visible Mac change). (#1264)

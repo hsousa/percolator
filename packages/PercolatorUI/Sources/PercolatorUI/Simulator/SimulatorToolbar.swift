@@ -26,10 +26,8 @@ struct SimulatorToolbar: View {
     /// Zoom (#292): its own capsule, four buttons when `inlineZoom` else one menu.
     let zoom: SimulatorZoomActions
     let inlineZoom: Bool
-    @State private var showsPicker = false
     /// The pin button was pressed in the popover: the popover's coming close means "pinned", not "dismissed".
     @State private var pinRequested = false
-    @State private var erase = SimulatorEraseRequest()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(label: SimulatorDeviceLabel, state: SimulatorToolbarState, layout: SimulatorToolbarLayout, sections: SimulatorPickerSections,
@@ -116,26 +114,54 @@ struct SimulatorToolbar: View {
     }
 
     private var deviceButton: some View {
+        SimulatorDeviceButton(label: label, sections: sections, current: current, actions: actions, style: compact ? .compact : .wide,
+                              onConfirmErase: onConfirmErase, onShowPicker: onShowPicker)
+    }
+
+}
+
+/// The device button (opens the picker popover below it; Erase confirms only once the popover has closed). `style`:
+/// `.compact` glyph + truncated name, `.wide` adds the runtime line, `.chip` = a 44 pt high part of the iOS nav bar's
+/// first glass group (#1264), naming the device only when `named`.
+struct SimulatorDeviceButton: View {
+    enum Style: Equatable { case compact, wide, chip(named: Bool) }
+
+    let label: SimulatorDeviceLabel
+    let sections: SimulatorPickerSections
+    let current: String?
+    let actions: SimulatorSurfaceActions
+    let style: Style
+    let onConfirmErase: @MainActor () -> Void
+    let onShowPicker: @MainActor () -> Void
+    @State private var showsPicker = false
+    @State private var erase = SimulatorEraseRequest()
+
+    private var showsName: Bool { style != .chip(named: false) }
+
+    var body: some View {
         Button { showsPicker.toggle() } label: {
             HStack(spacing: Spacing.s) {
                 Image(systemName: "iphone").foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: label.title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
-                    if !compact, let subtitle = label.subtitle {
-                        Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if showsName {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: label.title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)
+                        if style == .wide, let subtitle = label.subtitle {
+                            Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
+                    .layoutPriority(-1)
                 }
-                .layoutPriority(-1)
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, compact ? Spacing.m : Spacing.l)
-            .padding(.vertical, Spacing.s)
+            .padding(.horizontal, style == .wide ? Spacing.l : Spacing.m)
+            .padding(.vertical, isChip ? 0 : Spacing.s)
+            .frame(minHeight: isChip ? PaneBarMetrics.control : nil)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(in: .capsule)
-        .help(compact ? Text(verbatim: Self.fullName(label)) : Text("Choose Simulator", bundle: #bundle))
-        .accessibilityLabel(Text(verbatim: Self.deviceAccessibilityLabel(label)))
+        .modifier(OwnGlass(enabled: !isChip))
+        .help(style == .wide ? Text("Choose Simulator", bundle: #bundle) : Text(verbatim: SimulatorToolbar.fullName(label)))
+        .accessibilityLabel(Text(verbatim: SimulatorToolbar.deviceAccessibilityLabel(label)))
         .accessibilityIdentifier("simulator-device-button")
         .popover(isPresented: $showsPicker, opening: .bottom) {
             SimulatorDevicePicker(sections: sections, current: current, actions: actions) {
@@ -148,6 +174,19 @@ struct SimulatorToolbar: View {
         }
     }
 
+    private var isChip: Bool { if case .chip = style { true } else { false } }
+
+    /// The Mac bar's button is its own capsule; the chip sits in its group's glass.
+    private struct OwnGlass: ViewModifier {
+        let enabled: Bool
+
+        func body(content: Content) -> some View {
+            if enabled { content.glassEffect(in: .capsule) } else { content }
+        }
+    }
+}
+
+extension SimulatorToolbar {
     /// "Device: <title>, <subtitle>" (subtitle only when there is one).
     static func deviceAccessibilityLabel(_ label: SimulatorDeviceLabel) -> String {
         String(localized: "Device: \(fullName(label))", bundle: #bundle)

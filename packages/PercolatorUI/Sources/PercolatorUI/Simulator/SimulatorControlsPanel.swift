@@ -97,18 +97,21 @@ struct SimulatorControlsPanel: View {
     let values: SimulatorSettingValues
     /// The client-local device frame toggle's value (#351).
     let showsFrame: Bool
+    /// The frame toggle is offered (iOS draws the device frameless, #1264).
+    let offersFrame: Bool
     let actions: SimulatorSurfaceActions
     let pinned: Bool
     let onPin: @MainActor () -> Void
     let onClose: @MainActor () -> Void
     @State private var locationText = ""
 
-    init(model: SimulatorControlsModel, values: SimulatorSettingValues, showsFrame: Bool = true,
+    init(model: SimulatorControlsModel, values: SimulatorSettingValues, showsFrame: Bool = true, offersFrame: Bool = true,
          actions: SimulatorSurfaceActions, pinned: Bool,
          onPin: @escaping @MainActor () -> Void, onClose: @escaping @MainActor () -> Void) {
         self.model = model
         self.values = values
         self.showsFrame = showsFrame
+        self.offersFrame = offersFrame
         self.actions = actions
         self.pinned = pinned
         self.onPin = onPin
@@ -159,7 +162,7 @@ struct SimulatorControlsPanel: View {
         switch section {
         case .display:
             Section {
-                ForEach(SimulatorControlsModel.displayRows, id: \.self) { row in displayRow(row) }
+                ForEach(SimulatorControlsModel.displayRows(offersFrame: offersFrame), id: \.self) { row in displayRow(row) }
             } header: { Text("Display", bundle: #bundle) }
         case .accessibility:
             Section {

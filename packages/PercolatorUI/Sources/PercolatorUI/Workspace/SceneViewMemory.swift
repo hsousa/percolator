@@ -48,8 +48,25 @@ public final class WorkspaceViewState {
     /// starts at the divider.
     public var titleAreaMinX = 0.0
     public var dividerX = 0.0
+    /// Each pane's nav-bar controls (#1264) as its surface published them, with the surface that did (the one pane is
+    /// `.left`).
+    private var paneBars: [SplitSide: (surface: Surface?, content: PaneBarContent)] = [:]
 
     public init() {}
+
+    /// `side`'s controls while it still shows the surface that published them; nil otherwise.
+    public func paneBar(for side: SplitSide, showing surface: Surface?) -> PaneBarContent? {
+        paneBars[side].flatMap { $0.surface == surface ? $0.content : nil }
+    }
+
+    public func setPaneBar(_ content: PaneBarContent?, for side: SplitSide, showing surface: Surface?) {
+        paneBars[side] = content.map { (surface, $0) }
+    }
+
+    /// Drops `side`'s controls, or every side's (the session left the window's workspace).
+    public func clearPaneBars(_ side: SplitSide? = nil) {
+        if let side { paneBars[side] = nil } else { paneBars.removeAll() }
+    }
 }
 
 /// An iOS window's view state kept outside the views (ADR 0016, #796): per agent (`surfaces`, `tasks(for:)`) and per

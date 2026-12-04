@@ -339,6 +339,10 @@ struct SimulatorOverlayView: View {
 /// bottom bar (#353, the picture padded by both), the controls (a popover from the top bar; pinned: docked when wide, a sheet when narrow) and the
 /// screenshot toast (above the bottom bar).
 public struct SimulatorSurface: View {
+    /// Where the device's controls are: the surface's own top bar and bottom capsule (the Mac), or the host's nav bar
+    /// (iOS, #1264: published as `paneBar`, the device drawn frameless).
+    public enum Chrome: Equatable, Sendable { case inPane, navigationBar }
+
     private let session: SimulatorSession
     private let stream: SimulatorStream
     private let decoder: LaneDecoder?
@@ -349,6 +353,7 @@ public struct SimulatorSurface: View {
     private let showsFrame: Bool
     /// A frame's PNG (`SimulatorSession.frameImage(for:)`); nil = draw the fallback bezel.
     private let frameImage: @MainActor (SimulatorFrame) async -> Data?
+    private let chrome: Chrome
     @State private var controls: SimulatorControlsState
     @State private var confirmErase = false
     /// The picture has keyboard focus (#348): host keys go to the device.
@@ -378,15 +383,15 @@ public struct SimulatorSurface: View {
 
     public init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
                 isLocalHost: Bool, showsFrame: Bool, frameImage: @escaping @MainActor (SimulatorFrame) async -> Data?,
-                actions: SimulatorSurfaceActions) {
+                actions: SimulatorSurfaceActions, chrome: Chrome = .inPane) {
         self.init(session: session, stream: stream, decoder: decoder, toast: toast, isLocalHost: isLocalHost, actions: actions,
-                  controls: .hidden, showsFrame: showsFrame, frameImage: frameImage)
+                  controls: .hidden, showsFrame: showsFrame, frameImage: frameImage, chrome: chrome)
     }
 
     /// `controls`: the panel's starting state (tests).
     init(session: SimulatorSession, stream: SimulatorStream, decoder: LaneDecoder?, toast: SimulatorScreenshotToastModel,
          isLocalHost: Bool, actions: SimulatorSurfaceActions, controls: SimulatorControlsState, showsFrame: Bool = true,
-         frameImage: @escaping @MainActor (SimulatorFrame) async -> Data? = { _ in nil }) {
+         frameImage: @escaping @MainActor (SimulatorFrame) async -> Data? = { _ in nil }, chrome: Chrome = .inPane) {
         self.session = session
         self.stream = stream
         self.decoder = decoder
@@ -396,7 +401,11 @@ public struct SimulatorSurface: View {
         self.controls = controls
         self.showsFrame = showsFrame
         self.frameImage = frameImage
+        self.chrome = chrome
     }
+
+    /// The device frame is drawn: never in the nav-bar chrome (iOS inline is the bare screen, its corners kept).
+    private var drawsFrame: Bool { chrome == .inPane && showsFrame }
 
     private var model: SimulatorSurfaceModel {
         .make(phase: session.phase, udid: session.key.udid, devices: session.devices, deviceState: session.deviceState,
@@ -416,31 +425,43 @@ public struct SimulatorSurface: View {
                     framedPicture(model.overlay)
                         .opacity(SimulatorSurfaceModel.dimmed(model.overlay, sheetOpen: placement == .sheet) ? 0.4 : 1)
                         .padding(SimulatorSurfaceModel.pictureInsets(toolbarHeight: toolbarHeight, bottomBarHeight: bottomBarHeight))
+                        // Without bars in the pane (the nav bar holds them), a margin keeps the screen off its edges.
+                        .padding(chrome == .navigationBar ? Spacing.m : 0)
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
+                    if chrome == .navigationBar {
+                        // Without the bars the overlay would be the surface's only element, and SwiftUI would merge its
+                        // id (`simulator-no-picture`, …) into `simulator-surface`.
+                        SimulatorControlsPanel.placementAnchor
+                    }
                     // Before the top bar's column, so an open controls sheet draws over it.
-                    SimulatorBottomBar(state: model.toolbar,
-                                       layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions)
-                        .padding(Spacing.m)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
-                        .frame(maxHeight: .infinity, alignment: .bottom)
+                    if chrome == .inPane {
+                        SimulatorBottomBar(state: model.toolbar,
+                                           layout: .make(width: barWidth, foldable: model.toolbar.foldable), actions: actions)
+                            .padding(Spacing.m)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bottomBarHeight = $0 }
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
                     VStack(spacing: 0) {
-                        SimulatorToolbar(label: model.label, state: model.toolbar,
-                                         layout: .make(width: barWidth),
-                                         sections: model.sections,
-                                         current: session.key.udid, controls: $controls, controlsModel: model.controls,
-                                         values: model.values, showsFrame: showsFrame, actions: actions,
-                                         onConfirmErase: { confirmErase = true },
-                                         onShowPicker: { Task { await session.refreshOwnership() } },
-                                         zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
-                                         inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth))
-                        .padding(Spacing.m)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
+                        if chrome == .inPane {
+                            SimulatorToolbar(label: model.label, state: model.toolbar,
+                                             layout: .make(width: barWidth),
+                                             sections: model.sections,
+                                             current: session.key.udid, controls: $controls, controlsModel: model.controls,
+                                             values: model.values, showsFrame: showsFrame, actions: actions,
+                                             onConfirmErase: { confirmErase = true },
+                                             onShowPicker: { Task { await session.refreshOwnership() } },
+                                             zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
+                                             inlineZoom: SimulatorToolbarLayout.showsInlineZoom(width: barWidth))
+                            .padding(Spacing.m)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
+                        }
                         if placement == .sheet {
                             // The placement id sits on its own group around the panel (which keeps `simulator-controls-panel`).
                             ZStack {
                                 SimulatorControlsPanel.placementAnchor
                                 SimulatorControlsPanel(model: model.controls, values: model.values, showsFrame: showsFrame,
-                                                       actions: actions, pinned: true, onPin: unpin, onClose: close)
+                                                       offersFrame: chrome == .inPane, actions: actions, pinned: true,
+                                                       onPin: unpin, onClose: close)
                             }
                             .frame(maxWidth: ContentWidth.simulatorControlsSheet)
                             .glassEffect(in: .rect(cornerRadius: 16))
@@ -474,7 +495,8 @@ public struct SimulatorSurface: View {
                     ZStack {
                         SimulatorControlsPanel.placementAnchor
                         SimulatorControlsPanel(model: model.controls, values: model.values, showsFrame: showsFrame,
-                                               actions: actions, pinned: true, onPin: unpin, onClose: close)
+                                               offersFrame: chrome == .inPane, actions: actions, pinned: true,
+                                               onPin: unpin, onClose: close)
                     }
                     .frame(width: ContentWidth.simulatorControlsDocked)
                     .accessibilityElement(children: .contain)
@@ -484,6 +506,10 @@ public struct SimulatorSurface: View {
             }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: placement)
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: toast.toast?.id)
+            .modifier(NavigationBarChrome(
+                chrome: chrome, session: session, model: model, controls: $controls, zoom: zoomActions(enabled: zoomEnabled(model.overlay)),
+                paneWidth: Double(proxy.size.width), actions: actions,
+                onConfirmErase: { confirmErase = true }, onShowPicker: { Task { await session.refreshOwnership() } }))
         }
         // Another device: back to fit.
         .onChange(of: session.key.udid) {
@@ -510,6 +536,37 @@ public struct SimulatorSurface: View {
             Button(role: .cancel) {} label: { Text("Cancel", bundle: #bundle) }
         } message: {
             Text("Everything on \(model.label.title) is deleted. This can't be undone.", bundle: #bundle)
+        }
+    }
+
+    /// The nav-bar chrome (#1264): the controls published for the host's bar, keyed by what they show.
+    private struct NavigationBarChrome: ViewModifier {
+        let chrome: Chrome
+        let session: SimulatorSession
+        let model: SimulatorSurfaceModel
+        @Binding var controls: SimulatorControlsState
+        let zoom: SimulatorZoomActions
+        let paneWidth: Double
+        let actions: SimulatorSurfaceActions
+        let onConfirmErase: @MainActor () -> Void
+        let onShowPicker: @MainActor () -> Void
+
+        func body(content: Content) -> some View {
+            if chrome == .navigationBar {
+                content.paneBar(id: ObjectIdentifier(session), key: key) {
+                    SimulatorPaneBar(model: model, current: session.key.udid, controls: $controls, zoom: zoom, paneWidth: paneWidth,
+                                     actions: actions, onConfirmErase: onConfirmErase, onShowPicker: onShowPicker)
+                }
+            } else {
+                content
+            }
+        }
+
+        private var key: SimulatorPaneBarKey {
+            SimulatorPaneBarKey(label: model.label, sections: model.sections, current: session.key.udid,
+                                bar: .make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth), controls: model.controls,
+                                values: model.values, controlsState: controls, hinge: model.toolbar.hinge,
+                                paneWidthIsWide: SimulatorPaneBarModel.chipShowsName(paneWidth: paneWidth))
         }
     }
 
@@ -546,10 +603,10 @@ public struct SimulatorSurface: View {
         GeometryReader { area in
             let scene = SimulatorSurfaceModel.scene(
                 device: session.device, deviceState: session.deviceState, attachment: session.attachment,
-                drawn: foldDriver.drawn, zoom: zoom, available: area.size, showsFrame: showsFrame, displayScale: displayScale,
+                drawn: foldDriver.drawn, zoom: zoom, available: area.size, showsFrame: drawsFrame, displayScale: displayScale,
                 knownDegrees: screenDegrees)
             let pose = SimulatorPoseState.make(deviceState: scene.deviceState, hasAttachment: session.attachment != nil,
-                                               showsFrame: showsFrame)
+                                               showsFrame: drawsFrame)
             let isSettling = settling.isSettlingPose(settledPose: settledPose, pose: pose) || foldDriver.isRunning || scene.pending
             let visible = scene.hitMap.visibleScreenRect
             let frame = SimulatorZoomFrame(content: scene.content, area: area.size, actualSize: scene.actualSizeScale)
@@ -562,7 +619,7 @@ public struct SimulatorSurface: View {
                     .gesture(pinch(frame, screen: visible))
                     .simultaneousGesture(pan(frame, screen: visible))
                 #endif
-                SimulatorFramedScreen(group: scene.group, showsFrame: showsFrame,
+                SimulatorFramedScreen(group: scene.group, showsFrame: drawsFrame,
                                       frame: SimulatorSurfaceModel.activeFrame(scene.group.upright, in: scene.deviceState),
                                       allFrames: session.deviceState?.frames ?? [],
                                       deviceName: session.device?.name ?? "", loadImage: frameImage,

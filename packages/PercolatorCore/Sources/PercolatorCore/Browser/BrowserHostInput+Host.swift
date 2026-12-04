@@ -140,13 +140,26 @@ extension BrowserViewerKind {
         }
     }
 
-    /// The menu item shape the host sends (`MenuItemsJson`).
+    /// The menu item shape the host sends (`MenuItemsJson`). `copy` (#1228): Copy Link's text; malformed or empty = none.
     private struct HostMenuItem: Decodable {
         let cmd: Int
         let title: String
         let enabled: Bool
         let checked: Bool
         let sep: Bool
+        let copy: String?
+
+        private enum CodingKeys: String, CodingKey { case cmd, title, enabled, checked, sep, copy }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            cmd = try container.decode(Int.self, forKey: .cmd)
+            title = try container.decode(String.self, forKey: .title)
+            enabled = try container.decode(Bool.self, forKey: .enabled)
+            checked = try container.decode(Bool.self, forKey: .checked)
+            sep = try container.decode(Bool.self, forKey: .sep)
+            copy = (try? container.decodeIfPresent(String.self, forKey: .copy)).flatMap { $0.isEmpty ? nil : $0 }
+        }
     }
 
     private static func number(_ text: String?) -> Double? {
@@ -165,7 +178,10 @@ extension BrowserViewerKind {
               let raw = json([HostMenuItem].self, data["items"]), !raw.isEmpty, raw.count <= maxMenuItems,
               raw.allSatisfy({ $0.title.utf8.count <= maxTitleBytes }) else { return nil }
         var menu = BrowserMenu(id: id, kind: kind, x: x, y: y,
-                               items: raw.map { BrowserMenuItem(title: $0.title, enabled: $0.enabled, checked: $0.checked, separator: $0.sep) })
+                               items: raw.map {
+                                   BrowserMenuItem(title: $0.title, enabled: $0.enabled, checked: $0.checked, separator: $0.sep,
+                                                   copy: kind == .context ? $0.copy : nil)
+                               })
         guard kind == .select else { return menu }
         guard let w = number(data["w"]), let h = number(data["h"]), w >= 0, h >= 0 else { return nil }
         menu.w = w

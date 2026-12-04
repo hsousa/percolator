@@ -99,6 +99,9 @@ std::vector<std::string> Strs(const std::vector<CefString>& v) {
 
 // native_ui.h mirrors these CEF 156 values (pure units can't include CEF).
 static_assert(MENU_ID_PRINT == kMenuIdPrint && MENU_ID_VIEW_SOURCE == kMenuIdViewSource);
+static_assert(MENU_ID_USER_FIRST == kMenuIdOpenLinkNewTab && kMenuIdCopyLink < MENU_ID_USER_LAST);
+static_assert(CEF_WOD_NEW_FOREGROUND_TAB == kWodNewForegroundTab && CEF_WOD_NEW_BACKGROUND_TAB == kWodNewBackgroundTab &&
+              CEF_WOD_NEW_POPUP == kWodNewPopup && CEF_WOD_NEW_WINDOW == kWodNewWindow);
 static_assert(CEF_PERMISSION_TYPE_CAMERA_STREAM == 1 << 2 && CEF_PERMISSION_TYPE_LOCAL_FONTS == 1 << 7 &&
               CEF_PERMISSION_TYPE_GEOLOCATION == 1 << 8 && CEF_PERMISSION_TYPE_MIC_STREAM == 1 << 12 &&
               CEF_PERMISSION_TYPE_NOTIFICATIONS == 1 << 15 && CEF_PERMISSION_TYPE_AMBIENT_LOGIN == 1 << 29);
@@ -170,24 +173,31 @@ bool PageClient::BlockResource(RequestChain& chain, const std::string& url, cons
 }
 
 bool PageClient::OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int, const CefString& target_url,
-                               const CefString&, WindowOpenDisposition, bool user_gesture, const CefPopupFeatures&,
+                               const CefString&, WindowOpenDisposition disposition, bool user_gesture, const CefPopupFeatures&,
                                CefWindowInfo&, CefRefPtr<CefClient>&, CefBrowserSettings&,
                                CefRefPtr<CefDictionaryValue>&, bool*) {
   // Never a window of this background process: cancelled, the URL handed to the daemon (it decides; opening it means
-  // a nav request, classified again).
-  std::string url = Str(target_url);
-  // `origin`: who drove the opener, so the daemon's new tab loads under the same rules.
-  Origin from = origin();
-  std::string opener = frame ? Str(frame->GetURL()) : "";
-  Verdict v = ClassifyUrl(url, from, AllowedForInitiator(opener, page_key()));
-  StringMap data{{"url", ClipEventUrl(url)},
-                 {"gesture", user_gesture ? "true" : "false"},
-                 {"origin", from == Origin::Agent ? "agent" : "person"}};
-  if (v != Verdict::Allow) data["blocked"] = VerdictReason(v);
-  Log("tab %s: popup cancelled (%s%s)", tab_id_.c_str(), v == Verdict::Allow ? "reported" : "blocked: ",
-      v == Verdict::Allow ? "" : VerdictReason(v));
-  sink_->Emit("popup", tab_id_, data);
+  // a nav request, classified again). A Cmd-clicked target=_blank link comes as a background tab.
+  EmitPopup(Str(target_url), frame ? Str(frame->GetURL()) : "", origin(), user_gesture,
+            LinkOpenFor(disposition) == LinkOpen::Background);
   return true;
+}
+
+bool PageClient::OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, const CefString& target_url,
+                                  WindowOpenDisposition disposition, bool user_gesture) {
+  LinkOpen to = LinkOpenFor(disposition);
+  if (to == LinkOpen::Here) return false;
+  EmitPopup(Str(target_url), frame ? Str(frame->GetURL()) : "", origin(), user_gesture, to == LinkOpen::Background);
+  return true;
+}
+
+void PageClient::EmitPopup(const std::string& url, const std::string& opener, Origin from, bool gesture, bool background) {
+  // `origin`: who drove the opener, so the daemon's new tab loads under the same rules.
+  StringMap data = PopupEventData(url, from, AllowedForInitiator(opener, page_key()), gesture, background);
+  auto blocked = data.find("blocked");
+  Log("tab %s: popup cancelled (%s%s)%s", tab_id_.c_str(), blocked == data.end() ? "reported" : "blocked: ",
+      blocked == data.end() ? "" : blocked->second.c_str(), background ? " background" : "");
+  sink_->Emit("popup", tab_id_, data);
 }
 
 void PageClient::OnAfterCreated(CefRefPtr<CefBrowser> browser) {

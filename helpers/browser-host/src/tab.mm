@@ -71,7 +71,7 @@
 // `+[NSEvent eventWithCGEvent:]` of a host-built scroll/magnify CGEvent has no window (measured: the CG window fields don't
 // resolve it) and a screen-space location, so Chromium drops it once the tab window is off the screen origin. This
 // stand-in answers window/location from the tab window and forwards the rest (phase, momentumPhase, precise deltas).
-// Scroll and magnify only: no other event type is wrapped.
+// Scroll, magnify and middle-button mouse events only: no other event type is wrapped.
 @interface PBHWindowedEvent : NSProxy
 @property(strong) NSEvent* target;
 @property(weak) NSWindow* win;
@@ -313,6 +313,28 @@ NSEvent* ScrollEvent(const ScrollDesc& d, NSWindow* win, NSPoint loc) {
   return (NSEvent*)p;
 }
 
+// Middle button (#1228): `+mouseEventWithType:` has no button number (0 = Chromium sees no middle click, so a middle-
+// clicked link never opened a new tab). Built as a CGEvent with kCGMouseButtonCenter instead, wrapped like scroll.
+NSEvent* MiddleMouseEvent(NSEventType type, unsigned mods, int clicks, NSWindow* win, NSPoint loc) {
+  CGEventType t = type == NSEventTypeOtherMouseDown ? kCGEventOtherMouseDown
+                  : type == NSEventTypeOtherMouseUp ? kCGEventOtherMouseUp : kCGEventOtherMouseDragged;
+  NSPoint screen = [win convertPointToScreen:loc];
+  CGFloat top = NSScreen.screens.firstObject ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
+  CGEventRef cg = CGEventCreateMouseEvent(nullptr, t, CGPointMake(screen.x, top - screen.y), kCGMouseButtonCenter);
+  if (!cg) return nil;
+  CGEventSetTimestamp(cg, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+  CGEventSetIntegerValueField(cg, kCGMouseEventClickState, clicks);
+  CGEventSetFlags(cg, CgFlags(mods));
+  NSEvent* e = [NSEvent eventWithCGEvent:cg];
+  CFRelease(cg);
+  if (!e) return nil;
+  PBHWindowedEvent* p = [PBHWindowedEvent alloc];
+  p.target = e;
+  p.win = win;
+  p.loc = loc;
+  return (NSEvent*)p;
+}
+
 // Trackpad pinch (#345). AppKit has no magnify NSEvent constructor either: a gesture CGEvent from the description
 // (never bytes from the socket) with undocumented fields (spike, spec 2026-11-08 trackpad input): CGS type 29
 // (NSEventTypeGesture), 110 = gesture subtype (8 = magnify), 132 = gesture phase as CGGesturePhase (began 1, changed 2,
@@ -532,6 +554,7 @@ struct NativeRequest {
   std::vector<MenuItem> items;  // menus: as sent (answer index -> cmd or popup item)
   FileMode mode = FileMode::Open;
   CefRefPtr<CefRunContextMenuCallback> menu;
+  std::string link, linkFrame;  // context menu on a link (#1228): Open Link's URL and the frame it is in
   id selectRunner = nil;  // <select>: the runner; the hook holds the popup until SelectEnd
   CefRefPtr<CefFileDialogCallback> file;
   CefRefPtr<CefPermissionPromptCallback> prompt;
@@ -2296,8 +2319,15 @@ void Tab::Answer(uint64_t nid, const NativeAnswer* a) {
     case NativeKind::Menu: {
       std::optional<int> choice = MenuChoice(r.items, a->index);
       if (r.menu) {
-        if (choice) r.menu->Continue(*choice, EVENTFLAG_NONE);
-        else r.menu->Cancel();
+        if (choice && IsLinkMenuCommand(*choice)) {
+          // The host's own items (#1228), never Chromium's model. Copy Link: the viewer copied it already.
+          r.menu->Cancel();
+          if (*choice == kMenuIdOpenLinkNewTab) client->EmitPopup(r.link, r.linkFrame, Origin::Person, true, true);
+        } else if (choice) {
+          r.menu->Continue(*choice, EVENTFLAG_NONE);
+        } else {
+          r.menu->Cancel();
+        }
       } else {
         SelectEnd(r.selectRunner, choice ? *choice : -1);  // the hook applies it, then returns
       }
@@ -2385,12 +2415,15 @@ bool Tab::RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefContextMenuParams> 
     raw.push_back({t, model->GetCommandIdAt(i), Str(model->GetLabelAt(i)), model->IsVisibleAt(i), model->IsEnabledAt(i),
                    model->IsCheckedAt(i)});
   }
-  std::vector<MenuItem> items = FlattenContextMenu(raw);
+  std::string link = (params->GetTypeFlags() & CM_TYPEFLAG_LINK) ? Str(params->GetLinkUrl()) : "";
+  std::vector<MenuItem> items = WithLinkItems(FlattenContextMenu(raw), link);
   if (items.empty()) return false;
   NativeRequest r;
   r.kind = NativeKind::Menu;
   r.items = items;
   r.menu = callback;
+  r.link = link;
+  r.linkFrame = Str(params->GetFrameUrl());
   int x = params->GetXCoord(), y = params->GetYCoord();
   return Offer(NativeKind::Menu, kEventMenu, std::move(r), [&](uint64_t nid) { return ContextMenuEvent(nid, x, y, items); });
 }
@@ -2624,6 +2657,7 @@ void Tab::Replay(const StringMap& a, OpReply* r) {
                                        context:nil eventNumber:move ? 0 : ++eventNumber
                                     clickCount:move ? 0 : m->clicks
                                       pressure:m->phase == MousePhase::Down || m->phase == MousePhase::Drag ? 1 : 0];
+      if (m->button == MouseButton::Other && !move) e = MiddleMouseEvent(et, m->mods, m->clicks, win, loc) ?: e;
       NSView* target = web;
       if (m->phase == MousePhase::Down) {
         NSView* hit = [win.contentView hitTest:loc];

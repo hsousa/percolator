@@ -832,8 +832,9 @@ actor BrowserService {
         }
     }
 
-    /// A window the page asked for (`target=_blank`, `window.open` after a gesture; the host always cancels it): a new
-    /// tab of the opener's session right after it, shown. No `window.opener`. Refused: policy-blocked, no gesture, not a tab URL, a
+    /// A window the page asked for (`target=_blank`, `window.open` after a gesture; the host always cancels it) or a link
+    /// the person opens in a new tab (middle/Cmd-click, the menu's Open Link; #1228): a new tab of the opener's session right
+    /// after it, shown unless `background` (the opener stays selected). No `window.opener`. Refused: policy-blocked, no gesture, not a tab URL, a
     /// local file from a web page.
     private func openPopup(_ event: BrowserHostEvent, from opener: BrowserTabID) async {
         guard event.data["blocked"] == nil, event.data["gesture"] == "true", let url = event.data["url"],
@@ -846,7 +847,7 @@ actor BrowserService {
         if event.data["origin"] != "person" { markAgentOpened(id) }
         do {
             _ = try await store.openBrowserTab(url: url, region: nil, in: session, newID: id, reusing: false, after: opener)
-            try await store.revealTab(.browser(id), in: session)
+            if event.data["background"] != "true" { try await store.revealTab(.browser(id), in: session) }
         } catch {
             agentOpened.remove(id)
         }

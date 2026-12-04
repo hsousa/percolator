@@ -1667,6 +1667,67 @@ void TestNativeGeometry() {
   CHECK(r.x == 20 && r.y == 178 && r.w == 160 && r.h == 22);
 }
 
+// Link items of a context menu (#1228): prepended for a link, Open only for a URL a tab can load, Copy only unclipped.
+void TestLinkMenu() {
+  using pbh::MenuItem;
+  std::vector<MenuItem> base = {{100, "Back", true, false, false}, {-1, "", false, false, true}, {103, "Reload", true, false, false}};
+  CHECK(pbh::WithLinkItems(base, "").size() == base.size());  // not a link: unchanged
+  std::vector<MenuItem> m = pbh::WithLinkItems(base, "https://a.example/x");
+  CHECK(m.size() == 6);
+  CHECK(m[0].cmd == pbh::kMenuIdOpenLinkNewTab && m[0].title == "Open Link in New Tab" && m[0].enabled && m[0].copy.empty());
+  CHECK(m[1].cmd == pbh::kMenuIdCopyLink && m[1].title == "Copy Link" && m[1].enabled && m[1].copy == "https://a.example/x");
+  CHECK(m[2].sep && m[3].cmd == 100 && m[5].cmd == 103);
+  // Nothing else on the menu: no trailing separator.
+  m = pbh::WithLinkItems({}, "http://a.example/");
+  CHECK(m.size() == 2 && !m[1].sep);
+  // file: and HTTP in any case open; other schemes are copy-only.
+  CHECK(pbh::WithLinkItems({}, "file:///tmp/a.html")[0].cmd == pbh::kMenuIdOpenLinkNewTab);
+  CHECK(pbh::WithLinkItems({}, "HTTPS://a.example/")[0].cmd == pbh::kMenuIdOpenLinkNewTab);
+  for (const char* link : {"mailto:a@b.example", "javascript:alert(1)", "data:text/html,x", "blob:https://a.example/u"}) {
+    m = pbh::WithLinkItems({}, link);
+    CHECK(m.size() == 1 && m[0].cmd == pbh::kMenuIdCopyLink && m[0].copy == link);
+  }
+  // A link past kMaxMenuCopy (a big data: URL) gets no link items: never a clipped copy, and the menu stays under the
+  // daemon's 1 MiB items cap (past it the whole menu would be refused). At the limit it is kept.
+  CHECK(pbh::kMaxMenuCopy == 65536);
+  std::string atLimit = "data:text/plain," + std::string(pbh::kMaxMenuCopy - 16, 'x');
+  CHECK(atLimit.size() == pbh::kMaxMenuCopy && pbh::WithLinkItems(base, atLimit)[0].copy == atLimit);
+  CHECK(pbh::WithLinkItems(base, atLimit + "x").size() == base.size());
+  CHECK(pbh::WithLinkItems(base, "https://a.example/" + std::string(pbh::kMaxUrlLength, 'x')).size() == base.size());
+  // The cap holds: the page's own items are cut, never the link items.
+  std::vector<MenuItem> many(pbh::kMaxMenuItems, MenuItem{1, "x", true, false, false});
+  m = pbh::WithLinkItems(many, "https://a.example/");
+  CHECK(m.size() == pbh::kMaxMenuItems && m[0].cmd == pbh::kMenuIdOpenLinkNewTab && m[2].sep && !m.back().sep);
+  // A choice of a link item is the host's own (never Chromium's model).
+  CHECK(pbh::IsLinkMenuCommand(pbh::kMenuIdOpenLinkNewTab) && pbh::IsLinkMenuCommand(pbh::kMenuIdCopyLink));
+  CHECK(!pbh::IsLinkMenuCommand(100) && !pbh::IsLinkMenuCommand(pbh::kMenuIdPrint));
+  // Chromium's own entries can't collide with ours: flattening keeps an item with our id as is.
+  CHECK(pbh::kMenuIdOpenLinkNewTab == 26500 && pbh::kMenuIdCopyLink == 26501);
+}
+
+// Where a page's link open goes (#1228): CEF cef_window_open_disposition_t -> new tab (foreground/background) or here.
+void TestLinkOpen() {
+  using L = pbh::LinkOpen;
+  CHECK(pbh::LinkOpenFor(pbh::kWodNewBackgroundTab) == L::Background);  // middle click, Cmd-click
+  CHECK(pbh::LinkOpenFor(pbh::kWodNewForegroundTab) == L::Foreground);  // Shift-Cmd-click
+  CHECK(pbh::LinkOpenFor(pbh::kWodNewWindow) == L::Foreground);         // Shift-click
+  CHECK(pbh::LinkOpenFor(pbh::kWodNewPopup) == L::Foreground);
+  for (int d : {0, 1, 2, 7, 8, 9, 10, 11, 12, 13, -1, 99}) CHECK(pbh::LinkOpenFor(d) == L::Here);
+  // popup{url, gesture, origin[, blocked][, background]}: one shape for every path that opens a new tab.
+  pbh::StringMap p = pbh::PopupEventData("https://a.example/", pbh::Origin::Person, "", true, false);
+  CHECK(p == (pbh::StringMap{{"url", "https://a.example/"}, {"gesture", "true"}, {"origin", "person"}}));
+  p = pbh::PopupEventData("https://a.example/", pbh::Origin::Agent, "", false, true);
+  CHECK(p == (pbh::StringMap{{"url", "https://a.example/"}, {"gesture", "false"}, {"origin", "agent"}, {"background", "true"}}));
+  // Classified with the opener's origin and allowance: a local address is the person's, blocked for an agent page
+  // unless it is the allowed private host.
+  CHECK(!pbh::PopupEventData("http://192.168.1.2/", pbh::Origin::Person, "", true, true).count("blocked"));
+  CHECK(pbh::PopupEventData("http://192.168.1.2/", pbh::Origin::Agent, "", true, true).at("blocked") == "local-network");
+  CHECK(!pbh::PopupEventData("http://192.168.1.2/", pbh::Origin::Agent, "192.168.1.2", true, false).count("blocked"));
+  CHECK(pbh::PopupEventData("http://169.254.169.254/", pbh::Origin::Person, "", true, false).at("blocked") == "link-local");
+  CHECK(pbh::PopupEventData("https://a.example/" + std::string(pbh::kMaxUrlLength, 'x'), pbh::Origin::Person, "", true, false)
+            .at("url").size() <= pbh::kMaxUrlLength + 3);
+}
+
 void TestNativeEvents() {
   std::vector<pbh::MenuItem> items = {{100, "Back", true, false, false}, {-1, "", false, false, true}, {7, "a\"b", false, true, false}};
   CHECK(pbh::MenuItemsJson(items) ==
@@ -1674,6 +1735,9 @@ void TestNativeEvents() {
         R"({"cmd":-1,"title":"","enabled":false,"checked":false,"sep":true},)"
         R"({"cmd":7,"title":"a\"b","enabled":false,"checked":true,"sep":false}])");
   CHECK(pbh::MenuItemsJson({}) == "[]");
+  // `copy` (#1228): only on an item that has it; the viewer puts it on its own pasteboard.
+  CHECK(pbh::MenuItemsJson({{pbh::kMenuIdCopyLink, "Copy Link", true, false, false, "https://a.example/\"q"}}) ==
+        R"([{"cmd":26501,"title":"Copy Link","enabled":true,"checked":false,"sep":false,"copy":"https://a.example/\"q"}])");
   CHECK(pbh::StringsJson({"png", "a\"b"}) == R"(["png","a\"b"])");
   CHECK(pbh::StringsJson({}) == "[]");
   // Byte-identical to BrowserHostProtocolTests.hostFormattedNativeEventDecodes (keep in sync).
@@ -2530,6 +2594,8 @@ int main() {
   TestNativeFiles();
   TestNativePermissions();
   TestNativeGeometry();
+  TestLinkMenu();
+  TestLinkOpen();
   TestNativeEvents();
   TestNativeAnswers();
   TestNativeAnswerLines();

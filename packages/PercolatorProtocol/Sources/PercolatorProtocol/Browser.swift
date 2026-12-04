@@ -290,12 +290,27 @@ public struct BrowserMenuItem: Codable, Hashable, Sendable {
     public var enabled: Bool
     public var checked: Bool
     public var separator: Bool
+    /// Text the viewer puts on its own pasteboard when this item is chosen (Copy Link, #1228, protocol 176; the browser
+    /// host never touches a clipboard). Omitted when nil; malformed or empty decodes nil.
+    public var copy: String?
 
-    public init(title: String, enabled: Bool = true, checked: Bool = false, separator: Bool = false) {
+    public init(title: String, enabled: Bool = true, checked: Bool = false, separator: Bool = false, copy: String? = nil) {
         self.title = title
         self.enabled = enabled
         self.checked = checked
         self.separator = separator
+        self.copy = copy
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, enabled, checked, separator, copy }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
+        checked = try container.decode(Bool.self, forKey: .checked)
+        separator = try container.decode(Bool.self, forKey: .separator)
+        copy = (try? container.decodeIfPresent(String.self, forKey: .copy)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

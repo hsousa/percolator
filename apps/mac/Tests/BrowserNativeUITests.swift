@@ -19,6 +19,20 @@ import UniformTypeIdentifiers
         #expect(BrowserNativeMenuPlan.itemID(2) == "browser-native-menu-item-2")
     }
 
+    /// #1228: choosing Copy Link copies its `copy` text here (the host never touches a clipboard); nothing else copies.
+    @Test func aChosenItemsCopyTextIsWhatThisMacCopies() {
+        let copy = BrowserMenuItem(title: "Copy Link", copy: "https://a.test/x")
+        let menu = BrowserMenu(id: 1, kind: .context, x: 1, y: 2, items: [BrowserMenuItem(title: "Open"), copy] + items)
+        #expect(BrowserNativeMenuPlan.copyText(menu, chosen: 1) == "https://a.test/x")
+        for chosen in [nil, -1, 0, 2, 3, 99] as [Int?] { #expect(BrowserNativeMenuPlan.copyText(menu, chosen: chosen) == nil, "\(String(describing: chosen))") }
+        var disabled = menu
+        disabled.items[1].enabled = false
+        #expect(BrowserNativeMenuPlan.copyText(disabled, chosen: 1) == nil)
+        var select = menu
+        select.kind = .select
+        #expect(BrowserNativeMenuPlan.copyText(select, chosen: 1) == nil)
+    }
+
     @Test func aContextMenuOpensAtTheClick() {
         let menu = BrowserMenu(id: 1, kind: .context, x: 10, y: 20, items: items)
         #expect(BrowserNativeMenuPlan.location(menu, viewHeight: 600) == NSPoint(x: 10, y: 580))

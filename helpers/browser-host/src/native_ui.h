@@ -31,6 +31,12 @@ inline constexpr size_t kMaxFileName = 255;
 // CEF MENU_ID_PRINT / MENU_ID_VIEW_SOURCE (static_assert in host_app.mm): no print handler, no view-source window.
 inline constexpr int kMenuIdPrint = 131;
 inline constexpr int kMenuIdViewSource = 132;
+// The host's own link items (#1228), CEF MENU_ID_USER_FIRST + n (static_assert in host_app.mm): answered host-side,
+// never handed to Chromium's model.
+inline constexpr int kMenuIdOpenLinkNewTab = 26500;
+inline constexpr int kMenuIdCopyLink = 26501;
+// Longest link the menu offers (copy text rides the `menu` event; the daemon refuses an items list over 1 MiB).
+inline constexpr size_t kMaxMenuCopy = 65536;
 inline constexpr double kParkGap = 1000;  // points between a parked window and the nearest display
 // Seconds a held <select> may outlive its request deadline before the hook ends it itself (the broker timer ends it first).
 inline constexpr double kHoldGrace = 5;
@@ -130,11 +136,13 @@ struct RawMenuItem {
   std::string label;
   bool visible, enabled, checked;
 };
-// What the viewer gets: `cmd` = the command to run (context) or the popup menu index (<select>).
+// What the viewer gets: `cmd` = the command to run (context) or the popup menu index (<select>). `copy`: text the
+// viewer puts on its own pasteboard when the item is chosen (Copy Link; the host never touches a clipboard).
 struct MenuItem {
   int cmd;
   std::string title;
   bool enabled, checked, sep;
+  std::string copy = {};
 };
 
 std::string StripMnemonic(const std::string& label);  // "&&" -> "&", other "&" dropped
@@ -142,6 +150,11 @@ bool IsRemovedMenuCommand(int cmd);
 // Context menu: submenus/other types skipped, hidden + removed commands dropped, separator runs collapsed, leading and
 // trailing separators trimmed, titles mnemonic-stripped and clipped at kMaxMenuTitle, at most kMaxMenuItems.
 std::vector<MenuItem> FlattenContextMenu(const std::vector<RawMenuItem>& raw);
+// A context menu on a link (`link` = CEF GetLinkUrl, "" otherwise): "Open Link in New Tab" (http/https/file only, what
+// a tab may load), "Copy Link" (`copy` = the link), a separator, then `items`, cut to kMaxMenuItems (the page's items
+// go, a trailing separator never stays). A link longer than kMaxMenuCopy: `items` unchanged (never a clipped copy).
+std::vector<MenuItem> WithLinkItems(std::vector<MenuItem> items, const std::string& link);
+bool IsLinkMenuCommand(int cmd);
 // <select> popup: one item per menu item, in order (an answer's index is the menu index); hidden = disabled; titles clipped.
 std::vector<MenuItem> SelectMenuItems(const std::vector<RawMenuItem>& raw);
 // The cmd an answer `index` picks, or nullopt (cancel): -1, out of range, separator, disabled.

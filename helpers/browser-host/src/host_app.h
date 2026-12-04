@@ -138,6 +138,9 @@ class PageClient : public CefClient,
   // tab.create with no URL: the browser's own about:blank load is allowed once, whatever the origin (the policy
   // refuses about:blank for Agent; it is not a navigation anyone asked for).
   void AllowInitialBlank() { initial_blank_ = true; }
+  // A new tab for `url` (page_rules.h PopupEventData): the `popup` event, classified with `from` and the allowance of
+  // `opener` (the frame that asked). UI thread.
+  void EmitPopup(const std::string& url, const std::string& opener, Origin from, bool gesture, bool background);
   // An inspector surface (#415): main-frame navigations (and redirects) only by InspectorNavVerdict (the bundled
   // frontend), http(s) sub-frames by ClassifyUrl(Person); the origin stays Person (no `cdp` op reaches a surface), so
   // its popups are classified as the person's. Call before CreateBrowser.
@@ -174,6 +177,10 @@ class PageClient : public CefClient,
                       bool user_gesture, bool is_redirect) override;
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status, int error_code,
                                  const CefString& error_string) override;
+  // A link open Chromium routes elsewhere (#1228): middle/Cmd-click (background), Shift-Cmd-click (foreground) become a
+  // `popup` (a new tab of the daemon), the navigation cancelled; anything else (LinkOpen::Here) proceeds as before.
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& target_url,
+                        WindowOpenDisposition target_disposition, bool user_gesture) override;
   // IO thread. One RequestGuard per request: subresources, fetch/XHR, WebSocket handshakes, sub-frame documents, each
   // with its redirects, by RequestChain with the tab's current origin; blocked -> cancelled (logged, no event). Never
   // the main-frame document (OnBeforeBrowse owns it).

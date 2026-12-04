@@ -108,6 +108,27 @@ import Testing
         #expect(BrowserViewerKind.cursor(1).nativeID == nil && BrowserViewerKind.nativeID("9223372036854775807") == Int.max)
     }
 
+    /// #1228: a context menu's Copy Link carries the link (`copy`) for the viewer to copy; a `<select>` never does, and an
+    /// empty or non-string one is no copy (the menu itself still shows).
+    @Test func aContextMenuItemsCopyTextReachesTheViewer() {
+        let copy = #"{"cmd":26501,"title":"Copy Link","enabled":true,"checked":false,"sep":false,"copy":"https://a.test/x"}"#
+        let items = "[\(copy),\(Self.item)]"
+        #expect(BrowserViewerKind(hostEvent: event("menu", ["kind": "context", "id": "7", "x": "1", "y": "2", "items": items]))
+            == .menu(BrowserMenu(id: 7, kind: .context, x: 1, y: 2,
+                                 items: [BrowserMenuItem(title: "Copy Link", copy: "https://a.test/x"), BrowserMenuItem(title: "A")])))
+        let select = event("menu", ["kind": "select", "id": "8", "x": "1", "y": "2", "w": "3", "h": "4", "items": items])
+        guard case .menu(let menu)? = BrowserViewerKind(hostEvent: select) else {
+            Issue.record("select dropped")
+            return
+        }
+        #expect(menu.items.allSatisfy { $0.copy == nil })
+        for odd in [#""copy":"""#, #""copy":7"#] {
+            let item = #"{"cmd":26501,"title":"Copy Link","enabled":true,"checked":false,"sep":false,"# + odd + "}"
+            let kind = BrowserViewerKind(hostEvent: event("menu", ["kind": "context", "id": "7", "x": "1", "y": "2", "items": "[\(item)]"]))
+            #expect(kind == .menu(BrowserMenu(id: 7, kind: .context, x: 1, y: 2, items: [BrowserMenuItem(title: "Copy Link")])), "\(odd)")
+        }
+    }
+
     @Test func hostileNativeHostEventsAreDropped() {
         let items = "[\(Self.item)]"
         let menu = ["kind": "context", "id": "7", "x": "1", "y": "2", "items": items]

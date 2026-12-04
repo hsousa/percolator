@@ -204,6 +204,33 @@ std::vector<MenuItem> FlattenContextMenu(const std::vector<RawMenuItem>& raw) {
   return out;
 }
 
+namespace {
+
+bool IsFileScheme(const std::string& url) {
+  if (url.size() < 5 || url[4] != ':') return false;
+  std::string s = url.substr(0, 4);
+  for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return s == "file";
+}
+
+}  // namespace
+
+std::vector<MenuItem> WithLinkItems(std::vector<MenuItem> items, const std::string& link) {
+  if (link.empty() || link.size() > kMaxMenuCopy) return items;
+  std::vector<MenuItem> out;
+  if (IsHttpScheme(link) || IsFileScheme(link)) out.push_back({kMenuIdOpenLinkNewTab, "Open Link in New Tab", true, false, false});
+  out.push_back({kMenuIdCopyLink, "Copy Link", true, false, false, link});
+  if (!items.empty()) out.push_back({-1, "", false, false, true});
+  for (MenuItem& m : items) {
+    if (out.size() >= kMaxMenuItems) break;
+    out.push_back(std::move(m));
+  }
+  while (!out.empty() && out.back().sep) out.pop_back();
+  return out;
+}
+
+bool IsLinkMenuCommand(int cmd) { return cmd == kMenuIdOpenLinkNewTab || cmd == kMenuIdCopyLink; }
+
 std::vector<MenuItem> SelectMenuItems(const std::vector<RawMenuItem>& raw) {
   std::vector<MenuItem> out;
   for (size_t i = 0; i < raw.size() && out.size() < kMaxMenuItems; i++) {
@@ -356,7 +383,8 @@ std::string MenuItemsJson(const std::vector<MenuItem>& items) {
     const MenuItem& m = items[i];
     if (i) out += ",";
     out += "{\"cmd\":" + std::to_string(m.cmd) + ",\"title\":" + JsonQuote(m.title) + ",\"enabled\":" + Bool(m.enabled) +
-           ",\"checked\":" + Bool(m.checked) + ",\"sep\":" + Bool(m.sep) + "}";
+           ",\"checked\":" + Bool(m.checked) + ",\"sep\":" + Bool(m.sep) +
+           (m.copy.empty() ? "" : ",\"copy\":" + JsonQuote(m.copy)) + "}";
   }
   return out + "]";
 }

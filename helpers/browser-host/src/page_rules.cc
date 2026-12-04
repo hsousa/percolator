@@ -143,4 +143,24 @@ void OriginState::OnCommit(const std::string& url) {
 
 bool GivesAgentControl(const std::string& op) { return op == "cdp"; }
 
+LinkOpen LinkOpenFor(int disposition) {
+  switch (disposition) {
+    case kWodNewBackgroundTab: return LinkOpen::Background;
+    case kWodNewForegroundTab:
+    case kWodNewPopup:
+    case kWodNewWindow: return LinkOpen::Foreground;
+    default: return LinkOpen::Here;
+  }
+}
+
+std::map<std::string, std::string> PopupEventData(const std::string& url, Origin from, std::string_view allowed, bool gesture,
+                                                  bool background) {
+  std::map<std::string, std::string> data{{"url", ClipEventUrl(url)},
+                                          {"gesture", gesture ? "true" : "false"},
+                                          {"origin", from == Origin::Agent ? "agent" : "person"}};
+  if (Verdict v = ClassifyUrl(url, from, allowed); v != Verdict::Allow) data["blocked"] = VerdictReason(v);
+  if (background) data["background"] = "true";
+  return data;
+}
+
 }  // namespace pbh

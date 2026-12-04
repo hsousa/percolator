@@ -1,0 +1,2 @@
+NEW mac: In a browser tab, right-clicking a link offers Open Link in New Tab and Copy Link, and a middle click or ⌘-click opens the link in a background tab (⇧⌘-click opens and shows it). (#1228)
+INTERNAL ios: The shared protocol learns the browser menu's Copy Link text; iOS behaves as before. (#1228)

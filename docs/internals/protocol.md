@@ -26,7 +26,7 @@
 
 ## Browser viewer
 
-- `browser.viewer` event (`cursor|caret|keyUnhandled|status`), native UI (`menu|fileChooser|permission|nativeCancelled`), `browser.viewer.attach`, `browser.native.answer`: local non-tool only.
+- `browser.viewer` event (`cursor|caret|keyUnhandled|status`), native UI (`menu|fileChooser|permission|nativeCancelled`) (176, #1228: `BrowserMenuItem.copy` = text the viewer copies to its own pasteboard when the item is chosen, then answers its index; malformed/empty nil, context menus only), `browser.viewer.attach`, `browser.native.answer`: local non-tool only.
 - Hand-written coding `{kind, <kind>: payload}`: unknown kind / missing payload fails decode.
 - `BrowserNativeAnswer` exactly one of `index` (-1 dismissed)/`paths`/`allow` (person's choice; `false` = Chromium DENY remembered per origin)/`dismiss` (must be true; every automatic refusal, page may ask again).
 - `BrowserGeometryParams.x/y` both or neither, |v| <= 1e6.

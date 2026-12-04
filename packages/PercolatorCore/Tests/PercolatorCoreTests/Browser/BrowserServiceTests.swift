@@ -197,6 +197,26 @@ import PercolatorProtocol
         }
     }
 
+    /// #1228: a middle/Cmd-clicked link or the menu's Open Link comes as `background`: a new tab after the opener, never
+    /// revealed (the opener stays shown); without it the popup is revealed as before.
+    @Test func aBackgroundPopupOpensATabWithoutRevealingIt() async throws {
+        try await withRig { rig in
+            try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/"), origin: .person)
+            let events = rig.hub.subscribe()
+            rig.emit(BrowserHostEventName.popup, ["url": "https://b.test/", "gesture": "true", "origin": "person", "background": "true"])
+            try #require(await rig.until { await rig.store.session(rig.session.id)?.browserTabs?.count == 2 })
+            rig.emit(BrowserHostEventName.popup, ["url": "https://c.test/", "gesture": "true", "origin": "person"])
+            var revealed: Surface?
+            for await sequenced in events {
+                if case .layoutRevealed(let params) = sequenced.event { revealed = params.surface; break }
+            }
+            let tabs = try #require(await rig.store.session(rig.session.id)?.browserTabs)
+            #expect(tabs.map(\.url) == ["https://a.test/", "https://b.test/", "https://c.test/"])
+            // The first reveal is the foreground popup's: the background one never had one.
+            #expect(revealed == .browser(tabs[2].id))
+        }
+    }
+
     @Test func anAgentDrivenPagesPopupIsCreatedWithAgentOrigin() async throws {
         try await withRig { rig in
             try await rig.service.navigate(BrowserNavigateParams(tabID: rig.tab, url: "https://a.test/"), origin: .person)

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -103,6 +104,22 @@ class OriginState {
   std::string page_key_;
   std::string next_key_;
 };
+
+// Where a link open the page or the person asked for goes (#1228). CEF cef_window_open_disposition_t values
+// (static_assert in host_app.mm): new background tab (middle click, Cmd-click), new foreground tab (Shift-Cmd-click,
+// Shift-click's new window, a popup), else Here (Chromium's own handling: the current tab).
+enum class LinkOpen { Here, Foreground, Background };
+inline constexpr int kWodNewForegroundTab = 3;
+inline constexpr int kWodNewBackgroundTab = 4;
+inline constexpr int kWodNewPopup = 5;
+inline constexpr int kWodNewWindow = 6;
+LinkOpen LinkOpenFor(int disposition);
+
+// `popup` event data, every path that opens a new tab (window.open, target=_blank, middle/Cmd-click, the menu's Open
+// Link): url (ClipEventUrl), gesture, origin (person|agent: the daemon opens an agent's under agent rules), blocked =
+// VerdictReason when ClassifyUrl(url, from, allowed) refuses it, background "true" only for a background tab.
+std::map<std::string, std::string> PopupEventData(const std::string& url, Origin from, std::string_view allowed, bool gesture,
+                                                  bool background);
 
 // Ops that put an agent in control of the tab (origin Agent at once): `cdp`.
 bool GivesAgentControl(const std::string& op);

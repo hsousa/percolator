@@ -61,6 +61,14 @@ enum BrowserNativeMenuPlan {
     }
 
     static func itemID(_ index: Int) -> String { "browser-native-menu-item-\(index)" }
+
+    /// The text to copy on this Mac for the chosen item (Copy Link, #1228): an enabled context-menu item's `copy`, else nil.
+    static func copyText(_ menu: BrowserMenu, chosen: Int?) -> String? {
+        guard menu.kind == .context, let chosen, chosen >= 0, chosen < min(menu.items.count, maxItems) else { return nil }
+        let item = menu.items[chosen]
+        guard item.enabled, !item.separator else { return nil }
+        return item.copy
+    }
 }
 
 /// An `NSOpenPanel` / `NSSavePanel` for a file chooser (pure parts).
@@ -221,6 +229,10 @@ final class BrowserNativePresenter {
             }
         }
         var removeKeyMonitor: @MainActor (Any) -> Void = { NSEvent.removeMonitor($0) }
+        var copy: @MainActor (String) -> Void = { text in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
     }
 
     /// The presenters of every surface of a tab that is in a window (weak), so its native UI can move between them.
@@ -340,6 +352,7 @@ final class BrowserNativePresenter {
             guard let self else { return }
             if self.shownID == id { self.seams.popUp(menu, positioning, location, view) }
             self.tracking = false
+            if self.shownID == id, let text = BrowserNativeMenuPlan.copyText(request, chosen: target.chosen) { self.seams.copy(text) }
             self.answer(id, .index(target.chosen ?? -1))
             // A request that replaced this menu while it tracked shows now.
             if let viewID = self.viewID { self.update(self.model.pendingNativeUI, owns: self.model.nativeOwner == viewID) }

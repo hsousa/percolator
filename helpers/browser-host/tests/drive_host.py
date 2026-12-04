@@ -29,6 +29,8 @@
 # the input, 3 s timeout cancels), permissions (local fonts allowed, stacked geolocation denied at once, geolocation
 # denied by the viewer), main-thread liveness while each is pending, tab destroyed with one open, no other foreign
 # window during the run.
+# Links (#1228): link context menu (Open Link in New Tab -> background popup, Copy Link -> nothing host-side), middle
+# click / Cmd-click (background) and Shift-Cmd-click (foreground) popups, the page never navigates.
 # Review (#344): scroll on a parked page, context menu + permission timeout and detach, second select refused in the
 # broker (log).
 # Auth (#341): token on fd 3 (`--token-fd 3`, never argv/env),
@@ -1204,6 +1206,13 @@ try:
     rs = ri_click("0.1", "0.1") + [ri(type="mouse", phase="move", button="none", x="0.2", y="0.2", clicks=0, mods=0)]
     check(all(r and r["ok"] for r in rs) and ri_title("clicks 1", mk) is not None,
           "remote click -> trusted mousedown (title clicks 1) %s" % [r for r in rs if not (r and r["ok"])][:2])
+    # #1228: a remote viewer's middle click on a link (#popup, CSS ~40,165 in #links) = a background popup, the page stays.
+    mk = mark()
+    for ph in ("down", "up"): ri(type="mouse", phase=ph, button="middle", x="0.05", y="0.275", clicks=1, mods=0)
+    e = wait_event(ev("popup", "ri"), mk)
+    check(e is not None and e["data"]["url"].endswith("/popup.html") and e["data"].get("background") == "true" and e["data"].get("origin") == "person"
+          and wait_event(lambda x: x["event"] == "url" and x.get("tab") == "ri", mk, 0.5) is None,
+          "remote middle click on a link -> background person popup, page stays %s" % (e and e["data"]))
     # Focus #field (top 400 px, 30 high; pane 800x600) with a remote click, type, select all (command), copy.
     mk = mark()
     ri_click("0.1", "0.6917")
@@ -1764,6 +1773,29 @@ try:
     time.sleep(1.05); m_c3 = mark(); nclick(100, 180, "right"); c3 = native("menu", m_c3)
     check(c3 is not None, "after detach + attach a new right click opens a menu (the detached one was cancelled)")
     if c3: req("answer", "n1", id=c3["data"]["id"], index=-1)
+    # Links (#1228): the menu on #lnk (CSS 320,140 200x30) leads with the host's Open Link in New Tab / Copy Link; Open
+    # Link = a background person popup, Copy Link = nothing opens (the viewer copied); middle click and Cmd-click =
+    # background popup, Shift-Cmd-click = foreground popup; the page itself never navigates.
+    def link_url(e): return e is not None and e["data"].get("url", "").endswith("/popup.html?link")
+    def n1_navigated(since, timeout): return wait_event(lambda x: x["event"] == "url" and x.get("tab") == "n1", since, timeout) is not None
+    time.sleep(1.05); m_l = mark(); nclick(400, 155, "right"); lm = native("menu", m_l)
+    litems = json.loads(lm["data"]["items"]) if lm else []
+    check(len(litems) > 2 and litems[0]["cmd"] == 26500 and litems[0]["title"] == "Open Link in New Tab" and litems[1]["cmd"] == 26501
+          and litems[1].get("copy", "").endswith("/popup.html?link") and litems[2]["sep"] and "copy" not in litems[0],
+          "link context menu: Open Link in New Tab, Copy Link (copy = the link), separator first %s" % [(i["title"], i.get("copy")) for i in litems[:3]])
+    m_lo = mark(); r = req("answer", "n1", id=lm["data"]["id"] if lm else "1", index=0); lp = wait_event(ev("popup", "n1"), m_lo)
+    check(r["ok"] and link_url(lp) and lp["data"].get("background") == "true" and lp["data"].get("origin") == "person" and lp["data"].get("gesture") == "true"
+          and not n1_navigated(m_lo, 1), "Open Link in New Tab -> background person popup, page stays %s" % (lp and lp["data"]))
+    time.sleep(1.05); m_l2 = mark(); nclick(400, 155, "right"); lm2 = native("menu", m_l2)
+    m_lc = mark(); r = req("answer", "n1", id=lm2["data"]["id"] if lm2 else "1", index=1)
+    check(lm2 is not None and r["ok"] and r["result"].get("applied") == "true" and wait_event(ev("popup", "n1"), m_lc, timeout=1) is None
+          and not n1_navigated(m_lc, 0.5), "Copy Link: applied, nothing opens host-side")
+    for name, button, mods, background in (("middle click", "other", 0, True), ("Cmd-click", "left", 8, True), ("Shift-Cmd-click", "left", 9, False)):
+        time.sleep(0.6); m_mc = mark()
+        for ph in ("down", "up"): req("input", "n1", type="mouse", phase=ph, button=button, x=400, y=155, clicks=1, mods=mods)
+        lp = wait_event(ev("popup", "n1"), m_mc)
+        check(link_url(lp) and (lp["data"].get("background") == "true") == background and lp["data"].get("gesture") == "true"
+              and not n1_navigated(m_mc, 1), "%s on a link -> %s popup, page stays %s" % (name, "background" if background else "foreground", lp and lp["data"]))
     # <select>: held in the hook's nested run loop (amendments 13-14). A second viewed tab proves other tabs keep running.
     m_2 = mark()
     r = req("tab.create", id="n2", url=ORIGIN + "/native.html", w=800, h=600)

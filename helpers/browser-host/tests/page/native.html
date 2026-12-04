@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Real-host native UI page (#344): select, file input, date/time/colour pickers, context area, permission triggers (fonts, geolocation), tall body for scroll. -->
+<!-- Real-host native UI page (#344): select, file input, date/time/colour pickers, context area, a plain link (#1228), permission triggers (fonts, geolocation), tall body for scroll. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -12,6 +12,7 @@
   #time { position: absolute; left: 480px; top: 80px; }
   #color { position: absolute; left: 640px; top: 80px; }
   #ctx { position: absolute; left: 0; top: 140px; width: 300px; height: 100px; background: #fc9; }
+  #lnk { position: absolute; left: 320px; top: 140px; width: 200px; height: 30px; display: block; }
   #tall { position: absolute; left: 0; top: 260px; width: 10px; height: 4000px; }
 </style>
 </head>
@@ -26,6 +27,7 @@
 <input id="time" type="time">
 <input id="color" type="color">
 <div id="ctx">context area</div>
+<a id="lnk" href="popup.html?link">a plain link</a>
 <div id="tall"></div>
 <script>
   let changes = 0, files = 'none', perm = 'none', mic = 'none', geo = 'none';

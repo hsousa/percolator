@@ -1,5 +1,28 @@
 #if os(macOS)
 import AppKit
+import Testing
+
+/// Overlay scrollers whatever pointing device the host has (#1143): with legacy ones (no trackpad: CI runners, a
+/// mouse-only Mac) a scroll view narrows by its scroller after its first layout, so a test counting layouts sees every
+/// row laid out twice. A test wanting legacy sets `scrollerStyle`.
+///
+/// AppKit caches `NSScroller.preferredScrollerStyle` on its first read, so the pin must land before any test reads it,
+/// whatever the order (#1246). Swift Testing builds every suite's traits while discovering tests, before any test runs
+/// and whatever the filter: `TestWindowTests` carries this trait, so creating it pins. `TestWindow` pins again (a no-op).
+struct OverlayScrollers: SuiteTrait {
+    static let pin: Void = {
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "WhenScrolling"
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }()
+
+    init() { Self.pin }
+}
+
+extension Trait where Self == OverlayScrollers {
+    /// Pins overlay scrollers at test discovery.
+    static var overlayScrollers: Self { Self() }
+}
 
 /// THE window hosted tests order in (#883; `TestWindowGuardTests`): placed far off every screen and kept there (no
 /// frame constraining), so a run shows nothing on the person's desktop; it can still become key and first responder,
@@ -8,17 +31,8 @@ import AppKit
     /// Far beyond any display arrangement's bounds.
     static let offScreenOrigin = NSPoint(x: -30_000, y: -30_000)
 
-    /// Overlay scrollers whatever pointing device the host has (#1143): with legacy ones (no trackpad: CI runners, a
-    /// mouse-only Mac) a scroll view narrows by its scroller after its first layout, so a test counting layouts sees
-    /// every row laid out twice. Set before this process's first window; a test wanting legacy sets `scrollerStyle`.
-    static let pinsOverlayScrollers: Void = {
-        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        arguments["AppleShowScrollBars"] = "WhenScrolling"
-        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-    }()
-
     init(size: NSSize, styleMask: NSWindow.StyleMask = [.titled]) {
-        Self.pinsOverlayScrollers
+        OverlayScrollers.pin
         super.init(
             contentRect: NSRect(origin: Self.offScreenOrigin, size: size), styleMask: styleMask, backing: .buffered, defer: false)
         isReleasedWhenClosed = false

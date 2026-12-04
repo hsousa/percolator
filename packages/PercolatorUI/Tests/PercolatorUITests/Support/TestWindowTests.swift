@@ -3,7 +3,7 @@ import AppKit
 import Testing
 
 /// Hosted test windows never show on the person's desktop (#883).
-@MainActor @Suite(.timeLimit(.minutes(1))) struct TestWindowTests {
+@MainActor @Suite(.timeLimit(.minutes(1)), .overlayScrollers) struct TestWindowTests {
     private static func onAnyScreen(_ window: NSWindow) -> Bool {
         NSScreen.screens.contains { $0.frame.intersects(window.frame) }
     }

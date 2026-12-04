@@ -401,7 +401,7 @@ actor FakeToolContext: ToolContext {
         case button(String, SimulatorButton), uiTree(String), control(String, SimulatorSetting, String)
         case app(String, SimulatorAppAction, String)
         case fold(String, Double)
-        case ensure
+        case ensure(String?)
     }
 
     var devices: [SimulatorDevice] = []
@@ -456,8 +456,8 @@ actor FakeToolContext: ToolContext {
     var ensuredDevice = SimulatorDevice(udid: "NEW-1", name: "ptr-x-iPhone", runtime: "iOS 27.0", state: .shutdown, isAvailable: true, ownedBySession: true)
     private var ensureFailure: (any Error)?
     func failNextEnsure(_ error: any Error) { ensureFailure = error }
-    func ensureSimulator() async throws -> SimulatorDevice {
-        try record(.ensure)
+    func ensureSimulator(type: String?) async throws -> SimulatorDevice {
+        try record(.ensure(type))
         if let once = ensureFailure {
             ensureFailure = nil
             throw once

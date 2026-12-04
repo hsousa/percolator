@@ -203,6 +203,19 @@ public enum SimEnsure {
         return catalog.deviceTypes.last { $0.name.hasPrefix("iPhone") && supported.contains($0.identifier) }?.name
     }
 
+    /// `unknownType`'s message naming the valid types: those an available iOS runtime `support` runs supports, by name,
+    /// in `simctl`'s order (#1104: an agent asking for a type learns the names from the refusal).
+    public static func unknownTypeMessage(_ type: String, in catalog: SimCatalog, support: SimRuntimeSupport = .any) -> String {
+        let runtimes = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" && support.supports($0) }
+        let supported = Set(runtimes.flatMap(\.supportedDeviceTypes))
+        var names: [String] = []
+        for type in catalog.deviceTypes where supported.contains(type.identifier) && !names.contains(type.name) {
+            names.append(type.name)
+        }
+        let message = SimEnsureError.unknownType(type).message
+        return names.isEmpty ? message : "\(message); device types: \(names.joined(separator: ", "))"
+    }
+
     /// `xcrun` arguments creating the simulator.
     public static func createArguments(name: String, typeID: String, runtimeID: String) -> [String] {
         ["simctl", "create", name, typeID, runtimeID]

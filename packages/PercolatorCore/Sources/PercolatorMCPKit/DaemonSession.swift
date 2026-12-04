@@ -529,9 +529,9 @@ public actor DaemonSession: ToolContext {
     }
 
     /// Resent after a lost connection: a second ensure finds the first one's simulator.
-    public func ensureSimulator() async throws -> SimulatorDevice {
+    public func ensureSimulator(type: String?) async throws -> SimulatorDevice {
         let start = ContinuousClock.now
-        let response = try await send(.simulatorEnsure(SimulatorEnsureParams(sessionID: sessionID)))
+        let response = try await send(.simulatorEnsure(SimulatorEnsureParams(sessionID: sessionID, type: type)))
         guard case .simulatorDevice(let device) = response else { throw Self.unexpected(response) }
         ensureSpent[device.udid] = ContinuousClock.now - start
         return device

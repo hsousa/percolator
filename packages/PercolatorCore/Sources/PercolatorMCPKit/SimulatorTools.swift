@@ -21,6 +21,7 @@ public enum SimulatorTools {
     static func swipeMoveCount(durationMs: Int) -> Int { min(60, max(2, durationMs / 20)) }
     static let maxValueLength = 2048
     static let maxUDIDLength = 64
+    static let maxTypeLength = 100
 
     /// How a swipe waits between its batches (tests pass a no-op).
     typealias Sleeper = SimulatorSleeper
@@ -46,13 +47,15 @@ public enum SimulatorTools {
         description: """
             Boot an iOS simulator if it isn't booted (waits until it is), and show it in this Percolator session's \
             simulator tab next to the conversation. Returns the device line (udid, name, runtime, state). Without udid it \
-            opens this session's own simulator, creating one if it has none: pass a udid only for another one. Booting \
-            may take a while: if the answer says it is still booting, call simulator_open again to keep waiting. Shows the \
-            tab to the person (reveal) unless reveal is false.
+            opens this session's own simulator, creating one if it has none. For a device of another kind (an iPhone \
+            Duo, an iPad), pass type: this session gets its own simulator of that type, created when missing, cleaned up \
+            with the session; never create one with simctl. Pass a udid only to use a simulator that isn't this \
+            session's. Booting may take a while: if the answer says it is still booting, call simulator_open again to keep \
+            waiting. Shows the tab to the person (reveal) unless reveal is false.
             """,
-        inputSchema: schema(["udid": udidProperty, "reveal": WorkspaceTools.revealProperty])
+        inputSchema: schema(["udid": udidProperty, "type": typeProperty, "reveal": WorkspaceTools.revealProperty])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["udid", "reveal"])
+        let args = try Arguments(arguments, allowed: ["udid", "type", "reveal"])
         let reveal = try args.optionalBool("reveal") ?? true
         let udid = try await openTarget(args, context)
         let opened = try await context.openSimulator(udid: udid)
@@ -373,14 +376,25 @@ public enum SimulatorTools {
 
     /// `simulator_open`'s device: as `resolve`, but with none booted the session's one simulator, created when it has none.
     static func openTarget(_ args: Arguments, _ context: any ToolContext) async throws -> String {
-        if let udid = try givenUDID(args) { return udid }
+        let udid = try givenUDID(args)
+        if let type = try givenType(args) {
+            guard udid == nil else { throw ToolError("pass udid or type, not both") }
+            guard try await context.simulatorIsolation() else {
+                throw ToolError("""
+                    type needs simulator isolation (Settings > Simulators), which is off on this Mac: pass the udid of a \
+                    simulator from simulator_list.
+                    """)
+            }
+            return try await context.ensureSimulator(type: type).udid
+        }
+        if let udid { return udid }
         let devices = try await context.simulators()
         guard try await context.simulatorIsolation() else { return try onlyBooted(devices) }
         if let udid = try ownBooted(devices) { return udid }
         let owned = devices.filter { $0.ownedBySession == true }.map(\.udid)
         switch owned.count {
         case 0:
-            return try await context.ensureSimulator().udid
+            return try await context.ensureSimulator(type: nil).udid
         case 1:
             return owned[0]
         default:
@@ -398,6 +412,16 @@ public enum SimulatorTools {
             throw ToolError("udid must be a simulator udid from simulator_list")
         }
         return udid
+    }
+
+    /// `simulator_open`'s `type`, trimmed: one line of at most `maxTypeLength` bytes (xcslot judges the name).
+    private static func givenType(_ args: Arguments) throws -> String? {
+        guard let raw = try args.optionalString("type") else { return nil }
+        let type = raw.trimmingCharacters(in: .whitespaces)
+        guard !type.isEmpty, type.utf8.count <= maxTypeLength,
+              !type.unicodeScalars.contains(where: { $0.properties.generalCategory == .control || $0.properties.isWhitespace && $0 != " " })
+        else { throw ToolError("type must be a device type name, such as iPhone Duo") }
+        return type
     }
 
     /// The session's booted simulator; nil when none is, an error when several are.
@@ -430,6 +454,14 @@ public enum SimulatorTools {
         "type": .string("string"),
         "description": .string(
             "The simulator's udid from simulator_list; omitted = this session's own (the one booted one when isolation is off)."),
+    ])
+
+    static let typeProperty: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("""
+            A simulator device type name, such as iPhone Duo, iPhone 17 Pro or iPad Pro 13-inch (M5): opens this \
+            session's own simulator of that type, created when missing. An unknown name answers with the valid ones.
+            """),
     ])
 
     static let closeUDIDProperty: JSONValue = .object([

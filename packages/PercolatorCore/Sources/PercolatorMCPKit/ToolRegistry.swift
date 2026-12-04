@@ -79,8 +79,9 @@ public protocol ToolContext: Sendable {
     func closeSimulator(udid: String) async throws
     /// Whether the host's `xcslot.simIsolation` is on (omitted udids then resolve among the session's own simulators).
     func simulatorIsolation() async throws -> Bool
-    /// The session checkout's private simulator of the default type, created when missing (`simulator.ensure`).
-    func ensureSimulator() async throws -> SimulatorDevice
+    /// The session checkout's private simulator of device type `type` (a name; nil = the default type), created when
+    /// missing (`simulator.ensure`).
+    func ensureSimulator(type: String?) async throws -> SimulatorDevice
     /// PNG bytes.
     func simulatorScreenshot(udid: String) async throws -> Data
     /// One input batch (pointer 0, normalised 0–1, ≤ 64 events).

@@ -83,6 +83,7 @@ import Testing
         }
         #expect(McpServerLaunch.toolsHint.hasPrefix(McpServerLaunch.browserHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.simulatorHint))
+        #expect(McpServerLaunch.simulatorHint.contains("pass `type`") && McpServerLaunch.simulatorHint.contains("never `simctl create`"), "#1104")
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.workspaceHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.diskHint))
         #expect(McpServerLaunch.toolsHint.contains(McpServerLaunch.historyHint))

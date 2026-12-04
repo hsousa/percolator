@@ -48,7 +48,7 @@ actor HostToolContext: ToolContext {
     func openSimulator(udid: String) async throws -> SimulatorOpened { throw Self.unused }
     func closeSimulator(udid: String) async throws { throw Self.unused }
     func simulatorIsolation() async throws -> Bool { throw Self.unused }
-    func ensureSimulator() async throws -> SimulatorDevice { throw Self.unused }
+    func ensureSimulator(type: String?) async throws -> SimulatorDevice { throw Self.unused }
     func simulatorScreenshot(udid: String) async throws -> Data { throw Self.unused }
     func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw Self.unused }
     func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {

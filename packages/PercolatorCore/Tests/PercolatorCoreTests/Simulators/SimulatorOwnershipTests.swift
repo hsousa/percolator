@@ -340,8 +340,9 @@ final class CatalogSimctl: SimctlRunning, Sendable {
                 try await DaemonClient.connect(socketPath: socket, clientKind: .tool, token: token)
             }
             #expect(try await session.simulatorIsolation())
-            let device = try await session.ensureSimulator()
+            let device = try await session.ensureSimulator(type: "iPad Pro")
             #expect(device.udid == CatalogSimctl.created)
+            #expect(rig.asked.contains(.ensurePrivate(type: "iPad Pro", label: "snout", worktree: rig.first.root)), "#1104: the type reaches xcslot")
             #expect(try await session.openSimulator(udid: device.udid).device.state == .booted)
             // A change reaches the open tool connection.
             #expect(try await rig.client.request(

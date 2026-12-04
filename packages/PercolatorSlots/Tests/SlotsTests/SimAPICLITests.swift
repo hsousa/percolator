@@ -242,7 +242,7 @@ import Testing
         #expect(error.code == .ownedElsewhere && error.udid == "OLD" && error.owner == other.path)
         let unknown = try await fixture.run(["ensure", "--json", "--private", "--type", "iPhone 1", "--worktree", fixture.worktree.path])
         guard case .error(let typeError) = fixture.decode(unknown.job, SlotsSimEnsured.kind, as: SlotsSimEnsured.self) else { Issue.record("no error document"); return }
-        #expect(typeError.code == .failed && typeError.message.contains("no simulator device type named 'iPhone 1'"))
+        #expect(typeError.code == .failed && typeError.message == "no simulator device type named 'iPhone 1'; device types: iPhone 17")
         let missing = try await fixture.run(["ensure", "--json", "--private", "--worktree", fixture.box.dir.appending(path: "typo").path])
         guard case .error(let worktreeError) = fixture.decode(missing.job, SlotsSimEnsured.kind, as: SlotsSimEnsured.self) else { Issue.record("no error document"); return }
         #expect(worktreeError.message.contains("is not a directory"))

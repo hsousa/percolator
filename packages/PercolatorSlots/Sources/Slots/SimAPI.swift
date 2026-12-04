@@ -262,7 +262,10 @@ public enum SimAPI {
         func body() -> Result<Ensured, EnsureFailure> {
             ensureLocked(
                 worktree: worktree, sims: sims, xcrun: context.xcrun, timeout: context.simctlTimeout,
-                check: { SimDestination.isDeviceType(typeName, in: $0) ? nil : SimEnsureError.unknownType(typeName).message },
+                check: { catalog in
+                    SimDestination.isDeviceType(typeName, in: catalog)
+                        ? nil : SimEnsure.unknownTypeMessage(typeName, in: catalog, support: context.runtimeSupport)
+                },
                 note: note, plan: plan)
         }
         let result: Result<Ensured, EnsureFailure>

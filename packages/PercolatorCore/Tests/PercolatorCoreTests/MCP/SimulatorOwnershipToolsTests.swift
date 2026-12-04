@@ -83,7 +83,7 @@ import Testing
     @Test func openWithoutAnOwnedSimulatorEnsuresOne() async {
         let result = await Self.run([Self.foreign], tool: "simulator_open", arguments: #"{"reveal": false}"#)
         #expect(result.isError == false)
-        #expect(result.calls == [.ensure, .open("NEW-1")])
+        #expect(result.calls == [.ensure(nil), .open("NEW-1")])
     }
 
     @Test(arguments: [SimulatorBootState.booted, .shutdown])
@@ -95,6 +95,67 @@ import Testing
         #expect(result.calls.isEmpty)
     }
 
+    /// #1104: `type` opens the session's own simulator of that type (xcslot creates and registers it when absent),
+    /// whatever else the session owns or has booted.
+    @Test func openWithATypeEnsuresThatType() async {
+        let result = await Self.run(
+            [Self.foreign, Self.device("MINE", .booted, owned: true)], tool: "simulator_open",
+            arguments: #"{"type": " iPhone Duo ", "reveal": false}"#)
+        #expect(result.isError == false)
+        #expect(result.calls == [.ensure("iPhone Duo"), .open("NEW-1")])
+        #expect(result.text?.hasPrefix("Opened NEW-1 ptr-x-iPhone (iOS 27.0)") == true)
+    }
+
+    @Test(arguments: [
+        (#"{"type": "iPhone Duo", "udid": "MINE"}"#, "pass udid or type, not both"),
+        (#"{"type": ""}"#, "type must be a device type name, such as iPhone Duo"),
+        (#"{"type": "iPhone\nDuo"}"#, "type must be a device type name, such as iPhone Duo"),
+        (#"{"type": 3}"#, "type must be a string"),
+    ])
+    func aBadTypeSendsNothing(_ arguments: String, _ message: String) async {
+        let result = await Self.run([Self.device("MINE", .booted, owned: true)], tool: "simulator_open", arguments: arguments)
+        #expect(result.isError == true)
+        #expect(result.text == message)
+        #expect(result.calls.isEmpty)
+    }
+
+    @Test func aTooLongTypeSendsNothing() async {
+        let long = String(repeating: "x", count: SimulatorTools.maxTypeLength + 1)
+        let result = await Self.run([], tool: "simulator_open", arguments: #"{"type": "\#(long)"}"#)
+        #expect(result.text == "type must be a device type name, such as iPhone Duo")
+        #expect(result.calls.isEmpty)
+    }
+
+    @Test func aTypeNeedsIsolation() async {
+        let result = await Self.run([Self.foreign], isolation: false, tool: "simulator_open", arguments: #"{"type": "iPhone Duo"}"#)
+        #expect(result.isError == true)
+        #expect(result.text == """
+            type needs simulator isolation (Settings > Simulators), which is off on this Mac: pass the udid of a simulator \
+            from simulator_list.
+            """)
+        #expect(result.calls.isEmpty)
+    }
+
+    /// xcslot's refusal of an unknown type (it names the valid ones) is the answer.
+    @Test func anUnknownTypeIsXcslotsAnswer() async {
+        let context = FakeToolContext()
+        await context.failNextEnsure(ToolError("no simulator device type named 'Nokia'; device types: iPhone 17, iPhone Duo"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_open", arguments: #"{"type": "Nokia"}"#)
+        #expect(result.isError == true)
+        #expect(result.text == "no simulator device type named 'Nokia'; device types: iPhone 17, iPhone Duo")
+        #expect(await context.deviceCalls == [.ensure("Nokia")])
+        await harness.finish()
+    }
+
+    @Test func openDescribesTypeInsteadOfSimctl() {
+        let description = SimulatorTools.open.description
+        #expect(description.contains("type"))
+        #expect(description.contains("never create one with simctl"))
+        let type = SimulatorTools.open.inputSchema["properties"]?["type"]?["description"]?.stringValue ?? ""
+        #expect(type.contains("iPhone Duo"))
+    }
+
     @Test func aRefusedEnsureOpensNothing() async {
         let context = FakeToolContext()
         await context.failNextEnsure(ToolError("no available iOS runtime"))
@@ -102,7 +163,7 @@ import Testing
         let result = await harness.callTool(id: 1, "simulator_open")
         #expect(result.isError == true)
         #expect(result.text == "no available iOS runtime")
-        #expect(await context.deviceCalls == [.ensure])
+        #expect(await context.deviceCalls == [.ensure(nil)])
         await harness.finish()
     }
 
@@ -120,7 +181,7 @@ import Testing
     @Test func anUnavailableContextRefusesBoth() async {
         let context = UnavailableContext(message: "no socket")
         await #expect(throws: ToolError("no socket")) { try await context.simulatorIsolation() }
-        await #expect(throws: ToolError("no socket")) { try await context.ensureSimulator() }
+        await #expect(throws: ToolError("no socket")) { try await context.ensureSimulator(type: nil) }
     }
 
     @Test func theUDIDDescriptionNamesBothRules() {

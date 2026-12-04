@@ -114,6 +114,24 @@ import Testing
         #expect(throws: SimEnsureError.noRuntime(type: "iPhone 17", runtime: nil)) { try plan(bare) }
     }
 
+    /// #1104: an unknown type names the ones an available iOS runtime runs (tvOS-only and unavailable-only types never).
+    @Test func anUnknownTypeNamesTheValidOnes() throws {
+        #expect(SimEnsure.unknownTypeMessage("iPhone 1", in: try Self.catalog())
+            == "no simulator device type named 'iPhone 1'; device types: iPhone 17, iPhone Duo")
+        let odd = try SimCatalog.parse(Data("""
+            {"devicetypes":[{"name":"Apple TV","identifier":"tv"},{"name":"iPhone 9","identifier":"old"},
+              {"name":"iPad Pro","identifier":"pad"},{"name":"iPad Pro","identifier":"pad"}],
+             "runtimes":[
+              {"platform":"tvOS","isAvailable":true,"version":"27.0","name":"tvOS 27.0","identifier":"rt-tv","supportedDeviceTypes":[{"identifier":"tv"}]},
+              {"platform":"iOS","isAvailable":false,"version":"12.0","name":"iOS 12.0","identifier":"rt-12","supportedDeviceTypes":[{"identifier":"old"}]},
+              {"platform":"iOS","isAvailable":true,"version":"27.0","name":"iOS 27.0","identifier":"rt-27","supportedDeviceTypes":[{"identifier":"pad"}]}
+             ],"devices":{}}
+            """.utf8))
+        #expect(SimEnsure.unknownTypeMessage("x", in: odd) == "no simulator device type named 'x'; device types: iPad Pro")
+        let none = try SimCatalog.parse(Data(#"{"devicetypes":[],"runtimes":[],"devices":{}}"#.utf8))
+        #expect(SimEnsure.unknownTypeMessage("x", in: none) == "no simulator device type named 'x'")
+    }
+
     @Test func runtimeSpecForms() throws {
         let want = SimEnsurePlan.create(typeID: Self.iPhone17, runtimeID: "rt-26-5", runtimeName: "iOS 26.5")
         #expect(try plan(Self.catalog(), runtime: "rt-26-5") == want)

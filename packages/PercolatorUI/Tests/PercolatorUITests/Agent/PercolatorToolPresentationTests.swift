@@ -129,6 +129,8 @@ import Testing
         #expect(Self.card("simulator_tap", ["x": .number(0.5), "y": .number(1)]).body == "X: 0.5\nY: 1")
         #expect(Self.card("simulator_type", ["text": .string("hi"), "keys": .array([.string("return"), .string("tab")])]).body
             == "Keys after the text: return, tab\nText:\n  hi")
+        #expect(Self.card("simulator_open", ["type": .string("iPhone Duo"), "reveal": .bool(false)]).body
+            == "Device type: iPhone Duo\nShow the tab: no")
     }
 
     /// Allow never covers something the card doesn't show.

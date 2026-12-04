@@ -2,9 +2,9 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// What "Restart Daemon…" and "Quit Daemon…" ask first: the default waits for agents to go idle (#494); "now" stops
-/// live terminals (they restart with a new shell) and interrupts running agent turns (continued after a restart). Pure,
-/// so the wording is testable.
+/// What "Restart Daemon…" and "Quit Daemon…" ask first: the default waits for agents to go idle (#494), background tasks
+/// included (#1253); "now" stops live terminals (they restart with a new shell), background tasks and interrupts running
+/// agent turns (continued after a restart). Pure, so the wording is testable.
 public struct DaemonActionPrompt: Equatable, Sendable {
     public enum Action: Equatable, Sendable { case restart, quit }
     /// The person's answer.
@@ -62,7 +62,7 @@ public struct DaemonActionPrompt: Equatable, Sendable {
     /// Return must not stop them; otherwise Return waits for idle agents, which loses nothing.
     public var returnCancels: Bool { work.map { $0.runningTerminals > 0 } ?? true }
 
-    private var offersNow: Bool { work != LiveWork(runningTerminals: 0, busyAgents: 0) }
+    private var offersNow: Bool { work?.isIdle != true }
 
     public var cancelTitle: String { String(localized: "Cancel", bundle: #bundle) }
     public var confirmIdentifier: String { action == .restart ? "restart-daemon-confirm-restart" : "quit-daemon-confirm-quit" }
@@ -72,7 +72,7 @@ public struct DaemonActionPrompt: Equatable, Sendable {
     public var message: String {
         let verb: RunningWorkMessage.Verb = action == .restart ? .restarting : .stopping
         let text = RunningWorkMessage.message(for: work, verb: verb)
-        guard work == LiveWork(runningTerminals: 0, busyAgents: 0) else {
+        guard work?.isIdle == true else {
             let idle = switch action {
             case .restart: String(localized: """
                 Restart When Idle waits for running turns and background tasks to finish; prompts sent meanwhile are sent \

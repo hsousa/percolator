@@ -17,11 +17,9 @@ public enum RunningWorkMessage {
                 shell and running agent turns are continued once it is back.
                 """, bundle: #bundle)
         }
-        let terminals = work.runningTerminals
-        let agents = work.busyAgents
-        if terminals == 0, agents == 0 { return nothingRunning }
-        let subject = subject(terminals: terminals, agents: agents)
-        let running = terminals + agents == 1
+        if work.isIdle { return nothingRunning }
+        let subject = subject(work)
+        let running = work.runningTerminals + work.busyAgents + work.backgroundTasks == 1
             ? String(localized: "\(subject) is running.", bundle: #bundle)
             : String(localized: "\(subject) are running.", bundle: #bundle)
         let stops = switch verb {
@@ -44,8 +42,12 @@ public enum RunningWorkMessage {
         return running + " " + stops
     }
 
-    /// "2 terminals and 1 agent": the non-zero counts, singular for one. Shared with `RemoveProjectConfirmation`.
-    static func subject(terminals: Int, agents: Int) -> String {
+    /// "2 terminals, 1 agent and 3 background tasks": the non-zero counts, singular for one. Shared with
+    /// `RemoveProjectConfirmation`.
+    static func subject(_ work: LiveWork) -> String {
+        let terminals = work.runningTerminals
+        let agents = work.busyAgents
+        let tasks = work.backgroundTasks
         var parts: [String] = []
         if terminals > 0 {
             parts.append(terminals == 1
@@ -57,12 +59,20 @@ public enum RunningWorkMessage {
                 ? String(localized: "1 agent", bundle: #bundle)
                 : String(localized: "\(agents) agents", bundle: #bundle))
         }
-        return parts.joined(separator: String(localized: " and ", bundle: #bundle))
+        if tasks > 0 {
+            parts.append(tasks == 1
+                ? String(localized: "1 background task", bundle: #bundle)
+                : String(localized: "\(tasks) background tasks", bundle: #bundle))
+        }
+        guard let last = parts.popLast() else { return "" }
+        guard !parts.isEmpty else { return last }
+        return parts.joined(separator: String(localized: ", ", bundle: #bundle)) + String(localized: " and ", bundle: #bundle) + last
     }
 
-    /// The counts a mismatch reports, nil unless it reported both.
+    /// The counts a mismatch reports, nil unless it reported terminals and agents. A daemon before 173 reports no
+    /// background tasks (#1253): read as none, as it always was.
     public static func work(_ details: VersionMismatch?) -> LiveWork? {
         guard let terminals = details?.runningTerminals, let agents = details?.busyAgents else { return nil }
-        return LiveWork(runningTerminals: terminals, busyAgents: agents)
+        return LiveWork(runningTerminals: terminals, busyAgents: agents, backgroundTasks: details?.backgroundTasks ?? 0)
     }
 }

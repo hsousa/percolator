@@ -6,7 +6,8 @@ import PercolatorProtocol
 public struct RemoveProjectConfirmation: Identifiable, Equatable, Sendable {
     public let projectID: ProjectID
     public let projectName: String
-    /// Running terminals and working agents in the project's sessions that aren't archived (`LiveWork.count(in:)`).
+    /// Running terminals, working agents and background tasks in the project's sessions that aren't archived
+    /// (`LiveWork.count(in:)`).
     public let liveWork: LiveWork
     /// Any session of the project (archived ones too) records a worktree Percolator made: Remove and Delete Worktrees.
     public let hasOwnedWorktrees: Bool
@@ -28,7 +29,7 @@ public struct RemoveProjectConfirmation: Identifiable, Equatable, Sendable {
     }
 
     /// The request's `force`: the dialog named the work that stops (counts, or after `sessionBusy` that work started).
-    public var force: Bool { afterBusy || liveWork.runningTerminals > 0 || liveWork.busyAgents > 0 }
+    public var force: Bool { afterBusy || !liveWork.isIdle }
 
     public var title: String { String(localized: "Remove “\(projectName)” from Percolator?", bundle: #bundle) }
 
@@ -41,11 +42,9 @@ public struct RemoveProjectConfirmation: Identifiable, Equatable, Sendable {
     }
 
     private var runningSentence: String? {
-        let terminals = liveWork.runningTerminals
-        let agents = liveWork.busyAgents
-        guard terminals > 0 || agents > 0 else { return nil }
-        let subject = RunningWorkMessage.subject(terminals: terminals, agents: agents)
-        return terminals + agents == 1
+        guard !liveWork.isIdle else { return nil }
+        let subject = RunningWorkMessage.subject(liveWork)
+        return liveWork.runningTerminals + liveWork.busyAgents + liveWork.backgroundTasks == 1
             ? String(localized: "\(subject) is running and will stop.", bundle: #bundle)
             : String(localized: "\(subject) are running and will stop.", bundle: #bundle)
     }

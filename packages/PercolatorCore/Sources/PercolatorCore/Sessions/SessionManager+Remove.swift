@@ -208,12 +208,12 @@ extension SessionManager {
         await rememberedProjects.forget(path: root.path, caseInsensitive: caseInsensitive)
     }
 
-    /// `LiveWork`'s definition (running terminals, agents with a turn, in sessions not archived) plus agents waiting on
-    /// a permission (`agents.isBusy`).
+    /// `LiveWork`'s definition (running terminals, agents with a turn, background tasks, in sessions not archived) plus
+    /// agents waiting on a permission (`agents.isBusy`).
     private func hasLiveWork(_ sessions: [Session]) async -> Bool {
         let live = sessions.filter { $0.status != .archived }
         let work = LiveWork.count(in: live)
-        if work.runningTerminals > 0 || work.busyAgents > 0 { return true }
+        if !work.isIdle { return true }
         return await agents.isBusy(live.flatMap { $0.agents.map(\.id) })
     }
 }

@@ -18,14 +18,15 @@ public struct MismatchInfo: Hashable, Sendable {
 
 /// Whether a mismatched local daemon may be replaced without asking: replacing it kills its terminals and agents.
 public enum DaemonReplacePolicy {
-    /// True only when the daemon reported 0 running terminals, 0 busy agents and an older protocol. An unknown count
-    /// (a daemon before 26, a remote listener) is not zero, and a newer daemon is never downgraded on its own.
+    /// True only when the daemon reported 0 running terminals, 0 busy agents, no background task (#1253; a daemon before
+    /// 173 reports none) and an older protocol. An unknown count (a daemon before 26, a remote listener) is not zero, and
+    /// a newer daemon is never downgraded on its own.
     /// A daemon whose drain found its agents idle (#494) is replaced too: the person (or the policy) already chose to
     /// restart it, and it restarts its own job, which may run another copy's binary.
     public static func mayReplaceAutomatically(_ details: VersionMismatch?, appProtocol: Int = ProtocolVersion.current) -> Bool {
         guard let details, details.protocolVersion < appProtocol else { return false }
         if details.drain?.isIdle == true { return true }
-        return details.runningTerminals == 0 && details.busyAgents == 0
+        return details.runningTerminals == 0 && details.busyAgents == 0 && (details.backgroundTasks ?? 0) == 0
     }
 
     /// Whether to ask an older daemon, without asking the person, to restart once its agents are idle (#494, ADR 0005):

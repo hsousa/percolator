@@ -295,6 +295,7 @@ import Testing
         #expect(error.mismatch?.protocolVersion == ProtocolVersion.current)
         #expect(error.mismatch?.runningTerminals == nil)
         #expect(error.mismatch?.busyAgents == nil)
+        #expect(error.mismatch?.backgroundTasks == nil)
         #expect(await f.remote.pairing.pending == nil)
         await f.finish()
     }

@@ -239,8 +239,9 @@
 ///     (`SessionTarget`) -> `editorSelections` (`EditorSelections`, `EditorSelectionInfo`, `EditorLineRange`),
 ///     `LayoutRevealParams.selection` (optional)
 /// 172: `DaemonShutdownParams.holdNewWork`, `DaemonDrain.holdsNewWork` (both optional, missing = holds) (#1248)
+/// 173: `VersionMismatch.backgroundTasks` (optional) (#1253)
 public enum ProtocolVersion {
-    public static let current = 172
+    public static let current = 173
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

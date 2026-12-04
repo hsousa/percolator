@@ -597,6 +597,9 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
     /// Local socket only; nil from a remote listener or an older daemon.
     public var runningTerminals: Int?
     public var busyAgents: Int?
+    /// Running background tasks (`LiveWork.backgroundTasks`), local socket only; nil from a remote listener or a daemon
+    /// before 173 (#1253). Negative or malformed reads nil.
+    public var backgroundTasks: Int?
     /// The drain under way (`Hello.restartWhenIdle`, or one started otherwise); local socket only; nil when none or from
     /// a daemon that predates it, and when it doesn't decode. Added in 89 (#494, ADR 0006).
     public var drain: DaemonDrain?
@@ -605,18 +608,19 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
     public var minimumPeer: Int?
 
     public init(
-        daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil, drain: DaemonDrain? = nil,
-        minimumPeer: Int? = nil
+        daemonVersion: String, protocolVersion: Int, runningTerminals: Int? = nil, busyAgents: Int? = nil, backgroundTasks: Int? = nil,
+        drain: DaemonDrain? = nil, minimumPeer: Int? = nil
     ) {
         self.daemonVersion = daemonVersion
         self.protocolVersion = protocolVersion
         self.runningTerminals = runningTerminals
         self.busyAgents = busyAgents
+        self.backgroundTasks = backgroundTasks
         self.drain = drain
         self.minimumPeer = minimumPeer
     }
 
-    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents, drain, minimumPeer }
+    private enum CodingKeys: String, CodingKey { case daemonVersion, protocolVersion, runningTerminals, busyAgents, backgroundTasks, drain, minimumPeer }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -624,6 +628,7 @@ public struct VersionMismatch: Codable, Hashable, Sendable {
         protocolVersion = try c.decode(Int.self, forKey: .protocolVersion)
         runningTerminals = Self.count(c, .runningTerminals)
         busyAgents = Self.count(c, .busyAgents)
+        backgroundTasks = Self.count(c, .backgroundTasks)
         drain = (try? c.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
         minimumPeer = ProtocolWindow.floor((try? c.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
     }

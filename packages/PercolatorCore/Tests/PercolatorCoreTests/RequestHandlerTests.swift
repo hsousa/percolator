@@ -29,7 +29,7 @@ import PercolatorProtocol
         guard case let .failure(error) = response else { Issue.record("expected failure"); return }
         #expect(error.code == .versionMismatch)
         // The local socket says what runs: nothing here.
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 0, busyAgents: 0, minimumPeer: ProtocolVersion.minimumPeer))
+        #expect(error.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 0, busyAgents: 0, backgroundTasks: 0, minimumPeer: ProtocolVersion.minimumPeer))
     }
 
     @Test func aRemoteHelloWithTheWrongVersionGetsVersionsOnly() async throws {

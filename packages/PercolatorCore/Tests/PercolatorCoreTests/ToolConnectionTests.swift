@@ -210,6 +210,7 @@ import PercolatorClient
         guard case .failure(let error) = response else { Issue.record("expected a mismatch, got \(response)"); return }
         #expect(error.code == .versionMismatch)
         #expect(error.mismatch?.busyAgents == nil)
+        #expect(error.mismatch?.backgroundTasks == nil)
         #expect(error.mismatch?.runningTerminals == nil)
     }
 

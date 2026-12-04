@@ -41,7 +41,8 @@ struct VersionGate: Sendable {
             message: "Daemon speaks protocol \(protocolVersion), client sent \(hello.protocolVersion): \(outdated)",
             mismatch: VersionMismatch(
                 daemonVersion: daemonVersion, protocolVersion: protocolVersion,
-                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents, drain: live == nil ? nil : drain,
+                runningTerminals: live?.runningTerminals, busyAgents: live?.busyAgents,
+                backgroundTasks: live?.backgroundTasks, drain: live == nil ? nil : drain,
                 minimumPeer: minimumPeer
             )
         )

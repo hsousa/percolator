@@ -20,6 +20,15 @@ import PercolatorClient
         #expect(!DaemonReplacePolicy.mayReplaceAutomatically(details(protocol: 25, terminals: 0, agents: 1), appProtocol: 26))
     }
 
+    /// #1253: a background task dies with the daemon; a daemon predating the count (nil) reads none, as before.
+    @Test func aBackgroundTaskKeepsIt() {
+        var busy = details(protocol: 25, terminals: 0, agents: 0)
+        busy.backgroundTasks = 1
+        #expect(!DaemonReplacePolicy.mayReplaceAutomatically(busy, appProtocol: 26))
+        busy.backgroundTasks = 0
+        #expect(DaemonReplacePolicy.mayReplaceAutomatically(busy, appProtocol: 26))
+    }
+
     @Test func anUnknownCountIsNotZero() {
         #expect(!DaemonReplacePolicy.mayReplaceAutomatically(details(protocol: 25, terminals: nil, agents: 0), appProtocol: 26))
         #expect(!DaemonReplacePolicy.mayReplaceAutomatically(details(protocol: 25, terminals: 0, agents: nil), appProtocol: 26))

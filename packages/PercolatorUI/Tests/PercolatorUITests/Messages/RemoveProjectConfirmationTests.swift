@@ -63,6 +63,20 @@ private let tail = "Archived history is deleted. The folder stays on disk."
         #expect(c.force)
     }
 
+    /// #1253: the daemon refuses an unforced removal while a background task runs, so the dialog names it and forces.
+    @Test func aBackgroundTaskAloneIsNamedAndForced() {
+        let task = Agent(id: AgentID(host: Self.host, local: "t"), conversationID: nil, previousConversationIDs: [], runningTasks: 2)
+        var session = Self.session("a")
+        session.agents = [task]
+        let c = confirmation([session])
+        #expect(c.liveWork == LiveWork(runningTerminals: 0, busyAgents: 0, backgroundTasks: 2))
+        #expect(c.message == "2 background tasks are running and will stop. " + tail)
+        #expect(c.force)
+        session.agents[0].turn = .running
+        session.agents[0].runningTasks = 1
+        #expect(confirmation([session]).message == "1 agent and 1 background task are running and will stop. " + tail)
+    }
+
     @Test func askedAgainAfterBusyWithAnIdleMirrorSaysWorkStartedAndForces() {
         let c = RemoveProjectConfirmation(project: Self.project, sessions: [Self.session("a")], afterBusy: true)
         #expect(c.message == "Work started in this project and will stop. " + tail)

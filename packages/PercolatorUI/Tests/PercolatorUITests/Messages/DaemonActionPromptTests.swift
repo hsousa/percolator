@@ -15,10 +15,12 @@ private let quitStops =
     static let host = HostID(rawValue: "h")
 
     static func session(
-        _ n: String, status: SessionStatus = .idle, terminals: [TerminalState] = [], busyAgents: Int = 0, idleAgents: Int = 0
+        _ n: String, status: SessionStatus = .idle, terminals: [TerminalState] = [], busyAgents: Int = 0, idleAgents: Int = 0,
+        backgroundTasks: Int = 0
     ) -> Session {
         let agents = (0..<busyAgents).map { Agent(id: AgentID(host: host, local: "\(n)b\($0)"), conversationID: nil, previousConversationIDs: [], turn: .running) }
             + (0..<idleAgents).map { Agent(id: AgentID(host: host, local: "\(n)i\($0)"), conversationID: nil, previousConversationIDs: []) }
+            + (backgroundTasks > 0 ? [Agent(id: AgentID(host: host, local: "\(n)task"), conversationID: nil, previousConversationIDs: [], runningTasks: backgroundTasks)] : [])
         let infos = terminals.enumerated().map {
             TerminalInfo(id: TerminalID(host: host, local: "\(n)t\($0.offset)"), name: "sh", command: nil, cwd: "/", state: $0.element, createdAt: Date(timeIntervalSince1970: 0))
         }
@@ -55,9 +57,13 @@ private let quitStops =
         #expect(DaemonActionPrompt(action: .restart, work: nil).returnCancels)
         #expect(!DaemonActionPrompt(action: .restart, work: LiveWork(runningTerminals: 0, busyAgents: 2)).returnCancels)
         #expect(!DaemonActionPrompt(action: .quit, work: LiveWork(runningTerminals: 0, busyAgents: 0)).returnCancels)
+        #expect(!DaemonActionPrompt(action: .quit, work: LiveWork(runningTerminals: 0, busyAgents: 0, backgroundTasks: 1)).returnCancels)
     }
 
-    @Test(arguments: [Optional(LiveWork(runningTerminals: 0, busyAgents: 1)), Optional(LiveWork(runningTerminals: 1, busyAgents: 0)), nil])
+    @Test(arguments: [
+        Optional(LiveWork(runningTerminals: 0, busyAgents: 1)), Optional(LiveWork(runningTerminals: 1, busyAgents: 0)),
+        Optional(LiveWork(runningTerminals: 0, busyAgents: 0, backgroundTasks: 1)), nil,
+    ])
     func workThatMayRunOffersWhenIdleFirstAndNowBeside(work: LiveWork?) {
         let restart = DaemonActionPrompt(action: .restart, work: work)
         #expect(restart.confirmTitle == "Restart When Idle")
@@ -86,6 +92,40 @@ private let quitStops =
         )
         #expect(prompt.work == LiveWork(runningTerminals: 3, busyAgents: 1))
         #expect(prompt.message.hasPrefix("3 terminals and 1 agent are running."))
+    }
+
+    /// #1253: a daemon reporting only a background task is not idle; one predating the count reports none.
+    @Test func aMismatchCountsTheDaemonsBackgroundTasks() {
+        let details = VersionMismatch(daemonVersion: "1", protocolVersion: 173, runningTerminals: 0, busyAgents: 0, backgroundTasks: 1)
+        let prompt = DaemonActionPrompt(
+            action: .quit, sessions: [], connection: .versionMismatch, mismatch: MismatchInfo(message: "m", details: details)
+        )
+        #expect(prompt.work == LiveWork(runningTerminals: 0, busyAgents: 0, backgroundTasks: 1))
+        #expect(prompt.confirmTitle == "Quit When Idle")
+        #expect(prompt.message == "1 background task is running." + quitStops)
+        let older = VersionMismatch(daemonVersion: "1", protocolVersion: 172, runningTerminals: 0, busyAgents: 0)
+        #expect(RunningWorkMessage.work(older) == LiveWork(runningTerminals: 0, busyAgents: 0))
+    }
+
+    /// #1253: an agent whose only work is a background task (no turn) still makes Quit ask When Idle or Now.
+    @Test func aConnectedBackgroundTaskAloneOffersWhenIdleAndNow() {
+        let sessions = [Self.session("a", idleAgents: 1, backgroundTasks: 1)]
+        let prompt = DaemonActionPrompt(action: .quit, sessions: sessions, connection: Self.connected, mismatch: nil)
+        #expect(prompt.work == LiveWork(runningTerminals: 0, busyAgents: 0, backgroundTasks: 1))
+        #expect(prompt.confirmTitle == "Quit When Idle")
+        #expect(prompt.nowTitle == "Quit Now")
+        #expect(!prompt.returnCancels)
+        #expect(prompt.message == "1 background task is running." + quitStops)
+    }
+
+    @Test(arguments: [
+        (0, 0, 2, "2 background tasks are running." + restartStops),
+        (0, 1, 1, "1 agent and 1 background task are running." + restartStops),
+        (1, 2, 3, "1 terminal, 2 agents and 3 background tasks are running." + restartStops),
+    ] as [(Int, Int, Int, String)])
+    func theMessageNamesBackgroundTasks(terminals: Int, agents: Int, tasks: Int, expected: String) {
+        let work = LiveWork(runningTerminals: terminals, busyAgents: agents, backgroundTasks: tasks)
+        #expect(DaemonActionPrompt(action: .restart, work: work).message == expected)
     }
 
     @Test func aMismatchWithoutCountsIsUnknownNotZero() {

@@ -421,7 +421,7 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         let response = try await rawHello(protocolVersion: 1, at: rig.paths.socket)
         await client.close()
         guard case let .failure(failure) = response else { Issue.record("expected versionMismatch, got \(response)"); return }
-        #expect(failure.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 1, busyAgents: 0, minimumPeer: ProtocolVersion.minimumPeer))
+        #expect(failure.mismatch == VersionMismatch(daemonVersion: "test", protocolVersion: ProtocolVersion.current, runningTerminals: 1, busyAgents: 0, backgroundTasks: 0, minimumPeer: ProtocolVersion.minimumPeer))
     }
 
     @Test(.timeLimit(.minutes(1)))

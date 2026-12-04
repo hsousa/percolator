@@ -34,10 +34,11 @@ extension VersionGate {
     }
 
     @Test func aMismatchOnTheLocalSocketCarriesVersionsAndCounts() throws {
-        let error = try #require(gate.refusal(for: Hello(protocolVersion: 25, clientKind: .test), live: LiveWork(runningTerminals: 2, busyAgents: 1)))
+        let error = try #require(gate.refusal(for: Hello(protocolVersion: 25, clientKind: .test), live: LiveWork(runningTerminals: 2, busyAgents: 1, backgroundTasks: 3)))
         #expect(error.code == .versionMismatch)
         #expect(error.message == "Daemon speaks protocol 26, client sent 25: the client is older than the daemon accepts")
-        #expect(error.mismatch == VersionMismatch(daemonVersion: "1.2.3", protocolVersion: 26, runningTerminals: 2, busyAgents: 1, minimumPeer: 26))
+        #expect(error.mismatch == VersionMismatch(
+            daemonVersion: "1.2.3", protocolVersion: 26, runningTerminals: 2, busyAgents: 1, backgroundTasks: 3, minimumPeer: 26))
     }
 
     @Test func aMismatchWithoutLiveWorkCarriesVersionsOnly() throws {
@@ -49,6 +50,7 @@ extension VersionGate {
         #expect(mismatch.protocolVersion == 26)
         #expect(mismatch.runningTerminals == nil)
         #expect(mismatch.busyAgents == nil)
+        #expect(mismatch.backgroundTasks == nil)
     }
 
     // MARK: window (ADR 0036)

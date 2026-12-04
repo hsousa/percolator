@@ -202,6 +202,21 @@ private actor HookRecorder {
         #expect(await f.terminals.write(Data("\n".utf8), to: terminal.id) == false)
     }
 
+    /// #1253: a background task alone is live work, as for the daemon's drain and the client's Remove Project dialog.
+    @Test(.timeLimit(.minutes(1)))
+    func aBackgroundTaskAloneRefusesAPlainRemovalAndForceRemoves() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        try await f.store.updateSession(session.id) { $0.agents[0].runningTasks = 1 }
+
+        #expect(await code { try await remove(f, session.projectID) } == .sessionBusy)
+        #expect(await f.store.project(session.projectID) != nil)
+
+        _ = try await remove(f, session.projectID, force: true)
+        #expect(await f.store.project(session.projectID) == nil)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anArchivedSessionsLeftoverWorkNeverCountsAsLive() async throws {
         let f = try await ManagerFixture.make()

@@ -268,27 +268,29 @@ import UIKit
         shell.openSettingsPage(.project(host, project))
     }
 
-    /// Archive without asking (#836); only work still running or uncommitted changes ask (#439, as on the Mac).
+    /// Archive without asking (#836); only unfinished children (#1270), work still running or changes that would be lost
+    /// ask (#439, as on the Mac): `ArchiveFlow`.
     func archive(session: SessionID, on host: HostRef) {
-        guard let target = shell.connection(host)?.store.session(session) else { return }
-        archive(target, step: .ifIdle, on: host)
+        guard let target = shell.connection(host)?.store.session(session), !shell.prompts.asks(about: session) else { return }
+        archive(target, flow: ArchiveFlow(sessionID: target.id), on: host)
     }
 
-    /// Sends `step`'s Archive; a refusal to ask about sets the scene's question, any other shows in the alert. One
-    /// archive per session at a time.
-    func archive(_ session: Session, step: SessionControls.ArchiveStep, on host: HostRef) {
+    /// Sends `flow`'s request; a refusal it asks about sets the scene's question (carrying `flow`, so the answer adds to
+    /// it), any other shows in the alert. One archive per session at a time.
+    func archive(_ session: Session, flow: ArchiveFlow, on host: HostRef) {
         guard let store = shell.connection(host)?.store, shell.prompts.archiving.insert(session.id).inserted else { return }
         let shell = shell
         Task {
-            let outcome = await SessionControls.archive(session, step: step, store: store)
-            shell.prompts.archiving.remove(session.id)
-            switch outcome {
-            case .archived: break
-            case .workRunning:
-                shell.presentPrompt { shell.prompts.runningWork = SessionControlPrompts.Archive(session: session, host: host, refusal: nil) }
-            case .refused(let refusal):
-                shell.presentPrompt { shell.prompts.uncommitted = SessionControlPrompts.Archive(session: session, host: host, refusal: refusal) }
-            case .failed(let message): shell.showError(message)
+            do {
+                _ = try await store.archiveSession(flow.params)
+                shell.prompts.archiving.remove(session.id)
+            } catch {
+                shell.prompts.archiving.remove(session.id)
+                if let question = ArchiveFlow.question(for: error, sessionName: session.name) {
+                    shell.presentPrompt { shell.prompts.ask(question, about: session, on: host, flow: flow, error: error) }
+                } else {
+                    shell.showError(ErrorMessage.text(for: error))
+                }
             }
         }
     }

@@ -31,6 +31,14 @@ struct FixtureSpec: Encodable {
     /// #441: paths left changed, uncommitted, in the project's checkout (`README.md` modified, others added): the home
     /// session's diff (worktree sessions see none).
     var changedFiles: [String] = []
+    /// #1270: a child of the home session spawned by its agent (needs `fakeClaudeTurn`), its turn over and unreported (an
+    /// unfinished child), `changedFiles` left uncommitted in its worktree.
+    var child: Child?
+
+    struct Child: Encodable {
+        var name: String
+        var changedFiles: [String] = []
+    }
 
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."

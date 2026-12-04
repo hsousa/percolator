@@ -203,6 +203,20 @@ private struct Boom: Error, CustomStringConvertible {
         ])
     }
 
+    /// #1270: a child spawned by the root session's agent, its changed files defaulting to none.
+    @Test func aChildIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let body = Data(#"{"fakeClaudeTurn":"text","child":{"name":"helper","changedFiles":["notes.txt"]}}"#.utf8)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons", body: body)).status == 200)
+        let bare = Data(#"{"fakeClaudeTurn":"text","child":{"name":"helper"}}"#.utf8)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons", body: bare)).status == 200)
+        #expect(await fixtures.started == [
+            FixtureSpec(fakeClaudeTurn: .text, child: .init(name: "helper", changedFiles: ["notes.txt"])),
+            FixtureSpec(fakeClaudeTurn: .text, child: .init(name: "helper")),
+        ])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -233,6 +247,11 @@ private struct Boom: Error, CustomStringConvertible {
         // #708: a queued job needs a label of 1-64 characters and at most `SlotJob.maxLines` lines.
         #"{"slotJob":{"label":"","lines":[]}}"#, "{\"slotJob\":{\"label\":\"\(String(repeating: "x", count: 65))\"}}",
         "{\"slotJob\":{\"label\":\"build\",\"lines\":[\(Array(repeating: "\"l\"", count: 201).joined(separator: ","))]}}",
+        // #1270: a child needs the root agent's turn (its spawn token), a valid name no session has, valid changed files.
+        #"{"child":{"name":"helper"}}"#, #"{"fakeClaudeTurn":"text","child":{"name":"a b"}}"#,
+        #"{"fakeClaudeTurn":"text","child":{"name":"main"}}"#, #"{"fakeClaudeTurn":"text","child":{"name":"demo"}}"#,
+        #"{"fakeClaudeTurn":"text","child":{"name":"helper","changedFiles":["../x"]}}"#,
+        #"{"fakeClaudeTurn":"text","group":{"name":"W","projects":["helper"]},"child":{"name":"helper"}}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

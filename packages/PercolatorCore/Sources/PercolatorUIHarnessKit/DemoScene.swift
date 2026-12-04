@@ -306,7 +306,7 @@ extension FixtureDaemon {
     }
 
     /// Polls the daemon's snapshot until `session`'s turn asks (`waits`) or its agent is idle again.
-    private func waitUntilAsking(_ session: SessionID, waits: Bool, timeout: Duration = .seconds(30)) async throws {
+    func waitUntilAsking(_ session: SessionID, waits: Bool, timeout: Duration = .seconds(30)) async throws {
         let deadline = ContinuousClock.now + timeout
         var last = "not listed"
         while ContinuousClock.now < deadline {

@@ -1,0 +1,2 @@
+NEW ios: Archiving a session whose child sessions haven't finished asks whether to keep them running or archive them too, and confirms before discarding their changes. (#1270)
+INTERNAL mac: The UI-test harness can seed a child session spawned by its parent's agent. (#1270)

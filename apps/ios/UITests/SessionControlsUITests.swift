@@ -65,6 +65,62 @@ final class SessionControlsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "session-row-demo").exists)
     }
 
+    /// `demo`'s home session with an unfinished child `helper` (#1270) that has uncommitted changes.
+    private func launchWithChild() async throws -> XCUIApplication {
+        let fixture = try await startFixture(FixtureSpec(
+            project: "demo", fakeClaudeTurn: .text, child: .init(name: "helper", changedFiles: ["notes.txt"])))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-helper").waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    /// #1270: archiving a parent with an unfinished child asks first (nothing archived meanwhile); Archive Them asks
+    /// again, destructively, naming the child's losses; Discard and Archive archives both.
+    func testArchivingAParentAsksAboutItsChildThenItsLossesAndArchivesBoth() async throws {
+        let app = try await launchWithChild()
+        let parent = element(app, "session-row-demo")
+        let child = element(app, "session-row-helper")
+        let archive = try XCTUnwrap(menuItem(app, on: parent, "session-menu-archive"), app.debugDescription)
+        archive.tap()
+
+        let archiveThem = app.buttons["archive-children-archive"].firstMatch
+        XCTAssertTrue(archiveThem.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["archive-children-keep"].exists && app.buttons["archive-children-cancel"].exists)
+        XCTAssertTrue(app.staticTexts["“demo” has a child session that hasn't finished"].exists, app.debugDescription)
+        XCTAssertTrue(parent.exists && child.exists, "archived before the answer")
+        archiveThem.tap()
+
+        let discard = app.buttons["archive-child-losses-discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), app.debugDescription)
+        let losses = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'helper: uncommitted changes'")).firstMatch
+        XCTAssertTrue(losses.exists, "the losses aren't named: \(app.debugDescription)")
+        XCTAssertTrue(parent.exists && child.exists, "archived before the second answer")
+        discard.tap()
+        XCTAssertTrue(parent.waitForNonExistence(timeout: 30), "the parent is still listed")
+        XCTAssertTrue(child.waitForNonExistence(timeout: 30), "the child is still listed")
+    }
+
+    /// #1270: Keep Running archives the parent alone; its child stays listed. Cancel first sends nothing.
+    func testKeepRunningArchivesTheParentAndLeavesItsChild() async throws {
+        let app = try await launchWithChild()
+        let parent = element(app, "session-row-demo")
+        let child = element(app, "session-row-helper")
+        try XCTUnwrap(menuItem(app, on: parent, "session-menu-archive"), app.debugDescription).tap()
+        let cancel = app.buttons["archive-children-cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(parent.waitForNonExistence(timeout: 2), "Cancel archived the parent")
+
+        try XCTUnwrap(menuItem(app, on: parent, "session-menu-archive"), app.debugDescription).tap()
+        let keep = app.buttons["archive-children-keep"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 10), app.debugDescription)
+        keep.tap()
+        XCTAssertTrue(parent.waitForNonExistence(timeout: 30), "the parent is still listed")
+        XCTAssertTrue(child.exists, "the kept child went too")
+        XCTAssertFalse(app.buttons["archive-child-losses-discard"].exists, "keeping the child asked about its losses")
+    }
+
     func testRemovingAProjectFromThePaletteAsksAndRemovesIt() async throws {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], group: .init(name: "Work", projects: ["alpha"])))
         let app = launchApp(pairedWith: fixture)

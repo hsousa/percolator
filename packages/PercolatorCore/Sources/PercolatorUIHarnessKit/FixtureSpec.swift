@@ -40,6 +40,26 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public var changedFiles: [String]
     /// #708: a running job in the daemon's build/test queue, in the root session's checkout (`FixtureInfo.slotJobID`).
     public var slotJob: SlotJob?
+    /// #1270: a child of the root session, spawned by its agent (`session.spawn` on the agent's tool token, so it needs
+    /// `fakeClaudeTurn`), renamed `name`, its turn (`FakeTurn.text`) over and unreported: an unfinished child. Its
+    /// `changedFiles` are left uncommitted in its worktree (archiving it would lose work).
+    public var child: Child?
+
+    public struct Child: Codable, Equatable, Sendable {
+        public var name: String
+        public var changedFiles: [String]
+
+        public init(name: String, changedFiles: [String] = []) {
+            self.name = name
+            self.changedFiles = changedFiles
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            name = try container.decode(String.self, forKey: .name)
+            changedFiles = try container.decodeIfPresent([String].self, forKey: .changedFiles) ?? []
+        }
+    }
 
     /// A job queued the way `xcslot` would: an admitted ticket owned by a `sleep` the fixture ends on stop, and a live
     /// timeline (`live/<pool>-<seq>-<pid>/`) whose lock the fixture holds, its output `lines`.
@@ -125,8 +145,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
-        changedFiles: [String] = []
+        changedFiles: [String] = [], child: Child? = nil
     ) {
+        self.child = child
         self.changedFiles = changedFiles
         self.slotJob = slotJob
         self.folders = folders
@@ -149,6 +170,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         folders = try container.decodeIfPresent([String].self, forKey: .folders) ?? []
         changedFiles = try container.decodeIfPresent([String].self, forKey: .changedFiles) ?? []
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
+        child = try container.decodeIfPresent(Child.self, forKey: .child)
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -161,7 +183,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// Why the spec can't be built, nil when it can: names become directory and branch names, so only `[A-Za-z0-9._-]`,
     /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates; a group's
     /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once; a
-    /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines.
+    /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines; a `child` only with `fakeClaudeTurn`, named
+    /// as no session or project is, its changed files as `changedFiles`.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -177,12 +200,22 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             guard (1...64).contains(slotJob.label.count) else { return "slotJob label: 1-64 characters" }
             guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
         }
-        return foldersProblem ?? changedFilesProblem
+        return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem
+    }
+
+    private var childProblem: String? {
+        guard let child else { return nil }
+        guard fakeClaudeTurn != nil else { return "child: needs fakeClaudeTurn (its parent's agent spawns it)" }
+        if let reason = Self.nameProblem(child.name) { return "child: \(reason)" }
+        guard !([project] + sessions + (group?.projects ?? [])).contains(child.name) else {
+            return "child: a session's or a project's name"
+        }
+        return Self.changedFilesProblem(child.changedFiles).map { "child \($0)" }
     }
 
     /// Changed files: 0...`maxChangedFiles` relative paths, each once, every component a valid name (never
     /// absolute, `..` or `.git`: no component starts with `.`), none under another changed file or README.md.
-    private var changedFilesProblem: String? {
+    private static func changedFilesProblem(_ changedFiles: [String]) -> String? {
         guard changedFiles.count <= Self.maxChangedFiles else { return "changedFiles: 0...\(Self.maxChangedFiles) paths" }
         guard Set(changedFiles).count == changedFiles.count else { return "changedFiles: duplicate paths" }
         for path in changedFiles {

@@ -5,6 +5,7 @@ Real `percolatord` fixtures for UI tests (iOS lane: `apps/ios/AGENTS.md`) and th
 ## Fixtures
 
 - `FixtureSpec` -> `POST /daemons` (`HarnessRouter` doc lists every route). Fake simulator (`FixtureSimulator`), stub or recorded `claude` (`fake-claude`, checked in, run from the source tree: Gatekeeper scans each new executable once, never write a fresh one).
+- `FixtureSpec.child` (#1270): spawned through the root agent's `session.spawn` like the demo's children (config `sessions.planApproval: allow` only then), so it needs `fakeClaudeTurn`.
 - Agents run with the person's login `HOME`, never the fixture's: `fake-claude` finds fixture files from its working directory (the session's checkout, under the fixture home), never `$HOME`.
 
 ## Demo scene (#1182)

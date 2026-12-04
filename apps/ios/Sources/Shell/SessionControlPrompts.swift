@@ -4,15 +4,35 @@ import PercolatorUI
 import SwiftUI
 
 /// The questions Archive and Remove Project ask in one scene (#439), set by the row and header menus and the palette
-/// (`IOSPaletteActions`), presented by `ShellView` (`sessionControlDialogs`). What to ask and send: PercolatorUI
-/// `SessionControls`/`RemoveProjectFlow`, the Mac's rules.
+/// (`IOSPaletteActions`), presented by `ShellView` (`sessionControlDialogs`). What to ask and send: Client `ArchiveFlow`
+/// (#1270) and PercolatorUI `RemoveProjectFlow`, the Mac's rules.
 @MainActor @Observable final class SessionControlPrompts {
-    /// An Archive the daemon refused (`workRunning`, or uncommitted changes in `refusal`).
+    /// An Archive the daemon refused with a question (`ArchiveFlow.Question`): the request so far, which the answer adds
+    /// to and sends again (`answered`).
     struct Archive: Identifiable {
         let session: Session
         let host: HostRef
+        let flow: ArchiveFlow
+        /// The parent's own losses' wording (`parentLosses`).
         let refusal: ArchiveRefusal?
+        /// The children questions' alert (#1270).
+        let childPrompt: ChildArchivePrompt?
         var id: SessionID { session.id }
+
+        init(session: Session, host: HostRef, flow: ArchiveFlow? = nil, refusal: ArchiveRefusal?, childPrompt: ChildArchivePrompt? = nil) {
+            self.session = session
+            self.host = host
+            self.flow = flow ?? ArchiveFlow(sessionID: session.id)
+            self.refusal = refusal
+            self.childPrompt = childPrompt
+        }
+
+        /// The request to send after `answer`; the earlier answers stay.
+        func answered(_ answer: ArchiveFlow.Answer) -> ArchiveFlow {
+            var next = flow
+            next.apply(answer)
+            return next
+        }
     }
 
     struct RemoveProject: Identifiable {
@@ -21,6 +41,9 @@ import SwiftUI
         var id: ProjectID { confirmation.projectID }
     }
 
+    /// #1270: the parent's unfinished children (Keep Running / Archive Them / Cancel), then what archiving them loses.
+    var children: Archive?
+    var childLosses: Archive?
     var runningWork: Archive?
     var uncommitted: Archive?
     var removeProject: RemoveProject?
@@ -28,19 +51,51 @@ import SwiftUI
     /// Sessions with an Archive in flight: a second tap sends nothing.
     @ObservationIgnored var archiving: Set<SessionID> = []
 
-    var isPresenting: Bool { runningWork != nil || uncommitted != nil || removeProject != nil || kept != nil }
+    var isPresenting: Bool { pending != nil }
 
-    enum Kind: Hashable { case runningWork, uncommitted, removeProject, kept }
+    enum Kind: Hashable, CaseIterable { case children, childLosses, runningWork, uncommitted, removeProject, kept }
 
     /// The question that shows next (one at a time).
-    var pending: Kind? { [Kind.runningWork, .uncommitted, .removeProject, .kept].first(where: has) }
+    var pending: Kind? { Kind.allCases.first(where: has) }
 
     func has(_ kind: Kind) -> Bool {
         switch kind {
+        case .children: children != nil
+        case .childLosses: childLosses != nil
         case .runningWork: runningWork != nil
         case .uncommitted: uncommitted != nil
         case .removeProject: removeProject != nil
         case .kept: kept != nil
+        }
+    }
+
+    /// A question about `session`'s Archive is up: a fresh Archive of it would replace it (and its answers).
+    func asks(about session: SessionID) -> Bool {
+        [children, childLosses, runningWork, uncommitted].contains { $0?.session.id == session }
+    }
+
+    /// Sets the question a refused Archive of `session` asks, carrying `flow`, the request it refused.
+    func ask(_ question: ArchiveFlow.Question, about session: Session, on host: HostRef, flow: ArchiveFlow, error: any Error) {
+        switch question {
+        case .children(let prompt): children = Archive(session: session, host: host, flow: flow, refusal: nil, childPrompt: prompt)
+        case .childLosses(let prompt): childLosses = Archive(session: session, host: host, flow: flow, refusal: nil, childPrompt: prompt)
+        case .runningWork: runningWork = Archive(session: session, host: host, flow: flow, refusal: nil)
+        case .parentLosses: uncommitted = Archive(session: session, host: host, flow: flow, refusal: ArchiveRefusal(error, session: session))
+        }
+    }
+
+    /// A children alert button's id: `archive-children-<keep|archive|cancel>`, `archive-child-losses-<discard|cancel>`.
+    static func buttonID(of kind: Kind) -> (ChildArchivePrompt.Button) -> String {
+        let prefix = kind == .childLosses ? "archive-child-losses-" : "archive-children-"
+        return { button in
+            switch button.answer {
+            case .keepChildren: prefix + "keep"
+            case .archiveChildren: prefix + "archive"
+            case .discardChildrenWork: prefix + "discard"
+            case .stopWork: prefix + "stop"
+            case .force: prefix + "force"
+            case nil: prefix + "cancel"
+            }
         }
     }
 
@@ -51,6 +106,8 @@ import SwiftUI
             guard let archive else { return true }
             return archive.host == shown && sessions.map { $0.contains(archive.session.id) } != false
         }
+        if !keeps(children) { children = nil }
+        if !keeps(childLosses) { childLosses = nil }
         if !keeps(runningWork) { runningWork = nil }
         if !keeps(uncommitted) { uncommitted = nil }
         if let request = removeProject,
@@ -85,10 +142,22 @@ private struct SessionControlDialogs: ViewModifier {
     @State private var removeTitle = ""
     @State private var refusalTitle = ""
     @State private var keptTitle = ""
+    @State private var childrenTitle = ""
+    @State private var lossesTitle = ""
 
     func body(content: Content) -> some View {
         content
             .background(WindowPresentationProbe.Anchor(probe: probe))
+            .alert(Text(childrenTitle), isPresented: present(.children, \.children), presenting: prompts.children) { request in
+                childButtons(request, kind: .children)
+            } message: { request in
+                Text(request.childPrompt?.message ?? "")
+            }
+            .alert(Text(lossesTitle), isPresented: present(.childLosses, \.childLosses), presenting: prompts.childLosses) { request in
+                childButtons(request, kind: .childLosses)
+            } message: { request in
+                Text(request.childPrompt?.message ?? "")
+            }
             .confirmationDialog(
                 SessionControls.runningWorkTitle, isPresented: present(.runningWork, \.runningWork), titleVisibility: .visible,
                 presenting: prompts.runningWork
@@ -96,7 +165,7 @@ private struct SessionControlDialogs: ViewModifier {
                 // One choice (#749), as on the Mac: a pooled worktree goes back to the pool.
                 Button("Archive", role: .destructive) {
                     prompts.runningWork = nil
-                    actions().archive(request.session, step: .stopWork, on: request.host)
+                    actions().archive(request.session, flow: request.answered(.stopWork), on: request.host)
                 }
                 .accessibilityIdentifier("archive-confirm")
                 Button("Cancel", role: .cancel) { prompts.runningWork = nil }
@@ -107,7 +176,7 @@ private struct SessionControlDialogs: ViewModifier {
             .alert(Text(refusalTitle), isPresented: present(.uncommitted, \.uncommitted), presenting: prompts.uncommitted) { request in
                 Button(request.refusal?.confirmLabel ?? "Archive", role: .destructive) {
                     prompts.uncommitted = nil
-                    actions().archive(request.session, step: .force, on: request.host)
+                    actions().archive(request.session, flow: request.answered(.force), on: request.host)
                 }
                 .accessibilityIdentifier("archive-refusal-confirm")
                 Button("Cancel", role: .cancel) { prompts.uncommitted = nil }
@@ -139,6 +208,8 @@ private struct SessionControlDialogs: ViewModifier {
             .onChange(of: prompts.removeProject?.confirmation.title) { _, title in if let title { removeTitle = title } }
             .onChange(of: prompts.uncommitted?.refusal?.title) { _, title in if let title { refusalTitle = title } }
             .onChange(of: prompts.kept?.title) { _, title in if let title { keptTitle = title } }
+            .onChange(of: prompts.children?.childPrompt?.title) { _, title in if let title { childrenTitle = title } }
+            .onChange(of: prompts.childLosses?.childPrompt?.title) { _, title in if let title { lossesTitle = title } }
             .onChange(of: prompts.pending, initial: true) { promote() }
             .onChange(of: eligible) { promote() }
             .onChange(of: windowFree) { promote() }
@@ -156,6 +227,8 @@ private struct SessionControlDialogs: ViewModifier {
         if let title = prompts.removeProject?.confirmation.title { removeTitle = title }
         if let title = prompts.uncommitted?.refusal?.title { refusalTitle = title }
         if let title = prompts.kept?.title { keptTitle = title }
+        if let title = prompts.children?.childPrompt?.title { childrenTitle = title }
+        if let title = prompts.childLosses?.childPrompt?.title { lossesTitle = title }
         shown = next
     }
 
@@ -165,6 +238,27 @@ private struct SessionControlDialogs: ViewModifier {
         while !Task.isCancelled {
             windowFree = !probe.windowPresents
             try? await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// The children alert's buttons (`ChildArchivePrompt.buttons`, in order): each clears its question, then an answer
+    /// sends the request with it added; Cancel sends nothing.
+    @ViewBuilder private func childButtons(_ request: SessionControlPrompts.Archive, kind: SessionControlPrompts.Kind) -> some View {
+        let key: ReferenceWritableKeyPath<SessionControlPrompts, SessionControlPrompts.Archive?> = kind == .childLosses ? \.childLosses : \.children
+        ForEach(request.childPrompt?.buttons ?? [], id: \.label) { button in
+            Button(button.label, role: Self.role(button.role)) {
+                prompts[keyPath: key] = nil
+                if let answer = button.answer { actions().archive(request.session, flow: request.answered(answer), on: request.host) }
+            }
+            .accessibilityIdentifier(SessionControlPrompts.buttonID(of: kind)(button))
+        }
+    }
+
+    private static func role(_ role: ChildArchivePrompt.Button.Role) -> ButtonRole? {
+        switch role {
+        case .plain: nil
+        case .destructive: .destructive
+        case .cancel: .cancel
         }
     }
 

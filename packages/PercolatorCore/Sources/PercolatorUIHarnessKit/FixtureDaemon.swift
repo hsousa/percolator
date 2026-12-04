@@ -226,8 +226,7 @@ actor FixtureDaemon {
         // Read by the daemon at the agent's start: before any session is made.
         if spec.fakeClaudeTurn != nil {
             let claude = spec.fakeClaudeTurn != nil ? Self.fakeClaude.path : home.appending(path: "claude-stub").path
-            try Data(Self.configJSON(claude: claude).utf8)
-                .write(to: home.appending(path: "config.json"))
+            try Self.fixtureConfig(claude: claude, spawnsChild: spec.child != nil).write(to: home.appending(path: "config.json"))
         }
         var groupRepos: [URL] = []
         for name in spec.group?.projects ?? [] { groupRepos.append(try await makeRepo(name)) }
@@ -330,6 +329,10 @@ actor FixtureDaemon {
             } else if spec.turnInEverySession, let turn = spec.fakeClaudeTurn {
                 try await runTurn(turn, prompt: spec.prompt(inSession: name), client, in: created.session)
             }
+        }
+        if let child = spec.child {
+            let spawned = try await spawnChild(child, of: root.id)
+            sessions.append(.init(id: spawned.description, name: child.name))
         }
         if let job = spec.slotJob {
             let slotHome = home.appending(path: "xcslot", directoryHint: .isDirectory)

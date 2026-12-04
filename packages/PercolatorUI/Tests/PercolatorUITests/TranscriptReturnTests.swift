@@ -351,6 +351,97 @@ import Testing
         }
     }
 
+    /// The column widens to one the store holds layouts for while the table still holds the narrow heights: until the
+    /// width pass (next turn) rows keep the context they were sized in, so nothing drawn or checked in between pairs a
+    /// wide layout with a narrow row (#1241: back from another session at another width, rows drew their real layouts in
+    /// 32 pt placeholder rows, found by the chrome refresh that ran before the width pass).
+    @Test func aWidthChangeKeepsTheSizedContextUntilItsPass() async throws {
+        let rows = Rows.proseRows(40)
+        let opened = try await Opened(rows)
+        let probe = opened.probe
+        let coordinator = opened.coordinator
+        probe.model.width = TranscriptRoundTripGeometryTests.wide
+        await Rows.settleLaidOut(probe, opened.storeA)
+        let wide = coordinator.layoutContext
+        probe.model.width = TranscriptRoundTripGeometryTests.narrow
+        await Rows.settleLaidOut(probe, opened.storeA)
+        let narrow = coordinator.layoutContext
+        try #require(wide != narrow)
+        let narrowWidth = coordinator.width
+
+        probe.model.width = TranscriptRoundTripGeometryTests.wide
+        probe.host.layoutSubtreeIfNeeded()
+        try #require(coordinator.width - narrowWidth > 100, "the clip is \(coordinator.width) wide: no width change yet")
+        #expect(coordinator.layoutContext == narrow, "the context moved before the width pass")
+        let shown = coordinator.itemsInView()
+        let unsized = shown.filter { abs(coordinator.height(ofItem: $0) - coordinator.shownHeight(ofItem: $0)) >= 0.5 }
+        #expect(unsized.isEmpty, "rows \(unsized) answer heights the table wasn't told")
+
+        await Rows.settleLaidOut(probe, opened.storeA)
+        #expect(coordinator.layoutContext == wide)
+        try TranscriptRoundTripGeometryTests.check(probe, "wide")
+        try Self.expectCellsFitTheirRows(probe, rows, store: opened.storeA)
+    }
+
+    /// How the pinned view got back to the agent before its rows near the end shrank.
+    enum PinnedReturn: CaseIterable { case stayed, switchedAtAnotherWidth }
+
+    /// Pinned at the end, then rows just above the shown ones land much shorter than the heights the view was pinned
+    /// against: the document shrinks by more than the viewport (#1241 occurrence of 2026-12-03: back from a session at
+    /// another width, `landings 3, heights 3 rows` shortened it by 1754 pt; the clip clamped itself to the new end and
+    /// the row views stayed below it: blank). Before the fix, timing-dependent: `stayed` drew blank in 1 to 3 runs of 6
+    /// (row views ~5000 pt below their rows once the window drew), `switchedAtAnotherWidth` logged 32 pt rows drawing
+    /// their real layouts (cells asked for while the clip had the new width and the context followed it). Every row
+    /// view sits on its row, the view shows the new end and nothing was logged.
+    @Test(arguments: PinnedReturn.allCases) func rowsShrinkingAboveAPinnedEndKeepRowViewsOnTheirRows(
+        how: PinnedReturn
+    ) async throws {
+        var rows = Self.longUnevenRows
+        // Three tall rows near the end, then three short ones: those shown once the tall ones shrink.
+        let tall = rows.count - 6 ..< rows.count - 3
+        for index in tall {
+            rows[index] = .text(id: rows[index].id, text: (index ..< index + 6).map(TranscriptRenderTests.paragraph).joined(separator: "\n\n"),
+                                isStreaming: false)
+        }
+        for index in rows.count - 3 ..< rows.count {
+            rows[index] = .text(id: rows[index].id, text: "Short reply \(index).", isStreaming: false)
+        }
+        let opened = try await Opened(rows)
+        let probe = opened.probe
+        probe.window.setContentSize(NSSize(width: 1468, height: 1100))
+        (probe.model.frameWidth, probe.model.frameHeight, probe.model.height) = (1468, 1100, 1100)
+        probe.model.width = TranscriptRoundTripGeometryTests.wide
+        await Rows.settleLaidOut(probe, opened.storeA)
+        try #require(opened.coordinator.scroller.pin.isPinned)
+        let table = try #require(probe.table)
+        let before = table.rect(ofRow: table.numberOfRows - 1).maxY
+
+        var shrunk = rows
+        for index in tall { shrunk[index] = .text(id: rows[index].id, text: "Now short \(index).", isStreaming: false) }
+        switch how {
+        case .stayed:
+            opened.storeA.holdsBuilds = true
+            probe.model.replace(shrunk, hasMore: false)
+            await probe.settle()
+        case .switchedAtAnotherWidth:
+            opened.retarget(to: TranscriptRetargetTests.rowsB(0 ..< 75))
+            probe.model.width = TranscriptRoundTripGeometryTests.narrow
+            await opened.settle()
+            opened.storeA.holdsBuilds = true
+            opened.back(to: shrunk)
+            probe.model.width = TranscriptRoundTripGeometryTests.wide
+            await probe.settle()
+        }
+        opened.storeA.holdsBuilds = false
+        await Rows.settleLaidOut(probe, opened.storeA)
+        let after = table.rect(ofRow: table.numberOfRows - 1).maxY
+        try #require(before - after > 1100, "the document shrank by \(before - after), not more than the viewport")
+
+        try TranscriptRoundTripGeometryTests.check(probe, "shrunk")
+        try Self.expectCellsFitTheirRows(probe, shrunk, store: opened.storeA)
+        #expect(probe.ink() > 1000, "blank")
+    }
+
     // MARK: The geometry check (#944)
 
     /// A shown row view away from its row's rect is found, counted and logged once, however often the table checks.

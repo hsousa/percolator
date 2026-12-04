@@ -177,6 +177,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     /// The jump flash's tint (#1085, `TranscriptTable+Highlight`'s twin): the collection view's own, over the row.
     private(set) var highlightView: UIView?
     private var widthPassScheduled = false
+    /// The width the last width pass sized the rows at: `viewportWidth` once there was one (#1241).
+    private var sizedWidth = 0.0
     /// The drawn cells the collection view has handed out (counted once each: `Counters.drawnCellsMade`).
     private var madeCells = Set<ObjectIdentifier>()
     /// Ends the session switch this transcript was made (or retargeted) for once it has drawn rows (#626, #796).
@@ -482,7 +484,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     /// The width changed: rows take their layouts at the new column and the anchor (or the bottom) keeps its place.
     private func runWidthPass() {
         widthPassScheduled = false
-        guard collectionView != nil, viewportWidth > 0 else { return }
+        guard let collectionView, collectionView.bounds.width > 0 else { return }
+        sizedWidth = Double(collectionView.bounds.width) + 2 * outset
         core.holdableReply = nil
         let anchor = core.currentAnchor()
         core.isAdjusting = true
@@ -529,8 +532,10 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
     var visibleTop: Double { Double(collectionView?.contentOffset.y ?? 0) }
     var contentHeight: Double { geometry.contentHeight }
     var viewportHeight: Double { Double(collectionView?.bounds.height ?? 0) }
-    /// The cells' width: the transcript's plus the outsets.
+    /// The cells' width: the transcript's plus the outsets, as the last width pass took it (before the first, the
+    /// view's): a change takes effect in its pass (#1241).
     var viewportWidth: Double {
+        if sizedWidth > 0 { return sizedWidth }
         guard let collectionView, collectionView.bounds.width > 0 else { return 0 }
         return Double(collectionView.bounds.width) + 2 * outset
     }

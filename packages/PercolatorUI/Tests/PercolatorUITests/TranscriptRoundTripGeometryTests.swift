@@ -21,7 +21,8 @@ import Testing
         probe.window.displayIfNeeded()
         let found = coordinator.geometryMismatches()
         #expect(found.isEmpty, "\(step): \(found.prefix(4)) after \(coordinator.geometryCheck.trail)", sourceLocation: sourceLocation)
-        #expect(coordinator.counters.geometryMismatches == 0, "\(step): \(coordinator.geometryCheck.logged)",
+        #expect(coordinator.counters.geometryMismatches == 0,
+                "\(step): \(Array(coordinator.geometryCheck.logged.prefix(4))); state \(coordinator.geometryCheck.lastState ?? "none")",
                 sourceLocation: sourceLocation)
         #expect(!pinned || table.visibleRect.maxY >= table.rect(ofRow: table.numberOfRows - 1).maxY - TranscriptPin.tolerance,
                 "\(step): the view ends at \(table.visibleRect.maxY) of \(table.bounds.maxY)", sourceLocation: sourceLocation)

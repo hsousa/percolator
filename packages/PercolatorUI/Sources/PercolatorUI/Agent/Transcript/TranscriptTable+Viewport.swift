@@ -11,7 +11,7 @@ extension TranscriptTableCoordinator: TranscriptViewport {
 
     var viewportHeight: Double { Double(scrollView?.contentView.bounds.height ?? 0) }
 
-    var viewportWidth: Double { width }
+    var viewportWidth: Double { sizedWidth }
 
     var isInWindow: Bool { scrollView?.window != nil }
 

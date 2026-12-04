@@ -68,6 +68,7 @@ extension TranscriptHostCore {
         let anchor = scroller.anchor(currentAnchor(), keepingBottomOf: collapses)
         let keptTop = keepsPin ? visibleTop : nil
         isAdjusting = true
+        if !toggled { stayInsideShrinkingDocument(changed, includingTop: includingTop) }
         if duration > 0 {
             counters.heightAnimations += 1
             counters.lastHeightAnimationDuration = duration
@@ -93,6 +94,20 @@ extension TranscriptHostCore {
         isAdjusting = false
         observeGeometry()
         viewport.heightsChanged(animating: duration > 0)
+    }
+
+    /// Rows changing height (`changed`, not yet noted; the top inset too, `includingTop`) will end the document above the
+    /// view's bottom: the view moves to the new end first, while the rows still fill it. Left to the view, the clip clamps to the shorter table as it
+    /// shrinks and `NSTableView` keeps its row views where the old tiling put them, below the end: blank (#1241). A
+    /// toggle pads instead (#913).
+    func stayInsideShrinkingDocument(_ changed: IndexSet, includingTop: Bool = false) {
+        guard let viewport else { return }
+        var delta = changed.reduce(0.0) { $0 + height(ofItem: $1) - viewport.shownHeight(ofItem: $1) }
+        // The view's top inset is where its first item starts.
+        if includingTop, !items.isEmpty { delta += topInset - viewport.top(ofItem: 0) }
+        guard delta < 0 else { return }
+        let newMax = max(0, viewport.contentHeight + delta - viewport.viewportHeight)
+        if visibleTop > newMax + 0.5 { scroll(to: newMax) }
     }
 
     /// Scrolls to `target` (asked each step: it may move) over `duration`, ease-out, through `scroll(to:)` like the jump,

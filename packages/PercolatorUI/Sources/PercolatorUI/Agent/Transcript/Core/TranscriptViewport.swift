@@ -15,7 +15,9 @@ import Foundation
     /// The content's height (the document), bottom padding included.
     var contentHeight: Double { get }
     var viewportHeight: Double { get }
-    /// The width rows lay out in (0: not sized yet).
+    /// The width rows lay out in (0: not sized yet): the one the view's last width pass sized its rows at, so a width
+    /// change takes effect in its pass, never before (#1241: else rows answer the new column's layouts in rows the view
+    /// holds at the old heights).
     var viewportWidth: Double { get }
     /// In a window: frames are coming (a slide runs, an animation shows).
     var isInWindow: Bool { get }

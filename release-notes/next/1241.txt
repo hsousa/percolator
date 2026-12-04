@@ -1,0 +1,1 @@
+FIXED: The transcript no longer goes blank or draws rows over each other after switching sessions. (#1241)

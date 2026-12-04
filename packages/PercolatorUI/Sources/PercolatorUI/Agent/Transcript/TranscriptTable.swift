@@ -416,6 +416,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         }
     }
 
+    /// The width the rows are sized at: the last width pass's (before the first, the clip's). A width change takes effect
+    /// in its pass, never before (#1241: the clip posts its frame change after the table already resized and asked for
+    /// cells, and the pass runs a turn later; rows read in between took the new column's layouts in rows the table held
+    /// at the old heights, a wide layout drawn in a 32 pt row).
+    var sizedWidth: Double { lastWidth > 0 ? lastWidth : width }
+
     /// The width changed: rows take their layouts at the new column (each keeps the one it drew until its own lands) and
     /// the anchor (or the bottom) keeps its place.
     private func runWidthPass() {
@@ -440,6 +446,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         core.isAdjusting = true
         counters.widthNotedRows += rows.count
         noteGeometryChange("width \(width) \(rows.count) rows")
+        core.stayInsideShrinkingDocument(IndexSet(rows.compactMap { $0 >= 1 && $0 <= items.count ? $0 - 1 : nil }))
         withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
         fitDocument()
         core.restore(anchor, eligible: nil)

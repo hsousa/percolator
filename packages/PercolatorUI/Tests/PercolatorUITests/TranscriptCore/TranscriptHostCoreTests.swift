@@ -23,8 +23,15 @@ import Testing
         var refreshed: [IndexSet?] = []
         var loadEarlierHeight = 30.0
         var hostedHeights: [String: Double] = [:]
+        /// Clamps the offset to the document when heights shrink it, as `NSClipView` does (`clamped` counts it).
+        var clamps = false
+        var clamped = 0
+        /// `offset` and `heights`, in the order the core asked for them.
+        var events: [String] = []
 
-        var topInset: Double { core?.topInset ?? 0 }
+        /// The top inset as last noted (a table holds its top row's height until told), else the core's.
+        var notedTop: Double?
+        var topInset: Double { notedTop ?? core?.topInset ?? 0 }
         var contentHeight: Double { topInset + noted.reduce(0, +) }
 
         func top(ofItem index: Int) -> Double { topInset + noted.prefix(index).reduce(0, +) }
@@ -41,15 +48,24 @@ import Testing
         }
         func hostedHeight(_ pending: PendingQuestion) -> Double { hostedHeights[pending.id] ?? 1 }
 
-        func setOffset(_ offset: Double) { visibleTop = offset }
+        func setOffset(_ offset: Double) {
+            events.append("offset")
+            visibleTop = offset
+        }
         func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
             applied.append(mode)
             noteAll()
         }
         func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
             heightNotes.append(items)
+            events.append("heights")
             guard let core else { return }
+            if includingTop, notedTop != nil { notedTop = core.topInset }
             for index in items where noted.indices.contains(index) { noted[index] = core.height(ofItem: index) }
+            if clamps, visibleTop > max(0, contentHeight - viewportHeight) + 0.5 {
+                visibleTop = max(0, contentHeight - viewportHeight)
+                clamped += 1
+            }
             completion?()
         }
         func fitDocument() {}
@@ -115,6 +131,58 @@ import Testing
     }
 
     // MARK: Landings
+
+    /// Pinned at the end, rows above the view land much shorter, shrinking the document by more than the viewport: the
+    /// view moves to the new end before the heights shrink it, never left to the view's clamp (#1241: `NSClipView`
+    /// clamped to the shorter table and `NSTableView` kept its row views where the old tiling put them, below the end).
+    @Test func aPinnedViewMovesToTheNewEndBeforeRowsAboveItShrink() async {
+        let (core, viewport) = Self.make()
+        viewport.clamps = true
+        let long = (0 ..< 8).map { "Paragraph \($0) of a long reply that wraps over a few lines at this width, "
+            + String(repeating: "more words ", count: 30) }.joined(separator: "\n\n")
+        var rows = (0 ..< 12).map { Self.text("r\($0)", long) }
+        Self.update(core, rows)
+        viewport.drain()
+        #expect(await Self.waitForLandings(core, rows.count))
+        viewport.drain()
+        core.scroll(to: core.bottomOffset)
+        core.observeGeometry()
+        #expect(core.scroller.pin.isPinned)
+        for index in 6 ..< 9 { rows[index] = Self.text("r\(index)", "Short now.") }
+        Self.update(core, rows)
+        viewport.drain()
+        #expect(await Self.waitForLandings(core, 3))
+        let before = viewport.contentHeight
+        viewport.events.removeAll()
+
+        viewport.drain()
+        #expect(before - viewport.contentHeight > viewport.viewportHeight, "shrank by \(before - viewport.contentHeight)")
+        #expect(viewport.clamped == 0, "the view clamped the offset")
+        #expect(viewport.events.first == "offset", "\(viewport.events)")
+        #expect(abs(viewport.visibleTop - core.bottomOffset) < 0.5)
+        #expect(core.scroller.pin.isPinned)
+    }
+
+    /// The top inset shrinking (a top bar going) counts too: the view moves to the new end before it's noted.
+    @Test func aPinnedViewMovesToTheNewEndBeforeTheTopInsetShrinks() async {
+        let (core, viewport) = Self.make()
+        _ = core.setObscuredTop(400)
+        Self.update(core, (0 ..< 12).map { Self.text("r\($0)", String(repeating: "A line of reply text. ", count: 80)) })
+        viewport.drain()
+        #expect(await Self.waitForLandings(core, 12))
+        viewport.drain()
+        viewport.notedTop = core.topInset
+        core.scroll(to: core.bottomOffset)
+        core.observeGeometry()
+        #expect(core.scroller.pin.isPinned)
+        viewport.clamps = true
+        viewport.events.removeAll()
+
+        _ = core.setObscuredTop(0)
+        #expect(viewport.clamped == 0, "the view clamped the offset")
+        #expect(viewport.events.first == "offset", "\(viewport.events)")
+        #expect(abs(viewport.visibleTop - core.bottomOffset) < 0.5)
+    }
 
     /// Layouts landing over several store callbacks apply in one pass on the next turn: one block queued, one height
     /// note holding every landed row, and until then the rows keep what they showed.

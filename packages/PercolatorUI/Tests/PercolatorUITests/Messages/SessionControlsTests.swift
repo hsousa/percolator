@@ -113,9 +113,9 @@ import Testing
         #expect(await SessionControls.archive(s, step: .stopWork, store: store) == .archived)
         #expect(await SessionControls.archive(s, step: .force, store: store) == .archived)
         #expect(link.requests == [
-            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: false, ifIdle: true)),
-            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: false, stopWork: true)),
-            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: true)),
+            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: false, ifIdle: true, children: .keep)),
+            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: false, stopWork: true, children: .keep)),
+            .sessionArchive(SessionArchiveParams(sessionID: s.id, removeWorktree: false, force: true, children: .keep)),
         ])
         await store.stop()
     }

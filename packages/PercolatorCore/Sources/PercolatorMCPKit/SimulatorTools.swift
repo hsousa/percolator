@@ -241,8 +241,9 @@ public enum SimulatorTools {
         description: """
             Read the accessibility elements on a booted simulator's screen as text: a header with the screen size, then one \
             element per line, `role "label" value="…" tap=(x,y) frame=(x,y,w,h)`, all fractions 0-1 of the screen (origin \
-            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap. On a foldable \
-            (iPhone Duo) it reads the cover screen's display; with the inner screen lit use simulator_screenshot instead.
+            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap. It reads the \
+            lit screen (a folded iPhone Duo's cover, an open one's inner screen) in the screenshot's space: a turned screen \
+            whose app stayed upright shows it sideways in both.
             """,
         inputSchema: schema(["udid": udidProperty])
     ) { arguments, context in
@@ -330,10 +331,9 @@ public enum SimulatorTools {
         name: "simulator_fold",
         description: """
             Fold or unfold a foldable simulator (iPhone Duo): pose open (180°, inner screen), half (90°) or closed (0°, cover \
-            screen), or any hinge angle 0-180. Pass exactly one of pose or angle. Taps and screenshots follow the lit screen: \
-            take a simulator_screenshot afterwards. simulator_ui_tree keeps reading the cover screen's display, so it does \
-            not describe the inner screen. Returns a confirmation line. A simulator with one screen answers that it can't \
-            be folded.
+            screen), or any hinge angle 0-180. Pass exactly one of pose or angle. Screenshots, simulator_ui_tree and taps \
+            follow the lit screen: take a simulator_screenshot or simulator_ui_tree afterwards. Returns a confirmation \
+            line. A simulator with one screen answers that it can't be folded.
             """,
         inputSchema: schema([
             "pose": .object(["type": .string("string"), "enum": .array(SimulatorFoldPose.allCases.map { .string($0.rawValue) }),

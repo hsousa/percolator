@@ -114,6 +114,98 @@ extension RealSimulatorTests {
         #expect(await !rig.daemon.simulators.isAttached(udid))
     }
 
+    /// #1255: on an iPhone Duo, in every pose the agent's screenshot, ui tree, taps and swipes share the displayed screen:
+    /// closed (cover), closed and turned 90° with Settings staying portrait (the screen shows it sideways), open (inner,
+    /// where the app's frames are landscape on a portrait panel). In each: the screenshot's shape is the tree's, a tap
+    /// at the tree's General opens General, and a swipe against the list's direction scrolls it.
+    @Test func agentToolsShareOneSpaceOnAFoldedDuo() async throws {
+        let executable = try #require(BundledExecutable.locate("percolator-sim-worker"), "percolator-sim-worker isn't built")
+        let udid = try await createDevice(type: "iPhone Duo")
+        var thrown: (any Error)?
+        do {
+            try await AgentToolsRig.run(executable: executable) { rig in
+                try await exerciseFoldPoses(udid: udid, rig: rig)
+            }
+        } catch {
+            thrown = error
+        }
+        let simctl = simctl
+        await Task.detached {
+            _ = try? await simctl.run(["shutdown", udid])
+            _ = try? await simctl.run(["delete", udid])
+        }.value
+        if let thrown { throw thrown }
+    }
+
+    private func exerciseFoldPoses(udid: String, rig: AgentToolsRig) async throws {
+        let harness = MCPHarness(context: await rig.context())
+        defer { Task { await harness.finish() } }
+        let target = #""udid": "\#(udid)""#
+        var id = 0
+        func call(_ name: String, _ arguments: String = "") async -> (text: String, isError: Bool) {
+            id += 1
+            let joined = arguments.isEmpty ? "{\(target)}" : "{\(target), \(arguments)}"
+            let result = await harness.callTool(id: id, name, arguments: joined)
+            return (result.text ?? "", result.isError ?? true)
+        }
+        func screenshotSize() async throws -> (width: Int, height: Int) {
+            id += 1
+            let shot = try #require(await harness.callToolResult(id: id, "simulator_screenshot", arguments: "{\(target)}"))
+            let text = try #require(shot["content"]?.arrayValue?.first?["text"]?.stringValue)
+            let size = try #require(text.firstMatch(of: /(\d+)x(\d+) pixels/), "screenshot: \(text)")
+            return (try #require(Int(size.1)), try #require(Int(size.2)))
+        }
+
+        var opened = await call("simulator_open")
+        for _ in 0..<4 where opened.text.contains("still booting") { opened = await call("simulator_open") }
+        try #require(!opened.isError && opened.text.hasPrefix("Opened \(udid)"), "open: \(opened.text)")
+        _ = try await tree(until: "home screen", call) { $0.elements.count > 3 }
+
+        /// Settings' General screen in the current pose, reached by tapping the tree's General; checks the screenshot's
+        /// shape, then scrolls the list with a swipe along its own direction.
+        func checkPose(_ pose: String) async throws {
+            _ = await call("simulator_app", #""action": "terminate", "value": "com.apple.Preferences""#)
+            let launched = await call("simulator_app", #""action": "launch", "value": "com.apple.Preferences""#)
+            #expect(!launched.isError, "\(pose) launch: \(launched.text)")
+            let settings = try await tree(until: "\(pose): Settings General row", call) { $0.element(labelled: "General") != nil }
+            let shot = try await screenshotSize()
+            let treeRatio = Double(settings.width) / Double(settings.height), shotRatio = Double(shot.width) / Double(shot.height)
+            #expect(abs(treeRatio - shotRatio) < 0.05, "\(pose): screenshot \(shot) vs tree \(settings.width)x\(settings.height)")
+            let general = try #require(settings.element(labelled: "General"))
+            let tapped = await call("simulator_tap", #""x": \#(general.x), "y": \#(general.y)"#)
+            #expect(!tapped.isError, "\(pose) tap: \(tapped.text)")
+            let screen = try await tree(until: "\(pose): General screen", call) { $0.element(labelled: "About") != nil && $0.rowAfterAbout != nil }
+            let about = try #require(screen.element(labelled: "About")), next = try #require(screen.rowAfterAbout)
+            // The list's down direction on the displayed screen (sideways when the screen shows the app turned).
+            let length = ((next.x - about.x) * (next.x - about.x) + (next.y - about.y) * (next.y - about.y)).squareRoot()
+            try #require(length > 0.01, "\(pose): About and the next row overlap")
+            let down = (x: (next.x - about.x) / length, y: (next.y - about.y) / length)
+            let from = (x: 0.5 + 0.3 * down.x, y: 0.5 + 0.3 * down.y), to = (x: 0.5 - 0.3 * down.x, y: 0.5 - 0.3 * down.y)
+            let swiped = await call("simulator_swipe", #""x1": \#(from.x), "y1": \#(from.y), "x2": \#(to.x), "y2": \#(to.y), "durationMs": 500"#)
+            #expect(!swiped.isError, "\(pose) swipe: \(swiped.text)")
+            func along(_ element: LiveTree.Element) -> Double { element.x * down.x + element.y * down.y }
+            let before = along(about)
+            _ = try await tree(until: "\(pose): the General list scrolled", call) { tree in
+                // About moved up the list, or scrolled off the screen (a different tree).
+                tree.element(labelled: "About").map { along($0) < before - 0.05 } ?? (tree.text != screen.text)
+            }
+        }
+
+        let closed = await call("simulator_fold", #""pose": "closed""#)
+        try #require(!closed.isError, "fold closed: \(closed.text)")
+        try await checkPose("closed")
+
+        // Turned a quarter clockwise (the person's tab can; agent tools can't): Settings stays portrait, shown sideways.
+        let device = SimulatorDeviceParams(sessionID: rig.session, udid: udid)
+        #expect(try await rig.daemon.simulators.rotate(device, connection: nil) == 90)
+        try await checkPose("closed, turned 90°")
+        for _ in 0..<3 { _ = try await rig.daemon.simulators.rotate(device, connection: nil) }
+
+        let open = await call("simulator_fold", #""pose": "open""#)
+        try #require(!open.isError, "fold open: \(open.text)")
+        try await checkPose("open")
+    }
+
     /// Polls `simulator_ui_tree` (until the suite's time limit) until `done` holds on two identical reads 1 s apart (a
     /// fresh device's Settings inserts rows while it loads: a tap on a moving row lands elsewhere); throws with the last
     /// tree otherwise.
@@ -164,6 +256,11 @@ private struct LiveTree {
     }
 
     func element(labelled label: String) -> Element? { elements.first { $0.label == label } }
+    /// The first button after General's About row in document order (the next row of its list).
+    var rowAfterAbout: Element? {
+        guard let index = elements.firstIndex(where: { $0.label == "About" }) else { return nil }
+        return elements[(index + 1)...].first { $0.role == "Button" && $0.label != nil }
+    }
     /// iOS 27 Settings: a floating `TextField value="Search"` at the bottom (a `Button "Search"` row is the Search pane).
     var searchField: Element? { elements.first { ($0.role == "TextField" || $0.role == "SearchField") && $0.value == "Search" } }
 }

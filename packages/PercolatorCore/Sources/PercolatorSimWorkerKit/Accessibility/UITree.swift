@@ -89,13 +89,17 @@ struct UITreeLimits: Sendable, Equatable {
 /// show the portrait framebuffer turned by the device orientation. An app that rotated with the device (its frame's
 /// shape matches the displayed one) is already in displayed space; one that stayed portrait (Settings, the home
 /// screen on iPhone) is mapped portrait → displayed. Upside down is assumed to stay portrait (iPhone never turns its
-/// UI upside down; an iPad app that does is reported 180° off).
+/// UI upside down; an iPad app that does is reported 180° off). `contentFollows` (#1255): `device` is the content's own
+/// orientation (a foldable screen's `uiOrientation`), so frames are displayed already even when the root is the
+/// unturned panel (the open Duo's inner screen: root 669x951, frames in 951x669).
 struct ScreenGeometry: Equatable {
     let root: CGRect
     let device: DeviceOrientation
+    let contentFollows: Bool
 
     var followsDevice: Bool {
-        switch device {
+        if contentFollows { return true }
+        return switch device {
         case .portrait: true
         case .portraitUpsideDown: false
         case .landscapeLeft, .landscapeRight: root.width > root.height
@@ -105,16 +109,18 @@ struct ScreenGeometry: Equatable {
     /// The displayed screen in points.
     var displayedSize: CGSize {
         let landscapeDevice = device == .landscapeLeft || device == .landscapeRight
-        if followsDevice || !landscapeDevice { return root.size }
-        return CGSize(width: root.height, height: root.width)
+        guard landscapeDevice else { return root.size }
+        return CGSize(width: max(root.width, root.height), height: min(root.width, root.height))
     }
 
     /// `rect` (app points) → normalised displayed rect clipped to 0…1; nil when nothing of it is on screen.
     func normalise(_ rect: CGRect) -> CGRect? {
         guard [rect.minX, rect.minY, rect.width, rect.height].allSatisfy(\.isFinite), root.width > 0, root.height > 0
         else { return nil }
-        var unit = CGRect(x: (rect.minX - root.minX) / root.width, y: (rect.minY - root.minY) / root.height,
-                          width: rect.width / root.width, height: rect.height / root.height).standardized
+        // Following content is in displayed points; else the app's own (root) space, turned below.
+        let space = followsDevice ? displayedSize : root.size
+        var unit = CGRect(x: (rect.minX - root.minX) / space.width, y: (rect.minY - root.minY) / space.height,
+                          width: rect.width / space.width, height: rect.height / space.height).standardized
         if !followsDevice {
             let a = CoordinateMapper.unmap(u: unit.minX, v: unit.minY, orientation: device)
             let b = CoordinateMapper.unmap(u: unit.maxX, v: unit.maxY, orientation: device)
@@ -135,9 +141,10 @@ enum UITreeBuilder {
     /// nothing on screen and unlabelled containers (still descending into both). Stops quietly at `maxElements` or
     /// `maxVisited`; `shouldStop` (deadline/cancel, checked per node) throws `.timedOut`.
     static func build<Node: AXNodeReading>(
-        root: Node, orientation: DeviceOrientation, limits: UITreeLimits = .standard, shouldStop: () -> Bool = { false }
+        root: Node, orientation: DeviceOrientation, contentFollows: Bool = false, limits: UITreeLimits = .standard,
+        shouldStop: () -> Bool = { false }
     ) throws(UITreeError) -> UITreeSnapshot {
-        let geometry = ScreenGeometry(root: root.frame, device: orientation)
+        let geometry = ScreenGeometry(root: root.frame, device: orientation, contentFollows: contentFollows)
         guard root.frame.width > 0, root.frame.height > 0, root.frame.width.isFinite, root.frame.height.isFinite else {
             throw .noFrontmostApp
         }

@@ -135,6 +135,17 @@ public final class FoldState: @unchecked Sendable, FrameDisplayChoosing {
         touchContext(tracked: tracked).orientation
     }
 
+    /// What `uiTree` maps with (#1255): `effectiveOrientation`, and whether that is the content's own orientation (a
+    /// foldable's lit screen read its `uiOrientation`, the cover not overridden by the guest pose): then the app's frames
+    /// are in it already. A guest pose or the tracked rotation turns the device, not necessarily the app.
+    public func treeSpace(tracked: DeviceOrientation) -> (orientation: DeviceOrientation, contentFollows: Bool) {
+        let snapshot = snapshot
+        guard snapshot.screens.count >= 2 else { return (tracked, false) }
+        let orientation = Self.shown(snapshot, tracked: tracked)
+        let coverPose = snapshot.lit?.isMain == true && snapshot.coverPose != nil
+        return (orientation, !coverPose && snapshot.orientation != nil)
+    }
+
     public var touchTarget: UInt64 { touchContext(tracked: .portrait).target }
 
     /// Re-reads the lit screen's orientation after a rotate (set by `withFold`).

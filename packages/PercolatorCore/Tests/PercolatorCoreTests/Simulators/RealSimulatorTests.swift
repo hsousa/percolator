@@ -176,8 +176,9 @@ struct RealSimulatorTests {
         await lane.detach()
     }
 
-    /// Newest iOS runtime that `simctl create` accepts for an iPhone type (a runtime can refuse a listed type).
-    func createDevice() async throws -> String {
+    /// Newest iOS runtime that `simctl create` accepts for an iPhone type (a runtime can refuse a listed type); `type`
+    /// names the only device type to try (e.g. "iPhone Duo").
+    func createDevice(type: String? = nil) async throws -> String {
         let listing = try await simctl.run(["list", "runtimes", "-j"])
         let runtimes = try JSONDecoder().decode(RuntimeList.self, from: listing).runtimes
             .filter { $0.isAvailable && $0.platform == "iOS" }
@@ -185,7 +186,8 @@ struct RealSimulatorTests {
         // First pass: iPhone 17 Pro (single display, live-verified) on the newest runtime that takes it. Then any
         // iPhone, newest types first (simctl lists them oldest first); a foldable (e.g. iPhone Duo, iOS 27.1) has two
         // displays: the daemon's screenshot (`--display=primary`) and the worker's main-display frame aren't size-checked there.
-        let passes: [(RuntimeList.DeviceType) -> Bool] = [{ $0.name == "iPhone 17 Pro" }, { $0.name != "iPhone 17 Pro" }]
+        let passes: [(RuntimeList.DeviceType) -> Bool] = type.map { name in [{ $0.name == name }] }
+            ?? [{ $0.name == "iPhone 17 Pro" }, { $0.name != "iPhone 17 Pro" }]
         var refusals: [String] = []
         for pass in passes {
             for runtime in runtimes {

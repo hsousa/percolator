@@ -53,11 +53,12 @@ public struct AXTranslatorProvider: AccessibilityProvider {
         frameworks?.coreSimulator != nil && SimDisplayAPI.resolvesDeviceLookup() && AXTranslatorAPI.resolves()
     }
 
-    public func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation) async throws(UITreeError)
-        -> UITreeSnapshot {
+    public func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation, contentFollows: Bool)
+        async throws(UITreeError) -> UITreeSnapshot {
         guard UUID(uuidString: udid) != nil else { throw .unavailable("invalid udid") }
         guard !developerDir.isEmpty else { throw .unavailable("no developer directory") }
-        return try await AXTreeReader.shared.read(udid: udid, developerDir: developerDir, orientation: orientation)
+        return try await AXTreeReader.shared.read(udid: udid, developerDir: developerDir, orientation: orientation,
+                                               contentFollows: contentFollows)
     }
 }
 
@@ -74,13 +75,14 @@ final class AXTreeReader: @unchecked Sendable {
     private var devices: [String: AnyObject] = [:]
     private var installed = false
 
-    func read(udid: String, developerDir: String, orientation: DeviceOrientation) async throws(UITreeError) -> UITreeSnapshot {
+    func read(udid: String, developerDir: String, orientation: DeviceOrientation, contentFollows: Bool)
+        async throws(UITreeError) -> UITreeSnapshot {
         let stop = StopFlag()
         let result: Result<UITreeSnapshot, UITreeError> = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 queue.async { [self] in
                     let outcome = autoreleasepool {
-                        Result { () throws(UITreeError) in try walk(udid, developerDir, orientation, stop) }
+                        Result { () throws(UITreeError) in try walk(udid, developerDir, orientation, contentFollows, stop) }
                     }
                     continuation.resume(returning: outcome)
                 }
@@ -91,8 +93,8 @@ final class AXTreeReader: @unchecked Sendable {
         return try result.get()
     }
 
-    private func walk(_ udid: String, _ developerDir: String, _ orientation: DeviceOrientation, _ stop: StopFlag)
-        throws(UITreeError) -> UITreeSnapshot {
+    private func walk(_ udid: String, _ developerDir: String, _ orientation: DeviceOrientation, _ contentFollows: Bool,
+                      _ stop: StopFlag) throws(UITreeError) -> UITreeSnapshot {
         if stop.cancelled { throw .cancelled }
         let device = try bootedDevice(udid, developerDir)
         guard let msgSend = AXTranslatorAPI.msgSend,
@@ -121,7 +123,8 @@ final class AXTreeReader: @unchecked Sendable {
             .takeUnretainedValue() as? NSObject
         else { throw .noFrontmostApp }
         do {
-            return try UITreeBuilder.build(root: LiveAXNode(element, token: token), orientation: orientation) {
+            return try UITreeBuilder.build(root: LiveAXNode(element, token: token), orientation: orientation,
+                                         contentFollows: contentFollows) {
                 stop.cancelled || Date() > deadline
             }
         } catch .timedOut where stop.cancelled {

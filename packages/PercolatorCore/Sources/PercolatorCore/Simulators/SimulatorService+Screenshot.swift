@@ -37,10 +37,11 @@ extension SimulatorService {
         } catch {
             throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
         }
-        let png = try await Self.readCapture(target)
+        var png = try await Self.readCapture(target)
         guard png.starts(with: Self.pngSignature) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
         }
+        png = await Self.turnedAsShown(png, degrees: orientation(udid: params.udid), file: target)
         var info: AttachmentInfo?
         var source: AttachmentInfo?
         if let agent = params.attachTo {
@@ -95,6 +96,19 @@ extension SimulatorService {
 
     static func removeDirectory(_ directory: URL) async {
         await BlockingIO.runToCompletion { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    /// `png` turned to the picture clients show (`SimulatorScreenshotTurn`, #1255), also written over `file` (the full
+    /// capture the cache adopts); `png` itself when no turn is needed or it fails.
+    private static func turnedAsShown(_ png: Data, degrees: Int, file: URL) async -> Data {
+        let turned = try? await BlockingIO.run { () -> Data? in
+            guard let size = SimulatorScreenshotTurn.size(png),
+                  let turn = SimulatorScreenshotTurn.needed(degrees: degrees, width: size.width, height: size.height),
+                  let turned = SimulatorScreenshotTurn.turned(png, degrees: turn),
+                  (try? turned.write(to: file)) != nil else { return nil }
+            return turned
+        }
+        return (turned ?? nil) ?? png
     }
 
     /// The capture file's bytes; empty when simctl left none (refused as not a PNG). Over `maxCaptureBytes` → too large.

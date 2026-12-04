@@ -56,6 +56,25 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
         #expect(close(tree.elements[0], x, y, w, h), "\(tree.elements[0])")
     }
 
+    /// #1255: the open iPhone Duo's inner screen reports its application frame as the portrait panel (669x951) while the
+    /// app's own frames are in the landscape space the screen shows. The lit screen's own orientation is the content's:
+    /// frames are already displayed, normalised over the turned panel, never turned again.
+    @Test(arguments: [DeviceOrientation.landscapeRight, .landscapeLeft])
+    func contentFollowingTheScreenIsAlreadyDisplayed(orientation: DeviceOrientation) throws {
+        let root = FakeNode.app(669, 951, [.button("General", 95.1, 66.9, 190.2, 33.45)])
+        let tree = try UITreeBuilder.build(root: root, orientation: orientation, contentFollows: true)
+        #expect(tree.width == 951 && tree.height == 669)
+        #expect(close(tree.elements[0], 0.1, 0.1, 0.2, 0.05), "\(tree.elements[0])")
+    }
+
+    /// Following content on an unturned screen is plain points over the screen.
+    @Test func contentFollowingAPortraitScreenIsPointsOverScreen() throws {
+        let tree = try UITreeBuilder.build(root: FakeNode.app(400, 800, [.button("OK", 40, 80, 100, 40)]), orientation: .portrait,
+                                           contentFollows: true)
+        #expect(tree.width == 400 && tree.height == 800)
+        #expect(close(tree.elements[0], 0.1, 0.1, 0.25, 0.05))
+    }
+
     /// A tap at a reported element's centre lands on the same portrait point the element occupies.
     @Test(arguments: DeviceOrientation.allCases)
     func unmapInvertsMap(orientation: DeviceOrientation) {
@@ -191,6 +210,7 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
 final class FakeAccessibility: AccessibilityProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var seen: [DeviceOrientation] = []
+    private var follows: [Bool] = []
     let available: Bool
     let outcome: Result<UITreeSnapshot, UITreeError>
 
@@ -200,12 +220,13 @@ final class FakeAccessibility: AccessibilityProvider, @unchecked Sendable {
     }
 
     var orientations: [DeviceOrientation] { lock.withLock { seen } }
+    var contentFollows: [Bool] { lock.withLock { follows } }
 
     func isAccessibilityAvailable(_ frameworks: LoadedFrameworks?) -> Bool { available }
 
-    func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation) async throws(UITreeError)
-        -> UITreeSnapshot {
-        lock.withLock { seen.append(orientation) }
+    func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation, contentFollows: Bool)
+        async throws(UITreeError) -> UITreeSnapshot {
+        lock.withLock { seen.append(orientation); follows.append(contentFollows) }
         return try outcome.get()
     }
 }
@@ -222,8 +243,8 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
 
     func isAccessibilityAvailable(_ frameworks: LoadedFrameworks?) -> Bool { true }
 
-    func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation) async throws(UITreeError)
-        -> UITreeSnapshot {
+    func frontmostTree(udid: String, developerDir: String, orientation: DeviceOrientation, contentFollows: Bool)
+        async throws(UITreeError) -> UITreeSnapshot {
         lock.withLock { running += 1; started = true }
         defer { lock.withLock { running -= 1 } }
         await withTaskCancellationHandler {
@@ -288,5 +309,45 @@ final class CancelAwareAccessibility: AccessibilityProvider, @unchecked Sendable
         #expect(set.ok)
         _ = await ops.handle(WorkerRequest(id: 3, op: "uiTree", udid: udid))
         #expect(accessibility.orientations == [.portrait, .landscapeRight])
+        #expect(accessibility.contentFollows == [false, false])
+    }
+
+    /// #1255: a foldable's lit inner screen whose own orientation was read: that is the content's orientation, so the
+    /// tree is built as already displayed.
+    @Test func innerScreenOwnOrientationIsFollowedContent() async {
+        let fold = FoldState()
+        fold.update {
+            $0.screens = [FoldScreen(id: 1, width: 1398, height: 2034, isMain: true), FoldScreen(id: 3, width: 2007, height: 2853, isMain: false)]
+            $0.lit = $0.screens[1]
+            $0.orientation = .landscapeRight
+        }
+        let accessibility = FakeAccessibility()
+        let ops = WorkerOpTable(developerDir: "/dev", loader: { nil }, fold: fold).withAccessibility(accessibility)
+        _ = await ops.handle(WorkerRequest(id: 1, op: "uiTree", udid: udid))
+        #expect(accessibility.orientations == [.landscapeRight])
+        #expect(accessibility.contentFollows == [true])
+    }
+
+    /// The closed cover turned by the guest pose (its own orientation stays portrait): whether the app turned with it is
+    /// the tree's to tell (a portrait-only app stays portrait), so content is not assumed to follow.
+    @Test(arguments: [true, false])
+    func coverPoseIsNotFollowedContent(innerPoseFallback: Bool) async {
+        let fold = FoldState()
+        fold.update {
+            $0.screens = [FoldScreen(id: 1, width: 1398, height: 2034, isMain: true), FoldScreen(id: 3, width: 2007, height: 2853, isMain: false)]
+            if innerPoseFallback {
+                $0.lit = $0.screens[1]
+                $0.innerPose = .landscapeLeft
+            } else {
+                $0.lit = $0.screens[0]
+                $0.orientation = .portrait
+                $0.coverPose = .landscapeLeft
+            }
+        }
+        let accessibility = FakeAccessibility()
+        let ops = WorkerOpTable(developerDir: "/dev", loader: { nil }, fold: fold).withAccessibility(accessibility)
+        _ = await ops.handle(WorkerRequest(id: 1, op: "uiTree", udid: udid))
+        #expect(accessibility.orientations == [.landscapeLeft])
+        #expect(accessibility.contentFollows == [false])
     }
 }

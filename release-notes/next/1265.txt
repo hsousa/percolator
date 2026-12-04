@@ -1,0 +1,3 @@
+NEW ios: The browser's controls now sit in a Safari-style glass capsule at the bottom of the tab: it names the page's host, shrinks while the page scrolls, and a tap shows the address field with back, forward and reload; Type on Page, Dev Servers and the rest are under the More menu. (#1265)
+FIXED ios: Type on Page no longer freezes the app while the address field is being edited. (#1265)
+INTERNAL mac: Shared browser capsule rules and page input hook for the iOS browser (no visible Mac change). (#1265)

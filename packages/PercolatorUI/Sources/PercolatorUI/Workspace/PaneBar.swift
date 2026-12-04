@@ -95,10 +95,14 @@ struct PaneBarButton: View {
 }
 
 /// A pane control's glyph in its 44 pt square (buttons and menu labels).
-struct PaneBarIcon: View {
+public struct PaneBarIcon: View {
     let systemImage: String
 
-    var body: some View {
+    public init(systemImage: String) {
+        self.systemImage = systemImage
+    }
+
+    public var body: some View {
         Image(systemName: systemImage)
             .font(.body)
             .frame(width: PaneBarMetrics.control, height: PaneBarMetrics.control)
@@ -107,11 +111,16 @@ struct PaneBarIcon: View {
 }
 
 /// A 44 pt ⋯ menu (a toolbar's system menu style would size it 56 × 36).
-struct PaneBarMenu<Content: View>: View {
+public struct PaneBarMenu<Content: View>: View {
     var systemImage = "ellipsis"
     @ViewBuilder let content: Content
 
-    var body: some View {
+    public init(systemImage: String = "ellipsis", @ViewBuilder content: () -> Content) {
+        self.systemImage = systemImage
+        self.content = content()
+    }
+
+    public var body: some View {
         Menu { content } label: { PaneBarIcon(systemImage: systemImage) }
             .menuStyle(.button)
             .buttonStyle(.plain)

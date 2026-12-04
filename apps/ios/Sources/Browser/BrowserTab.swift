@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// A browser tab (#444): the host page over the remote video lane (iOS is never This Mac), as the Mac's remote browser
-/// tab. Toolbar = the daemon tab's requests (`browser.*`), rules shared in PercolatorUI (`BrowserDaemonTabURL`,
+/// tab. Controls = a bottom capsule (#1265) sending the daemon tab's requests (`browser.*`), rules shared in PercolatorUI (`BrowserDaemonTabURL`,
 /// `BrowserSiteClear`, `BrowserAppearanceChoice`, `BrowserHistoryStep`); no inspector. Without its record (closed) it
 /// says so. Keyed `.id(scope, tab)` by the workspace.
 struct BrowserTab: View {
@@ -35,32 +35,61 @@ private struct BrowserTabContent: View {
     @State private var keyboardShown = false
     /// Bumped by Reload / Try Again: the media view restarts an ended stream.
     @State private var restartRequests = 0
+    @State private var capsule = BrowserCapsuleState()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            BrowserTabToolbar(tabID: tabID, session: session, scope: scope, keyboardShown: $keyboardShown,
-                              report: { errorMessage = $0 }, restart: { restartRequests += 1 }, close: close)
-            Divider()
-            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
-                            keyboardShown: $keyboardShown, restartRequests: restartRequests,
-                            report: { errorMessage = $0 })
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("browser-surface")
-        .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "")
-        }
+        BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+                        keyboardShown: $keyboardShown, restartRequests: restartRequests,
+                        report: { errorMessage = $0 },
+                        onInput: { [capsule] input in capsule.update { $0.pageInput(input) } })
+            .overlay(alignment: .bottom) {
+                BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
+                                  keyboardShown: $keyboardShown, report: { errorMessage = $0 },
+                                  restart: { restartRequests += 1 }, close: close)
+            }
+            .onChange(of: reduceMotion, initial: true) { _, reduce in capsule.animation = Motion.toggle(reduceMotion: reduce) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("browser-surface")
+            .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
     }
 }
 
-/// Back, forward, reload, the host chip, the address field (a web address or a host path, #931), the keyboard toggle,
-/// Dev Servers and the ⋯ menu.
-private struct BrowserTabToolbar: View {
+/// The capsule's mode for the view (#1265): the pure `BrowserCapsule` kept out of observation, so a page scroll's
+/// wheel events redraw nothing until the mode changes. `animation` follows Reduce Motion (the page's input closure
+/// lives in UIKit and would keep a stale value).
+@MainActor @Observable private final class BrowserCapsuleState {
+    private(set) var mode: BrowserCapsule.Mode?
+    @ObservationIgnored private var capsule = BrowserCapsule()
+    @ObservationIgnored var animation: Animation?
+
+    /// Once per shown tab: a new tab opens expanded.
+    func start(_ initial: BrowserCapsule) {
+        guard mode == nil else { return }
+        capsule = initial
+        mode = initial.mode
+    }
+
+    func update(_ change: (inout BrowserCapsule) -> Void) {
+        change(&capsule)
+        guard capsule.mode != mode else { return }
+        withAnimation(animation) { mode = capsule.mode }
+    }
+}
+
+/// The Safari-style capsule at the pane's bottom (#1265; the pane's nav-bar half keeps only its title menu). Collapsed:
+/// the host chip and the page's host; minimized while the page scrolls toward its end; tapped: back, forward, the
+/// address field (a web address or a host path, #931), reload and ⋯ (Type on Page, Dev Servers, Copy URL, Open in
+/// Safari, Appearance, Clear Site Data, Close Tab).
+private struct BrowserTabCapsule: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
+    let capsule: BrowserCapsuleState
     @Binding var keyboardShown: Bool
     let report: @MainActor (String) -> Void
     let restart: @MainActor () -> Void
@@ -82,14 +111,25 @@ private struct BrowserTabToolbar: View {
     private var hostReadOnly: Bool { BrowserSiteClear.isHostReadOnly(store.connection) }
     /// iOS is always another device than the host: a host's localhost page never opens here.
     private var externalURL: URL? { BrowserDaemonTabURL.external(tab, isRemote: true) }
+    private var mode: BrowserCapsule.Mode { capsule.mode ?? BrowserCapsule.initial(for: tab).mode }
 
     var body: some View {
-        VStack(spacing: 0) {
-            controls
+        VStack(spacing: Spacing.s) {
             notice
+            bar
+        }
+        .padding(.horizontal, Spacing.m)
+        .padding(.bottom, Spacing.s)
+        .popover(isPresented: $showsServers) {
+            BrowserServersPopover(ports: ports?.session) { url in
+                showsServers = false
+                navigate(url.absoluteString)
+            }
+            .presentationCompactAdaptation(.popover)
         }
         .onAppear {
             address = tab?.url ?? ""
+            capsule.start(BrowserCapsule.initial(for: tab))
             followPorts(showsServers)
         }
         .task {
@@ -103,8 +143,20 @@ private struct BrowserTabToolbar: View {
             let resolvedPath = submittedPath != nil && url?.lowercased().hasPrefix("file:") == true
             if !addressFocused || resolvedPath { address = url ?? "" }
             if resolvedPath { submittedPath = nil }
+            capsule.update { $0.pageChanged(editing: addressFocused) }
         }
-        .onChange(of: addressFocused) { _, focused in if focused { keyboardShown = false } }
+        .onChange(of: addressFocused) { _, focused in
+            guard focused else { return }
+            keyboardShown = false
+            capsule.update { $0.tap() }
+        }
+        .onChange(of: capsule.mode) { _, mode in
+            // However the row went (a page touch, a scroll), its field lets go: `tab.url` then refills it.
+            if mode != .expanded { addressFocused = false }
+        }
+        .onChange(of: keyboardShown) { _, shown in
+            if shown { capsule.update { $0.collapse() } }
+        }
         .confirmationDialog(
             site.map(BrowserSiteClear.dialogTitle(site:)) ?? "", isPresented: $confirmingClear, titleVisibility: .visible
         ) {
@@ -117,16 +169,28 @@ private struct BrowserTabToolbar: View {
         }
     }
 
-    private var controls: some View {
+    @ViewBuilder
+    private var bar: some View {
+        switch mode {
+        case .expanded:
+            addressRow
+                .transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
+        case .collapsed:
+            collapsed
+                .transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
+        case .minimized:
+            minimized
+                .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private var title: String? { BrowserCapsule.title(url: tab?.url) }
+
+    private func expand() { capsule.update { $0.tap() } }
+
+    /// The host chip and the page's host; a tap anywhere expands.
+    private var collapsed: some View {
         HStack(spacing: Spacing.s) {
-            Button("Back", systemImage: "chevron.backward") { step(.back) }
-                .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
-                .accessibilityIdentifier("browser-back")
-            Button("Forward", systemImage: "chevron.forward") { step(.forward) }
-                .disabled(!BrowserHistoryStep.forward.isPossible(in: tab))
-                .accessibilityIdentifier("browser-forward")
-            Button("Reload", systemImage: "arrow.clockwise") { reload() }
-                .accessibilityIdentifier("browser-reload")
             if let label = BrowserHostChip.label(ref: scope.ref, name: scope.connection.name) {
                 Text(label)
                     .font(.caption.weight(.medium))
@@ -134,49 +198,103 @@ private struct BrowserTabToolbar: View {
                     .padding(.horizontal, Spacing.s)
                     .padding(.vertical, 2)
                     .background(.quaternary, in: Capsule())
+                    .onTapGesture { expand() }
                     .accessibilityLabel(label)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { expand() }
                     .accessibilityIdentifier("browser-host-chip")
             }
+            Button(action: expand) {
+                Text(verbatim: title ?? String(localized: "Search or enter URL"))
+                    .foregroundStyle(title == nil ? .secondary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, minHeight: PaneBarMetrics.control)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Address"))
+            .accessibilityValue(Text(verbatim: title ?? ""))
+            .accessibilityHint(Text("Shows the address field and page controls"))
+            .accessibilityIdentifier("browser-capsule")
+        }
+        .padding(.horizontal, Spacing.m)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+
+    /// While the page scrolls toward its end: the host, small; still a 44 pt target.
+    private var minimized: some View {
+        Button(action: expand) {
+            Text(verbatim: title ?? "")
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, Spacing.m)
+                .padding(.vertical, Spacing.xs)
+                .glassEffect(in: .capsule)
+                .frame(minWidth: PaneBarMetrics.control * 2, minHeight: PaneBarMetrics.control)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // Only the pill takes touches: the page's bottom stays reachable on either side.
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel(Text("Address"))
+        .accessibilityValue(Text(verbatim: title ?? ""))
+        .accessibilityIdentifier("browser-capsule")
+    }
+
+    private var addressRow: some View {
+        HStack(spacing: 0) {
+            capsuleButton("Back", systemImage: "chevron.backward", id: "browser-back") { step(.back) }
+                .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
+            capsuleButton("Forward", systemImage: "chevron.forward", id: "browser-forward") { step(.forward) }
+                .disabled(!BrowserHistoryStep.forward.isPossible(in: tab))
             TextField("Search or enter URL", text: $address)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .focused($addressFocused)
                 .onSubmit { submitAddress() }
+                .padding(.horizontal, Spacing.s)
+                .frame(maxWidth: .infinity, minHeight: PaneBarMetrics.control)
+                .background(.quaternary.opacity(0.5), in: Capsule())
                 .accessibilityIdentifier("browser-url-field")
+            capsuleButton("Reload", systemImage: "arrow.clockwise", id: "browser-reload") { reload() }
+            menu
+        }
+        .padding(.horizontal, Spacing.xs)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { collapseRow() }
+    }
+
+    private func capsuleButton(_ title: LocalizedStringKey, systemImage: String, id: String,
+                               action: @escaping @MainActor () -> Void) -> some View {
+        Button(action: action) { PaneBarIcon(systemImage: systemImage) }
+            .buttonStyle(.borderless)
+            .help(Text(title))
+            .accessibilityLabel(Text(title))
+            .accessibilityIdentifier(id)
+    }
+
+    private var menu: some View {
+        PaneBarMenu {
             Button(keyboardShown ? "Hide Keyboard" : "Type on Page", systemImage: keyboardShown ? "keyboard.chevron.compact.down" : "keyboard") {
                 addressFocused = false
                 keyboardShown.toggle()
             }
             .accessibilityIdentifier("browser-keyboard")
-            Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
+            Button("Dev Servers…", systemImage: "server.rack") { showsServers = true }
                 .accessibilityIdentifier("browser-servers-button")
-                .popover(isPresented: $showsServers) {
-                    BrowserServersPopover(ports: ports?.session) { url in
-                        showsServers = false
-                        navigate(url.absoluteString)
-                    }
-                    .presentationCompactAdaptation(.popover)
-                }
-            menu
-        }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.xs)
-    }
-
-    private var menu: some View {
-        Menu("More", systemImage: "ellipsis.circle") {
+            Divider()
             Button("Copy URL", systemImage: "doc.on.doc") { copyURL() }
                 .disabled(BrowserDaemonTabURL.page(tab) == nil)
                 .accessibilityIdentifier("browser-menu-copy")
             Button("Open in Safari", systemImage: "safari") { if let externalURL { openURL(externalURL) } }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-menu-open")
-            Divider()
             Picker(selection: Binding(
                 get: { BrowserAppearanceChoice(tab?.appearance) },
                 set: { choice in perform { [tabID] store in try await store.setBrowserAppearance(tab: tabID, appearance: choice.stored) } }
@@ -198,6 +316,8 @@ private struct BrowserTabToolbar: View {
             Button("Close Tab", systemImage: "xmark", role: .destructive) { Task { await close() } }
                 .accessibilityIdentifier("browser-menu-close")
         }
+        .help(Text("More"))
+        .accessibilityLabel(Text("More"))
         .accessibilityIdentifier("browser-menu")
     }
 
@@ -221,10 +341,18 @@ private struct BrowserTabToolbar: View {
             Button("Dismiss", systemImage: "xmark") { clearModel.dismissNotice() }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .frame(width: PaneBarMetrics.control, height: PaneBarMetrics.control)
                 .accessibilityIdentifier("browser-clear-dismiss")
         }
-        .padding(.horizontal, Spacing.m)
-        .padding(.bottom, Spacing.xs)
+        .padding(.leading, Spacing.m)
+        .glassEffect(in: .rect(cornerRadius: 16))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    /// Leaves the address row (a submit, VoiceOver's escape): the field lets go of the keyboard.
+    private func collapseRow() {
+        addressFocused = false
+        capsule.update { $0.collapse() }
     }
 
     private func followPorts(_ follows: Bool) {
@@ -262,7 +390,9 @@ private struct BrowserTabToolbar: View {
     /// A web address navigates to its normalized URL; a path is the host's to resolve, kept as typed until the tab
     /// reports its `file://` URL. Neither: the field keeps the text.
     private func submitAddress() {
-        switch BrowserURL.address(address) {
+        let destination = BrowserURL.address(address)
+        if destination != nil { collapseRow() }
+        switch destination {
         case .web(let url):
             submittedPath = nil
             address = url.absoluteString
@@ -299,6 +429,8 @@ private struct BrowserTabMedia: View {
     @Binding var keyboardShown: Bool
     let restartRequests: Int
     let report: @MainActor (String) -> Void
+    /// Every input the page was sent (the capsule follows touches and scrolls).
+    let onInput: @MainActor (BrowserRemoteInput) -> Void
     @Environment(\.displayScale) private var displayScale
     @Environment(VideoGrace.self) private var grace: VideoGrace?
     @State private var lease: SessionLease<BrowserMediaSession>?
@@ -311,7 +443,8 @@ private struct BrowserTabMedia: View {
     var body: some View {
         ZStack {
             if let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
-                BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown)
+                BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown,
+                                  onInput: onInput)
                 BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
                 if BrowserDaemonTabURL.showsEmptyState(
                     tab, overlayShowsFailure: BrowserRemoteOverlayContent.of(phase: media.phase, hasVideo: media.hasPicture).isFailure) {
@@ -418,7 +551,7 @@ private struct BrowserTabEmptyState: View {
                 case .loading:
                     BrowserServersLoading()
                 case .empty:
-                    Text("No servers running. Enter an address above.")
+                    Text("No servers running. Enter an address below.")
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("browser-servers-empty")
                 case .list:
@@ -434,6 +567,8 @@ private struct BrowserTabEmptyState: View {
             .padding(Spacing.l)
             .contentColumn(ContentWidth.statePanel)
         }
+        // The capsule floats over the bottom (#1265): the last server stays reachable above it.
+        .contentMargins(.bottom, PaneBarMetrics.control + Spacing.l, for: .scrollContent)
         .background(Color(uiColor: .systemBackground))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("browser-empty-state")

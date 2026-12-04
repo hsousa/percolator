@@ -10,18 +10,22 @@ import UIKit
 /// layer (twin of the Mac `BrowserRemoteSurfaceView`), sharing one `BrowserRemoteViewport`. One finger is the page's
 /// (`BrowserTouchInput`), two zoom and pan the picture here (`TouchGestureTracker`), keys and typing go through
 /// `BrowserTouchKeyboard` while `keyboardShown`. ⌘C/⌘X fill this device's pasteboard from the page selection, ⌘V sends
-/// its text. Nothing native (menus, file choosers, caret) comes from the host for a remote viewer.
+/// its text. Nothing native (menus, file choosers, caret) comes from the host for a remote viewer. `onInput` sees every
+/// input sent (the tab's capsule follows touches and scrolls, #1265).
 public struct BrowserRemotePage: View {
     let media: BrowserMediaSession
     let decoder: LaneDecoder
     let viewport: BrowserRemoteViewport
     @Binding var keyboardShown: Bool
+    let onInput: @MainActor (BrowserRemoteInput) -> Void
 
-    public init(media: BrowserMediaSession, decoder: LaneDecoder, viewport: BrowserRemoteViewport, keyboardShown: Binding<Bool>) {
+    public init(media: BrowserMediaSession, decoder: LaneDecoder, viewport: BrowserRemoteViewport, keyboardShown: Binding<Bool>,
+                onInput: @escaping @MainActor (BrowserRemoteInput) -> Void = { _ in }) {
         self.media = media
         self.decoder = decoder
         self.viewport = viewport
         _keyboardShown = keyboardShown
+        self.onInput = onInput
     }
 
     public var body: some View {
@@ -29,7 +33,10 @@ public struct BrowserRemotePage: View {
             BrowserVideoUIView(decoder: decoder, mapping: viewport.mapping)
                 .accessibilityHidden(true)
             BrowserTouchLayer(viewport: viewport, isEnabled: media.hasPicture, keyboardShown: $keyboardShown,
-                              send: { [weak media] input in media?.send(input) },
+                              send: { [weak media, onInput] input in
+                                  media?.send(input)
+                                  onInput(input)
+                              },
                               copySelection: { [weak media] cut in await media?.copySelection(cut: cut) })
         }
         .onChange(of: media.videoSize, initial: true) { _, size in
@@ -131,7 +138,11 @@ struct BrowserTouchLayer: UIViewRepresentable {
         view.setEnabled(isEnabled)
         let binding = $keyboardShown
         view.onKeyboardChange = { shown in if binding.wrappedValue != shown { binding.wrappedValue = shown } }
-        view.showKeyboard(keyboardShown)
+        // Never moves the first responder inside SwiftUI's update: a focused SwiftUI field (the address) resigning here
+        // re-enters the view graph, an AttributeGraph cycle that spins the main thread (#1265). One turn later, as the
+        // binding then says.
+        guard keyboardShown != view.isFirstResponder else { return }
+        Task { @MainActor [weak view] in view?.showKeyboard(binding.wrappedValue) }
     }
 
     static func dismantleUIView(_ view: BrowserTouchView, coordinator: ()) {

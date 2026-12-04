@@ -1,7 +1,8 @@
 import XCTest
 
 /// The browser tab on iOS (#444) against a fixture daemon: New Tab… > Browser opens a blank tab as the remote viewer
-/// (no placeholder) with its toolbar and the ⋯ menu, which closes it. The fixture's daemon has no browser host sending
+/// (no placeholder) with its bottom capsule (#1265: expanded and focused, collapsing, every action under ⋯), which
+/// closes it. The fixture's daemon has no browser host sending
 /// frames, so the page video, touch and keys over it are covered by `BrowserTouchInputTests`, `BrowserTouchKeyboardTests`
 /// and a manual check.
 final class BrowserTabUITests: PercolatorCompanionUITestCase {
@@ -26,25 +27,57 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(element(app, "workspace.placeholder").exists, "a browser tab is no placeholder on iOS")
 
-        // The toolbar: no history yet, the host's chip, the address field, the keyboard and dev-server buttons.
+        // The bottom capsule (#1265), expanded for a new tab with the address field focused: no history yet.
+        let field = element(app, "browser-url-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let focused = NSPredicate { _, _ in (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: focused, evaluatedWith: nil)], timeout: 5), .completed,
+                       "a new tab focuses the address field")
         let back = element(app, "browser-back")
-        XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertFalse(back.isEnabled, "a new tab has no history")
-        for id in ["browser-forward", "browser-reload", "browser-host-chip", "browser-url-field", "browser-keyboard",
-                   "browser-servers-button", "browser-menu"] {
+        for id in ["browser-forward", "browser-reload", "browser-menu"] {
             XCTAssertTrue(element(app, id).exists, id)
         }
+        // The pane's half of the nav bar keeps only its title menu.
+        XCTAssertTrue(element(app, "workspace.tabs").exists)
         // The page area says what it is doing: connecting, ended (no browser host here) or the blank tab's servers.
         let pageStates = ["browser-remote-connecting", "browser-remote-ended", "browser-empty-state"]
         let shown = NSPredicate { _, _ in pageStates.contains { self.element(app, $0).exists } }
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: shown, evaluatedWith: nil)], timeout: 20), .completed,
                        app.debugDescription)
 
-        // ⋯ > Close Tab: the tab leaves the layout.
+        // ⋯ > Type on Page: the capsule collapses to the host chip and the page's host.
         element(app, "browser-menu").tap()
-        let close = element(app, "browser-menu-close")
-        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
-        close.tap()
+        let typeOnPage = tabsMenuItem(app, "Type on Page")
+        XCTAssertTrue(typeOnPage.waitForExistence(timeout: 5), app.debugDescription)
+        typeOnPage.tap()
+        let capsule = element(app, "browser-capsule")
+        XCTAssertTrue(capsule.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(element(app, "browser-host-chip").exists)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "collapsed: no address field")
+
+        // A tap expands it again; ⋯ > Dev Servers… shows its popover (presented as the menu closes).
+        capsule.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        element(app, "browser-menu").tap()
+        let servers = tabsMenuItem(app, "Dev Servers…")
+        XCTAssertTrue(servers.waitForExistence(timeout: 5), app.debugDescription)
+        servers.tap()
+        let popover = app.popovers.firstMatch
+        XCTAssertTrue(popover.waitForExistence(timeout: 30), app.debugDescription)
+        app.otherElements["PopoverDismissRegion"].firstMatch.tap()
+        XCTAssertTrue(popover.waitForNonExistence(timeout: 30), app.debugDescription)
+
+        // ⋯ holds every other action.
+        element(app, "browser-menu").tap()
+        for title in ["Hide Keyboard", "Dev Servers…", "Copy URL", "Open in Safari", "Close Tab"] {
+            XCTAssertTrue(tabsMenuItem(app, title).waitForExistence(timeout: 5), "\(title): \(app.debugDescription)")
+        }
+        XCTAssertTrue(app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear'")).firstMatch.exists,
+                      app.debugDescription)
+
+        // ⋯ > Close Tab: the tab leaves the layout.
+        tabsMenuItem(app, "Close Tab").tap()
         XCTAssertTrue(element(app, "browser-surface").waitForNonExistence(timeout: 10), app.debugDescription)
     }
 }

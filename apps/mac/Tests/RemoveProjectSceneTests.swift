@@ -247,7 +247,7 @@ import Testing
         model.trustReview = SceneModel.TrustReview(
             status: ProjectTrustStatus(projectID: Self.project.id, state: .untrusted, hash: "h", items: [])
         )
-        model.confirmingArchive = doomed
+        model.confirmingArchive = SceneModel.ArchiveAsk(session: doomed)
         model.dirtyArchive = SceneModel.PendingArchive(session: doomed, refusal: ArchiveRefusal(.uncommittedChanges, session: doomed))
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: doomed.id, accountID: nil, accountName: "System")
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: doomed)
@@ -277,13 +277,13 @@ import Testing
         model.selectedSessionID = Self.session.id
         model.requestNewSession(in: Self.project.id)
         model.tintProject = Self.project.id
-        model.confirmingArchive = Self.session
+        model.confirmingArchive = SceneModel.ArchiveAsk(session: Self.session)
         model.confirmingRemoveProject = RemoveProjectConfirmation(project: Self.project, sessions: [Self.session])
         model.projectsChanged([Self.project], sessions: [Self.session])
         #expect(model.selectedSessionID == Self.session.id)
         #expect(model.newSessionRequest?.project == Self.project.id)
         #expect(model.tintProject == Self.project.id)
-        #expect(model.confirmingArchive == Self.session)
+        #expect(model.confirmingArchive?.session == Self.session)
         #expect(model.confirmingRemoveProject != nil)
     }
 

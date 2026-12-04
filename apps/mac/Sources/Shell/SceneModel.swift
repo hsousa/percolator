@@ -255,8 +255,11 @@ final class SceneModel {
     }
 
     /// An Archive the daemon refused `workRunning` (#836: an agent works, a background task or a terminal's job runs):
-    /// asks before stopping it.
-    var confirmingArchive: Session?
+    /// asks before stopping it. The archive questions' types: `SceneModel+Archive.swift`.
+    var confirmingArchive: ArchiveAsk?
+    /// A parent's Archive refused `hasChildren`/`childrenWouldLoseWork` (#1269); the first one's title outlives its dismissal.
+    var childArchive: ChildArchive? { didSet { if let prompt = childArchive?.prompt, prompt.kind == .unfinishedChildren { unfinishedChildrenTitle = prompt.title } } }
+    private(set) var unfinishedChildrenTitle = ""
     /// Detaching a child session from its parent, awaiting the person's answer (#704): from the row menu or a drag out of
     /// the parent's run. Presented by `RootView`.
     var confirmingDetach: DetachConfirmation?
@@ -273,12 +276,6 @@ final class SceneModel {
     }
     /// The last refusal's title: the alert still shows it while it dismisses, when `dirtyArchive` is already nil.
     private(set) var archiveRefusalTitle = ""
-
-    struct PendingArchive: Identifiable {
-        let session: Session
-        let refusal: ArchiveRefusal
-        var id: SessionID { session.id }
-    }
 
     /// A started session's account was chosen (sidebar Account menu or the limit banner): asks first, since switching
     /// ends the conversation (`SessionAccountMenu.confirmSwitch`).
@@ -553,7 +550,7 @@ final class SceneModel {
     /// a person approval (#492: invitations, alerts and the pairing prompt wait for it).
     var hasOtherPresentation: Bool {
         !presentations.isEmpty || errorMessage != nil || closeConfirmation != nil || confirmingArchive != nil || confirmingDetach != nil || dirtyArchive != nil
-            || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
+            || childArchive != nil || confirmingAccountSwitch != nil || confirmingRemoveProject != nil || removeProjectKept != nil
             || providerLoss != nil || personApprovalID != nil || diskReclaim != nil || saveCopy != nil
     }
 
@@ -653,6 +650,7 @@ final class SceneModel {
         confirmingRemoveProject = nil
         removeProjectKept = nil
         confirmingArchive = nil
+        childArchive = nil
         confirmingDetach = nil
         confirmingAccountSwitch = nil
         dirtyArchive = nil
@@ -872,7 +870,8 @@ final class SceneModel {
         if let reclaim = diskReclaim, !projectIDs.contains(reclaim.projectID) { diskReclaim = nil }
         if let request = saveCopy, !sessionIDs.contains(request.session) { saveCopy = nil }
         if let pending = confirmingRemoveProject, !projectIDs.contains(pending.projectID) { confirmingRemoveProject = nil }
-        if let session = confirmingArchive, !sessionIDs.contains(session.id) { confirmingArchive = nil }
+        if let pending = confirmingArchive, !sessionIDs.contains(pending.id) { confirmingArchive = nil }
+        if let pending = childArchive, !sessionIDs.contains(pending.id) { childArchive = nil }
         if let pending = confirmingDetach, !sessionIDs.contains(pending.child) { confirmingDetach = nil }
         if let pending = dirtyArchive, !sessionIDs.contains(pending.id) { dirtyArchive = nil }
         if let pending = confirmingAccountSwitch, !sessionIDs.contains(pending.sessionID) { confirmingAccountSwitch = nil }

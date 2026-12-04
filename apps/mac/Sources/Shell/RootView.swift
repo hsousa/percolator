@@ -110,12 +110,20 @@ struct RootView: View {
         }
         // An Archive the daemon refused `workRunning` (#836); Archive stops that work (`stopWork`, never `force`). Acts on
         // the host the window shows.
-        .confirmationDialog(SessionControls.runningWorkTitle, item: $scene.confirmingArchive) { session in
+        .confirmationDialog(SessionControls.runningWorkTitle, item: $scene.confirmingArchive) { pending in
             // One choice (#749): a pooled worktree goes back to the pool, a legacy one is kept (Remove Project deletes it).
-            Button("Archive") { archive(session, step: .stopWork) }
-        } message: { session in
-            Text(SessionControls.runningWorkMessage(session))
+            Button("Archive") { answerArchive(.stopWork, session: pending.session, flow: pending.flow) }
+                .accessibilityIdentifier("archive-running-confirm")
+        } message: { pending in
+            Text(SessionControls.runningWorkMessage(pending.session))
         }
+        // One alert per question (#1269): the second can come while the first still dismisses.
+        .modifier(ChildArchiveAlert(kind: .unfinishedChildren, scene: scene) { answer, pending in
+            answerArchive(answer, session: pending.session, flow: pending.flow)
+        })
+        .modifier(ChildArchiveAlert(kind: .childrenWouldLoseWork, scene: scene) { answer, pending in
+            answerArchive(answer, session: pending.session, flow: pending.flow)
+        })
         // Detach a child session from its parent (#704): always asked, from the row menu or a drag out of its run.
         .confirmationDialog(
             scene.confirmingDetach?.title ?? "", isPresented: detachBinding, titleVisibility: .visible, presenting: scene.confirmingDetach
@@ -128,7 +136,7 @@ struct RootView: View {
             Text(confirmation.message)
         }
         .modifier(ArchiveRefusalAlert(scene: scene) { pending in
-            archive(pending.session, step: .force)
+            answerArchive(.force, session: pending.session, flow: pending.flow)
         })
         // Another account for a started session (sidebar Account menu, limit banner): acts on the window's host.
         // A fixed title: `confirmingAccountSwitch` is nil before the dismissal finishes; the account is in the message.
@@ -184,9 +192,10 @@ struct RootView: View {
         }
     }
 
-    private func archive(_ session: Session, step: SessionControls.ArchiveStep) {
+    /// An archive question's answer (#1268): added to the request so far and sent again.
+    private func answerArchive(_ answer: ArchiveFlow.Answer, session: Session, flow: ArchiveFlow) {
         let actions = WorkspaceActions(store: host.store, scene: scene)
-        Task { await actions.archive(session, step: step) }
+        Task { await actions.answer(answer, session: session, flow: flow) }
     }
 
     /// Clears the request first (synchronously, before the request starts): the dialog closes at once and can't be

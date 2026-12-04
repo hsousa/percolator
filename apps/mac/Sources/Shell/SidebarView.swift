@@ -394,7 +394,7 @@ struct SidebarView: View {
         .sheet(item: $groupName) { request in
             GroupNameSheet(request: request, host: host)
         }
-        // The archive confirmations are the window's (`SceneModel.confirmingArchive`), presented by `RootView`.
+        // The archive questions are the window's (`SceneModel.confirmingArchive|childArchive|dirtyArchive`), presented by `RootView`.
         // A project or group removed here or by another client closes the sheet naming it.
         .onChange(of: SidebarPresentationTargets(store: store)) { _, targets in dropStalePresentations(targets) }
         .onChange(of: host.ref) { endDrag() }

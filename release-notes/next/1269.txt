@@ -1,0 +1,1 @@
+NEW mac: Archiving a session whose child sessions haven't finished now asks whether to keep them running or archive them too, and asks again before discarding a child's uncommitted changes or unmerged commits. (#1269)

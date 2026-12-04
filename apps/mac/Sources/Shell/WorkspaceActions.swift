@@ -213,41 +213,68 @@ struct WorkspaceActions {
         scene.select(surface, in: target)
     }
 
-    /// Archive (sidebar, unavailable-provider banner), without asking (#836): the daemon refuses `workRunning` while an
-    /// agent works, a background task runs or a terminal runs a job, and only then `scene.confirmingArchive` asks.
     /// How long an archived session's row stays after the window switched away from it, before it fades out.
     static let archiveFadeDelay: Duration = .milliseconds(150)
 
+    /// Archive (sidebar, palette, unavailable-provider banner, surface), without asking (#836, #1269): the first
+    /// `ArchiveFlow` request; only the daemon's refusals ask (`archive(_:flow:)`).
     func requestArchive(_ session: Session) async {
-        await archive(session, step: .ifIdle)
+        await archive(session, flow: ArchiveFlow(sessionID: session.id))
     }
 
-    /// Archives the session. Never asks for the worktree's removal (#749: a pool slot is released whatever, a legacy
-    /// folder kept). `workRunning` asks through `scene.confirmingArchive`, whose Archive sends `stopWork` (stops the
-    /// work, keeps refusing uncommitted changes). Uncommitted changes in a pool slot (`ArchiveRefusal`) ask through
-    /// `scene.dirtyArchive`; `force` discards them and archives. One archive per session at a time (`scene.archiving`):
-    /// a second click while one is in flight sends nothing. The id stays in `scene.archiving` (the sidebar keeps the row)
-    /// until the window has switched away from the session: its row then fades out on its own frame, whether the
-    /// daemon's answer or its `session.upserted` came first.
-    func archive(_ session: Session, step: SessionControls.ArchiveStep) async {
+    /// The person's answer to an archive question: added to the request so far and sent again.
+    func answer(_ answer: ArchiveFlow.Answer, session: Session, flow: ArchiveFlow) async {
+        var flow = flow
+        flow.apply(answer)
+        await archive(session, flow: flow)
+    }
+
+    /// Sends `flow`'s request (#1268: never asks for the worktree's removal, #749). Each refusal asks with the request
+    /// kept, so answers accumulate (`answer`): `hasChildren`/`childrenWouldLoseWork` through `scene.childArchive`
+    /// (Keep Running / Archive Them, then the children's losses), `workRunning` through `scene.confirmingArchive`
+    /// (`stopWork`: stops the work, keeps refusing uncommitted changes), the parent's uncommitted changes or unmerged
+    /// branch (`ArchiveRefusal`) through `scene.dirtyArchive` (`force`). One archive per session at a time
+    /// (`scene.archiving`): a second click while one is in flight sends nothing. The id stays in `scene.archiving` (the
+    /// sidebar keeps the row) until the window has switched away from the session: its row then fades out on its own
+    /// frame, whether the daemon's answer or its `session.upserted` came first.
+    func archive(_ asked: Session, flow: ArchiveFlow) async {
+        // An answer comes after the question was up: the store's copy is current (its agents, name).
+        let session = store.session(asked.id) ?? asked
         guard scene.archiving.insert(session.id).inserted else { return }
         defer { scene.archiving.remove(session.id) }
-        switch await SessionControls.archive(session, step: step, store: store) {
-        case .archived:
-            // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
-            let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
-            let wasShown = scene.isSelected(session.id)
-            scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
-                switch selection {
-                case .session(let id): id != archived && sessions[id].map { $0.status != .archived } == true
-                case .project(let id): projects.contains(id)
-                }
+        do {
+            _ = try await store.archiveSession(flow.params)
+        } catch {
+            ask(about: error, archiving: session, flow: flow)
+            return
+        }
+        // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
+        let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
+        let wasShown = scene.isSelected(session.id)
+        scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
+            switch selection {
+            case .session(let id): id != archived && sessions[id].map { $0.status != .archived } == true
+            case .project(let id): projects.contains(id)
             }
-            // Switching the window to another session is heavy enough to swallow a fade started in the same frame.
-            if wasShown { try? await Task.sleep(for: Self.archiveFadeDelay) }
-        case .workRunning: scene.confirmingArchive = session
-        case .refused(let refusal): scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal)
-        case .failed(let message): scene.errorMessage = message
+        }
+        // Switching the window to another session is heavy enough to swallow a fade started in the same frame.
+        if wasShown { try? await Task.sleep(for: Self.archiveFadeDelay) }
+    }
+
+    /// The question an archive refusal asks (`ArchiveFlow.question`), with the request so far; any other error is shown.
+    private func ask(about error: any Error, archiving session: Session, flow: ArchiveFlow) {
+        switch ArchiveFlow.question(for: error, sessionName: session.name) {
+        case .children(let prompt), .childLosses(let prompt):
+            scene.childArchive = SceneModel.ChildArchive(session: session, flow: flow, prompt: prompt)
+        case .runningWork: scene.confirmingArchive = SceneModel.ArchiveAsk(session: session, flow: flow)
+        case .parentLosses:
+            // `workspaceDirty`/`branchUnmerged`: the codes `ArchiveRefusal` words, so never nil here.
+            if let refusal = ArchiveRefusal(error, session: session) {
+                scene.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: refusal, flow: flow)
+            } else {
+                scene.errorMessage = ErrorMessage.text(for: error)
+            }
+        case nil: scene.errorMessage = ErrorMessage.text(for: error)
         }
     }
 

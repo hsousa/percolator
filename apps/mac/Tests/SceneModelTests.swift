@@ -104,7 +104,7 @@ import Testing
         store.start()
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
-        await WorkspaceActions(store: store, scene: model).archive(Self.session, step: .ifIdle)
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
         #expect(model.dirtyArchive?.session.id == Self.session.id)
         #expect(link.archived.map(\.removeWorktree) == [false])
         #expect(model.dirtyArchive?.refusal.reason == .uncommittedChanges)
@@ -121,7 +121,7 @@ import Testing
         store.start()
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
-        await WorkspaceActions(store: store, scene: model).archive(Self.session, step: .ifIdle)
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
         #expect(model.dirtyArchive?.refusal.reason == .unmergedBranch)
         #expect(model.archiveRefusalTitle == "The branch has commits that aren't merged")
         #expect(model.errorMessage == nil)
@@ -136,7 +136,7 @@ import Testing
         store.start()
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
-        await WorkspaceActions(store: store, scene: model).archive(Self.session, step: .ifIdle)
+        await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
         #expect(model.dirtyArchive == nil)
         #expect(model.errorMessage == "Git failed. (refused)")
         await store.stop()
@@ -152,7 +152,7 @@ import Testing
         await WorkspaceActions(store: store, scene: model).requestArchive(Self.session)
         #expect(link.archived.map(\.ifIdle) == [true])
         #expect(link.archived.map(\.force) == [false])
-        #expect(model.confirmingArchive == Self.session)
+        #expect(model.confirmingArchive?.session == Self.session)
         #expect(model.errorMessage == nil)
         #expect(model.archiving.isEmpty)
         await store.stop()
@@ -179,7 +179,7 @@ import Testing
         store.start()
         #expect(await HostScopeFixtures.eventually { if case .connected = store.connection { true } else { false } })
         let model = SceneModel()
-        await WorkspaceActions(store: store, scene: model).archive(Self.session, step: .stopWork)
+        await WorkspaceActions(store: store, scene: model).answer(.stopWork, session: Self.session, flow: ArchiveFlow(sessionID: Self.session.id))
         #expect(link.archived.map(\.stopWork) == [true])
         #expect(link.archived.map(\.force) == [false])
         #expect(model.dirtyArchive?.refusal.reason == .uncommittedChanges)
@@ -320,7 +320,7 @@ import Testing
     @Test func anArchiveConfirmationIsWindowModal() {
         let model = SceneModel()
         #expect(!model.hasOtherPresentation)
-        model.confirmingArchive = Self.session
+        model.confirmingArchive = SceneModel.ArchiveAsk(session: Self.session)
         #expect(model.hasOtherPresentation)
         model.confirmingArchive = nil
         model.dirtyArchive = SceneModel.PendingArchive(session: Self.session, refusal: ArchiveRefusal(.uncommittedChanges, session: Self.session))
@@ -954,8 +954,12 @@ import Testing
         model.requestNewSession(in: session.projectID)
         model.tintProject = session.projectID
         model.closeConfirmation = TabCloseConfirmation(closing: .agent(agent), in: session)
-        model.confirmingArchive = session
+        model.confirmingArchive = SceneModel.ArchiveAsk(session: session)
         model.dirtyArchive = SceneModel.PendingArchive(session: session, refusal: ArchiveRefusal(.uncommittedChanges, session: session))
+        model.childArchive = SceneModel.ChildArchive(
+            session: session, flow: ArchiveFlow(sessionID: session.id),
+            prompt: ChildArchivePrompt(.unfinishedChildren, parentName: session.name, children: [])
+        )
         model.confirmingAccountSwitch = SceneModel.AccountSwitch(sessionID: session.id, accountID: "work", accountName: "Work")
         let target = MessageTarget(rowID: "m#0", kind: .reply, text: "t", isStreaming: false, messageID: "m", forkable: true)
         if let request = ForkRequest(session: session, agentID: agent, target: target) { model.requestFork(request) }
@@ -967,7 +971,7 @@ import Testing
             model.trustReview != nil, model.newSessionRequest != nil, model.tintProject != nil,
             model.closeConfirmation != nil,
             model.confirmingArchive != nil, model.dirtyArchive != nil, model.confirmingAccountSwitch != nil,
-            model.forkRequest != nil,
+            model.forkRequest != nil, model.childArchive != nil,
         ]
     }
 

@@ -60,6 +60,7 @@
 ## Person verification (#561)
 - `DaemonStore.isUnverified` = the link's `Welcome.unverified` (false when stopped). `SocketConnector` with a `personTicket` source: an unverified welcome is closed and connected ONCE more with a fresh ticket (second answer stands); each nil-ticket reason logged (`dev.percolator.client`/`person`). `PersonVerification` = ONE wording (`refusal`, `banner`); `AgentSession.failure` maps `personRequired` to `refusal`.
 
+- Archive (#1268): `ArchiveFlow` (request + questions) and `ChildArchivePrompt` (alert) are THE flow; apps only present them.
 - Spawn plans (#1069, `DaemonStore+SpawnPlans.swift`): read `docs/internals/client.md` Spawn plans before changing them.
 - Held messages (#701, `DaemonStore+HeldMessages.swift`): `heldMessages` = `session.messageHeld` by id minus `.resolved`, before the seq guard, reset by `adopt`; `answerHeldMessage(id, release:)` through `answerPending`.
 

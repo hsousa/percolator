@@ -125,6 +125,9 @@ import PercolatorProtocol
         for params in [
             SessionArchiveParams(sessionID: own.id, removeWorktree: true, force: true),
             SessionArchiveParams(sessionID: own.id, removeWorktree: true, force: false, stopWork: true),
+            // #1268: nor archiving or forcing the child's own children.
+            SessionArchiveParams(sessionID: own.id, removeWorktree: true, force: false, children: .archive),
+            SessionArchiveParams(sessionID: own.id, removeWorktree: true, force: false, children: .keep, forceChildren: true),
         ] {
             guard case .failure(let error) = try await client.request(.sessionArchive(params)) else { Issue.record("\(params) passed"); continue }
             #expect(error.message.contains("not allowed for this tool"), "\(error.message)")

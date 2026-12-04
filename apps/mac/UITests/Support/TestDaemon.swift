@@ -655,7 +655,8 @@ final class TestDaemon: @unchecked Sendable {
     /// so a restore can't check it out again and is refused `worktreeMissing` (#749).
     func archive(_ session: Session, blockingRestore repo: URL? = nil) async throws {
         try await withConnection { client, _ in
-            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true)
+            // `keep` (#1268): a seeded parent's children are detached, as before the daemon asked.
+            let params = SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true, children: .keep)
             switch try await client.request(.sessionArchive(params)) {
             case .session: return
             case .failure(let error): throw error

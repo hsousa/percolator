@@ -868,7 +868,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     func send(_ request: Request) async throws -> Response {
         guard let link else { throw ClientError.connectionClosed }
         let response = try await link.request(request)
-        if case .failure(let error) = response { throw error }
+        if case .failure(let error) = response { throw cleansNames ? RemoteNames.clean(error) : error }
         return cleansNames ? RemoteNames.clean(response) : response
     }
 
@@ -942,8 +942,16 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// legacy folder kept. `force` discards uncommitted changes (and stops a working agent). `ifIdle` (#836) is refused
     /// `workRunning` while work runs: archive without asking, ask on that refusal; `stopWork` then stops it.
     @discardableResult
+    /// Its children are kept (detached, `children: keep`, the behaviour before #1268) until the apps ask through `ArchiveFlow`.
     public func archiveSession(_ id: SessionID, force: Bool, ifIdle: Bool = false, stopWork: Bool = false) async throws -> Session {
-        let params = SessionArchiveParams(sessionID: id, removeWorktree: false, force: force, ifIdle: ifIdle, stopWork: stopWork)
+        try await archiveSession(SessionArchiveParams(
+            sessionID: id, removeWorktree: false, force: force, ifIdle: ifIdle, stopWork: stopWork, children: .keep
+        ))
+    }
+
+    /// Sends `params` as built by an `ArchiveFlow` (#1268): its refusals are the flow's questions (`ArchiveFlow.question`).
+    @discardableResult
+    public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
         guard case .session(let session) = try await send(.sessionArchive(params)) else { throw ClientError.unexpectedResponse }
         return session
     }

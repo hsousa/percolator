@@ -556,6 +556,12 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 170 (#1175): `editor.saveCopy` to a path that already exists; sending it again with `replace` (the
         /// person confirmed) overwrites it.
         case fileExists
+        /// Added in 175 (#1268): `session.archive` without `children` of a session with unfinished children (attached, not
+        /// archived, not reported done/failed/handoff); `ProtocolError.children` lists them. Resend with `children`.
+        case hasChildren
+        /// Added in 175 (#1268): `children: archive` where some child would lose work (an unmerged branch, uncommitted
+        /// changes); `ProtocolError.children` lists them with their losses. `forceChildren` archives them anyway.
+        case childrenWouldLoseWork
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {
@@ -568,14 +574,18 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
     public var message: String
     /// Added in 26; only with `code == .versionMismatch`.
     public var mismatch: VersionMismatch?
+    /// Added in 175 (#1268); only with `hasChildren` and `childrenWouldLoseWork`: the children the refusal is about.
+    /// Malformed reads nil.
+    public var children: [ArchiveChild]?
 
-    public init(code: Code, message: String, mismatch: VersionMismatch? = nil) {
+    public init(code: Code, message: String, mismatch: VersionMismatch? = nil, children: [ArchiveChild]? = nil) {
         self.code = code
         self.message = message
         self.mismatch = mismatch
+        self.children = children
     }
 
-    private enum CodingKeys: String, CodingKey { case code, message, mismatch }
+    private enum CodingKeys: String, CodingKey { case code, message, mismatch, children }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -583,6 +593,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         message = try container.decode(String.self, forKey: .message)
         // Tolerant: a malformed or unknown-shaped field never fails the envelope.
         mismatch = (try? container.decodeIfPresent(VersionMismatch.self, forKey: .mismatch)) ?? nil
+        children = (try? container.decodeIfPresent([ArchiveChild].self, forKey: .children)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -590,6 +601,7 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         try container.encode(code, forKey: .code)
         try container.encode(message, forKey: .message)
         try container.encodeIfPresent(mismatch, forKey: .mismatch)
+        try container.encodeIfPresent(children, forKey: .children)
     }
 
     public var description: String { "\(code.rawValue): \(message)" }

@@ -556,6 +556,10 @@ extension WireSurfaceTests {
              "browserTab", "simulators", "simulatorDevice", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
              "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "historySearch", "historyRead", "xcodes", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "diffBlob", "fileListing", "fileContent", "fileSearch", "fileChunk", "editorOpened", "editorEdited", "editorSelections", "previewTab", "accounts", "account",
              "accountLoginURL", "agentCompact", "pairing", "devices", "pushTest", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "vmImage", "providers", "slotSnapshot", "slotTimeline", "slotTimelines", "failure"],
+        175: ["welcome", "project", "projectRemoved", "sidebarLayout", "defaultAccount", "projectTrust", "trustFile", "session", "sessionCreated", "spawnPlan", "spawnPending", "sessionDigests", "sessionSent", "agent", "workspacePreview", "branches", "projectIconImage", "projectIconImported", "projectIconCandidates", "worktreePool", "diskUsage", "diskReclaim", "hostDirectory", "linkPreview",
+             "browserTab", "simulators", "simulatorDevice", "simulatorScreenshot", "simulatorAttached", "simulatorTab", "simulatorUITree", "simulatorFrameImage", "simulatorScreenshotChunk",
+             "browserViewport", "browserMedia", "browserSelection", "browserCdp", "browserSiteGrants", "accepted", "conversation", "history", "historySearch", "historyRead", "xcodes", "taskOutput", "queueTaken", "attachmentUpload", "attachment", "attachmentData", "terminal", "terminalStream", "diffSummary", "diffFile", "diffBlob", "fileListing", "fileContent", "fileSearch", "fileChunk", "editorOpened", "editorEdited", "editorSelections", "previewTab", "accounts", "account",
+             "accountLoginURL", "agentCompact", "pairing", "devices", "pushTest", "remoteStatus", "remoteInterfaces", "invitation", "hostAccess", "vmImage", "providers", "slotSnapshot", "slotTimeline", "slotTimelines", "failure"],
     ]
     static let eventSurfaces: [Int: [String]] = [
         1: ["project.upserted", "session.upserted"],
@@ -842,6 +846,8 @@ extension WireSurfaceTests {
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "session.messageHeld", "session.messageHeld.resolved", "person.approval", "person.approval.resolved", "disk.lowSpace", "disk.lowSpaceState", "disk.usageProgress"],
         174: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "session.removed", "agent.context", "accounts", "usage", "modelCatalog", "slashCommands", "slashCommandUsage", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "vmImage.updated", "daemon.stopping", "daemon.drain",
              "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "session.messageHeld", "session.messageHeld.resolved", "person.approval", "person.approval.resolved", "disk.lowSpace", "disk.lowSpaceState", "disk.usageProgress"],
+        175: ["project.upserted", "project.removed", "sidebar", "accounts.default", "session.upserted", "session.removed", "agent.context", "accounts", "usage", "modelCatalog", "slashCommands", "slashCommandUsage", "providers", "account.loginNeedsCode", "account.loginResult", "pairing.requested", "pairing.result", "devices", "invitation.result", "remote.status", "host.access", "vmImage.updated", "daemon.stopping", "daemon.drain",
+             "host.settings", "browser.tabState", "browser.viewer", "browser.approval", "browser.approval.resolved", "layout.revealed", "session.messageHeld", "session.messageHeld.resolved", "person.approval", "person.approval.resolved", "disk.lowSpace", "disk.lowSpaceState", "disk.usageProgress"],
     ]
     static let envelopeSurfaces: [Int: [String]] = [
         1: ["req", "res", "evt"],
@@ -1018,6 +1024,7 @@ extension WireSurfaceTests {
         172: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "slots.timeline", "files", "file", "editor.ops", "editor.state", "editor.saved", "ports", "simulator", "notification", "browser.media.ended", "nonce"],
         173: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "slots.timeline", "files", "file", "editor.ops", "editor.state", "editor.saved", "ports", "simulator", "notification", "browser.media.ended", "nonce"],
         174: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "slots.timeline", "files", "file", "editor.ops", "editor.state", "editor.saved", "ports", "simulator", "notification", "browser.media.ended", "nonce"],
+        175: ["req", "res", "evt", "stream", "tnote", "diff", "slots", "slots.timeline", "files", "file", "editor.ops", "editor.state", "editor.saved", "ports", "simulator", "notification", "browser.media.ended", "nonce"],
     ]
 
     /// The invited (`Noise_XXpsk0`) handshake's message lengths (`-> id, e, enc(commitment)`, then as XX); pinned from
@@ -1178,6 +1185,7 @@ extension WireSurfaceTests {
         172: [96, 96, 96],
         173: [96, 96, 96],
         174: [96, 96, 96],
+        175: [96, 96, 96],
     ]
 
     /// The cleartext refusal byte a responder sends in place of an invited message 2; pinned from version 20 (#176).
@@ -1337,5 +1345,6 @@ extension WireSurfaceTests {
         172: ["expired": 1, "used": 2, "invalid": 3],
         173: ["expired": 1, "used": 2, "invalid": 3],
         174: ["expired": 1, "used": 2, "invalid": 3],
+        175: ["expired": 1, "used": 2, "invalid": 3],
     ]
 }

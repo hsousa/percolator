@@ -177,7 +177,10 @@ extension SessionManager {
             await notePlanEvent(.started(title: item.title, child: created.session.id, name: created.session.name), for: parentID)
         } catch {
             planLogger.error("Couldn't start a planned session for \(parentID.local, privacy: .public): \(String(describing: error), privacy: .public)")
-            _ = try? await store.updateSession(parentID, durable: true) { session in session.plan?.items.removeAll { $0.id == item.id } }
+            // An archive under way (#1268) may still be refused: the approved item stays for a later `session.spawn`.
+            if !Self.keepsPlanItem(after: error) {
+                _ = try? await store.updateSession(parentID, durable: true) { session in session.plan?.items.removeAll { $0.id == item.id } }
+            }
             let reason = (error as? ProtocolError)?.message ?? String(describing: error)
             await notePlanEvent(.startFailed(title: item.title, reason: reason), for: parentID)
         }

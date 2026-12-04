@@ -9,6 +9,8 @@ struct ChildEvent: Equatable, Sendable {
         case needsYou(tool: String?, detail: String?)
         case crashed(String?)
         case detached
+        /// The person archived it (#1268).
+        case archived
         /// About the parent's own spawn plan (#1069, ADR 0032), not one child.
         case plan(PlanKind)
     }
@@ -57,6 +59,7 @@ struct ChildEvent: Equatable, Sendable {
             let why = message.map(Self.quoted) ?? ""
             return why.isEmpty ? "\(name) crashed" : "\(name) crashed: \(why)"
         case .detached: return "\(name) was detached by you"
+        case .archived: return "\(name) was archived"
         case let .plan(kind): return Self.planLine(kind)
         }
     }

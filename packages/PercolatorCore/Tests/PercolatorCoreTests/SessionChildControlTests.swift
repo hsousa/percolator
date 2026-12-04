@@ -28,8 +28,9 @@ import PercolatorProtocol
         rig.f.temp.remove()
     }
 
+    /// `children: keep` (#1268): the parent's archive detaches its children instead of asking.
     private func archive(_ id: SessionID, force: Bool = false) -> SessionArchiveParams {
-        SessionArchiveParams(sessionID: id, removeWorktree: false, force: force)
+        SessionArchiveParams(sessionID: id, removeWorktree: false, force: force, children: .keep)
     }
 
     // MARK: stop

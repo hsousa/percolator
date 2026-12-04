@@ -240,7 +240,7 @@ public struct RequestHandler: RequestHandling {
             case .sessionPreviewWorkspace(let params):
                 return .workspacePreview(try await manager.previewWorkspace(params))
             case .sessionArchive(let params):
-                return .session(try await manager.archiveSession(params))
+                return .session(try await manager.archiveSession(params, byTool: isTool))
             case .sessionUnarchive(let target):
                 return .session(try await manager.unarchiveSession(target))
             case .layoutApply(let params): return .session(try await manager.applyLayout(params))
@@ -490,8 +490,9 @@ public struct RequestHandler: RequestHandling {
             // `session_stop` (#702): a child this session created, still attached.
             return await store.session(target.sessionID)?.parentID == scope.sessionID
         case .sessionArchive(let params):
-            // `session_archive` (#702): the same children, never forced and never stopping work (`session_stop` first).
-            guard !params.force, params.stopWork != true else { return false }
+            // `session_archive` (#702): the same children, never forced and never stopping work (`session_stop` first), and
+            // never archiving or forcing their children (#1268; depth 1: they have none).
+            guard !params.force, params.stopWork != true, params.children != .archive, params.forceChildren != true else { return false }
             return await store.session(params.sessionID)?.parentID == scope.sessionID
         case .sessionSpawn(let params):
             // `session_create` (#699): spawned from its own session only (the daemon refuses a child, asks the person).

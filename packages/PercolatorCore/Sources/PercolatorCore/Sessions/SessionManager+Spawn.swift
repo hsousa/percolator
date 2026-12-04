@@ -151,7 +151,11 @@ extension SessionManager {
     func reserveChildSlot(of parent: Session) async throws {
         let cap: Int
         if let project = await store.project(parent.projectID) { cap = await configs.config(for: project).maxLiveChildren } else { cap = LiveChildrenCap.defaultValue }
+        if await store.session(parent.id)?.status == .archived { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
         let live = await liveChildren(of: parent.id) + startingChildren[parent.id, default: 0]
+        // Checked again with no await before the increment (#1268): an archive that began after `spawningParent` sees this
+        // reservation or refuses it here.
+        guard !archivingSessions.contains(parent.id) else { throw Self.beingArchived }
         guard live < cap else {
             throw ProtocolError(
                 code: .invalidRequest,
@@ -168,14 +172,7 @@ extension SessionManager {
 
     /// Children that count against the cap (ADR 0032).
     func liveChildren(of parent: SessionID) async -> Int {
-        await store.children(of: parent).filter { child in
-            guard child.status != .archived else { return false }
-            switch child.outcome?.state {
-            // A hand-off (#1120) finished the child's part: the person acts next, not the child.
-            case .done, .failed, .handoff: return false
-            case .blocked, nil: return true
-            }
-        }.count
+        await store.children(of: parent).filter(Self.isUnfinished).count
     }
 
     /// The daemon-worded line appended to a child's first prompt (#943): the parent's authorisation at creation, so the child
@@ -206,7 +203,7 @@ extension SessionManager {
     }
 
     /// The parent was archived (#702): its children stop being its own (`parentID` nil, saved at once, published as
-    /// `session.upserted`) and keep running. Nobody hears of it: the parent is archived, and its pending events and plan
+    /// `session.upserted`) and keep running (`children: keep`, or none unfinished; `archive` archived them first, #1268). Nobody hears of it: the parent is archived, and its pending events and plan
     /// went with it.
     func detachChildren(of parent: SessionID) async {
         for child in await store.children(of: parent) {
@@ -218,6 +215,7 @@ extension SessionManager {
     func spawningParent(_ id: SessionID) async throws -> Session {
         guard let parent = await store.session(id) else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
         guard parent.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "The session is archived") }
+        guard !archivingSessions.contains(id) else { throw Self.beingArchived }
         guard parent.parentID == nil else {
             throw ProtocolError(code: .permissionDenied, message: "A session created by another session can't create sessions itself")
         }

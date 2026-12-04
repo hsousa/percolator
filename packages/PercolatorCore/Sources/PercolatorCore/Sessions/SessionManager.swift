@@ -126,6 +126,9 @@ public actor SessionManager {
     var retiredSlotPaths: Set<String> = []
     /// Children being created per parent (#1069): counted with the live ones so concurrent spawns can't pass the cap.
     var startingChildren: [SessionID: Int] = [:]
+    /// Sessions whose archive is under way (#1268): `spawningParent` refuses them, so no child starts while their
+    /// children are asked about.
+    var archivingSessions: Set<SessionID> = []
     /// Test seam: runs in `removeProject` right before it waits for the project's pending cleanups.
     var beforeWorktreeCleanupWait: (@Sendable () async -> Void)?
     /// Applies `disk.disposable` (#801, `+DisposableSweep`).
@@ -577,26 +580,52 @@ public actor SessionManager {
         }
     }
 
-    public func archiveSession(_ params: SessionArchiveParams) async throws -> Session {
-        let archived = try await archive(params)
+    /// `session.archive`. `byTool`: the parent's own tool archiving its child (#702), which never tells that parent; a
+    /// child archived by the person does (#1268, `noteChildArchived`).
+    public func archiveSession(_ params: SessionArchiveParams, byTool: Bool = false) async throws -> Session {
+        try await archiveSession(params, tellsParent: !byTool)
+    }
+
+    func archiveSession(_ params: SessionArchiveParams, tellsParent: Bool) async throws -> Session {
+        let committed = Flag()
+        let archived = try await archive(params, committed: committed)
         // A name still being generated would be dropped anyway (an archived session isn't renamed): stop spending on it.
         if archived.status == .archived {
             await namer?.cancel(session: archived.id)
             dropChildEvents(of: archived.id)
             await detachChildren(of: archived.id)
             dropMessages(of: archived.id)
+            if tellsParent, committed.value, let parent = archived.parentID { await noteChildArchived(archived.id, from: parent) }
         }
         return archived
     }
 
+    /// The running-work refusals of an archive without `force`/`stopWork`: `workRunning` for `ifIdle` (#836), else
+    /// `sessionBusy` while an agent works. Read-only.
+    func checkRunningWork(_ session: Session, params: SessionArchiveParams) async throws {
+        // A working agent is never killed by a plain archive; `force` (which also discards changes) or `stopWork` (#836)
+        // is the explicit way to stop its turn.
+        guard !params.force, params.stopWork != true else { return }
+        if params.ifIdle == true {
+            // `ifIdle` (#836): a client archiving without asking. Running work makes it ask first: a working agent, an
+            // agent's background task (a build or test run outliving its turn), a job in a terminal.
+            if let running = await runningWork(in: session) {
+                throw ProtocolError(code: .workRunning, message: "\(running) in \(session.name) is still running.")
+            }
+        } else if await agents.isBusy(session.agents.map(\.id)) {
+            throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
+        }
+    }
+
     /// What an `ifIdle` archive would cut short (#836), named for the refusal; nil when nothing runs.
-    private func runningWork(in session: Session) async -> String? {
+    func runningWork(in session: Session) async -> String? {
         if await agents.isBusy(session.agents.map(\.id)) { return "The agent's turn" }
         if session.agents.contains(where: { ($0.runningTasks ?? 0) > 0 }) { return "A background task" }
         return await terminals.runningJobs(session.terminals.map(\.id)).first.map { "\($0.name)'s job" }
     }
 
-    private func archive(_ params: SessionArchiveParams) async throws -> Session {
+    /// `committed` is set when this call archived the session (not one that found it archived already).
+    private func archive(_ params: SessionArchiveParams, committed didCommit: Flag) async throws -> Session {
         guard await store.session(params.sessionID) != nil else {
             throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
         }
@@ -609,19 +638,13 @@ public actor SessionManager {
         // Already archived: nothing to do, and no git checks that could fail on a gone worktree.
         if session.status == .archived { return session }
         let agentIDs = session.agents.map(\.id)
-        // A working agent is never killed by a plain archive; `force` (which also discards changes) or `stopWork` (#836)
-        // is the explicit way to stop its turn.
-        if !params.force, params.stopWork != true {
-            if params.ifIdle == true {
-                // `ifIdle` (#836): a client archiving without asking. Running work makes it ask first: a working agent, an
-                // agent's background task (a build or test run outliving its turn), a job in a terminal.
-                if let running = await runningWork(in: session) {
-                    throw ProtocolError(code: .workRunning, message: "\(running) in \(session.name) is still running.")
-                }
-            } else if await agents.isBusy(agentIDs) {
-                throw ProtocolError(code: .sessionBusy, message: "\(session.name)'s agent is working; interrupt it first or force-archive.")
-            }
-        }
+        // Marked before its children are read (#1268): no spawn or planned child starts while it is being archived.
+        archivingSessions.insert(session.id)
+        defer { archivingSessions.remove(session.id) }
+        var params = params
+        // Children archived: the person passed the running-work question already; work started since is stopped, not asked about.
+        if try await settleChildren(of: session, project: project, params: params) { params.stopWork = true }
+        try await checkRunningWork(session, params: params)
         // Trashed (#606): prune, branch delete and the deletion run after the reply, also when the commit below throws
         // (the folder is gone either way).
         var pendingCleanup: WorktreeCleanup?
@@ -708,12 +731,15 @@ public actor SessionManager {
             $0.unread = false
             // An archived session is never renamed again, and unarchive must not bring a re-title back (#303).
             $0.retitle = nil
+            // Its plan ends with it (#1268): nothing pending is answered, no implicit item starts, unarchive starts without one.
+            $0.plan = nil
             // Its tasks ended with its agents, and the archived session is never updated again to say so.
             for index in $0.agents.indices {
                 $0.agents[index].runningTasks = nil
             }
         }
         committed = true
+        didCommit.value = true
         // Only once committed is the slot free to take; the pool's cap applies from here.
         if let released {
             markSlotReleased(released, in: session.projectID)

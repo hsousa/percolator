@@ -119,7 +119,8 @@ import PercolatorProtocol
         await store.stop()
     }
 
-    /// #749: the apps never ask the daemon to remove the worktree; `force` passes through.
+    /// #749: the apps never ask the daemon to remove the worktree; `force` passes through. #1268: their children are kept
+    /// (detached) until the apps present `ArchiveFlow`'s questions.
     @Test(.timeLimit(.minutes(1)))
     func archiveSessionNeverAsksForTheWorktreesRemoval() async throws {
         let session = Fixtures.session("live", in: Fixtures.project())
@@ -131,7 +132,7 @@ import PercolatorProtocol
             return .failure(ProtocolError(code: .invalidRequest, message: "unexpected"))
         }
         #expect(try await store.archiveSession(session.id, force: true) == archived)
-        #expect(link.intents == [.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true))])
+        #expect(link.intents == [.sessionArchive(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: true, children: .keep))])
         await store.stop()
     }
 

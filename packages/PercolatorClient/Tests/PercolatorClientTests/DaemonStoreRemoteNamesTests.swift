@@ -46,6 +46,22 @@ import PercolatorProtocol
         store.sidebar.entries.compactMap { if case .group(let group) = $0 { group.name } else { nil } }
     }
 
+    /// #1268: an archive refusal names the children; a remote's names are cleaned before an alert shows them.
+    @Test func aRemoteArchiveRefusalsChildNamesAreCleaned() async {
+        let (welcome, _, session) = Self.hostileWelcome()
+        let child = ArchiveChild(sessionID: session.id, name: Self.hostile, losses: [.uncommitted])
+        let refusal = ProtocolError(code: .childrenWouldLoseWork, message: "m", children: [child])
+        for cleans in [true, false] {
+            let (store, _) = await connected(welcome, cleans: cleans) { _ in .failure(refusal) }
+            let error = await #expect(throws: ProtocolError.self) {
+                try await store.archiveSession(SessionArchiveParams(sessionID: session.id, removeWorktree: false, force: false))
+            }
+            #expect(error?.children?.map(\.name) == [cleans ? "Evil" : Self.hostile])
+            #expect(error?.children?.first?.losses == [.uncommitted] && error?.code == .childrenWouldLoseWork)
+            await store.stop()
+        }
+    }
+
     @Test func aRemoteWelcomesNamesAreCleaned() async {
         let (welcome, project, session) = Self.hostileWelcome()
         let (store, _) = await connected(welcome)

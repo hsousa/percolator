@@ -9,7 +9,7 @@ private let childEventLogger = Logger(subsystem: "dev.percolator.daemon", catego
 /// Events wait in memory per parent (lost with the daemon: the children's outcomes and requests stay on their sessions).
 /// While the parent's agent runs a turn they accumulate and go out as one turn once it settles successfully; after an
 /// unsuccessful end (a stop, a failure) they wait for the next event or settle. An archived parent drops them; an event
-/// about a child no longer parented by it (detached, archived-away) is dropped at delivery, except the detach notice itself.
+/// about a child no longer parented by it (detached, archived-away) is dropped at delivery, except the detach and archive notices.
 extension SessionManager {
     /// Makes the supervisor tell this manager when a child's agent needs the person or crashes. Call once, with `installQueueHooks`.
     func installChildEventHooks() async {
@@ -44,6 +44,13 @@ extension SessionManager {
     func noteChildDetached(_ child: SessionID, from parent: SessionID) async {
         guard let session = await store.session(child), let parentSession = await store.session(parent), parentSession.status != .archived else { return }
         append(ChildEvent(child: child, childName: session.name, kind: .detached), to: parent)
+        await deliverChildEvents(to: parent)
+    }
+
+    /// The person archived `child` (#1268; not `parent`'s own tool): the parent hears it once, also when it was its last.
+    func noteChildArchived(_ child: SessionID, from parent: SessionID) async {
+        guard let session = await store.session(child), let parentSession = await store.session(parent), parentSession.status != .archived else { return }
+        append(ChildEvent(child: child, childName: session.name, kind: .archived), to: parent)
         await deliverChildEvents(to: parent)
     }
 
@@ -87,6 +94,7 @@ extension SessionManager {
         var events: [ChildEvent] = []
         for event in childEvents.removeValue(forKey: parent) ?? [] {
             if case .detached = event.kind { events.append(event); continue }
+            if case .archived = event.kind { events.append(event); continue }
             if event.isAboutPlan { events.append(event); continue }
             if let child = event.child, await store.session(child)?.parentID == parent { events.append(event) }
         }

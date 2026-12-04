@@ -478,6 +478,8 @@ public final class DaemonServer: @unchecked Sendable {
         var toolScope: ToolScope?, toolToken = ""
         // The hello's client kind: `client.activity` and an iOS prompt feed the away gate by it (#1127).
         var clientKind: ClientKind?
+        // The hello's protocol: a request from an older peer is read as it meant it (`asMeant`).
+        var peerVersion = ProtocolVersion.current
         var frames = frames
         var replay = replay
         defer {
@@ -654,6 +656,7 @@ public final class DaemonServer: @unchecked Sendable {
                             welcomed = true
                             (toolScope, toolToken) = (scope, token ?? "")
                             clientKind = hello.clientKind
+                            peerVersion = hello.protocolVersion
                             let tokens = served.toolTokens, trace = served.trace
                             forwarding = Task {
                                 // To this connection alone, before the live stream (it dedupes a repeat by id).
@@ -710,6 +713,7 @@ public final class DaemonServer: @unchecked Sendable {
                         try await send(.failure(ProtocolError(code: .invalidRequest, message: "hello required")), id: id, on: connection)
                         continue
                     }
+                    request = Self.asMeant(request, peerVersion: peerVersion)
                     if let toolScope, await served.toolTokens?.scope(for: toolToken) != toolScope {
                         try await send(.failure(ToolScope.revoked), id: id, on: connection)
                         throw ToolScope.revoked

@@ -46,6 +46,17 @@ enum RemoteNames {
         }
     }
 
+    /// #1268: an archive refusal's children are named in the alert.
+    static func clean(_ error: ProtocolError) -> ProtocolError {
+        var error = error
+        error.children = error.children?.map { child in
+            var child = child
+            child.name = DeviceName.cleaned(child.name)
+            return child
+        }
+        return error
+    }
+
     static func clean(_ note: HostNotification) -> HostNotification {
         HostNotification(
             id: note.id, sessionID: note.sessionID, kind: note.kind, approval: note.approval, limitKind: note.limitKind,

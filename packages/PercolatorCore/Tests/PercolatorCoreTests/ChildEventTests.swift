@@ -191,10 +191,44 @@ import PercolatorProtocol
 
     // MARK: Archive
 
+    @Test func thePersonArchivingAChildTellsTheParent() async throws {
+        let rig = try await rig(parentScript: idleParent())
+        defer { Task { await stop(rig) } }
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.child.id, removeWorktree: false, force: false))
+        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "was archived"))
+        #expect(line.contains("fix-a"))
+        // Archiving it again tells nothing new.
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.child.id, removeWorktree: false, force: false))
+        #expect(await rig.f.manager.pendingChildEventCount(for: rig.parent.id) == 0)
+    }
+
+    @Test func theParentsOwnToolArchivingItsChildTellsItNothing() async throws {
+        let rig = try await rig(parentScript: idleParent())
+        defer { Task { await stop(rig) } }
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.child.id, removeWorktree: false, force: false), byTool: true)
+        #expect(await rig.f.manager.pendingChildEventCount(for: rig.parent.id) == 0)
+        #expect(await staysFalse(for: .milliseconds(200)) { !rig.f.fake.userLines().isEmpty })
+    }
+
+    @Test func theArchiveNoticeSurvivesALaterDetach() async throws {
+        let rig = try await rig(parentScript: [
+            "#await", FakeLine.initialize(), FakeLine.text("working", messageID: "msg_1"), "#touch busy", "#waitfile go", FakeLine.result("working"),
+            "#await", FakeLine.text("ok", messageID: "msg_2"), FakeLine.result("ok"),
+        ])
+        defer { Task { await stop(rig) } }
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.parent.agents[0].id, text: "start"))
+        #expect(await rig.f.fake.reached("busy"))
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.child.id, removeWorktree: false, force: false))
+        _ = try await rig.f.store.updateSession(rig.child.id) { $0.parentID = nil }
+        try rig.f.fake.touch("go")
+        let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "was archived"))
+        #expect(line.contains("fix-a"))
+    }
+
     @Test func nothingIsDeliveredAfterTheParentIsArchived() async throws {
         let rig = try await rig(parentScript: idleParent())
         defer { Task { await stop(rig) } }
-        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.parent.id, removeWorktree: false, force: false))
+        _ = try await rig.f.manager.archiveSession(SessionArchiveParams(sessionID: rig.parent.id, removeWorktree: false, force: false, children: .keep))
         try await report(rig)
         #expect(await rig.f.manager.pendingChildEventCount(for: rig.parent.id) == 0)
         #expect(await staysFalse(for: .milliseconds(200)) { !rig.f.fake.userLines().isEmpty })

@@ -133,6 +133,9 @@ final class HubSubscriber<Element: Sendable>: Sendable {
 
     var isEnded: Bool { ended.load(ordering: .acquiring) }
 
+    /// Deliveries queued and not yet read (what `capacity` bounds).
+    var pending: Int { queue.withLock { $0.weight } }
+
     func deliver(_ element: Element) -> Delivery {
         if isEnded { return .ended }
         let (delivery, waiter): (Delivery, CheckedContinuation<Element?, Never>?) = queue.withLock { queue in

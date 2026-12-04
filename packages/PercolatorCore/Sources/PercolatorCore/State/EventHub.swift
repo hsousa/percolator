@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PercolatorProtocol
 import Synchronization
 
@@ -10,7 +11,12 @@ public final class EventHub: Sendable {
         var subscribers: [UUID: HubSubscriber<SequencedEvent>] = [:]
         /// Connections' forwarding loops (`subscribeShared`): one `SharedEvent` per event for all of them.
         var sharedSubscribers: [UUID: HubSubscriber<SharedEvent>] = [:]
+        /// What the overflow log calls each shared subscriber (its connection, #1257).
+        var labels: [UUID: String] = [:]
     }
+
+    /// What a subscriber's overflow is logged as when it has no label.
+    public static let unnamed = "unnamed subscriber"
 
     private let state = Mutex(State())
 
@@ -69,7 +75,21 @@ barrier: { coalescingBarrier($0.sequenced.event) })
     /// a remembered seq with this epoch before trusting it.
     public let epoch = UUID().uuidString
 
-    public init() {}
+    /// Told the label and pending count of each subscriber cut off as overflowed (#1257).
+    typealias OverflowSink = @Sendable (_ label: String, _ pending: Int) -> Void
+
+    /// Logs it (`links`, notice): the connection's close line says why it ended, this how far behind it was.
+    static let logOverflow: OverflowSink = { label, pending in
+        LinkTrace.logger.notice("\(label, privacy: .public): event subscription overflowed with \(pending, privacy: .public) events pending")
+    }
+
+    private let overflowed: OverflowSink
+
+    public convenience init() { self.init(overflowed: EventHub.logOverflow) }
+
+    init(overflowed: @escaping OverflowSink) {
+        self.overflowed = overflowed
+    }
 
     /// Seq of the most recently published event (0 before any).
     public var lastSeq: UInt64 {
@@ -96,12 +116,16 @@ barrier: { coalescingBarrier($0.sequenced.event) })
 
     /// For a connection's forwarding loop (#630): the same events as `subscribe`, each as one `SharedEvent` every such
     /// subscriber shares, so its frame is encoded once per form however many connections send it.
-    public func subscribeShared(capacity: Int = EventHub.defaultCapacity) -> AsyncStream<SharedEvent> {
+    /// `label` names the subscriber in the overflow log (`LinkTrace.label`).
+    public func subscribeShared(capacity: Int = EventHub.defaultCapacity, label: String = EventHub.unnamed) -> AsyncStream<SharedEvent> {
         precondition(capacity > 0, "capacity must be positive")
         let (subscriber, stream) = HubSubscriber<SharedEvent>.make(capacity: capacity, coalescing: Self.sharedCoalescing)
         state.withLock { state in
             state.sharedSubscribers = state.sharedSubscribers.filter { !$0.value.isEnded }
-            state.sharedSubscribers[UUID()] = subscriber
+            state.labels = state.labels.filter { state.sharedSubscribers[$0.key] != nil }
+            let id = UUID()
+            state.sharedSubscribers[id] = subscriber
+            state.labels[id] = label
         }
         return stream
     }
@@ -116,31 +140,34 @@ barrier: { coalescingBarrier($0.sequenced.event) })
             let sequenced = SequencedEvent(seq: state.lastSeq, event: event)
             let overflowed = Self.deliver(sequenced, to: &state.subscribers)
             let shared = state.sharedSubscribers.isEmpty ? [] : Self.deliver(SharedEvent(sequenced), to: &state.sharedSubscribers)
-            return (sequenced, overflowed, shared)
+            let labelled = shared.map { (id, subscriber) in (subscriber, state.labels.removeValue(forKey: id) ?? Self.unnamed) }
+            return (sequenced, overflowed, labelled)
         }
         // Coalescing left no room: the client sees its stream end, gets disconnected, and resyncs on reconnect.
-        for subscriber in overflowed {
+        for (_, subscriber) in overflowed {
+            self.overflowed(Self.unnamed, subscriber.pending)
             subscriber.finish()
         }
-        for subscriber in sharedOverflowed {
+        for (subscriber, label) in sharedOverflowed {
+            self.overflowed(label, subscriber.pending)
             subscriber.finish()
         }
         return sequenced
     }
 
-    /// Yields `element` to each subscriber, dropping ended and overflowed ones; returns the overflowed (to finish outside
-    /// the lock).
+    /// Yields `element` to each subscriber, dropping ended and overflowed ones; returns the overflowed (to report and finish
+    /// outside the lock).
     private static func deliver<Element>(
         _ element: Element, to subscribers: inout [UUID: HubSubscriber<Element>]
-    ) -> [HubSubscriber<Element>] {
-        var overflowed: [HubSubscriber<Element>] = []
+    ) -> [(UUID, HubSubscriber<Element>)] {
+        var overflowed: [(UUID, HubSubscriber<Element>)] = []
         for (id, subscriber) in subscribers {
             switch subscriber.deliver(element) {
             case .delivered: break
             case .ended: subscribers[id] = nil
             case .overflowed:
                 subscribers[id] = nil
-                overflowed.append(subscriber)
+                overflowed.append((id, subscriber))
             }
         }
         return overflowed

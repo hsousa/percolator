@@ -45,6 +45,8 @@ extension DaemonServer {
         let deviceID: @Sendable () -> String?
         /// Marks the connection backgrounded (true) or not (#1196): see `DaemonServer.setBackgrounded`.
         let backgrounded: @Sendable (Bool) -> Void
+        /// This link's lifecycle in the persisted log (#1257).
+        var trace: LinkTrace?
         /// The local peer's pid read at accept, for the log only (#561); nil for remote or adopted connections.
         var peerPID: Int32?
     }
@@ -236,7 +238,7 @@ extension DaemonServer {
             secure.cancel()
             return
         }
-        let deadline = ConnectionDeadline(clock: remote.clock, connection: secure)
+        let deadline = ConnectionDeadline(clock: remote.clock, connection: TracedTransport(secure, trace: served.trace, end: .helloTimeout))
         deadline.arm(remote.helloTimeout)
         defer { deadline.close() }
         var frames = secure.frames.makeAsyncIterator()
@@ -265,6 +267,7 @@ extension DaemonServer {
         }
         // Known and admitted: the transport's pending caps (message size, unread bytes) lift (#525).
         secure.admit()
+        served.trace?.admitted(device)
         await remote.devices.touch(id: device.id, at: Date())
         // Admitted (recorded on the connection, counted by the limiter): local clients see it connected, with its
         // `lastSeen`. Its end is published by `adopt` once the connection is unregistered.

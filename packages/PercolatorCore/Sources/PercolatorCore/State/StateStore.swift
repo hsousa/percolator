@@ -553,9 +553,10 @@ public actor StateStore {
     @discardableResult
     public func setSettings(_ id: ProjectID, _ settings: ProjectSettings?) -> Bool {
         guard var project = projectsByID[id], project.settings != settings else { return false }
+        let current = project
         project.settings = settings
         projectsByID[id] = project
-        publish(.projectUpserted(project))
+        publishProject(project, was: current)
         return true
     }
 
@@ -564,9 +565,10 @@ public actor StateStore {
     @discardableResult
     public func setWorktreePool(_ id: ProjectID, _ counts: WorktreePoolCounts?) -> Bool {
         guard var project = projectsByID[id], project.worktreePool != counts else { return false }
+        let current = project
         project.worktreePool = counts
         projectsByID[id] = project
-        publish(.projectUpserted(project))
+        publishProject(project, was: current)
         return true
     }
 
@@ -579,7 +581,7 @@ public actor StateStore {
         }
         let project = make()
         try save(project)
-        publish(.projectUpserted(project))
+        publishProject(project, was: nil)
         publishSidebarIfChanged()
         return project
     }
@@ -595,7 +597,7 @@ public actor StateStore {
         updated.worktreePool = current.worktreePool
         guard updated != current else { return current }
         try save(updated)
-        publish(.projectUpserted(updated))
+        publishProject(updated, was: current)
         publishSidebarIfChanged()
         return updated
     }
@@ -670,7 +672,7 @@ public actor StateStore {
         updated.settings = settings
         guard persisted || settings != current.settings else { return false }
         projectsByID[id] = updated
-        publish(.projectUpserted(updated))
+        publishProject(updated, was: current)
         if persisted { publishSidebarIfChanged() }
         return true
     }
@@ -1158,6 +1160,12 @@ public actor StateStore {
             Perf.daemon.emitEvent(Perf.Name.sessionUpserted, "\(cause, privacy: .public)")
         }
         hub.publish(.sessionUpserted(session))
+    }
+
+    /// Every `project.upserted` goes out here, logged with what changed since `old` (#1257).
+    private func publishProject(_ project: Project, was old: Project?) {
+        ProjectUpsertLog.log(from: old, to: project)
+        publish(.projectUpserted(project))
     }
 
     /// Every event but `session.upserted` goes out here: the held upserts of the sessions it is about first, so it never

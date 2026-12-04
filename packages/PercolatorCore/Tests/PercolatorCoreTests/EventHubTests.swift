@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 import PercolatorProtocol
 @testable import PercolatorCore
 
@@ -44,6 +45,20 @@ import PercolatorProtocol
         #expect(await iterator.next()?.seq == 2)
         #expect(await iterator.next() == nil)
         #expect(hub.subscriberCount == 0)
+    }
+
+    /// #1257: a connection's cut-off subscription is reported with its label and how many events it had pending; one cut
+    /// off from `subscribe` (no label) is reported too.
+    @Test func anOverflowReportsTheSubscribersLabelAndPendingCount() async {
+        let reports = Mutex<[String]>([])
+        let hub = EventHub(overflowed: { label, pending in reports.withLock { $0.append("\(label) \(pending)") } })
+        let shared = hub.subscribeShared(capacity: 2, label: "link 1a2b3c4d")
+        let plain = hub.subscribe(capacity: 3)
+        for _ in 0 ..< 4 {
+            hub.publish(.projectUpserted(Self.project))
+        }
+        #expect(reports.withLock { $0 } == ["link 1a2b3c4d 2", "unnamed subscriber 3"])
+        withExtendedLifetime((shared, plain)) {}
     }
 
     static func session(_ local: String, name: String) -> Session {

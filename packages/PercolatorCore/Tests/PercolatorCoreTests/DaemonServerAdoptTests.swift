@@ -35,6 +35,22 @@ import PercolatorProtocol
         await server.stop()
     }
 
+    /// #1257: a link the daemon closes as it stops says so, not that its peer hung up.
+    @Test func stoppingLogsEachLinksCloseAsDaemonStopping() async throws {
+        let temp = try TempDir()
+        let lines = LinkLines()
+        let server = DaemonServer(socketPath: temp.url.appending(path: "d.sock"), handler: GatedHandler(), hub: EventHub(), linkSink: lines.sink)
+        let (clientEnd, serverEnd) = LoopbackTransport.pair()
+        server.adopt(serverEnd)
+        var frames = clientEnd.frames.makeAsyncIterator()
+        try await clientEnd.send(hello())
+        _ = try #require(try await frames.next())
+
+        await server.stop()
+        #expect(lines.all.first?.hasSuffix("]: accepted") == true)
+        #expect(lines.last?.hasSuffix("]: closed: daemon stopping") == true)
+    }
+
     @Test func adoptAfterStopCancelsWithoutServing() async throws {
         let (server, _) = try makeServer()
         await server.stop()

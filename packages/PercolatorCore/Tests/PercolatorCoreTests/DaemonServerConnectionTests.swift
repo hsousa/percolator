@@ -10,22 +10,50 @@ private final class ScriptedTransport: FrameTransport, Sendable {
     let frames: AsyncThrowingStream<Frame, any Error>
     private let feed: AsyncThrowingStream<Frame, any Error>.Continuation
     private let failing: @Sendable (Frame) -> Bool
+    private let holding: @Sendable (Frame) -> Bool
     private struct State {
         var sent: [Frame] = []
         var cancels = 0
+        /// Sends `holding` matched, parked until `releaseHeld()`.
+        var held: [CheckedContinuation<Void, Never>] = []
+        var releasedHeld = false
     }
     private let state = Mutex(State())
 
-    init(failing: @escaping @Sendable (Frame) -> Bool = { _ in false }) {
+    /// `holding`: sends that wait for `releaseHeld()` (a peer that stopped reading).
+    init(failing: @escaping @Sendable (Frame) -> Bool = { _ in false }, holding: @escaping @Sendable (Frame) -> Bool = { _ in false }) {
         (frames, feed) = AsyncThrowingStream.makeStream(of: Frame.self)
         self.failing = failing
+        self.holding = holding
     }
 
     func start() async throws {}
 
     func send(_ frame: Frame) async throws {
         if failing(frame) { throw POSIXError(.EPIPE) }
+        if holding(frame) {
+            await withCheckedContinuation { continuation in
+                let parked = state.withLock { state in
+                    guard !state.releasedHeld else { return false }
+                    state.held.append(continuation)
+                    return true
+                }
+                if !parked { continuation.resume() }
+            }
+        }
         state.withLock { $0.sent.append(frame) }
+    }
+
+    var heldCount: Int { state.withLock { $0.held.count } }
+
+    /// Lets every held send (and every later one) through.
+    func releaseHeld() {
+        let held = state.withLock { state in
+            state.releasedHeld = true
+            defer { state.held = [] }
+            return state.held
+        }
+        for continuation in held { continuation.resume() }
     }
 
     func cancel() {
@@ -117,16 +145,28 @@ private actor HoldingHandler: RequestHandling {
     }
 }
 
+/// Welcomes like `HoldingHandler` and has one notice to replay after the welcome.
+private struct NoticingHandler: RequestHandling {
+    func handle(_ request: Request) async -> Response { await HoldingHandler().handle(request) }
+    func pendingNotices(scope: ToolScope?) async -> [Event] { [.projectRemoved(ProjectRemoved(projectID: ProjectID(host: HostID(rawValue: "t"), local: "p")))] }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct DaemonServerConnectionTests {
     private static let archive = Request.sessionArchive(SessionArchiveParams(sessionID: SessionID(host: HostID(rawValue: "t"), local: "s"), removeWorktree: false, force: false))
 
-    private static func serve(_ transport: ScriptedTransport, handler: any RequestHandling, hub: EventHub = EventHub()) -> Task<Void, Never> {
+    private static func serve(
+        _ transport: ScriptedTransport, handler: any RequestHandling, hub: EventHub = EventHub(), trace: LinkTrace? = nil
+    ) -> Task<Void, Never> {
         Task {
             await DaemonServer.serve(
                 transport, handler: handler, hub: hub, conversations: nil,
-                gate: VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current)
+                gate: VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current), trace: trace
             )
         }
+    }
+
+    private static func trace(_ lines: LinkLines, peer: PeerProcess? = nil) -> LinkTrace {
+        LinkTrace(connection: UUID(), kind: .local, peer: peer, sink: lines.sink)
     }
 
     private static func welcome(_ transport: ScriptedTransport) async throws {
@@ -151,6 +191,88 @@ private actor HoldingHandler: RequestHandling {
         hub.publish(.projectUpserted(project))
         // Only a cancel ends the frames here, so `serve` returning means the failed send cancelled the connection.
         #expect(await untilCancelled(serving) != nil)
+    }
+
+    /// #1257: the close names the failed event send, not the cancel it caused.
+    @Test func anEventSendFailureIsTheLoggedCloseReason() async throws {
+        let transport = ScriptedTransport(failing: ScriptedTransport.isEvent)
+        let hub = EventHub()
+        let lines = LinkLines()
+        let serving = Self.serve(transport, handler: HoldingHandler(), hub: hub, trace: Self.trace(lines))
+        try await Self.welcome(transport)
+        hub.publish(.projectUpserted(Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)))
+        #expect(await untilCancelled(serving) != nil)
+        #expect(lines.last?.hasSuffix("closed: dropped: an event send failed (peer gone or stuck)") == true)
+    }
+
+    /// #1257: a notice replayed after the welcome that can't be sent closes the link as a failed event send.
+    @Test func aFailedCatchUpSendIsTheLoggedCloseReason() async throws {
+        let transport = ScriptedTransport(failing: ScriptedTransport.isEvent)
+        let lines = LinkLines()
+        let serving = Self.serve(transport, handler: NoticingHandler(), trace: Self.trace(lines))
+        try await Self.welcome(transport)
+        #expect(await untilCancelled(serving) != nil)
+        #expect(lines.last?.hasSuffix("closed: dropped: an event send failed (peer gone or stuck)") == true)
+    }
+
+    /// #1257: a link logs its accept, hello (client kind, protocol version), the welcome's snapshot summary and, when the
+    /// client hangs up, its close; every line names the peer.
+    @Test func aServedLinkLogsItsLifecycle() async throws {
+        let transport = ScriptedTransport()
+        let lines = LinkLines()
+        let trace = Self.trace(lines, peer: PeerProcess(pid: 42, startTime: nil))
+        let serving = Self.serve(transport, handler: HoldingHandler(), trace: trace)
+        try await Self.welcome(transport)
+        // Refused: it neither logs nor relabels the link.
+        try transport.receive(2, .hello(Hello(protocolVersion: 1, clientKind: .cli)))
+        #expect(await waitFor { transport.responses[2] != nil })
+        transport.disconnect()
+        #expect(await untilCancelled(serving) != nil)
+
+        let peer = "\(trace.label) [local pid 42 test v\(ProtocolVersion.current)]"
+        #expect(lines.all == [
+            "\(trace.label) [local pid 42]: accepted",
+            "\(peer): hello",
+            "\(peer): welcome seq 0: 0 projects, 0 sessions",
+            "\(peer): closed: peer closed",
+        ])
+    }
+
+    /// #1257: a client that stops reading is cut off by the hub; once its stuck send returns, the link closes as an
+    /// overflow and the hub reports how far behind it was under the link's label.
+    @Test func anOverflowedLinkLogsTheOverflow() async throws {
+        let transport = ScriptedTransport(holding: ScriptedTransport.isEvent)
+        let reports = Mutex<[String]>([])
+        let hub = EventHub(overflowed: { label, pending in reports.withLock { $0.append("\(label) \(pending)") } })
+        let lines = LinkLines()
+        let trace = Self.trace(lines)
+        let serving = Self.serve(transport, handler: HoldingHandler(), hub: hub, trace: trace)
+        try await Self.welcome(transport)
+
+        let project = Project(id: ProjectID(host: HostID(rawValue: "t"), local: "p"), name: "p", path: "/p", isGitRepository: false)
+        hub.publish(.projectUpserted(project))
+        #expect(await waitFor { transport.heldCount == 1 })
+        // Project upserts never coalesce: the queue fills, then the next one cuts the subscriber off.
+        for _ in 0 ... EventHub.defaultCapacity { hub.publish(.projectUpserted(project)) }
+        #expect(reports.withLock { $0 } == ["\(trace.label) \(EventHub.defaultCapacity)"])
+
+        transport.releaseHeld()
+        #expect(await untilCancelled(serving) != nil)
+        #expect(lines.last?.hasSuffix("closed: dropped: event overflow (slow consumer)") == true)
+    }
+
+    /// #1257: a refused tool hello logs the refusal and closes as a protocol error.
+    @Test func aRefusedHelloLogsTheRefusalAndTheProtocolError() async throws {
+        let transport = ScriptedTransport()
+        let lines = LinkLines()
+        let serving = Self.serve(transport, handler: HoldingHandler(), trace: Self.trace(lines))
+        try transport.receive(1, .hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .tool, token: "t")))
+        #expect(await untilCancelled(serving) != nil)
+        guard case let .failure(error)? = transport.responses[1] else {
+            Issue.record("expected a refusal, got \(String(describing: transport.responses[1]))")
+            return
+        }
+        #expect(lines.last?.hasSuffix("closed: protocol error \(error.code.rawValue)") == true)
     }
 
     /// At `maxInFlightRequests` the loop stops dispatching: the next request waits until one in flight returns.

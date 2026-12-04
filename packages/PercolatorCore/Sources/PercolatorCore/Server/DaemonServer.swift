@@ -71,6 +71,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let clock: any Clock<Duration>
     /// Test seam: runs before a remote connection's device is recorded on it (see `serveRemote`).
     private let beforeAdmission: (@Sendable (String) async -> Void)?
+    /// Where each connection's `LinkTrace` writes (tests capture it).
+    private let linkSink: LinkTrace.Sink
     private let queue = DispatchQueue(label: "percolator.daemon-server")
     private let lock = NSLock()
     private var listener: LocalSocketListener?
@@ -87,6 +89,8 @@ public final class DaemonServer: @unchecked Sendable {
         var backgrounded = false
         /// Closes the connection once it stayed backgrounded for `backgroundLinkLimit`.
         var backgroundLimit: Task<Void, Never>?
+        /// Its persisted lifecycle log (#1257): whoever closes it here records why first.
+        let trace: LinkTrace
     }
     private var connections: [UUID: Connection] = [:]
 
@@ -100,7 +104,8 @@ public final class DaemonServer: @unchecked Sendable {
          gate: VersionGate = VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current),
          toolTokens: ToolTokenRegistry? = nil, persons: PersonConnections? = nil,
          streamStopTimeout: Duration = DaemonServer.streamStopTimeout, clock: any Clock<Duration> = ContinuousClock(),
-         beforeAdmission: (@Sendable (String) async -> Void)? = nil) {
+         beforeAdmission: (@Sendable (String) async -> Void)? = nil, linkSink: @escaping LinkTrace.Sink = LinkTrace.system) {
+        self.linkSink = linkSink
         self.socketPath = socketPath
         self.handler = handler
         self.hub = hub
@@ -167,6 +172,7 @@ public final class DaemonServer: @unchecked Sendable {
         }
         listener?.cancel()
         for entry in live {
+            entry.trace.mark(.daemonStopping)
             entry.backgroundLimit?.cancel()
             entry.task.cancel()
             entry.transport.cancel()
@@ -196,6 +202,7 @@ public final class DaemonServer: @unchecked Sendable {
     /// (or with remote access off) it is cancelled.
     func adopt(_ transport: any FrameTransport, kind: ConnectionKind = .local, peer: PeerProcess? = nil) {
         let id = UUID()
+        let trace = LinkTrace(connection: id, kind: kind, peer: peer, sink: linkSink)
         // Created under the lock so the task's own removal can't run before registration.
         let accepted: Bool = lock.withLock {
             guard !stopped else { return false }
@@ -212,7 +219,8 @@ public final class DaemonServer: @unchecked Sendable {
                         return self?.admit(deviceID: deviceID, connection: id) ?? false
                     },
                     deviceID: { [weak self] in self?.lock.withLock { self?.connections[id]?.deviceID } },
-                    backgrounded: { [weak self] backgrounded in self?.setBackgrounded(backgrounded, connection: id) }
+                    backgrounded: { [weak self] backgrounded in self?.setBackgrounded(backgrounded, connection: id) },
+                    trace: trace
                 )
                 // Unregistered after `serve` has released the limiter ticket, so the status published below counts it
                 // gone. `stop()` unregisters every connection itself (nothing is published then: the daemon is going away).
@@ -222,7 +230,7 @@ public final class DaemonServer: @unchecked Sendable {
                 let deviceID = removed?.deviceID
                 if deviceID != nil { await remote?.connectionsChanged() }
             }
-            connections[id] = Connection(transport: transport, task: task, kind: kind, peer: peer)
+            connections[id] = Connection(transport: transport, task: task, kind: kind, peer: peer, trace: trace)
             return true
         }
         // A connection arriving after stop() would otherwise be served by a dead daemon.
@@ -277,6 +285,7 @@ public final class DaemonServer: @unchecked Sendable {
     private func closeBackgrounded(connection id: UUID) {
         let entry = lock.withLock { connections[id].flatMap { $0.backgrounded && !Task.isCancelled ? $0 : nil } }
         guard let entry else { return }
+        entry.trace.mark(.backgroundLimit)
         entry.task.cancel()
         entry.transport.cancel()
     }
@@ -285,6 +294,7 @@ public final class DaemonServer: @unchecked Sendable {
     func disconnect(deviceID: String) {
         let live = lock.withLock { connections.values.filter { $0.deviceID == deviceID } }
         for entry in live {
+            entry.trace.mark(.deviceRevoked)
             entry.task.cancel()
             entry.transport.cancel()
         }
@@ -292,9 +302,10 @@ public final class DaemonServer: @unchecked Sendable {
 
     /// Closes every live remote connection (the remote listener stopped). Their tasks end on their own; local
     /// connections are untouched.
-    func disconnectRemote() {
+    func disconnectRemote(_ end: LinkTrace.End = .remoteAccessOff) {
         let live = lock.withLock { connections.values.filter { $0.kind.isRemote } }
         for entry in live {
+            entry.trace.mark(end)
             entry.task.cancel()
             entry.transport.cancel()
         }
@@ -369,14 +380,16 @@ public final class DaemonServer: @unchecked Sendable {
         kind: ConnectionKind = .local, peer: PeerProcess? = nil, remote: RemoteService? = nil,
         gate: VersionGate, admitted: @escaping @Sendable (String) async -> Bool = { _ in true },
         deviceID: @escaping @Sendable () -> String? = { nil },
-        backgrounded: @escaping @Sendable (Bool) -> Void = { _ in }
+        backgrounded: @escaping @Sendable (Bool) -> Void = { _ in },
+        trace: LinkTrace? = nil
     ) async {
+        let trace = trace ?? LinkTrace(connection: connectionID, kind: kind, peer: peer)
         let served = Served(
             handler: handler, hub: hub, conversations: conversations, terminals: terminals, diffs: diffs, files: files, ports: ports,
             notifications: notifications, activity: activity, slots: slots, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates, browserMedia: browserMedia, videoStreams: videoStreams ?? simulatorLanes?.ids,
             connectionID: connectionID, streamStopTimeout: streamStopTimeout, clock: clock, kind: kind, remote: remote, toolTokens: toolTokens,
-            persons: persons, deviceID: deviceID, backgrounded: backgrounded, peerPID: peer?.pid
+            persons: persons, deviceID: deviceID, backgrounded: backgrounded, trace: trace, peerPID: peer?.pid
         )
         switch kind {
         case .local:
@@ -386,6 +399,7 @@ public final class DaemonServer: @unchecked Sendable {
                 transport.cancel()
                 return
             }
+            trace.accepted()
             // First frame (#515, ADR 0007): the nonce a person ticket for this connection must be asked with. A failed
             // send leaves the connection to `run`, which sees it end and closes the nonce (`forget`).
             if let persons {
@@ -415,9 +429,11 @@ public final class DaemonServer: @unchecked Sendable {
     /// One loop over every request kind, with the per-connection stream bookkeeping they share; splitting it would scatter
     /// that state across helpers.
     static func run( // swiftlint:disable:this cyclomatic_complexity function_body_length
-        _ served: Served, on connection: any FrameTransport, frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator,
+        _ served: Served, on base: any FrameTransport, frames: AsyncThrowingStream<Frame, any Error>.AsyncIterator,
         replaying replay: Frame?, welcomed onWelcome: @Sendable () -> Void = {}
     ) async {
+        // Every stream below cancels through this, so a close the daemon starts is never logged as the peer's (#1257).
+        let connection: any FrameTransport = TracedTransport(base, trace: served.trace)
         let handler = served.handler, hub = served.hub, conversations = served.conversations, terminals = served.terminals
         let diffs = served.diffs, sessions = served.sessions, connectionID = served.connectionID, streamStopTimeout = served.streamStopTimeout
         let clock = served.clock
@@ -490,7 +506,10 @@ public final class DaemonServer: @unchecked Sendable {
                         replay = nil
                         next = replayed
                     } else {
-                        guard let read = try await frames.next() else { break }
+                        guard let read = try await frames.next() else {
+                            served.trace?.mark(.peerClosed)
+                            break
+                        }
                         next = read
                     }
                     let frame = next
@@ -568,6 +587,7 @@ public final class DaemonServer: @unchecked Sendable {
                             try await send(.failure(ProtocolError(code: .invalidRequest, message: "Already said hello")), id: id, on: connection)
                             continue
                         }
+                        served.trace?.hello(hello)
                         let token = hello.token
                         // Spent only here, never seen by the handler (ADR 0005).
                         let personTicket = hello.personTicket
@@ -579,6 +599,7 @@ public final class DaemonServer: @unchecked Sendable {
                             scope = try await ToolScope.forHello(hello.clientKind, token: token, connection: kind, tokens: served.toolTokens)
                         } catch let refusal as ProtocolError {
                             // A refused tool handshake ends the connection: no retrying guesses on it.
+                            served.trace?.answered(.failure(refusal))
                             try await send(.failure(refusal), id: id, on: connection)
                             throw refusal
                         }
@@ -588,7 +609,7 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         // Subscribe before the snapshot is taken so no event can fall in the gap;
                         // events the snapshot already reflects (seq <= watermark) are skipped below.
-                        let subscription = hub.subscribeShared()
+                        let subscription = hub.subscribeShared(label: served.trace?.label ?? EventHub.unnamed)
                         var response = await handler.handle(request)
                         if kind.isRemote, case var .welcome(welcome) = response {
                             welcome.routes = await served.remote?.advertisedRoutes()
@@ -627,18 +648,20 @@ public final class DaemonServer: @unchecked Sendable {
                             catchUp += await persons.pendingNotices()
                         }
                         if case .welcome = response { onWelcome() }
+                        served.trace?.answered(response)
                         try await send(response, id: id, on: connection)
                         if case let .welcome(welcome) = response {
                             welcomed = true
                             (toolScope, toolToken) = (scope, token ?? "")
                             clientKind = hello.clientKind
-                            let tokens = served.toolTokens
+                            let tokens = served.toolTokens, trace = served.trace
                             forwarding = Task {
                                 // To this connection alone, before the live stream (it dedupes a repeat by id).
                                 for event in catchUp {
                                     do {
                                         try await connection.send(Envelope.event(SequencedEvent(seq: welcome.seq, event: event)).frame())
                                     } catch {
+                                        trace?.mark(.eventSendFailed)
                                         connection.cancel()
                                         return
                                     }
@@ -650,7 +673,10 @@ public final class DaemonServer: @unchecked Sendable {
                                     if let scope {
                                         guard scope.admits(event) else { continue }
                                         // Revoked: stop (the connection is cancelled below).
-                                        guard await tokens?.scope(for: token ?? "") == scope else { break }
+                                        guard await tokens?.scope(for: token ?? "") == scope else {
+                                            trace?.mark(.toolRevoked)
+                                            break
+                                        }
                                     }
                                     let scoped = scope != nil
                                     let unverified = Self.showsBrowserPage(event) ? await Self.isUnverifiedLocal(
@@ -667,11 +693,14 @@ public final class DaemonServer: @unchecked Sendable {
                                         ) else { continue }
                                         try await connection.send(frame)
                                     } catch {
+                                        if !Task.isCancelled { trace?.mark(.eventSendFailed) }
                                         connection.cancel()
                                         return
                                     }
                                 }
-                                // The subscription was cut off (or the hub went away): drop the client so it resyncs.
+                                // The subscription was cut off (or the hub went away): drop the client so it resyncs. A
+                                // cancelled forwarder is the connection ending for its own reason, already recorded.
+                                if !Task.isCancelled { trace?.mark(.eventOverflow) }
                                 connection.cancel()
                             }
                         }
@@ -1199,6 +1228,7 @@ public final class DaemonServer: @unchecked Sendable {
                 }
             } catch {
                 // Connection dropped or sent garbage; tear it down.
+                served.trace?.mark(Self.end(for: error))
             }
             // Its open person approvals end now (`personDenied`), or the drain below would wait each one out.
             await served.persons?.askerGone(connectionID)
@@ -1211,5 +1241,19 @@ public final class DaemonServer: @unchecked Sendable {
         await served.persons?.forget(connectionID)
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)
+        served.trace?.closed(otherwise: .peerClosed)
+    }
+
+    /// Why a connection whose loop threw ended: a refusal's code, else the transport error's type and case (an enum's
+    /// case name, never its payload) or its domain and code: no message text reaches the persisted log.
+    static func end(for error: any Error) -> LinkTrace.End {
+        if let refusal = error as? ProtocolError { return .protocolError(refusal.code) }
+        let type = String(describing: Swift.type(of: error))
+        if Mirror(reflecting: error).displayStyle == .enum {
+            let name = String(describing: error).prefix { $0 != "(" }
+            return .transportError("\(type).\(name.prefix(64))")
+        }
+        let bridged = error as NSError
+        return .transportError("\(bridged.domain) \(bridged.code)")
     }
 }

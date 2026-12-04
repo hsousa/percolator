@@ -42,6 +42,8 @@ actor RemoteTestHandler: RequestHandling {
 struct RemoteFixture {
     let temp: TempDir
     let hub = EventHub()
+    /// What the server's link traces logged (#1257).
+    let links: LinkLines
     let store: StateStore
     /// The daemon database under `temp`, `devices`' own.
     let database: DaemonDatabase
@@ -92,6 +94,7 @@ struct RemoteFixture {
         pushRelays: @escaping @Sendable () -> [String] = { [PushRelay.defaultOrigin] }
     ) async throws {
         temp = try TempDir()
+        links = LinkLines()
         self.listInterfaces = listInterfaces
         let key = Curve25519.KeyAgreement.PrivateKey()
         hostKey = key
@@ -126,7 +129,7 @@ struct RemoteFixture {
             diffs: diffs, files: files, ports: ports, slots: slots, notifications: notifications, remote: remote, sessions: sessions, attachments: attachments,
             simulatorLanes: simulatorLanes, simulatorStates: simulatorStates,
             browserMedia: browserMedia, videoStreams: videoStreams, gate: gate, persons: persons, clock: serverClock,
-            beforeAdmission: seam
+            beforeAdmission: seam, linkSink: links.sink
         )
     }
 

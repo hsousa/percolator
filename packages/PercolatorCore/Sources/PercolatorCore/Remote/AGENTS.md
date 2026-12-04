@@ -9,6 +9,7 @@
 
 ## Connection
 - WebSocket (upgrade with `Origin` refused) + Noise. Host key `<home>/remote/host.key`, never replaced (new key unpairs every device).
+- Link lifecycle (`LinkTrace`, local and remote) and `project.upserted` log at notice (#1257): a new close path records its `LinkTrace.End` before cancelling. Read `docs/internals/daemon-logs.md` (categories, `log show` predicate) before changing them.
 - `Hello.transport` set by adoption, never trusted from client. `Hello.deviceName` -> `DeviceName.sanitized`.
 - Known key -> Hello. Unknown key = pending: only Hello answered (with `pairing` + code); every other request `notPaired`; approve/deny/expiry (2 min) sends `pairing.result` (pending result has seq 0: client handles it before `DaemonStore`). One pending slot: second unknown device gets `pairingBusy`. Throttle (#524, `PairingCoordinator`): a source (`PeerAddress.rateKey`) whose request was denied, expired or dropped gets `pairingPaused` (then closed) for 5 min (<=4096 paused sources, soonest-ending evicted; approve never pauses); past 3 prompts per rolling hour (quiet ones count) `PairingInfo.quiet` = clients show the prompt without a notification.
 - Local-only: `daemon.stopping`, `browser.viewer` and native-UI events (`DaemonServer.isLocalOnly`, `ToolScope.admits`); `BrowserTab.contextID` is stripped for remote and tool connections everywhere (`DaemonServer.withoutBrowserContext`: hello, event forwarding, request answers). `daemon.shutdown` refused from remote.

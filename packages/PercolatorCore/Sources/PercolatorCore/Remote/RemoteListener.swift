@@ -170,7 +170,7 @@ actor RemoteListener {
             }
             for task in ending { await task.value }
             // Connections that came in on a removed address, adopted before its pump ended.
-            if closesConnections { server.disconnectRemote() }
+            if closesConnections { server.disconnectRemote(.remoteReconfigured) }
             await publish()
             guard !stopped else { return }
         }

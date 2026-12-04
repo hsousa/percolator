@@ -148,6 +148,8 @@ actor DaemonDrainer {
 
     /// What blocks now; nil when a cancel or a take over came meanwhile (it wins).
     private func readDrain() async -> DaemonDrain? {
+        // A release (non-holding retarget, or a final check that found work) sends held queues on in the background.
+        await manager.heldQueuesResumed()
         let blockers = await manager.drainBlockers()
         guard let action, !ended else { return nil }
         return DaemonDrain(action: action, blockers: blockers, holdsNewWork: holds)

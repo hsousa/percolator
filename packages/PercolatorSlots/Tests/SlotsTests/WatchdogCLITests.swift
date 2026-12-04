@@ -117,7 +117,9 @@ struct WatchdogCLITests {
         #expect(report.hasPrefix("xcode-1-\(job.pid)-") && report.hasSuffix(".txt"))
         #expect(job.stderr.contains(fixture.hangsDir.appending(path: report).path))
         #expect(job.stderr.contains("xcslot: xcode:1 idle for 2s (no output, no CPU); process tree before the kill:\n"))
-        #expect(job.stderr.contains("cpu 0.00s sleep: sleep 1000\n"), "tree summary on stderr")
+        // Idle, not CPU-free to the hundredth: an exec can leave a sleeping child at 0.01 s (the CI runner, #1234).
+        #expect(job.stderr.split(separator: "\n").contains { $0.contains("cpu 0.0") && $0.hasSuffix("sleep: sleep 1000") },
+                "tree summary on stderr")
         let text = try String(contentsOf: fixture.hangsDir.appending(path: report), encoding: .utf8)
         #expect(text.contains("reason: xcslot: idle for 2s (no output, no CPU), killed"))
         #expect(text.contains("process tree:"))

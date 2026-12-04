@@ -6,7 +6,8 @@ import Testing
 /// budget bounds that chain, not the sum over all areas (which only grows with the number of areas):
 /// no file over `maxFileBytes`, the root under `maxRootBytes`, no root-to-file chain over `maxChainBytes`.
 /// `docs/internals/*.md` is read on demand, never auto-loaded, and not budgeted. Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct AgentsDocSizeGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct AgentsDocSizeGuardTests {
     static let maxFileBytes = 20 * 1024
     static let maxRootBytes = 12 * 1024
     static let maxChainBytes = 32 * 1024

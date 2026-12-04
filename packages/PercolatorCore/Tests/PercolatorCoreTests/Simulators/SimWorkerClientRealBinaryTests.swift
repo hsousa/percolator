@@ -26,7 +26,9 @@ import Testing
         let capabilities = try await client.capabilities()
         #expect(capabilities.isSubset(of: ["accessibility", "axSettings", "framebuffer", "hid", "keyboard", "rotation"]))
         #expect(capabilities.contains("keyboard") == capabilities.contains("hid"))
-        #expect(await axSettingsAgreesWithTheHost(client, first: capabilities))
+        let axAgrees = await axSettingsAgreesWithTheHost(client, first: capabilities)
+        let axReason = await client.helloReasons()["axSettings"] ?? "none"
+        #expect(axAgrees, "axSettings advertised: \(capabilities.contains("axSettings")), reason: \(axReason)")
         let coreSimulator = "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator"
         #expect(capabilities.contains("framebuffer") == FileManager.default.fileExists(atPath: coreSimulator))
         #expect(!capabilities.contains("rotation") || FileManager.default.fileExists(atPath: coreSimulator))

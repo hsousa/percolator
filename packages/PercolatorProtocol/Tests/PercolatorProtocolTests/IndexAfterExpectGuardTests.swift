@@ -7,7 +7,8 @@ import Testing
 /// `try #require(xs.count == 2)` (or a `guard … else { return }`) before indexing. A lint for the common shape, not a
 /// proof: it reads only `xs.count ==|>=|> <literal>` checks and literal subscripts outside strings, and any `#require` or
 /// `guard` naming `xs.count` clears `xs`.
-@Suite(.timeLimit(.minutes(1))) struct IndexAfterExpectGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct IndexAfterExpectGuardTests {
     typealias Token = SuiteTimeLimitGuardTests.Token
 
     static func isIdentifier(_ text: Substring) -> Bool {

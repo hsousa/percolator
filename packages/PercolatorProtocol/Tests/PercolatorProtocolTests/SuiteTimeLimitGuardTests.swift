@@ -5,7 +5,8 @@ import Testing
 /// `@Test` names its own, and a type holding `@Test`s without `@Suite` (an implicit suite, which has no attribute to
 /// carry a limit) is flagged. Tests in an extension inherit the limit of the suite it extends. Scans the test sources
 /// of every package and the Mac app via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct SuiteTimeLimitGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct SuiteTimeLimitGuardTests {
     /// Test source roots, relative to the repo. Core's also hold the sim worker kit's and the MCP kit's tests.
     static let testDirectories = [
         "packages/PercolatorClient/Tests", "packages/PercolatorCore/Tests", "packages/PercolatorProtocol/Tests",

@@ -178,7 +178,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         // Uncancelled, the dial never ends (`connect` has no timeout of its own).
         #expect(ContinuousClock.now - cancelled < TestTiming.prompt)
         // The client's socket is gone: the server reads the upgrade request, then the end of the stream.
-        #expect(await finishes(within: 5) { await Self.readUntilClosed(server) })
+        #expect(await finishes { await Self.readUntilClosed(server) })
     }
 
     /// Reads until the peer closes (or the connection fails).
@@ -345,7 +345,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         let (raw, server, listener) = try await rawPair()
         defer { raw.cancel(); server.cancel(); listener.stop() }
         try? await sendRaw(raw, Data(count: FrameCodec.maxFrameLength + 1), opcode: .binary)
-        #expect(await finishes(within: 30) { _ = await finalError(of: server) })
+        #expect(await finishes(within: .seconds(30)) { _ = await finalError(of: server) })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -413,6 +413,14 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         defer { raw.cancel(); server.cancel(); listener.stop() }
         try? await sendRaw(raw, Data(), opcode: .close)
         #expect(await finishes { await awaitClosed(raw) })
+        // The raw side can see the close answered before the transport's own receive ends it (a loaded CI runner,
+        // #1234): "after the close" is once the transport's frames ended cleanly.
+        let end = Mutex("never ended")
+        #expect(await finishes {
+            let error = await finalError(of: server)
+            end.withLock { $0 = error.map { "\($0)" } ?? "clean" }
+        })
+        #expect(end.withLock { $0 } == "clean")
         await #expect(throws: CancellationError.self) { try await server.start() }
     }
 
@@ -541,7 +549,7 @@ private func dialEventuallyRefused(port: UInt16) async -> Bool {
         defer { unix.stop() }
         let client = try await SocketTransport.connect(unixPath: unix.path)
         defer { client.cancel() }
-        #expect(await finishes(within: 5) { try? await client.start() })
+        #expect(await finishes { try? await client.start() })
     }
 
     @Test(.timeLimit(.minutes(1)))

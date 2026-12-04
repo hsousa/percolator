@@ -23,6 +23,12 @@ struct QoSCLITests {
         }
     }
 
+    /// Clamped to utility: at most its 20. `ps -o pri` is the decayed priority, which a loaded machine lowers further
+    /// (19 on the CI runner, #1234); an unclamped child sits near 31.
+    static func clamped(_ priorities: [Int]) -> Bool {
+        priorities.count == 2 && priorities.allSatisfy { $0 <= utilityPriority }
+    }
+
     /// Not clamped by xcslot: both above utility, unless the test process itself is clamped (baseline at utility). Not
     /// `== baseline`: xcslot spawns from whichever thread runs the spawn, whose QoS the child inherits.
     static func unclamped(_ priorities: [Int], baseline: Int) -> Bool {
@@ -49,7 +55,7 @@ struct QoSCLITests {
         let box = try CLISandbox()
         let file = box.dir.appending(path: "pri")
         #expect(try await box.run(["run", "--"] + Self.reporter(file), env: Self.utility, qos: .userInitiated).status == 0)
-        #expect(Self.priorities(file) == [Self.utilityPriority, Self.utilityPriority], "\(Self.priorities(file))")
+        #expect(Self.clamped(Self.priorities(file)), "\(Self.priorities(file))")
         #expect(box.store.history.records().map(\.qos) == ["utility"])
     }
 
@@ -62,7 +68,7 @@ struct QoSCLITests {
         #expect(try await box.run(["run", "--"] + Self.reporter(fast), cwd: urgent, env: Self.utility, qos: .userInitiated).status == 0)
         #expect(try await box.run(["run", "--"] + Self.reporter(slow), cwd: plain, env: Self.utility, qos: .userInitiated).status == 0)
         #expect(Self.unclamped(Self.priorities(fast), baseline: baseline), "\(Self.priorities(fast))")
-        #expect(Self.priorities(slow) == [Self.utilityPriority, Self.utilityPriority], "\(Self.priorities(slow))")
+        #expect(Self.clamped(Self.priorities(slow)), "\(Self.priorities(slow))")
         #expect(box.store.history.records().map(\.qos) == ["default", "utility"])
     }
 

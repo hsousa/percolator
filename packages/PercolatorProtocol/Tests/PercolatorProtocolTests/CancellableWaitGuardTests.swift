@@ -7,7 +7,8 @@ import Testing
 /// deadline, possibly forever, and a sample of a stalled run showed every pool thread doing that. Use
 /// `do { try await … } catch { return/break }` (Core tests: `waitFor`, `Support/TestTiming.swift`), or end the loop on
 /// `Task.isCancelled` in its header. Closures in a loop body count as in the loop.
-@Suite(.timeLimit(.minutes(1))) struct CancellableWaitGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct CancellableWaitGuardTests {
     static let testDirectories = SuiteTimeLimitGuardTests.testDirectories + ["apps/ios/Tests", "apps/ios/UITests"]
 
     typealias Token = SuiteTimeLimitGuardTests.Token

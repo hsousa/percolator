@@ -44,6 +44,8 @@ public final class WebSocketListener: @unchecked Sendable {
     /// How many connections from one source (`PeerAddress.rateKey`: IPv6 by /64) may be upgrading at once; more are
     /// cancelled on arrival.
     public let maxPendingUpgradesPerSource: Int
+    /// Times `upgradeTimeout` (tests inject a `ManualClock`).
+    private let clock: any Clock<Duration>
     private let queue = DispatchQueue(label: "percolator.websocket-listener")
     private let state = Mutex(State())
     private let continuation: AsyncStream<WebSocketTransport>.Continuation
@@ -58,13 +60,15 @@ public final class WebSocketListener: @unchecked Sendable {
         host: String,
         port: UInt16,
         upgradeTimeout: Duration = .seconds(10),
-        maxPendingUpgradesPerSource: Int = WebSocketListener.defaultMaxPendingUpgradesPerSource
+        maxPendingUpgradesPerSource: Int = WebSocketListener.defaultMaxPendingUpgradesPerSource,
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         precondition(maxPendingUpgradesPerSource > 0, "maxPendingUpgradesPerSource must be positive")
         self.host = host
         self.port = port
         self.upgradeTimeout = upgradeTimeout
         self.maxPendingUpgradesPerSource = maxPendingUpgradesPerSource
+        self.clock = clock
         let (stream, continuation) = AsyncStream.makeStream(of: WebSocketTransport.self, bufferingPolicy: .bufferingNewest(Self.acceptBacklog))
         self.accepted = stream
         self.continuation = continuation
@@ -184,8 +188,8 @@ public final class WebSocketListener: @unchecked Sendable {
             return true
         }
         guard admitted else { transport.cancel(); return }
-        let timer = Task { [weak self, upgradeTimeout] in
-            try? await Task.sleep(for: upgradeTimeout)
+        let timer = Task { [weak self, upgradeTimeout, clock] in
+            try? await clock.sleep(for: upgradeTimeout)
             guard !Task.isCancelled else { return }
             // Only a connection still pending is the timer's to cancel; one already handed to `accepted` isn't.
             let owned = self?.state.withLock { $0.pending.removeValue(forKey: key) != nil } ?? false

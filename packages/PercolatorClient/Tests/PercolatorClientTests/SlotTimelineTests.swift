@@ -237,7 +237,8 @@ final class FakeSlotTimelineSource: SlotTimelineSource, @unchecked Sendable {
         timeline.start()
         #expect(await waitUntil { timeline.phase == .live })
         await timeline.stop()
-        #expect(source.unfollows == ["xcode:1"])
+        // stop() returned at the (instant) limit; the unfollow it started still goes out, maybe just after (#1234).
+        #expect(await waitUntil { source.unfollows == ["xcode:1"] })
     }
 
     @Test func aModelDroppedWithoutStopEndsItsLoop() async throws {

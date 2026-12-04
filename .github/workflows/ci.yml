@@ -51,14 +51,40 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-  # `test` is a required check of the `main` ruleset (scripts/github-settings.sh): renaming it blocks every PR.
-  test:
+  # One job per lane, in parallel (#1234): a single job ran 60-90 min on the 3-core runner (90 min timeout), and each
+  # lane gets its own log (one job's log was cut off past ~20k lines).
+  lanes:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: xcode-27
     timeout-minutes: 90
+    strategy:
+      # Every lane runs even when another failed: one run reports every failure.
+      fail-fast: false
+      # Past ~4 queued at once the image's hosted pool drops jobs ("not acquired ... after multiple attempts", #1234).
+      # Longest lanes first: the short ones fill the slots they free.
+      max-parallel: 4
+      matrix:
+        lane:
+          - { name: "PercolatorCore", run: "scripts/test.sh PercolatorCore" }
+          - { name: "PercolatorClient (+ iOS build)", run: "scripts/test.sh PercolatorClient" }
+          - { name: "PercolatorUI (+ iOS build)", run: "scripts/test.sh PercolatorUI" }
+          - { name: "PercolatorProtocol (+ iOS build)", run: "scripts/test.sh PercolatorProtocol" }
+          - { name: "PercolatorSlots", run: "scripts/test.sh PercolatorSlots" }
+          - { name: "ProjectFormatCheck", run: "scripts/test.sh ProjectFormatCheck" }
+          - { name: "Browser host C++ tests", run: "scripts/test.sh --host" }
+          # The app lanes stay local: resolve their projects and the workspace here so the check below covers them.
+          - name: "Resolve app packages"
+            run: >-
+              xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator -quiet &&
+              xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -quiet &&
+              xcodebuild -resolvePackageDependencies -workspace apps/Percolator.xcworkspace -scheme Percolator -quiet
+    name: ${{ matrix.lane.name }}
     env:
       NO_COLOR: "1"
+      # Swift Testing width (`test-package.sh` sets 64 for a developer Mac, #588): 6 on 3 cores, so fewer tests share
+      # the CPU at once (#1234; most wait on child processes). A test's printed duration includes its wait for a slot.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "6"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,6 +98,9 @@ jobs:
           swift --version
           sysctl -n hw.ncpu hw.memsize
           echo "scroll bars: $(defaults read -g AppleShowScrollBars 2> /dev/null || echo unset)"
+          # Overlay scrollers, as on a trackpad Mac: TestWindow's in-process pin loses when an earlier test made AppKit
+          # read the style first (legacy scrollers narrow every scroll view and double the transcript's layouts, #1234).
+          defaults write -g AppleShowScrollBars WhenScrolling
           echo "reduce motion: $(defaults read com.apple.universalaccess reduceMotion 2> /dev/null || echo unset)"
 
       # Daemon tests read the real disk: below the low-space threshold (max(50 GB, 5% of the disk), Core
@@ -95,39 +124,14 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             ~/Library/org.swift.swiftpm
-          key: swiftpm-${{ runner.os }}-${{ hashFiles('packages/*/Package.swift', 'tools/*/Package.swift', '**/Package.resolved') }}
-          restore-keys: swiftpm-${{ runner.os }}-
+          # Per lane: each resolves its own dependency set, and lanes sharing one key raced to save it (the first to
+          # finish won, maybe one that fetched nothing).
+          key: swiftpm-${{ runner.os }}-${{ matrix.lane.name }}-${{ hashFiles('packages/*/Package.swift', 'tools/*/Package.swift', '**/Package.resolved') }}
+          restore-keys: swiftpm-${{ runner.os }}-${{ matrix.lane.name }}-
 
-      # Each lane runs even when an earlier one failed: one run reports every failure.
-      - name: PercolatorProtocol (+ iOS build)
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh PercolatorProtocol
-      - name: PercolatorSlots
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh PercolatorSlots
-      - name: PercolatorCore
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh PercolatorCore
-      - name: PercolatorClient (+ iOS build)
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh PercolatorClient
-      - name: PercolatorUI (+ iOS build)
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh PercolatorUI
-      - name: ProjectFormatCheck
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh ProjectFormatCheck
-      - name: Browser host C++ tests
-        if: ${{ !cancelled() }}
-        run: scripts/test.sh --host
+      - name: ${{ matrix.lane.name }}
+        run: ${{ matrix.lane.run }}
 
-      # The app lanes stay local: resolve their projects and the workspace here so the check below covers them.
-      - name: Resolve app packages
-        if: ${{ !cancelled() }}
-        run: |
-          xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator -quiet
-          xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -quiet
-          xcodebuild -resolvePackageDependencies -workspace apps/Percolator.xcworkspace -scheme Percolator -quiet
       # A clean clone must build main's transitive versions (#1216): a lane or resolve that rewrote or added a
       # Package.resolved fails the job (bump recipe: scripts/AGENTS.md Dependencies).
       - name: Package.resolved unchanged
@@ -140,3 +144,19 @@ jobs:
             git diff -- '*Package.resolved'
             exit 1
           fi
+
+  # `test` is a required check of the `main` ruleset (scripts/github-settings.sh): renaming it blocks every PR. It
+  # passes only when every lane did; skipped (like the lanes) only when the gate ran and said so (the nightly gate
+  # reads a passed `test` as a green run). A failed gate fails it: a skipped required check would let a PR merge.
+  test:
+    needs: [gate, lanes]
+    if: ${{ always() && (needs.gate.result != 'success' || needs.gate.outputs.run == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GATE: ${{ needs.gate.result }}
+          LANES: ${{ needs.lanes.result }}
+        run: |
+          echo "gate: $GATE, lanes: $LANES"
+          [[ "$GATE" == success && "$LANES" == success ]]

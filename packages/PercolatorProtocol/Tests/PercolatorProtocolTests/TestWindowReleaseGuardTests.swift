@@ -8,7 +8,8 @@ import Testing
 /// `NSWindow(`, `NSPanel(` and any test class subclassing them (any scanned file). Each construction must be bound to a
 /// name (`let x =`, `let x: T =`, `x =`, `self.x =`), and `x.isReleasedWhenClosed = false` (or `self.x.`) must follow
 /// before `x` is declared or bound to a window again.
-@Suite(.timeLimit(.minutes(1))) struct TestWindowReleaseGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct TestWindowReleaseGuardTests {
     typealias Token = SuiteTimeLimitGuardTests.Token
 
     static let windowTypes: Set<Substring> = ["NSWindow", "NSPanel"]

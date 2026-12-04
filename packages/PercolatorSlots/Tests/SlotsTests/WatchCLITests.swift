@@ -57,6 +57,18 @@ import Testing
         #expect(child.exit == .signal(SIGTERM))
     }
 
+    /// The lines end only once stderr is read to its end too: `stderrTail` after the loop is the whole tail, even when
+    /// stdout closed and the child exited first (#1234: an empty tail on a loaded CI runner).
+    @Test func theLinesEndOnlyAfterStderrIsRead() async throws {
+        let child = try XcslotChild(
+            binary: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "exec 1>&-; (sleep 0.3; echo late >&2) & exit 3"], environment: [:]
+        )
+        for await line in child.lines { Issue.record("unexpected line \(line)") }
+        #expect(child.exit == .status(3))
+        #expect(child.stderrTail == "late")
+    }
+
     @Test func aChildThatFailsReportsItsStatusAndStderr() async throws {
         let box = try CLISandbox()
         let binary = try #require(XcslotBinary.path)

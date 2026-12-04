@@ -3,7 +3,8 @@ import Testing
 
 /// One-way layering (AGENTS.md): Protocol, SlotsClient ← Core; Protocol ← Client ← UI ← app. Core and Client never depend on each other
 /// (Core's tests may use Client). Reads manifests and sources from the source tree via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct LayeringGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct LayeringGuardTests {
     /// `<repo>/` (the file is `<repo>/packages/PercolatorProtocol/Tests/PercolatorProtocolTests/LayeringGuardTests.swift`).
     static let repo: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // PercolatorProtocolTests
@@ -214,9 +215,19 @@ import Testing
         return result
     }
 
+    /// Every `.swift` file under `directory`, never inside a `.build` folder (SwiftPM checkouts and intermediates: most
+    /// of `packages/` on CI, #1234).
     static func swiftFiles(under directory: URL) -> [URL] {
         guard let enumerator = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil) else { return [] }
-        return enumerator.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+        var files: [URL] = []
+        while let url = enumerator.nextObject() as? URL {
+            if url.lastPathComponent == ".build" {
+                enumerator.skipDescendants()
+            } else if url.pathExtension == "swift" {
+                files.append(url)
+            }
+        }
+        return files
     }
 
     @Test func importParserFindsGuardedModulesOnly() {

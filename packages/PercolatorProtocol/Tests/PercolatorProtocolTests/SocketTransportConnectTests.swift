@@ -89,7 +89,7 @@ import Testing
 
     /// #1036: the "network is down" that failed a local hello comes from Network.framework alone, so nothing shipped dials
     /// a Unix socket with it.
-    @Test func noShippedCodeDialsAUnixSocketWithNetworkFramework() throws {
+    @Test(.offThePool) func noShippedCodeDialsAUnixSocketWithNetworkFramework() throws {
         var files = 0
         var dials: [String] = []
         for directory in ["packages", "apps", "tools"] {

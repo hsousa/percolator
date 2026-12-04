@@ -1,0 +1,1 @@
+INTERNAL: CI runs green on the hosted xcode-27 runner: one job per lane under a required `test` check, plus fixes for the races the loaded runner exposed (xcslot watch stop, xcslot child stderr, sim worker grace timer). (#1234)

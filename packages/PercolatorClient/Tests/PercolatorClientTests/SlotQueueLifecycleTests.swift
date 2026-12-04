@@ -78,23 +78,30 @@ import PercolatorProtocol
 
     @Test(.timeLimit(.minutes(1))) func startWhileStopIsAwaitingWins() async {
         let source = FakeSlotSource()
-        let (first, firstContinuation) = AsyncStream.makeStream(of: SlotSnapshot.self)
         let (second, secondContinuation) = AsyncStream.makeStream(of: SlotSnapshot.self)
-        source.enqueue(.stream(SlotQueueTests.snap(1), first))
+        source.enqueue(.networkFailure)
         source.enqueue(.stream(SlotQueueTests.snap(2), second))
-        let queue = SlotQueue(source: { source }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) })
+        // The first loop backs off in a sleep that ignores cancellation: `stop()` stays awaiting it until released, so
+        // `start()` provably lands mid-stop (a bare `Task.yield()` didn't order them on a loaded machine, #1234).
+        let held = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let queue = SlotQueue(source: { source }, sleep: { _ in
+            await withCheckedContinuation { continuation in held.withLock { $0 = continuation } }
+            throw CancellationError()
+        })
         queue.start()
-        await waitUntil { queue.snapshot.revision == 1 }
+        await waitUntil { held.withLock { $0 != nil } }
         let stopping = Task { await queue.stop() }
-        await Task.yield() // stop() has cleared the task and is awaiting the cancelled loop
+        await waitUntil { !queue.isFollowing } // stop() cleared the task and awaits the held loop
         queue.start()
-        await stopping.value
         await waitUntil { queue.snapshot.revision == 2 }
+        held.withLock { $0.take() }?.resume()
+        await stopping.value
         #expect(queue.isLive)
+        #expect(queue.snapshot.revision == 2)
         #expect(source.unfollows == 0)
-        firstContinuation.finish()
         secondContinuation.finish()
         await queue.stop()
+        #expect(source.unfollows == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func aQueueDroppedWithoutStopEndsItsLoop() async {

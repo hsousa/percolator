@@ -25,6 +25,12 @@ extension SessionManager {
         heldQueueResume = Task { await self.resumeHeldQueues() }
     }
 
+    /// Waits for the held queues a release sent on (`setDraining(false)`) to start: a drain that reads its blockers right
+    /// after releasing would otherwise find them idle and stop with them still held (#1234).
+    func heldQueuesResumed() async {
+        await heldQueueResume?.value
+    }
+
     /// What the drain still waits for (`AgentSupervisor.drainBlockers`), plus each session an operation holds that has
     /// none: a prompt past `deliver`'s check may still be starting its turn.
     func drainBlockers() async -> [DrainBlocker] {

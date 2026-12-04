@@ -37,6 +37,7 @@ public final class StatusWatch: @unchecked Sendable {
         self.devices = devices
         self.pool = pool
         self.emit = emit
+        queue.setSpecific(key: Self.queueKey, value: ObjectIdentifier(self))
         queue.async { [self] in
             guard !stopped else { return }
             beforeArming?()
@@ -55,10 +56,17 @@ public final class StatusWatch: @unchecked Sendable {
         }
     }
 
-    /// Stops every source; no line is emitted after the block runs.
+    /// Stops every source and returns once halted: a line being emitted finishes first, none follows (#1234). From
+    /// `emit` (on the queue) it halts in place. Blocks while `emit` runs: never call it from a thread `emit` waits on.
     public func stop() {
-        queue.async { [self] in halt() }
+        if DispatchQueue.getSpecific(key: Self.queueKey) == ObjectIdentifier(self) {
+            halt()
+        } else {
+            queue.sync { halt() }
+        }
     }
+
+    private static let queueKey = DispatchSpecificKey<ObjectIdentifier>()
 
     private func halt() {
         stopped = true
@@ -95,6 +103,8 @@ public final class StatusWatch: @unchecked Sendable {
             last = line
             if !emit(line) { return halt() }
         }
+        // The reader may have stopped from inside `emit` (halting in place): nothing follows.
+        guard !stopped else { return }
         readScreenRun()
     }
 

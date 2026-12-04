@@ -86,6 +86,26 @@ final class WatchLines: Sendable {
         }
     }
 
+    /// A reader stopping from inside `emit` on the status line gets no `screenRun` line after it, even with a marker due.
+    @Test func aStopFromTheStatusLineSkipsTheScreenRunLine() async throws {
+        try mark(Date(timeIntervalSince1970: 1_000))
+        let lines = WatchLines()
+        let box = Mutex<StatusWatch?>(nil)
+        let started = DispatchSemaphore(value: 0)
+        let watch = StatusWatch(store: store, environment: Self.environment, interval: TestTiming.beyondTheTimeLimit,
+                                beforeArming: { started.wait() }) { line in
+            _ = lines.append(line)
+            box.withLock { $0 }?.stop()
+            return true
+        }
+        box.withLock { $0 = watch }
+        started.signal() // the box holds the watch before its first line
+        defer { watch.stop() }
+        #expect(await eventually { !lines.all.isEmpty })
+        #expect(await staysFalse(for: .milliseconds(200)) { lines.all.count > 1 })
+        #expect(screenRuns(lines).isEmpty)
+    }
+
     @Test func aScreenRunOnRecordFollowsTheFirstStatusLine() async throws {
         try enqueue().release()
         try mark(Date(timeIntervalSince1970: 1_000))
@@ -150,6 +170,52 @@ final class WatchLines: Sendable {
         let other = try store.enqueue(pool: "vm", weight: 1, identity: testIdentity, label: "vm", command: ["x"])
         defer { other.release() }
         #expect(await staysFalse(for: .milliseconds(200)) { lines.all.count > stoppedAt })
+    }
+
+    /// `stop()` returns only once halted: a line being emitted finishes first, none follows (#1234: a tick queued
+    /// before an asynchronous halt printed after `stop()` had returned).
+    @Test func stopWaitsOutALineBeingEmitted() async throws {
+        let held = try enqueue()
+        defer { held.release() }
+        let entered = Mutex(false)
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() } // a test cut short never leaves the watch's queue blocked
+        let lines = WatchLines()
+        let watch = StatusWatch(store: store, environment: Self.environment, interval: TestTiming.beyondTheTimeLimit) { line in
+            entered.withLock { $0 = true }
+            gate.wait()
+            return lines.append(line)
+        }
+        #expect(await eventually { entered.withLock { $0 } })
+        let returned = Mutex(false)
+        let stopping = Task.detached {
+            watch.stop()
+            returned.withLock { $0 = true }
+            return lines.all.count
+        }
+        #expect(await staysFalse(for: .milliseconds(200)) { returned.withLock { $0 } }, "stop() waits for the line in flight")
+        gate.signal()
+        #expect(await stopping.value == 1, "the line in flight was emitted before stop() returned")
+    }
+
+    @Test func stopFromTheReaderHaltsWithoutDeadlock() async throws {
+        let lines = WatchLines()
+        let box = Mutex<StatusWatch?>(nil)
+        let watch = StatusWatch(store: store, environment: Self.environment, interval: .milliseconds(20)) { line in
+            _ = lines.append(line)
+            // From the second line on, the reader stops from inside `emit` (on the watch's queue): halts at once.
+            if lines.all.count > 1 { box.withLock { $0 }?.stop() }
+            return true
+        }
+        box.withLock { $0 = watch }
+        defer { watch.stop() }
+        #expect(await eventually { lines.all.count == 1 })
+        let first = try enqueue(label: "first")
+        defer { first.release() }
+        #expect(await eventually { lines.all.count == 2 })
+        let second = try enqueue(label: "second")
+        defer { second.release() }
+        #expect(await staysFalse(for: .milliseconds(200)) { lines.all.count > 2 })
     }
 
     @Test func aFreshStoreStillListsTheXcodePool() async throws {

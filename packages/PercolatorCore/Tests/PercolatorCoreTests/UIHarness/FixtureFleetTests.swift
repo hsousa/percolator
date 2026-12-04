@@ -316,8 +316,16 @@ import PercolatorMCPKit
         let session = try #require(SessionID(string: info.sessions[0].id))
         let params = SessionForkParams(
             sessionID: session, agentID: snapshot.agentID, messageID: "msg_011Cg6Xj7vkYfD92SJht6H9j", workspace: .same, name: "app fork")
-        guard case .sessionCreated(let created) = try await client.request(.sessionFork(params)) else {
-            Issue.record("the fork wasn't created")
+        // The fake writes its transcript file just after the reply the daemon already shows: on a loaded machine the
+        // fork point can lag it (#1234), so `forkPointNotFound` is retried; anything else is the answer.
+        var answer: Response?
+        _ = try await waitFor(every: .milliseconds(100)) {
+            answer = try await client.request(.sessionFork(params))
+            if case .failure(let error) = answer, error.code == .forkPointNotFound { return false }
+            return true
+        }
+        guard case .sessionCreated(let created) = answer else {
+            Issue.record("the fork wasn't created: \(String(describing: answer))")
             return
         }
         #expect(created.session.name == "app fork")

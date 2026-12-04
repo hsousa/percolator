@@ -9,7 +9,8 @@ import Testing
 ///   body or any `extension` of it (any file) without its own executor (`unownedExecutor`, a serial queue:
 ///   `StateStore`). Calls inside a `BlockingIO.run`/`BlockingIO.runToCompletion`/`Deadline.run` trailing closure are fine.
 ///   Calls through a helper type (`ScrollbackStore.write(_:…)`) and in `@concurrent` functions are not seen.
-@Suite(.timeLimit(.minutes(1))) struct BlockingIOGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct BlockingIOGuardTests {
     typealias Token = SuiteTimeLimitGuardTests.Token
 
     /// The daemon (test harnesses and tools out of scope).

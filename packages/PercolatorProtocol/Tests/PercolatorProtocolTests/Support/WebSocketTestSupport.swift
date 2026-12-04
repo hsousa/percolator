@@ -37,11 +37,13 @@ func collect(_ transport: WebSocketTransport, count: Int) async throws -> [Frame
     return out
 }
 
-/// Runs `operation` and reports whether it finished within `seconds` (a bounded wait instead of a fixed sleep).
-func finishes(within seconds: Double = 10, _ operation: @escaping @Sendable () async -> Void) async -> Bool {
+/// Runs `operation` and reports whether it finished within `limit`: the bound for an operation that ignores
+/// cancellation (a socket close), so a broken one fails instead of hanging past the time limit. Never a timing
+/// assertion: keep `limit` at `TestTiming.prompt` or longer (a loaded CI runner, #1234).
+func finishes(within limit: Duration = TestTiming.prompt, _ operation: @escaping @Sendable () async -> Void) async -> Bool {
     await withTaskGroup(of: Bool.self) { group in
         group.addTask { await operation(); return true }
-        group.addTask { try? await Task.sleep(for: .seconds(seconds)); return false }
+        group.addTask { try? await Task.sleep(for: limit); return false }
         let first = await group.next() ?? false
         group.cancelAll()
         return first

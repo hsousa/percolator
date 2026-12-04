@@ -435,25 +435,24 @@ struct AliasProvider: AgentProvider {
     }
 
     /// #231: availability is read once per create. Whatever the second look would have said, the agent's provider and the
-    /// account it is pinned to belong together (a Codex agent never gets a Claude account, nor the reverse).
-    @Test func theAccountAlwaysBelongsToTheProviderTheAgentRuns() async throws {
-        for flip in 1...10 {
-            var alias = AliasProvider(Self.codex)
-            alias.unavailableFromInfoCall = flip
-            let f = try await ManagerFixture.make(providers: AgentProviders([ClaudeProvider(), alias]))
-            defer { f.temp.remove() }
-            let codexAccount = try await f.accounts.create(label: "Personal", provider: Self.codex)
-            let claudeAccount = try await f.accounts.create(label: "Work")
-            try await f.accounts.setDefault(claudeAccount.id, provider: .claude)
-            var project = try await Self.project(f, defaultProvider: Self.codex)
-            project = try await f.store.updateProject(project.id) { $0.defaultAccountID = codexAccount.id }
-            do {
-                let session = try await Self.create(f, in: project)
-                let ranCodex = session.agents[0].provider == Self.codex
-                #expect(session.accountID == (ranCodex ? codexAccount.id : claudeAccount.id), "flip \(flip): \(session.agents[0].provider) with \(String(describing: session.accountID))")
-            } catch let error as ProtocolError {
-                #expect(error.code == .providerUnavailable, "flip \(flip): \(error)")
-            }
+    /// account it is pinned to belong together (a Codex agent never gets a Claude account, nor the reverse). One case per
+    /// flip: ten fixtures in one loop passed the time limit on a 3-core CI runner (#1234).
+    @Test(arguments: 1...10) func theAccountAlwaysBelongsToTheProviderTheAgentRuns(flip: Int) async throws {
+        var alias = AliasProvider(Self.codex)
+        alias.unavailableFromInfoCall = flip
+        let f = try await ManagerFixture.make(providers: AgentProviders([ClaudeProvider(), alias]))
+        defer { f.temp.remove() }
+        let codexAccount = try await f.accounts.create(label: "Personal", provider: Self.codex)
+        let claudeAccount = try await f.accounts.create(label: "Work")
+        try await f.accounts.setDefault(claudeAccount.id, provider: .claude)
+        var project = try await Self.project(f, defaultProvider: Self.codex)
+        project = try await f.store.updateProject(project.id) { $0.defaultAccountID = codexAccount.id }
+        do {
+            let session = try await Self.create(f, in: project)
+            let ranCodex = session.agents[0].provider == Self.codex
+            #expect(session.accountID == (ranCodex ? codexAccount.id : claudeAccount.id), "flip \(flip): \(session.agents[0].provider) with \(String(describing: session.accountID))")
+        } catch let error as ProtocolError {
+            #expect(error.code == .providerUnavailable, "flip \(flip): \(error)")
         }
     }
 }

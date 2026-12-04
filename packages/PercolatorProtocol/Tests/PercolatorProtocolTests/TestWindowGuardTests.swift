@@ -4,7 +4,8 @@ import Testing
 /// No test orders a window in itself (#883): only each target's `Support/TestWindow.swift` may, and it keeps the
 /// window off every screen. A test window ordered in at its default origin shows in the corner of the person's
 /// desktop on every run, in every worktree.
-@Suite(.timeLimit(.minutes(1))) struct TestWindowGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct TestWindowGuardTests {
     static let orderingCalls: Set<Substring> = [
         "orderFront", "orderFrontRegardless", "makeKeyAndOrderFront", "orderBack", "orderWindow", "setIsVisible",
     ]

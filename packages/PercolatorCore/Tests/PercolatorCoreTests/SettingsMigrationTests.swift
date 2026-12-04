@@ -52,12 +52,14 @@ import Testing
         }
 
         /// Starts a daemon on the home (the real startup path), answers the stored project, and stops it.
-        func start() async throws -> Project {
+        func start(sourceLocation: SourceLocation = #_sourceLocation) async throws -> Project {
             let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
             try await daemon.start()
             let project = await daemon.manager.store.project(projectID)
+            // Once on CI the project was gone after a start (#1234): say what the store held.
+            let held = await daemon.manager.store.snapshot.projects.map { "\($0.id) \($0.path)" }
             await daemon.stop()
-            return try #require(project)
+            return try #require(project, "\(projectID) missing after start; store holds \(held)", sourceLocation: sourceLocation)
         }
 
         func local() throws -> [String: Any] {

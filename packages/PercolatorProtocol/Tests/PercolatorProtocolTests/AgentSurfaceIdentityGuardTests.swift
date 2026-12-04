@@ -8,7 +8,8 @@ import Testing
 /// three cost ~5 ms a switch under an `.id`, #794's perf run); `SurfaceBody`'s agent tab carries no `.id` at all.
 /// The leaf is the view the modifier chain starts at: the nearest line at or left of the `.id` line's indentation that
 /// opens with a type name (`Name(` / `Name {`), the `.id` line itself first. Scans the repo via `#filePath`.
-@Suite(.timeLimit(.minutes(1))) struct AgentSurfaceIdentityGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct AgentSurfaceIdentityGuardTests {
     static let agentDirectory = "packages/PercolatorUI/Sources/PercolatorUI/Agent"
     static let surfaceBody = "apps/mac/Sources/Shell/SurfaceBody.swift"
     /// Leaves allowed a per-agent `.id`, by the start of the line their chain opens on.

@@ -12,7 +12,8 @@ import Testing
 /// Wait with `waitFor { … }` (`Support/TestTiming.swift`, bounded by the test's `.timeLimit`), drive production sleeps
 /// with `ManualClock`, bound "returned promptly" with `TestTiming.prompt`, and assert that something does NOT happen
 /// with `staysFalse(for:)`. The UI-test targets are exempt: XCTest has no time limit to end a deadline-free wait.
-@Suite(.timeLimit(.minutes(1))) struct WallClockWaitGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct WallClockWaitGuardTests {
     static let testDirectories = CancellableWaitGuardTests.testDirectories.filter { !$0.hasSuffix("/UITests") }
 
     typealias Token = SuiteTimeLimitGuardTests.Token

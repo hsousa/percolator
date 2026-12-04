@@ -96,7 +96,7 @@ import Testing
         return findings
     }
 
-    @Test func everyLoopbackDialInTheRepoIsPinned() throws {
+    @Test(.offThePool) func everyLoopbackDialInTheRepoIsPinned() throws {
         var files = 0
         var problems: [String] = []
         for directory in ["packages", "apps", "tools"] {

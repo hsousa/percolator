@@ -33,7 +33,8 @@ private final class Logs: @unchecked Sendable {
 /// Feeds `input` to the loop, closes stdin, returns every stdout line.
 private func runLoop(
     _ input: Data, ops: some WorkerOps = EchoOps(), maxLineBytes: Int = WorkerLoop.maxLineBytes,
-    eofGrace: Duration = .milliseconds(500)
+    // Not the grace under test: work outstanding at EOF finishes on a loaded machine too (#1234).
+    eofGrace: Duration = TestTiming.beyondTheTimeLimit
 ) async throws -> LoopResult {
     let stdin = Pipe(), stdout = Pipe()
     let logs = Logs()
@@ -367,8 +368,9 @@ private final class Counter: @unchecked Sendable {
         let emitter = Task.detached {
             for index in 0..<200 { writer.emit(WorkerPoseEvent(degrees: (index % 4) * 90, screen: "cover", angle: 0)) }
         }
+        // EOF comes right after the 50 requests: a 500 ms grace abandoned replies on a loaded CI runner (#1234).
         await WorkerLoop.run(input: stdin.fileHandleForReading, output: stdout.fileHandleForWriting, writer: writer,
-                             ops: EchoOps(), log: { _ in })
+                             ops: EchoOps(), eofGrace: TestTiming.beyondTheTimeLimit, log: { _ in })
         await feeder.value
         await emitter.value
         try stdout.fileHandleForWriting.close()

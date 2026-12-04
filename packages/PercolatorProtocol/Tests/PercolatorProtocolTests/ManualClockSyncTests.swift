@@ -3,7 +3,8 @@ import Testing
 
 /// `ManualClock` lives as six copies (five packages, the Mac app tests) because test targets can't share files (AGENTS.md "Time-based
 /// tests"). They must stay byte-identical; a missing copy fails.
-@Suite(.timeLimit(.minutes(1))) struct ManualClockSyncTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct ManualClockSyncTests {
     private static let packages: URL = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent() // PercolatorProtocolTests
         .deletingLastPathComponent() // Tests

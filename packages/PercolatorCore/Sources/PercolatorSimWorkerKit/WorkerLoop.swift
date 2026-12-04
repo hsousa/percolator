@@ -51,6 +51,9 @@ public enum WorkerLoop {
         var queue: [Work] = []
         var inFlight: Task<Void, Never>?
         var eof = false
+        /// The EOF grace timer: ended with the loop (work that drains early leaves no sleeper behind).
+        var grace: Task<Void, Never>?
+        defer { grace?.cancel() }
 
         func write(_ reply: WorkerReply) -> Bool { channel.write(reply) }
         /// Starts queued work until a handler is in flight. False when stdout failed.
@@ -91,8 +94,8 @@ public enum WorkerLoop {
             case .eof:
                 eof = true
                 if inFlight != nil || !queue.isEmpty {
-                    Task {
-                        try? await Task.sleep(for: eofGrace)
+                    grace = Task {
+                        do { try await Task.sleep(for: eofGrace) } catch { return }
                         continuation.yield(.graceExpired)
                     }
                 }

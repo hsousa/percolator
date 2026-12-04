@@ -62,19 +62,25 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
         var accepted = listener.accepted.makeAsyncIterator()
         let server = try #require(await accepted.next())
         defer { server.cancel() }
-        #expect(await finishes(within: 5) { try? await server.start() })
+        #expect(await finishes { try? await server.start() })
         #expect(server.remoteAddress == "127.0.0.1")
         #expect(listener.rejectedUpgrades == 0)
     }
 
     @Test(.timeLimit(.minutes(1)))
     func connectionThatNeverUpgradesIsCancelledAfterTheTimeout() async throws {
-        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .milliseconds(200))
+        let clock = ManualClock()
+        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .seconds(10), clock: clock)
         let port = try await listener.start()
         defer { listener.stop() }
         let raw = try await dialTCP(port: port)
         defer { raw.cancel() }
-        #expect(await finishes(within: 5) { await awaitClosed(raw) })
+        await clock.waitForSleepers(1)
+        clock.advance(by: .seconds(9))
+        #expect(listener.pendingUpgradeCount == 1, "not before the timeout")
+        clock.advance(by: .seconds(1))
+        #expect(await finishes { await awaitClosed(raw) })
+        #expect(listener.pendingUpgradeCount == 0)
 
         // A real client still gets through afterwards.
         let client = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
@@ -109,16 +115,20 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
     @Test(.timeLimit(.minutes(2)))
     func connectionsOverThePendingUpgradeCapAreCancelled() async throws {
         // Loopback is one source: lift the per-source cap so the global one is what's hit.
-        let listener = WebSocketListener(host: "127.0.0.1", port: 0, maxPendingUpgradesPerSource: WebSocketListener.maxPendingUpgrades + 1)
+        // The upgrade timer never fires (a clock nobody advances): a loaded machine dialling slowly can't time the
+        // first connections out before the last is in (#1234).
+        let listener = WebSocketListener(
+            host: "127.0.0.1", port: 0, maxPendingUpgradesPerSource: WebSocketListener.maxPendingUpgrades + 1, clock: ManualClock()
+        )
         let port = try await listener.start()
         defer { listener.stop() }
         var raws: [NWConnection] = []
         defer { raws.forEach { $0.cancel() } }
         for _ in 0..<WebSocketListener.maxPendingUpgrades { raws.append(try await dialTCP(port: port)) }
-        #expect(await eventually { listener.pendingUpgradeCount == WebSocketListener.maxPendingUpgrades })
+        try #require(await eventually { listener.pendingUpgradeCount == WebSocketListener.maxPendingUpgrades })
         let extra = try await dialTCP(port: port)
         defer { extra.cancel() }
-        #expect(await finishes(within: 5) { await awaitClosed(extra) })
+        #expect(await finishes { await awaitClosed(extra) })
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -131,38 +141,43 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
     /// freed slot (here the oldest idle connection timing out) admits the next connection from that source.
     @Test(.timeLimit(.minutes(1)))
     func connectionsOverThePerSourceCapAreCancelled() async throws {
-        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .seconds(3), maxPendingUpgradesPerSource: 2)
+        let clock = ManualClock()
+        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .seconds(3), maxPendingUpgradesPerSource: 2, clock: clock)
         let port = try await listener.start()
         defer { listener.stop() }
         let first = try await dialTCP(port: port)
         defer { first.cancel() }
-        try #require(await eventually { listener.pendingUpgradeCount == 1 })
-        // Staggered, so `first` times out well before `second`.
-        try await Task.sleep(for: .milliseconds(1500))
+        await clock.waitForSleepers(1)
+        // Staggered, so `first` times out before `second`.
+        clock.advance(by: .milliseconds(1500))
         let second = try await dialTCP(port: port)
         defer { second.cancel() }
-        try #require(await eventually { listener.pendingUpgradeCount == 2 })
+        await clock.waitForSleepers(2)
+        try #require(listener.pendingUpgradeCount == 2)
 
         let third = try await dialTCP(port: port)
         defer { third.cancel() }
-        #expect(await finishes(within: 1) { await awaitClosed(third) })
+        #expect(await finishes { await awaitClosed(third) })
         #expect(listener.pendingUpgradeCount == 2)
 
         // `first` timing out frees its slot: a real client from the same source gets through.
+        clock.advance(by: .milliseconds(1500))
+        #expect(await finishes { await awaitClosed(first) })
         try #require(await eventually { listener.pendingUpgradeCount == 1 })
         let client = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
         defer { client.cancel() }
         var accepted = listener.accepted.makeAsyncIterator()
         let server = try #require(await accepted.next())
         server.cancel()
-        // An upgraded connection no longer counts (`second` may have timed out by now too).
-        #expect(listener.pendingUpgradeCount <= 1)
+        // An upgraded connection no longer counts: only `second` is still upgrading.
+        #expect(listener.pendingUpgradeCount == 1)
     }
 
     /// Rejected and timed-out upgrades free their per-source slot.
     @Test(.timeLimit(.minutes(1)))
     func rejectedAndTimedOutUpgradesFreeTheirSlot() async throws {
-        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .milliseconds(300), maxPendingUpgradesPerSource: 1)
+        let clock = ManualClock()
+        let listener = WebSocketListener(host: "127.0.0.1", port: 0, upgradeTimeout: .milliseconds(300), maxPendingUpgradesPerSource: 1, clock: clock)
         let port = try await listener.start()
         defer { listener.stop() }
         let hostile = await rawDial(port: port, headers: ["Origin": "https://evil.example"])
@@ -171,7 +186,11 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
 
         let idle = try await dialTCP(port: port)
         defer { idle.cancel() }
-        #expect(await finishes(within: 5) { await awaitClosed(idle) })
+        try #require(await eventually { listener.pendingUpgradeCount == 1 })
+        // The hostile dial's timer ended with its upgrade; `idle`'s is the one sleeping.
+        await clock.waitForSleepers(1)
+        clock.advance(by: .milliseconds(300))
+        #expect(await finishes { await awaitClosed(idle) })
         #expect(await eventually { listener.pendingUpgradeCount == 0 })
 
         let client = try await WebSocketTransport.connect(url: URL(string: "ws://127.0.0.1:\(port)")!)
@@ -190,7 +209,7 @@ private func rawDial(port: UInt16, headers: [String: String]) async -> (connecti
         try #require(await eventually { listener.pendingUpgradeCount == 1 })
         listener.stop()
         #expect(listener.pendingUpgradeCount == 0)
-        #expect(await finishes(within: 5) { await awaitClosed(raw) })
+        #expect(await finishes { await awaitClosed(raw) })
     }
 
     @Test(.timeLimit(.minutes(1)))

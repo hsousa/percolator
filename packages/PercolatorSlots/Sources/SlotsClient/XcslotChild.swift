@@ -2,7 +2,7 @@ import Foundation
 import Synchronization
 
 /// One `xcslot` process whose stdout is read as lines (`watch --json`): `lines` ends once stdout is drained (push: and
-/// the child has exited; pull: at EOF, when `exit` may still be nil for a moment); then `exit` tells how. stdin is `/dev/null`; stderr is kept (last `stderrLimit` bytes) for logs.
+/// stderr too, and the child has exited, so `stderrTail` is whole then; pull: at EOF, when `exit` may still be nil for a moment); then `exit` tells how. stdin is `/dev/null`; stderr is kept (last `stderrLimit` bytes) for logs.
 /// Push (default): stdout is read as it comes, only the newest 64 unread lines kept (a status stream). Pull (`follow`):
 /// stdout is read only while the consumer asks for a line, so nothing is dropped and a slow consumer holds the child
 /// back on its writes (backpressure).
@@ -32,6 +32,8 @@ public final class XcslotChild: Sendable {
         var skipping = false
         var stderr: [UInt8] = []
         var drained = false
+        /// Push: stderr read to its end (#1234: a tail read when `lines` ended could still be empty).
+        var stderrDrained = false
         var exited: Exit?
         var finished = false
     }
@@ -74,6 +76,7 @@ public final class XcslotChild: Sendable {
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
+                Self.finish(state, continuation, stderrDrained: true)
                 return
             }
             state.withLock { state in
@@ -149,12 +152,14 @@ public final class XcslotChild: Sendable {
     }
 
     private static func finish(
-        _ state: Shared, _ continuation: AsyncStream<String>.Continuation, drained: Bool = false, exit: Exit? = nil
+        _ state: Shared, _ continuation: AsyncStream<String>.Continuation, drained: Bool = false,
+        stderrDrained: Bool = false, exit: Exit? = nil
     ) {
         let (done, tail) = state.withLock { state -> (Bool, String?) in
             if drained { state.drained = true }
+            if stderrDrained { state.stderrDrained = true }
             if let exit { state.exited = exit }
-            guard state.drained, state.exited != nil, !state.finished else { return (false, nil) }
+            guard state.drained, state.stderrDrained, state.exited != nil, !state.finished else { return (false, nil) }
             state.finished = true
             // A last line without its newline still counts.
             let tail = state.skipping || state.buffer.isEmpty ? nil : String(decoding: state.buffer, as: UTF8.self)

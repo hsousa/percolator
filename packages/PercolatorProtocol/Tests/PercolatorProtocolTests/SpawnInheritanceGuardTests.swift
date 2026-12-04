@@ -6,7 +6,8 @@ import Testing
 /// test process (tests run in parallel in one), so a long-lived child keeps a peer a concurrent test just closed open
 /// and that test's expected EPIPE never comes; it also catches `ManagedProcess`'s pipes between `pipe()` and their
 /// CLOEXEC, which `SpawnGate` only orders against gated callers. Foundation's `Process` passes stdio only, so it is fine.
-@Suite(.timeLimit(.minutes(1))) struct SpawnInheritanceGuardTests {
+// 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
+@Suite(.timeLimit(.minutes(3)), .offThePool) struct SpawnInheritanceGuardTests {
     static let spawnCalls: Set<Substring> = ["posix_spawn", "posix_spawnp"]
     static let allowed = "packages/PercolatorCore/Tests/PercolatorCoreTests/Support/TestSpawn.swift"
 

@@ -80,4 +80,40 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         tabsMenuItem(app, "Close Tab").tap()
         XCTAssertTrue(element(app, "browser-surface").waitForNonExistence(timeout: 10), app.debugDescription)
     }
+
+    /// Full Screen (#1266) from the title menu: the page alone, no nav bar or capsule; the pill (Back, Reload, the
+    /// address, Exit) shows on entry; Exit leaves it with the capsule back.
+    func testFullScreenEntersFromTheTitleMenuAndExitsByID() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let app = launchApp(pairedWith: fixture)
+        let row = element(app, "session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        tabsMenuItem(app, "New Tab…").tap()
+        let kind = element(app, "workspace.newTab.kind.browser")
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        kind.tap()
+        XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
+
+        openTabsMenu(app)
+        tabsMenuItem(app, "Full Screen").tap()
+        let cover = element(app, "workspace.fullScreen")
+        XCTAssertTrue(cover.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.navigationBars.firstMatch.isHittable, "no nav bar over the page")
+        XCTAssertFalse(element(app, "browser-url-field").exists, "the capsule stays in the pane")
+        for id in ["browser-fullscreen-back", "browser-fullscreen-reload", "browser-fullscreen-url-field"] {
+            XCTAssertTrue(element(app, id).exists, "\(id) in the pill: \(app.debugDescription)")
+        }
+        let exit = element(app, "workspace.fullScreen.exit")
+        XCTAssertTrue(exit.exists)
+        exit.tap()
+
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "workspace.tabs").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "browser-surface").exists)
+        XCTAssertTrue(element(app, "browser-capsule").waitForExistence(timeout: 5)
+                      || element(app, "browser-url-field").exists, app.debugDescription)
+    }
 }

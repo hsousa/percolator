@@ -59,6 +59,15 @@ import Testing
         #expect(bar.groupCount == 2)
     }
 
+    /// Full screen (#1266): the pill holds Home, Rotate, Screenshot and ⋯ at any width, and no device chip (no picker).
+    @Test func fullScreenKeepsTheActionsTogetherWithoutTheChip() {
+        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 402, fullScreen: true)
+        #expect(bar.actions.map(\.action) == [.home, .rotate, .screenshot])
+        #expect(!bar.showsChip)
+        #expect(Array(bar.more.prefix(2)) == [.controls(enabled: true), .lock(enabled: true)])
+        #expect(SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 402).showsChip)
+    }
+
     @Test(arguments: [(Double.nan, false), (0, false), (402, false), (499.9, false), (500, true), (900, true)])
     func theDeviceChipNamesTheDeviceOnlyInAWidePane(_ width: Double, _ named: Bool) {
         #expect(SimulatorPaneBarModel.chipShowsName(paneWidth: width) == named)

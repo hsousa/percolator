@@ -1,0 +1,2 @@
+NEW ios: The simulator and the browser can go full screen from the tab's title menu: the device or the page fills the screen, and a three-finger tap or a shake brings back the controls to leave. (#1266)
+INTERNAL mac: Shared simulator and workspace code for iOS full screen (no visible Mac change). (#1266)

@@ -35,7 +35,8 @@ public struct FullScreenshotUnavailable: LocalizedError {
 
 /// One simulator tab view's state (#290): the lease on the shared `SimulatorSession` for the shown device, this view's
 /// stream (and remote lane decoder), the screenshot toast and its auto-dismiss, and the surface's actions. The view
-/// calls `show(udid:)` on appear and when the tab's device changes, `hide()` on disappear: no hold outlives the view.
+/// calls `show(udid:)` on appear and when the tab's device changes, `hide()` on disappear (iOS: `appear`/`disappear` per
+/// `Place`, #1266): no hold outlives the view.
 @MainActor @Observable
 public final class SimulatorTabController {
     /// What the tab needs from the window and the host, read when an action runs.
@@ -152,6 +153,32 @@ public final class SimulatorTabController {
         let held = lease
         lease = nil
         held?.release()
+    }
+
+    /// Where the tab is drawn (#1266): its pane, and the full-screen cover over it. The pane disappears under the cover,
+    /// so the hold follows both: the stream runs while either shows it (and `live`, the video grace), one stream all along.
+    public enum Place: Hashable, Sendable { case pane, fullScreen }
+
+    @ObservationIgnored private var places: Set<Place> = []
+
+    public func appear(_ place: Place, udid: String?, live: Bool) {
+        places.insert(place)
+        update(udid: udid, live: live)
+    }
+
+    /// The last place leaving releases a turn later: the cover's disappear and the pane's appear may come in either order.
+    public func disappear(_ place: Place) {
+        places.remove(place)
+        guard places.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self, places.isEmpty else { return }
+            hide()
+        }
+    }
+
+    /// Another device, or the video grace changed: shown while a place shows it and the grace is live.
+    public func update(udid: String?, live: Bool) {
+        if live, !places.isEmpty { show(udid: udid) } else { hide() }
     }
 
     // MARK: Actions

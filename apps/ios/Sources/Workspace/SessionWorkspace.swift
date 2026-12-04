@@ -86,6 +86,10 @@ struct SessionWorkspace: View {
                 NewTabSheet(layout: presentation.layout, actions: actions)
             }
             .onChange(of: presentation.prunedUnseen) { _, pruned in if pruned != state.unseen { state.unseen = pruned } }
+            // A full-screen tab closed (here or on another device): full screen ends with it (#1266).
+            .onChange(of: presentation.fullScreenKept(state.fullScreen)) { _, kept in
+                if kept != state.fullScreen { state.fullScreen = kept }
+            }
             .task(id: SeenKey(id: session.id, unread: session.unread, active: scenePhase == .active)) {
                 guard SessionsListRules.marksSeen(session, isActive: scenePhase == .active) else { return }
                 _ = try? await host.store.markSeen(session.id)
@@ -221,6 +225,7 @@ struct SessionWorkspace: View {
         } else if case .simulator(let id)? = surface {
             if let scope, scope.store === host.store {
                 SimulatorTab(tabID: id, session: session, scope: scope, drafts: drafts, scene: $scene,
+                             fullScreen: fullScreen(.simulator(id)),
                              revealAgent: { agent in actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {
@@ -228,7 +233,8 @@ struct SessionWorkspace: View {
             }
         } else if case .browser(let id)? = surface {
             if let scope, scope.store === host.store {
-                BrowserTab(tabID: id, session: session, scope: scope, close: { await actions.close(.browser(id)) })
+                BrowserTab(tabID: id, session: session, scope: scope, fullScreen: fullScreen(.browser(id)),
+                           close: { await actions.close(.browser(id)) })
                     .id(BrowserTabKey(scope: ObjectIdentifier(scope), tab: id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -306,8 +312,17 @@ struct SessionWorkspace: View {
             presentation: presentation, pane: pane, subtitle: subtitle, actions: actions,
             newTab: { [state] in state.showsNewTab = true },
             confirmClose: { confirmClose($0, actions) },
-            closeSplit: { closeSplit(keeping: $0, presentation, actions) }
+            closeSplit: { closeSplit(keeping: $0, presentation, actions) },
+            enterFullScreen: { [state] surface in state.fullScreen = surface }
         )
+    }
+
+    /// `surface` shown full screen (#1266): the tab's own cover, presented while the workspace's state names it.
+    private func fullScreen(_ surface: Surface) -> Binding<Bool> {
+        let state = state
+        return Binding(get: { state.fullScreen == surface }, set: { shown in
+            if shown { state.fullScreen = surface } else if state.fullScreen == surface { state.fullScreen = nil }
+        })
     }
 
     /// Asks first where the shared rule says so (an agent tab); closes at once otherwise.

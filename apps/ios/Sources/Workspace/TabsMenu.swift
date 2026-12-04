@@ -7,7 +7,8 @@ import SwiftUI
 /// tab is unseen), the session under it. It lists the open tabs by area (Main, Side, Bottom): tap shows one in this pane
 /// (#1263: in a split, the other half's tab swaps over). Then the pane's Move ▸ and Close (a system menu row has no
 /// long-press of its own: a nested menu's `primaryAction` is ignored, its tap opens the submenu), then the split's
-/// commands (Swap Sides, Show Alone, Close Split) or Split With ▸, Full Screen, and New Tab…. In a split each half has
+/// commands (Swap Sides, Show Alone, Close Split) or Split With ▸, Full Screen (#1266: a simulator or browser tab), and
+/// New Tab…. In a split each half has
 /// one (`workspace.tabs` left, `workspace.tabs.right`). Rules: PercolatorUI `WorkspacePresentation`.
 struct TabsMenu: View {
     let presentation: WorkspacePresentation
@@ -19,6 +20,8 @@ struct TabsMenu: View {
     let confirmClose: (Surface) -> Void
     /// Show Alone / Close Split: the split hides keeping that half's tab.
     let closeSplit: (SplitSide) -> Void
+    /// Full Screen (#1266): the pane's simulator or browser tab as a cover.
+    let enterFullScreen: (Surface) -> Void
 
     var body: some View {
         Menu {
@@ -56,9 +59,12 @@ struct TabsMenu: View {
                         }
                     }
                 }
-                // Full screen comes with its own issue (#1261): listed, not yet wired.
-                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {}
-                    .disabled(true)
+                // Listed for every pane, enabled for a simulator or a browser tab (#1266).
+                let fullScreen = presentation.fullScreenSurface(for: pane)
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    if let fullScreen { enterFullScreen(fullScreen) }
+                }
+                .disabled(fullScreen == nil)
                 Button("New Tab…", systemImage: "plus", action: newTab)
             }
         } label: {

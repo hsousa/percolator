@@ -6,17 +6,19 @@ import SwiftUI
 /// A browser tab (#444): the host page over the remote video lane (iOS is never This Mac), as the Mac's remote browser
 /// tab. Controls = a bottom capsule (#1265) sending the daemon tab's requests (`browser.*`), rules shared in PercolatorUI (`BrowserDaemonTabURL`,
 /// `BrowserSiteClear`, `BrowserAppearanceChoice`, `BrowserHistoryStep`); no inspector. Without its record (closed) it
-/// says so. Keyed `.id(scope, tab)` by the workspace.
+/// says so. Keyed `.id(scope, tab)` by the workspace. Full screen (#1266) is its own cover on the same media session.
 struct BrowserTab: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
+    /// The workspace's full screen for this tab (#1266, the title menu's Full Screen).
+    @Binding var fullScreen: Bool
     /// Closes this tab through the workspace (its alert shows a refusal).
     let close: @MainActor () async -> Void
 
     var body: some View {
         if session.browserTabs?.contains(where: { $0.id == tabID }) == true {
-            BrowserTabContent(tabID: tabID, session: session, scope: scope, close: close)
+            BrowserTabContent(tabID: tabID, session: session, scope: scope, fullScreen: $fullScreen, close: close)
         } else {
             ContentUnavailableView("Browser tab closed", systemImage: "globe")
                 .emptyStateFill()
@@ -30,6 +32,7 @@ private struct BrowserTabContent: View {
     let tabID: BrowserTabID
     let session: Session
     let scope: HostScope
+    @Binding var fullScreen: Bool
     let close: @MainActor () async -> Void
     @State private var errorMessage: String?
     @State private var keyboardShown = false
@@ -42,16 +45,25 @@ private struct BrowserTabContent: View {
         BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
                         keyboardShown: $keyboardShown, restartRequests: restartRequests,
                         report: { errorMessage = $0 },
-                        onInput: { [capsule] input in capsule.update { $0.pageInput(input) } })
+                        onInput: { [capsule] input in capsule.update { $0.pageInput(input) } },
+                        drawsPage: !fullScreen)
             .overlay(alignment: .bottom) {
-                BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
-                                  keyboardShown: $keyboardShown, report: { errorMessage = $0 },
-                                  restart: { restartRequests += 1 }, close: close)
+                // Full screen (#1266) has its own pill: the pane keeps its lease, draws neither page nor capsule.
+                if !fullScreen {
+                    BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
+                                      keyboardShown: $keyboardShown, report: { errorMessage = $0 },
+                                      restart: { restartRequests += 1 }, close: close)
+                }
             }
             .onChange(of: reduceMotion, initial: true) { _, reduce in capsule.animation = Motion.toggle(reduceMotion: reduce) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browser-surface")
-            .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            // Its own lease on the same key: the ref-counted media session (one stream) outlives the pane's going under it.
+            .fullScreenCover(isPresented: $fullScreen) {
+                BrowserFullScreen(tabID: tabID, session: session, scope: scope, errorMessage: $errorMessage) { fullScreen = false }
+            }
+            // Under the cover its own alert shows the message.
+            .alert("Browser", isPresented: Binding(get: { errorMessage != nil && !fullScreen }, set: { if !$0 { errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(errorMessage ?? "")
@@ -418,6 +430,115 @@ private struct BrowserTabCapsule: View {
     }
 }
 
+/// The tab full screen (#1266): the host's page scaled from its viewport onto this screen (aspect-fit on black, two
+/// fingers zoom and pan as inline; never `browser.geometry`), its own media lease on the tab's key (the same stream); the
+/// pill holds Back, Reload and the address.
+private struct BrowserFullScreen: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scope: HostScope
+    @Binding var errorMessage: String?
+    let exit: () -> Void
+    @State private var keyboardShown = false
+    @State private var restartRequests = 0
+    @State private var editing = false
+
+    var body: some View {
+        FullScreenCover(holdsControls: editing, exit: exit) {
+            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+                            keyboardShown: $keyboardShown, restartRequests: restartRequests,
+                            report: { errorMessage = $0 }, onInput: { _ in }, background: .black)
+        } controls: {
+            BrowserFullScreenControls(tabID: tabID, session: session, scope: scope, editing: $editing,
+                                      report: { errorMessage = $0 },
+                                      reload: { restartRequests += 1 })
+        }
+        .alert("Browser", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+}
+
+/// The full-screen pill's browser controls (#1266): Back, Reload and the address field (a web address or a host path,
+/// as the capsule's), in one glass capsule.
+private struct BrowserFullScreenControls: View {
+    let tabID: BrowserTabID
+    let session: Session
+    let scope: HostScope
+    @Binding var editing: Bool
+    let report: @MainActor (String) -> Void
+    let reload: @MainActor () -> Void
+    @State private var address = ""
+    @FocusState private var focused: Bool
+
+    private var tab: PercolatorProtocol.BrowserTab? { session.browserTabs?.first { $0.id == tabID } }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { perform { [tabID] store in try await store.browserBack(tabID) } } label: {
+                PaneBarIcon(systemImage: "chevron.backward")
+            }
+            .buttonStyle(.borderless)
+            .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
+            .help(Text("Back"))
+            .accessibilityLabel(Text("Back"))
+            .accessibilityIdentifier("browser-fullscreen-back")
+            Button {
+                reload()
+                perform { [tabID] store in try await store.browserReload(tabID) }
+            } label: {
+                PaneBarIcon(systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .help(Text("Reload"))
+            .accessibilityLabel(Text("Reload"))
+            .accessibilityIdentifier("browser-fullscreen-reload")
+            TextField("Search or enter URL", text: $address)
+                .textFieldStyle(.plain)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($focused)
+                .onSubmit { submit() }
+                .padding(.horizontal, Spacing.s)
+                .frame(maxWidth: .infinity, minHeight: PaneBarMetrics.control)
+                .background(.quaternary.opacity(0.5), in: Capsule())
+                .accessibilityIdentifier("browser-fullscreen-url-field")
+        }
+        .padding(.horizontal, Spacing.xs)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .onAppear { address = tab?.url ?? "" }
+        .onChange(of: tab?.url) { _, url in if !focused { address = url ?? "" } }
+        .onChange(of: focused) { _, now in editing = now }
+    }
+
+    private func perform(_ request: @escaping @MainActor (DaemonStore) async throws -> Void) {
+        let store = scope.store
+        let report = report
+        Task {
+            do { try await request(store) } catch { report(ErrorMessage.text(for: error)) }
+        }
+    }
+
+    /// As the capsule's: a web address navigates, a path is the host's to resolve; neither keeps the text.
+    private func submit() {
+        switch BrowserURL.address(address) {
+        case .web(let url):
+            focused = false
+            address = url.absoluteString
+            perform { [tabID] store in try await store.navigateBrowser(tabID, to: url.absoluteString) }
+        case .file(let path):
+            focused = false
+            perform { [tabID] store in try await store.navigateBrowser(tabID, toPath: path) }
+        case nil:
+            break
+        }
+    }
+}
+
 /// The page as video (#317 on the Mac): holds a `HostScope.browserMedia` lease for `key` while shown, taken once the
 /// view has a size (the budget is its backing pixels), from the first non-zero geometry and again on every appear.
 /// Never sends `browser.geometry`: a remote viewer doesn't resize the page. A blank tab shows the dev servers. The lease
@@ -431,6 +552,10 @@ private struct BrowserTabMedia: View {
     let report: @MainActor (String) -> Void
     /// Every input the page was sent (the capsule follows touches and scrolls).
     let onInput: @MainActor (BrowserRemoteInput) -> Void
+    /// False while the tab is full screen (#1266): the lease stays, the cover draws the page.
+    var drawsPage = true
+    /// Around the letterboxed page: the system background inline, black full screen (#1266).
+    var background = Color(uiColor: .systemBackground)
     @Environment(\.displayScale) private var displayScale
     @Environment(VideoGrace.self) private var grace: VideoGrace?
     @State private var lease: SessionLease<BrowserMediaSession>?
@@ -442,7 +567,7 @@ private struct BrowserTabMedia: View {
 
     var body: some View {
         ZStack {
-            if let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
+            if drawsPage, let media = lease?.session, let decoder = scope.browserMediaDecoders.decoder(for: key) {
                 BrowserRemotePage(media: media, decoder: decoder, viewport: viewport, keyboardShown: $keyboardShown,
                                   onInput: onInput)
                 BrowserTabOverlay(media: media, restarts: restarts, tabExists: tab != nil)
@@ -454,7 +579,7 @@ private struct BrowserTabMedia: View {
                 Color.clear
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(background)
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { newSize in
             size = newSize
             attachIfNeeded()
@@ -471,11 +596,17 @@ private struct BrowserTabMedia: View {
         }
     }
 
+    /// Released a turn later: entering or leaving full screen (#1266), the other view's lease on the key comes in that
+    /// turn whichever order SwiftUI runs their appear and disappear, so the media session (one stream) never stops.
     private func detach() {
         guard let lease else { return }
         self.lease = nil
-        lease.release()
-        if scope.browserMedia.existing(key) == nil { scope.browserMediaDecoders.forget(key) }
+        let scope = scope
+        let key = key
+        Task { @MainActor in
+            lease.release()
+            if scope.browserMedia.existing(key) == nil { scope.browserMediaDecoders.forget(key) }
+        }
     }
 
     private func attachIfNeeded() {

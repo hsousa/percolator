@@ -217,6 +217,75 @@ private actor Gate {
         #expect(registry.existing(key("A")) == nil)
     }
 
+    // MARK: Places (#1266: the pane and its full-screen cover)
+
+    /// Entering full screen covers the pane (it disappears) and leaving shows it again: one stream all along.
+    @Test func fullScreenOverThePaneKeepsTheSameStream() async {
+        let made = Made()
+        let registry = registry(made: made)
+        let tab = controller(registry: registry)
+        tab.appear(.pane, udid: "A", live: true)
+        let stream = tab.stream
+        #expect(stream != nil)
+        tab.appear(.fullScreen, udid: "A", live: true)
+        tab.disappear(.pane)
+        #expect(tab.stream === stream)
+        #expect(tab.heldKey == key("A"))
+        tab.appear(.pane, udid: "A", live: true)
+        tab.disappear(.fullScreen)
+        #expect(tab.stream === stream)
+        #expect(made.keys == [key("A")])
+        tab.disappear(.pane)
+        #expect(await waitFor { tab.heldKey == nil })
+        #expect(registry.existing(key("A")) == nil)
+    }
+
+    /// The cover's disappear may come before the pane's appear (both in one turn): the hold waits a turn before it goes.
+    @Test func aPlaceLeavingJustBeforeAnotherAppearsKeepsTheStream() async {
+        let made = Made()
+        let tab = controller(registry: registry(made: made))
+        tab.appear(.fullScreen, udid: "A", live: true)
+        let stream = tab.stream
+        tab.disappear(.fullScreen)
+        tab.appear(.pane, udid: "A", live: true)
+        #expect(await staysFalse(for: .milliseconds(100)) { tab.stream !== stream })
+        #expect(made.keys == [key("A")])
+        tab.disappear(.pane)
+        #expect(await waitFor { tab.heldKey == nil })
+    }
+
+    /// The tab closed under its cover: both places go, the hold goes; shown again later, a new stream.
+    @Test func leavingBothPlacesReleasesTheHold() async {
+        let tab = controller()
+        tab.appear(.pane, udid: "A", live: true)
+        let stream = tab.stream
+        tab.appear(.fullScreen, udid: "A", live: true)
+        tab.disappear(.pane)
+        tab.disappear(.fullScreen)
+        #expect(await waitFor { tab.stream == nil }, "neither place shows it: released")
+        tab.appear(.pane, udid: "A", live: true)
+        #expect(tab.stream !== stream)
+        tab.disappear(.pane)
+    }
+
+    /// The grace ending stops the video wherever it shows; coming back resumes it only where a place still shows it.
+    @Test func graceStopsAndResumesOnlyWhileAPlaceShowsIt() {
+        let tab = controller()
+        tab.appear(.fullScreen, udid: "A", live: true)
+        tab.update(udid: "A", live: false)
+        #expect(tab.heldKey == nil)
+        tab.update(udid: "A", live: true)
+        #expect(tab.heldKey == key("A"))
+        tab.disappear(.fullScreen)
+        tab.update(udid: "A", live: true)
+        #expect(tab.heldKey == nil, "no place: nothing held")
+        tab.appear(.pane, udid: "A", live: false)
+        #expect(tab.heldKey == nil, "not live: nothing held yet")
+        tab.update(udid: "B", live: true)
+        #expect(tab.heldKey == key("B"))
+        tab.disappear(.pane)
+    }
+
     @Test func onlyARemoteHostDecodesALane() {
         let local = controller(isLocal: true)
         local.show(udid: "A")

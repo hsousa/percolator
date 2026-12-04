@@ -5,6 +5,8 @@ import UIKit
 
 /// UIKit twin of the Mac `RotatedLayerHostView` (#294): one content layer, aspect-fit, turned clockwise by `degrees`
 /// (multiples of 90; others snap), always at once. The surface passes 0 (the device group turns the device).
+/// The view joining a window takes the layer (#1266: the pane and its full-screen cover draw one decoder; as the
+/// browser's `BrowserVideoLayerUIView`); one leaving it lets go of it.
 final class RotatedLayerHostView: UIView {
     let content: CALayer
     var degrees = 0 {
@@ -21,6 +23,23 @@ final class RotatedLayerHostView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var holdsContent: Bool { content.superlayer === layer }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            takeContent()
+        } else if holdsContent {
+            content.removeFromSuperlayer()
+        }
+    }
+
+    func takeContent() {
+        guard !holdsContent else { return }
+        layer.addSublayer(content)
+        setNeedsLayout()
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -60,7 +79,10 @@ public struct SimulatorVideoView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: UIView, context: Context) {
-        (uiView as? RotatedLayerHostView)?.degrees = orientationDegrees
+        guard let view = uiView as? RotatedLayerHostView else { return }
+        view.degrees = orientationDegrees
+        // Nobody shows the shared layer (its holder left the window): this one takes it.
+        if view.window != nil, view.content.superlayer == nil { view.takeContent() }
     }
 }
 
@@ -77,7 +99,7 @@ struct SimulatorVideoMirrorView: UIViewRepresentable {
     func updateUIView(_ uiView: UIView, context: Context) {}
 
     static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
-        guard let host = uiView as? RotatedLayerHostView, host.content.superlayer === host.layer else { return }
+        guard let host = uiView as? RotatedLayerHostView, host.holdsContent else { return }
         host.content.removeFromSuperlayer()
     }
 }

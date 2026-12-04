@@ -340,8 +340,9 @@ struct SimulatorOverlayView: View {
 /// screenshot toast (above the bottom bar).
 public struct SimulatorSurface: View {
     /// Where the device's controls are: the surface's own top bar and bottom capsule (the Mac), or the host's nav bar
-    /// (iOS, #1264: published as `paneBar`, the device drawn frameless).
-    public enum Chrome: Equatable, Sendable { case inPane, navigationBar }
+    /// (iOS, #1264: published as `paneBar`, the device drawn frameless), or the full-screen cover's pill (iOS, #1266:
+    /// published the same way without the device chip, the screen edge to edge).
+    public enum Chrome: Equatable, Sendable { case inPane, navigationBar, fullScreen }
 
     private let session: SimulatorSession
     private let stream: SimulatorStream
@@ -428,7 +429,7 @@ public struct SimulatorSurface: View {
                         // Without bars in the pane (the nav bar holds them), a margin keeps the screen off its edges.
                         .padding(chrome == .navigationBar ? Spacing.m : 0)
                         .overlay { if let content = model.content { SimulatorOverlayView(content: content, actions: actions) } }
-                    if chrome == .navigationBar {
+                    if chrome != .inPane {
                         // Without the bars the overlay would be the surface's only element, and SwiftUI would merge its
                         // id (`simulator-no-picture`, …) into `simulator-surface`.
                         SimulatorControlsPanel.placementAnchor
@@ -552,10 +553,11 @@ public struct SimulatorSurface: View {
         let onShowPicker: @MainActor () -> Void
 
         func body(content: Content) -> some View {
-            if chrome == .navigationBar {
+            if chrome != .inPane {
                 content.paneBar(id: ObjectIdentifier(session), key: key) {
                     SimulatorPaneBar(model: model, current: session.key.udid, controls: $controls, zoom: zoom, paneWidth: paneWidth,
-                                     actions: actions, onConfirmErase: onConfirmErase, onShowPicker: onShowPicker)
+                                     fullScreen: chrome == .fullScreen, actions: actions, onConfirmErase: onConfirmErase,
+                                     onShowPicker: onShowPicker)
                 }
             } else {
                 content
@@ -564,7 +566,8 @@ public struct SimulatorSurface: View {
 
         private var key: SimulatorPaneBarKey {
             SimulatorPaneBarKey(label: model.label, sections: model.sections, current: session.key.udid,
-                                bar: .make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth), controls: model.controls,
+                                bar: .make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: chrome == .fullScreen),
+                                controls: model.controls,
                                 values: model.values, controlsState: controls, hinge: model.toolbar.hinge,
                                 paneWidthIsWide: SimulatorPaneBarModel.chipShowsName(paneWidth: paneWidth))
         }

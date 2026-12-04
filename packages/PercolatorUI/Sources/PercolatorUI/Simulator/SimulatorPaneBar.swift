@@ -48,8 +48,12 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
     /// ⋯ opens only when something in it works.
     var moreEnabled: Bool { more.contains { $0.enabled } }
 
-    static func make(state: SimulatorToolbarState, zoom: SimulatorZoomButtons, paneWidth: Double) -> Self {
-        let wide = chipShowsName(paneWidth: paneWidth)
+    /// The device chip (the picker) leads the first group; never in full screen (#1266: the pill has no picker).
+    var showsChip = true
+
+    /// `fullScreen` (#1266): the cover's pill, at any width Home, Rotate and Screenshot together, no device chip.
+    static func make(state: SimulatorToolbarState, zoom: SimulatorZoomButtons, paneWidth: Double, fullScreen: Bool = false) -> Self {
+        let wide = fullScreen || chipShowsName(paneWidth: paneWidth)
         let screenshot = ActionItem(action: .screenshot, enabled: state.screenshot)
         let actions = wide
             ? [ActionItem(action: .home, enabled: state.home), ActionItem(action: .rotate, enabled: state.rotate), screenshot]
@@ -63,7 +67,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
         }
         more += [.zoomIn(enabled: zoom.zoomIn), .zoomOut(enabled: zoom.zoomOut), .fit(enabled: zoom.fit),
                  .actualSize(enabled: zoom.actualSize)]
-        return Self(actions: actions, more: more)
+        return Self(actions: actions, more: more, showsChip: !fullScreen)
     }
 
     static func chipShowsName(paneWidth: Double) -> Bool { paneWidth.isFinite && paneWidth >= wideMinWidth }
@@ -96,6 +100,8 @@ struct SimulatorPaneBar: View {
     @Binding var controls: SimulatorControlsState
     let zoom: SimulatorZoomActions
     let paneWidth: Double
+    /// The full-screen pill (#1266): no device chip, the actions together.
+    var fullScreen = false
     let actions: SimulatorSurfaceActions
     let onConfirmErase: @MainActor () -> Void
     let onShowPicker: @MainActor () -> Void
@@ -105,12 +111,15 @@ struct SimulatorPaneBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let bar = SimulatorPaneBarModel.make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth)
+        let bar = SimulatorPaneBarModel.make(state: model.toolbar, zoom: zoom.buttons, paneWidth: paneWidth, fullScreen: fullScreen)
         GlassEffectContainer(spacing: Spacing.s) {
             HStack(spacing: Spacing.s) {
                 PaneBarGroup {
-                    SimulatorDeviceButton(label: model.label, sections: model.sections, current: current, actions: actions,
-                                          style: .chip(named: SimulatorPaneBarModel.chipShowsName(paneWidth: paneWidth)), onConfirmErase: onConfirmErase, onShowPicker: onShowPicker)
+                    if bar.showsChip {
+                        SimulatorDeviceButton(label: model.label, sections: model.sections, current: current, actions: actions,
+                                              style: .chip(named: SimulatorPaneBarModel.chipShowsName(paneWidth: paneWidth)),
+                                              onConfirmErase: onConfirmErase, onShowPicker: onShowPicker)
+                    }
                     ForEach(bar.actions, id: \.action) { item in
                         PaneBarButton(systemImage: item.action.systemImage, title: item.action.title, id: item.action.identifier,
                                       enabled: item.enabled) { perform(item.action) }

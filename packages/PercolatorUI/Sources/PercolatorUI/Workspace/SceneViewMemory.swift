@@ -44,6 +44,9 @@ public final class WorkspaceViewState {
     public var diffReview: DiffReviewState?
     /// The split's right share while the divider is dragged (#1263); stored in `ClientSceneState` on release.
     public var dragFraction: Double?
+    /// The simulator or browser tab shown full screen (#1266, the title menu's Full Screen); nil = none. This device's
+    /// only: the daemon layout is never written.
+    public var fullScreen: Surface?
     /// Where the nav bar's title area starts and the divider stands, in window points: the right half's title menu
     /// starts at the divider.
     public var titleAreaMinX = 0.0

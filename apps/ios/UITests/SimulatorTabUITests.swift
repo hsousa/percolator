@@ -80,4 +80,60 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         element(app, "simulator-toast-close").tap()
         XCTAssertTrue(element(app, "simulator-toast").waitForNonExistence(timeout: 5))
     }
+
+    /// Full Screen (#1266) from the title menu: the device alone on black, no nav bar; the controls pill (Home, Rotate,
+    /// Screenshot, ⋯, Exit) with the one-time hint; Exit leaves it with the same device shown in the pane. Entered again:
+    /// no hint, the controls go after about 4 s.
+    func testFullScreenEntersFromTheTitleMenuAndExitsByID() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let app = launchApp(pairedWith: fixture)
+        let row = element(app, "session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        XCTAssertFalse(tabsMenuItem(app, "Full Screen").isEnabled, "the agent's pane has no full screen")
+        tabsMenuItem(app, "New Tab…").tap()
+        let kind = element(app, "workspace.newTab.kind.simulator")
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        kind.tap()
+        let deviceButton = element(app, "simulator-device-button")
+        XCTAssertTrue(deviceButton.waitForExistence(timeout: 15), app.debugDescription)
+        deviceButton.tap()
+        element(app, "simulator-picker-device-\(Self.booted)").tap()
+        XCTAssertTrue(element(app, "simulator-no-picture").waitForExistence(timeout: 20), app.debugDescription)
+
+        openTabsMenu(app)
+        tabsMenuItem(app, "Full Screen").tap()
+        let cover = element(app, "workspace.fullScreen")
+        XCTAssertTrue(cover.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(cover.descendants(matching: .any)["simulator-surface"].firstMatch.exists, "the device, in the cover")
+        XCTAssertFalse(app.navigationBars.firstMatch.isHittable, "no nav bar over the device")
+        XCTAssertTrue(element(app, "workspace.fullScreen.hint").exists, "the first time: the hint")
+        let exit = element(app, "workspace.fullScreen.exit")
+        XCTAssertTrue(exit.exists, app.debugDescription)
+        exit.tap()
+        XCTAssertTrue(cover.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "workspace.tabs").waitForExistence(timeout: 5))
+        XCTAssertTrue(deviceButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(deviceButton.label.contains("iPhone 17 Pro"), "the same device: \(deviceButton.label)")
+        XCTAssertTrue(element(app, "simulator-no-picture").exists, "the pane shows it again")
+
+        // Again: no hint; the controls go after about 4 s (12 under `-UITesting`; the cover's value: the pill stays laid
+        // out, invisible and untouchable, so a menu or popover from it stays up). Manual: three-finger tap and shake
+        // (XCUITest makes neither), Esc and ⌘↩ (hardware keys).
+        openTabsMenu(app)
+        tabsMenuItem(app, "Full Screen").tap()
+        XCTAssertTrue(cover.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(cover.value as? String, "controls", "entering shows the controls")
+        XCTAssertTrue(exit.exists)
+        XCTAssertFalse(element(app, "workspace.fullScreen.hint").exists, "the hint shows once")
+        for id in ["simulator-home", "simulator-rotate", "simulator-screenshot", "simulator-controls"] {
+            XCTAssertTrue(element(app, id).exists, "\(id) in the pill")
+        }
+        XCTAssertFalse(element(app, "simulator-device-button").exists, "no picker in full screen")
+        let hidden = NSPredicate(format: "value == %@", "content")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: hidden, evaluatedWith: cover)], timeout: 30), .completed,
+                       "the whole screen goes to the device")
+    }
 }

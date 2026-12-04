@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 
 /// The host chip of a remote host's browser tab (#259): the connection's current name; nothing for This Mac.
 public enum BrowserHostChip {
@@ -41,6 +42,79 @@ public enum BrowserDaemonTabURL {
     public static func external(_ tab: BrowserTab?, isRemote: Bool) -> URL? {
         guard let url = page(tab), BrowserURL.isWeb(url.absoluteString) else { return nil }
         return isRemote && BrowserURL.isLoopback(url.absoluteString) ? nil : url
+    }
+}
+
+/// The daemon toolbar's address field (#1230): what it shows as the tab's URL changes. Focus alone isn't typing: the
+/// field follows the tab unless the person edited it while focused (then the typed text stays, as Safari/Chrome), and
+/// their own back/forward/reload discards the edit.
+public struct BrowserAddressField: Equatable {
+    /// What the field shows (the text field's binding).
+    public var text: String
+    /// The text the toolbar last put there (tab URL, submitted address): `text` differing = the person's edit.
+    public private(set) var shown: String
+    /// The text field's selection binding (nil until the field reports one).
+    public var selection: TextSelection?
+    /// A local path submitted, until the tab reports its `file://` URL (#931).
+    public private(set) var awaitsFileURL = false
+
+    public init(url: String? = nil) {
+        text = url ?? ""
+        shown = text
+    }
+
+    public var isEdited: Bool { text != shown }
+
+    /// The tab's URL changed; true when the field now shows it.
+    @discardableResult
+    public mutating func follow(_ url: String?, focused: Bool) -> Bool {
+        let url = url ?? ""
+        let resolvesPath = awaitsFileURL && url.lowercased().hasPrefix("file:")
+        if resolvesPath { awaitsFileURL = false }
+        // Focused: an edit holds off any URL, a path awaiting its file URL every other one.
+        if focused && (isEdited || (awaitsFileURL && !resolvesPath)) { return false }
+        show(url)
+        return true
+    }
+
+    /// The person's own back/forward/reload: their edit (or a path awaiting its URL) goes, the field shows the tab's
+    /// `url`.
+    public mutating func discardEdit(url: String?) {
+        awaitsFileURL = false
+        show(url ?? "")
+    }
+
+    /// The field lost focus: what it holds no longer counts as an edit, nor holds off the tab (a path never resolved).
+    public mutating func focusLost() {
+        shown = text
+        awaitsFileURL = false
+    }
+
+    /// The address submitted (normalized web URL, or a local path the daemon resolves).
+    public mutating func submitted(_ address: String, isPath: Bool) {
+        awaitsFileURL = isPath
+        show(address)
+    }
+
+    /// `range` covers all of a non-empty `text`.
+    public static func selectsAll(_ range: Range<String.Index>?, of text: String) -> Bool {
+        !text.isEmpty && range == text.startIndex..<text.endIndex
+    }
+
+    /// `selection` covers all of `text` (a single range).
+    public static func selectsAll(_ selection: TextSelection?, of text: String) -> Bool {
+        guard case .selection(let range)? = selection?.indices else { return false }
+        return selectsAll(range, of: text)
+    }
+
+    /// Every replacement of the text moves the selection off the old text's (stale) indices: all of it stays all of the
+    /// new text, anything else becomes a caret at its end.
+    private mutating func show(_ value: String) {
+        let wasAll = Self.selectsAll(selection, of: text)
+        text = value
+        shown = value
+        guard selection != nil else { return }
+        selection = wasAll ? TextSelection(range: text.startIndex..<text.endIndex) : TextSelection(insertionPoint: text.endIndex)
     }
 }
 

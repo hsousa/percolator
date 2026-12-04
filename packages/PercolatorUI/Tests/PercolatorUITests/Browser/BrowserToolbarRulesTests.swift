@@ -1,6 +1,7 @@
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 import Testing
 @testable import PercolatorUI
 
@@ -151,6 +152,174 @@ import Testing
         #expect(!BrowserHistoryStep.forward.isPossible(in: Self.tab("https://a.test/", back: true)))
         #expect(BrowserHistoryStep.forward.isPossible(in: Self.tab("https://a.test/", forward: true)))
         #expect(!BrowserHistoryStep.back.isPossible(in: nil))
+    }
+
+    // MARK: Address field (#1230)
+
+    /// Focus alone isn't typing: a focused, unedited field follows back/forward.
+    @Test func aFocusedCleanFieldFollowsTheTab() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        let followed1 = field.follow("https://b.test/", focused: true)
+        #expect(followed1)
+        #expect(field.text == "https://b.test/")
+        #expect(!field.isEdited)
+    }
+
+    @Test func anUnfocusedFieldAlwaysFollowsEvenWithStaleText() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.text = "typed"
+        let followed2 = field.follow("https://b.test/", focused: false)
+        #expect(followed2)
+        #expect(field.text == "https://b.test/")
+        let followed3 = field.follow(nil, focused: false)
+        #expect(followed3, "a blank tab empties the field")
+        #expect(field.text.isEmpty)
+    }
+
+    /// Safari/Chrome: what the person typed survives the page moving under it; the next change still doesn't win.
+    @Test func aFocusedEditedFieldKeepsTheTypedText() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.text = "https://typ"
+        let followed4 = field.follow("https://b.test/", focused: true)
+        #expect(!followed4)
+        #expect(field.text == "https://typ")
+        let followed5 = field.follow("https://c.test/", focused: true)
+        #expect(!followed5)
+        #expect(field.text == "https://typ")
+        #expect(field.isEdited)
+    }
+
+    /// The person's own back/forward/reload discards the edit: the field shows the tab's URL, and the URL the step
+    /// lands on follows (focused or not).
+    @Test func theOwnNavigationDiscardsTheEdit() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.text = "https://typ"
+        let followed6 = field.follow("https://b.test/", focused: true)
+        #expect(!followed6)
+        field.discardEdit(url: "https://b.test/")
+        #expect(field.text == "https://b.test/", "the tab's current URL, not the stale one last shown")
+        #expect(!field.isEdited)
+        let followed7 = field.follow("https://a.test/", focused: true)
+        #expect(followed7)
+        #expect(field.text == "https://a.test/")
+    }
+
+    /// Focus loss ends the edit: refocused later, the stale text no longer holds off the tab's URL.
+    @Test func losingFocusEndsTheEdit() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.text = "https://typ"
+        field.focusLost()
+        #expect(!field.isEdited)
+        let followed8 = field.follow("https://b.test/", focused: true)
+        #expect(followed8)
+        #expect(field.text == "https://b.test/")
+    }
+
+    /// A submitted web address counts as shown: the URL the tab lands on (redirect) replaces it while focused.
+    @Test func aSubmittedAddressIsNotAnEdit() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.text = "b.test"
+        field.submitted("https://b.test/", isPath: false)
+        #expect(field.text == "https://b.test/")
+        #expect(!field.isEdited)
+        let followed9 = field.follow("https://www.b.test/", focused: true)
+        #expect(followed9)
+        #expect(field.text == "https://www.b.test/")
+    }
+
+    /// #931: a submitted local path stays as typed while focused until the tab reports its `file://` URL.
+    @Test func aSubmittedPathWaitsForItsFileURL() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.submitted("/tmp/a.html", isPath: true)
+        let followed10 = field.follow("https://a.test/#late", focused: true)
+        #expect(!followed10, "a stale web URL doesn't replace the path")
+        #expect(field.text == "/tmp/a.html")
+        let followed11 = field.follow("FILE:///tmp/a.html", focused: true)
+        #expect(followed11)
+        #expect(field.text == "FILE:///tmp/a.html")
+        let followed12 = field.follow("https://b.test/", focused: true)
+        #expect(followed12, "resolved: back to following")
+    }
+
+    /// Edge: unfocused, a pending path still gives way to the tab (as before #1230), and keeps waiting.
+    @Test func anUnfocusedPendingPathFollowsAndKeepsWaiting() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.submitted("/tmp/a.html", isPath: true)
+        let followed13 = field.follow("https://a.test/#late", focused: false)
+        #expect(followed13)
+        let followed14 = field.follow("https://a.test/#later", focused: true)
+        #expect(!followed14, "still waiting for the file URL")
+        let followed15 = field.follow("file:///tmp/a.html", focused: true)
+        #expect(followed15)
+    }
+
+    /// Edge: the person's own step while a path waits drops the wait.
+    @Test func theOwnNavigationDropsAPendingPath() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.submitted("/tmp/a.html", isPath: true)
+        field.discardEdit(url: "https://a.test/")
+        let followed16 = field.follow("https://z.test/", focused: true)
+        #expect(followed16)
+    }
+
+    /// Edge: a path that never resolves (refused, already open) stops holding the field once focus goes.
+    @Test func losingFocusDropsAPendingPath() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.submitted("/nope.html", isPath: true)
+        field.focusLost()
+        let followed = field.follow("https://b.test/", focused: true)
+        #expect(followed)
+        #expect(field.text == "https://b.test/")
+    }
+
+    /// Edge: typing after a path submit wins over the `file://` URL arriving; the wait is over either way.
+    @Test func anEditAfterAPathSubmitBeatsItsFileURL() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.submitted("/tmp/a.html", isPath: true)
+        field.text = "https://oth"
+        let resolved = field.follow("file:///tmp/a.html", focused: true)
+        #expect(!resolved)
+        #expect(field.text == "https://oth")
+        #expect(!field.awaitsFileURL)
+    }
+
+    @Test func allSelectedMeansTheWholeNonEmptyText() {
+        let text = "https://a.test/"
+        #expect(BrowserAddressField.selectsAll(text.startIndex..<text.endIndex, of: text))
+        #expect(!BrowserAddressField.selectsAll(text.startIndex..<text.index(before: text.endIndex), of: text))
+        #expect(!BrowserAddressField.selectsAll(text.endIndex..<text.endIndex, of: text), "a caret")
+        #expect(!BrowserAddressField.selectsAll(nil as Range<String.Index>?, of: text))
+        #expect(!BrowserAddressField.selectsAll("".startIndex..<"".endIndex, of: ""), "nothing to select")
+    }
+
+    /// Whenever the text is replaced the old selection's indices are stale: all of it stays all of the new URL (follow,
+    /// own step, submit), anything else becomes a caret at the end; no selection reported stays none.
+    @Test func aReplacementMovesTheSelectionOntoTheNewText() {
+        var field = BrowserAddressField(url: "https://a.test/")
+        field.selection = TextSelection(range: field.text.startIndex..<field.text.endIndex)
+        let followed = field.follow("https://longer.test/path", focused: true)
+        #expect(followed)
+        #expect(BrowserAddressField.selectsAll(field.selection, of: field.text))
+
+        field.selection = TextSelection(insertionPoint: field.text.index(after: field.text.startIndex))
+        field.discardEdit(url: "https://a.test/")
+        #expect(field.selection == TextSelection(insertionPoint: field.text.endIndex))
+
+        field.text = "b.test"
+        field.selection = TextSelection(insertionPoint: field.text.endIndex)
+        field.submitted("https://b.test/", isPath: false)
+        #expect(field.selection == TextSelection(insertionPoint: field.text.endIndex))
+
+        var unreported = BrowserAddressField(url: "https://a.test/")
+        unreported.discardEdit(url: "https://b.test/")
+        #expect(unreported.selection == nil)
+    }
+
+    @Test func aWholeSelectionIsOneRangeOverAllTheText() {
+        let text = "https://a.test/"
+        #expect(BrowserAddressField.selectsAll(TextSelection(range: text.startIndex..<text.endIndex), of: text))
+        #expect(!BrowserAddressField.selectsAll(TextSelection(insertionPoint: text.endIndex), of: text))
+        #expect(!BrowserAddressField.selectsAll(nil as TextSelection?, of: text))
     }
 
     // MARK: Dev-server lease

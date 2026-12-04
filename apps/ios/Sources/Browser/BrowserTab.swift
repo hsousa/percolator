@@ -95,9 +95,8 @@ private struct BrowserTabCapsule: View {
     let restart: @MainActor () -> Void
     let close: @MainActor () async -> Void
     @Environment(\.openURL) private var openURL
-    @State private var address = ""
-    /// The local path last submitted, until the tab reports a `file://` URL (#931).
-    @State private var submittedPath: String?
+    /// Follows the tab's URL unless the person edits it (#1230; #931 local paths).
+    @State private var address = BrowserAddressField()
     @State private var showsServers = false
     @State private var ports: SessionLease<PortsSession>?
     @State private var confirmingClear = false
@@ -128,7 +127,7 @@ private struct BrowserTabCapsule: View {
             .presentationCompactAdaptation(.popover)
         }
         .onAppear {
-            address = tab?.url ?? ""
+            address = BrowserAddressField(url: tab?.url)
             capsule.start(BrowserCapsule.initial(for: tab))
             followPorts(showsServers)
         }
@@ -140,13 +139,13 @@ private struct BrowserTabCapsule: View {
         .onDisappear { BrowserPortsFollow.release(&ports) }
         .onChange(of: showsServers) { _, shown in followPorts(shown) }
         .onChange(of: tab?.url) { _, url in
-            let resolvedPath = submittedPath != nil && url?.lowercased().hasPrefix("file:") == true
-            if !addressFocused || resolvedPath { address = url ?? "" }
-            if resolvedPath { submittedPath = nil }
-            capsule.update { $0.pageChanged(editing: addressFocused) }
+            address.follow(url, focused: addressFocused)
+            // Focus alone isn't typing (#1230): only an edit keeps the address row.
+            let editing = addressFocused && address.isEdited
+            capsule.update { $0.pageChanged(editing: editing) }
         }
         .onChange(of: addressFocused) { _, focused in
-            guard focused else { return }
+            guard focused else { address.focusLost(); return }
             keyboardShown = false
             capsule.update { $0.tap() }
         }
@@ -249,7 +248,7 @@ private struct BrowserTabCapsule: View {
                 .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
             capsuleButton("Forward", systemImage: "chevron.forward", id: "browser-forward") { step(.forward) }
                 .disabled(!BrowserHistoryStep.forward.isPossible(in: tab))
-            TextField("Search or enter URL", text: $address)
+            TextField("Search or enter URL", text: $address.text, selection: $address.selection)
                 .textFieldStyle(.plain)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
@@ -368,7 +367,9 @@ private struct BrowserTabCapsule: View {
         }
     }
 
+    /// The person's own step: their edit in the address field goes (#1230).
     private func step(_ step: BrowserHistoryStep) {
+        address.discardEdit(url: tab?.url)
         perform { [tabID] store in
             switch step {
             case .back: try await store.browserBack(tabID)
@@ -380,6 +381,7 @@ private struct BrowserTabCapsule: View {
     /// Also restarts an ended video (the host dropped its page, a failure).
     private func reload() {
         restart()
+        address.discardEdit(url: tab?.url)
         perform { [tabID] store in try await store.browserReload(tabID) }
     }
 
@@ -390,16 +392,14 @@ private struct BrowserTabCapsule: View {
     /// A web address navigates to its normalized URL; a path is the host's to resolve, kept as typed until the tab
     /// reports its `file://` URL. Neither: the field keeps the text.
     private func submitAddress() {
-        let destination = BrowserURL.address(address)
+        let destination = BrowserURL.address(address.text)
         if destination != nil { collapseRow() }
         switch destination {
         case .web(let url):
-            submittedPath = nil
-            address = url.absoluteString
+            address.submitted(url.absoluteString, isPath: false)
             navigate(url.absoluteString)
         case .file(let path):
-            submittedPath = path
-            address = path
+            address.submitted(path, isPath: true)
             perform { [tabID] store in try await store.navigateBrowser(tabID, toPath: path) }
         case nil:
             break

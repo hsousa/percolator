@@ -103,6 +103,7 @@ struct SceneActions {
         guard let id = focusedBrowser else { return }
         let scene = scene
         scene.requestMediaRestart(id)  // a remote media tab's ended video starts again (#317)
+        scene.noteOwnNavigation(id)
         Task { [store] in
             do { try await store.browserReload(id) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
         }

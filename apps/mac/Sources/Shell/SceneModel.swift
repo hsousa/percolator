@@ -315,11 +315,12 @@ final class SceneModel {
     /// Remote media tabs (#317) on screen in this window, counted per tab (a tab moved between regions appears in the
     /// new place before it leaves the old one).
     private var shownMediaTabs: [BrowserTabID: Int] = [:]
-    /// Session-menu Open Location for a daemon-toolbar tab (host/media): bumped per request, the
-    /// tab's `BrowserHostToolbar` focuses its address field on a change.
+    /// Session-menu Open Location (host/media tab), per request: its `BrowserHostToolbar` focuses the address field.
     private(set) var browserAddressFocusRequests: [BrowserTabID: Int] = [:]
     /// Reload asked for a remote media tab (#317, toolbar/menu/Session menu): its view restarts an ended video session.
     private(set) var browserMediaRestartRequests: [BrowserTabID: Int] = [:]
+    /// The person's own back/forward/reload (#1230), per request: the tab's toolbar discards an address field edit.
+    private(set) var browserOwnNavigations: [BrowserTabID: Int] = [:]
 
     // MARK: Tab drag (#265)
 
@@ -977,15 +978,14 @@ final class SceneModel {
     }
 
     func mediaTabAppeared(_ tab: BrowserTabID) { shownMediaTabs[tab, default: 0] += 1 }
-
     func mediaTabDisappeared(_ tab: BrowserTabID) {
         let count = shownMediaTabs[tab, default: 0] - 1
         shownMediaTabs[tab] = count > 0 ? count : nil
     }
 
     func requestAddressFocus(_ tab: BrowserTabID) { browserAddressFocusRequests[tab, default: 0] += 1 }
-
     func requestMediaRestart(_ tab: BrowserTabID) { browserMediaRestartRequests[tab, default: 0] += 1 }
+    func noteOwnNavigation(_ tab: BrowserTabID) { browserOwnNavigations[tab, default: 0] += 1 }
 }
 
 /// One way into Add Project (#916): the group the added project joins (nil: none).

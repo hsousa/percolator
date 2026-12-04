@@ -1,0 +1,1 @@
+FIXED: Browser tabs: the address field follows back, forward and reload while it has focus. (#1230)

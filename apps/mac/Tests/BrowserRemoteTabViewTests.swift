@@ -184,6 +184,7 @@ import Testing
         actions.openPageInDefaultBrowser()
         #expect(opened.urls == [URL(string: "https://example.com/docs")])
         actions.reloadPage()
+        #expect(scene.browserOwnNavigations[Self.tab] == 1, "the address field drops an edit (#1230)")
         #expect(await HostScopeFixtures.eventually { link.requests == [.browserReload(BrowserTabTarget(tabID: Self.tab))] })
         await store.stop()
     }

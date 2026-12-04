@@ -75,9 +75,8 @@ struct BrowserHostToolbar: View {
     let scene: SceneModel
     let host: HostScope
     @Environment(AppModel.self) private var app
-    @State private var address = ""
-    /// The local path last submitted, until the tab reports a `file://` URL (#931).
-    @State private var submittedPath: String?
+    /// Follows the tab's URL unless the person edits it (#1230; #931 local paths).
+    @State private var address = BrowserAddressField()
     @State private var needsAddressFocus = false
     @State private var showsServers = false
     /// The session's `PortsSession` while the Dev servers popover is open (`BrowserPortsFollow`).
@@ -102,21 +101,18 @@ struct BrowserHostToolbar: View {
             notice
         }
         .onAppear {
-            address = tab?.url ?? ""
+            address = BrowserAddressField(url: tab?.url)
             needsAddressFocus = BrowserDaemonTabURL.shouldFocusAddress(tab)
             // The popover can still be open when the view comes back (disappear released the lease).
             followPorts(showsServers)
         }
         .onDisappear { BrowserPortsFollow.release(&ports) }
         .onChange(of: showsServers) { _, shown in followPorts(shown) }
-        .onChange(of: tab?.url) { _, url in
-            // A submitted local path (#931) shows the `file://` URL the daemon resolved, though the field keeps focus.
-            let resolvedPath = submittedPath != nil && url?.lowercased().hasPrefix("file:") == true
-            if !addressFocused || resolvedPath { address = url ?? "" }
-            if resolvedPath { submittedPath = nil }
-        }
+        .onChange(of: tab?.url) { _, url in address.follow(url, focused: addressFocused) }
+        .onChange(of: scene.browserOwnNavigations[tabID]) { address.discardEdit(url: tab?.url) }
         .onChange(of: scene.browserAddressFocusRequests[tabID]) { addressFocused = true }
         .onChange(of: addressFocused) { _, focused in
+            if !focused { address.focusLost() }
             if focused, let current = host.store.session(session.id) { scene.setFocus(.browser(tabID), in: current) }
         }
         .confirmationDialog(
@@ -190,7 +186,7 @@ struct BrowserHostToolbar: View {
                     .accessibilityLabel(label)
                     .accessibilityIdentifier("browser-host-chip")
             }
-            TextField("Search or enter URL", text: $address)
+            TextField("Search or enter URL", text: $address.text, selection: $address.selection)
                 .textFieldStyle(.roundedBorder)
                 .focused($addressFocused)
                 .task {
@@ -284,6 +280,7 @@ struct BrowserHostToolbar: View {
 
     /// Back/Forward requests (toolbar buttons, `mouseStep`).
     static func step(_ step: BrowserHistoryStep, _ tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
+        scene.noteOwnNavigation(tabID)
         perform({ store in
             switch step {
             case .back: try await store.browserBack(tabID)
@@ -295,6 +292,7 @@ struct BrowserHostToolbar: View {
     /// Also restarts a remote media tab's ended video (`.ended(.tabGone)` after the host dropped its page, a failure).
     static func reload(_ tabID: BrowserTabID, host: HostScope, scene: SceneModel) {
         scene.requestMediaRestart(tabID)
+        scene.noteOwnNavigation(tabID)
         perform({ store in try await store.browserReload(tabID) }, host: host, scene: scene)
     }
 
@@ -306,14 +304,12 @@ struct BrowserHostToolbar: View {
     /// A web address navigates to its normalized URL; a local file path (#931) is the daemon's to resolve, kept as typed
     /// until the tab reports its `file://` URL.
     private func submitAddress() {
-        switch BrowserURL.address(address) {
+        switch BrowserURL.address(address.text) {
         case .web(let url):
-            submittedPath = nil
-            address = url.absoluteString
+            address.submitted(url.absoluteString, isPath: false)
             perform { [tabID] store in try await store.navigateBrowser(tabID, to: url.absoluteString) }
         case .file(let path):
-            submittedPath = path
-            address = path
+            address.submitted(path, isPath: true)
             perform { [tabID] store in try await store.navigateBrowser(tabID, toPath: path) }
         case nil:
             SystemBeep.play()

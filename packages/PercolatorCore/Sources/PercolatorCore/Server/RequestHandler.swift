@@ -449,9 +449,11 @@ public struct RequestHandler: RequestHandling {
             await hostSettings?.refresh()
         }
         let state = await store.welcomeState()
+        // Only the person's local apps restart the daemon (#1259): never a remote device or a tool.
+        let local = hello.transport == ConnectionKind.localTransportName && hello.clientKind != .tool
         return .welcome(Welcome(
             protocolVersion: gate.protocolVersion, daemonVersion: gate.daemonVersion, hostID: hostID, snapshot: state.snapshot,
-            seq: state.seq, epoch: state.epoch, minimumPeer: gate.minimumPeer
+            seq: state.seq, epoch: state.epoch, minimumPeer: gate.minimumPeer, staleExecutable: local && gate.staleExecutable()
         ))
     }
 

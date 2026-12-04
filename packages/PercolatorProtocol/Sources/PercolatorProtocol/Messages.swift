@@ -221,12 +221,16 @@ public struct Welcome: Codable, Hashable, Sendable {
     /// The oldest peer protocol the daemon accepts (`ProtocolVersion.minimumPeer`); nil from a daemon that predates it
     /// (exact match). Malformed or < 1 reads nil. Added in 163 (#1142, ADR 0036).
     public var minimumPeer: Int?
+    /// True only on a local connection to a daemon whose executable is gone or inside an updater's unpacked copy (#1259):
+    /// the app restarts it so launchd starts the installed one. Only `true` is kept (false, malformed -> nil). Added in 174.
+    public var staleExecutable: Bool?
 
     public init(
         protocolVersion: Int, daemonVersion: String, hostID: HostID, snapshot: Snapshot, seq: UInt64, epoch: String? = nil, routes: [String]? = nil,
-        unverified: Bool? = nil, lanSubnets: [String]? = nil, minimumPeer: Int? = nil
+        unverified: Bool? = nil, lanSubnets: [String]? = nil, minimumPeer: Int? = nil, staleExecutable: Bool? = nil
     ) {
         self.minimumPeer = minimumPeer
+        self.staleExecutable = staleExecutable == true ? true : nil
         self.protocolVersion = protocolVersion
         self.daemonVersion = daemonVersion
         self.hostID = hostID
@@ -239,7 +243,7 @@ public struct Welcome: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified, lanSubnets, minimumPeer
+        case protocolVersion, daemonVersion, hostID, snapshot, seq, epoch, routes, unverified, lanSubnets, minimumPeer, staleExecutable
     }
 
     /// The window the daemon accepts.
@@ -267,6 +271,7 @@ public struct Welcome: Codable, Hashable, Sendable {
         lanSubnets = ((try? container.decodeIfPresent([LenientString].self, forKey: .lanSubnets)) ?? nil)
             .map { RemoteNetwork.lanSubnets($0.compactMap(\.value)) }
         minimumPeer = ProtocolWindow.floor((try? container.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
+        staleExecutable = ((try? container.decodeIfPresent(Bool.self, forKey: .staleExecutable)) ?? nil) == true ? true : nil
     }
 }
 

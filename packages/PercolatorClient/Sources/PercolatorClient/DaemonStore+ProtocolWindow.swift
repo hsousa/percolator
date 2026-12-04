@@ -14,29 +14,60 @@ extension DaemonStore {
     /// This app's window (`appProtocol` stands in a newer app in tests).
     var appWindow: ProtocolWindow { ProtocolVersion.window(speaking: appProtocol) }
 
-    /// The local app's store (the one with a replace hook) connected to an older daemon inside the window: used at once,
-    /// and asked once per link to restart when its agents are idle without holding new work (`daemon.shutdown` restart +
-    /// whenIdle + holdNewWork false, ADR 0006/0040), so the app's own daemon takes over without a prompt or a pause.
-    /// Waits while a terminal runs (a restart ends it): checked again on every session change. Never a newer daemon, a
-    /// remote host, or the menu bar helper (no hook). A daemon that would hold all work is never asked: like a waiting
-    /// terminal or a cancelled drain, `olderDaemonUpdatePending` lets the person ask.
+    /// The local app's store (the one with a replace hook) connected to an older daemon inside the window, or to one on
+    /// this protocol that runs an older build or a stale executable (#1259): used at once, and asked once per link to
+    /// restart when its agents are idle without holding new work (`daemon.shutdown` restart + whenIdle + holdNewWork
+    /// false, ADR 0006/0040), so the app's own daemon takes over without a prompt or a pause. Waits while a terminal runs
+    /// (a restart ends it): checked again on every session change. Never a newer daemon, a remote host, or the menu bar
+    /// helper (no hook). A drain already running is never retargeted (the person may have chosen a quit or a hold). A
+    /// daemon that would hold all work is never asked: like a waiting terminal, a cancelled drain, a failed ask or an
+    /// update restart the store gives up on (`updateRestartGivenUp`), `olderDaemonUpdatePending` lets the person ask.
     func restartOlderDaemonWhenIdle() {
-        guard isOlderLocalDaemon, !olderDaemonRestartAsked, !olderDaemonDrainHolds, !terminalRunning else { return }
+        guard let replacement = localReplacement, drain == nil, !olderDaemonRestartAsked, !olderDaemonDrainHolds, !terminalRunning,
+              !updateRestartGivenUp(replacement)
+        else { return }
+        if replacement != .olderProtocol { updateRestartsAsked += 1 }
+        if replacement == .olderBuild { olderBuildAsked = peerDaemonVersion }
         olderDaemonRestartAsked = true
-        Task { [weak self] in try? await self?.shutdownDaemon(restart: true, whenIdle: true, holdNewWork: false) }
+        let link = linkGeneration
+        Task { [weak self] in
+            do {
+                try await self?.shutdownDaemon(restart: true, whenIdle: true, holdNewWork: false)
+            } catch {
+                guard let self, self.linkGeneration == link else { return }
+                self.olderDaemonAskFailed = true
+            }
+        }
     }
 
-    /// The local app's store connected to an older daemon, no drain running, and nothing will ask it on its own: it
-    /// predates non-holding drains (`olderDaemonDrainHolds`), a terminal runs, or the automatic drain was cancelled.
-    /// The person decides when it restarts (#1248).
+    /// An update restart (#1259) the store no longer asks on its own: past `maxUpdateRestarts`, or the same older build
+    /// came back after its restart. An older protocol is never given up.
+    private func updateRestartGivenUp(_ replacement: LocalDaemonReplacement) -> Bool {
+        switch replacement {
+        case .olderProtocol: false
+        case .staleExecutable: updateRestartsAsked >= Self.maxUpdateRestarts
+        case .olderBuild: updateRestartsAsked >= Self.maxUpdateRestarts || (olderBuildAsked != nil && olderBuildAsked == peerDaemonVersion)
+        }
+    }
+
+    /// Automatic restarts per app run for an older build or a stale executable (#1259). launchd resolves the daemon by
+    /// bundle id: while an update's unpacked copy still exists it may start that copy again (stale), so the store asks
+    /// again on the next link (the updater deletes the copy right after the relaunch), then leaves it to the person:
+    /// never a loop.
+    public static let maxUpdateRestarts = 3
+
+    /// The local app's store connected to a daemon it would replace (`localReplacement`), no drain running, and nothing
+    /// will ask it on its own: it predates non-holding drains (`olderDaemonDrainHolds`), a terminal runs, the automatic
+    /// drain was cancelled, the ask failed, or the store gave an update restart up. The person decides when it restarts (#1248).
     public var olderDaemonUpdatePending: Bool {
-        guard isOlderLocalDaemon, drain == nil else { return false }
-        return olderDaemonDrainHolds || olderDaemonDrainSeen || terminalRunning
+        guard let replacement = localReplacement, drain == nil else { return false }
+        if olderDaemonDrainHolds || olderDaemonDrainSeen || terminalRunning || olderDaemonAskFailed { return true }
+        return !olderDaemonRestartAsked && updateRestartGivenUp(replacement)
     }
 
     /// The connected older daemon can only drain by holding all new work (before `DaemonDrain.firstNonHoldingProtocol`).
     public var olderDaemonDrainHolds: Bool {
-        guard isOlderLocalDaemon, let peerProtocol else { return false }
+        guard localReplacement != nil, let peerProtocol else { return false }
         return peerProtocol < DaemonDrain.firstNonHoldingProtocol
     }
 
@@ -47,10 +78,14 @@ extension DaemonStore {
         }
     }
 
-    /// Connected, as the local app's store, to a daemon older than this app.
-    private var isOlderLocalDaemon: Bool {
-        guard onVersionMismatchIsSet, link != nil, let peerProtocol else { return false }
-        return peerProtocol < appProtocol
+    /// Why the local app's store would replace its connected daemon; nil for a current one, a newer one, a remote host
+    /// or the menu bar helper (no hook).
+    private var localReplacement: LocalDaemonReplacement? {
+        guard onVersionMismatchIsSet, link != nil, let peerProtocol, peerProtocol <= appProtocol else { return nil }
+        if peerProtocol < appProtocol { return .olderProtocol }
+        if daemonExecutableStale { return .staleExecutable }
+        if let peerDaemonVersion, let appVersion, AppBuildVersion.isOlder(peerDaemonVersion, than: appVersion) { return .olderBuild }
+        return nil
     }
 
     /// Retargets the running drain to hold new work until the restart or let it run (`daemon.shutdown` with whenIdle,
@@ -60,6 +95,37 @@ extension DaemonStore {
             throw ProtocolError(code: .notFound, message: String(localized: "The daemon isn't waiting to restart."))
         }
         try await shutdownDaemon(restart: drain.action == .restart, whenIdle: true, holdNewWork: holds)
+    }
+}
+
+/// Why This Mac's store restarts its daemon.
+enum LocalDaemonReplacement {
+    case olderProtocol
+    /// Same protocol, older app version (an update that kept the protocol, #1259).
+    case olderBuild
+    /// `Welcome.staleExecutable` (#1259).
+    case staleExecutable
+}
+
+/// Marketing versions (`CFBundleShortVersionString`, the daemon's `Welcome.daemonVersion`) compared numerically. Only
+/// dotted numbers compare: "dev" (`swift run`), "?" and test names never read older.
+enum AppBuildVersion {
+    static func isOlder(_ version: String, than other: String) -> Bool {
+        guard let lhs = components(version), let rhs = components(other) else { return false }
+        for index in 0..<max(lhs.count, rhs.count) {
+            let left = index < lhs.count ? lhs[index] : 0
+            let right = index < rhs.count ? rhs[index] : 0
+            if left != right { return left < right }
+        }
+        return false
+    }
+
+    private static func components(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard !parts.isEmpty else { return nil }
+        let numbers = parts.map { part in part.allSatisfy(\.isASCII) && part.allSatisfy(\.isNumber) && !part.isEmpty ? Int(part) : nil }
+        guard numbers.allSatisfy({ $0 != nil }) else { return nil }
+        return numbers.compactMap { $0 }
     }
 }
 

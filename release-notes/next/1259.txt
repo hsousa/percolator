@@ -1,0 +1,2 @@
+FIXED mac: After an update the daemon restarts too (once agents are idle, or from the toolbar's restart button while a terminal runs), so it no longer keeps running the old version or a removed copy that broke the browser. (#1259)
+INTERNAL ios: The shared client code learns the Mac app's update restart; iOS behaves as before. (#1259)

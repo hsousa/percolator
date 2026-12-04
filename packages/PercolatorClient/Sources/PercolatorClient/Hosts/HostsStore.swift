@@ -338,8 +338,10 @@ public final class HostsStore {
     ///     replace it and answers whether it did (`DaemonStore.awaitingReplace` when not). A remote daemon can't be
     ///     replaced: its stores get no hook.
     ///   - backoff, sleep: every host's reconnect delays (each host backs off on its own).
+    ///   - localAppVersion: this app's `CFBundleShortVersionString` for This Mac's store (`DaemonStore.appVersion`, #1259).
     public init(
-        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, localAppVersion: String? = nil,
+        registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping InvitingConnectorFactory
     ) {
@@ -351,7 +353,11 @@ public final class HostsStore {
             HostConnection(
                 ref: .local, name: String(localized: "This Mac"), remote: nil, lookUp: { nil },
                 // This Mac's daemon gates no stream on a session topic: its store sends no `sub`/`unsub` (#226).
-                makeStore: { DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch, joinsTopics: false) },
+                makeStore: {
+                    let store = DaemonStore(connector: $0, backoff: backoff, sleep: sleep, onVersionMismatch: onLocalVersionMismatch, joinsTopics: false)
+                    store.appVersion = localAppVersion
+                    return store
+                },
                 connector: { _ in local }
             )
         }
@@ -364,23 +370,30 @@ public final class HostsStore {
 
     /// A factory that ignores invitations (a host added from a link then pairs the ordinary way).
     public convenience init(
-        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, localAppVersion: String? = nil,
+        registry: HostRegistry,
         backoff: Backoff = .standard, sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         connectorFactory: @escaping ConnectorFactory
     ) {
-        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff, sleep: sleep) { host, _, status in
+        self.init(
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch, localAppVersion: localAppVersion, registry: registry, backoff: backoff,
+            sleep: sleep
+        ) { host, _, status in
             connectorFactory(host, status)
         }
     }
 
     /// Remote hosts connect with `RemoteConnector` (this device's identity, the registry's pins and header secrets).
     public convenience init(
-        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, registry: HostRegistry,
+        local: (any DaemonConnecting)?, onLocalVersionMismatch: (@Sendable (MismatchInfo) async -> Bool)? = nil, localAppVersion: String? = nil,
+        registry: HostRegistry,
         identity: DeviceIdentity, deviceName: String, clientKind: ClientKind = .mac, backoff: Backoff = .standard,
         dialer: @escaping RemoteConnector.Dialer = { url, headers in try await WebSocketTransport.connect(url: url, headers: headers) }
     ) {
         let name = DeviceNameHolder(DeviceName.sanitized(deviceName))
-        self.init(local: local, onLocalVersionMismatch: onLocalVersionMismatch, registry: registry, backoff: backoff) { [registry] host, invitation, status in
+        self.init(
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch, localAppVersion: localAppVersion, registry: registry, backoff: backoff
+        ) { [registry] host, invitation, status in
             RemoteConnector(
                 host: host.id, registry: registry, identity: identity, deviceName: name.value, clientKind: clientKind,
                 dialer: dialer, invitation: invitation, status: status

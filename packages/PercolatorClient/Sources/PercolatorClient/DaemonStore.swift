@@ -298,6 +298,21 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var peerProtocol: Int?
     /// This link's older in-window daemon was asked to restart once idle (`restartOlderDaemonWhenIdle`).
     @ObservationIgnored var olderDaemonRestartAsked = false
+    /// This app's `CFBundleShortVersionString`, set on This Mac's store (#1259): a local daemon on an older build is
+    /// restarted like an older protocol. Nil (tests, other stores) compares nothing.
+    @ObservationIgnored public var appVersion: String?
+    /// The link's `Welcome.daemonVersion`; nil while not connected.
+    @ObservationIgnored var peerDaemonVersion: String?
+    /// The connected daemon runs from an executable that is gone or in the updater's unpacked copy (`Welcome.staleExecutable`, #1259).
+    public private(set) var daemonExecutableStale = false
+    /// Automatic restarts asked of a daemon on this app's protocol (older build or stale executable) in this app run:
+    /// capped by `maxUpdateRestarts`, so a daemon launchd keeps starting from the wrong copy is left to the person.
+    @ObservationIgnored var updateRestartsAsked = 0
+    /// The older build last asked to restart (#1259): the same build back after a restart (launchd resolved another,
+    /// older copy) is left to the person.
+    @ObservationIgnored var olderBuildAsked: String?
+    /// This link's automatic restart request failed: the restart is offered to the person (`olderDaemonUpdatePending`).
+    var olderDaemonAskFailed = false
     /// This link's daemon reported a drain (Welcome or `daemon.drain`): one that ends without a restart was cancelled,
     /// so an older daemon's update is offered again (`olderDaemonUpdatePending`).
     private(set) var olderDaemonDrainSeen = false
@@ -473,6 +488,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         let current = link
         link = nil
         peerProtocol = nil
+        peerDaemonVersion = nil
+        daemonExecutableStale = false
         linkOwner = nil
         await current?.close()
     }
@@ -548,6 +565,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
                 if linkOwner == loop {
                     self.link = nil
                     peerProtocol = nil
+                    peerDaemonVersion = nil
+                    daemonExecutableStale = false
                     linkOwner = nil
                 }
                 await link.close()
@@ -678,7 +697,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         self.link = link
         linkGeneration += 1
         peerProtocol = welcome.protocolVersion
+        peerDaemonVersion = welcome.daemonVersion
+        daemonExecutableStale = welcome.staleExecutable == true
         olderDaemonRestartAsked = false
+        olderDaemonAskFailed = false
         skipNextBackoff = false
         notifications.link += 1
         stopAnnounced = false

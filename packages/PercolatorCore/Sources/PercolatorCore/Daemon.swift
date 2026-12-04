@@ -383,7 +383,7 @@ public final class Daemon: Sendable {
             pushRelays: { loader.load(repositoryRoot: nil).config.pushRelays }, hostName: hostName
         )
         // One gate for every hello, local and remote, so an overridden protocol version is stated the same everywhere.
-        let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion)
+        let gate = VersionGate(daemonVersion: version, protocolVersion: protocolVersion, staleExecutable: { ExecutableHealth.runningIsStale() })
         let shutdownRequests = ShutdownRequests()
         let linkPreviews = linkPreviewsOverride ?? Self.makeLinkPreviews(loader: loader, base: base, version: version)
         let files = FileService(store: store, watches: watches, hub: hub, touched: { [agents] in await agents.touchedPaths(in: $0) })

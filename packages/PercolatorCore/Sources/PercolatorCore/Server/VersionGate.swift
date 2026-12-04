@@ -9,11 +9,16 @@ struct VersionGate: Sendable {
     let protocolVersion: Int
     /// The oldest client protocol accepted.
     let minimumPeer: Int
+    /// Read on every local welcome (`Welcome.staleExecutable`, #1259): the daemon passes `ExecutableHealth.runningIsStale`.
+    let staleExecutable: @Sendable () -> Bool
 
     /// `minimumPeer` nil: `ProtocolVersion.minimumPeer` when the daemon speaks `ProtocolVersion.current`, else exact match
     /// (a `ProtocolVersionOverride` daemon, or a test gate at another version, accepts only its own version).
-    init(daemonVersion: String, protocolVersion: Int, minimumPeer: Int? = nil) {
+    init(
+        daemonVersion: String, protocolVersion: Int, minimumPeer: Int? = nil, staleExecutable: @escaping @Sendable () -> Bool = { false }
+    ) {
         self.daemonVersion = daemonVersion
+        self.staleExecutable = staleExecutable
         self.protocolVersion = protocolVersion
         self.minimumPeer = minimumPeer.map { ProtocolWindow(current: protocolVersion, minimumPeer: $0).minimumPeer }
             ?? ProtocolVersion.window(speaking: protocolVersion).minimumPeer

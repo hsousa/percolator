@@ -44,7 +44,7 @@ struct DaemonRestartPill: View {
         )
         return DaemonRestartPresentation(
             drain: drain, olderDaemonUpdatePending: store.olderDaemonUpdatePending,
-            olderDaemonDrainHolds: store.olderDaemonDrainHolds, sessions: sessions
+            olderDaemonDrainHolds: store.olderDaemonDrainHolds, staleExecutable: store.daemonExecutableStale, sessions: sessions
         )
     }
 

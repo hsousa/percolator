@@ -355,7 +355,7 @@ final class AppModel {
     ) -> HostsStore {
         let secrets = makeSecretStore(options: options)
         return HostsStore(
-            local: local, onLocalVersionMismatch: onLocalVersionMismatch,
+            local: local, onLocalVersionMismatch: onLocalVersionMismatch, localAppVersion: AppVersion.main().short,
             registry: HostRegistry(file: registryFile(options: options), secrets: secrets),
             identity: DeviceIdentity(secrets: secrets),
             deviceName: Host.current().localizedName ?? "Mac"

@@ -84,6 +84,14 @@ import Testing
         #expect(present(DaemonDrain(action: .restart, blockers: []), pending: true)?.title == "Restarting…")
     }
 
+    @Test func aStaleDaemonSaysItRunsFromARemovedCopy() throws {
+        let p = try #require(DaemonRestartPresentation(
+            drain: nil, olderDaemonUpdatePending: true, olderDaemonDrainHolds: false, staleExecutable: true, sessions: Self.sessions))
+        #expect(p.title == "Update ready")
+        #expect(p.summary == "The daemon runs from a copy of Percolator that is no longer installed. Restart it to finish the update.")
+        #expect(p.actions == [.restartWhenIdle, .stopNow(title: "Restart Now")])
+    }
+
     @Test func actionsHoldAndRowsHaveTheirWords() {
         #expect(DaemonRestartPresentation.Action.restartWhenIdle.title == "Restart When Idle")
         #expect(DaemonRestartPresentation.Action.stopNow(title: "Quit Now").title == "Quit Now")

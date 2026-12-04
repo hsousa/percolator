@@ -69,13 +69,19 @@ public struct DaemonRestartPresentation: Equatable, Sendable {
     public let actions: [Action]
 
     /// Nil when nothing is pending. A drain under way wins over a pending update. `olderDaemonDrainHolds`: that daemon's
-    /// restart when idle would hold new prompts (it predates the hold flag).
-    public init?(drain: DaemonDrain?, olderDaemonUpdatePending: Bool, olderDaemonDrainHolds: Bool = false, sessions: [SessionID: Session]) {
+    /// restart when idle would hold new prompts (it predates the hold flag). `staleExecutable`: the daemon runs from a
+    /// copy that is gone or was an update's unpacked copy (`DaemonStore.daemonExecutableStale`, #1259).
+    public init?(
+        drain: DaemonDrain?, olderDaemonUpdatePending: Bool, olderDaemonDrainHolds: Bool = false, staleExecutable: Bool = false,
+        sessions: [SessionID: Session]
+    ) {
         guard let drain else {
             guard olderDaemonUpdatePending else { return nil }
             title = String(localized: "Update ready", bundle: #bundle)
             showsSpinner = false
-            summary = String(localized: "The daemon runs an older version of Percolator. Restart it to update.", bundle: #bundle)
+            summary = staleExecutable
+                ? String(localized: "The daemon runs from a copy of Percolator that is no longer installed. Restart it to finish the update.", bundle: #bundle)
+                : String(localized: "The daemon runs an older version of Percolator. Restart it to update.", bundle: #bundle)
             rows = []
             moreCount = 0
             hold = nil

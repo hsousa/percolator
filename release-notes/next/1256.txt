@@ -1,0 +1,1 @@
+NEW: A session can own several simulators at once (say an iPhone and an iPhone Duo); agents act on the one they opened last, and are told when they use a shared simulator. (#1256)

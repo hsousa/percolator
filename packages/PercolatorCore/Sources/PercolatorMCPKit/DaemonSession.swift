@@ -537,6 +537,11 @@ public actor DaemonSession: ToolContext {
         return device
     }
 
+    /// The session's own simulator this process opened last (#1256): memory only, never on the wire.
+    private var currentSimulatorUDID: String?
+    public func currentSimulator() async -> String? { currentSimulatorUDID }
+    public func setCurrentSimulator(_ udid: String?) async { currentSimulatorUDID = udid }
+
     /// What is left of `wait` for a boot once the ensure before it took `spent`.
     static func bootBudget(_ wait: Duration, spent: Duration?) -> Duration { max(.zero, wait - (spent ?? .zero)) }
 

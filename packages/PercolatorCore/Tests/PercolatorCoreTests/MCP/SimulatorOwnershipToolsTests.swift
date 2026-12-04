@@ -12,16 +12,18 @@ import Testing
     private static let foreign = device("FOREIGN", .booted)
 
     private static func run(
-        _ devices: [SimulatorDevice], isolation: Bool = true, tool: String, arguments: String = "{}"
-    ) async -> (isError: Bool?, text: String?, calls: [FakeToolContext.SimulatorCall]) {
+        _ devices: [SimulatorDevice], isolation: Bool = true, current: String? = nil, tool: String, arguments: String = "{}"
+    ) async -> (isError: Bool?, text: String?, calls: [FakeToolContext.SimulatorCall], current: String?) {
         let context = FakeToolContext()
         await context.setDevices(devices)
         await context.setIsolation(isolation)
+        await context.setCurrentSimulator(current)
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, tool, arguments: arguments)
         let calls = await context.deviceCalls
+        let after = await context.currentSimulator()
         await harness.finish()
-        return (result.isError, result.text, calls)
+        return (result.isError, result.text, calls, after)
     }
 
     @Test func theSessionsBootedSimulatorIsPickedOverAnotherSessions() async {
@@ -45,8 +47,111 @@ import Testing
             [Self.foreign, Self.device("ONE", .booted, owned: true), Self.device("TWO", .booted, owned: true)],
             tool: "simulator_button", arguments: #"{"button": "home"}"#)
         #expect(result.isError == true)
-        #expect(result.text == "2 of this session's simulators are booted (ONE, TWO): pass udid (simulator_list lists them).")
+        #expect(result.text == """
+            2 of this session's simulators are booted and none is current: pass udid, or call simulator_open with one's \
+            udid or type to make it current.
+            ONE iPhone (iOS 27.0) Booted (this session)
+            TWO iPhone (iOS 27.0) Booted (this session)
+            """)
         #expect(result.calls.isEmpty)
+    }
+
+    // MARK: the current simulator (#1256)
+
+    @Test func anOmittedUDIDUsesTheCurrentSimulator() async {
+        let result = await Self.run(
+            [Self.device("ONE", .booted, owned: true), Self.device("TWO", .booted, owned: true)], current: "TWO",
+            tool: "simulator_button", arguments: #"{"button": "home"}"#)
+        #expect(result.calls == [.button("TWO", .home)])
+        #expect(result.current == "TWO")
+    }
+
+    @Test func aCurrentSimulatorThatIsNotBootedSaysSo() async {
+        let result = await Self.run(
+            [Self.device("ONE", .booted, owned: true), Self.device("OFF", .shutdown, owned: true)], current: "OFF",
+            tool: "simulator_button", arguments: #"{"button": "home"}"#)
+        #expect(result.isError == true)
+        #expect(result.text == """
+            This session's current simulator (OFF) isn't booted: call simulator_open without udid to boot it, or pass udid.
+            """)
+        #expect(result.calls.isEmpty)
+    }
+
+    /// Deleted, expired or no longer the checkout's: forgotten, and the one booted own simulator becomes current.
+    @Test func aCurrentSimulatorNoLongerOwnedIsForgotten() async {
+        let result = await Self.run(
+            [Self.device("GONE", .booted), Self.device("MINE", .booted, owned: true)], current: "GONE",
+            tool: "simulator_button", arguments: #"{"button": "home"}"#)
+        #expect(result.calls == [.button("MINE", .home)])
+        #expect(result.current == "MINE")
+    }
+
+    @Test func openingMakesASimulatorCurrent() async {
+        let context = FakeToolContext()
+        await context.setDevices([Self.device("MINE", .booted, owned: true)])
+        let harness = MCPHarness(context: context)
+        let opened = await harness.callTool(id: 1, "simulator_open", arguments: #"{"type": "iPhone Duo", "reveal": false}"#)
+        #expect(opened.text?.hasSuffix(" \(SimulatorTools.nowCurrent)") == true, "\(opened.text ?? "")")
+        #expect(await context.currentSimulator() == "NEW-1")
+        _ = await harness.callTool(id: 2, "simulator_button", arguments: #"{"button": "home"}"#)
+        let byUDID = await harness.callTool(id: 3, "simulator_open", arguments: #"{"udid": "MINE", "reveal": false}"#)
+        #expect(byUDID.text?.hasSuffix(SimulatorTools.nowCurrent) == true)
+        _ = await harness.callTool(id: 4, "simulator_button", arguments: #"{"button": "home"}"#)
+        #expect(await context.deviceCalls == [
+            .ensure("iPhone Duo"), .open("NEW-1"), .button("NEW-1", .home), .open("MINE"), .button("MINE", .home),
+        ])
+        await harness.finish()
+    }
+
+    @Test func openWithoutArgumentsReopensTheCurrentSimulator() async {
+        let result = await Self.run(
+            [Self.device("ON", .booted, owned: true), Self.device("DUO", .shutdown, owned: true)], current: "DUO",
+            tool: "simulator_open", arguments: #"{"reveal": false}"#)
+        #expect(result.calls == [.open("DUO")])
+    }
+
+    @Test func theListMarksTheCurrentSimulator() async {
+        let result = await Self.run(
+            [Self.device("ONE", .booted, owned: true), Self.device("TWO", .shutdown, owned: true)], current: "TWO", tool: "simulator_list")
+        #expect(result.text == "ONE iPhone (iOS 27.0) Booted (this session)\nTWO iPhone (iOS 27.0) Shutdown (this session, current)")
+    }
+
+    // MARK: shared simulators (#1256)
+
+    @Test func actingOnASharedUDIDSaysSo() async {
+        let result = await Self.run(
+            [Self.foreign, Self.device("MINE", .booted, owned: true)], current: "MINE", tool: "simulator_button",
+            arguments: #"{"button": "home", "udid": "FOREIGN"}"#)
+        #expect(result.text == "Pressed home on FOREIGN.\n\(SimulatorTools.sharedNote("FOREIGN"))")
+        #expect(SimulatorTools.sharedNote("FOREIGN").contains("simulator_open with type"))
+        #expect(result.current == "MINE", "a shared device never becomes current")
+    }
+
+    @Test func openingASharedUDIDSaysSoAndLeavesTheCurrentOne() async {
+        let result = await Self.run(
+            [Self.foreign, Self.device("MINE", .booted, owned: true)], current: "MINE", tool: "simulator_open",
+            arguments: #"{"udid": "FOREIGN", "reveal": false}"#)
+        #expect(result.text?.hasSuffix("tab (simulator:sim-FOREIGN).\n\(SimulatorTools.sharedNote("FOREIGN"))") == true, "\(result.text ?? "")")
+        #expect(result.current == "MINE")
+    }
+
+    @Test func anOwnedUDIDOrIsolationOffGetsNoNote() async {
+        let owned = await Self.run(
+            [Self.device("MINE", .booted, owned: true)], tool: "simulator_button", arguments: #"{"button": "home", "udid": "MINE"}"#)
+        #expect(owned.text == "Pressed home on MINE.")
+        let off = await Self.run([Self.foreign], isolation: false, tool: "simulator_button", arguments: #"{"button": "home", "udid": "FOREIGN"}"#)
+        #expect(off.text == "Pressed home on FOREIGN.")
+    }
+
+    /// The note is best effort: an unreadable list never fails the call it follows.
+    @Test func anUnreadableListLeavesTheNoteOut() async {
+        let context = FakeToolContext()
+        await context.failLists(ToolError("daemon unreachable"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_button", arguments: #"{"button": "home", "udid": "FOREIGN"}"#)
+        #expect(result.isError == false)
+        #expect(result.text == "Pressed home on FOREIGN.")
+        await harness.finish()
     }
 
     @Test func anExplicitUDIDWinsOverOwnership() async {
@@ -74,10 +179,12 @@ import Testing
         #expect(result.calls == [.open("MINE")])
     }
 
-    @Test func openBootsTheOnlyOwnedSimulator() async {
+    /// #1256: with no current one and none booted, the session's default-type simulator (xcslot reuses it when it exists).
+    @Test func openWithNothingBootedOpensTheDefault() async {
         let result = await Self.run(
             [Self.foreign, Self.device("OFF", .shutdown, owned: true)], tool: "simulator_open", arguments: #"{"reveal": false}"#)
-        #expect(result.calls == [.open("OFF")])
+        #expect(result.calls == [.ensure(nil), .open("NEW-1")])
+        #expect(result.current == "NEW-1")
     }
 
     @Test func openWithoutAnOwnedSimulatorEnsuresOne() async {
@@ -86,12 +193,11 @@ import Testing
         #expect(result.calls == [.ensure(nil), .open("NEW-1")])
     }
 
-    @Test(arguments: [SimulatorBootState.booted, .shutdown])
-    func openWithSeveralCandidatesNeedsTheUDID(_ state: SimulatorBootState) async {
+    @Test func openWithSeveralBootedAndNoCurrentNeedsTheUDID() async {
         let result = await Self.run(
-            [Self.device("ONE", state, owned: true), Self.device("TWO", state, owned: true)], tool: "simulator_open")
+            [Self.device("ONE", .booted, owned: true), Self.device("TWO", .booted, owned: true)], tool: "simulator_open")
         #expect(result.isError == true)
-        #expect(result.text?.contains("(ONE, TWO): pass udid") == true)
+        #expect(result.text?.hasPrefix("2 of this session's simulators are booted and none is current") == true)
         #expect(result.calls.isEmpty)
     }
 
@@ -151,7 +257,7 @@ import Testing
     @Test func openDescribesTypeInsteadOfSimctl() {
         let description = SimulatorTools.open.description
         #expect(description.contains("type"))
-        #expect(description.contains("never create one with simctl"))
+        #expect(description.contains("Never create one with simctl"))
         let type = SimulatorTools.open.inputSchema["properties"]?["type"]?["description"]?.stringValue ?? ""
         #expect(type.contains("iPhone Duo"))
     }
@@ -182,12 +288,15 @@ import Testing
         let context = UnavailableContext(message: "no socket")
         await #expect(throws: ToolError("no socket")) { try await context.simulatorIsolation() }
         await #expect(throws: ToolError("no socket")) { try await context.ensureSimulator(type: nil) }
+        await context.setCurrentSimulator("U")
+        #expect(await context.currentSimulator() == nil, "nothing to remember without a daemon")
     }
 
     @Test func theUDIDDescriptionNamesBothRules() {
         for tool in [SimulatorTools.open, SimulatorTools.tap] {
             let udid = tool.inputSchema["properties"]?["udid"]?["description"]?.stringValue ?? ""
             #expect(udid.contains("this session's own") && udid.contains("isolation is off"), "\(tool.name): \(udid)")
+            #expect(udid.contains("current") && udid.contains("opened last"), "\(tool.name): \(udid)")
         }
     }
 

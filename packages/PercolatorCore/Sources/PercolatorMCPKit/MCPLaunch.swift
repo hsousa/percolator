@@ -71,6 +71,8 @@ struct UnavailableContext: ToolContext {
     func closeSimulator(udid: String) async throws { throw ToolError(message) }
     func simulatorIsolation() async throws -> Bool { throw ToolError(message) }
     func ensureSimulator(type: String?) async throws -> SimulatorDevice { throw ToolError(message) }
+    func currentSimulator() async -> String? { nil }
+    func setCurrentSimulator(_ udid: String?) async {}
     func simulatorScreenshot(udid: String) async throws -> Data { throw ToolError(message) }
     func simulatorTouch(udid: String, events: [SimulatorTouch]) async throws { throw ToolError(message) }
     func simulatorGesture(udid: String, batches: [[SimulatorTouch]], spacing: Duration, sleep: @escaping SimulatorSleeper) async throws {

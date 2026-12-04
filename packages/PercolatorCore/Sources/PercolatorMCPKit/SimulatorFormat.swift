@@ -10,16 +10,17 @@ enum SimulatorFormat {
     /// Longest role shown.
     static let maxRoleLength = 40
 
-    /// `<udid> <name> (<runtime>) <state>[ (this session)]` per device, or a sentence when there are none.
-    static func devices(_ devices: [SimulatorDevice]) -> String {
+    /// `<udid> <name> (<runtime>) <state>[ (this session[, current])]` per device (`current` = the session's current
+    /// simulator, #1256), or a sentence when there are none.
+    static func devices(_ devices: [SimulatorDevice], current: String? = nil) -> String {
         guard !devices.isEmpty else { return "No iOS simulators are installed on this Mac." }
-        return devices.map(device(_:)).joined(separator: "\n")
+        return devices.map { device($0, current: $0.udid == current) }.joined(separator: "\n")
     }
 
-    static func device(_ device: SimulatorDevice) -> String {
+    static func device(_ device: SimulatorDevice, current: Bool = false) -> String {
         let name = sanitized(device.name, max: maxLabelLength)
         let runtime = sanitized(device.runtime, max: maxRoleLength)
-        let owned = device.ownedBySession == true ? " (this session)" : ""
+        let owned = device.ownedBySession == true ? (current ? " (this session, current)" : " (this session)") : ""
         return "\(sanitized(device.udid, max: maxRoleLength * 2)) \(name) (\(runtime)) \(device.state.rawValue)\(owned)"
     }
 

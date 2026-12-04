@@ -435,21 +435,35 @@ actor FakeToolContext: ToolContext {
         if let failure { throw failure }
     }
 
+    /// Thrown by every `simulators()` call after it is recorded (nil = none).
+    var listFailure: (any Error)?
+    func failLists(_ error: any Error) { listFailure = error }
+
     func simulators() async throws -> [SimulatorDevice] {
         try record(.list)
+        if let listFailure { throw listFailure }
         return devices
     }
 
     func openSimulator(udid: String) async throws -> SimulatorOpened {
         try record(.open(udid))
-        let device = devices.first { $0.udid == udid } ?? SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
-        return SimulatorOpened(device: device, tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
+        // As the daemon: the device is booted from now on.
+        guard let index = devices.firstIndex(where: { $0.udid == udid }) else {
+            let device = SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
+            return SimulatorOpened(device: device, tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
+        }
+        devices[index].state = .booted
+        return SimulatorOpened(device: devices[index], tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
     }
 
     func closeSimulator(udid: String) async throws { try record(.close(udid)) }
 
     var isolation = true
     func setIsolation(_ isolation: Bool) { self.isolation = isolation }
+
+    var currentUDID: String?
+    func currentSimulator() async -> String? { currentUDID }
+    func setCurrentSimulator(_ udid: String?) async { currentUDID = udid }
     func simulatorIsolation() async throws -> Bool { isolation }
 
     /// What `ensureSimulator` creates (listed from then on).

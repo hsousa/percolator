@@ -82,6 +82,10 @@ public protocol ToolContext: Sendable {
     /// The session checkout's private simulator of device type `type` (a name; nil = the default type), created when
     /// missing (`simulator.ensure`).
     func ensureSimulator(type: String?) async throws -> SimulatorDevice
+    /// The session's own simulator this tool process opened last (#1256), which omitted udids target; nil when none.
+    /// Memory only: a new process starts without one.
+    func currentSimulator() async -> String?
+    func setCurrentSimulator(_ udid: String?) async
     /// PNG bytes.
     func simulatorScreenshot(udid: String) async throws -> Data
     /// One input batch (pointer 0, normalised 0–1, ≤ 64 events).

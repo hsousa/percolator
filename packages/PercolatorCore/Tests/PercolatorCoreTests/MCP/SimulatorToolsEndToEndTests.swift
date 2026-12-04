@@ -155,7 +155,7 @@ import Testing
             let tabs = await rig.daemon.manager.store.session(rig.session)?.simulatorTabs ?? []
             #expect(tabs.map(\.udid) == [Self.udid])
             let tab = tabs.first?.id.local ?? "?"
-            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted (this session), shown in this session's simulator tab (simulator:\(tab)).")
+            #expect(opened.text == "Opened \(Self.udid) iPhone 6A (iOS 27.0) Booted (this session), shown in this session's simulator tab (simulator:\(tab)). \(SimulatorTools.nowCurrent)")
             #expect(await session.heldSimulators() == [Self.udid: 0])
             // Opening again reuses the tab and boots nothing.
             _ = await harness.callTool(id: 2, "simulator_open")
@@ -170,6 +170,36 @@ import Testing
             // The tab stays.
             #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.count == 1)
             await harness.finish()
+        }
+    }
+
+    /// #1256: a session owns several simulators booted together; an omitted udid targets the one opened last, a new tool
+    /// process (no current one) lists them, and a udid no session owns gets the shared note.
+    @Test(.timeLimit(.minutes(1)))
+    func severalOwnedSimulatorsTargetTheCurrentOne() async throws {
+        let shared = "8C3E2A66-3F4D-4B9A-9E53-23456789ABCD"
+        try await Self.run(DeviceSimctl([Self.udid: "Booted", Self.other: "Shutdown", shared: "Booted"])) { rig in
+            let harness = MCPHarness(context: await rig.context())
+            let opened = await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "\#(Self.other)", "reveal": false}"#)
+            #expect(opened.text?.hasSuffix(SimulatorTools.nowCurrent) == true, "\(opened.text ?? "")")
+            let listed = await harness.callTool(id: 2, "simulator_list")
+            #expect(listed.text == """
+                \(Self.udid) iPhone 6A (iOS 27.0) Booted (this session)
+                \(Self.other) iPhone 7B (iOS 27.0) Booted (this session, current)
+                \(shared) iPhone 8C (iOS 27.0) Booted
+                """)
+            let tapped = await harness.callTool(id: 3, "simulator_tap", arguments: #"{"x": 0.5, "y": 0.5}"#)
+            #expect(tapped.text == "Tapped (0.500, 0.500) on \(Self.other).", "\(tapped.text ?? "")")
+            let foreign = await harness.callTool(id: 4, "simulator_tap", arguments: #"{"x": 0.5, "y": 0.5, "udid": "\#(shared)"}"#)
+            #expect(foreign.text == "Tapped (0.500, 0.500) on \(shared).\n\(SimulatorTools.sharedNote(shared))", "\(foreign.text ?? "")")
+            await harness.finish()
+
+            let fresh = MCPHarness(context: await rig.context())
+            let ambiguous = await fresh.callTool(id: 1, "simulator_tap", arguments: #"{"x": 0.5, "y": 0.5}"#)
+            #expect(ambiguous.isError == true)
+            #expect(ambiguous.text?.hasPrefix("2 of this session's simulators are booted and none is current") == true, "\(ambiguous.text ?? "")")
+            #expect(ambiguous.text?.contains("\n\(Self.other) iPhone 7B (iOS 27.0) Booted (this session)") == true)
+            await fresh.finish()
         }
     }
 

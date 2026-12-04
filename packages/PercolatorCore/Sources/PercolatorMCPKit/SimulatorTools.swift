@@ -5,8 +5,8 @@ import PercolatorProtocol
 /// tab. Coordinates are normalised 0–1 of the displayed screen (origin top left), the space `simulator_ui_tree` prints.
 /// Every argument is checked here (a bad one never reaches the daemon); the daemon validates again and its refusal is the
 /// tool's error text. `udid` is optional everywhere but `simulator_close` (a shutdown is never guessed): omitted = the
-/// session checkout's own simulator (#1017; `simulator_open` boots or creates it), never another session's; with the
-/// host's isolation off, the one booted simulator.
+/// session checkout's current simulator (#1256: the own one `simulator_open` opened last, else the one booted own one;
+/// #1017), never another session's; with the host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
         list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold,
@@ -33,13 +33,13 @@ public enum SimulatorTools {
         name: "simulator_list",
         description: """
             List this Mac's iOS simulators, one per line: udid, name, (runtime), state (Booted, Shutdown, …), "(this \
-            session)" on this session's own. The other simulator tools take a udid from here; omitted, they use this \
-            session's booted simulator.
+            session)" on this session's own, "(this session, current)" on the one the other simulator tools use when udid \
+            is omitted (the one simulator_open opened last). A session can own several, one per device type.
             """,
         inputSchema: schema([:])
     ) { arguments, context in
         _ = try Arguments(arguments, allowed: [])
-        return ToolResult(text: SimulatorFormat.devices(try await context.simulators()))
+        return ToolResult(text: SimulatorFormat.devices(try await context.simulators(), current: await context.currentSimulator()))
     }
 
     static let open = ToolDefinition(
@@ -47,20 +47,26 @@ public enum SimulatorTools {
         description: """
             Boot an iOS simulator if it isn't booted (waits until it is), and show it in this Percolator session's \
             simulator tab next to the conversation. Returns the device line (udid, name, runtime, state). Without udid it \
-            opens this session's own simulator, creating one if it has none. For a device of another kind (an iPhone \
-            Duo, an iPad), pass type: this session gets its own simulator of that type, created when missing, cleaned up \
-            with the session; never create one with simctl. Pass a udid only to use a simulator that isn't this \
-            session's. Booting may take a while: if the answer says it is still booting, call simulator_open again to keep \
-            waiting. Shows the tab to the person (reveal) unless reveal is false.
+            opens this session's current simulator, else its own default one, creating it if needed. For another device \
+            (an iPhone Duo, an iPad, a standard iPhone next to a Duo), pass type: this session gets its own simulator of \
+            that type, created when missing, cleaned up with the session, and its other simulators stay. Never create one \
+            with simctl or take a udid from xcrun simctl list. The opened simulator of this session becomes current: the \
+            other simulator tools use it when udid is omitted. Pass a udid only to use a simulator that isn't this \
+            session's (the answer says when it is shared). Booting may take a while: if the answer says it is still \
+            booting, call simulator_open again to keep waiting. Shows the tab to the person (reveal) unless reveal is false.
             """,
         inputSchema: schema(["udid": udidProperty, "type": typeProperty, "reveal": WorkspaceTools.revealProperty])
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["udid", "type", "reveal"])
         let reveal = try args.optionalBool("reveal") ?? true
-        let udid = try await openTarget(args, context)
-        let opened = try await context.openSimulator(udid: udid)
+        let target = try await openTarget(args, context)
+        let opened = try await context.openSimulator(udid: target.udid)
+        let owned = target.named ? await isOwned(target.udid, context) : target.owned
+        if owned == true { await context.setCurrentSimulator(target.udid) }
         let note = reveal ? await WorkspaceTools.revealNote(.simulator(opened.tab), context: context) : ""
-        return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(WorkspaceTab.reference(.simulator(opened.tab))))\(note).")
+        let after = owned == true ? " \(nowCurrent)" : target.named && owned == false ? "\n" + sharedNote(target.udid) : ""
+        let tab = WorkspaceTab.reference(.simulator(opened.tab))
+        return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(tab))\(note).\(after)")
     }
 
     static let close = ToolDefinition(
@@ -76,9 +82,10 @@ public enum SimulatorTools {
         guard args.values["udid"] != nil else {
             throw ToolError("simulator_close needs the udid of the simulator to shut down (simulator_list lists them).")
         }
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.closeSimulator(udid: udid)
-        return ToolResult(text: "Shut down \(udid).\(await openTabsNote(udid: udid, context: context))")
+        return ToolResult(text: "Shut down \(udid).\(await openTabsNote(udid: udid, context: context))\(await sharedLine(target, context))")
     }
 
     /// What `simulator_close` adds while tabs of the device are open (#971); empty without one. Best effort: the device is
@@ -99,9 +106,10 @@ public enum SimulatorTools {
             """,
         inputSchema: schema(["udid": udidProperty])
     ) { arguments, context in
-        let udid = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        let target = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        let udid = target.udid
         let fit = ScreenshotFitter.fit(try await context.simulatorScreenshot(udid: udid))
-        return ToolResult(text: "Screenshot of \(udid)\(fit.note).", images: [ToolImage(data: fit.png, mimeType: "image/png")])
+        return ToolResult(text: "Screenshot of \(udid)\(fit.note).\(await sharedLine(target, context))", images: [ToolImage(data: fit.png, mimeType: "image/png")])
     }
 
     static let tap = ToolDefinition(
@@ -117,11 +125,12 @@ public enum SimulatorTools {
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["x", "y", "udid"])
         let x = try args.fraction("x"), y = try args.fraction("y")
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.simulatorTouch(udid: udid, events: [
             SimulatorTouch(phase: .down, x: x, y: y, pointer: 0), SimulatorTouch(phase: .up, x: x, y: y, pointer: 0),
         ])
-        return ToolResult(text: "Tapped (\(SimulatorFormat.number(x)), \(SimulatorFormat.number(y))) on \(udid).")
+        return ToolResult(text: "Tapped (\(SimulatorFormat.number(x)), \(SimulatorFormat.number(y))) on \(udid).\(await sharedLine(target, context))")
     }
 
     static let swipe = makeSwipe(sleep: realSleep)
@@ -148,11 +157,12 @@ public enum SimulatorTools {
             let start = (x: try args.fraction("x1"), y: try args.fraction("y1"))
             let end = (x: try args.fraction("x2"), y: try args.fraction("y2"))
             let duration = try args.integer("durationMs", in: 0...maxSwipeMilliseconds) ?? defaultSwipeMilliseconds
-            let udid = try await resolve(args, context)
+            let target = try await resolve(args, context)
+            let udid = target.udid
             try await performSwipe(udid: udid, from: start, to: end, durationMs: duration, context: context, sleep: sleep)
             let from = "(\(SimulatorFormat.number(start.x)), \(SimulatorFormat.number(start.y)))"
             let to = "(\(SimulatorFormat.number(end.x)), \(SimulatorFormat.number(end.y)))"
-            return ToolResult(text: "Swiped from \(from) to \(to) over \(duration) ms on \(udid).")
+            return ToolResult(text: "Swiped from \(from) to \(to) over \(duration) ms on \(udid).\(await sharedLine(target, context))")
         }
     }
 
@@ -204,12 +214,13 @@ public enum SimulatorTools {
             throw ToolError("Unknown key \"\(SimulatorFormat.sanitized(bad, max: 40))\": keys must be among \(keyNames.joined(separator: ", "))")
         }
         guard !text.isEmpty || !keys.isEmpty else { throw ToolError("Pass text to type, keys to press, or both") }
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.simulatorText(udid: udid, text: text, keys: keys)
         var parts: [String] = []
         if !text.isEmpty { parts.append("Typed \(text.count) character\(text.count == 1 ? "" : "s")") }
         if !keys.isEmpty { parts.append("\(parts.isEmpty ? "Pressed" : "pressed") \(keys.joined(separator: ", "))") }
-        return ToolResult(text: parts.joined(separator: " and ") + " on \(udid).")
+        return ToolResult(text: parts.joined(separator: " and ") + " on \(udid).\(await sharedLine(target, context))")
     }
 
     /// The daemon's text rule: at most 1000 Characters of printable ASCII, `\t`, `\n`, `\r`, `\r\n`.
@@ -234,9 +245,10 @@ public enum SimulatorTools {
     ) { arguments, context in
         let args = try Arguments(arguments, allowed: ["button", "udid"])
         let name = try args.choice("button", of: SimulatorButton.self)
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.simulatorButton(udid: udid, name: name)
-        return ToolResult(text: "Pressed \(name.rawValue) on \(udid).")
+        return ToolResult(text: "Pressed \(name.rawValue) on \(udid).\(await sharedLine(target, context))")
     }
 
     static let uiTree = ToolDefinition(
@@ -250,9 +262,10 @@ public enum SimulatorTools {
             """,
         inputSchema: schema(["udid": udidProperty])
     ) { arguments, context in
-        let udid = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        let target = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        let udid = target.udid
         do {
-            return ToolResult(text: SimulatorFormat.uiTree(try await context.simulatorUITree(udid: udid)))
+            return ToolResult(text: SimulatorFormat.uiTree(try await context.simulatorUITree(udid: udid)) + (await sharedLine(target, context)))
         } catch let error where isNoFrontmostApp(error) {
             throw ToolError(noFrontmostApp(udid))
         }
@@ -294,10 +307,11 @@ public enum SimulatorTools {
             throw ToolError("value must be one short line")
         }
         guard setting == .locationClear || !value.isEmpty else { throw ToolError("value is required for \(setting.rawValue)") }
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.simulatorControl(udid: udid, setting: setting, value: value)
         let text = setting == .locationClear ? "Cleared the location" : "Set \(setting.rawValue) to \(value)"
-        return ToolResult(text: "\(text) on \(udid).")
+        return ToolResult(text: "\(text) on \(udid).\(await sharedLine(target, context))")
     }
 
     static let app = ToolDefinition(
@@ -320,14 +334,15 @@ public enum SimulatorTools {
               !value.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.properties.generalCategory == .control }) else {
             throw ToolError(action == .openURL ? "value must be a URL (no spaces)" : "value must be a bundle id (no spaces)")
         }
-        let udid = try await resolve(args, context)
+        let target = try await resolve(args, context)
+        let udid = target.udid
         try await context.simulatorApp(udid: udid, action: action, value: value)
         let verb = switch action {
         case .launch: "Launched"
         case .terminate: "Terminated"
         case .openURL: "Opened"
         }
-        return ToolResult(text: "\(verb) \(value) on \(udid).")
+        return ToolResult(text: "\(verb) \(value) on \(udid).\(await sharedLine(target, context))")
     }
 
     static let fold = ToolDefinition(
@@ -355,27 +370,59 @@ public enum SimulatorTools {
         case (nil, let angle?): target = angle
         default: throw ToolError("pass exactly one of pose or angle")
         }
-        let udid = try await resolve(args, context)
+        let device = try await resolve(args, context)
+        let udid = device.udid
         try await context.simulatorFold(udid: udid, angle: target)
         let degrees = SimulatorFormat.degrees(target)
-        return ToolResult(text: "Folded \(udid) to \(degrees)°" + (pose.map { " (\($0.rawValue))." } ?? "."))
+        return ToolResult(text: "Folded \(udid) to \(degrees)°" + (pose.map { " (\($0.rawValue))." } ?? ".") + (await sharedLine(device, context)))
     }
 
     // MARK: device resolution
 
-    /// The `udid` argument, or the session's booted simulator (isolation off: the one booted simulator).
-    static func resolve(_ args: Arguments, _ context: any ToolContext) async throws -> String {
-        if let udid = try givenUDID(args) { return udid }
+    /// What `simulator_open` adds when the opened device is this session's own (#1256).
+    static let nowCurrent = "It is now this session's current simulator: the simulator tools use it when udid is omitted."
+
+    /// The line an answer about a device that isn't this session's ends with (#1256).
+    static func sharedNote(_ udid: String) -> String {
+        """
+        Note: \(udid) is a shared simulator, not this session's own: for a device of this session's, call simulator_open \
+        with type (such as iPhone 17 Pro) instead of a udid.
+        """
+    }
+
+    /// The device a call acts on: `named` by the agent (its ownership is looked up after the call, `sharedLine`), or
+    /// resolved, then `owned` = this session's own with isolation on (`simulator_open` makes it current).
+    struct Target: Equatable {
+        var udid: String
+        var named = false
+        var owned = false
+    }
+
+    /// The `udid` argument, else the session's current simulator, else its one booted one (#1256); isolation off: the
+    /// one booted simulator.
+    static func resolve(_ args: Arguments, _ context: any ToolContext) async throws -> Target {
+        if let udid = try givenUDID(args) { return Target(udid: udid, named: true) }
         let devices = try await context.simulators()
-        guard try await context.simulatorIsolation() else { return try onlyBooted(devices) }
+        guard try await context.simulatorIsolation() else { return Target(udid: try onlyBooted(devices)) }
+        if let current = await current(devices, context) {
+            guard current.state == .booted else {
+                throw ToolError("""
+                    This session's current simulator (\(current.udid)) isn't booted: call simulator_open without udid to boot \
+                    it, or pass udid.
+                    """)
+            }
+            return Target(udid: current.udid, owned: true)
+        }
         guard let udid = try ownBooted(devices) else {
             throw ToolError("No simulator of this session is booted. Call simulator_open (no udid) to open this session's.")
         }
-        return udid
+        await context.setCurrentSimulator(udid)
+        return Target(udid: udid, owned: true)
     }
 
-    /// `simulator_open`'s device: as `resolve`, but with none booted the session's one simulator, created when it has none.
-    static func openTarget(_ args: Arguments, _ context: any ToolContext) async throws -> String {
+    /// `simulator_open`'s device: `type`'s own simulator (created when missing), the `udid` argument, the current one
+    /// (whatever its state), the one booted own one, else the session's default-type one (#1256).
+    static func openTarget(_ args: Arguments, _ context: any ToolContext) async throws -> Target {
         let udid = try givenUDID(args)
         if let type = try givenType(args) {
             guard udid == nil else { throw ToolError("pass udid or type, not both") }
@@ -385,22 +432,37 @@ public enum SimulatorTools {
                     simulator from simulator_list.
                     """)
             }
-            return try await context.ensureSimulator(type: type).udid
+            return Target(udid: try await context.ensureSimulator(type: type).udid, owned: true)
         }
-        if let udid { return udid }
+        if let udid { return Target(udid: udid, named: true) }
         let devices = try await context.simulators()
-        guard try await context.simulatorIsolation() else { return try onlyBooted(devices) }
-        if let udid = try ownBooted(devices) { return udid }
-        let owned = devices.filter { $0.ownedBySession == true }.map(\.udid)
-        switch owned.count {
-        case 0:
-            return try await context.ensureSimulator(type: nil).udid
-        case 1:
-            return owned[0]
-        default:
-            let ids = owned.joined(separator: ", ")
-            throw ToolError("This session has \(owned.count) simulators, none booted (\(ids)): pass udid (simulator_list lists them).")
-        }
+        guard try await context.simulatorIsolation() else { return Target(udid: try onlyBooted(devices)) }
+        if let current = await current(devices, context) { return Target(udid: current.udid, owned: true) }
+        if let udid = try ownBooted(devices) { return Target(udid: udid, owned: true) }
+        return Target(udid: try await context.ensureSimulator(type: nil).udid, owned: true)
+    }
+
+    /// Whether a udid the agent named is this session's own (isolation on, listed); nil when unknown (isolation off,
+    /// not listed, unreadable). Asked after the call succeeded: best effort, never fails it.
+    private static func isOwned(_ udid: String, _ context: any ToolContext) async -> Bool? {
+        guard (try? await context.simulatorIsolation()) == true, let devices = try? await context.simulators(),
+              let device = devices.first(where: { $0.udid == udid }) else { return nil }
+        return device.ownedBySession == true
+    }
+
+    /// What an answer about `target` ends with: a line break and `sharedNote` when the agent named a listed simulator
+    /// that isn't this session's (#1256), else nothing.
+    static func sharedLine(_ target: Target, _ context: any ToolContext) async -> String {
+        guard target.named, await isOwned(target.udid, context) == false else { return "" }
+        return "\n" + sharedNote(target.udid)
+    }
+
+    /// The current simulator when `devices` still lists it as this session's; otherwise it is forgotten.
+    private static func current(_ devices: [SimulatorDevice], _ context: any ToolContext) async -> SimulatorDevice? {
+        guard let udid = await context.currentSimulator() else { return nil }
+        if let device = devices.first(where: { $0.udid == udid && $0.ownedBySession == true }) { return device }
+        await context.setCurrentSimulator(nil)
+        return nil
     }
 
     private static func givenUDID(_ args: Arguments) throws -> String? {
@@ -424,14 +486,17 @@ public enum SimulatorTools {
         return type
     }
 
-    /// The session's booted simulator; nil when none is, an error when several are.
+    /// The session's booted simulator; nil when none is, an error listing them when several are.
     private static func ownBooted(_ devices: [SimulatorDevice]) throws -> String? {
-        let booted = devices.filter { $0.ownedBySession == true && $0.state == .booted }.map(\.udid)
+        let booted = devices.filter { $0.ownedBySession == true && $0.state == .booted }
         guard booted.count <= 1 else {
-            let ids = booted.joined(separator: ", ")
-            throw ToolError("\(booted.count) of this session's simulators are booted (\(ids)): pass udid (simulator_list lists them).")
+            throw ToolError("""
+                \(booted.count) of this session's simulators are booted and none is current: pass udid, or call simulator_open \
+                with one's udid or type to make it current.
+                \(SimulatorFormat.devices(booted))
+                """)
         }
-        return booted.first
+        return booted.first?.udid
     }
 
     /// Isolation off: the one booted simulator on this Mac.
@@ -453,7 +518,11 @@ public enum SimulatorTools {
     static let udidProperty: JSONValue = .object([
         "type": .string("string"),
         "description": .string(
-            "The simulator's udid from simulator_list; omitted = this session's own (the one booted one when isolation is off)."),
+            """
+            The simulator's udid from simulator_list; omitted = this session's own current simulator (the one \
+            simulator_open opened last, else its one booted one; the one booted one when isolation is off). For another \
+            device of this session's, call simulator_open with type rather than passing another simulator's udid.
+            """),
     ])
 
     static let typeProperty: JSONValue = .object([

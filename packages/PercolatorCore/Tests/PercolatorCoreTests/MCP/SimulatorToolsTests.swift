@@ -62,7 +62,7 @@ import PercolatorProtocol
         #expect(try tool("simulator_ui_tree")["description"]?.stringValue?.contains("tap=(x,y)") == true)
         #expect(try tool("simulator_screenshot")["description"]?.stringValue?.contains("PNG") == true)
         let open = try tool("simulator_open")["description"]?.stringValue ?? ""
-        #expect(open.contains("creating one if it has none"), "\(open)")
+        #expect(open.contains("creating it if needed"), "\(open)")
         #expect(open.contains("still booting") && open.contains("call simulator_open again"), "\(open)")
         await harness.finish()
     }
@@ -189,12 +189,14 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aNamedUdidNeedsNoList() async {
+    func aNamedUdidIsUsedBeforeAnyList() async {
         let context = await Self.context([])
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_ui_tree", arguments: #"{"udid": "BBBB-2"}"#)
         #expect(result.isError == false)
-        #expect(await context.simulatorCalls == [.uiTree("BBBB-2")])
+        // The list after it only looks for the shared note (#1256): an unlisted udid gets none.
+        #expect(await context.simulatorCalls == [.uiTree("BBBB-2"), .list])
+        #expect(result.text?.contains("Note:") == false)
         await harness.finish()
     }
 
@@ -232,7 +234,8 @@ import PercolatorProtocol
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_button", arguments: #"{"button": "home"}"#)
         #expect(result.isError == true)
-        #expect(result.text == "2 of this session's simulators are booted (AAAA-1, CCCC-3): pass udid (simulator_list lists them).")
+        #expect(result.text?.hasPrefix("2 of this session's simulators are booted and none is current") == true)
+        #expect(result.text?.hasSuffix("\nAAAA-1 iPhone 18 Pro (iOS 27.0) Booted (this session)\nCCCC-3 iPad (iOS 27.0) Booted (this session)") == true)
         #expect(await context.deviceCalls.isEmpty)
         let named = await harness.callTool(id: 2, "simulator_button", arguments: #"{"button": "home", "udid": "CCCC-3"}"#)
         #expect(named.text == "Pressed home on CCCC-3.")
@@ -380,8 +383,9 @@ import PercolatorProtocol
         let context = await Self.context()
         let harness = MCPHarness(context: context)
         #expect(await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "BBBB-2"}"#).text
-            == "Opened BBBB-2 iPhone 17 (iOS 27.0) Shutdown, shown in this session's simulator tab (simulator:sim-BBBB-2).")
-        #expect(await harness.callTool(id: 2, "simulator_close", arguments: #"{"udid": "BBBB-2"}"#).text == "Shut down BBBB-2.")
+            == "Opened BBBB-2 iPhone 17 (iOS 27.0) Booted, shown in this session's simulator tab (simulator:sim-BBBB-2).\n\(SimulatorTools.sharedNote("BBBB-2"))")
+        #expect(await harness.callTool(id: 2, "simulator_close", arguments: #"{"udid": "BBBB-2"}"#).text
+            == "Shut down BBBB-2.\n\(SimulatorTools.sharedNote("BBBB-2"))")
         #expect(await harness.callTool(id: 3, "simulator_type", arguments: #"{"text": "hi", "keys": ["return", "tab"]}"#).text
             == "Typed 2 characters and pressed return, tab on AAAA-1.")
         #expect(await harness.callTool(id: 4, "simulator_type", arguments: #"{"keys": ["escape"]}"#).text == "Pressed escape on AAAA-1.")

@@ -109,6 +109,27 @@ scripts/release.sh mac --dry-run          # every gate and the whole build, then
 
 Both apps pending: `scripts/release.sh all` (one notes review, one release commit; below, Both apps at once).
 
+**Agents release with `/ptr:release`** (#1273, `.claude/commands/ptr/release.md`): plan from `--status`, preflight
+alone, the notes review in a tab, then the build and publish, each long run in the background with a status line at
+least every minute. What it reads from the script:
+
+- `scripts/release.sh mac|ios|all --status`: read-only (it fetches origin's tags), one `::state <app> <version>
+  <stage> [detail]` per app. Stage: the app's newest tag unless its GitHub Release is published (`tagged`: no
+  verified build in `build/release/` (the `built` stamp plus what resume checks); `built`; `pushed`; `drafted`), else `notes-waiting <file>`, `committed` (iOS:
+  HEAD is the combined release commit, its tag missing), `pending N fragments` (the next version), `released <url>`
+  or `nothing`. A release list that can't be read, or a malformed fragment, fails: never a guess.
+- `--preflight-only`: every gate, the CI wait included, then exit 0 (`::phase preflight done`): nothing compiled,
+  committed or built. On a tagged version it resumes nothing (`::phase preflight done tagged`). Not with `--dry-run`.
+- `::phase <id> start|waiting|progress|done|skipped|failed [detail]` lines on stdout (fd 3: a command whose output
+  the script captures never swallows them). Every `==>` step starts a phase (`resume`, `preflight`, `preflight.ci`, `deltas`,
+  `notes`, `commit`, `archive`, `export`, `sign`, `verify`, `dsyms`, `notarize.app`, `dmg`, `notarize.dmg`, `gatekeeper`, `appcast`,
+  `push`, `draft`, `upload`, `publish`, `website`; iOS `testflight.upload`, `testflight.processing`,
+  `testflight.notes`, `testflight.review`, `github`). A CI wait prints `preflight.ci waiting <run url> eta=<N>m` (the
+  median of the recent successful `CI` runs on main that took 5+ minutes: a run skipping everything also succeeds) before waiting, then `CI run <id>: x/y jobs done` and a
+  `progress` line per minute's poll (never a silent `gh run watch`). Notarization, the TestFlight upload and
+  processing print `progress elapsed=<s>s` every `PERCOLATOR_RELEASE_HEARTBEAT` seconds (60). The end: `release done
+  <url>` (`dry-run` for a dry run), `notes waiting <file>` before exit 3, `<phase> failed exit=<n>` on any other exit.
+
 1. **Preflight** (nothing is built or changed before all pass): `mac` named (iOS: below); origin's tags fetched first
    (the next version counts them); a clean tree; HEAD level with `origin/main`; the version greater than every `mac/*` tag and than the live appcast's (fetched
    through the redirect; none = first release), the build greater than the appcast's; one `MARKETING_VERSION` line;

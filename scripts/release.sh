@@ -21,6 +21,13 @@
 #                                            the Mac, then iOS, from ONE release commit tagged mac/<v> and ios/<v>.
 #                                            The other options pass through. (The Mac run makes that commit with
 #                                            --with ios=<v>; an iOS run whose HEAD is it tags and builds it.)
+#   scripts/release.sh mac|ios|all --preflight-only  every gate (the CI wait included), then stop: nothing compiled,
+#                                            committed or built; a tagged version is left for a re-run to resume
+#   scripts/release.sh mac|ios|all --status   read-only: `::state <app> <version> <stage> [detail]` per app, stage
+#                                            nothing|pending|notes-waiting|committed|tagged|built|pushed|drafted|released
+# For an agent (/ptr:release, #1273), stdout carries `::phase <id> start|waiting|progress|done|failed [detail]` lines:
+# a CI wait announces its run URL and ETA, then a line per minute's poll; a long wait (notarization, App Store Connect)
+# a heartbeat every PERCOLATOR_RELEASE_HEARTBEAT seconds (60); a failure `::phase <id> failed exit=<n>`.
 # A re-run of a tagged version (HEAD tagged <app>/<v>, or --version <v>) never rebuilds: it pushes and uploads what that
 # build verified, sending only what's missing, then publishes. Exit 3 = the notes wait for the person's OK.
 #
@@ -29,7 +36,7 @@
 # PERCOLATOR_RELEASE_YEAR, PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE,
 # PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID}, PERCOLATOR_TESTFLIGHT_GROUP, PERCOLATOR_RELEASE_NOW (epoch
 # seconds), PERCOLATOR_RELEASE_SLEEP, PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and
-# PERCOLATOR_RELEASE_ASC_POLLS (scripts/tests/test-release.sh runs it against stubs).
+# PERCOLATOR_RELEASE_ASC_POLLS, PERCOLATOR_RELEASE_HEARTBEAT (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
 
@@ -72,11 +79,37 @@ SPARKLE_BIN=${SPARKLE_BIN:-$release_root/SourcePackages/artifacts/sparkle/Sparkl
 gh_attempts=${PERCOLATOR_RELEASE_ATTEMPTS:-5}
 gh_sleep=${PERCOLATOR_RELEASE_SLEEP:-sleep}
 
-die() { echo "error: $*" >&2; exit 1; }
-step() { echo "==> $*"; }
-usage() { sed -n '2,33s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+heartbeat_every=${PERCOLATOR_RELEASE_HEARTBEAT:-60}
+if [[ ! "$heartbeat_every" =~ ^[0-9]*\.?[0-9]+$ || "$heartbeat_every" =~ ^[0.]+$ ]]; then
+  echo "error: PERCOLATOR_RELEASE_HEARTBEAT must be a positive number of seconds (got '$heartbeat_every')" >&2; exit 1
+fi
 
-platform= version= versions=() dry_run=0 notes_approved=0 website=1 ci_waived= with=
+die() { echo "error: $*" >&2; exit 1; }
+# Phase markers (#1273) go to fd 3, the script's own stdout, so a captured command's output never swallows them.
+exec 3>&1
+current_phase=
+phase() { echo "::phase $*" >&3; }
+step() { current_phase=$1; shift; phase "$current_phase" start; echo "==> $*"; } # step <phase id> <text>
+heartbeat() { # heartbeat <phase id> <command...>: runs it; while it runs, a progress line every $heartbeat_every s
+  local id=$1 ticker code=0 started=$SECONDS; shift
+  (
+    trap 'kill "$nap" 2> /dev/null; exit 0' TERM
+    while :; do
+      sleep "$heartbeat_every" & nap=$!
+      wait "$nap"
+      kill -0 "$$" 2> /dev/null || exit 0 # (the script was killed: no orphan ticking on)
+      phase "$id" progress "elapsed=$((SECONDS - started))s"
+    done
+  ) > /dev/null 2>&1 &
+  ticker=$!
+  "$@" || code=$?
+  kill "$ticker" 2> /dev/null || true
+  wait "$ticker" 2> /dev/null || true
+  return "$code"
+}
+usage() { sed -n '2,39s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+platform= version= versions=() dry_run=0 notes_approved=0 website=1 ci_waived= with= preflight_only=0 status_only=0
 while (($#)); do
   case "$1" in
     --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; versions+=("$2"); shift ;;
@@ -87,6 +120,8 @@ while (($#)); do
     --dry-run) dry_run=1 ;;
     --notes-approved) notes_approved=1 ;;
     --no-website) website=0 ;;
+    --preflight-only) preflight_only=1 ;;
+    --status) status_only=1 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z "$platform" ]] || die "unexpected argument $1 (the version is --version <v>)"; platform=$1 ;;
@@ -101,6 +136,7 @@ case "$platform" in
   "") die "which app? scripts/release.sh mac|ios|all [--version <v>]" ;;
   *) die "unknown app '$platform' (mac, ios, all)" ;;
 esac
+((!preflight_only || !dry_run)) || die "--preflight-only runs the gates alone; --dry-run builds too: pick one"
 version_config_rel=apps/$platform/Config/Project.xcconfig
 other_config_rel=apps/$other/Config/Project.xcconfig
 # --with <other>=<v> (from `all`): the release commit also releases the other app at <v>, its notes waiting beside ours.
@@ -198,6 +234,7 @@ release_all() {
   done
   ((${#included[@]})) || die "nothing to release: no app has pending or waiting notes, or an unfinished release at HEAD"
   ((dry_run == 0)) || common+=(--dry-run)
+  ((preflight_only == 0)) || common+=(--preflight-only)
   [[ -z "$ci_waived" ]] || common+=(--ci-waived "$ci_waived")
   version_of() { if [[ "$1" == mac ]]; then echo "$mac_version"; else echo "$ios_version"; fi; }
   run_app() { # run_app <platform> [args...]: this script for one app; sets code
@@ -229,6 +266,7 @@ release_all() {
       read -r -p "Edit them if needed, then type ok to freeze them and release (anything else stops): " answer || true
       [[ "$answer" == ok ]] || { echo "Stopped; the compiled notes stay for the next run."; exit 3; }
     else
+      for p in "${waiting[@]}"; do phase notes waiting "release-notes/$p/$(waiting_version "$p").md"; done
       echo "Then run:"
       echo "  scripts/release.sh all$again --notes-approved"
       echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
@@ -245,6 +283,54 @@ release_all() {
   done
   exit 0
 }
+
+# --status (#1273): where each app's release stands, so a re-run of /ptr:release picks up there. Read-only (fetches
+# origin's tags): the app's newest tag unless its GitHub Release is published (tagged: no verified build in
+# build/release; built; pushed; drafted), else compiled notes waiting for the OK, a combined release commit at HEAD
+# its tag still missing (committed), pending fragments (the next version), or nothing left (released, its URL).
+release_status() {
+  local p t v found work_dir verified fragments count stage
+  g fetch -q --tags origin main 2> /dev/null || echo "warning: can't fetch origin; reading local tags only" >&2
+  for p in mac ios; do
+    [[ "$platform" == all || "$platform" == "$p" ]] || continue
+    t=$(newest_tag "$p") stage=
+    if [[ -n "$t" ]]; then
+      v=${t#"$p/"}
+      found=$(gh_releases_tagged "$repo" "$t") || die "can't list the releases of $repo (gh auth status?)"
+      work_dir="$release_root/$v"
+      [[ "$p" == mac ]] || work_dir="$release_root/ios-$v"
+      verified=$work_dir/assets.sha256 # (what resume checks before it trusts the build)
+      [[ "$p" == mac ]] || verified=$work_dir/PercolatorCompanion.xcarchive/Info.plist
+      if [[ -z "$found" ]]; then
+        if [[ -n "$(g ls-remote --tags origin "refs/tags/$t" 2> /dev/null)" ]]; then stage=pushed
+        elif [[ -f "$work_dir/built" && "$(cat "$work_dir/built")" == "$(g rev-parse "$t^{commit}")" &&
+          -e "$verified" ]]; then stage=built
+        else stage=tagged
+        fi
+      elif [[ "$found" == *true* ]]; then stage=drafted
+      fi
+      if [[ -n "$stage" ]]; then echo "::state $p $v $stage"; continue; fi
+    fi
+    v=$(waiting_version "$p")
+    if [[ -n "$v" ]]; then echo "::state $p $v notes-waiting release-notes/$p/$v.md"; continue; fi
+    if [[ -z "$(g tag --points-at HEAD --list "$p/*")" ]] && head_releases "$p"; then
+      v=$(g show "HEAD:apps/$p/Config/Project.xcconfig" | sed -n 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*//p' | head -1)
+      echo "::state $p $v committed"; continue
+    fi
+    fragments=$(pending_for "$p") || exit 1 # (it named the bad fragment)
+    count=$(grep -c . <<< "$fragments" || true)
+    if ((count > 0)); then
+      v=$("$here/release-version.sh" "$p") || die "can't work out the next version"
+      echo "::state $p $v pending $count fragment$( ((count == 1)) || echo s)"
+    elif [[ -n "$t" ]]; then
+      echo "::state $p ${t#"$p/"} released https://github.com/$repo/releases/tag/$t"
+    else
+      echo "::state $p - nothing"
+    fi
+  done
+  exit 0
+}
+((!status_only)) || release_status
 [[ "$platform" != all ]] || release_all
 
 # Exit: a release commit and tag not yet pushed are dropped (the compiled notes stay in the tree for the next run).
@@ -274,6 +360,8 @@ rollback() {
     "release, or discard them with: git checkout -- release-notes && git clean -fd release-notes" >&2
 }
 on_exit() {
+  local code=$?
+  if ((code != 0 && code != 3)); then phase "${current_phase:-preflight}" failed "exit=$code"; fi
   if ((rollback_armed)); then rollback; fi
   if [[ -n "$fetched" ]]; then rm -rf "$fetched"; fi
   if [[ -n "$key_dir" ]]; then rm -rf "$key_dir"; fi
@@ -284,7 +372,7 @@ trap 'exit 130' INT TERM HUP
 # push_release: push main and the tag together. A failed push keeps them when origin/main hasn't moved (a re-run
 # pushes), drops them when it has (the build is of a commit that can't land).
 push_release() {
-  step "Pushing main and $tag"
+  step push "Pushing main and $tag"
   if g push -q --atomic origin "$release_commit:refs/heads/main" "refs/tags/$tag"; then rollback_armed=0; return; fi
   g fetch -q origin main || true
   local now_main
@@ -303,7 +391,7 @@ push_release() {
 # latest. Re-runs send only what's missing.
 publish_release() {
   local found id draft count latest
-  step "Drafting the GitHub Release $tag on $repo"
+  step draft "Drafting the GitHub Release $tag on $repo"
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -z "$found" ]]; then
     # Never retried blindly: a create that failed after GitHub made it would leave two drafts.
@@ -320,10 +408,10 @@ publish_release() {
   count=$(grep -c . <<< "$found")
   ((count == 1)) || die "$repo has $count releases for $tag (ids $(cut -d' ' -f1 <<< "$found" | tr '\n' ' ')); delete the extra drafts"
   read -r id draft <<< "$found"
-  step "Uploading the assets"
+  step upload "Uploading the assets"
   gh_upload_assets "$repo" "$tag" "$id" "$work/assets" "$work/assets.sha256" || die "the upload isn't complete; re-run to send what's missing"
   if [[ "$draft" == true ]]; then
-    step "Publishing $tag"
+    step publish "Publishing $tag"
     gh_retry "$GH" api -X PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest=true > /dev/null ||
       die "publishing $tag failed; re-run to retry"
   fi
@@ -335,6 +423,7 @@ publish_release() {
   echo "  appcast   $feed"
   echo "  download  ${feed%/*}/Percolator.dmg"
   refresh_website
+  phase release done "https://github.com/$repo/releases/tag/$tag"
 }
 
 # refresh_website (#1181): the site's release notes page and download caption read the compiled Mac notes at build
@@ -342,11 +431,14 @@ publish_release() {
 refresh_website() {
   if ((!website)); then
     echo "Skipped the website (--no-website); refresh it with: scripts/website.sh deploy"
+    phase website skipped
     return
   fi
-  step "Refreshing the website"
-  "$WEBSITE" deploy ||
+  step website "Refreshing the website"
+  if "$WEBSITE" deploy; then phase website done; else
     echo "warning: the release is published, but the website didn't refresh; run scripts/website.sh deploy" >&2
+    phase website failed warning
+  fi
 }
 
 # iOS (#440). asc_: the asc CLI on the release profile. asc_auth: xcodebuild's automatic signing and upload with the API
@@ -387,7 +479,7 @@ check_ios_archive() {
 }
 # build_ios: archive the tagged commit, export it for App Store Connect to a file (signing checked before the push).
 build_ios() {
-  step "Archiving the iOS app"
+  step archive "Archiving the iOS app"
   "$here/remove-stale-pbxproj.sh" "$root"
   "$XCODEBUILD" archive \
     -project "$root/apps/ios/PercolatorCompanion.xcodeproj" \
@@ -405,7 +497,7 @@ build_ios() {
   check_ios_archive
   export_options export > "$work/ExportOptions.plist"
   export_options upload > "$work/UploadOptions.plist"
-  step "Exporting for App Store Connect"
+  step export "Exporting for App Store Connect"
   "$XCODEBUILD" -exportArchive \
     -archivePath "$archive" \
     -exportPath "$work/export" \
@@ -437,10 +529,10 @@ what_to_test() { # the public notes as TestFlight shows them: plain text, sectio
 # re-run resumes where one stopped.
 publish_ios() {
   local output try build_id existing notes in_group found
-  step "Uploading build $build to App Store Connect"
+  step testflight.upload "Uploading build $build to App Store Connect"
   for ((try = 1; ; try++)); do
-    if output=$("$XCODEBUILD" -exportArchive -archivePath "$archive" -exportPath "$work/upload" \
-      -exportOptionsPlist "$work/UploadOptions.plist" "${asc_auth[@]}" 2>&1); then
+    if output=$(heartbeat testflight.upload "$XCODEBUILD" -exportArchive -archivePath "$archive" \
+      -exportPath "$work/upload" -exportOptionsPlist "$work/UploadOptions.plist" "${asc_auth[@]}" 2>&1); then
       break
     fi
     if grep -q -e 'Redundant Binary Upload' -e 'already uploaded a build' <<< "$output"; then
@@ -451,17 +543,18 @@ publish_ios() {
     ((try < gh_attempts)) || die "uploading build $build failed; re-run scripts/release.sh ios to retry"
     "$gh_sleep" $((1 << try))
   done
-  step "Waiting for App Store Connect to process build $build"
+  step testflight.processing "Waiting for App Store Connect to process build $build"
   for ((try = 1; ; try++)); do
     build_id=$(asc_ builds info --app "$asc_app" --build-number "$build" --platform IOS --output json 2> /dev/null |
       "$JQ" -r '.data.id // empty') || true
     [[ -z "$build_id" ]] || break
     ((try < asc_polls)) || die "build $build never showed up in App Store Connect; re-run scripts/release.sh ios to retry"
+    phase testflight.processing progress "build $build not listed yet ($try/$asc_polls)"
     "$gh_sleep" 30
   done
-  asc_ builds wait --app "$asc_app" --build-number "$build" --platform IOS --fail-on-invalid --timeout 60m \
+  heartbeat testflight.processing asc_ builds wait --app "$asc_app" --build-number "$build" --platform IOS --fail-on-invalid --timeout 60m \
     --output json > /dev/null || die "App Store Connect's processing of build $build failed or timed out; re-run to retry"
-  step "What to Test"
+  step testflight.notes "What to Test"
   notes=$(what_to_test)
   existing=$(asc_ builds test-notes list --build-id "$build_id" --output json |
     "$JQ" -r '.data[] | select(.attributes.locale == "en-US") | .id') || die "can't read build $build's What to Test"
@@ -470,7 +563,7 @@ publish_ios() {
   else
     asc_ builds test-notes create --build-id "$build_id" --locale en-US --whats-new "$notes" > /dev/null
   fi || die "can't set build $build's What to Test; re-run to retry"
-  step "TestFlight group $testflight_group and Beta App Review"
+  step testflight.review "TestFlight group $testflight_group and Beta App Review"
   # asc answers this one in its own shape ({"groups": [{"name": …}]}), not JSON:API's data/attributes.
   in_group=$(asc_ builds groups list --build-id "$build_id" --output json |
     "$JQ" -e --arg g "$testflight_group" '[.groups[] | select(.name == $g)] | length') ||
@@ -491,7 +584,7 @@ publish_ios() {
     asc_ testflight review submit --build-id "$build_id" --confirm > /dev/null ||
       die "submitting build $build for Beta App Review failed; re-run scripts/release.sh ios to retry"
   fi
-  step "GitHub Release $tag (not latest: the Mac's feed follows latest)"
+  step github "GitHub Release $tag (not latest: the Mac's feed follows latest)"
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -z "$found" ]]; then
     "$GH" release create "$tag" --repo "$repo" --verify-tag --latest=false --title "Percolator $version for iOS" \
@@ -500,11 +593,14 @@ publish_ios() {
   echo
   echo "Released Percolator $version ($build) for iOS: in TestFlight group $testflight_group, waiting for Beta App Review"
   echo "  release   https://github.com/$repo/releases/tag/$tag"
+  phase release done "https://github.com/$repo/releases/tag/$tag"
 }
 
 # resume: the tag exists. Push and publish what its build verified; never rebuild.
 resume() {
   local found sha name
+  current_phase=resume
+  phase resume start
   release_commit=$(g rev-parse "$tag^{commit}")
   base=$(g rev-parse "$release_commit^")
   command -v "$GH" > /dev/null || die "$GH not found"
@@ -513,6 +609,7 @@ resume() {
     if [[ "$platform" == ios ]]; then echo "Percolator $version for iOS is already released: https://github.com/$repo/releases/tag/$tag"; else
       echo "Percolator $version is already published: https://github.com/$repo/releases/tag/$tag"
     fi
+    phase release done "https://github.com/$repo/releases/tag/$tag"
     exit 0
   fi
   local verified=$work/assets.sha256
@@ -571,10 +668,17 @@ archive="$work/PercolatorCompanion.xcarchive"
 echo "Releasing Percolator $version$for_app"
 if g rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
   ((dry_run == 0)) || die "the tag $tag already exists"
+  if ((preflight_only)); then # (the gates ran before it was tagged; a re-run without --preflight-only resumes)
+    echo "$tag is tagged already: no preflight; resume with scripts/release.sh $platform --version $version"
+    phase preflight done tagged
+    exit 0
+  fi
   resume
 fi
 
 # 1. Preflight
+current_phase=preflight
+phase preflight start
 if [[ "$platform" == mac ]]; then
   tools=("$XCODEBUILD" "$XCRUN" "$CODESIGN" "$DITTO" "$HDIUTIL" "$SPCTL" "$SECURITY" "$PLISTBUDDY" "$CURL" "$GIT" "$GH")
 else
@@ -770,7 +874,7 @@ fi
 # full zip); a release list that can't be read stops here, before the build.
 delta_sources=()
 if [[ "$platform" == mac ]]; then # an iOS release never touches them (its version isn't the Mac's)
-  step "Fetching the last $delta_count Mac releases' zips (delta sources)"
+  step deltas "Fetching the last $delta_count Mac releases' zips (delta sources)"
   listed=$(gh_retry "$GH" api "repos/$repo/releases?per_page=100" --paginate \
     --jq '.[] | select(.draft | not) | select(.tag_name | startswith("mac/")) | "\(.tag_name) \(.id)"') ||
     die "can't list the releases of $repo (gh auth status?)"
@@ -831,18 +935,42 @@ dispatched() { # dispatched <sha>: the ids of manual CI runs for it
   gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$1" --event workflow_dispatch \
     --json databaseId --jq '.[].databaseId'
 }
+ci_eta() { # ci_eta: the median minutes of the recent successful CI runs on main that tested (over 5 minutes: a run
+  # skipping everything, a private repo's or an unchanged nightly's, concludes success in seconds), nothing when none
+  gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --status success --limit 10 \
+    --json createdAt,updatedAt --jq '[.[] | (.updatedAt | fromdate) - (.createdAt | fromdate) | select(. >= 300)] | sort
+      | if length == 0 then empty else (.[length / 2 | floor] / 60 | ceil) end' 2> /dev/null || true
+}
+wait_run() { # wait_run <id>: until the CI run completes, a progress line per minute's poll (#1273: never a silent watch)
+  local view state finished total
+  while :; do
+    view=$(gh_retry "$GH" run view "$1" --repo "$repo" --json status,jobs \
+      --jq '"\(.status) \([.jobs[] | select(.status == "completed")] | length) \(.jobs | length)"') || {
+      echo "warning: can't read CI run $1; its outcome decides" >&2
+      return 0
+    }
+    read -r state finished total <<< "$view"
+    [[ "$state" != completed ]] || return 0
+    echo "CI run $1: $finished/$total jobs done, $((total - finished)) pending ($state)"
+    phase preflight.ci progress "jobs=$finished/$total"
+    "$gh_sleep" 60
+  done
+}
 ci=0 ci_waiver=
+current_phase=preflight.ci
 ci_green "$base" || ci=$?
 if ((ci == 2)); then die "can't read the CI runs of $repo (gh auth status?)"; fi
 if ((ci == 0)); then
   echo "CI is green for $(short "$base")"
+  phase preflight.ci done green
 elif ((dry_run)); then
   echo "warning: CI isn't green for $(short "$base"); a release dispatches it and waits" >&2
 elif [[ -n "$ci_waived" ]]; then
   echo "warning: CI isn't green for $(short "$base"): waived ($ci_waived)" >&2
   ci_waiver="CI waived: $ci_waived"
+  phase preflight.ci done waived
 else
-  step "CI isn't green for $(short "$base"): dispatching $ci_workflow on main and waiting for it"
+  step preflight.ci "CI isn't green for $(short "$base"): dispatching $ci_workflow on main and waiting for it"
   before=$(dispatched "$base") || die "can't read the CI runs of $repo"
   gh_retry "$GH" workflow run "$ci_workflow" --repo "$repo" --ref main > /dev/null || die "can't dispatch $ci_workflow"
   run_id=
@@ -854,23 +982,36 @@ else
     "$gh_sleep" 15
   done
   [[ -n "$run_id" ]] || die "the dispatched $ci_workflow run for $(short "$base") never showed up"
-  "$GH" run watch "$run_id" --repo "$repo" --exit-status > /dev/null || true # the outcome is read below
+  eta=$(ci_eta)
+  echo "CI run: https://github.com/$repo/actions/runs/$run_id (recent runs took ${eta:-?} min)"
+  phase preflight.ci waiting "https://github.com/$repo/actions/runs/$run_id" "eta=${eta:-?}m"
+  wait_run "$run_id"
   # A newer run for main (the nightly) cancels it by concurrency: wait for the runs of this commit still going.
   for ((round = 0; round < 3; round++)); do
     ci_green "$base" && break
     going=$(gh_retry "$GH" run list --repo "$repo" --workflow "$ci_workflow" --branch main --commit "$base" \
       --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId') || break
     [[ -n "$going" ]] || break
-    for id in $going; do "$GH" run watch "$id" --repo "$repo" --exit-status > /dev/null || true; done
+    for id in $going; do
+      echo "CI run $id for $(short "$base") is still going: https://github.com/$repo/actions/runs/$id"
+      phase preflight.ci waiting "https://github.com/$repo/actions/runs/$id"
+      wait_run "$id"
+    done
   done
   ci_green "$base" ||
     die "CI isn't green for $(short "$base"): https://github.com/$repo/actions/runs/$run_id (a private repo skips its tests, #313)"
+  phase preflight.ci done green
+fi
+if ((preflight_only)); then
+  echo "Preflight passed for Percolator $version$for_app; release with scripts/release.sh $platform --version $version"
+  phase preflight done
+  exit 0
 fi
 
 # 2. Release notes: compiled (unless an earlier run left them for review), nothing for the app left pending, then the
 # person's OK before they're frozen in the release commit.
 if [[ ! -f "$notes_file" ]]; then
-  step "Compiling the release notes"
+  step notes "Compiling the release notes"
   "$here/release-notes/compile.sh" "$platform" "$version" > /dev/null ||
     die "can't compile the release notes for $platform $version (scripts/release-notes/compile.sh $platform $version)"
   compiled_now=1
@@ -907,6 +1048,7 @@ else
   echo "The notes wait for the person's OK in $notes_rel (uncommitted; edits allowed). Then run:"
   echo "  scripts/release.sh $platform --version $version --notes-approved"
   echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
+  phase notes waiting "$notes_rel"
   exit 3
 fi
 public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
@@ -918,10 +1060,10 @@ set_version() { # set_version <xcconfig> <version>
     mv "$1.release" "$1"
 }
 if ((follow)); then
-  step "Tag $tag on the release commit $(short "$release_commit")"
+  step commit "Tag $tag on the release commit $(short "$release_commit")"
   rollback_armed=1
 else
-  step "Release commit and tag $tag"
+  step commit "Release commit and tag $tag"
   set_version "$version_config" "$version"
   rollback_armed=1
   subject="chore: release Percolator $version for $app_name"
@@ -955,6 +1097,7 @@ if [[ "$platform" == ios ]]; then
     echo
     echo "Built and checked Percolator $version ($build) for iOS in $work. A release uploads it to TestFlight" \
       "(group $testflight_group, Beta App Review) and makes the GitHub Release $tag."
+    phase release done dry-run
     exit 0 # (the release commit and tag are dropped on exit)
   fi
   push_release
@@ -965,7 +1108,7 @@ echo "Percolator $version ($build), signed as $identity ($identity_hash)"
 
 # 4. Archive the tagged commit and export (the version comes from the committed xcconfig); packages = the committed Package.resolved
 # (#1216): a stale one fails the archive instead of re-resolving to versions nothing tested.
-step "Archiving"
+step archive "Archiving"
 "$here/remove-stale-pbxproj.sh" "$root"
 "$XCODEBUILD" archive \
   -project "$root/apps/mac/Percolator.xcodeproj" \
@@ -1007,7 +1150,7 @@ cat > "$work/ExportOptions.plist" << PLIST
 </dict>
 </plist>
 PLIST
-step "Exporting"
+step export "Exporting"
 "$XCODEBUILD" -exportArchive \
   -archivePath "$work/Percolator.xcarchive" \
   -exportPath "$work/export" \
@@ -1019,14 +1162,14 @@ app="$work/export/Percolator.app"
 # the menu bar helper, then the app (its seal covers the helper), are re-signed with it; the checks below read the result.
 release_entitlements="$root/apps/mac/Release.entitlements"
 [[ -f "$release_entitlements" ]] || die "no apps/mac/Release.entitlements"
-step "Signing the app and the menu bar helper with Release.entitlements"
+step sign "Signing the app and the menu bar helper with Release.entitlements"
 for bundle in "$app/Contents/Helpers/Percolator Menu.app" "$app"; do
   "$CODESIGN" --force --options runtime --timestamp --entitlements "$release_entitlements" --sign "$identity_hash" \
     "$bundle" || die "can't re-sign $(basename "$bundle")"
 done
 
 # Verify
-step "Verifying the signature"
+step verify "Verifying the signature"
 # The menu bar helper (#110) is an app bundle in Helpers: notarization wants it hardened-runtime signed like the rest.
 # The browser host (#322) is one too, with its framework and four helper apps (Contents/Frameworks), each signed with
 # its own entitlements (scripts/browser-host/sign.sh, install mode): every one must be hardened and free of
@@ -1101,7 +1244,7 @@ plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }
 
 # dSYMs (#720): every binary's, checked by UUID and kept in build/dsyms before notarization; uploaded as an asset of
 # this release. docs/releasing.md.
-step "Keeping the dSYMs"
+step dsyms "Keeping the dSYMs"
 dsyms_dir=${PERCOLATOR_DSYMS_DIR:-$root/build/dsyms}
 PERCOLATOR_DSYMS_DIR=$dsyms_dir "$DSYMS" collect "$work/Percolator.xcarchive" "$app" "$build" ||
   die "the archive's dSYMs can't be kept (scripts/dsyms)"
@@ -1111,14 +1254,15 @@ dsyms_zip="$dsyms_dir/Percolator-$build.dSYMs.zip"
 # Notarize, staple, DMG
 notarize() { # notarize <file>
   local output status=0 id
-  output=$("$XCRUN" notarytool submit "$1" --keychain-profile "$profile" --wait 2>&1) || status=$?
+  output=$(heartbeat "$current_phase" "$XCRUN" notarytool submit "$1" --keychain-profile "$profile" --wait 2>&1) ||
+    status=$?
   echo "$output"
   if ((status != 0)) || ! grep -q 'status: Accepted' <<< "$output"; then
     id=$(sed -n 's/^[[:space:]]*id: //p' <<< "$output" | head -1)
     die "notarization of $(basename "$1") failed; see xcrun notarytool log ${id:-<id>} --keychain-profile $profile"
   fi
 }
-step "Notarizing the app"
+step notarize.app "Notarizing the app"
 "$DITTO" -c -k --keepParent "$app" "$work/notarize.zip"
 notarize "$work/notarize.zip"
 "$XCRUN" stapler staple "$app"
@@ -1126,7 +1270,7 @@ notarize "$work/notarize.zip"
 zip="$updates/Percolator-$version.zip"
 "$DITTO" -c -k --keepParent "$app" "$zip"
 
-step "Making the DMG"
+step dmg "Making the DMG"
 dmg="$work/Percolator-$version.dmg"
 staging="$work/dmg"
 mkdir -p "$staging"
@@ -1134,11 +1278,12 @@ mkdir -p "$staging"
 ln -s /Applications "$staging/Applications"
 "$HDIUTIL" create -volname Percolator -srcfolder "$staging" -ov -format UDZO "$dmg"
 "$CODESIGN" --force --sign "$identity_hash" --timestamp "$dmg"
+step notarize.dmg "Notarizing the DMG"
 notarize "$dmg"
 "$XCRUN" stapler staple "$dmg"
 "$XCRUN" stapler validate "$dmg"
 
-step "Checking Gatekeeper"
+step gatekeeper "Checking Gatekeeper"
 "$SPCTL" -a -t exec -vv "$app" || die "Gatekeeper rejects the app"
 "$SPCTL" -a -t open --context context:primary-signature -vv "$dmg" || die "Gatekeeper rejects the DMG"
 
@@ -1147,7 +1292,7 @@ step "Checking Gatekeeper"
 # release's appcast.xml, so any older install updates straight to it).
 # The earlier releases' zips sit beside this one: generate_appcast makes a delta from each (its delta enclosures at the
 # same prefix: the deltas are assets of this release). Only the files the manifest names are uploaded.
-step "Making the appcast"
+step appcast "Making the appcast"
 stage() { ln -f "$1" "$2" 2> /dev/null || cp -f "$1" "$2"; } # (a copy across volumes)
 for name in ${delta_sources[@]+"${delta_sources[@]}"}; do stage "$archives/$name" "$updates/$name"; done
 appcast_args=(--download-url-prefix "https://github.com/$repo/releases/download/$tag/" --maximum-versions 1
@@ -1191,6 +1336,7 @@ if ((dry_run)); then
   echo
   echo "Built and checked Percolator $version ($build) in $work. A release uploads to $tag on $repo:"
   sed 's/^[^ ]* /  /' "$work/assets.sha256"
+  phase release done dry-run
   exit 0 # (the release commit and tag are dropped on exit)
 fi
 

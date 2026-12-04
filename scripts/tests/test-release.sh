@@ -182,6 +182,7 @@ echo "xcrun $*" >> "$STUB_LOG"
 case "$1 $2" in
   "notarytool history") exit "${STUB_PROFILE_EXIT:-0}" ;;
   "notarytool submit")
+    [[ -z "${STUB_NOTARY_DELAY:-}" ]] || /bin/sleep "$STUB_NOTARY_DELAY" # (the heartbeat case: seconds)
     echo "Conducting pre-submission checks for $3"
     echo "  id: 0f1e2d3c-4b5a"
     if [[ -n "${STUB_NOTARY_FAIL:-}" && "$3" == *"$STUB_NOTARY_FAIL" ]]; then
@@ -264,7 +265,8 @@ STUB
 # STUB_CI: green (default: a completed run whose `test` passed, for any commit) | none (no run until a dispatch) |
 # broken (listing fails). STUB_CI_DISPATCH: the `test` conclusion of a dispatched run (success). STUB_CI_NIGHTLY: a
 # scheduled run 901 for the commit is in progress once CI was dispatched (it cancels 900 by concurrency), green when
-# watched.
+# polled. STUB_CI_PENDING=<n>: the dispatched run 900 is in progress (test job pending) for its first n polls.
+# STUB_CI_VIEW_BROKEN: the wait's poll (`run view --json status,jobs`) fails. STUB_CI_SKIPPED_RUNS: see `run list`.
 # STUB_CREATE=after: the create makes the draft but fails. STUB_UPLOAD_FAIL="<n> <message>": the first n uploads fail.
 # STUB_UPLOAD_DIE_ON=<name>: that asset's upload leaves a half ("starter") asset and fails for good.
 # STUB_DIGEST: the digest listed for every asset. STUB_LIST_LAG=<n>: the n listings after a create miss the new draft.
@@ -339,11 +341,13 @@ case "$1 $2" in
   "run list")
     [[ "${STUB_CI:-green}" == broken ]] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
     runs='[' sep=
-    add() { # add <id> <event> <status>
+    add() { # add <id> <event> <status> [minutes]; `--status success` = a completed run (30 minutes unless given)
       [[ -z "$(option --event)" || "$(option --event)" == "$2" ]] || return 0
-      [[ -z "$(option --status)" || "$(option --status)" == "$3" ]] || return 0
-      runs+="$sep{\"databaseId\":$1,\"event\":\"$2\",\"status\":\"$3\"}"; sep=,
+      [[ -z "$(option --status)" || "$(option --status)" == "$3" || "$(option --status)$3" == successcompleted ]] || return 0
+      runs+="$sep{\"databaseId\":$1,\"event\":\"$2\",\"status\":\"$3\",\"createdAt\":\"2026-12-04T10:00:00Z\",\"updatedAt\":\"2026-12-04T10:$(printf %02d "${4:-30}"):00Z\"}"; sep=,
     }
+    # STUB_CI_SKIPPED_RUNS: two 1-minute nightlies that skipped everything (they conclude success too)
+    if [[ -n "${STUB_CI_SKIPPED_RUNS:-}" && -z "$(option --commit)" ]]; then add 101 schedule completed 1; add 102 schedule completed 1; fi
     [[ "${STUB_CI:-green}" != green ]] || add 100 schedule completed
     if [[ -f "$STORE/dispatched" ]]; then
       add 900 workflow_dispatch completed
@@ -354,9 +358,18 @@ case "$1 $2" in
     echo "$runs]" | filter ;;
   "run view")
     case "$3" in 100 | 901) c=success ;; 900) c=${STUB_CI_DISPATCH:-success} ;; *) c=failure ;; esac
-    echo "{\"conclusion\":\"$c\",\"jobs\":[{\"name\":\"gate\",\"conclusion\":\"success\"},{\"name\":\"test\",\"conclusion\":\"$c\"}]}" | filter ;;
+    s=completed
+    if [[ "$(option --json)" == *status* ]]; then # the wait's poll: run 900 is in progress for STUB_CI_PENDING polls
+      [[ -z "${STUB_CI_VIEW_BROKEN:-}" ]] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+      n=$(cat "$STORE/polls-$3" 2> /dev/null || echo 0); echo $((n + 1)) > "$STORE/polls-$3"
+      if [[ "$3" == 900 ]] && ((n < ${STUB_CI_PENDING:-0})); then s=in_progress; fi
+      touch "$STORE/watched-$3"
+    fi
+    if [[ "$s" == completed ]]; then test_job="{\"name\":\"test\",\"status\":\"completed\",\"conclusion\":\"$c\"}"; else
+      test_job='{"name":"test","status":"in_progress","conclusion":""}'
+    fi
+    echo "{\"status\":\"$s\",\"conclusion\":\"$c\",\"jobs\":[{\"name\":\"gate\",\"status\":\"completed\",\"conclusion\":\"success\"},$test_job]}" | filter ;;
   "workflow run") touch "$STORE/dispatched" ;;
-  "run watch") touch "$STORE/watched-$3" ;;
   *) echo "gh stub: unexpected $*" >&2; exit 2 ;;
 esac
 STUB
@@ -855,8 +868,42 @@ check "resuming an unpushed tag after main moved drops the tag, even with HEAD e
 # CI gate
 make_repo
 run STUB_CI=none -- mac --version 26.2
-((status == 0)) && in_order '^gh workflow run CI --repo owner/app --ref main' '^gh run watch 900 ' '^xcodebuild archive'
+((status == 0)) && in_order '^gh workflow run CI --repo owner/app --ref main' '^gh run view 900 .*status,jobs' '^xcodebuild archive'
 check "CI not green for HEAD: dispatched on main and waited for before building" $?
+! grep -q '^gh run watch' "$work/log"; check "the CI wait polls, never a silent gh run watch (#1273)" $?
+# The wait (#1273): announced with the run's URL and an ETA from recent runs, then a progress line per poll.
+make_repo
+run STUB_CI=none STUB_CI_PENDING=2 -- mac --version 26.2
+waiting=$(grep -n -m1 '^::phase preflight.ci waiting https://github.com/owner/app/actions/runs/900 eta=30m$' "$work/out" | cut -d: -f1)
+first_progress=$(grep -n -m1 '^CI run 900: 1/2 jobs done, 1 pending' "$work/out" | cut -d: -f1)
+((status == 0)) && [[ -n "$waiting" && -n "$first_progress" ]] && ((waiting < first_progress))
+check "a CI wait is announced with its run URL and ETA before its first progress line" $?
+[[ "$(grep -c '^::phase preflight.ci progress jobs=1/2$' "$work/out")" == 2 ]] &&
+  [[ "$(grep -c '^sleep 60$' "$work/log")" -ge 2 ]] && grep -q '^::phase preflight.ci done' "$work/out"
+check "a CI wait prints a progress line per minute's poll until the run completes" $?
+grep -q -x '::phase preflight start' "$work/out" && grep -q -x '::phase archive start' "$work/out" &&
+  grep -q -x '::phase notarize.app start' "$work/out" && grep -q -x '::phase notarize.dmg start' "$work/out" &&
+  grep -q -x '::phase publish start' "$work/out" &&
+  grep -q '^::phase release done https://github.com/owner/app/releases/tag/mac/26.2$' "$work/out"
+check "every phase prints a ::phase marker, the end a release done line with the release URL" $?
+make_repo
+run STUB_CI=none STUB_CI_SKIPPED_RUNS=1 -- mac --version 26.2
+((status == 0)) && grep -q '^::phase preflight.ci waiting .* eta=30m$' "$work/out"
+check "the ETA leaves out runs that skipped everything (under 5 minutes)" $?
+make_repo
+run STUB_CI=none STUB_CI_VIEW_BROKEN=1 -- mac --version 26.2
+((status == 0)) && grep -q "warning: can't read CI run 900" "$work/out" && grep -q '^xcodebuild archive' "$work/log"
+check "an unreadable CI poll warns, then the outcome decides" $?
+make_repo
+refuses "unreadable CI runs (marker)" STUB_CI=broken -- mac --version 26.2
+grep -q -x '::phase preflight.ci failed exit=1' "$work/out"; check "a CI gate failing after the delta fetch is marked preflight.ci" $?
+make_repo
+git_ tag -a mac/26.2 -m x
+run -- mac --version 26.2
+((status != 0)) && grep -q -x '::phase resume failed exit=1' "$work/out"; check "a failed resume is marked resume, not preflight" $?
+make_repo
+refuses "a zero heartbeat" PERCOLATOR_RELEASE_HEARTBEAT=0 -- mac --version 26.2
+refuses "a non-numeric heartbeat" PERCOLATOR_RELEASE_HEARTBEAT=often -- mac --version 26.2
 make_repo
 refuses "a dispatched CI whose tests were skipped (private repo)" STUB_CI=none STUB_CI_DISPATCH=skipped -- mac --version 26.2
 grep -q "CI isn't green" "$work/out" && grep -q 'actions/runs/900' "$work/out"; check "the CI refusal names the run" $?
@@ -866,7 +913,7 @@ grep -q "can't read the CI runs" "$work/out"; check "the unreadable-CI refusal s
 make_repo
 make_repo
 run STUB_CI=none STUB_CI_DISPATCH=cancelled STUB_CI_NIGHTLY=1 -- mac --version 26.2
-((status == 0)) && in_order '^gh run watch 900 ' '^gh run watch 901 ' '^xcodebuild archive'
+((status == 0)) && in_order '^gh run view 900 .*status,jobs' '^gh run view 901 .*status,jobs' '^xcodebuild archive'
 check "a dispatched run cancelled by a nightly for the same commit: that run is waited for instead" $?
 make_repo
 refuses "a cancelled dispatched run with nothing else for the commit" STUB_CI=none STUB_CI_DISPATCH=cancelled -- mac --version 26.2
@@ -889,6 +936,95 @@ make_repo
 refuses "--ci-waived without a reason" STUB_CI=none -- mac --version 26.2 --ci-waived
 grep -q -- '--ci-waived needs a reason' "$work/out"; check "the missing-reason refusal says why" $?
 refuses "--ci-waived with an empty reason" STUB_CI=none -- mac --version 26.2 --ci-waived " "
+
+# Feedback for an agent driving a release (#1273): failure markers, heartbeats, --preflight-only, --status.
+make_repo
+refuses "a failed CI run (marker)" STUB_CI=none STUB_CI_DISPATCH=failure -- mac --version 26.2
+grep -q -x '::phase preflight.ci failed exit=1' "$work/out"; check "a failure prints a failed marker naming its phase" $?
+make_repo
+run STUB_NOTARY_DELAY=1.5 PERCOLATOR_RELEASE_HEARTBEAT=0.4 -- mac --version 26.2 --dry-run
+((status == 0)) && grep -q '^::phase notarize.app progress elapsed=[0-9]*s$' "$work/out" &&
+  grep -q 'status: Accepted' "$work/out"
+check "a long notarization prints heartbeat lines while it waits, and its output still" $?
+[[ -z "$(pgrep -f "release.sh mac --version 26.2" || true)" ]]; check "the heartbeat ends with its command" $?
+# A killed release leaves no heartbeat ticking on (its ticker checks the script is alive).
+make_repo
+: > "$work/log"
+env STUB_LOG="$work/log" STORE="$store" PERCOLATOR_RELEASE_ROOT="$repo" SPARKLE_BIN="$sparkle" XCODEBUILD="$bin/xcodebuild" \
+  CODESIGN="$bin/codesign" XCRUN="$bin/xcrun" HDIUTIL="$bin/hdiutil" SPCTL="$bin/spctl" SECURITY="$bin/security" \
+  CURL="$bin/curl" GH="$bin/gh" DSYMS="$bin/dsyms" PERCOLATOR_RELEASE_SLEEP="$bin/sleep" WEBSITE="$bin/website" \
+  PERCOLATOR_RELEASE_REPO=owner/app STUB_NOTARY_DELAY=4 PERCOLATOR_RELEASE_HEARTBEAT=0.2 \
+  "$script" mac --version 26.2 --dry-run > "$work/out" 2>&1 < /dev/null &
+killed=$!
+for ((i = 0; i < 100; i++)); do grep -q 'notarize.app progress' "$work/out" && break; /bin/sleep 0.1; done
+kill -9 "$killed"; wait "$killed" 2> /dev/null
+before=$(grep -c 'progress elapsed=' "$work/out"); /bin/sleep 0.8; after=$(grep -c 'progress elapsed=' "$work/out")
+((before > 0 && after - before <= 1)); check "a killed release's heartbeat stops ticking" $?
+make_repo
+run -- mac --version 26.2
+((status == 0)) && ! grep -q 'progress elapsed=' "$work/out"; check "a quick command prints no heartbeat" $?
+
+make_repo
+run STUB_CI=none -- mac --version 26.2 --preflight-only
+((status == 0)) && grep -q '^gh workflow run' "$work/log" && grep -q -x '::phase preflight done' "$work/out" &&
+  no_archive && no_push && no_github && rolled_back && [[ -z "$(git_ status --porcelain)" ]]
+check "--preflight-only runs every gate, the CI wait included, then stops before the notes and the commit" $?
+make_repo
+fragment 1 "NEW mac: A thing. (#1)"
+run -- mac --version 26.2 --preflight-only
+((status == 0)) && [[ -z "$(git_ status --porcelain)" ]] && [[ -f "$repo/release-notes/next/1.txt" ]]
+check "--preflight-only compiles no notes" $?
+make_repo
+git_ tag -a mac/26.2 -m x
+run -- mac --version 26.2 --preflight-only
+((status == 0)) && no_push && no_github && grep -q 'mac/26.2 is tagged' "$work/out" && ! grep -q '^xcodebuild' "$work/log"
+check "--preflight-only on a tagged version resumes nothing" $?
+make_repo
+refuses "--preflight-only with --dry-run" -- mac --version 26.2 --preflight-only --dry-run
+
+status_of() { grep "^::state $1 " "$work/out"; } # status_of <app>: its ::state line
+read_only() { [[ "$(git_ rev-parse HEAD)" == "$base" && -z "$(git_ status --porcelain --untracked-files=no)" ]] &&
+  ! grep -q -e '^gh release' -e '^gh api -X' -e '^gh workflow' -e '^xcodebuild' "$work/log"; }
+make_repo
+fragment 1 "NEW mac: A thing. (#1)"
+run PERCOLATOR_RELEASE_YEAR=26 -- all --status
+((status == 0)) && [[ "$(status_of mac)" == "::state mac 26.1 pending 1 fragment" ]] &&
+  [[ "$(status_of ios)" == "::state ios - nothing" ]] && read_only
+check "--status: pending fragments give the next version; an app with none has nothing" $?
+make_repo
+notes_file 26.4
+run -- mac --status
+((status == 0)) && [[ "$(status_of mac)" == "::state mac 26.4 notes-waiting release-notes/mac/26.4.md" ]] &&
+  [[ -z "$(status_of ios)" ]] && read_only
+check "--status: compiled notes waiting for the OK" $?
+make_repo
+git_ tag -a mac/26.2 -m x
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 tagged" ]]; check "--status: a tag without a verified build" $?
+mkdir -p "$repo/build/release/26.2"; git_ rev-parse HEAD > "$repo/build/release/26.2/built"
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 tagged" ]]; check "--status: a built stamp without the verified assets is tagged" $?
+touch "$repo/build/release/26.2/assets.sha256"
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 built" ]]; check "--status: a tag built and verified, not pushed" $?
+git_ push -q origin mac/26.2
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 pushed" ]]; check "--status: a pushed tag with no GitHub Release" $?
+mkdir -p "$store/rel/1/assets"; echo mac/26.2 > "$store/rel/1/tag"; echo true > "$store/rel/1/draft"
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 drafted" ]] && read_only; check "--status: a draft GitHub Release" $?
+echo false > "$store/rel/1/draft"
+run -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 released https://github.com/owner/app/releases/tag/mac/26.2" ]]
+check "--status: a published release with nothing after it" $?
+fragment 2 "FIXED mac: A fix. (#2)"
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.3 pending 1 fragment" ]]; check "--status: notes pending after a release" $?
+run STUB_LIST_FAIL=1 -- mac --status
+((status != 0)) && grep -q "can't list the releases" "$work/out"; check "--status: unreadable releases fail, never guess" $?
+fragment 3 "BOGUS mac: Not a type. (#3)"
+run -- mac --status
+((status != 0)) && [[ -z "$(status_of mac)" ]]; check "--status: a malformed fragment fails, never a wrong count" $?
 
 # Level with origin/main, clean tree
 make_repo
@@ -1357,6 +1493,9 @@ make_repo
 build=$(($(git_ rev-list --count HEAD) + 1))
 run -- ios --version 26.2
 check "an iOS release exits 0" $((status == 0 ? 0 : 1))
+grep -q -x '::phase testflight.processing start' "$work/out" &&
+  grep -q -x '::phase release done https://github.com/owner/app/releases/tag/ios/26.2' "$work/out"
+check "an iOS release prints its TestFlight phases and a release done line" $?
 commit=$(git_ rev-parse HEAD)
 [[ "$(git_ rev-parse HEAD^)" == "$base" && "$(git -C "$origin" rev-parse main)" == "$commit" &&
   "$(git -C "$origin" rev-parse 'ios/26.2^{commit}')" == "$commit" ]]
@@ -1504,6 +1643,7 @@ fragment a "NEW ios: Fresh thing. (#300)"
 run -- ios --version 26.3
 ((status == 3)) && [[ -f "$repo/release-notes/ios/26.3.md" ]] && [[ -z "$(ios_tags)" ]] && grep -q 'ios --version 26.3 --notes-approved' "$work/out"
 check "an iOS release without a terminal compiles the ios notes and waits (exit 3)" $?
+grep -q -x '::phase notes waiting release-notes/ios/26.3.md' "$work/out"; check "the notes stop prints a notes waiting marker" $?
 run -- ios --version 26.3 --notes-approved
 ((status == 0)) && git_ show HEAD:release-notes/ios/26.3.md | grep -q 'Fresh thing' && [[ "$(cat "$store/asc/notes")" == "- Fresh thing." || "$(cat "$store/asc/notes")" == *"Fresh thing"* ]]
 check "--notes-approved freezes the ios notes in the release commit and uses them for What to Test" $?
@@ -1530,6 +1670,9 @@ grep -q -- '- Both apps.' "$work/out" && grep -q -- '- Mac only.' "$work/out" &&
   grep -q 'scripts/release.sh all --version mac=26.4 --version ios=26.3 --notes-approved' "$work/out" &&
   ! grep -q -e 'release.sh mac --version' -e 'release.sh ios --version' "$work/out"
 check "it shows both apps' notes and the one command that approves both" $?
+grep -q -x '::phase notes waiting release-notes/mac/26.4.md' "$work/out" &&
+  grep -q -x '::phase notes waiting release-notes/ios/26.3.md' "$work/out"
+check "all's one stop marks both notes files waiting" $?
 build=$(($(git_ rev-list --count HEAD) + 1))
 run -- "${both[@]}" --notes-approved
 check "all --notes-approved exits 0" $((status == 0 ? 0 : 1))
@@ -1581,9 +1724,19 @@ commit=$(git_ rev-parse HEAD)
 check "an iOS failure leaves the Mac published and the shared commit pushed, without an ios tag" $?
 grep -q 'scripts/release.sh all --version mac=26.4 --version ios=26.3 --notes-approved' "$work/out"
 check "it names the command that resumes" $?
+run -- all --status
+[[ "$(status_of mac)" == "::state mac 26.4 released https://github.com/owner/app/releases/tag/mac/26.4" &&
+  "$(status_of ios)" == "::state ios 26.3 committed" ]]
+check "--status: the combined commit pushed, its ios tag still missing" $?
 run -- "${both[@]}" --notes-approved
 ((status == 0)) && [[ "$(origin_tag ios/26.3)" == "$commit" && "$(git_ rev-parse HEAD)" == "$commit" ]] && ! mac_archived && ios_archived
 check "the re-run tags and releases iOS on the same commit, never rebuilding the Mac" $?
+make_repo
+both_fragments
+run -- "${both[@]}" --preflight-only
+((status == 0)) && [[ "$(grep -c -x '::phase preflight done' "$work/out")" == 2 ]] && ! mac_archived && ! ios_archived &&
+  [[ -z "$(git_ status --porcelain)" && "$(git_ rev-parse HEAD)" == "$base" ]]
+check "all --preflight-only runs both apps' gates and compiles nothing" $?
 make_repo
 both_fragments
 run -- "${both[@]}"

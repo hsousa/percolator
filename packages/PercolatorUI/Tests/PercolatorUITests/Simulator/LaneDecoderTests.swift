@@ -197,22 +197,51 @@ struct LaneDecoderTests {
         var failed = false
         for delta in bad.dropFirst() where !failed { failed = await decoder.decode(delta) == false }
         guard failed else { try Test.cancel("this decoder doesn't report corrupt frames") }
-        // The lane's recovery: ask for a keyframe (stale failures of the corrupt frames may still surface; at the strike
-        // limit the lane restarts, which reconfigures). Then a clean stream decodes and clears the strikes.
-        var recovered = false
-        for _ in 0 ..< 4 where !recovered {
+        // Decoding is asynchronous: stale failures of the corrupt frames may surface on any clean frame, as late as a
+        // busy runner delivers them (the CI runner's software decoder, #1234, #1275); no position is promised.
+        try await expectRecovery(decoder, stream)
+    }
+
+    /// What the lane feeds after a failure: the clean stream from its keyframe; any false asks for a keyframe again
+    /// (the deltas awaiting it are dropped), and at the strike limit the lane restarts, which reconfigures. Stale
+    /// failures are finite, so a full clean pass comes within a bounded number of keyframe requests, ending decoded
+    /// with the strikes cleared.
+    private func expectRecovery(_ decoder: LaneDecoder, _ stream: TestStream,
+                                sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        var attempts: [[Bool]] = []
+        while attempts.count < 16, attempts.last?.allSatisfy({ $0 }) != true {
             if decoder.strikeCount >= LaneDecoder.maxStrikes { await decoder.configure(stream.config) }
-            recovered = await decoder.decode(stream.frames[0])
+            var results: [Bool] = []
+            for frame in stream.frames where results.last != false { results.append(await decoder.decode(frame)) }
+            attempts.append(results)
         }
-        #expect(recovered)
-        // Decoding is asynchronous: a stale failure of the corrupt frames can still surface on an early clean delta (the
-        // CI runner's software decoder, #1234). The clean stream ends decoded, with the strikes cleared.
-        var results: [Bool] = []
-        for delta in stream.frames.dropFirst() { results.append(await decoder.decode(delta)) }
-        #expect(results.last == true, "results: \(results)")
-        #expect(results.dropFirst(2).allSatisfy { $0 }, "only an early delta may carry a stale failure: \(results)")
-        #expect(decoder.lastOutcome == .enqueued)
-        #expect(decoder.strikeCount == 0)
+        let last = try #require(attempts.last, sourceLocation: sourceLocation)
+        #expect(last.count == stream.frames.count && last.allSatisfy { $0 }, "attempts: \(attempts)",
+                sourceLocation: sourceLocation)
+        #expect(decoder.lastOutcome == .enqueued, sourceLocation: sourceLocation)
+        #expect(decoder.strikeCount == 0, sourceLocation: sourceLocation)
+    }
+
+    /// Receiver calls so far (scripted stale failures by position).
+    private final class Calls: Sendable {
+        let count = Mutex(0)
+    }
+
+    @Test func staleFailuresOnLateCleanDeltasStillRecover() async throws {
+        // #1275: stale failures landing past the second clean delta (calls 5, 11), then one on the retried keyframe
+        // (call 12: the second strike, so the lane restarts) before a clean pass (calls 13-20).
+        let stream = try stream(count: 8)
+        let decoder = LaneDecoder()
+        let calls = Calls()
+        decoder.setEnqueueHook { _ in
+            calls.count.withLock { count in
+                count += 1
+                return [5, 11, 12].contains(count) ? .decodeFailures : .enqueued
+            }
+        }
+        await decoder.configure(stream.config)
+        try await expectRecovery(decoder, stream)
+        #expect(calls.count.withLock { $0 } == 12 + stream.frames.count, "one clean pass after the last stale failure")
     }
 
     // MARK: Scripted receiver results (deterministic)

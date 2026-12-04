@@ -69,6 +69,17 @@ public struct FixturePreviewOpen: Codable, Equatable, Sendable {
 }
 
 extension FixtureDaemon {
+    /// Asks the daemon to restart once its agents are idle, holding new prompts (`daemon.shutdown`, #1248); returns once
+    /// it answered. A fixture daemon has no launchd: it exits once idle.
+    func restartWhenIdle() async throws {
+        try await withClient { client in
+            let params = DaemonShutdownParams(restart: true, whenIdle: true, holdNewWork: true)
+            guard case .accepted = try await client.request(.daemonShutdown(params)) else {
+                throw FixtureError.unexpectedResponse("daemon.shutdown")
+            }
+        }
+    }
+
     /// Opens the preview tab; returns once the daemon answered.
     func openPreview(_ open: FixturePreviewOpen) async throws {
         guard let id = SessionID(string: open.session) else { throw FixtureError.unexpectedResponse("session \(open.session)") }

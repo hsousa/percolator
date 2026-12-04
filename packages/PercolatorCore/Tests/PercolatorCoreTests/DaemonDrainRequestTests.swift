@@ -97,6 +97,25 @@ import Testing
         await r.f.agents.stop([r.agent])
     }
 
+    @Test func shutdownWhenIdleWithoutHoldingLetsWorkRunAndAHelloDrainHolds() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let params = DaemonShutdownParams(restart: true, whenIdle: true, holdNewWork: false)
+        #expect(await r.handler.handle(.daemonShutdown(params)) == .accepted)
+        #expect(await r.f.store.drain?.holdsNewWork == false)
+        #expect(await !r.f.manager.draining)
+        // A request without the flag (an older client) holds again.
+        #expect(await r.handler.handle(.daemonShutdown(DaemonShutdownParams(restart: true, whenIdle: true))) == .accepted)
+        #expect(await r.f.store.drain?.holdsNewWork == true)
+        #expect(await r.f.manager.draining)
+        await r.handler.drainer.cancel()
+        // A mismatched hello's drain always holds: that client can't work with this daemon anyway.
+        #expect(await r.hello(ConnectionKind.localTransportName)?.mismatch?.drain?.holdsNewWork == true)
+        #expect(await r.f.manager.draining)
+        await r.handler.drainer.cancel()
+        await r.f.agents.stop([r.agent])
+    }
+
     @Test func aStopNowEndsADrainUnderWay() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }

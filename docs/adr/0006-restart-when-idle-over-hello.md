@@ -1,6 +1,6 @@
 # 0006. Restart when idle: drain requests travel on Hello
 
-- Status: Accepted
+- Status: Accepted; holding new prompts while draining superseded by 0040
 - Issue: #494
 
 ## Context

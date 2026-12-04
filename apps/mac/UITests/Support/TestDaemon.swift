@@ -678,6 +678,20 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
+    /// Asks the daemon to restart once its agents are idle (`daemon.shutdown` whenIdle, #494/#1248), holding new prompts
+    /// meanwhile or not.
+    func requestRestartWhenIdle(holdNewWork: Bool) async throws {
+        try await withConnection { client, _ in
+            let params = DaemonShutdownParams(restart: true, whenIdle: true, holdNewWork: holdNewWork)
+            if case let .failure(error) = try await client.request(.daemonShutdown(params)) { throw error }
+        }
+    }
+
+    /// The daemon's drain as a new connection's welcome reports it (nil: none).
+    func drain() async throws -> DaemonDrain? {
+        try await withConnection { _, welcome in welcome.snapshot.drain }
+    }
+
     /// Whether the daemon process has exited within `timeout` seconds (a requested quit exits 0). Once it has, it is
     /// forgotten (as `kill` does), so `start()` never mistakes it for one still running.
     func waitUntilExited(timeout: TimeInterval = 20) -> Bool {

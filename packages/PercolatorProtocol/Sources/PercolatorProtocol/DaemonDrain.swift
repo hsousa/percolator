@@ -21,25 +21,36 @@ public struct DaemonDrain: Codable, Hashable, Sendable {
     public var blockers: [DrainBlocker]
     /// Every blocker, including those cut from `blockers`; never below `blockers.count`.
     public var blockerCount: Int
+    /// Whether new prompts queue until the restart (true) or keep running, the daemon stopping the first time nothing is
+    /// busy (false). Missing means true: an older daemon's drain holds. Added in 172 (#1248); read `holds`.
+    public var holdsNewWork: Bool?
 
-    public init(action: Action, blockers: [DrainBlocker], blockerCount: Int? = nil) {
+    /// The first protocol whose daemons can drain without holding new work (`DaemonShutdownParams.holdNewWork`).
+    public static let firstNonHoldingProtocol = 172
+
+    public init(action: Action, blockers: [DrainBlocker], blockerCount: Int? = nil, holdsNewWork: Bool? = nil) {
         self.action = action
         self.blockers = Array(blockers.prefix(Self.maxBlockers))
         self.blockerCount = max(blockerCount ?? blockers.count, self.blockers.count)
+        self.holdsNewWork = holdsNewWork
     }
 
     /// Whether nothing blocks any more (the daemon is about to stop).
     public var isIdle: Bool { blockerCount == 0 }
+    /// `holdsNewWork`, with a missing value read as true.
+    public var holds: Bool { holdsNewWork ?? true }
 
-    private enum CodingKeys: String, CodingKey { case action, blockers, blockerCount }
+    private enum CodingKeys: String, CodingKey { case action, blockers, blockerCount, holdsNewWork }
 
-    /// Lossy: a malformed blocker is dropped alone, a missing or wrong-typed count reads as the blockers sent.
+    /// Lossy: a malformed blocker is dropped alone, a missing or wrong-typed count reads as the blockers sent, a
+    /// wrong-typed hold flag as missing.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let action = try container.decode(Action.self, forKey: .action)
         let blockers = container.decodeLossyList(DrainBlocker.self, forKey: .blockers) ?? []
         let count = (try? container.decodeIfPresent(Int.self, forKey: .blockerCount)) ?? nil
-        self.init(action: action, blockers: blockers, blockerCount: count)
+        let holds = (try? container.decodeIfPresent(Bool.self, forKey: .holdsNewWork)) ?? nil
+        self.init(action: action, blockers: blockers, blockerCount: count, holdsNewWork: holds)
     }
 }
 

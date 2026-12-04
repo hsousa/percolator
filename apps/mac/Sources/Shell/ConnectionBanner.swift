@@ -10,8 +10,6 @@ struct ConnectionBanner: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var confirming = false
-    /// A refused Restart Now / Cancel Restart of a drain (#494).
-    @State private var drainError: String?
 
     private var model: ConnectionBannerModel {
         let store = app.local.store
@@ -24,12 +22,6 @@ struct ConnectionBanner: View {
         )
     }
 
-    /// The connected daemon waits for idle agents before it restarts or quits (#494).
-    private var connectedDrain: DaemonDrain? {
-        guard case .connected = app.local.store.connection else { return nil }
-        return app.local.store.drain
-    }
-
     /// This Mac's daemon doesn't know this app as the person (#561, `Welcome.unverified`); remote hosts never say so.
     private var unverified: Bool {
         guard case .connected = app.local.store.connection else { return false }
@@ -38,15 +30,10 @@ struct ConnectionBanner: View {
 
     var body: some View {
         let model = self.model
-        let drain = connectedDrain
         let unverified = self.unverified
         VStack(spacing: 0) {
             if let message = model.message {
                 banner(message, model: model)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            if let drain {
-                drainBanner(drain)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             if unverified {
@@ -54,7 +41,6 @@ struct ConnectionBanner: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: drain)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: unverified)
         // The whole model: the banner appearing, and what changes inside it (spinner, Replace, Open Settings,
         // Start Daemon).
@@ -73,11 +59,6 @@ struct ConnectionBanner: View {
             if action != .replace, action != .restartNow { confirming = false }
         }
         .reportsPresentation("replace-daemon-confirm", isPresented: confirming)
-        .alert("The daemon didn't answer.", isPresented: Binding(get: { drainError != nil }, set: { if !$0 { drainError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(drainError ?? "")
-        }
     }
 
     private func banner(_ message: String, model: ConnectionBannerModel) -> some View {
@@ -137,36 +118,5 @@ struct ConnectionBanner: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("person-unverified-banner")
-    }
-
-    private func drainBanner(_ drain: DaemonDrain) -> some View {
-        let store = app.local.store
-        // Only the blocking sessions (#636): another session's update never re-runs the banner.
-        let blocking = Dictionary(
-            drain.blockers.compactMap { store.session($0.sessionID) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return DaemonDrainBanner(
-            drain: drain, sessions: blocking,
-            onStopNow: { Task { await stopNow(drain) } },
-            onCancel: { Task { await cancelDrain() } }
-        )
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.m)
-        .background(.bar)
-    }
-
-    private func stopNow(_ drain: DaemonDrain) async {
-        do {
-            try await app.local.store.shutdownDaemon(restart: drain.action == .restart)
-        } catch {
-            drainError = ErrorMessage.text(for: error)
-        }
-    }
-
-    private func cancelDrain() async {
-        do {
-            try await app.local.store.cancelDrain()
-        } catch {
-            drainError = ErrorMessage.text(for: error)
-        }
     }
 }

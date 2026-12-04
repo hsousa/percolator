@@ -1,0 +1,108 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// The restart-pending pill and popover (#1248), and the iOS notice while a drain holds new work.
+@Suite(.timeLimit(.minutes(1))) struct DaemonRestartPresentationTests {
+    static let host = HostID(rawValue: "h")
+    static let known = SessionID(host: host, local: "s1")
+    static let other = SessionID(host: host, local: "s2")
+    static let agent = AgentID(host: host, local: "a1")
+    static let sessions = [
+        known: Session(
+            id: known, projectID: ProjectID(host: host, local: "p"), name: "fix-login", workspace: .root, status: .running, agents: [],
+            createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0)
+        ),
+    ]
+
+    private func present(_ drain: DaemonDrain?, pending: Bool = false, holds: Bool = true) -> DaemonRestartPresentation? {
+        DaemonRestartPresentation(drain: drain, olderDaemonUpdatePending: pending, olderDaemonDrainHolds: holds, sessions: Self.sessions)
+    }
+
+    @Test func nothingPendingShowsNoPill() {
+        #expect(present(nil) == nil)
+    }
+
+    @Test func aWaitingDrainCountsBusySessionsAndListsOneRowPerSession() throws {
+        let drain = DaemonDrain(action: .restart, blockers: [
+            DrainBlocker(kind: .turn, sessionID: Self.known, agentID: Self.agent),
+            DrainBlocker(kind: .task, sessionID: Self.known, agentID: Self.agent, title: "npm run dev"),
+            DrainBlocker(kind: .task, sessionID: Self.other, title: "swift test"),
+        ], holdsNewWork: false)
+        let p = try #require(present(drain))
+        #expect(p.title == "Restart pending · 2 busy")
+        #expect(!p.showsSpinner)
+        #expect(p.summary == "Restarting the daemon once agents are idle: waiting for 1 turn and 2 background tasks.")
+        #expect(p.rows == [
+            .init(sessionID: Self.known, name: "fix-login", detail: "working, npm run dev", stopAgent: Self.agent),
+            .init(sessionID: Self.other, name: "A session", detail: "swift test", stopAgent: nil),
+        ])
+        #expect(p.hold == .init(isOn: false))
+        #expect(p.actions == [.cancel, .stopNow(title: "Restart Now")])
+        #expect(p.note == nil)
+    }
+
+    @Test func blockersCutByTheDaemonCountAsBusyAndAsMore() throws {
+        let drain = DaemonDrain(action: .quit, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], blockerCount: 3, holdsNewWork: true)
+        let p = try #require(present(drain))
+        // One session listed, two blockers cut (sessions unknown): "1+".
+        #expect(p.title == "Quit pending · 1+ busy")
+        #expect(p.moreCount == 2)
+        #expect(p.hold == .init(isOn: true))
+        #expect(p.actions == [.cancel, .stopNow(title: "Quit Now")])
+    }
+
+    @Test func anIdleDrainIsAboutToStopWithASpinnerAndNoActions() throws {
+        let p = try #require(present(DaemonDrain(action: .restart, blockers: [], holdsNewWork: false)))
+        #expect(p.title == "Restarting…")
+        #expect(p.showsSpinner)
+        #expect(p.rows.isEmpty)
+        #expect(p.hold == nil)
+        #expect(p.actions.isEmpty)
+        #expect(present(DaemonDrain(action: .quit, blockers: []))?.title == "Quitting…")
+    }
+
+    @Test func anOlderDaemonsDrainCantBeReleasedAndSaysItHolds() throws {
+        let drain = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)])
+        let p = try #require(present(drain))
+        #expect(p.hold == nil)
+        #expect(p.note == "This daemon holds new prompts until it restarts.")
+        #expect(p.actions == [.cancel, .stopNow(title: "Restart Now")])
+    }
+
+    @Test func anOlderDaemonsUpdateOffersTheRestart() throws {
+        let p = try #require(present(nil, pending: true))
+        #expect(p.title == "Update ready")
+        #expect(!p.showsSpinner)
+        #expect(p.summary == "The daemon runs an older version of Percolator. Restart it to update.")
+        #expect(p.note == "Restarting when idle holds new prompts until the daemon restarts.")
+        #expect(p.actions == [.restartWhenIdle, .stopNow(title: "Restart Now")])
+        // A daemon that drains without holding needs no warning.
+        #expect(present(nil, pending: true, holds: false)?.note == nil)
+        // A drain under way wins over the pending update.
+        #expect(present(DaemonDrain(action: .restart, blockers: []), pending: true)?.title == "Restarting…")
+    }
+
+    @Test func actionsHoldAndRowsHaveTheirWords() {
+        #expect(DaemonRestartPresentation.Action.restartWhenIdle.title == "Restart When Idle")
+        #expect(DaemonRestartPresentation.Action.stopNow(title: "Quit Now").title == "Quit Now")
+        #expect(DaemonRestartPresentation.Action.cancel.title == "Cancel Restart")
+        #expect(DaemonRestartPresentation.Hold.title == "Hold new prompts until the restart")
+        #expect(DaemonRestartPresentation.Hold.help.hasPrefix("On: new prompts wait"))
+        #expect(DaemonRestartPresentation.Row(sessionID: Self.known, name: "n", detail: "d", stopAgent: nil).id == Self.known)
+    }
+
+    @Test func theHoldingNoticeShowsOnlyWhileADrainHoldsAndWaits() {
+        let holding = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: true)
+        #expect(DaemonRestartPresentation.holdingNotice(holding, hostName: "Studio")
+            == "Studio restarts when its agents are idle. New prompts wait until then.")
+        let older = DaemonDrain(action: .quit, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)])
+        #expect(DaemonRestartPresentation.holdingNotice(older, hostName: "Studio")
+            == "Studio quits when its agents are idle. New prompts wait until then.")
+        let released = DaemonDrain(action: .restart, blockers: [DrainBlocker(kind: .turn, sessionID: Self.known)], holdsNewWork: false)
+        #expect(DaemonRestartPresentation.holdingNotice(released, hostName: "Studio") == nil)
+        #expect(DaemonRestartPresentation.holdingNotice(DaemonDrain(action: .restart, blockers: [], holdsNewWork: true), hostName: "Studio") == nil)
+        #expect(DaemonRestartPresentation.holdingNotice(nil, hostName: "Studio") == nil)
+    }
+}

@@ -7,7 +7,12 @@ import PercolatorProtocol
 /// window used at once and asked once to restart when idle (no prompt), waiting while a terminal runs.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStoreProtocolWindowTests {
     private static let newerApp = ProtocolVersion.current + 1
-    private static let restartWhenIdle = Request.daemonShutdown(DaemonShutdownParams(restart: true, whenIdle: true))
+    /// What the app asks of an older daemon that can drain without holding (#1248): new work keeps running.
+    private static let restartWhenIdle = Request.daemonShutdown(DaemonShutdownParams(restart: true, whenIdle: true, holdNewWork: false))
+    private static func isShutdown(_ request: Request) -> Bool {
+        if case .daemonShutdown = request { return true }
+        return false
+    }
 
     private static func session(terminal: TerminalState?) -> Session {
         var session = Fixtures.session("s", in: Fixtures.project())
@@ -49,6 +54,65 @@ import PercolatorProtocol
         await waitUntil { store.sessions.first?.terminals.isEmpty == true }
         #expect(await staysFalse(for: .milliseconds(100)) { link.requests.filter { $0 == Self.restartWhenIdle }.count > 1 })
         #expect(store.connection == DaemonStore.Connection.connected(daemonVersion: "test"))
+        #expect(!store.olderDaemonUpdatePending)
+        await store.stop()
+    }
+
+    @Test func anOlderDaemonThatWouldHoldAllWorkIsNotAskedButReportedPending() async {
+        var welcome = Fixtures.welcome(sessions: [Self.session(terminal: .exited)])
+        welcome.protocolVersion = DaemonDrain.firstNonHoldingProtocol - 1
+        let link = ScriptedLink(welcome: welcome)
+        let store = await connected(link, hook: true, newer: true)
+        #expect(store.olderDaemonUpdatePending)
+        #expect(store.olderDaemonDrainHolds)
+        #expect(await staysFalse(for: .milliseconds(100)) { link.requests.contains(where: Self.isShutdown) })
+        // The person asks: a drain starts (that daemon holds), and nothing is pending any more.
+        link.emit(1, .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .restart, blockers: []))))
+        await waitUntil { store.drain != nil }
+        #expect(!store.olderDaemonUpdatePending)
+        await store.stop()
+        #expect(!store.olderDaemonUpdatePending)
+    }
+
+    @Test func aCancelledAutomaticRestartLeavesTheUpdatePending() async {
+        let link = ScriptedLink(welcome: Fixtures.welcome(sessions: [Self.session(terminal: .exited)]))
+        let store = await connected(link, hook: true, newer: true)
+        #expect(await waitFor { link.requests.contains(Self.restartWhenIdle) })
+        // Asked, no drain yet: nothing to offer (the drain is on its way).
+        #expect(!store.olderDaemonUpdatePending)
+        link.emit(1, .daemonDrain(DaemonDrainEvent(drain: DaemonDrain(action: .restart, blockers: [], blockerCount: 1, holdsNewWork: false))))
+        await waitUntil { store.drain != nil }
+        #expect(!store.olderDaemonUpdatePending)
+        // The person cancelled it: the update is offered again.
+        link.emit(2, .daemonDrain(DaemonDrainEvent(drain: nil)))
+        await waitUntil { store.drain == nil }
+        #expect(store.olderDaemonUpdatePending)
+        #expect(!store.olderDaemonDrainHolds)
+        await store.stop()
+    }
+
+    @Test func aRunningTerminalOffersTheUpdateInsteadOfAsking() async {
+        let link = ScriptedLink(welcome: Fixtures.welcome(sessions: [Self.session(terminal: .running)]))
+        let store = await connected(link, hook: true, newer: true)
+        #expect(store.olderDaemonUpdatePending)
+        await store.stop()
+    }
+
+    @Test func theDrainsHoldIsRetargetedKeepingItsAction() async throws {
+        var welcome = Fixtures.welcome()
+        welcome.snapshot.drain = DaemonDrain(action: .quit, blockers: [], holdsNewWork: true)
+        let link = ScriptedLink(welcome: welcome)
+        let store = await connected(link, hook: false, newer: false)
+        try await store.setDrainHold(false)
+        #expect(link.requests.contains(.daemonShutdown(DaemonShutdownParams(restart: false, whenIdle: true, holdNewWork: false))))
+        await store.stop()
+    }
+
+    @Test func retargetingWithoutADrainIsRefusedLocally() async {
+        let link = ScriptedLink(welcome: Fixtures.welcome())
+        let store = await connected(link, hook: false, newer: false)
+        await #expect(throws: ProtocolError.self) { try await store.setDrainHold(true) }
+        #expect(!link.requests.contains(where: Self.isShutdown))
         await store.stop()
     }
 

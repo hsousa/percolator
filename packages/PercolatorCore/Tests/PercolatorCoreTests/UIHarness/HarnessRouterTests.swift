@@ -75,6 +75,14 @@ private actor FakeFixtures: FixtureProvider {
         return known.contains(id) ? personOutcome : nil
     }
 
+    var restartsWhenIdle: [String] = []
+
+    func restartWhenIdle(_ id: String) async throws -> Bool {
+        restartsWhenIdle.append(id)
+        if let failure { throw failure }
+        return known.contains(id)
+    }
+
     var looks: [(String, SimulatorLook)] = []
 
     func look(udid: String, _ look: SimulatorLook) async throws {
@@ -336,7 +344,16 @@ private struct Boom: Error, CustomStringConvertible {
         #expect(await fixtures.asked == ["f1"])
     }
 
-    @Test(arguments: ["person-gate", "person-ask"])
+    /// #1248: `restart-when-idle` asks the fixture's daemon for a holding drain (204).
+    @Test func restartWhenIdleReachesTheFixture() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons/f1/restart-when-idle")).status == 204)
+        #expect(await fixtures.restartsWhenIdle == ["f1"])
+        #expect(await router.handle(HarnessRequest(method: "GET", path: "/daemons/f1/restart-when-idle")).status == 405)
+    }
+
+    @Test(arguments: ["person-gate", "person-ask", "restart-when-idle"])
     func personRoutesOnAnUnknownFixtureAre404AndAFailureIs500(route: String) async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)

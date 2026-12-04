@@ -127,6 +127,14 @@ final class SceneModel {
         state.setFilesState(value, for: session)
     }
     var errorMessage: String?
+    /// The toolbar carries the restart pill (#1248), written only when it flips (`DaemonRestartPillTracker`): the toolbar
+    /// never reads the drain, which rebuilt the item per update. `showsDaemonRestartPopover` closes with the pill.
+    private(set) var showsDaemonRestartPill = false
+    var showsDaemonRestartPopover = false
+    func setShowsDaemonRestartPill(_ shown: Bool) {
+        if shown != showsDaemonRestartPill { showsDaemonRestartPill = shown }
+        if !shown, showsDaemonRestartPopover { showsDaemonRestartPopover = false }
+    }
     /// The text-preview editors this window shows, by tab, held by `PreviewTab` while it holds one: Go to Line (#1171)
     /// acts on the focused tab's.
     private(set) var editors: [PreviewTabID: EditorDocument] = [:]

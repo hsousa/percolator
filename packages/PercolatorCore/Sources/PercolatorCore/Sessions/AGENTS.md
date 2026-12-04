@@ -72,9 +72,9 @@
 - `agent.prompt` `declining` (#930, `declineAndSendNext`): still pending -> interrupt, deny all, send it next.
 - Prompt validation (before guard): >`AttachmentLimits.maxPerPrompt`, number <1/repeated, or blank text without attachments -> `invalidRequest`; under the guard `checkAttachments` (`attachmentNotFound`). `markSent` runs in `AgentSupervisor.startTurn` after every refusal (`../Agents/Attachments/AGENTS.md`). A queued head with a vanished attachment fails dispatch, pauses, publishes a warning `AgentNotice`.
 
-## Restart when idle (#494, ADR 0006; `+Drain`, `Server/DaemonDrainer`)
+## Restart when idle (#494, ADR 0006/0040; `+Drain`, `Server/DaemonDrainer`)
 - Blockers (1 s poll): running turn without pending request, housekeeping turn, running task, session with a held guard; never terminals. No timeout.
-- `draining`: new turns queue; any new turn-start path must check it. Idle or any stop (`takeOver`) -> `holdQueuesForRestart` (`resume:true`).
+- `draining` = HOLDING: new turns queue; any new turn-start path must check it. Set only by a holding drain (`holds`, the default) or a non-holding drain's final check (idle -> hold -> re-read blockers -> stop, or release if work started, #1248). `begin` again retargets action + hold. Idle or any stop (`takeOver`) -> `holdQueuesForRestart` (`resume:true`).
 - Continuation (`ContinuationRules`): `TurnKind.continuation` after serving, then held queues. Once: mark `<project dir>/continuing/<agent>`, cleared on settle; found at start = skip.
 
 ## Browser tabs

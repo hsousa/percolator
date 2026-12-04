@@ -61,7 +61,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current` (window rules: ro
 - `Device.kind` (91, #433): `ClientKind?`, unknown/malformed -> nil. `DeviceKindWireTests`.
 - Archive refusals (98, #656): `branchUnmerged` = owned branch with unmerged commits, `workspaceDirty` = uncommitted changes only; both recover with `force`. `BranchUnmergedWireTests`. `SessionArchiveParams.ifIdle|stopWork` (114, #836; false omitted): `ifIdle` refused `workRunning` (working agent, background task, terminal job), never `sessionBusy` (that is a held guard); clients archive unasked, ask only on it, then `stopWork` (stops work, unlike `force` keeps refusing dirty). `ArchiveIfIdleWireTests`.
 - Pairing throttle (96, #524, ADR 0007): `PairingInfo.quiet` (true = no notification; omitted unless set, malformed nil), error `pairingPaused` (client: retryable `RemoteConnectError.pairingPaused`). `PairingThrottleWireTests`.
-- Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`.
+- Drain (89, #494, ADR 0006): `Hello.restartWhenIdle`/`VersionMismatch.drain` frozen (wrong type = nil). `DaemonDrainWireTests`. Hold flag (172, #1248, ADR 0040): `DaemonShutdownParams.holdNewWork`/`DaemonDrain.holdsNewWork`, missing = hold (read `holdsNewWork`/`holds`), frozen likewise. `DaemonDrainHoldWireTests`.
 
 ## Approvals
 - Browser site (77, #321): retired (ADR 0039, list of what stays pinned and when it goes); only `browserSites.clear` is live.

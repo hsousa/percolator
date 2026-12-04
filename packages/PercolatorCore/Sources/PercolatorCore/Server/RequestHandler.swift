@@ -1020,7 +1020,7 @@ public struct RequestHandler: RequestHandling {
         }
         if params.waitsForIdle {
             // Nil only when a stop is already under way: nothing left to wait for.
-            await drainer.begin(restart ? .restart : .quit)
+            await drainer.begin(restart ? .restart : .quit, holds: params.holdsNewWork)
             return .accepted
         }
         await drainer.takeOver()

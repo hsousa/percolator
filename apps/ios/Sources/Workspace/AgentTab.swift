@@ -39,11 +39,23 @@ struct AgentTab: View {
     @State private var pickErrors: [AgentID: String] = [:]
     @Environment(\.openURL) private var openURL
     @Environment(\.forkFromHere) private var forkFromHere
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let agentSession = lease.session(for: agentID, from: scope.agentSessions)
         // No `.id`: kept across agents (ADR 0016); a replaced store is a new scope, which `SessionWorkspace` keys.
         surface(agentSession)
+            // The host holds new prompts until it restarts (#1248): say so where they are typed.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                let notice = DaemonRestartPresentation.holdingNotice(scope.store.drain, hostName: scope.connection.name)
+                VStack(spacing: 0) {
+                    if let notice {
+                        DaemonHoldingNotice(notice)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+                .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
+            }
             // Shown again without a body pass: the lease released on disappear is taken again.
             .onAppear { [lease, registry = scope.agentSessions] in lease.reacquire(from: registry) }
             .onDisappear { [lease, drafts] in

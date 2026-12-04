@@ -21,6 +21,25 @@ import Testing
         #expect(model.tasksModel(for: first) !== model.tasksModel(for: second))
     }
 
+    /// #1248: the toolbar reads only the pill flag (a write per drain update rebuilt the item, closing its popover), and
+    /// the popover closes with the pill.
+    @Test func theRestartPillFlagChangesOnlyWhenItFlipsAndClosesThePopover() {
+        let model = SceneModel()
+        let writes = Mutex(0)
+        func observe() {
+            withObservationTracking { _ = model.showsDaemonRestartPill } onChange: { writes.withLock { $0 += 1 } }
+        }
+        observe()
+        model.setShowsDaemonRestartPill(true)
+        #expect(model.showsDaemonRestartPill && writes.withLock { $0 } == 1)
+        observe()
+        model.setShowsDaemonRestartPill(true)
+        #expect(writes.withLock { $0 } == 1, "an unchanged pill woke the toolbar")
+        model.showsDaemonRestartPopover = true
+        model.setShowsDaemonRestartPill(false)
+        #expect(!model.showsDaemonRestartPill && !model.showsDaemonRestartPopover && writes.withLock { $0 } == 2)
+    }
+
     @Test func tasksModelsAreNotSharedBetweenWindows() {
         let agent = AgentID(host: Self.host, local: "a1")
         #expect(SceneModel().tasksModel(for: agent) !== SceneModel().tasksModel(for: agent))

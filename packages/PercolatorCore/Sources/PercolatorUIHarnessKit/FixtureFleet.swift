@@ -17,6 +17,9 @@ public protocol FixtureProvider: Sendable {
     func personGate(_ id: String) async throws -> Bool
     /// A plain local client asks for a person-only change (#1141); nil when no running fixture has that id.
     func personAsk(_ id: String) async throws -> FixturePersonOutcome?
+    /// Asks the fixture's daemon to restart once idle, holding new prompts (#1248); false when no running fixture has
+    /// that id.
+    func restartWhenIdle(_ id: String) async throws -> Bool
     /// Sets a simulator's status bar (9:41) and appearance (#1185, iOS captures); throws when `simctl` fails.
     func look(udid: String, _ look: SimulatorLook) async throws
     /// Posts a notification to an app on a simulator (#1214, iOS captures); throws when `simctl` fails.
@@ -118,6 +121,12 @@ public actor FixtureFleet: FixtureProvider {
         try push.payload().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         _ = try await DemoSimulator.run(["/usr/bin/xcrun"] + push.simctlCommand(udid: udid, payloadPath: file.path))
+    }
+
+    public func restartWhenIdle(_ id: String) async throws -> Bool {
+        guard let daemon = daemons[id] else { return false }
+        try await daemon.restartWhenIdle()
+        return true
     }
 
     public func personAsk(_ id: String) async throws -> FixturePersonOutcome? {

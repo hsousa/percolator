@@ -205,6 +205,121 @@ import PercolatorProtocol
         #expect(await TerminalProbe.eventually { r.stops.withLock { $0 } == [true] })
     }
 
+    // MARK: Not holding new work (#1248)
+
+    private static let twoHeldTurns = heldTurn + ["#waitfile r2", FakeLine.text("two", messageID: "msg_2"), FakeLine.result("two"), "#await"]
+
+    @Test func aNonHoldingDrainLetsNewPromptsRunAndRestartsOnceAllIsIdle() async throws {
+        let r = try await rig(Self.twoHeldTurns)
+        defer { r.f.temp.remove() }
+        try await r.prompt("one")
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one"] })
+        let drain = await r.drainer.begin(.restart, holds: false)
+        #expect(drain?.holdsNewWork == false)
+        #expect(await r.f.manager.draining == false)
+        try await r.prompt("two")
+        try r.f.fake.touch("r1")
+        // Not held: the queued prompt goes as soon as the first turn ends.
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one", "two"] })
+        await r.blockedTick()
+        #expect(r.stops.withLock { $0 }.isEmpty)
+        try r.f.fake.touch("r2")
+        #expect(await TerminalProbe.eventually { await !r.f.agents.isInTurn(r.agent) })
+        await r.tick()
+        #expect(await TerminalProbe.eventually { r.stops.withLock { $0 } == [true] })
+        // The stop held what came after it: the next daemon sends it.
+        #expect(await r.f.manager.draining)
+        await r.f.agents.stop([r.agent])
+    }
+
+    @Test func theHoldFlagRetargetsARunningDrainBothWays() async throws {
+        let r = try await rig(Self.twoHeldTurns)
+        defer { r.f.temp.remove() }
+        let settles = SettleCounter()
+        await settles.install(on: r.f)
+        try await r.prompt("one")
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one"] })
+        await r.drainer.begin(.restart, holds: false)
+        try await r.prompt("two")
+        let held = await r.drainer.begin(.restart, holds: true)
+        #expect(held?.holdsNewWork == true)
+        #expect(await r.f.manager.draining)
+        #expect(await r.f.store.drain?.holdsNewWork == true)
+        try r.f.fake.touch("r1")
+        #expect(await TerminalProbe.eventually { await settles.count == 1 })
+        #expect(r.sentPrompts() == ["one"])
+        // Released: the held prompt goes on, the drain keeps waiting.
+        let released = await r.drainer.begin(.restart, holds: false)
+        #expect(released?.holdsNewWork == false)
+        #expect(await r.f.manager.draining == false)
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one", "two"] })
+        #expect(await r.drainer.isDraining)
+        #expect(r.stops.withLock { $0 }.isEmpty)
+        await r.drainer.takeOver()
+        await r.f.agents.stop([r.agent])
+    }
+
+    @Test func workThatStartsDuringTheFinalCheckCancelsTheStopAndReleasesTheHold() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let clock = ManualClock()
+        let stops = Locked<[Bool]>([])
+        let heldDuringCheck = Locked<[Bool]>([])
+        let publishedIdle = Locked<[Bool]>([])
+        let drainer = DaemonDrainer(
+            store: f.store, manager: f.manager, canStop: { true },
+            stopDaemon: { restart in stops.withLock { $0.append(restart) }; return true }, clock: clock,
+            beforeFinalCheck: {
+                // A prompt got past `deliver`'s check just before the hold: its session's guard blocks.
+                let draining = await f.manager.draining
+                // The unconfirmed idle reading is never published (clients would read "about to stop").
+                let idle = await f.store.drain?.isIdle == true
+                publishedIdle.withLock { $0.append(idle) }
+                let first = heldDuringCheck.withLock { $0.append(draining); return $0.count == 1 }
+                if first { try? await f.manager.beginOperation(on: session.id) }
+            }
+        )
+        let drain = await drainer.begin(.restart, holds: false)
+        #expect(heldDuringCheck.withLock { $0 } == [true])
+        #expect(publishedIdle.withLock { $0 } == [false])
+        #expect(stops.withLock { $0 }.isEmpty)
+        #expect(drain?.blockers == [DrainBlocker(kind: .turn, sessionID: session.id)])
+        #expect(await f.manager.draining == false)
+        #expect(await drainer.isDraining)
+        await f.manager.endOperation(on: session.id)
+        await clock.waitForSleepers(1)
+        clock.advance(by: DaemonDrainer.defaultInterval)
+        #expect(await TerminalProbe.eventually { stops.withLock { $0 } == [true] })
+        #expect(heldDuringCheck.withLock { $0 } == [true, true])
+        #expect(publishedIdle.withLock { $0 } == [false, false])
+        #expect(await f.store.drain?.isIdle == true)
+    }
+
+    @Test func aStopNowDuringANonHoldingDrainHoldsWhatComesAfter() async throws {
+        let r = try await rig(Self.heldTurn)
+        defer { r.f.temp.remove() }
+        try await r.prompt("one")
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one"] })
+        await r.drainer.begin(.restart, holds: false)
+        #expect(await r.f.manager.draining == false)
+        #expect(await r.drainer.takeOver())
+        #expect(await r.f.manager.draining)
+        await r.f.agents.stop([r.agent])
+    }
+
+    @Test func aDrainPublishesWhetherItHolds() async throws {
+        let r = try await rig(Self.heldTurn)
+        defer { r.f.temp.remove() }
+        try await r.prompt("one")
+        #expect(await TerminalProbe.eventually { r.sentPrompts() == ["one"] })
+        #expect(await r.drainer.begin(.restart)?.holdsNewWork == true)
+        #expect(await r.f.store.drain?.holdsNewWork == true)
+        await r.drainer.cancel()
+        #expect(await r.f.manager.draining == false)
+        await r.f.agents.stop([r.agent])
+    }
+
     @Test func aDaemonThatCantStopByRequestRefusesDrains() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

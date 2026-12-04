@@ -296,6 +296,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var peerProtocol: Int?
     /// This link's older in-window daemon was asked to restart once idle (`restartOlderDaemonWhenIdle`).
     @ObservationIgnored var olderDaemonRestartAsked = false
+    /// This link's daemon reported a drain (Welcome or `daemon.drain`): one that ends without a restart was cancelled,
+    /// so an older daemon's update is offered again (`olderDaemonUpdatePending`).
+    private(set) var olderDaemonDrainSeen = false
 
     public init(
         connector: any DaemonConnecting,
@@ -679,6 +682,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         hostSettings = welcome.snapshot.hostSettings
         reportHostName()
         drain = welcome.snapshot.drain
+        olderDaemonDrainSeen = drain != nil
         modelCatalogs = welcome.snapshot.modelCatalogs
         adoptSlashCommands(welcome.snapshot)
         lowSpaceVolumes = welcome.snapshot.lowSpaceVolumes
@@ -758,7 +762,9 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .hostSettingsUpdated(let settings):
             hostSettings = settings
             reportHostName()
-        case .daemonDrain(let event): drain = event.drain
+        case .daemonDrain(let event):
+            drain = event.drain
+            if event.drain != nil { olderDaemonDrainSeen = true }
         case .browserTabState(let state): applyBrowserTabState(state)
         case .browserViewer(let event): deliverBrowserViewer(event)
         case .layoutRevealed(let reveal): layoutRevealFanOut.yield(reveal)
@@ -1037,9 +1043,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     /// Asks this daemon to quit, or to restart (`daemon.shutdown`; local connections only, a remote host refuses it).
     /// The daemon answers before it stops; a quit then arrives as `daemon.stopping`, which ends this store's loop
     /// (`.stopped`).
-    /// `whenIdle` (#494): the daemon first waits for its agents (`drain`), and `cancelDrain()` gives that up.
-    public func shutdownDaemon(restart: Bool, whenIdle: Bool = false) async throws {
-        let params = DaemonShutdownParams(restart: restart, whenIdle: whenIdle ? true : nil)
+    /// `whenIdle` (#494): the daemon first waits for its agents (`drain`), and `cancelDrain()` gives that up. `holdNewWork`
+    /// (#1248; nil = the daemon's default, hold): whether prompts queue until the restart.
+    public func shutdownDaemon(restart: Bool, whenIdle: Bool = false, holdNewWork: Bool? = nil) async throws {
+        let params = DaemonShutdownParams(restart: restart, whenIdle: whenIdle ? true : nil, holdNewWork: whenIdle ? holdNewWork : nil)
         guard case .accepted = try await send(.daemonShutdown(params)) else {
             throw ClientError.unexpectedResponse
         }

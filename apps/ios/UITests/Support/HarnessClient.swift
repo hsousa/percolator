@@ -166,6 +166,14 @@ struct HarnessClient {
         return try JSONDecoder().decode(Content.self, from: data).text
     }
 
+    /// Asks the fixture's daemon to restart once idle, holding new prompts (#1248); returns once it answered.
+    func restartWhenIdle(_ fixture: Fixture) async throws {
+        var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/restart-when-idle"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 30
+        _ = try await send(request, expecting: 204)
+    }
+
     /// Restarts the fixture's daemon with the person-only gate on, on the port the app paired with (#1141); pair first.
     func personGate(_ fixture: Fixture) async throws {
         var request = URLRequest(url: base.appending(path: "daemons/\(fixture.id)/person-gate"))

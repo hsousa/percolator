@@ -42,17 +42,25 @@ public enum DaemonDrainMessage {
     /// know reads "A session".
     public static func lines(_ drain: DaemonDrain, sessions: [SessionID: Session]) -> [String] {
         var lines = drain.blockers.prefix(maxLines).map { blocker in
-            let name = sessions[blocker.sessionID]?.name ?? String(localized: "A session", bundle: #bundle)
-            let what: String = switch blocker.kind {
-            case .turn, .unknown: String(localized: "working", bundle: #bundle)
-            case .housekeeping: String(localized: "compacting its conversation", bundle: #bundle)
-            case .task: blocker.title ?? String(localized: "a background task", bundle: #bundle)
-            }
-            return "\(name): \(what)"
+            "\(sessionName(blocker.sessionID, in: sessions)): \(what(blocker))"
         }
         let rest = drain.blockerCount - lines.count
         if rest > 0 { lines.append(String(localized: "and \(rest) more", bundle: #bundle)) }
         return lines
+    }
+
+    /// A blocker's session name; one this client doesn't know reads "A session".
+    static func sessionName(_ id: SessionID, in sessions: [SessionID: Session]) -> String {
+        sessions[id]?.name ?? String(localized: "A session", bundle: #bundle)
+    }
+
+    /// What a blocker is doing: "working", "compacting its conversation", or the task's title.
+    static func what(_ blocker: DrainBlocker) -> String {
+        switch blocker.kind {
+        case .turn, .unknown: String(localized: "working", bundle: #bundle)
+        case .housekeeping: String(localized: "compacting its conversation", bundle: #bundle)
+        case .task: blocker.title ?? String(localized: "a background task", bundle: #bundle)
+        }
     }
 
     /// The button that stops now anyway.

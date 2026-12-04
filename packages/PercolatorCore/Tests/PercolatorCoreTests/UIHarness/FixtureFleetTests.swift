@@ -143,6 +143,17 @@ import PercolatorMCPKit
         #expect(await fleet.stop(info.id))
     }
 
+    /// #1248: the fixture's daemon accepts a holding restart when idle (an idle one stops at once: no launchd here).
+    @Test func aRestartWhenIdleReachesTheFixturesDaemon() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let fleet = try Self.fleet(root: temp.url)
+        let info = try await fleet.start(FixtureSpec(project: "app"))
+        #expect(try await fleet.restartWhenIdle(info.id))
+        #expect(try await fleet.restartWhenIdle("nope") == false)
+        _ = await fleet.stop(info.id)
+    }
+
     /// #1141: a stop (test teardown) that lands while a gated restart is under way wins: nothing starts in the removed
     /// home, the restart throws.
     @Test func aStoppedFixtureNeverRestarts() async throws {

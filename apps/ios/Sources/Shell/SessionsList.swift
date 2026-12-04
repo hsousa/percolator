@@ -109,18 +109,6 @@ struct SessionsList: View {
         // The tree's rows set their own height (`SidebarGeometry`): the List's floor would pad them apart.
         .environment(\.defaultMinListRowHeight, geometry.sessionMinHeight)
         .environment(\.sidebarGeometry, geometry)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if let conflict {
-                Label(conflict, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.statusWaiting)
-                    .padding(.horizontal, Spacing.l)
-                    .padding(.vertical, Spacing.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.bar)
-                    .accessibilityIdentifier("host-id-conflict")
-            }
-        }
         .searchable(text: $query, prompt: Text("Search"))
         .overlay {
             if items.isEmpty {
@@ -134,6 +122,27 @@ struct SessionsList: View {
             }
         }
         .accessibilityIdentifier("sessions.list")
+        // Outside the list's id: an id on the container replaces the bars' own (`daemon-holding-notice`).
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                if let conflict {
+                    Label(conflict, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.statusWaiting)
+                        .padding(.horizontal, Spacing.l)
+                        .padding(.vertical, Spacing.s)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.bar)
+                        .accessibilityIdentifier("host-id-conflict")
+                }
+                // The host waits to restart and holds new prompts (#1248): read-only here (a paired device can't stop it).
+                if let notice = DaemonRestartPresentation.holdingNotice(store.drain, hostName: host.name) {
+                    DaemonHoldingNotice(notice)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: store.drain)
+        }
         .confirmationDialog(
             detaching?.title ?? "", isPresented: Binding(get: { detaching != nil }, set: { if !$0 { detaching = nil } }),
             titleVisibility: .visible, presenting: detaching

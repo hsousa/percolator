@@ -30,6 +30,7 @@ struct ProjectSettingsPage: View {
             // Removed, or the host isn't connected (its projects aren't known).
             ContentUnavailableView("Project Unavailable", systemImage: "folder.badge.questionmark",
                                    description: Text("\(host.name) isn’t connected, or the project was removed."))
+                .emptyStateFill()
                 .accessibilityIdentifier("project-settings-unavailable")
         }
     }

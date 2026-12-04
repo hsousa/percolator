@@ -46,6 +46,7 @@ struct ProjectPageView: View {
                         "No Archived Sessions", systemImage: "archivebox",
                         description: Text("Sessions you archive in this project are listed here.")
                     )
+                    .emptyStateFill()
                     .accessibilityIdentifier("project-history-empty")
                 } else {
                     ForEach(model.history) { row in historyRow(row) }

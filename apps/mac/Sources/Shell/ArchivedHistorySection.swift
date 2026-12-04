@@ -27,6 +27,7 @@ struct ArchivedHistorySection: View {
                     "No Archived Sessions", systemImage: "archivebox",
                     description: Text("Sessions you archive in this project are listed here.")
                 )
+                .emptyStateFill()
                 .accessibilityIdentifier("\(idPrefix)-history-empty")
                 .transition(.opacity)
             } else {

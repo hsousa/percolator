@@ -93,6 +93,7 @@ struct FilesPlaceholderView: View {
                 Button(String(localized: "Retry", bundle: .module), action: onRetry).accessibilityIdentifier(retryID)
             }
         }
+        .emptyStateFill()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(placeholder.id)
     }

@@ -283,6 +283,7 @@ public struct FilePreviewSurface: View {
                     Button(String(localized: "Retry", bundle: .module)) { preview.reload() }.accessibilityIdentifier("preview-retry")
                 }
             }
+            .emptyStateFill()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(placeholder.id)
         }

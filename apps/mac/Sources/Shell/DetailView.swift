@@ -27,6 +27,7 @@ struct DetailView: View {
                 "Session Not Found", systemImage: "questionmark.folder",
                 description: Text("It may have been archived.")
             )
+            .emptyStateFill()
         } else if detail == .connecting {
             ProgressView("Connecting…").accessibilityIdentifier("connecting-placeholder")
         } else {
@@ -34,6 +35,7 @@ struct DetailView: View {
                 "No Session Selected", systemImage: "sidebar.left",
                 description: Text("Choose a session in the sidebar.")
             )
+            .emptyStateFill()
         }
     }
 }

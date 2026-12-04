@@ -17,6 +17,7 @@ struct SettingsSurface: View {
             Button("Open Project Settings") { scene.showProjectPage(session.projectID, tab: .settings) }
                 .accessibilityIdentifier("settings-open-project-page")
         }
+        .emptyStateFill()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings-surface")
     }

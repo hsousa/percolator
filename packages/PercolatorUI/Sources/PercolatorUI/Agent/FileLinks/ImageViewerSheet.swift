@@ -94,6 +94,7 @@ public struct ImageViewerSheet: View {
             } description: {
                 Text(verbatim: message)
             }
+            .emptyStateFill()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("image-viewer-failed")
         }

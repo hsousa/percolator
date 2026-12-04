@@ -64,6 +64,7 @@ struct SlotJobWindow: View {
         } else {
             ContentUnavailableView(
                 "Host Unavailable", systemImage: "network.slash", description: Text(SlotJobWindowModel.hostMissingMessage))
+                .emptyStateFill()
                 .accessibilityIdentifier("slot-job-host-missing")
                 .navigationTitle(id.jobID)
         }

@@ -45,6 +45,7 @@ struct HostStateContent: View {
         } actions: {
             ForEach(state.actions.filter { $0 != .edit }, id: \.self) { button($0) }
         }
+        .emptyStateFill()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("host-state")
         .confirmationDialog("Remove \(host.name)?", isPresented: $confirmingRemove, titleVisibility: .visible) {

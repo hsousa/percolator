@@ -43,6 +43,7 @@ struct CodeScanner: View {
                     "Camera unavailable", systemImage: "camera.badge.ellipsis",
                     description: Text("The camera can't scan right now. Paste the link instead.")
                 )
+                .emptyStateFill()
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
                 .accessibilityIdentifier("pair.scan.unavailable")
             default:
@@ -55,6 +56,7 @@ struct CodeScanner: View {
                         Link("Open Settings", destination: url)
                     }
                 }
+                .emptyStateFill()
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
                 .accessibilityIdentifier("pair.scan.unavailable")
             }

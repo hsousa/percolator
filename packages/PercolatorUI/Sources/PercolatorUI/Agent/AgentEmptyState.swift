@@ -15,8 +15,8 @@ struct AgentEmptyState: View {
         } description: {
             Text(Self.message(hasField: Composer.hasField))
         }
+        .emptyStateFill()
         .contentColumn(ContentWidth.statePanel)
-        .frame(maxHeight: .infinity)
         .accessibilityIdentifier("agent-empty-state")
     }
 }

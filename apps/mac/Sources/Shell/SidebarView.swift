@@ -359,6 +359,7 @@ struct SidebarView: View {
                 ContentUnavailableView(
                     "No Projects", systemImage: "folder.badge.plus", description: Text("Add a folder to get started.")
                 )
+                .emptyStateFill()
             }
         }
         .onChange(of: footerHeight) {

@@ -380,7 +380,7 @@ private struct BrowserHostOverlay: View {
                 } description: {
                     Text(ErrorMessage.text(for: failure))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .emptyStateFill()
                 .background(Color(nsColor: .textBackgroundColor))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-host-unavailable")
@@ -390,7 +390,7 @@ private struct BrowserHostOverlay: View {
                 } actions: {
                     Button("Reload", action: onReload).accessibilityIdentifier("browser-host-reload")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .emptyStateFill()
                 .background(Color(nsColor: .textBackgroundColor))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-host-blank")

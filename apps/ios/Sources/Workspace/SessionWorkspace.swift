@@ -315,6 +315,7 @@ struct SurfacePlaceholderView: View {
         } description: {
             Text(placeholder.message)
         }
+        .emptyStateFill()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("workspace.placeholder")
     }
@@ -334,6 +335,7 @@ private struct NoTabsView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("workspace.empty.newTab")
         }
+        .emptyStateFill()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace.empty")
     }

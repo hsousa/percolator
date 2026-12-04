@@ -62,6 +62,7 @@ public struct SlotJobPopover: View {
             } description: {
                 Text(verbatim: SlotJobWindowModel.hostMissingMessage)
             }
+            .emptyStateFill()
             .accessibilityIdentifier("slot-job-host-missing")
         } else {
             Color.clear

@@ -68,6 +68,7 @@ struct SettingsSheet: View {
             }
         } else {
             ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text("This host is no longer paired."))
+                .emptyStateFill()
         }
     }
 

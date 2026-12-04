@@ -19,6 +19,7 @@ struct BrowserTab: View {
             BrowserTabContent(tabID: tabID, session: session, scope: scope, close: close)
         } else {
             ContentUnavailableView("Browser tab closed", systemImage: "globe")
+                .emptyStateFill()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-tab-closed")
         }
@@ -386,7 +387,7 @@ private struct BrowserTabOverlay: View {
                         Button("Try Again") { media.start() }.accessibilityIdentifier("browser-remote-retry")
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .emptyStateFill()
                 .background(Color(uiColor: .systemBackground))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-remote-ended")

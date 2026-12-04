@@ -170,8 +170,8 @@ public struct AddProjectView: View {
                     }
                 }
             }
+            .emptyStateFill()
             .accessibilityIdentifier("palette-add-project-error")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let directory = browser.directory {
             // Own rows, not a `List(selection:)`: the palette's panel takes the keys, so a List never has focus and
             // would draw its selection grey (inactive). The highlight is `PaletteRowView`'s.
@@ -191,7 +191,7 @@ public struct AddProjectView: View {
                 }
             }
             .overlay {
-                if directory.entries.isEmpty { ContentUnavailableView(paletteText("No Folders"), systemImage: "folder") }
+                if directory.entries.isEmpty { ContentUnavailableView(paletteText("No Folders"), systemImage: "folder").emptyStateFill() }
             }
         } else {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

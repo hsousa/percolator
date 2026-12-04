@@ -38,6 +38,7 @@ public struct TasksView: View {
             } description: {
                 Text("Subagents and commands \(providerName) runs in the background appear here.", bundle: .module)
             }
+            .emptyStateFill()
             .accessibilityIdentifier("tasks-empty")
         } else {
             List {

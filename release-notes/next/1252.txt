@@ -1,0 +1,1 @@
+FIXED mac,ios: Empty states fill their tab, so a task's header stays at the top before it has output. (#1252)

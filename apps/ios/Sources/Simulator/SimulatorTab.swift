@@ -20,6 +20,7 @@ struct SimulatorTab: View {
                                 scene: $scene, revealAgent: revealAgent)
         } else {
             ContentUnavailableView("Simulator tab closed", systemImage: "iphone.slash")
+                .emptyStateFill()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("simulator-tab-closed")
         }

@@ -1,3 +1,4 @@
+import PercolatorUI
 import SwiftUI
 
 @main
@@ -32,6 +33,7 @@ struct RootView: View {
             } description: {
                 Text(reason)
             }
+            .emptyStateFill()
             .accessibilityIdentifier("storage.unavailable")
         }
     }

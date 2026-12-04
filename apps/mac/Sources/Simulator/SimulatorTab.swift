@@ -16,6 +16,7 @@ struct SimulatorTab: View {
             SimulatorTabContent(tabID: tabID, udid: record.udid, sessionID: session.id, scene: scene, host: host)
         } else {
             ContentUnavailableView("Simulator tab closed", systemImage: "iphone.slash")
+                .emptyStateFill()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("simulator-tab-closed")
         }

@@ -184,7 +184,7 @@ private struct BrowserRemoteOverlay: View {
                         Button("Try Again") { media.start() }.accessibilityIdentifier("browser-remote-retry")
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .emptyStateFill()
                 .background(Color(nsColor: .textBackgroundColor))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-remote-ended")

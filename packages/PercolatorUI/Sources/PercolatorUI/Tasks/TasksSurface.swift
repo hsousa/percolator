@@ -25,6 +25,7 @@ public struct TasksSurface: View {
             } description: {
                 Text("Background tasks aren't available for \(name).", bundle: .module)
             }
+            .emptyStateFill()
             .accessibilityIdentifier("tasks-unavailable")
         }
     }

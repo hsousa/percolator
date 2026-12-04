@@ -65,6 +65,7 @@ struct TaskDetailView: View {
             )
         } else {
             ContentUnavailableView { Text("No transcript", bundle: .module) }
+                .emptyStateFill()
         }
     }
 
@@ -114,9 +115,11 @@ struct TaskDetailView: View {
                 .accessibilityIdentifier("task-output")
             case .waiting:
                 ContentUnavailableView { Text("No output yet", bundle: .module) }
+                    .emptyStateFill()
                     .accessibilityIdentifier("task-output-waiting")
             case .empty:
                 ContentUnavailableView { Text("No output", bundle: .module) }
+                    .emptyStateFill()
                     .accessibilityIdentifier("task-output-empty")
             }
         }

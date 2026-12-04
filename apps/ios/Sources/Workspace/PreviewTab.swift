@@ -57,6 +57,7 @@ struct PreviewTab: View {
                 )
             } else if path == nil {
                 ContentUnavailableView("Preview tab closed", systemImage: "doc")
+                    .emptyStateFill()
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("preview-tab-closed")
             }

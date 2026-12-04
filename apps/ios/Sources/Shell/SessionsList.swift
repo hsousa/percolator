@@ -114,10 +114,12 @@ struct SessionsList: View {
             if items.isEmpty {
                 if searching {
                     ContentUnavailableView.search(text: query)
+                        .emptyStateFill()
                 } else {
                     ContentUnavailableView(
                         "No Projects", systemImage: "folder", description: Text("Projects added on \(host.name) show up here.")
                     )
+                    .emptyStateFill()
                 }
             }
         }

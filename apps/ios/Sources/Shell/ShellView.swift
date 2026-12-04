@@ -293,6 +293,7 @@ struct ShellView: View {
             if shownReplacesContent {
                 let state = HostStateModel(host)
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(project.name))
+                    .emptyStateFill()
                     .accessibilityIdentifier("session.unavailable")
             } else {
                 ProjectPageView(project: project, host: host, scene: $scene) { sheet = .settings(nil, .project(host.ref, project.id)) }
@@ -304,6 +305,7 @@ struct ShellView: View {
                 // dialling back in after this scene showed it (`shownReplacesContent`).
                 let state = HostStateModel(host)
                 ContentUnavailableView(state.title, systemImage: "bolt.horizontal.circle", description: Text(session.name))
+                    .emptyStateFill()
                     .accessibilityIdentifier("session.unavailable")
             } else {
                 // No `.id`: one workspace and agent surface for every session shown (ADR 0016, #796); its view state is
@@ -319,6 +321,7 @@ struct ShellView: View {
         } else {
             ContentUnavailableView(
                 "No session selected", systemImage: "sidebar.left", description: Text("Choose a session in the list."))
+                .emptyStateFill()
         }
     }
 
@@ -464,6 +467,7 @@ struct ShellView: View {
             .presentationDetents([.medium, .large])
         } else {
             ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text(SlotJobWindowModel.hostMissingMessage))
+                .emptyStateFill()
                 .accessibilityIdentifier("slot-job-host-missing")
         }
     }
@@ -647,6 +651,7 @@ struct PairHostEmptyState: View {
                 .controlSize(.large)
                 .accessibilityIdentifier("sessions.demo")
         }
+        .emptyStateFill()
         // A container of its own: the id would otherwise replace the Pair button's.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sessions.empty")

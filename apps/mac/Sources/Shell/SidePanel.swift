@@ -27,7 +27,7 @@ struct SidePanel: View {
                     }
                     .accessibilityIdentifier("inspector-open-browser")
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .emptyStateFill()
             } else {
                 SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
             }

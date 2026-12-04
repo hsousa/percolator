@@ -28,6 +28,7 @@ struct BrowserEmptyState: View {
             switch Self.layout(servers: content) {
             case .newTab:
                 ContentUnavailableView("New Tab", systemImage: "globe", description: Text("Enter an address or a search above."))
+                    .emptyStateFill()
             case .servers:
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.xs) {

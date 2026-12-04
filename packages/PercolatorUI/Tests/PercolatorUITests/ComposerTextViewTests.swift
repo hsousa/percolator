@@ -487,6 +487,11 @@ import Testing
 }
 
 /// The SwiftUI representable: bindings both ways.
+/// Edit > Undo's action (`undo:`), which AppKit doesn't declare in Swift: names it for `#selector`.
+@objc private protocol EditUndoAction {
+    func undo(_ sender: Any?)
+}
+
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct ComposerTextViewBindingTests {
     @Observable @MainActor final class Model {
         var text: String
@@ -743,7 +748,7 @@ import Testing
         let typing = try #require(hosted.field.undoManager)
         #expect(typing.canUndo)
         // Edit > Undo's route: `undo:` up the responder chain from the field reaches its own manager.
-        #expect(hosted.field.tryToPerform(Selector(("undo:")), with: nil))
+        #expect(hosted.field.tryToPerform(#selector(EditUndoAction.undo(_:)), with: nil))
         #expect(hosted.field.modelText.isEmpty)
         #expect(model.text.isEmpty)
     }

@@ -221,14 +221,21 @@ import Testing
         let window = host(StatusGlyph(.creating))
         defer { window.close() }
         window.appearance = NSAppearance(named: .aqua)
-        await runMainLoop(for: 0.1)
         let content = try #require(window.contentView)
         let spinner = try #require(spinners(in: content).first)
-        let light = try #require(spinner.arc.layer.strokeColor)
+        // The re-tone lands on a later SwiftUI update: wait for it, never a fixed interval (#1139). `.secondary` is dark
+        // on light and light on dark.
+        #expect(await waitUntil { (0..<0.5).contains(Self.luma(spinner.arc.layer.strokeColor)) })
         window.appearance = NSAppearance(named: .darkAqua)
-        await runMainLoop(for: 0.1)
-        let dark = try #require(spinner.arc.layer.strokeColor)
-        #expect(light != dark)
+        #expect(await waitUntil { Self.luma(spinner.arc.layer.strokeColor) > 0.5 })
+    }
+
+    /// The colour's mean sRGB component; -1 for none.
+    private static func luma(_ color: CGColor?) -> CGFloat {
+        guard let color, let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+              let components = color.converted(to: srgb, intent: .defaultIntent, options: nil)?.components,
+              components.count >= 3 else { return -1 }
+        return (components[0] + components[1] + components[2]) / 3
     }
 
     @Test func onlyTheSpinnerStatesHostOne() throws {

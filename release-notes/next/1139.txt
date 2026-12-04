@@ -1,0 +1,1 @@
+INTERNAL: Spinner arc appearance test waits for the re-tone instead of a fixed interval. (#1139)

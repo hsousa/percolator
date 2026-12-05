@@ -3,7 +3,8 @@ import os
 import SlotsClient
 
 /// One `xcslot sim … --json` call (ADR 0030, #1060): the daemon's only way to xcslot's simulator registry, its ensure
-/// locks and its expiry. Never opens a file under `XCSLOT_HOME`.
+/// locks and its expiry; also `derived-data delete` (#1221), xcslot's other per-checkout artifacts. Never opens a file
+/// under `XCSLOT_HOME`.
 enum SimRegistryRequest: Sendable, Equatable {
     enum Delete: Sendable, Equatable {
         case udids([String])
@@ -26,9 +27,17 @@ enum SimRegistryRequest: Sendable, Equatable {
     case expire(prefix: String?, delete: Expire, shutdown: [String])
     /// Another store's entries for `inside` (the cut-over import).
     case importing(from: String, inside: [String])
+    /// `xcslot derived-data delete --gone` (#1221): the DerivedData xcslot recorded for checkouts that are gone.
+    case deleteGoneDerivedData
+
+    /// The whole argv after the binary.
+    var command: [String] {
+        if case .deleteGoneDerivedData = self { return ["derived-data", "delete", "--json", "--api", "\(SlotsAPI.current)", "--gone"] }
+        return ["sim"] + arguments
+    }
 
     /// After `sim`.
-    var arguments: [String] {
+    private var arguments: [String] {
         let api = ["--json", "--api", "\(SlotsAPI.current)"]
         switch self {
         case .list(let inside, let prefix, let registryOnly):
@@ -44,6 +53,7 @@ enum SimRegistryRequest: Sendable, Equatable {
             if case .udids(let udids) = delete { arguments += udids.flatMap { ["--delete", $0] } }
             return arguments + shutdown.flatMap { ["--shutdown", $0] }
         case .importing(let from, let inside): return ["import"] + api + ["--from", from] + inside.flatMap { ["--inside", $0] }
+        case .deleteGoneDerivedData: return []
         }
     }
 
@@ -54,6 +64,7 @@ enum SimRegistryRequest: Sendable, Equatable {
         case .ensurePrivate: SlotsSimEnsured.kind
         case .delete, .expire: SlotsSimChanges.kind
         case .importing: SlotsSimImported.kind
+        case .deleteGoneDerivedData: SlotsDerivedDataChanges.kind
         }
     }
 }
@@ -79,7 +90,7 @@ extension SimulatorRegistry {
         case .error(let error): return .failure(error)
         case .unsupported(let api): return .failure(SlotsSimError(code: .failed, message: "xcslot answered api \(api)"))
         case .malformed:
-            Self.logger.error("unreadable xcslot sim \(request.kind, privacy: .public) reply")
+            Self.logger.error("unreadable xcslot \(request.kind, privacy: .public) reply")
             return .failure(SlotsSimError(code: .failed, message: "xcslot's answer was unreadable"))
         }
     }
@@ -118,7 +129,7 @@ struct XcslotSimRegistry: SimulatorRegistry {
         let environment = await environment().merging(extra) { $1 }
         do {
             let result = try await runner.run(
-                binary, arguments: ["sim"] + request.arguments, currentDirectory: nil, environment: environment, timeout: Self.timeout)
+                binary, arguments: request.command, currentDirectory: nil, environment: environment, timeout: Self.timeout)
             return Data(result.stdout.utf8)
         } catch {
             return nil

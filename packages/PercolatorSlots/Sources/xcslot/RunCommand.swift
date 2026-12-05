@@ -59,6 +59,8 @@ struct RunCommand {
             command: options.command, environment: environment, cwd: Paths.currentDirectory.path,
             derivedDataRoot: DerivedData.root(environment: environment)
         ) : nil
+        // So `derived-data delete --gone` reclaims it once this checkout is deleted (#1221). Fails open.
+        DerivedDataCommand.record(probe, identity: identity, environment: environment)
         let cold = probe.map(BuildState.isCold)
         // One run per build folder (#815): admission keeps a second ticket on it waiting.
         let build = BuildRun(cold: cold, folder: BuildState.exclusiveFolder(command: options.command, probe: probe))

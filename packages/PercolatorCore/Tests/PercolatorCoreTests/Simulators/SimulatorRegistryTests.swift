@@ -16,7 +16,7 @@ import Testing
             .list(inside: path, prefix: "ptr-", registryOnly: true), .ensurePrivate(type: nil, label: "app-wt", worktree: path),
             .ensurePrivate(type: "iPhone 17", label: "app-wt", worktree: path), .delete(.udids(["A", "B"])), .delete(.inside(path)),
             .delete(.gone), .expire(prefix: "ptr-", delete: .udids(["A"]), shutdown: ["B"]), .expire(prefix: nil, delete: .none, shutdown: []),
-            .importing(from: path + "/s/v1", inside: [path]),
+            .importing(from: path + "/s/v1", inside: [path]), .deleteGoneDerivedData,
         ] {
             let output = try #require(await registry.run(request, environment: [:]))
             let text = String(decoding: output, as: UTF8.self)

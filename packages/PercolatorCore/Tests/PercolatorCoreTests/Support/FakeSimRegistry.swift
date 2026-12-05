@@ -33,6 +33,8 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
         var onEnsure: (@Sendable (_ type: String?, _ label: String, _ worktree: String) -> Result<SlotsSimEnsured, SlotsSimError>)?
         /// Set: runs xcslot's `simctl shutdown` of a due device; false = it failed.
         var onShutdown: (@Sendable (String) -> Bool)?
+        /// `derived-data delete --gone`'s answer (#1221).
+        var derivedDataReply = SlotsDerivedDataChanges()
     }
 
     let state = Mutex(State())
@@ -155,6 +157,7 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
                 case .success(let imported): line = try? SlotsAPI.line(imported)
                 case .failure(let error): line = try? SlotsAPI.line(error)
                 }
+            case .deleteGoneDerivedData: line = try? SlotsAPI.line(state.derivedDataReply)
             }
             return line.map { Data(($0 + "\n").utf8) }
         }

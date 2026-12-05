@@ -7,7 +7,8 @@ protocol WorktreeArtifactCleaning: Sendable {
     /// `worktree`: the path as stored, already removed from disk.
     func clean(worktree: String) async
     /// Leftovers whose owner is gone (#802): DerivedData whose checkout is gone from one of `roots` (Percolator's worktree
-    /// folders, `isOwnerless`), and every registered simulator whose worktree is gone.
+    /// folders, `isOwnerless`), every registered simulator whose worktree is gone, and the DerivedData xcslot recorded for
+    /// gone checkouts (`derived-data delete --gone`, #1221).
     func sweepOwnerless(roots: [String]) async
     /// Read-only (#804): the DerivedData folders and xcslot-registered simulators of each of `checkouts` (canonical
     /// paths), each one given to the deepest checkout holding its workspace or worktree. Checkouts with none are absent.
@@ -116,6 +117,15 @@ struct WorktreeArtifactCleaner: WorktreeArtifactCleaning {
         }
         // Every registry entry whose worktree is gone, wherever it was: xcslot made each of them for that worktree.
         _ = await registry.changes(.delete(.gone))
+        // DerivedData of any checkout xcslot built for (#1221: other tools' worktrees, plain `git worktree add`).
+        switch await registry.call(.deleteGoneDerivedData, as: SlotsDerivedDataChanges.self) {
+        case .success(let changes):
+            for folder in changes.deleted { Self.logger.info("deleted DerivedData \(folder, privacy: .public)") }
+            for failure in changes.failed {
+                Self.logger.error("Couldn't delete DerivedData \(failure.folder, privacy: .public): \(failure.message, privacy: .public)")
+            }
+        case .failure(let error): Self.logger.error("xcslot derived-data failed: \(error.message, privacy: .public)")
+        }
     }
 
     struct Root: Sendable {

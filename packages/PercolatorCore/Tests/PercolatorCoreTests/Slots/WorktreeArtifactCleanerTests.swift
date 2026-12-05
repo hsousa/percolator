@@ -349,8 +349,23 @@ final class SimctlRunner: CommandRunning, @unchecked Sendable {
         rig.registry.update { $0.sims = [FakeSimRegistry.sim("GONE", gone: true), FakeSimRegistry.sim("LIVE")] }
         let derived = rig.derived
         await rig.cleaner(derivedData: { derived }).sweepOwnerless(roots: [])
-        #expect(rig.registry.requests == [.delete(.gone)])
+        #expect(rig.registry.requests == [.delete(.gone), .deleteGoneDerivedData])
         #expect(rig.registry.sims.map(\.udid) == ["LIVE"])
+    }
+
+    /// Checkouts outside Percolator's roots (#1221): xcslot reclaims the DerivedData its builds recorded; a failure is
+    /// only logged and the sweep goes on.
+    @Test func ownerlessSweepAsksXcslotForTheDerivedDataOfGoneCheckouts() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        rig.registry.update { $0.derivedDataReply = SlotsDerivedDataChanges(deleted: ["/dd/A"], failed: [.init(folder: "/dd/B", message: "m")]) }
+        let derived = rig.derived
+        let cleaner = rig.cleaner(derivedData: { derived })
+        await cleaner.sweepOwnerless(roots: [])
+        #expect(rig.registry.requests.contains(.deleteGoneDerivedData))
+        rig.registry.update { $0.unavailable = true }
+        await cleaner.sweepOwnerless(roots: [])
+        #expect(rig.registry.requests.filter { $0 == .deleteGoneDerivedData }.count == 2)
     }
 
     @Test func pathComponentPrefix() {

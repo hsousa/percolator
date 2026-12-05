@@ -89,6 +89,8 @@ public enum CLICommand: Sendable, Equatable {
     case simExpire(SimAPI.ExpireRequest, api: Int?)
     /// `sim import --json [--api N] --from STORE --inside P…`: another store's registry entries for these checkouts.
     case simImport(from: String, inside: [String], api: Int?)
+    /// `derived-data delete --json [--api N] (--inside P | --gone)` (#1221).
+    case derivedDataDelete(DerivedDataAPI.Target, api: Int?)
     case version
     /// `xcslot shim <tool> -- args…`: what the PATH shims exec; queues or passes through per `ShimPlan`.
     case shim(tool: ShimTool, arguments: [String])
@@ -140,6 +142,7 @@ public enum CLIParse {
                xcslot sim delete --json [--api N] (--udid U… | --inside P | --gone)
                xcslot sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]
                xcslot sim import --json [--api N] --from STORE --inside P…
+               xcslot derived-data delete --json [--api N] (--inside P | --gone)   DerivedData of removed checkouts
                xcslot shims install|uninstall|status [<dir>] [--json [--api N]] | shims path
                xcslot xcode list [--json [--api N]]                   installed Xcodes
                xcslot vm test <xcodebuild args…>     run Mac tests in a throwaway Tart VM
@@ -190,6 +193,7 @@ public enum CLIParse {
             guard json else { throw UsageError("timelines: needs --json") }
             return .timelines(api: api)
         case "sim": return try parseSim(&rest)
+        case "derived-data": return try parseDerivedData(&rest)
         case "shim": return try parseShim(&rest)
         case "shim-supports": return try parseShimSupports(&rest)
         case "shims": return try parseShims(&rest)
@@ -650,6 +654,27 @@ public enum CLIParse {
             guard !inside.isEmpty else { throw UsageError("sim import: missing --inside") }
             return .simImport(from: from, inside: inside, api: api)
         default: throw UsageError("sim: unknown subcommand '\(sub)'")
+        }
+    }
+
+    static func parseDerivedData(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let sub = rest.next() else { throw UsageError("derived-data: missing delete") }
+        guard sub == "delete" else { throw UsageError("derived-data: unknown subcommand '\(sub)'") }
+        var json = false, api: Int?, inside: String?, gone = false
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("derived-data delete", &rest)
+            case "--inside": inside = try rest.value(for: arg)
+            case "--gone": gone = true
+            default: throw UsageError("derived-data delete: unexpected argument '\(arg)'")
+            }
+        }
+        guard json else { throw UsageError("derived-data delete: needs --json") }
+        switch (inside, gone) {
+        case (let inside?, false) where !inside.isEmpty: return .derivedDataDelete(.inside(inside), api: api)
+        case (nil, true): return .derivedDataDelete(.gone, api: api)
+        default: throw UsageError("derived-data delete: give one of --inside or --gone")
         }
     }
 

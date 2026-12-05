@@ -33,6 +33,8 @@ public struct SlotStore: Sendable {
 
     public var sims: SimRegistry { SimRegistry(root: root) }
 
+    public var derivedData: DerivedDataRegistry { DerivedDataRegistry(root: root) }
+
     public var devices: DeviceStore { DeviceStore(root: root) }
 
     /// `<root>/config.json` (machine-wide pool budgets).

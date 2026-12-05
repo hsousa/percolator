@@ -345,4 +345,28 @@ import Testing
             #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
         }
     }
+
+    // MARK: derived-data (#1221)
+
+    @Test func theDerivedDataDocumentIsPinnedAndDecodesLeniently() throws {
+        let changes = SlotsDerivedDataChanges(deleted: ["/dd/A"], failed: [.init(folder: "/dd/B", message: "m")])
+        #expect(try SlotsAPI.line(changes) == #"{"api":1,"deleted":["/dd/A"],"failed":[{"folder":"/dd/B","message":"m"}],"kind":"derivedDataChanges"}"#)
+        func decode(_ text: String) -> SlotsSimReply<SlotsDerivedDataChanges> { .decode(Data(text.utf8), kind: SlotsDerivedDataChanges.kind) }
+        #expect(decode(try SlotsAPI.line(changes)) == .value(changes))
+        #expect(decode(#"{"api":1,"kind":"derivedDataChanges","deleted":["/a",3],"failed":[{"folder":"/b"},{}],"new":true}"#)
+            == .value(SlotsDerivedDataChanges(deleted: ["/a"], failed: [.init(folder: "/b", message: "")])))
+        #expect(decode(#"{"api":1,"kind":"simChanges"}"#) == .malformed)
+    }
+
+    @Test func theDerivedDataVerbsParse() throws {
+        func parse(_ args: [String]) throws -> CLICommand { try CLIParse.parse(["derived-data"] + args, environment: [:]) }
+        #expect(try parse(["delete", "--json", "--inside", "/w"]) == .derivedDataDelete(.inside("/w"), api: nil))
+        #expect(try parse(["delete", "--json", "--gone", "--api", "1"]) == .derivedDataDelete(.gone, api: 1))
+        for bad: [String] in [
+            [], ["list"], ["delete", "--gone"], ["delete", "--json"], ["delete", "--json", "--gone", "--inside", "/w"],
+            ["delete", "--json", "--inside", ""], ["delete", "--json", "--gone", "--udid", "A"],
+        ] {
+            #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
+        }
+    }
 }

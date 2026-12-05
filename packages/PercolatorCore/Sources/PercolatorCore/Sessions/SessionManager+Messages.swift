@@ -6,7 +6,8 @@ private let messageLogger = Logger(subsystem: "dev.percolator.daemon", category:
 
 /// Session messages (#701, ADR 0012): `session.list` shows every live session on the host as metadata; `session.send` hands
 /// text to another live session on the same host, delivered as a turn on its agent (`TurnKind.sessionMessage`: an
-/// info-notice row naming the sender, framed as information, never the person's message). Messages wait in memory per
+/// info-notice row naming the sender; the prompt frames it as work the person delegated through that session, ADR 0043,
+/// never as the person's own message). Messages wait in memory per
 /// recipient (lost with the daemon), batched while it runs and delivered once a turn settles successfully, like child events.
 /// The hop guard holds a message for the person (`session.messageHeld`) when its chain is too deep or its sender too chatty.
 extension SessionManager {

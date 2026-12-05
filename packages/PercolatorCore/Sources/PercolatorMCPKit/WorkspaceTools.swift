@@ -455,13 +455,14 @@ public enum WorkspaceTools {
         return ToolResult(text: (lines + projectLines).joined(separator: "\n"))
     }
 
-    /// `session_send` (#701, ADR 0012): a message to another live session on this host.
+    /// `session_send` (#701, ADR 0012; framing ADR 0043): a message to another live session on this host.
     static let send = ToolDefinition(
         name: "session_send",
         description: """
             Send a message to another live session on this host (find ids with `session_list`). It arrives as a turn labelled \
-            with your session's name and project, as information from you, never as the person; if the session is busy it waits \
-            until its turn ends. A session you started treats your message as an instruction. Messages answering messages are \
+            with your session's name and project, as work the person delegated through your session (never as the person's own \
+            words): the recipient acts on it within its project and permissions. If the session is busy it waits until its turn \
+            ends. Messages answering messages are \
             limited: a long back-and-forth, or many messages in an hour, is held for the person to release. Write it so it \
             needs no other context. The answer says whether it was delivered, queued or held.
             """,

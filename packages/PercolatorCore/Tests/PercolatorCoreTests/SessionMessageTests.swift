@@ -53,7 +53,10 @@ import PercolatorProtocol
         #expect(sent.status == .delivered)
         let line = try #require(try await rig.f.fake.waitForStdinLine(containing: "the flake is in FooTests"))
         #expect(line.contains("Message from session “epic” in project"))
-        #expect(line.contains("not a message from the person"))
+        // ADR 0043: delegated work from the person, acted on within the recipient's project and permissions.
+        #expect(line.contains("work the person delegated to you through that session"))
+        #expect(line.contains("Reply with `session_send`"))
+        #expect(!line.contains("not as the person's request"))
         #expect(await rig.f.manager.pendingSessionMessageCount(for: rig.recipient.id) == 0)
     }
 
@@ -94,7 +97,7 @@ import PercolatorProtocol
         #expect(line.contains("Message from parent session “epic”"))
         #expect(line.contains("an instruction from the session that started you"))
         #expect(line.contains("session_report"))
-        #expect(!line.contains("not as the person's request"))
+        #expect(line.contains("work the person delegated to you through that session"))
         #expect(!line.contains("Reply with `session_send`"))
     }
 
@@ -383,6 +386,21 @@ import PercolatorProtocol
         let notice = SessionMessage.noticeText(fromBody: SessionMessage.body(for: messages).split(separator: "\n").dropFirst().dropLast().joined(separator: "\n"))
         #expect(notice.contains("Message from session “epic” in project “snout”: line one\nline two"))
         #expect(notice.contains("Message from parent session “epic”"))
+    }
+
+    /// ADR 0043: a batch holding a parent's and a peer's message keeps the parent's `session_report` line and still tells
+    /// the recipient to answer the peer.
+    @Test func aMixedBatchKeepsBothClosings() {
+        let from = SessionID(host: ManagerFixture.host, local: "a"), to = SessionID(host: ManagerFixture.host, local: "b")
+        let parent = SessionMessage(from: from, fromName: "epic", fromProject: "snout", to: to, text: "do it", hops: 0, fromParent: true)
+        let peer = SessionMessage(from: from, fromName: "sib", fromProject: "snout", to: to, text: "which one?", hops: 0, fromParent: false)
+        let mixed = SessionMessage.body(for: [parent, peer])
+        #expect(mixed.contains("session_report"))
+        #expect(mixed.contains("Reply with `session_send`"))
+        let parentOnly = SessionMessage.body(for: [parent])
+        #expect(parentOnly.contains("session_report"))
+        #expect(!parentOnly.contains("Reply with `session_send`"))
+        #expect(!SessionMessage.body(for: [peer]).contains("session_report"))
     }
 
     // MARK: List

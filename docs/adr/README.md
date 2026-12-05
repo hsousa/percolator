@@ -15,7 +15,7 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0009](0009-own-markdown-renderer.md) Render agent Markdown ourselves on SwiftUI Text (#376)
 - [0010](0010-prose-rows-for-lists-and-quotes.md) Lists and quotes are rows, each its own Text (#555)
 - [0011](0011-checked-in-xcode-json-projects.md) Checked-in Xcode JSON projects replace XcodeGen (#574)
-- [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697); consent superseded by 0032
+- [0012](0012-agents-create-and-message-sessions.md) Agents create, message and manage sessions (#697); consent superseded by 0032; peer message framing superseded by 0043
 - [0013](0013-xcslot-per-job-timeline.md) xcslot per-job timeline: store files written by xcslot, streamed by the daemon (#609)
 - [0014](0014-custom-drawn-transcript-rows.md) Transcript rows are CoreText layouts built off main, drawn by thin cells (#729)
 - [0015](0015-worktree-pool.md) Pool and reuse worktrees in stable slots (#748)
@@ -38,10 +38,12 @@ Only for hard-to-reverse decisions (wire format, persisted schema, security mode
 - [0032](0032-spawn-consent-is-a-declared-plan.md) Spawn consent is a declared plan, approved asynchronously; ask|allow policy per host/project/session grant; live-children cap (#1031)
 - [0033](0033-ios-push-through-shared-relay.md) iOS push through one shared end-to-end encrypted relay (push.butitworks.com, own repo); per-host phone keys; push only while away from every Mac (#1123)
 - [0034](0034-cross-project-spawns-follow-the-target-project.md) Agents may spawn into another added project; its consent follows the target project's planApproval, session grants cover only the own project; amends 0032 (#1132)
-- [0035](0035-claude-pre-allows-daemon-gated-tools.md) Claude launches pre-allow `session_create`/`session_plan`; the daemon's plan policy and card are the only gate (#1114)
+- [0035](0035-claude-pre-allows-daemon-gated-tools.md) Claude launches pre-allow `session_create`/`session_plan`; the daemon's plan policy and card are the only gate (#1114); superseded by 0042
 - [0036](0036-protocol-compatibility-window.md) Peers accept a window of protocol versions (`current` + `minimumPeer`, `ProtocolFeature` gates, shims, 90-day floor); Mac and iOS release independently; replaces exact match (#1142)
 - [0037](0037-agents-read-the-hosts-conversation-history.md) Agent tools search and read every session's conversation history on their host (live + archived), daemon-rendered capped excerpts; global `agent.historyAccess` host|project|off; supersedes 0012's no-transcript-reads (#1150)
 - [0038](0038-daemon-owned-editor-buffers.md) Editing files in the preview tab: daemon-owned buffers, sequenced OT ops (Protocol), autosave in place, person-only writes in the 0004 read scope with an outside-workspace unlock, native TextKit 2 (#385)
 - [0039](0039-agents-use-every-site-without-approval.md) Agents use every browser site without approval; no site gate, grants or `browser.publicSites`; host private-network isolation stays; supersedes 0024's approval, amends 0007 (#1240)
 - [0040](0040-restart-when-idle-lets-work-run.md) A restart when idle lets new work run unless asked to hold (wire 172 hold flag); the app restarts older daemons without holding; Mac toolbar pill, iOS notice; supersedes 0006's holding (#1248)
 - [0041](0041-beta-track.md) Beta track: `<app>/<v>-beta.<k>` prerelease tags from release commits on main, second baked feed `/beta/appcast.xml` (newest release incl. prereleases) behind a Settings opt-in, external TestFlight `Beta` group, finals built fresh or promoted from the newest beta (#1274)
+- [0042](0042-every-percolator-tool-is-pre-allowed.md) Every launch with Percolator's MCP server pre-allows all its tools (Claude `--allowedTools=mcp__<server>`, Codex `default_tools_approval_mode="approve"`); the daemon's `ToolScope` is the gate; supersedes 0035, amends 0037/0039 (#1289)
+- [0043](0043-session-messages-are-delegated-work.md) A `session_send` message from any session on the host is delegated work from the person, within the recipient's project and permission mode; labelled, hop guard and rate cap stay; supersedes 0012's peer framing (#1290)

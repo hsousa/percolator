@@ -27,9 +27,8 @@ public final class DaemonDatabase: Sendable {
         try makePrivate(url)
         let pool = try DatabasePool(path: url.path)
         do {
-            let unknown = try pool.read { db in
-                try migrator.appliedIdentifiers(db).subtracting(migrator.migrations).sorted()
-            }
+            let applied = try pool.read { try migrator.appliedIdentifiers($0) }
+            let unknown = applied.subtracting(migrator.migrations).sorted()
             guard unknown.isEmpty else { throw DaemonDatabaseError.newerSchema(unknownMigrations: unknown) }
             try migrator.migrate(pool)
         } catch {
@@ -37,8 +36,27 @@ public final class DaemonDatabase: Sendable {
             try? pool.close()
             throw error
         }
+        // Best effort: a vacuum that fails (a full disk) leaves a working, migrated file.
+        try? vacuumIfMostlyFree(pool)
         return DaemonDatabase(pool: pool)
     }
+
+    /// Gives free pages back when at least `vacuumFreeShare` of the file is free (a migration that rewrote rows, #1278,
+    /// or big deletes). Checked at every open, so a vacuum an exit cut short runs at the next one.
+    static func vacuumIfMostlyFree(_ pool: DatabasePool) throws {
+        let (free, pages) = try pool.read { db in
+            (try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0, try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0)
+        }
+        guard pages > 0, Double(free) >= Double(pages) * vacuumFreeShare else { return }
+        try pool.writeWithoutTransaction { db in
+            if try db.tableExists("search") { try db.execute(sql: "INSERT INTO search (search) VALUES ('optimize')") }
+            try db.execute(sql: "VACUUM")
+            // VACUUM in WAL mode writes the copy to the log: checkpoint so the file itself shrinks now.
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+        }
+    }
+
+    static let vacuumFreeShare = 0.25
 
     /// 0600, like the state files it replaced (#1003: devices, grants, accounts): creates a missing file with that mode
     /// and tightens an existing one and its companions. Anything that isn't a regular file is left for the open to refuse.

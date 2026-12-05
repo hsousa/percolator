@@ -61,7 +61,7 @@ enum ConversationRows {
         case .assistant(let message) where message.parentToolUseID == nil:
             let texts = message.blocks.compactMap { if case .text(let text) = $0 { text } else { nil } }
             let uses = message.blocks.compactMap { if case .toolUse(let use) = $0 { use } else { nil } }
-            let inputs = uses.flatMap { strings(in: $0.input) }
+            let inputs = uses.flatMap { strings(in: $0.input) }.filter { $0.unicodeScalars.count <= maxIndexedInputLength }
             return StoredSearchColumns(
                 text: texts.isEmpty ? nil : texts.joined(separator: "\n"),
                 toolNames: uses.isEmpty ? nil : uses.map(\.name).joined(separator: " "),
@@ -93,7 +93,26 @@ enum ConversationRows {
         }
     }
 
-    static func row(_ result: ToolResult) throws -> StoredToolResult {
+    /// Longest tool-input value `history.search` indexes (#1278, in Unicode scalars, as SQLite's `length` counts): paths,
+    /// commands and patterns, never file bodies. Migration `6-compact-conversations` applies the same cut in SQL.
+    static let maxIndexedInputLength = 200
+
+    /// What an aged-out result shows in place of its output (`ConversationLog.toolOutputRetention`).
+    static let agedOutText = "Output no longer kept (older than \(Int(ConversationLog.toolOutputRetention / 86_400)) days)."
+
+    /// The result payload with its output dropped: text replaced by `agedOutText`, pictures gone; the tool-use id,
+    /// `isError` and the person's question answers kept. Nil for a payload that doesn't decode (left as it is).
+    static func agedOut(_ payload: Data) -> Data? {
+        guard var stored = try? PercolatorJSON.decoder().decode(ResultPayload.self, from: payload) else { return nil }
+        stored.result.content = agedOutText
+        stored.result.truncated = false
+        stored.result.omittedBytes = nil
+        stored.result.images = nil
+        stored.images = nil
+        return try? encoder().encode(stored)
+    }
+
+    static func row(_ result: ToolResult, at time: Date) throws -> StoredToolResult {
         var bare = result
         bare.images = nil
         var refs: [ImageRef] = []
@@ -104,7 +123,7 @@ enum ConversationRows {
             blobs.append(StoredBlob(sha256: hash, mime: image.mimeType, data: image.data))
         }
         let payload = try encoder().encode(ResultPayload(result: bare, images: refs.isEmpty ? nil : refs))
-        return StoredToolResult(toolUseID: result.toolUseID, isError: result.isError, text: result.content, payload: payload, blobs: blobs)
+        return StoredToolResult(toolUseID: result.toolUseID, isError: result.isError, time: time, payload: payload, blobs: blobs)
     }
 
     /// The conversation's `items` and `toolResults` rebuilt from rows. An item that doesn't decode comes back as

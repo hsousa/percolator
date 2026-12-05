@@ -61,7 +61,7 @@ import Testing
             Self.row(0, "needle notice", kind: "notice"), Self.row(1, "needle result", kind: "turnResult"),
             Self.row(2, "needle exit", kind: "processExit"), Self.row(3, "needle prompt"),
         ])
-        try rig.store.write([.toolResult(StoredToolResult(toolUseID: "t1", isError: false, text: "needle output", payload: Data()))], to: "c1")
+        try rig.store.write([.toolResult(StoredToolResult(toolUseID: "t1", isError: false, payload: Data()))], to: "c1")
         #expect(try Self.texts(Self.find(rig, ["needle"])) == ["needle prompt"])
     }
 

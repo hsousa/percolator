@@ -235,7 +235,7 @@ import Testing
         let release = DispatchSemaphore(value: 0)
         defer { release.signal() }
         let log = ConversationLog.open(paths: PercolatorPaths(root: temp.url), owner: { _ in nil })
-        await log.startBackups(clock: ManualClock(), interval: .seconds(60)) { _, _, _ in
+        await log.startBackups(clock: ManualClock(), interval: .seconds(60)) { _, _, _, _ in
             events.withLock { $0.append("started") }
             // Bounded: a broken test never strands an I/O thread.
             _ = release.wait(timeout: .now() + 30)
@@ -261,7 +261,7 @@ import Testing
         let runs = Mutex(0)
         let clock = ManualClock()
         let log = ConversationLog.open(paths: PercolatorPaths(root: temp.url), owner: { _ in nil })
-        await log.startBackups(clock: clock, interval: .seconds(60)) { _, _, _ in runs.withLock { $0 += 1 } }
+        await log.startBackups(clock: clock, interval: .seconds(60)) { _, _, _, _ in runs.withLock { $0 += 1 } }
         await clock.waitForSleepers()
         #expect(runs.withLock { $0 } == 1)
         await log.shutdown()

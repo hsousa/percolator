@@ -7,7 +7,7 @@ The only GRDB importer (`internal import GRDB`); no Percolator types (ids are wi
 - One `DaemonDatabase` per daemon (`DaemonDatabaseOpening` in Core, shared by every store): never a second pool on the file.
 - File, WAL companions, copies 0600; `backups/` 0700.
 - JSON payload per entity is the only truth; columns only for what is queried; never a version field. Upserts `INSERT … ON CONFLICT(id) DO UPDATE`, never `INSERT OR REPLACE` (deletes first, which cascades). Writes that belong together share ONE `write { tx in … }`: all commit or none.
-- Core stores encode/decode payloads, call `write` synchronously from their actor's own serial queue (never the cooperative pool); undecodable rows skipped and left in place.
+- Core stores encode/decode payloads, call `write` synchronously from their actor's own serial queue (never the cooperative pool; exception: the backup loop's age-out on `BlockingIO`); undecodable rows skipped and left in place.
 - No readable database (nil or failed load): the Core store writes nothing (a replace would erase unread rows) and fails closed: no pairing, no account create.
 - Restored backup loses `device` rows, project trust (`trustedConfigHash`, `trustedLocalHash`, `trustedClaudeFiles`), `promptQueue` `resume`: a revocation must not return. A new access-granting table/field joins `forgetRevocableRows`.
 - A new table needs: migration, row methods + tests (`StateTablesTests` shape), Core store crash/transaction test, old files deleted at load.

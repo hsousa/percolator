@@ -1,3 +1,4 @@
+import Foundation
 internal import GRDB
 
 /// The numbered migrations, in order. Append only: a shipped migration is never edited, renamed or removed (`1-conversations`
@@ -10,7 +11,59 @@ enum Schema {
         migrator.registerMigration("3-state", migrate: state)
         migrator.registerMigration("4-agent-logs", migrate: agentLogs)
         migrator.registerMigration("5-drop-browser-grants", migrate: dropBrowserGrants)
+        migrator.registerMigration(compactConversationsID, migrate: compactConversations)
         return migrator
+    }
+
+    static let compactConversationsID = "6-compact-conversations"
+
+    /// Shrinks the conversation tables (#1278): tool output stored once (`toolResult.text` goes), payloads deflated
+    /// (`PayloadCoding`), only tool-input values of at most 200 characters indexed, and each result's write `time` (for
+    /// the age-out; nil once aged). The freed pages go at the open's vacuum (`DaemonDatabase.vacuumIfMostlyFree`).
+    private static func compactConversations(_ db: Database) throws {
+        // Reindex only when an indexed column changes: a payload rewrite (below, and every live rewrite) leaves the
+        // index alone.
+        try db.execute(sql: """
+            DROP TRIGGER search_update;
+            CREATE TRIGGER search_update AFTER UPDATE OF kind, text, toolNames, toolInputs ON item BEGIN
+                DELETE FROM search WHERE rowid = old.id;
+                INSERT INTO search (rowid, text, toolNames, toolInputs)
+                SELECT new.id, new.text, new.toolNames, new.toolInputs
+                WHERE new.kind IN ('user', 'assistant') AND coalesce(new.text, new.toolNames, new.toolInputs) IS NOT NULL;
+            END;
+            -- For the result times below only.
+            CREATE INDEX migration6_item_seq ON item(conversationID, seq);
+            """)
+        // The assistant payload's shape as of this migration (`ConversationRows.searchColumns`): string values of each
+        // tool use's input, keys sorted (payloads are written with sorted keys, so document order is key order).
+        try db.execute(sql: """
+            UPDATE item SET toolInputs = (
+                SELECT group_concat(input.value, char(10))
+                FROM json_each(item.payload, '$.value.blocks') AS block, json_tree(block.value, '$.value.input') AS input
+                WHERE json_extract(block.value, '$.type') = 'toolUse' AND input.type = 'text'
+                    AND length(input.value) BETWEEN 1 AND 200
+            )
+            WHERE kind = 'assistant' AND toolInputs IS NOT NULL AND json_valid(payload);
+
+            ALTER TABLE toolResult DROP COLUMN text;
+            ALTER TABLE toolResult ADD COLUMN time DOUBLE;
+            UPDATE toolResult SET time = coalesce(
+                (SELECT max(item.time) FROM item WHERE item.conversationID = toolResult.conversationID AND item.seq < toolResult.seq),
+                (SELECT startedAt FROM conversation WHERE conversation.id = toolResult.conversationID)
+            );
+            CREATE INDEX toolResult_time ON toolResult(time) WHERE time IS NOT NULL;
+            DROP INDEX migration6_item_seq;
+            """)
+        let deflate = DatabaseFunction("percolator_deflate", argumentCount: 1, pure: true) { values in
+            guard let data = Data.fromDatabaseValue(values[0]) else { return values[0] }
+            return try PayloadCoding.deflate(data)
+        }
+        db.add(function: deflate)
+        defer { db.remove(function: deflate) }
+        try db.execute(sql: """
+            UPDATE item SET payload = percolator_deflate(payload);
+            UPDATE toolResult SET payload = percolator_deflate(payload);
+            """)
     }
 
     /// Browser site approval is gone (#1240, ADR 0039): its saved Allow/Deny decisions go with it.

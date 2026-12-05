@@ -43,6 +43,8 @@ actor ConversationLog {
     private var warned: Set<AgentID> = []
     private var loop: Task<Void, Never>?
     private var backupLoop: Task<Void, Never>?
+    /// Set at `shutdown`: the maintenance pass under way stops its long work early.
+    private nonisolated let stopping = OSAllocatedUnfairLock(initialState: false)
 
     init(
         database: DaemonDatabase?, backups: URL?, problem: String?, owner: @escaping OwnerLookup,
@@ -136,6 +138,7 @@ actor ConversationLog {
         await sync()
         let backups = backupLoop
         backupLoop = nil
+        stopping.withLock { $0 = true }
         backups?.cancel()
         await backups?.value
     }
@@ -160,7 +163,7 @@ actor ConversationLog {
             }
         case let .toolResult(agent, result):
             guard let state = await state(for: agent) else { return }
-            await perform(for: agent) { try $0.write([.toolResult(try ConversationRows.row(result))], to: state.conversationID) }
+            await perform(for: agent) { try $0.write([.toolResult(try ConversationRows.row(result, at: now()))], to: state.conversationID) }
         case let .providerConversationID(agent, id):
             guard let state = await state(for: agent) else { return }
             await perform(for: agent) { try $0.setProviderConversationID(id, of: state.conversationID) }
@@ -399,24 +402,48 @@ actor ConversationLog {
 
     // MARK: Backups
 
-    /// One backup pass: `database` into the backup folder at `now`. Blocking: runs on `BlockingIO`.
-    typealias BackUp = @Sendable (_ database: DaemonDatabase, _ backups: URL, _ now: Date) throws -> Void
+    /// One maintenance pass: `database` into the backup folder at `now`; `stopping` turns true at shutdown (work that may
+    /// stop half-way checks it). Blocking: runs on `BlockingIO`.
+    typealias BackUp = @Sendable (_ database: DaemonDatabase, _ backups: URL, _ now: Date, _ stopping: @Sendable () -> Bool) throws -> Void
+
+    /// How long tool output is kept (#1278); older results keep their row and call, the output goes.
+    static let toolOutputRetention: TimeInterval = 30 * 24 * 60 * 60
+
+    /// The hourly pass: ages out tool output past `toolOutputRetention` (stops between chunks at shutdown), then backs
+    /// up when due (a smaller copy); no backup once stopping.
+    static let maintain: BackUp = { database, backups, now, stopping in
+        do {
+            let aged = try ConversationStore(database).ageOutToolResults(
+                writtenBefore: now.addingTimeInterval(-toolOutputRetention), stop: stopping, replace: ConversationRows.agedOut
+            )
+            if aged > 0 { logger.log("Aged out the output of \(aged, privacy: .public) tool results") }
+        } catch {
+            // Never in the way of the backup.
+            logger.error("Tool output age-out failed: \(error.localizedDescription, privacy: .public)")
+        }
+        guard !stopping() else { return }
+        try backUpWhenDue(database, backups, now, stopping)
+    }
 
     /// Backs up when the newest backup is a day old, rotating out the oldest.
-    static let backUpWhenDue: BackUp = { database, backups, now in
+    static let backUpWhenDue: BackUp = { database, backups, now, _ in
         guard BackupRotation.isDue(in: backups, now: now) else { return }
         _ = try BackupRotation.backUp(database, into: backups, now: now)
     }
 
-    /// Runs `backUp` (default: whenever the newest is a day old) every `interval` on `clock`, until `shutdown`.
-    func startBackups(clock: any Clock<Duration>, interval: Duration = .seconds(3600), backUp: @escaping BackUp = backUpWhenDue) {
+    /// Runs `backUp` (default `maintain`: age-out, then a backup whenever the newest is a day old) every `interval` on
+    /// `clock`, until `shutdown`.
+    func startBackups(clock: any Clock<Duration>, interval: Duration = .seconds(3600), backUp: @escaping BackUp = maintain) {
         guard backupLoop == nil, let database, let backups else { return }
         let now = now
+        let stopping = stopping
         backupLoop = Task {
             while !Task.isCancelled {
                 // Run to completion even when cancelled (#1054): `shutdown` awaits this loop, so a stopped daemon's
-                // `.partial` is renamed or removed before the home's lock goes.
-                let result = await BlockingIO.runToCompletion { Result { try backUp(database, backups, now()) } }
+                // `.partial` is renamed or removed before the home's lock goes. Long work checks `stopping` instead.
+                let result = await BlockingIO.runToCompletion {
+                    Result { try backUp(database, backups, now()) { stopping.withLock { $0 } } }
+                }
                 if case .failure(let error) = result {
                     Self.logger.error("Database backup failed: \(error.localizedDescription, privacy: .public)")
                 }

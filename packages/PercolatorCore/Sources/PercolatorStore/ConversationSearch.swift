@@ -112,7 +112,7 @@ extension ConversationStore {
                 guard let end = rows.last else { return }
                 last = end["id"]
                 for row in rows {
-                    let columns = derive(row["kind"], row["payload"])
+                    let columns = derive(row["kind"], PayloadCoding.inflate(row["payload"]))
                     try db.execute(
                         sql: "UPDATE item SET text = ?, toolNames = ?, toolInputs = ? WHERE id = ?",
                         arguments: [columns.text, columns.toolNames, columns.toolInputs, row["id"] as Int64]

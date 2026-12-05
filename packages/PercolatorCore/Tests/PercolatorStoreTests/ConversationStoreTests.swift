@@ -72,7 +72,7 @@ import Testing
         _ = try rig.store.openConversation(for: Self.owner, newID: "c1", at: Self.start)
         try rig.store.write([.item(Self.item(0, "hello")), .item(Self.item(1, "partial", kind: "assistant", messageID: "m1"))], to: "c1")
         try rig.store.write([
-            .toolResult(StoredToolResult(toolUseID: "t1", isError: false, text: "out", payload: Data("r".utf8))),
+            .toolResult(StoredToolResult(toolUseID: "t1", isError: false, payload: Data("r".utf8))),
             .item(Self.item(1, "complete", kind: "assistant", messageID: "m1")),
             .item(Self.item(2, "next")),
         ], to: "c1")

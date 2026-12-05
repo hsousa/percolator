@@ -1,0 +1,1 @@
+FIXED: History takes about a third of the disk it did; tool output older than 30 days is no longer kept. (#1278)

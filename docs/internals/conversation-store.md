@@ -24,15 +24,17 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 2. Migrations: an applied id this build doesn't know -> `newerSchema`: the daemon runs without a database (file untouched).
 3. `Daemon` opens it once (`DaemonDatabaseOpening`, never throws) and shares it with `StateStore` (#1001: memory only without it); `ConversationLog(opened:)`: no database or a recovery -> a `problem` text said once per agent (warning `AgentNotice`, published into the hub, so a restored database saves it like any notice).
 
-## Schema (migration `1-conversations`)
+## Schema (migrations `1-conversations`, `6-compact-conversations`)
 
 - `conversation(id TEXT PK, agentID, sessionID, projectID, provider, providerConversationID?, parentID? -> conversation ON DELETE SET NULL, cutPosition?, startedAt, endedAt?, info?)`; `info` = the last `AgentSessionInfo` JSON. `info` (#869) and the search index (#870) were edited into migration 1 in place, before any database was in use (the epic ships as one): a dev `daemon.sqlite` from before needs deleting once. Later changes are new migrations. Unique `(provider, providerConversationID)` when set (a clash is ignored: `UPDATE OR IGNORE`); unique open conversation per agent (`endedAt IS NULL`).
 - `item(id INTEGER PK, conversationID -> CASCADE, position, seq, kind, time?, messageID?, text?, toolNames?, toolInputs?, payload)`, unique `(conversationID, position)`.
-- `toolResult(id INTEGER PK, conversationID -> CASCADE, toolUseID, seq, isError, text?, payload)`, unique `(conversationID, toolUseID)`.
+- `toolResult(id INTEGER PK, conversationID -> CASCADE, toolUseID, seq, isError, payload, time?)`, unique `(conversationID, toolUseID)`; `time` = when written (the log's clock), nil once aged out; partial index on it.
 - `blob(sha256 PK, mime, data)`; `blobRef(resultID -> toolResult CASCADE, sha256 -> blob)`. A blob goes when no ref is left (checked on conversation deletes and on a result rewrite that drops one).
+- `payload` (both tables) is stored raw DEFLATE (`PayloadCoding`, `NSData` `.zlib`); `ConversationStore` deflates on write and inflates on read, callers see plain JSON; bytes that don't inflate read as empty (row skipped as undecodable, left in place). Byte budgets count plain bytes. Fork copies the stored bytes.
 - `payload` = `ConversationItem` JSON (`PercolatorJSON`, sorted keys) / `ConversationRows.ResultPayload` (`ToolResult` without image bytes + `images: [{sha256, mimeType, width, height}]`). Everything else is derived, rebuildable from payloads (`ConversationLog.rebuildSearchIndex`, `user`/`assistant` rows only).
 - `seq` is per conversation, across items and results (daemon order); first seq 0; kept on rewrite and in fork copies.
 - Integer row ids are rowid aliases: `VACUUM` keeps them.
+- Migration 6 (#1278): recomputes `item.toolInputs` in SQL from the payload (tool-use input text values of 1-200 characters; the update trigger reindexes), drops `toolResult.text` (a second copy of the output, never read), adds `time` (newest item time with a lower seq, else the conversation's start), deflates every payload, and narrows `search_update` to `UPDATE OF kind, text, toolNames, toolInputs` (a payload-only rewrite never reindexes). Every `DaemonDatabase.open`, after migrations, vacuums when at least `vacuumFreeShare` (25%) of pages are free (FTS `optimize`, `VACUUM`, WAL checkpoint): so a vacuum an exit cut short runs next open; best effort, a failure (full disk) leaves the open working. Measured on a 385 MB / 8-day release copy: 144 MB.
 
 ## Write rule (`ConversationRecorder`)
 
@@ -51,7 +53,7 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 ## Search (#870, `history.search`)
 
 - `search` = FTS5 `trigram remove_diacritics 1` (substrings inside identifiers; terms need 3 characters), contentless with `contentless_delete=1`, rowid = `item.id`, columns `text`, `toolNames`, `toolInputs`. Triggers on `item` insert/update/delete keep it (rewrites, fork copies, cascades), for `user`/`assistant` rows with a non-null column.
-- What is searchable is decided by `ConversationRows.searchColumns`: top-level prompts, reply text, tool names, the string values of tool inputs; nil for subagent items. Tool output, notices and results are never indexed. A change there needs the migration that adds it to rebuild the index.
+- What is searchable is decided by `ConversationRows.searchColumns`: top-level prompts, reply text, tool names, the string values of tool inputs of at most `maxIndexedInputLength` (200) Unicode scalars (paths, commands, patterns; never file bodies); nil for subagent items. Tool output, notices and results are never indexed. A change there needs the migration that adds it to rebuild the index.
 - Query: whitespace/control-separated terms, each a quoted FTS5 string (no query syntax), ANDed; 1-2 character terms only filter (`instr`, ASCII case), alone they match nothing. Order `bm25(10, 4, 1)`, then newest. Cursor `<offset>.<newest item id of page 1>`: newer rows are left out, but they still shift bm25 statistics, so a later page can repeat or miss a hit (clients drop repeats by conversation + position). Fork copies are separate hits; archived and cleared conversations are searched.
 - Hit `position` = ordinal (as in Reads); `current` false (cleared conversation) = `agent.history` can't page it. Role `tool` = no long term in the reply's own text. Snippet <= 160 characters on one line, ranges UTF-16.
 - `ConversationLog.search` syncs, then reads on `HistorySearcher` (never on the log actor): one search at a time, so searches can't take every pool reader (default 5) the log's synchronous reads need. The newest item of a running turn isn't written yet. No database -> `invalidRequest`. No topic gate; each host searches its own store. Tools: `RequestHandler.toolHistory` (ADR 0037) before `allows`: `agent.historyAccess` `host` = everything, `project` = forced to / checked against the caller's project (a read checks the found conversation's owner), `off` = `permissionDenied`; another host's id = denied. Hits and pages carry `sessionName`/`projectName`/`archived` (`RequestHandler.named`, person and tool).
@@ -68,6 +70,10 @@ ADR 0026 (one daemon database), ADR 0028 (schema). Code: `PercolatorStore` (`Dae
 ## Tool output cut
 
 `ProviderText.toolOutput`: past `ToolResult.maxContentLength` (32 768) characters, head 16 384 + `\n… [N bytes omitted] …\n` + tail 16 384; `ToolResult.omittedBytes` = N (UTF-8 bytes, protocol 143). Claude and Codex results both go through `ProviderText.toolResult`.
+
+## Retention (#1278)
+
+`ConversationLog.maintain` (the backup loop's hourly pass, before the backup) ages out tool results with `time` older than `toolOutputRetention` (30 days): `ConversationStore.ageOutToolResults` (chunks of 200, one transaction each; stops between chunks once `shutdown` sets the loop's stop flag, and a stopping pass takes no backup) rewrites the payload via `ConversationRows.agedOut` (content = `agedOutText`, no pictures, `truncated`/`omittedBytes` cleared; `isError`, question answers kept), sets `time` nil, drops its blob refs and orphaned blobs. A payload that doesn't decode stays (offered again). A later rewrite of the result starts its time over. Items (prompts, replies, tool calls) are never aged. An age-out failure is logged and never stops the backup.
 
 ## Disk usage
 

@@ -92,19 +92,20 @@ public struct StoredToolResult: Sendable, Hashable {
     public var toolUseID: String
     public var seq: Int
     public var isError: Bool
-    public var text: String?
+    /// When it was written; nil once its output is aged out (`ageOutToolResults`), or never known.
+    public var time: Date?
     public var payload: Data
     public var blobs: [StoredBlob]
     public var blobHashes: [String]
 
     public init(
-        toolUseID: String, seq: Int = 0, isError: Bool, text: String? = nil, payload: Data, blobs: [StoredBlob] = [],
+        toolUseID: String, seq: Int = 0, isError: Bool, time: Date? = nil, payload: Data, blobs: [StoredBlob] = [],
         blobHashes: [String] = []
     ) {
         self.toolUseID = toolUseID
         self.seq = seq
         self.isError = isError
-        self.text = text
+        self.time = time
         self.payload = payload
         self.blobs = blobs
         self.blobHashes = blobHashes
@@ -386,8 +387,8 @@ public struct ConversationStore: Sendable {
             for row in results {
                 let oldID: Int64 = row["id"]
                 try db.execute(sql: """
-                    INSERT INTO toolResult (conversationID, toolUseID, seq, isError, text, payload) VALUES (?, ?, ?, ?, ?, ?)
-                    """, arguments: [forked.id, row["toolUseID"], row["seq"], row["isError"], row["text"], row["payload"]])
+                    INSERT INTO toolResult (conversationID, toolUseID, seq, isError, time, payload) VALUES (?, ?, ?, ?, ?, ?)
+                    """, arguments: [forked.id, row["toolUseID"], row["seq"], row["isError"], row["time"], row["payload"]])
                 let newID = db.lastInsertedRowID
                 try db.execute(
                     sql: "INSERT INTO blobRef (resultID, sha256) SELECT ?, sha256 FROM blobRef WHERE resultID = ?",
@@ -395,6 +396,44 @@ public struct ConversationStore: Sendable {
                 )
             }
         }
+    }
+
+    // MARK: Age-out
+
+    /// Replaces the output of every tool result written before `cutoff` with what `replace` makes of its payload (nil =
+    /// leave it, offered again next time) and drops its pictures; the row, its seq and `isError` stay. An aged row's
+    /// `time` goes nil, so it ages once; a later rewrite of it starts over. In chunks, one transaction each, so a long
+    /// history never holds the writer for long; `stop` true ends it between chunks (shutdown). Returns how many were aged.
+    public func ageOutToolResults(
+        writtenBefore cutoff: Date, stop: () -> Bool = { false }, replace: (Data) -> Data?
+    ) throws -> Int {
+        var aged = 0
+        var last: Int64 = 0
+        var done = false
+        while !done, !stop() {
+            let count: Int
+            (done, count, last) = try pool.write { db -> (Bool, Int, Int64) in
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT id, payload FROM toolResult WHERE time < ? AND id > ? ORDER BY id LIMIT 200
+                    """, arguments: [cutoff.timeIntervalSince1970, last])
+                guard let end = rows.last?["id"] as Int64? else { return (true, 0, last) }
+                var count = 0
+                for row in rows {
+                    let id: Int64 = row["id"]
+                    guard let payload = replace(PayloadCoding.inflate(row["payload"])) else { continue }
+                    try db.execute(
+                        sql: "UPDATE toolResult SET payload = ?, time = NULL WHERE id = ?", arguments: [try PayloadCoding.deflate(payload), id]
+                    )
+                    let hashes = try String.fetchAll(db, sql: "SELECT sha256 FROM blobRef WHERE resultID = ?", arguments: [id])
+                    try db.execute(sql: "DELETE FROM blobRef WHERE resultID = ?", arguments: [id])
+                    try Self.deleteUnreferenced(hashes, in: db)
+                    count += 1
+                }
+                return (false, count, end)
+            }
+            aged += count
+        }
+        return aged
     }
 
     // MARK: Deletes
@@ -457,7 +496,7 @@ public struct ConversationStore: Sendable {
         StoredItem(
             position: row["position"], seq: row["seq"], kind: row["kind"],
             time: (row["time"] as Double?).map(Date.init(timeIntervalSince1970:)), messageID: row["messageID"], text: row["text"],
-            toolNames: row["toolNames"], toolInputs: row["toolInputs"], payload: row["payload"]
+            toolNames: row["toolNames"], toolInputs: row["toolInputs"], payload: PayloadCoding.inflate(row["payload"])
         )
     }
 
@@ -470,7 +509,20 @@ public struct ConversationStore: Sendable {
     }
 
     private static func toolResult(_ row: Row) -> StoredToolResult {
-        StoredToolResult(toolUseID: row["toolUseID"], seq: row["seq"], isError: row["isError"], text: row["text"], payload: row["payload"])
+        StoredToolResult(
+            toolUseID: row["toolUseID"], seq: row["seq"], isError: row["isError"],
+            time: (row["time"] as Double?).map(Date.init(timeIntervalSince1970:)), payload: PayloadCoding.inflate(row["payload"])
+        )
+    }
+
+    /// Deletes the pictures among `hashes` no result references any more.
+    private static func deleteUnreferenced(_ hashes: [String], in db: Database) throws {
+        for hash in hashes {
+            try db.execute(
+                sql: "DELETE FROM blob WHERE sha256 = ? AND NOT EXISTS (SELECT 1 FROM blobRef WHERE blobRef.sha256 = ?)",
+                arguments: [hash, hash]
+            )
+        }
     }
 
     private static func maxSeq(of id: String, in db: Database) throws -> Int {
@@ -484,7 +536,8 @@ public struct ConversationStore: Sendable {
             db, sql: "SELECT seq FROM item WHERE conversationID = ? AND position = ?", arguments: [id, item.position]
         )
         let arguments: StatementArguments = [
-            item.kind, item.time?.timeIntervalSince1970, item.messageID, item.text, item.toolNames, item.toolInputs, item.payload,
+            item.kind, item.time?.timeIntervalSince1970, item.messageID, item.text, item.toolNames, item.toolInputs,
+            try PayloadCoding.deflate(item.payload),
         ]
         if existing != nil {
             try db.execute(sql: """
@@ -508,12 +561,13 @@ public struct ConversationStore: Sendable {
         }
         let rowID: Int64
         var dropped: [String] = []
+        let payload = try PayloadCoding.deflate(result.payload)
+        let time = result.time?.timeIntervalSince1970
         if let existing = try Int64.fetchOne(
             db, sql: "SELECT id FROM toolResult WHERE conversationID = ? AND toolUseID = ?", arguments: [id, result.toolUseID]
         ) {
             try db.execute(
-                sql: "UPDATE toolResult SET isError = ?, text = ?, payload = ? WHERE id = ?",
-                arguments: [result.isError, result.text, result.payload, existing]
+                sql: "UPDATE toolResult SET isError = ?, time = ?, payload = ? WHERE id = ?", arguments: [result.isError, time, payload, existing]
             )
             dropped = try String.fetchAll(db, sql: "SELECT sha256 FROM blobRef WHERE resultID = ?", arguments: [existing])
             try db.execute(sql: "DELETE FROM blobRef WHERE resultID = ?", arguments: [existing])
@@ -521,20 +575,15 @@ public struct ConversationStore: Sendable {
         } else {
             seq += 1
             try db.execute(sql: """
-                INSERT INTO toolResult (conversationID, toolUseID, seq, isError, text, payload) VALUES (?, ?, ?, ?, ?, ?)
-                """, arguments: [id, result.toolUseID, seq, result.isError, result.text, result.payload])
+                INSERT INTO toolResult (conversationID, toolUseID, seq, isError, time, payload) VALUES (?, ?, ?, ?, ?, ?)
+                """, arguments: [id, result.toolUseID, seq, result.isError, time, payload])
             rowID = db.lastInsertedRowID
         }
         for hash in Set(result.blobs.map(\.sha256)).sorted() {
             try db.execute(sql: "INSERT OR IGNORE INTO blobRef (resultID, sha256) VALUES (?, ?)", arguments: [rowID, hash])
         }
         // A rewrite may have dropped a picture only this result held.
-        for hash in dropped {
-            try db.execute(
-                sql: "DELETE FROM blob WHERE sha256 = ? AND NOT EXISTS (SELECT 1 FROM blobRef WHERE blobRef.sha256 = ?)",
-                arguments: [hash, hash]
-            )
-        }
+        try deleteUnreferenced(dropped, in: db)
     }
 }
 

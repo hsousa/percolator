@@ -125,6 +125,7 @@ public final class Daemon: Sendable {
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
+    private let lowSpaceMonitorEnabled: Bool
     /// Internal for tests (subscriber counts).
     let slots: SlotMonitor
     /// Nil without a bundled `xcslot`.
@@ -203,19 +204,22 @@ public final class Daemon: Sendable {
     ///   - testProviders: Ids registered as Claude-backed `TestAliasProvider`s after Claude (`TestProviderSwitch.ids()`,
     ///     DEBUG executables only, for UI tests that need a second provider).
     ///   - simulators: Scripted `simctl`/worker (`SimulatorOverride.current()`, DEBUG executables only, for UI tests).
+    ///   - lowSpaceMonitor: Whether the low-space monitor (#803) watches the real disk: its periodic task and the check
+    ///     after each archive. Off unless asked for (#1149; the executable passes true), so a test daemon on a disk below
+    ///     the threshold never publishes `disk.lowSpaceState` or trashes its slots.
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
         gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorOverrides = .none
+        simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus, remoteAnyPort: remoteAnyPort,
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
-            deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot)
+            deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor
         )
     }
 
@@ -252,7 +256,8 @@ public final class Daemon: Sendable {
         /// Test seam: `xcslot sim` (#1060); nil = the bundled `xcslot` (`xcslotBinary`; none answers nothing).
         simulatorRegistry: (any SimulatorRegistry)? = nil,
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
-        browserApp: () -> URL? = { BrowserHostLocation.locate() }
+        browserApp: () -> URL? = { BrowserHostLocation.locate() },
+        lowSpaceMonitor: Bool = false
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -336,6 +341,7 @@ public final class Daemon: Sendable {
             cleaner: Self.makeCleaner(
                 environment: storeEnvironment, registry: simRegistry, simulators: simulators, uses: simulatorUses, store: store)
         )
+        await manager.setLowSpaceMonitorEnabled(lowSpaceMonitor)
         // Golden VM images in `disk.usage`/`disk.reclaim` (#1044), through the `xcslot` the shims exec.
         if let xcslotBinary { await manager.setVMImages(XcslotVMImages(binary: xcslotBinary, environment: base)) }
         await manager.setVMResultsKeepSetting { await base()["XCSLOT_VM_RESULTS_KEEP"] }
@@ -448,6 +454,7 @@ public final class Daemon: Sendable {
         self.diffs = diffs
         self.files = files
         self.gitStatusEnabled = gitStatus
+        self.lowSpaceMonitorEnabled = lowSpaceMonitor
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
@@ -998,7 +1005,7 @@ public final class Daemon: Sendable {
             #endif
             try unlessStopped { startAttachmentSweep() }
             try unlessStopped { startWorktreePoolSweep() }
-            try unlessStopped { startLowSpaceMonitor() }
+            if lowSpaceMonitorEnabled { try unlessStopped { startLowSpaceMonitor() } }
             try unlessStopped { startSimulatorIdleMonitor() }
             try unlessStopped { startSimulatorImport() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the

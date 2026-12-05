@@ -10,6 +10,7 @@ extension SessionManager {
     static let lowSpaceCheckInterval: Duration = .seconds(10 * 60)
 
     func setVolumeSpaceForTesting(_ reader: any VolumeSpaceReading) { volumeSpace = reader }
+    func setLowSpaceMonitorEnabled(_ enabled: Bool) { lowSpaceMonitorEnabled = enabled }
 
     /// A check every `lowSpaceCheckInterval` until cancelled (the Daemon owns the task).
     func runLowSpaceMonitor(clock: any Clock<Duration>) async {
@@ -23,7 +24,7 @@ extension SessionManager {
 
     /// Queues a check after the running one; one already queued and not started covers this request. Returns at once.
     func requestLowSpaceCheck() {
-        guard !lowSpaceCheckPending else { return }
+        guard lowSpaceMonitorEnabled, !lowSpaceCheckPending else { return }
         lowSpaceCheckPending = true
         let previous = lowSpaceCheck
         lowSpaceCheck = Task { [self] in

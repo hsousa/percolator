@@ -137,6 +137,24 @@ final class FakeVolumes: VolumeSpaceReading {
         ])
     }
 
+    /// A daemon without the monitor (#1149: test daemons) ignores the archive's check request: no volume read, nothing
+    /// trashed or published, whatever the disk's free space.
+    @Test func withTheMonitorOffAnArchivesCheckRequestDoesNothing() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let slots = try await freeSlots(r, [(r.snout, "a", 30)])
+        r.volumes.setFree(85, on: "/vol")
+        await r.manager.setLowSpaceMonitorEnabled(false)
+        let askedBefore = r.volumes.asked.count
+
+        await r.manager.requestLowSpaceCheck()
+        await r.manager.waitForLowSpaceChecks()
+
+        #expect(exists(slots[0]))
+        #expect(r.volumes.asked.count == askedBefore, "no volume read")
+        #expect(await r.f.store.lowSpaceVolumes.isEmpty)
+    }
+
     @Test func trashingStopsOnceAboveAndGoesOldestFirst() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }

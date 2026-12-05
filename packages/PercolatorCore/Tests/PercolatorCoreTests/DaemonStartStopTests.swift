@@ -21,7 +21,7 @@ import PercolatorProtocol
             let registry = ProcessGroupRegistry()
             let daemon = try await Daemon(
                 paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: registry,
-                ledger: ProcessGroupLedger(url: paths.processGroupsFile), heartbeatInterval: .milliseconds(20)
+                ledger: ProcessGroupLedger(url: paths.processGroupsFile), heartbeatInterval: .milliseconds(20), lowSpaceMonitor: true
             )
             return Rig(temp: temp, paths: paths, registry: registry, daemon: daemon)
         }
@@ -111,6 +111,22 @@ import PercolatorProtocol
         #expect(!rig.registry.isObservedForTesting)
         #expect(rig.daemon.timersForTesting.isEmpty)
         await rig.daemon.stop()
+    }
+
+    /// #1149: a test daemon never reads the real disk's free space (a low disk would publish `disk.lowSpaceState` and trash
+    /// its slots); only the executable turns the monitor on.
+    @Test(.timeLimit(.minutes(1)))
+    func aTestDaemonRunsNoLowSpaceMonitorByDefault() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let daemon = try await Daemon(
+            paths: PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory)), version: "test",
+            environment: StubClaude.environment
+        )
+        try await daemon.start()
+        #expect(!daemon.timersForTesting.contains("lowSpaceMonitor"))
+        #expect(daemon.timersForTesting.contains("worktreePoolSweep"), "the other timers still run")
+        await daemon.stop()
     }
 
     @Test(.timeLimit(.minutes(1)))

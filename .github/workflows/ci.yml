@@ -103,21 +103,6 @@ jobs:
           defaults write -g AppleShowScrollBars WhenScrolling
           echo "reduce motion: $(defaults read com.apple.universalaccess reduceMotion 2> /dev/null || echo unset)"
 
-      # Daemon tests read the real disk: below the low-space threshold (max(50 GB, 5% of the disk), Core
-      # Disk/AGENTS.md) their daemons publish `disk.lowSpaceState` and the tests see an event they don't expect (#1149).
-      - name: Free disk space
-        run: |
-          df -h /
-          # Real paths: the image's Xcode_27.x.app names are symlinks to the bundles.
-          keep=$(cd "$(xcode-select -p)/../.." && pwd -P)
-          for app in /Applications/Xcode*.app; do
-            [[ -L "$app" || "$(cd "$app" && pwd -P)" == "$keep" ]] || { echo "removing $app"; sudo rm -rf "$app"; }
-          done
-          # No lane boots a simulator (iOS builds target generic/platform=iOS).
-          xcrun simctl runtime delete all || true
-          df -h /
-          xcodebuild -version
-
       # Remote dependencies are pinned `exact:` in each Package.swift; every Package.resolved is committed (#1216).
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

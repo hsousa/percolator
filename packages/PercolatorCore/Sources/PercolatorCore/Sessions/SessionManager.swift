@@ -148,6 +148,8 @@ public actor SessionManager {
     /// Worktree paths of xcslot tickets held or queued (`SlotMonitor.ticketWorktrees`); nil reads the store as unusable
     /// (no sweep). Unset (tests) = no tickets.
     var ticketWorktrees: (@Sendable () async -> [TicketPlace]?)?
+    /// Whether the low-space monitor runs (#1149): off, an archive's check request does nothing (the Daemon's choice).
+    var lowSpaceMonitorEnabled = true
     /// Reads volume free space for the low-space monitor (#803, `+LowSpace`).
     var volumeSpace: any VolumeSpaceReading = SystemVolumeSpace()
     /// The host's golden VM images (#1044); nil without an `xcslot` beside the daemon.

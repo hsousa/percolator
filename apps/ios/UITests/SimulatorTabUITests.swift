@@ -1,6 +1,6 @@
 import XCTest
 
-/// The simulator tab on iOS (#294) against a fixture daemon running the fake simulator (`FixtureSimulator`): New Tab…
+/// The simulator tab on iOS (#294) against a fixture daemon running the fake simulator (`FixtureSimulator`): New Tab ▸
 /// opens one with no device, its picker chooses the booted iPhone, the shared surface shows it with its controls in the nav
 /// bar beside the title menu (#1264; a phone's pane: device chip + Screenshot, ⋯ = Home, Rotate, Controls…, Lock, zoom;
 /// all 44 pt, no in-pane bars, no frame toggle), and a screenshot shows the toast with Save… and nothing to reveal (iOS keeps no file of ours). The fake worker streams no frames, so touch over a remote lane is covered by `TouchGestureTrackerTests` and
@@ -21,12 +21,9 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         row.tap()
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
 
-        // New Tab… > Simulator: a tab with no device yet.
+        // New Tab ▸ Simulator: a tab with no device yet.
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let kind = element(app, "workspace.newTab.kind.simulator")
-        XCTAssertTrue(kind.waitForExistence(timeout: 5))
-        kind.tap()
+        openNewTab(app, "Simulator")
         XCTAssertTrue(element(app, "simulator-surface").waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(element(app, "workspace.placeholder").exists, "a simulator tab is no placeholder on iOS")
 
@@ -81,6 +78,39 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "simulator-toast").waitForNonExistence(timeout: 5))
     }
 
+    /// #1284: in a split's right half the simulator's controls trail in it (they sat right after its title: the half was
+    /// sized by the principal item's ideal width), ending with ◫ at the pane's edge. Before the split, the one pane's
+    /// controls and ◫ leave room for the title menu (a phone drops it when the trailing items are too wide).
+    func testASplitsSimulatorControlsTrailInTheirHalf() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
+        let app = launchApp(pairedWith: fixture)
+        let row = element(app, "session-row-feature")
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.tap()
+        XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
+        openTabsMenu(app)
+        openNewTab(app, "Simulator")
+        XCTAssertTrue(element(app, "simulator-surface").waitForExistence(timeout: 15), app.debugDescription)
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let toggle = element(app, "workspace.split.toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "workspace.tabs").exists, "◫ pushed out the title menu: \(app.debugDescription)")
+        toggle.tap()
+        let right = element(app, "workspace.split.right")
+        XCTAssertTrue(right.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(right.descendants(matching: .any)["simulator-surface"].waitForExistence(timeout: 10), app.debugDescription)
+
+        let chip = element(app, "simulator-device-button")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        let title = element(app, "workspace.tabs.right")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "◫ in the right half: \(app.debugDescription)")
+        XCTAssertGreaterThan(chip.frame.minX, title.frame.maxX, "controls over the title: \(title.frame) \(chip.frame)")
+        XCTAssertGreaterThan(toggle.frame.minX, chip.frame.maxX, "◫ ends the half: \(chip.frame) \(toggle.frame)")
+        XCTAssertLessThan(right.frame.maxX - toggle.frame.maxX, 40, "◫ at the pane's edge: \(right.frame) \(toggle.frame)")
+    }
+
     /// Full Screen (#1266) from the title menu: the device alone on black, no nav bar; the controls pill (Home, Rotate,
     /// Screenshot, ⋯, Exit) with the one-time hint; Exit leaves it with the same device shown in the pane. Entered again:
     /// no hint, the controls go after about 4 s.
@@ -92,11 +122,8 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         row.tap()
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
         openTabsMenu(app)
-        XCTAssertFalse(tabsMenuItem(app, "Full Screen").isEnabled, "the agent's pane has no full screen")
-        tabsMenuItem(app, "New Tab…").tap()
-        let kind = element(app, "workspace.newTab.kind.simulator")
-        XCTAssertTrue(kind.waitForExistence(timeout: 5))
-        kind.tap()
+        XCTAssertFalse(tabsMenuItem(app, "Full Screen").exists, "the agent's pane has no full screen")
+        openNewTab(app, "Simulator")
         let deviceButton = element(app, "simulator-device-button")
         XCTAssertTrue(deviceButton.waitForExistence(timeout: 15), app.debugDescription)
         deviceButton.tap()

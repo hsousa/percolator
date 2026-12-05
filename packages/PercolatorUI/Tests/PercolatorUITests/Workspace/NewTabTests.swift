@@ -14,10 +14,6 @@ import Testing
         #expect(NewTabKind.terminal.openingRegion(in: bare) == Surface.terminal(W.zsh).defaultRegion)
     }
 
-    @Test func theDefaultAreaIsSide() {
-        #expect(NewTabKind.defaultRegion == .side)
-    }
-
     @Test func diffAndFilesAreDisabledWhileOpenTerminalNever() {
         #expect(!NewTabKind.diff.isAvailable(in: W.full))
         #expect(!NewTabKind.files.isAvailable(in: W.full))

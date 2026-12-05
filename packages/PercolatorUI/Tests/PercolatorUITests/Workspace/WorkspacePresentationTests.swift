@@ -58,20 +58,21 @@ import Testing
         )
     }
 
-    // MARK: Sections
+    // MARK: Rows
 
-    @Test func sectionsFollowTheRegionsInOrderAndHideEmptyOnes() {
+    /// #1284: one flat list, no area names: main's tabs, then side's, then bottom's.
+    @Test func rowsListEveryTabInRegionOrderWithoutAreas() {
         let p = Self.presentation()
-        #expect(p.sections.map(\.region) == [.main, .side, .bottom])
-        #expect(p.sections[0].rows.map(\.surface) == [.agent(Self.core), .files])
-        #expect(p.sections[2].rows.map(\.title) == ["zsh", "dev server", "swift test"])
+        #expect(p.rows.map(\.surface) == [
+            .agent(Self.core), .files, .diff, .terminal(Self.zsh), .terminal(Self.dev), .terminal(Self.done),
+        ])
+        #expect(p.rows.suffix(3).map(\.title) == ["zsh", "dev server", "swift test"])
         let noSide = Self.presentation(SessionLayout(main: [.agent(Self.core)], bottom: [.terminal(Self.zsh)]))
-        #expect(noSide.sections.map(\.region) == [.main, .bottom])
+        #expect(noSide.rows.map(\.surface) == [.agent(Self.core), .terminal(Self.zsh)])
     }
 
-    @Test func rowsAndSectionsAreIdentifiedBySurfaceAndRegion() {
+    @Test func rowsAreIdentifiedBySurface() {
         let p = Self.presentation()
-        #expect(p.sections.map(\.id) == ["main", "side", "bottom"])
         #expect(p.row(for: .diff)?.id == Surface.diff.id)
         #expect(NewTabKind.allCases.map(\.id) == ["terminal", "diff", "files", "simulator", "browser"])
     }
@@ -80,7 +81,15 @@ import Testing
         var layout = Self.full
         layout.sideCollapsed = true
         layout.bottomCollapsed = true
-        #expect(Self.presentation(layout).sections.map(\.region) == [.main, .side, .bottom])
+        #expect(Self.presentation(layout).rows.count == 6)
+    }
+
+    /// #1284: New Tab ▸ lists only what it can open: an open Diff or Files is hidden (it's in the list above).
+    @Test func newTabListsTheKindsTheSessionCanOpen() {
+        #expect(Self.presentation().newTabKinds == [.terminal, .simulator, .browser])
+        #expect(Self.presentation(SessionLayout(main: [.agent(Self.core)])).newTabKinds == NewTabKind.allCases)
+        #expect(Self.presentation(SessionLayout(main: [.agent(Self.core)], side: [.files])).newTabKinds
+            == [.terminal, .diff, .simulator, .browser])
     }
 
     @Test func rowsCarryTheDiffStatAndAnExitedTerminal() {
@@ -112,9 +121,9 @@ import Testing
         #expect(p.row(for: unknown)?.title == "whiteboard")
     }
 
-    @Test func anEmptyLayoutHasNoSectionsAndShowsNothing() {
+    @Test func anEmptyLayoutHasNoRowsAndShowsNothing() {
         let p = Self.presentation(SessionLayout(main: []))
-        #expect(p.sections.isEmpty)
+        #expect(p.rows.isEmpty)
         #expect(p.isEmpty)
         #expect(p.single == nil)
         #expect(p.split == nil)
@@ -138,7 +147,7 @@ import Testing
 
     @Test func onePaneMarksOnlyTheShownTab() {
         let p = Self.presentation(focus: .diff)
-        #expect(p.sections.flatMap(\.rows).filter(\.isShown).map(\.surface) == [.diff])
+        #expect(p.rows.filter(\.isShown).map(\.surface) == [.diff])
         #expect(p.shown == [.diff])
         #expect(p.split == nil)
     }
@@ -189,12 +198,13 @@ import Testing
             == .init(left: .agent(Self.core), right: .files, rightFraction: 0.5))
     }
 
-    @Test func belowTheThresholdOnePaneUntilASplitIsStarted() {
+    /// #1284: ◫ is the only way into a split, so it shows wherever one fits, below the 900 pt default too.
+    @Test func belowTheThresholdOnePaneUntilTheToggleStartsASplit() {
         let landscape = Self.presentation(width: Self.phoneLandscape)
         #expect(landscape.split == nil)
         #expect(landscape.canSplit)
-        #expect(!landscape.showsSplitToggle)
-        let started = Self.presentation(split: landscape.splitStarting(with: .diff), width: Self.phoneLandscape)
+        #expect(landscape.showsSplitToggle)
+        let started = Self.presentation(split: landscape.splitToggled(), width: Self.phoneLandscape)
         #expect(started.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.5))
         // A portrait iPhone has no room: no split, even a stored one.
         let portrait = Self.presentation(split: SessionSplit(isShown: true), width: Self.narrow)
@@ -282,6 +292,13 @@ import Testing
         #expect(WorkspaceSplitGeometry.titleWidth(half: 80, controls: 100, gap: 6) == 0, "never negative")
     }
 
+    /// #1284: the one pane's title lines align leading once the system pushed the menu off the bar's centre.
+    @Test func aTitlePushedOffCentreAlignsLeading() {
+        #expect(WorkspaceSplitGeometry.titleIsCentered(midX: 233, barMidX: 233))
+        #expect(WorkspaceSplitGeometry.titleIsCentered(midX: 233.6, barMidX: 233), "rounding")
+        #expect(!WorkspaceSplitGeometry.titleIsCentered(midX: 85, barMidX: 233), "pushed leading by the controls")
+    }
+
     @Test func voiceOverAdjustsInStepsWithinTheMinimums() {
         #expect(WorkspaceSplitGeometry.adjusted(0.4, increment: true, width: 1000) == 0.5)
         #expect(abs(WorkspaceSplitGeometry.adjusted(0.4, increment: false, width: 1000) - 0.3) < 1e-9)
@@ -318,14 +335,6 @@ import Testing
         #expect(p.splitClosed() == SessionSplit(
             isShown: false, left: .agent(Self.core), right: .diff, rightFraction: 0.3, userClosed: true))
         #expect(Self.presentation().splitClosed() == nil)
-    }
-
-    @Test func splitWithListsTheTabsNotShownAndClearsTheClosedMark() {
-        let p = Self.presentation(focus: .files, split: SessionSplit(isShown: false, userClosed: true), width: Self.wide)
-        #expect(p.split == nil)
-        #expect(p.splitCandidates.map(\.surface) == [.agent(Self.core), .diff, .terminal(Self.zsh), .terminal(Self.dev), .terminal(Self.done)])
-        #expect(p.splitStarting(with: .diff) == SessionSplit(isShown: true, left: .files, right: .diff))
-        #expect(p.splitStarting(with: .files) == nil, "the shown tab")
     }
 
     @Test func aTabOpenedInsideASplitTakesTheRightHalf() {
@@ -497,9 +506,9 @@ import Testing
         #expect(closed.splitAfterRevealing(.diff) == nil)
         #expect(closed.unseen(afterRevealing: .diff, current: []) == [.diff])
         // Opening one by hand clears the mark: reveals split again.
-        let reopened = Self.presentation(split: closed.splitStarting(with: .files), width: Self.wide)
+        let reopened = Self.presentation(split: closed.splitToggled(), width: Self.wide)
         #expect(reopened.stored?.userClosed == false)
-        #expect(reopened.splitAfterRevealing(.diff)?.right == .diff)
+        #expect(reopened.splitAfterRevealing(.terminal(Self.zsh))?.right == .terminal(Self.zsh))
     }
 
     // MARK: Row actions
@@ -510,41 +519,12 @@ import Testing
         #expect(p.row(for: .diff)?.canClose == true)
     }
 
-    @Test func moveUpAndDownStayInTheRegionAndStopAtItsEdges() {
-        let p = Self.presentation()
-        let zsh = p.row(for: .terminal(Self.zsh))
-        let dev = p.row(for: .terminal(Self.dev))
-        let done = p.row(for: .terminal(Self.done))
-        #expect(zsh?.canMoveUp == false)
-        #expect(zsh?.canMoveDown == true)
-        #expect(done?.canMoveDown == false)
-        #expect(p.moveUpOps(.terminal(Self.dev)) == TabMove.ops(
-            moving: .terminal(Self.dev), to: .bottom, before: .terminal(Self.zsh), in: Self.full))
-        #expect(p.moveDownOps(.terminal(Self.zsh)) == TabMove.ops(
-            moving: .terminal(Self.zsh), to: .bottom, before: .terminal(Self.done), in: Self.full))
-        #expect(p.moveDownOps(.terminal(Self.dev)) == TabMove.ops(
-            moving: .terminal(Self.dev), to: .bottom, before: nil, in: Self.full))
-        #expect(!(p.moveDownOps(.terminal(Self.dev)).isEmpty))
-        #expect(dev?.canMoveUp == true)
-        #expect(p.moveUpOps(.terminal(Self.zsh)).isEmpty)
-    }
-
-    @Test func moveTargetsAreTheOtherRegions() {
-        let p = Self.presentation()
-        #expect(p.row(for: .diff)?.moveTargets == [.main, .bottom])
-        #expect(p.row(for: .files)?.moveTargets == [.side, .bottom])
-        #expect(p.moveOps(.diff, to: .main) == TabMove.ops(moving: .diff, to: .main, before: nil, in: Self.full))
-    }
-
-    /// #893: a retired Home tab from an older layout moves and closes like any other; nothing is pinned above it.
+    /// #893: a retired Home tab from an older layout is listed and closes like any other.
     @Test func aRetiredHomeTabIsOrdinary() {
         let home = Surface.unknown(kind: "home", id: nil)
         let p = Self.presentation(SessionLayout(main: [home, .agent(Self.core)]))
-        #expect(p.row(for: home)?.canMoveUp == false)
-        #expect(p.row(for: home)?.canMoveDown == true)
+        #expect(p.rows.map(\.surface) == [home, .agent(Self.core)])
         #expect(p.row(for: home)?.canClose == true)
-        #expect(p.row(for: home)?.moveTargets == [.side, .bottom])
-        #expect(p.row(for: .agent(Self.core))?.canMoveUp == true)
     }
 
     @Test func closeOpsCollapseAnEmptiedRegion() {

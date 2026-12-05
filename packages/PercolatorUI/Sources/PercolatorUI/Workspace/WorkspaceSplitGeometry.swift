@@ -83,6 +83,13 @@ public enum WorkspaceSplitGeometry {
         max(0, half - (controls > 0 ? controls + gap : 0))
     }
 
+    /// The one pane's title menu sits centred in its bar (#1284): the system moves the principal item leading when the
+    /// trailing controls leave no room (a folded Duo's simulator), and its two lines then align leading as a split
+    /// half's do. Within a point of the bar's centre (rounding), else leading.
+    public static func titleIsCentered(midX: Double, barMidX: Double) -> Bool {
+        abs(midX - barMidX) <= 1
+    }
+
     /// A VoiceOver step: increment grows the right half.
     public static func adjusted(_ fraction: Double, increment: Bool, width: Double) -> Double {
         clamped(clamped(fraction, width: width) + (increment ? accessibilityStep : -accessibilityStep), width: width)

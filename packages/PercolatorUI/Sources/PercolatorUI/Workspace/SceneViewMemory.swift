@@ -36,8 +36,6 @@ public final class WorkspaceViewState {
     public var unseen: Set<Surface> = []
     /// The side or bottom region picked last: the secondary column's (regular width).
     public var lastSecondary: LayoutRegion?
-    /// The New Tab sheet is up (the title menu's New Tab…, the empty state's button).
-    public var showsNewTab = false
     public var errorMessage: String?
     public var confirmingClose: TabCloseConfirmation?
     /// The window's review of the session's diff (#441: scope, Viewed, collapse, Wrap Lines); nil until its Diff tab shows.
@@ -51,6 +49,10 @@ public final class WorkspaceViewState {
     /// starts at the divider.
     public var titleAreaMinX = 0.0
     public var dividerX = 0.0
+    /// The detail's centre in window points, safe area included (#1284): where the nav bar centres the one pane's title.
+    public var detailMidX: Double?
+    /// Where the split's right pane ends (#1284): the right half of the title area ends there.
+    public var rightPaneMaxX = 0.0
     /// Each pane's nav-bar controls (#1264) as its surface published them, with the surface that did (the one pane is
     /// `.left`).
     private var paneBars: [SplitSide: (surface: Surface?, content: PaneBarContent)] = [:]
@@ -59,11 +61,13 @@ public final class WorkspaceViewState {
 
     /// `side`'s controls while it still shows the surface that published them; nil otherwise.
     public func paneBar(for side: SplitSide, showing surface: Surface?) -> PaneBarContent? {
-        paneBars[side].flatMap { $0.surface == surface ? $0.content : nil }
+        paneBars[side].flatMap { $0.surface != nil && $0.surface == surface ? $0.content : nil }
     }
 
-    public func setPaneBar(_ content: PaneBarContent?, for side: SplitSide, showing surface: Surface?) {
-        paneBars[side] = content.map { (surface, $0) }
+    /// Stores what `side`'s pane received, under the surface the controls name (`PaneBarContent.surface`; untagged ones
+    /// match no tab).
+    public func setPaneBar(_ content: PaneBarContent?, for side: SplitSide) {
+        paneBars[side] = content.map { ($0.surface, $0) }
     }
 
     /// Drops `side`'s controls, or every side's (the session left the window's workspace).

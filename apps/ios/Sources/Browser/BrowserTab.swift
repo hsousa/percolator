@@ -42,19 +42,22 @@ private struct BrowserTabContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
-                        keyboardShown: $keyboardShown, restartRequests: restartRequests,
-                        report: { errorMessage = $0 },
-                        onInput: { [capsule] input in capsule.update { $0.pageInput(input) } },
-                        drawsPage: !fullScreen)
-            .overlay(alignment: .bottom) {
-                // Full screen (#1266) has its own pill: the pane keeps its lease, draws neither page nor capsule.
-                if !fullScreen {
-                    BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
-                                      keyboardShown: $keyboardShown, report: { errorMessage = $0 },
-                                      restart: { restartRequests += 1 }, close: close)
-                }
+        ZStack(alignment: .bottom) {
+            // Edge to edge (#1284): the page runs under the home indicator, the capsule floats over it within the safe
+            // area. Only the symmetric letterbox of the host's viewport is left around it.
+            BrowserTabMedia(key: BrowserTabKey(session: session.id, tab: tabID), session: session, scope: scope,
+                            keyboardShown: $keyboardShown, restartRequests: restartRequests,
+                            report: { errorMessage = $0 },
+                            onInput: { [capsule] input in capsule.update { $0.pageInput(input) } },
+                            drawsPage: !fullScreen)
+                .ignoresSafeArea(.container, edges: .bottom)
+            // Full screen (#1266) has its own pill: the pane keeps its lease, draws neither page nor capsule.
+            if !fullScreen {
+                BrowserTabCapsule(tabID: tabID, session: session, scope: scope, capsule: capsule,
+                                  keyboardShown: $keyboardShown, report: { errorMessage = $0 },
+                                  restart: { restartRequests += 1 }, close: close)
             }
+        }
             .onChange(of: reduceMotion, initial: true) { _, reduce in capsule.animation = Motion.toggle(reduceMotion: reduce) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("browser-surface")

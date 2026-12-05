@@ -117,8 +117,13 @@ struct WorkspaceActions {
         }
     }
 
+    /// Opens a new tab of `kind` where `SessionLayout.openingRegion` puts it (#1284: iOS never picks an area) and shows it.
+    func open(_ kind: NewTabKind) async {
+        await open(kind, in: kind.openingRegion(in: layout))
+    }
+
     /// Opens a new tab of `kind` in `region` and shows it.
-    func open(_ kind: NewTabKind, in region: LayoutRegion) async {
+    private func open(_ kind: NewTabKind, in region: LayoutRegion) async {
         let before = layout
         if let surface = kind.surface {
             guard let updated = await apply(kind.openOps(in: region, layout: before)) else { return }

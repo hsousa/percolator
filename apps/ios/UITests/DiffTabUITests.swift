@@ -12,7 +12,7 @@ final class DiffTabUITests: PercolatorCompanionUITestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    /// Paired, the home session shown, its Diff tab opened from New Tab… and its cards loaded.
+    /// Paired, the home session shown, its Diff tab opened from New Tab ▸ and its cards loaded.
     private func openDiff() async throws -> XCUIApplication {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], changedFiles: Self.changed))
         let app = launchApp(pairedWith: fixture)
@@ -21,10 +21,7 @@ final class DiffTabUITests: PercolatorCompanionUITestCase {
         row.tap()
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let kind = element(app, "workspace.newTab.kind.diff")
-        XCTAssertTrue(kind.waitForExistence(timeout: 5))
-        kind.tap()
+        openNewTab(app, "Diff")
         XCTAssertTrue(element(app, "diff-cards").waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(element(app, "diff-card-Sources/File1.swift").waitForExistence(timeout: 20), app.debugDescription)
         return app

@@ -1,3 +1,4 @@
+import PercolatorProtocol
 import SwiftUI
 
 /// iOS pane controls in the nav bar (#1264): every control one size, each pane at most two glass groups.
@@ -39,6 +40,9 @@ public struct PaneBarContent: Equatable, @unchecked Sendable {
     public let view: AnyView
     /// The pane title's second line the surface asks for (a simulator's device); nil = the workspace's own.
     public let subtitle: String?
+    /// The tab whose surface published them (`View.paneBarSurface`, set inside that surface's own subtree): a pane shows
+    /// them only while it shows that tab (#1284: a leaving surface's controls can reach the pane after it switched).
+    public private(set) var surface: Surface?
 
     init<Key: Equatable>(id: AnyHashable, key: Key, subtitle: String? = nil, view: AnyView) {
         self.id = id
@@ -49,7 +53,14 @@ public struct PaneBarContent: Equatable, @unchecked Sendable {
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.subtitle == rhs.subtitle && lhs.sameKey(rhs.key)
+        lhs.id == rhs.id && lhs.subtitle == rhs.subtitle && lhs.surface == rhs.surface && lhs.sameKey(rhs.key)
+    }
+
+    /// The same controls, named as `surface`'s.
+    public func tagged(_ surface: Surface) -> PaneBarContent {
+        var tagged = self
+        tagged.surface = surface
+        return tagged
     }
 }
 
@@ -63,6 +74,12 @@ public struct PaneBarKey: PreferenceKey {
 }
 
 extension View {
+    /// Names the controls this tab's surface publishes as `surface`'s (#1284). Put it on the surface itself, never around
+    /// the pane: a parent's closure already names the pane's next tab while the leaving one still publishes.
+    public func paneBarSurface(_ surface: Surface) -> some View {
+        transformPreference(PaneBarKey.self) { $0 = $0?.tagged(surface) }
+    }
+
     /// Publishes this surface's nav-bar controls. `id` names the surface (another tab or device is a new id), `key`
     /// holds every value `content` shows; `subtitle` goes under the pane's title.
     func paneBar(

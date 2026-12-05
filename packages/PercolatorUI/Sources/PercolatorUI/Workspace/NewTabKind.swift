@@ -1,12 +1,10 @@
 import Foundation
 import PercolatorProtocol
 
-/// What the iOS New Tab page (#435) creates, and the ops that place it. More kinds join as their iOS surfaces land.
+/// What iOS's New Tab ▸ (#435, a title menu submenu since #1284) creates, and the ops that place it. More kinds join as
+/// their iOS surfaces land.
 public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
     case terminal, diff, files, simulator, browser
-
-    /// The area the page starts on.
-    public static let defaultRegion = LayoutRegion.side
 
     public var id: String { rawValue }
 
@@ -40,13 +38,13 @@ public enum NewTabKind: String, CaseIterable, Sendable, Identifiable {
         }
     }
 
-    /// A session holds one Diff and one Files tab: disabled while open. Terminals always.
+    /// A session holds one Diff and one Files tab: not offered while open. Terminals always.
     public func isAvailable(in layout: SessionLayout) -> Bool {
         guard let surface else { return true }
         return layout.region(of: surface) == nil
     }
 
-    /// Where it opens when no area was picked (#1082: palette rows, key commands): Diff/Files/Simulator/Browser per
+    /// Where it opens (#1082: palette rows, key commands; #1284: New Tab ▸, iOS never picks an area): Diff/Files/Simulator/Browser per
     /// `SessionLayout.openingRegion`; a terminal where `terminal.open` puts it.
     public func openingRegion(in layout: SessionLayout) -> LayoutRegion {
         // A new simulator tab: beside its siblings, else its kind's default (any id: it isn't in the layout yet).

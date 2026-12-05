@@ -1,6 +1,6 @@
 import XCTest
 
-/// The browser tab on iOS (#444) against a fixture daemon: New Tab… > Browser opens a blank tab as the remote viewer
+/// The browser tab on iOS (#444) against a fixture daemon: New Tab ▸ Browser opens a blank tab as the remote viewer
 /// (no placeholder) with its bottom capsule (#1265: expanded and focused, collapsing, every action under ⋯), which
 /// closes it. The fixture's daemon has no browser host sending
 /// frames, so the page video, touch and keys over it are covered by `BrowserTouchInputTests`, `BrowserTouchKeyboardTests`
@@ -18,12 +18,9 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         row.tap()
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
 
-        // New Tab… > Browser: a blank tab.
+        // New Tab ▸ Browser: a blank tab.
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let kind = element(app, "workspace.newTab.kind.browser")
-        XCTAssertTrue(kind.waitForExistence(timeout: 5))
-        kind.tap()
+        openNewTab(app, "Browser")
         XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(element(app, "workspace.placeholder").exists, "a browser tab is no placeholder on iOS")
 
@@ -92,10 +89,7 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         row.tap()
         XCTAssertTrue(element(app, "session.detail").waitForExistence(timeout: 10))
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let kind = element(app, "workspace.newTab.kind.browser")
-        XCTAssertTrue(kind.waitForExistence(timeout: 5))
-        kind.tap()
+        openNewTab(app, "Browser")
         XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
 
         openTabsMenu(app)

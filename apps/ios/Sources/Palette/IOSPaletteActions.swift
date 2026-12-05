@@ -75,7 +75,7 @@ import UIKit
             if let surface = kind.surface, layout.region(of: surface) != nil {
                 actions.show(surface)
             } else {
-                await actions.open(kind, in: kind.openingRegion(in: layout))
+                await actions.open(kind)
             }
         }
     }

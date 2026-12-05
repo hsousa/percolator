@@ -1,9 +1,10 @@
 import XCTest
 
-/// The session workspace (#435) against a fixture daemon: the title menu (#1262) names the pane shown and lists the daemon
-/// layout by area, New Tab… opens a tab where asked (Side by default), the agent tab shows its surface and the others
-/// their placeholder, and a tab closes through the daemon. A local split (#1263) starts from Split With and closes from
-/// its right half's menu, leaving the daemon layout as it was. No captions: the transcript runs under the nav bar.
+/// The session workspace (#435) against a fixture daemon: the title menu (#1262, trimmed in #1284) names the pane shown
+/// and lists the open tabs without area names, New Tab ▸ opens a tab where the layout's rule puts it, the agent tab shows
+/// its surface and the others their placeholder, and a tab closes through the daemon. A local split (#1263) starts from ◫
+/// and closes from a half's Show Alone, leaving the daemon layout as it was. No captions: the transcript runs under the
+/// nav bar.
 final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any)[id].firstMatch
@@ -32,50 +33,44 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertLessThan(transcript.frame.minY, title.frame.maxY, "the transcript stops under the bar", file: file, line: line)
     }
 
-    func testTheAgentTabShowsItsSurfaceAndIsListedInMain() async throws {
+    func testTheAgentTabShowsItsSurfaceAndTheMenuNamesNoArea() async throws {
         let app = try await openFeature()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         XCTAssertFalse(element(app, "workspace.placeholder").exists)
         assertTranscriptRunsUnderTheBar(app)
 
-        // The title names the agent's pane; its menu lists it under Main, then the pane commands.
+        // The title names the agent's pane; its menu lists the tabs flat, no area, Move or Full Screen (#1284).
         XCTAssertEqual(element(app, "workspace.tabs").label, "Tabs, Agent")
         openTabsMenu(app)
         XCTAssertTrue(tabsMenuItem(app, "Agent").exists, app.debugDescription)
-        XCTAssertTrue(app.collectionViews.staticTexts["Main"].exists, app.debugDescription)
-        XCTAssertFalse(app.collectionViews.staticTexts["Side"].exists, "an empty area is listed")
-        XCTAssertFalse(tabsMenuItem(app, "Full Screen").isEnabled)
+        XCTAssertFalse(app.collectionViews.staticTexts["Main"].exists, app.debugDescription)
+        XCTAssertFalse(tabsMenuItem(app, "Move Tab").exists)
+        XCTAssertFalse(tabsMenuItem(app, "Full Screen").exists, "the agent's pane has no full screen")
+        XCTAssertFalse(tabsMenuItem(app, "Split With").exists)
     }
 
-    func testNewTabOpensFilesInSideShowsItAndClosesIt() async throws {
+    func testNewTabOpensFilesShowsItAndClosesIt() async throws {
         let app = try await openFeature()
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let region = element(app, "workspace.newTab.region")
-        XCTAssertTrue(region.waitForExistence(timeout: 5))
-        XCTAssertEqual(region.value as? String, "side")
-        element(app, "workspace.newTab.kind.files").tap()
+        openNewTab(app, "Files")
 
-        // The daemon's layout now has Files in Side, shown here and named by the title.
+        // The daemon's layout now has Files (in Side, its kind's area), shown here and named by the title.
         let placeholder = element(app, "workspace.placeholder")
         XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
         XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"), placeholder.label)
         XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Files"), element(app, "workspace.tabs").label)
         openTabsMenu(app)
-        XCTAssertTrue(app.collectionViews.staticTexts["Side"].exists, app.debugDescription)
         XCTAssertTrue(tabsMenuItem(app, "Files").exists, app.debugDescription)
-        // A portrait iPhone has no room for two panes: no Split With (#1263).
-        XCTAssertFalse(tabsMenuItem(app, "Split With").exists, app.debugDescription)
+        XCTAssertFalse(app.collectionViews.staticTexts["Side"].exists, app.debugDescription)
+        // A portrait iPhone has no room for two panes: no ◫ (#1263).
+        XCTAssertFalse(element(app, "workspace.split.toggle").exists)
 
-        // Files can't be opened twice.
-        tabsMenuItem(app, "New Tab…").tap()
-        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
-        XCTAssertFalse(element(app, "workspace.newTab.kind.files").isEnabled)
-        // ... and says why; a kind that can open says nothing.
-        XCTAssertEqual(element(app, "workspace.newTab.kind.files").value as? String, "Open")
-        XCTAssertNotEqual(element(app, "workspace.newTab.kind.terminal").value as? String, "Open")
-        element(app, "workspace.newTab.cancel").tap()
-        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForNonExistence(timeout: 5))
+        // Files can't be opened twice: New Tab ▸ no longer offers it; Terminal still (opened: the pane shows it).
+        tabsMenuItem(app, "New Tab").tap()
+        XCTAssertTrue(tabsMenuItem(app, "Terminal").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(tabsMenuItem(app, "Files").exists, app.debugDescription)
+        tabsMenuItem(app, "Terminal").tap()
+        XCTAssertTrue(waitForLabel(placeholder, containing: "Terminal tabs"), placeholder.label)
 
         // Tap a row: the agent's pane shows again.
         openTabsMenu(app)
@@ -83,11 +78,10 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10))
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
 
-        // The agent tab can't close (the session's last agent): no Close for it, Move only.
+        // The agent tab can't close (the session's last agent): no Close for it.
         openTabsMenu(app)
-        XCTAssertTrue(tabsMenuItem(app, "Move Tab").exists, app.debugDescription)
         XCTAssertFalse(tabsMenuItem(app, "Close Tab").exists)
-        // Show Files, then close it from the menu: it and its emptied area leave the menu.
+        // Show Files, then close it from the menu: it leaves the menu.
         tabsMenuItem(app, "Files").tap()
         XCTAssertTrue(placeholder.waitForExistence(timeout: 10))
         openTabsMenu(app)
@@ -96,19 +90,17 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         openTabsMenu(app)
         XCTAssertTrue(tabsMenuItem(app, "Agent").exists)
         XCTAssertFalse(tabsMenuItem(app, "Files").exists)
-        XCTAssertFalse(app.collectionViews.staticTexts["Side"].exists)
     }
 
-    /// #1263: in landscape (room for two panes, below 900 pt: no split by default) Split With ▸ Files pairs it beside the
-    /// agent, each half titled in its half of the bar (the right title at the divider); Close Split from the right half's
-    /// menu shows the agent alone. The daemon's layout (the Mac's columns) never changes. Drag and fling: manual.
-    func testASplitStartsFromSplitWithAndClosesLeavingTheDaemonLayout() async throws {
+    /// #1263, #1284: in landscape (room for two panes, below 900 pt: no split by default) ◫ pairs Files beside the agent,
+    /// each half titled in its half of the bar (the right title at the divider); both halves offer Swap Sides and Show
+    /// Alone (no Close Split); the right half's Show Alone keeps it. The daemon's layout (the Mac's columns) never
+    /// changes. Drag and fling: manual.
+    func testASplitStartsFromTheToggleAndClosesLeavingTheDaemonLayout() async throws {
         let (app, fixture) = try await openFeatureOfFixture()
         let feature = try XCTUnwrap(fixture.sessions.first { $0.name == "feature" })
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
-        element(app, "workspace.newTab.kind.files").tap()
+        openNewTab(app, "Files")
         let placeholder = element(app, "workspace.placeholder")
         XCTAssertTrue(waitForLabel(placeholder, containing: "Files tabs"))
         openTabsMenu(app)
@@ -120,10 +112,9 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let right = element(app, "workspace.split.right")
         XCTAssertFalse(right.waitForExistence(timeout: 2), "a split by default below 900 pt")
-        openTabsMenu(app)
-        tabsMenuItem(app, "Split With").tap()
-        XCTAssertTrue(tabsMenuItem(app, "Files").waitForExistence(timeout: 5), app.debugDescription)
-        tabsMenuItem(app, "Files").tap()
+        let toggle = element(app, "workspace.split.toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "◫ shows wherever a split fits: \(app.debugDescription)")
+        toggle.tap()
 
         XCTAssertTrue(right.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(waitForLabel(right.descendants(matching: .any)["workspace.placeholder"], containing: "Files tabs"))
@@ -139,13 +130,21 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         let split = try await harness.layoutChrome(fixture, session: feature.id)
         XCTAssertEqual(split, before, "the split changed the daemon's layout")
 
+        // The right half: Swap Sides and Show Alone, no Close Split. Swap: Files goes left.
         rightTitle.tap()
-        XCTAssertTrue(tabsMenuItem(app, "Close Split").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(tabsMenuItem(app, "Swap Sides").exists)
+        XCTAssertTrue(tabsMenuItem(app, "Swap Sides").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(tabsMenuItem(app, "Show Alone").exists)
-        tabsMenuItem(app, "Close Split").tap()
+        XCTAssertFalse(tabsMenuItem(app, "Close Split").exists)
+        tabsMenuItem(app, "Swap Sides").tap()
+        XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Files"), element(app, "workspace.tabs").label)
+        XCTAssertTrue(waitForLabel(rightTitle, containing: "Agent"), rightTitle.label)
+
+        // The left half has Show Alone too: it keeps the left tab (Files).
+        element(app, "workspace.tabs").tap()
+        XCTAssertTrue(tabsMenuItem(app, "Show Alone").waitForExistence(timeout: 5), app.debugDescription)
+        tabsMenuItem(app, "Show Alone").tap()
         XCTAssertTrue(right.waitForNonExistence(timeout: 10))
-        XCTAssertEqual(element(app, "workspace.tabs").label, "Tabs, Agent")
+        XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Tabs, Files"), element(app, "workspace.tabs").label)
         let closed = try await harness.layoutChrome(fixture, session: feature.id)
         XCTAssertEqual(closed, before, "closing the split changed the daemon's layout")
     }

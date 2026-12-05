@@ -35,12 +35,21 @@ class PercolatorCompanionUITestCase: XCTestCase {
         let title = app.descendants(matching: .any)["workspace.tabs"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
         title.tap()
-        XCTAssertTrue(tabsMenuItem(app, "New Tab…").waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertTrue(tabsMenuItem(app, "New Tab").waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
     }
 
-    /// An item of the open title menu by its title: a tab row (its tab's title), Full Screen, Split With, New Tab….
+    /// An item of the open title menu by its title: a tab row (its tab's title), New Tab and its kinds, Full Screen,
+    /// Swap Sides, Show Alone, Close Tab.
     func tabsMenuItem(_ app: XCUIApplication, _ title: String) -> XCUIElement {
         app.collectionViews.buttons[title].firstMatch
+    }
+
+    /// With the title menu open: New Tab ▸ `kind` (#1284), its title ("Terminal", "Browser", "Simulator", "Diff", "Files").
+    func openNewTab(_ app: XCUIApplication, _ kind: String, file: StaticString = #filePath, line: UInt = #line) {
+        tabsMenuItem(app, "New Tab").tap()
+        let item = tabsMenuItem(app, kind)
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        item.tap()
     }
 
     /// Launches the app paired with `fixture` (nil: unpaired).

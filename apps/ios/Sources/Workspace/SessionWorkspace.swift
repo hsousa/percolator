@@ -78,13 +78,16 @@ struct SessionWorkspace: View {
                     .accessibilityLabel(session.name)
                     .accessibilityIdentifier("session.detail")
             }
+            // The bar's centre (#1284): the one pane's title lines align leading once the system moved its menu off it.
+            .background {
+                Color.clear
+                    .ignoresSafeArea()
+                    .onGeometryChange(for: Double.self) { $0.frame(in: .global).midX } action: { state.detailMidX = $0 }
+            }
             // The title menu draws the title; this one names the screen (accessibility, the system's back menu).
             .navigationTitle(session.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(presentation, actions) }
-            .sheet(isPresented: Bindable(state).showsNewTab) {
-                NewTabSheet(layout: presentation.layout, actions: actions)
-            }
             .onChange(of: presentation.prunedUnseen) { _, pruned in if pruned != state.unseen { state.unseen = pruned } }
             // A full-screen tab closed (here or on another device): full screen ends with it (#1266).
             .onChange(of: presentation.fullScreenKept(state.fullScreen)) { _, kept in
@@ -102,6 +105,8 @@ struct SessionWorkspace: View {
             .onChange(of: presentation.split == nil) { _, gone in
                 if gone {
                     state.dragFraction = nil
+                    // The next split measures its right pane anew (a rotation since would leave this one stale).
+                    state.rightPaneMaxX = 0
                     state.clearPaneBars(.right)
                 }
             }
@@ -134,7 +139,7 @@ struct SessionWorkspace: View {
     /// closes; the right half moves in from the trailing edge.
     @ViewBuilder private func content(_ presentation: WorkspacePresentation, _ actions: WorkspaceActions) -> some View {
         if presentation.isEmpty {
-            NoTabsView { [state] in state.showsNewTab = true }
+            NoTabsView(kinds: presentation.newTabKinds, actions: actions)
         } else {
             GeometryReader { proxy in
                 let total = proxy.size.width
@@ -158,6 +163,7 @@ struct SessionWorkspace: View {
                         .zIndex(1)
                         pane(split.right, side: .right, presentation, actions)
                             .frame(width: right)
+                            .onGeometryChange(for: Double.self) { $0.frame(in: .global).maxX } action: { state.rightPaneMaxX = $0 }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("workspace.split.right")
                             .transition(.move(edge: .trailing))
@@ -176,11 +182,11 @@ struct SessionWorkspace: View {
         self.surface(surface, presentation, actions)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(PaneBarKey.self) { [state] bar in
-                MainActor.assumeIsolated { state.setPaneBar(bar, for: side, showing: surface) }
+                MainActor.assumeIsolated { state.setPaneBar(bar, for: side) }
             }
     }
 
-    /// Show Alone, Close Split or a fling: the split hides (marked closed) and the one pane shows the half kept.
+    /// Show Alone or a fling: the split hides (marked closed) and the one pane shows the half kept.
     private func closeSplit(keeping pane: SplitSide, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions) {
         actions.setSplit(presentation.splitClosed(), focus: presentation.split?[pane])
     }
@@ -198,6 +204,7 @@ struct SessionWorkspace: View {
                 )
                 // Another session's (or scope's) diff is a new view: its own leases.
                 .id(DiffTabKey(scope: ObjectIdentifier(scope), session: session.id))
+                .paneBarSurface(.diff)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -212,6 +219,7 @@ struct SessionWorkspace: View {
                     }
                 )
                 .id(PreviewTabKey(scope: ObjectIdentifier(scope), tab: id))
+                .paneBarSurface(.preview(id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -228,6 +236,7 @@ struct SessionWorkspace: View {
                              fullScreen: fullScreen(.simulator(id)),
                              revealAgent: { agent in actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
+                    .paneBarSurface(.simulator(id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -267,8 +276,9 @@ struct SessionWorkspace: View {
     }
 
     /// The one pane's title menu centred, its controls (#1264) trailing; a split's two titles, each leading in its half
-    /// (the right one at the divider), each half's controls trailing in it. ◫ toggles the session's last split at 900 pt
-    /// and wider.
+    /// (the right one at the divider), each half's controls trailing in it. ◫ toggles the session's last split wherever
+    /// one fits (#1284: the only way into a split): `topBarTrailing` for the one pane, the right half's last control in
+    /// a split.
     @ToolbarContentBuilder private func toolbar(
         _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some ToolbarContent {
@@ -289,6 +299,17 @@ struct SessionWorkspace: View {
                         for: .right, published: rightBar?.subtitle, sessionLine: sessionLine))
                 } rightControls: {
                     rightBar?.view
+                } toggle: {
+                    // ◫ ends the right half (#1284): a bar button item reports no geometry, so the half ends at its
+                    // pane's edge instead, with ◫ inside it.
+                    Button { actions.setSplit(presentation.splitToggled()) } label: {
+                        PaneBarIcon(systemImage: "rectangle.split.2x1")
+                    }
+                    .buttonStyle(.borderless)
+                    .glassEffect(in: .capsule)
+                    .help("Hide Split")
+                    .accessibilityLabel("Hide Split")
+                    .accessibilityIdentifier("workspace.split.toggle")
                 }
             } else {
                 tabsMenu(presentation, actions, pane: nil, subtitle: presentation.subtitle(
@@ -300,13 +321,10 @@ struct SessionWorkspace: View {
             ToolbarItem(placement: .topBarTrailing) { controls.view }
                 .sharedBackgroundVisibility(.hidden)
         }
-        if presentation.showsSplitToggle {
+        if presentation.showsSplitToggle, presentation.split == nil {
             ToolbarItem(placement: .topBarTrailing) {
-                let shown = presentation.split != nil
-                Button(shown ? "Hide Split" : "Show Split", systemImage: "rectangle.split.2x1") {
-                    actions.setSplit(presentation.splitToggled())
-                }
-                .accessibilityIdentifier("workspace.split.toggle")
+                Button("Show Split", systemImage: "rectangle.split.2x1") { actions.setSplit(presentation.splitToggled()) }
+                    .accessibilityIdentifier("workspace.split.toggle")
             }
         }
     }
@@ -316,10 +334,10 @@ struct SessionWorkspace: View {
     ) -> TabsMenu {
         TabsMenu(
             presentation: presentation, pane: pane, subtitle: subtitle, actions: actions,
-            newTab: { [state] in state.showsNewTab = true },
             confirmClose: { confirmClose($0, actions) },
             closeSplit: { closeSplit(keeping: $0, presentation, actions) },
-            enterFullScreen: { [state] surface in state.fullScreen = surface }
+            enterFullScreen: { [state] surface in state.fullScreen = surface },
+            barMidX: pane == nil ? state.detailMidX : nil
         )
     }
 
@@ -472,25 +490,33 @@ private struct SplitDivider: View {
 /// A split's nav bar title area (#1263): the left half's title menu leading, the right half's leading at the divider, so
 /// each half of the bar belongs to its pane and follows the divider; each half's controls (#1264) trailing in it.
 /// Positions in window points (`WorkspaceViewState`).
-private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightControls: View>: View {
+private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightControls: View, Toggle: View>: View {
     let state: WorkspaceViewState
     @ViewBuilder let left: Left
     @ViewBuilder let leftControls: LeftControls
     @ViewBuilder let right: Right
     @ViewBuilder let rightControls: RightControls
+    /// ◫, drawn whether or not the halves are measured yet: the split's only way out from the bar.
+    @ViewBuilder let toggle: Toggle
 
     /// Each half's controls' width: its title gets the rest.
     @State private var leftControlsWidth = 0.0
     @State private var rightControlsWidth = 0.0
-    @State private var rightWidth = 0.0
 
     /// The halves are measured: before that the left half has no width and its controls would draw over the right one.
-    private var measured: Bool { state.dividerX > state.titleAreaMinX }
+    private var measured: Bool { state.dividerX > state.titleAreaMinX && state.rightPaneMaxX > state.dividerX }
 
     /// Each side of the divider keeps this much bar: the left half's controls end, the right half's title begins.
     private static var dividerGap: Double { Spacing.xl }
 
     private var leftWidth: Double { max(0, state.dividerX - state.titleAreaMinX - Self.dividerGap) }
+
+    /// From after the divider's gap to the right pane's edge: an explicit width, as the left half's, so the controls (◫
+    /// last) trail in it (#1284). A principal item is offered only its ideal width: a `maxWidth: .infinity` half drew its
+    /// controls right after its title.
+    private var rightWidth: Double {
+        max(0, state.rightPaneMaxX - state.dividerX - Self.dividerGap)
+    }
 
     /// Nil (unbounded) until the half is measured: a 0 pt title could stay blank in the bar.
     private func titleWidth(_ width: Double, controls: Double) -> Double? {
@@ -517,15 +543,15 @@ private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightC
                 right.layoutPriority(-1)
                     .environment(\.paneTitleMaxWidth, titleWidth(rightWidth, controls: rightControlsWidth))
                 Spacer(minLength: 0)
-                if measured {
-                    // A container, so a half without controls measures 0.
-                    HStack(spacing: 0) { rightControls }
-                        .onGeometryChange(for: Double.self) { $0.size.width } action: { rightControlsWidth = $0 }
-                        .onDisappear { rightControlsWidth = 0 }
+                // A container, so a half without controls measures 0.
+                HStack(spacing: Spacing.s) {
+                    if measured { rightControls }
+                    toggle
                 }
+                .onGeometryChange(for: Double.self) { $0.size.width } action: { rightControlsWidth = $0 }
+                .onDisappear { rightControlsWidth = 0 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: Double.self) { $0.size.width } action: { rightWidth = $0 }
+            .frame(width: measured ? rightWidth : nil, alignment: .leading)
             // The left half stops `dividerGap` before the divider: the right title starts as far after it.
             .padding(.leading, 2 * Self.dividerGap)
         }
@@ -567,7 +593,8 @@ struct SurfacePlaceholderView: View {
 
 /// Safety net: a session whose layout lost every tab (the core agent's can't be closed).
 private struct NoTabsView: View {
-    let newTab: () -> Void
+    let kinds: [NewTabKind]
+    let actions: WorkspaceActions
 
     var body: some View {
         ContentUnavailableView {
@@ -575,7 +602,7 @@ private struct NoTabsView: View {
         } description: {
             Text("Every tab of this session was closed.")
         } actions: {
-            Button("New Tab…", systemImage: "plus", action: newTab)
+            Menu("New Tab", systemImage: "plus") { NewTabMenuItems(kinds: kinds, actions: actions) }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("workspace.empty.newTab")
         }

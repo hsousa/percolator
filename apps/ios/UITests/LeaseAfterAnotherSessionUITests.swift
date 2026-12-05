@@ -37,10 +37,7 @@ final class LeaseAfterAnotherSessionUITests: PercolatorCompanionUITestCase {
 
     private func newTab(_ app: XCUIApplication, _ kind: String) {
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        let item = element(app, "workspace.newTab.kind.\(kind)")
-        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
-        item.tap()
+        openNewTab(app, kind)
     }
 
     func testAPreviewTabStaysLiveOpenedAfterAnotherSession() async throws {
@@ -62,7 +59,7 @@ final class LeaseAfterAnotherSessionUITests: PercolatorCompanionUITestCase {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"], changedFiles: ["README.md"]))
         let app = launchApp(pairedWith: fixture)
         open(app, "demo")
-        newTab(app, "diff")
+        newTab(app, "Diff")
         XCTAssertTrue(element(app, "diff-cards").waitForExistence(timeout: 20), app.debugDescription)
 
         reopen(app, "demo", after: "feature")
@@ -87,7 +84,7 @@ final class LeaseAfterAnotherSessionUITests: PercolatorCompanionUITestCase {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
         let app = launchApp(pairedWith: fixture)
         open(app, "feature")
-        newTab(app, "browser")
+        newTab(app, "Browser")
         XCTAssertTrue(element(app, "browser-surface").waitForExistence(timeout: 15), app.debugDescription)
         let page = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier IN %@", ["browser-remote-connecting", "browser-remote-ended", "browser-empty-state"])).firstMatch
@@ -101,7 +98,7 @@ final class LeaseAfterAnotherSessionUITests: PercolatorCompanionUITestCase {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main", "feature"]))
         let app = launchApp(pairedWith: fixture)
         open(app, "feature")
-        newTab(app, "simulator")
+        newTab(app, "Simulator")
         XCTAssertTrue(element(app, "simulator-surface").waitForExistence(timeout: 15), app.debugDescription)
 
         reopen(app, "feature", after: "demo")

@@ -32,7 +32,7 @@ final class TranscriptFileLinksUITests: PercolatorCompanionUITestCase {
         tab.tap()
         XCTAssertTrue(element(app, "agent-surface").waitForExistence(timeout: 10), app.debugDescription)
         // The menu's dismissal still covers the window for a moment: nothing under it takes a tap until it is gone.
-        XCTAssertTrue(tabsMenuItem(app, "New Tab…").waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(tabsMenuItem(app, "New Tab").waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
     func testFileLinksOpenPreviewsAndPicturesOpenTheViewer() async throws {

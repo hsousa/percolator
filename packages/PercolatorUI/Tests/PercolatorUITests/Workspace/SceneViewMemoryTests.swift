@@ -50,7 +50,7 @@ import Testing
         #expect(memory.workspace(for: SessionID(host: W.host, local: "a")) === first)
         let second = memory.workspace(for: SessionID(host: W.host, local: "b"))
         #expect(second !== first)
-        #expect(second.lastSecondary == nil && second.unseen.isEmpty && !second.showsNewTab && second.errorMessage == nil)
+        #expect(second.lastSecondary == nil && second.unseen.isEmpty && second.errorMessage == nil)
     }
 
     @Test func aGoneSessionOrAgentDropsItsStateTheRestStays() {

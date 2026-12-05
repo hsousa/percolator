@@ -3,8 +3,8 @@ import PercolatorClient
 import PercolatorProtocol
 
 /// How a client without tab strips (iOS, #435) presents a session's daemon layout: a title menu per pane (#1262) naming
-/// the tab it shows and listing the open tabs by area (Main, Side, Bottom), the pane(s) shown, and every row action as
-/// `layout.apply` ops. Pure, so the rules are tested; the daemon's layout stays the only tab list.
+/// the tab it shows and listing the open tabs in one flat list (#1284: no area names; main's, then side's, then
+/// bottom's), the pane(s) shown, and every row action as `layout.apply` ops. Pure, so the rules are tested; the daemon's layout stays the only tab list.
 ///
 /// One pane shows this device's focus, else main's selection, else the first open tab. The split (#1263) is local
 /// (`SessionSplit` in `ClientSceneState`, never the daemon's collapse or fractions): any two open tabs, shown by default
@@ -23,10 +23,6 @@ public struct WorkspacePresentation: Equatable, Sendable {
         /// Revealed (#67) while another tab was shown, and not shown since.
         public let isUnseen: Bool
         public let canClose: Bool
-        public let canMoveUp: Bool
-        public let canMoveDown: Bool
-        /// The other regions it can move to.
-        public let moveTargets: [LayoutRegion]
         /// What the tab says about itself under its title (a browser page's host); nil = nothing of its own.
         public let subtitle: String?
 
@@ -46,14 +42,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public var menuSymbol: String { isShown ? "checkmark" : symbol }
     }
 
-    public struct Section: Equatable, Sendable, Identifiable {
-        public let region: LayoutRegion
-        public let rows: [Row]
-        public var id: String { region.rawValue }
-    }
-
     /// The title menu's order.
-    public static let regions: [LayoutRegion] = [.main, .side, .bottom]
+    static let regions: [LayoutRegion] = [.main, .side, .bottom]
 
     /// The split on screen: a tab per half and the right half's share of the width.
     public struct Split: Equatable, Sendable {
@@ -65,7 +55,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
     }
 
     public let layout: SessionLayout
-    public let sections: [Section]
+    /// Every open tab, main's then side's then bottom's.
+    public let rows: [Row]
     public let width: WorkspaceWidth
     /// The one pane's tab while no split shows: the focus, else main's selection, else the first open tab.
     public let single: Surface?
@@ -73,10 +64,10 @@ public struct WorkspacePresentation: Equatable, Sendable {
     public let split: Split?
     /// The pair a split shows (stored, else the default: the agent beside the last side or bottom tab), shown or not.
     public let pair: Split?
-    /// A split fits: two open tabs and room for two minimum panes ("Split With ▸").
+    /// A split fits: two open tabs and room for two minimum panes.
     public let canSplit: Bool
-    /// The ◫ button: at `WorkspaceWidth.isWide` when a split fits.
-    public let showsSplitToggle: Bool
+    /// The ◫ button, the only way into a split (#1284): wherever one fits, below the `isWide` default too.
+    public var showsSplitToggle: Bool { canSplit }
     /// The unseen marks still standing: shown or closed tabs dropped. Store this back.
     public let prunedUnseen: Set<Surface>
     /// The stored split (nil = none yet).
@@ -112,17 +103,14 @@ public struct WorkspacePresentation: Equatable, Sendable {
                 stored?.rightFraction ?? WorkspaceSplitGeometry.defaultRightFraction, width: width.workspace)) }
         self.pair = pair
         canSplit = pair != nil && width.fitsSplit
-        showsSplitToggle = canSplit && width.isWide
         split = canSplit && (stored?.isShown ?? width.isWide) ? pair : nil
 
         let shown: Set<Surface> = split.map { Set([$0.left, $0.right]) } ?? Set([single].compactMap(\.self))
         let pruned = unseen.filter { isOpen($0) && !shown.contains($0) }
         prunedUnseen = pruned
         let stat = Self.diffStat(session.git)
-        sections = Self.regions.compactMap { region in
-            let surfaces = layout.surfaces(in: region)
-            guard !surfaces.isEmpty else { return nil }
-            let rows = surfaces.enumerated().map { index, surface in
+        rows = Self.regions.flatMap { region in
+            layout.surfaces(in: region).map { surface in
                 let tab = TabPresentation(surface: surface, session: session)
                 let isDiff = surface == .diff
                 return Row(
@@ -130,13 +118,9 @@ public struct WorkspacePresentation: Equatable, Sendable {
                     added: isDiff ? stat?.added : nil, removed: isDiff ? stat?.removed : nil,
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
                     canClose: session.canClose(surface),
-                    canMoveUp: index > 0,
-                    canMoveDown: index < surfaces.count - 1,
-                    moveTargets: Self.regions.filter { $0 != region },
                     subtitle: Self.subtitle(of: surface, in: session)
                 )
             }
-            return Section(region: region, rows: rows)
         }
     }
 
@@ -186,8 +170,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return parts.compactMap(\.self).joined(separator: ", ")
     }
 
-    /// "Split With ▸": the tabs not on screen.
-    public var splitCandidates: [Row] { sections.flatMap(\.rows).filter { !$0.isShown } }
+    /// New Tab ▸ (#1284): the kinds the session can open; an open Diff or Files is hidden (it is in the list).
+    public var newTabKinds: [NewTabKind] { NewTabKind.allCases.filter { $0.isAvailable(in: layout) } }
 
     /// The nav bar's subtitle under the title menu: the session, its project, and at regular width its host.
     public static func subtitle(session: String, project: String?, host: String, isCompact: Bool) -> String {
@@ -206,7 +190,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return TabPresentation.browserSubtitle(session.browserTabs?.first { $0.id == id })
     }
 
-    public var isEmpty: Bool { sections.isEmpty }
+    public var isEmpty: Bool { rows.isEmpty }
     public var hasUnseen: Bool { !prunedUnseen.isEmpty }
 
     /// The tabs on screen: the one pane's, or the split's two.
@@ -219,7 +203,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
     }
 
     public func row(for surface: Surface) -> Row? {
-        sections.lazy.flatMap(\.rows).first { $0.surface == surface }
+        rows.first { $0.surface == surface }
     }
 
     /// The unseen marks after a `layout.revealed` of `surface` (already applied to the selection) that didn't split
@@ -262,17 +246,6 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return next
     }
 
-    /// "Split With ▸": the one pane's tab left, `surface` right; opened by hand, so the closed mark goes.
-    public func splitStarting(with surface: Surface) -> SessionSplit? {
-        guard canSplit, split == nil, let single, surface != single, layout.region(of: surface) != nil else { return nil }
-        var next = stored ?? SessionSplit()
-        next.isShown = true
-        next.userClosed = false
-        next.left = single
-        next.right = surface
-        return next
-    }
-
     /// The ◫ button: hides a shown split (marked closed) or shows the session's last one (the mark goes).
     public func splitToggled() -> SessionSplit? {
         guard let pair, canSplit else { return nil }
@@ -291,7 +264,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return next
     }
 
-    /// Show Alone, Close Split or a fling past the minimum: the split hides, marked closed. The caller focuses the tab
+    /// Show Alone or a fling past the minimum: the split hides, marked closed. The caller focuses the tab
     /// kept (`split[pane]`), which the one pane then shows.
     public func splitClosed() -> SessionSplit? {
         guard let split else { return nil }
@@ -309,7 +282,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         return next
     }
 
-    /// A tab opened from inside the workspace (a file link, the tasks chip, New Tab…, a jump) while a split shows: it
+    /// A tab opened from inside the workspace (a file link, the tasks chip, New Tab ▸, a jump) while a split shows: it
     /// takes the right half unless it is on screen.
     public func splitPlacing(_ surface: Surface) -> SessionSplit? {
         guard let split, !shown.contains(surface) else { return nil }
@@ -327,25 +300,6 @@ public struct WorkspacePresentation: Equatable, Sendable {
     }
 
     // MARK: Ops
-
-    public func moveUpOps(_ surface: Surface) -> [LayoutOp] {
-        guard let row = row(for: surface), row.canMoveUp,
-              let index = layout.surfaces(in: row.region).firstIndex(of: surface) else { return [] }
-        return TabMove.ops(moving: surface, to: row.region, before: layout.surfaces(in: row.region)[index - 1], in: layout)
-    }
-
-    public func moveDownOps(_ surface: Surface) -> [LayoutOp] {
-        guard let row = row(for: surface), row.canMoveDown,
-              let index = layout.surfaces(in: row.region).firstIndex(of: surface) else { return [] }
-        let list = layout.surfaces(in: row.region)
-        let before = index + 2 < list.count ? list[index + 2] : nil
-        return TabMove.ops(moving: surface, to: row.region, before: before, in: layout)
-    }
-
-    public func moveOps(_ surface: Surface, to region: LayoutRegion) -> [LayoutOp] {
-        guard row(for: surface)?.moveTargets.contains(region) == true else { return [] }
-        return TabMove.ops(moving: surface, to: region, before: nil, in: layout)
-    }
 
     /// A tab other than a terminal (terminals close through `terminal.close`, then `TabClose.emptiedRegion`).
     public func closeOps(_ surface: Surface) -> [LayoutOp] {

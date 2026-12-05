@@ -97,25 +97,39 @@ import Testing
 
     @MainActor @Test func aPaneShowsOnlyTheControlsItsOwnSurfacePublished() {
         let state = WorkspaceViewState()
-        let bar = PaneBarContent(id: AnyHashable("diff"), key: 1, view: AnyView(EmptyView()))
-        state.setPaneBar(bar, for: .left, showing: .diff)
+        let bar = PaneBarContent(id: AnyHashable("diff"), key: 1, view: AnyView(EmptyView())).tagged(.diff)
+        state.setPaneBar(bar, for: .left)
         #expect(state.paneBar(for: .left, showing: .diff) == bar)
         // The pane now shows another tab whose surface published nothing (yet): no leftover controls.
         #expect(state.paneBar(for: .left, showing: .files) == nil)
         #expect(state.paneBar(for: .right, showing: .diff) == nil)
-        state.setPaneBar(nil, for: .left, showing: .diff)
+        state.setPaneBar(nil, for: .left)
         #expect(state.paneBar(for: .left, showing: .diff) == nil)
+    }
+
+    /// #1284: ◫ swapped the one pane's simulator for the agent; the leaving simulator's controls reached the pane after it
+    /// already showed the agent. The bar names its own surface, so they never show over the agent.
+    @MainActor @Test func aLeavingSurfacesControlsNeverShowOverTheNextOne() {
+        let state = WorkspaceViewState()
+        let simulator = Surface.simulator(SimulatorTabID(host: HostID(rawValue: "h"), local: "s"))
+        let agent = Surface.agent(AgentID(host: HostID(rawValue: "h"), local: "a"))
+        state.setPaneBar(PaneBarContent(id: AnyHashable("sim"), key: 1, view: AnyView(EmptyView())).tagged(simulator), for: .left)
+        #expect(state.paneBar(for: .left, showing: agent) == nil)
+        #expect(state.paneBar(for: .left, showing: simulator) != nil)
+        // Untagged controls belong to no surface: never shown.
+        state.setPaneBar(PaneBarContent(id: AnyHashable("x"), key: 1, view: AnyView(EmptyView())), for: .left)
+        #expect(state.paneBar(for: .left, showing: agent) == nil)
     }
 
     /// A closed split's right half and a session left behind keep no views (their closures hold the surfaces' objects).
     @MainActor @Test func clearingDropsTheStoredControls() {
         let state = WorkspaceViewState()
         let bar = PaneBarContent(id: AnyHashable("diff"), key: 1, view: AnyView(EmptyView()))
-        state.setPaneBar(bar, for: .left, showing: .diff)
-        state.setPaneBar(bar, for: .right, showing: .files)
+        state.setPaneBar(bar.tagged(.diff), for: .left)
+        state.setPaneBar(bar.tagged(.files), for: .right)
         state.clearPaneBars(.right)
         #expect(state.paneBar(for: .right, showing: .files) == nil)
-        #expect(state.paneBar(for: .left, showing: .diff) == bar)
+        #expect(state.paneBar(for: .left, showing: .diff) == bar.tagged(.diff))
         state.clearPaneBars()
         #expect(state.paneBar(for: .left, showing: .diff) == nil)
     }

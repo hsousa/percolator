@@ -343,11 +343,9 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(transcriptText(app, containing: "Say hello to the phone").waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 10), app.debugDescription)
 
-        // Files (opened in Side, shown at compact), then back to the agent: its lease is taken again.
+        // Files (opened where the layout puts it, shown at compact), then back to the agent: its lease is taken again.
         openTabsMenu(app)
-        tabsMenuItem(app, "New Tab…").tap()
-        XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
-        element(app, "workspace.newTab.kind.files").tap()
+        openNewTab(app, "Files")
         XCTAssertTrue(element(app, "workspace.placeholder").waitForExistence(timeout: 10))
         openTabsMenu(app)
         let agent = tabsMenuItem(app, "Agent")

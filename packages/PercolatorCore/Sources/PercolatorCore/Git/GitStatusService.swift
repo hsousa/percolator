@@ -440,15 +440,20 @@ actor GitStatusService {
         error.stderr.localizedCaseInsensitiveContains("not a git repository")
     }
 
-    /// Commits on HEAD not in `baseRef` (ahead) and the reverse (behind); zero when the base can't be resolved.
+    /// Commits on HEAD on none of `DiffComputer.baseTargets` (ahead: the Diff tab's commit list) and those on any of
+    /// them not on HEAD (behind); zero when the base can't be resolved.
     private func aheadBehind(_ workspace: URL, baseRef: String) async -> (ahead: Int, behind: Int) {
-        // baseRef comes from config and branch names: never let it be read as an option.
-        guard !baseRef.isEmpty, !baseRef.hasPrefix("-"),
-              let output = try? await computer.read(["rev-list", "--left-right", "--count", "\(baseRef)...HEAD"], in: workspace)
-        else { return (0, 0) }
-        let parts = output.split(whereSeparator: \.isWhitespace)
-        guard parts.count == 2, let behind = Int(parts[0]), let ahead = Int(parts[1]) else { return (0, 0) }
+        guard let targets = await computer.baseTargets(baseRef, in: workspace) else { return (0, 0) }
+        guard let ahead = await count(["HEAD", "--not"] + targets, in: workspace),
+              let behind = await count(targets + ["--not", "HEAD"], in: workspace) else { return (0, 0) }
         return (ahead, behind)
+    }
+
+    private func count(_ revisions: [String], in workspace: URL) async -> Int? {
+        // `--end-of-options` is not used: `--not` must stay an option. Targets never start with "-" (`baseTargets`);
+        // the closing `--` keeps a top-level `main/` from making `main` ambiguous.
+        guard let output = try? await computer.read(["rev-list", "--count"] + revisions + ["--"], in: workspace) else { return nil }
+        return Int(output.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     // MARK: Parse

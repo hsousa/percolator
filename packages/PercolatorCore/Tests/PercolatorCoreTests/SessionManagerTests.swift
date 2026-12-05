@@ -90,7 +90,7 @@ import PercolatorProtocol
             return
         }
         #expect(branch == "hugo/fix-sync")
-        #expect(baseRef == "HEAD")
+        #expect(baseRef == "main")
         #expect(owned)
         #expect(path == f.paths.worktreesRoot.appending(path: "snout/fix-sync").path)
         #expect(FileManager.default.fileExists(atPath: path + "/README.md"))
@@ -183,9 +183,9 @@ import PercolatorProtocol
         let first = try await f.manager.createSession(params).session
         let second = try await f.manager.createSession(params).session
         let third = try await f.manager.createSession(params).session
-        #expect(first.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x").path, branch: "x", baseRef: "HEAD", owned: true))
-        #expect(second.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-2").path, branch: "x-2", baseRef: "HEAD", owned: true))
-        #expect(third.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-3").path, branch: "x-3", baseRef: "HEAD", owned: true))
+        #expect(first.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x").path, branch: "x", baseRef: "main", owned: true))
+        #expect(second.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-2").path, branch: "x-2", baseRef: "main", owned: true))
+        #expect(third.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/x-3").path, branch: "x-3", baseRef: "main", owned: true))
     }
 
     @Test func nonASCIINamesGetDistinctWorktrees() async throws {
@@ -211,7 +211,7 @@ import PercolatorProtocol
         let leftover = f.paths.worktreesRoot.appending(path: "snout/y", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "y", workspace: .newWorktree(branch: nil, baseRef: nil))).session
-        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/y-2").path, branch: "y-2", baseRef: "HEAD", owned: true))
+        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/y-2").path, branch: "y-2", baseRef: "main", owned: true))
     }
 
     @Test func anExistingLocalBranchMakesTheNextDerivedBranchUseASuffix() async throws {
@@ -222,7 +222,7 @@ import PercolatorProtocol
         try await Git().run(["branch", "z-2"], in: f.repo)
         let session = try await f.manager.createSession(SessionCreateParams(projectID: project.id, name: "z", workspace: .newWorktree(branch: nil, baseRef: nil))).session
         // The suffix is shared: the directory follows the branch so the two stay matched.
-        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/z-3").path, branch: "z-3", baseRef: "HEAD", owned: true))
+        #expect(session.workspace == .worktree(path: f.paths.worktreesRoot.appending(path: "snout/z-3").path, branch: "z-3", baseRef: "main", owned: true))
     }
 
     @Test func anExplicitBranchIsNeverRenamedOnCollision() async throws {

@@ -274,6 +274,44 @@ private struct Rig {
         #expect(GitStatusService.backoff(debounce: base, unchanged: 1_000, max: .seconds(4)) == .seconds(4))
     }
 
+    /// #1282: commits landed on the base's upstream while the local base stayed behind count neither ahead nor in +/−;
+    /// behind counts what the upstream has that the branch lacks.
+    @Test(.timeLimit(.minutes(1)))
+    func commitsOnTheBasesUpstreamAreNotAhead() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try await GitFixture.addOrigin(to: rig.f.repo)
+        let (session, path) = try await rig.worktree()
+        try await GitFixture.commitFile("Mine.txt", in: path)
+        try await GitFixture.git(["switch", "-c", "elsewhere"], in: rig.f.repo)
+        try await GitFixture.commitFile("Other.txt", in: rig.f.repo)
+        try await GitFixture.commitFile("Later.txt", in: rig.f.repo)
+        try await GitFixture.git(["push", "origin", "elsewhere~1:main"], in: rig.f.repo)
+        try await GitFixture.git(["switch", "main"], in: rig.f.repo)
+        try await GitFixture.git(["rebase", "origin/main"], in: path)
+        try await GitFixture.git(["push", "origin", "elsewhere:main"], in: rig.f.repo)
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id) != nil })
+        let git = await rig.git(session.id)
+        #expect(git?.ahead == 1)
+        #expect(git?.behind == 1)
+        #expect(git?.additions == 1)
+        await rig.service.stop()
+    }
+
+    /// A top-level folder named like the base (`main/`) never makes the base read as a path.
+    @Test(.timeLimit(.minutes(1)))
+    func aFolderNamedLikeTheBaseStillCountsAhead() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try await GitFixture.commitFile("main/inside.txt", in: rig.f.repo)
+        let (session, path) = try await rig.worktree()
+        try await GitFixture.commitFile("Mine.txt", in: path)
+        await rig.service.start()
+        #expect(await eventually { await rig.git(session.id)?.ahead == 1 })
+        await rig.service.stop()
+    }
+
     /// Build output under an ignored folder runs no git status at all; a source edit afterwards still publishes one
     /// debounce after its change (#645).
     @Test(.timeLimit(.minutes(1)))

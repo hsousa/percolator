@@ -165,7 +165,7 @@ import PercolatorProtocol
         #expect(try await exists(f, "temp") == false)
         #expect(try await WorktreeService().currentBranch(worktree: URL(fileURLWithPath: path)) == "feature/sync")
         guard case let .worktree(_, _, baseRef, owned) = renamed.workspace else { Issue.record("expected worktree"); return }
-        #expect(baseRef == "HEAD")
+        #expect(baseRef == "main")
         #expect(owned)
     }
 

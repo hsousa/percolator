@@ -958,6 +958,8 @@ public final class Daemon: Sendable {
         }
         do {
             try await manager.reconcile()
+            // Before serving: a stored `HEAD` base would make a worktree's Session scope its uncommitted changes (#1282).
+            await manager.recordSymbolicWorktreeBases()
             // Before serving, so only a previous daemon's trash is swept; the deletion itself runs in the background (#606).
             await manager.startWorktreeTrashSweep()
             // Before serving, so no create picks a slot the pool file and git disagree on (#748); pruning: `startWorktreePoolSweep`.

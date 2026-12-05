@@ -84,7 +84,7 @@ import Testing
         let second = try await create(r, "second")
         #expect(try url(second).canonicalized.path == slot.canonicalized.path)
         guard case let .worktree(_, branch, baseRef, _) = second.workspace else { return }
-        #expect(branch == "second" && baseRef == "HEAD")
+        #expect(branch == "second" && baseRef == "main")
         #expect(try await WorktreeService().currentBranch(worktree: slot) == "second")
         #expect(try await WorktreeService().headCommit(of: slot) == mainHead)
         #expect(exists(slot, ".build/keep"))
@@ -351,7 +351,7 @@ import Testing
         #expect(restored.status == .idle)
         #expect(try url(restored).canonicalized.path == slot.canonicalized.path)
         guard case let .worktree(_, branch, baseRef, owned) = restored.workspace else { return }
-        #expect(branch == "wip" && baseRef == "HEAD" && owned)
+        #expect(branch == "wip" && baseRef == "main" && owned)
         #expect(try await WorktreeService().currentBranch(worktree: slot) == "wip")
         #expect(exists(slot, "work.txt"))
         #expect(await slots(r) == [WorktreePoolSlot(path: slot.canonicalized.path, releasedAt: nil)])
@@ -391,7 +391,7 @@ import Testing
         #expect(restored.status == .idle && restored.name == "done")
         let slot = try url(restored)
         guard case let .worktree(_, branch, baseRef, owned) = restored.workspace else { return }
-        #expect(branch == "done" && baseRef == "HEAD" && owned)
+        #expect(branch == "done" && baseRef == "main" && owned)
         #expect(try await WorktreeService().currentBranch(worktree: slot) == "done")
         #expect(try await WorktreeService().headCommit(of: slot) == mainHead)
     }

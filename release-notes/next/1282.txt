@@ -1,0 +1,1 @@
+FIXED: Diff: a worktree session's Session scope shows every change since it branched, committed or not, and lists its commits; work that landed elsewhere is no longer counted as the session's. (#1282)

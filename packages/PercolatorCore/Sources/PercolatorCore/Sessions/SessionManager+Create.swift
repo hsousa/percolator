@@ -132,7 +132,7 @@ extension SessionManager {
             guard project.isGitRepository else {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
-            let base = baseRef ?? config.baseRef
+            let base = await recordedBase(baseRef ?? config.baseRef, repository: projectURL)
             let worktreeRoot = try await worktreeRoot(for: project, config: config)
             if pooled {
                 // A slot's folder is never named after the session: only the branch can collide.

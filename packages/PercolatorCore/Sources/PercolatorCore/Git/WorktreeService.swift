@@ -189,6 +189,33 @@ public struct WorktreeService: Sendable {
         }
     }
 
+    /// True for a ref read relative to a checkout's own `HEAD` (`HEAD`, `@`, `HEAD~1`, `@^`, `@{upstream}`, …): a
+    /// worktree's base stored so reads against the worktree's tip there and moves with it (#1282).
+    public static func isHeadRelative(_ ref: String) -> Bool {
+        ref == "HEAD" || ref == "@" || ["HEAD~", "HEAD^", "HEAD@{", "@~", "@^", "@{"].contains { ref.hasPrefix($0) }
+    }
+
+    /// Commits on `worktree`'s `HEAD` not on `base`; nil when either can't be read.
+    public func commitsAhead(of base: String, in worktree: URL) async -> Int? {
+        guard !base.hasPrefix("-"),
+              let output = try? await read(["rev-list", "--count", "\(base)..HEAD", "--"], in: worktree) else { return nil }
+        return Int(output.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// `repository`'s default branch as a base ref: a local `main` or `master`, else the remote's default (`origin/HEAD`,
+    /// as `origin/<name>`); nil when there is none. Never the main checkout's `HEAD`: it moves.
+    public func defaultBranch(repository: URL) async -> String? {
+        for name in ["main", "master"]
+        where (try? await read(["rev-parse", "--verify", "--quiet", "refs/heads/\(name)^{commit}"], in: repository)) != nil {
+            return name
+        }
+        guard let output = try? await read(
+            ["rev-parse", "--abbrev-ref", "--verify", "--quiet", "refs/remotes/origin/HEAD"], in: repository
+        ) else { return nil }
+        let name = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || name.hasPrefix("-") ? nil : name
+    }
+
     /// `ref` resolved to a full commit sha in `repository` (so `HEAD` is the main checkout's, not a slot's own).
     public func resolveCommit(_ ref: String, repository: URL) async throws -> String {
         try await read(["rev-parse", "--verify", "--end-of-options", "\(ref)^{commit}"], in: repository)

@@ -66,7 +66,21 @@ struct DiffComputer: Sendable {
 
     // MARK: Base
 
-    /// A worktree session compares against the merge-base of `HEAD` and `baseRef` (so its committed work shows as well as
+    /// What a worktree's work is measured from (#1282): `baseRef` and its upstream when it has one (`main` →
+    /// `refs/remotes/origin/main`). Work lands on the upstream (a pushed `<sha>:main`, a PR merged remotely) while the
+    /// local base may stay behind: a branch rebased onto the upstream would otherwise count the landed commits as its
+    /// own. Nil for a `baseRef` that could read as an option.
+    func baseTargets(_ baseRef: String, in workspace: URL) async -> [String]? {
+        // baseRef comes from config and branch names: never let it be read as an option.
+        guard !baseRef.isEmpty, !baseRef.hasPrefix("-") else { return nil }
+        let upstream = try? await read(
+            ["rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", "\(baseRef)@{upstream}"], in: workspace
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let upstream, upstream.hasPrefix("refs/remotes/") else { return [baseRef] }
+        return [baseRef, upstream]
+    }
+
+    /// A worktree session compares against the merge-base of `HEAD` and `baseTargets` (so its committed work shows as well as
     /// its uncommitted work); a root session against the merge-base of `startHead` (where it started, #1154) and `HEAD`,
     /// which is the start itself unless the checkout moved off it (reset, rebase, branch switch), else against `HEAD`.
     /// Never throws: anything unresolvable falls back to `HEAD`, and a repository without commits to the empty tree.
@@ -79,15 +93,16 @@ struct DiffComputer: Sendable {
         let commit = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
         let head = DiffBase(revision: !commit.isEmpty && commit.allSatisfy(\.isHexDigit) ? commit : "HEAD", label: "HEAD")
         // baseRef comes from config and branch names: never let it be read as an option. A start is a full commit id.
-        let other: String
+        let others: [String]
         if isWorktree {
-            guard !baseRef.isEmpty, !baseRef.hasPrefix("-") else { return head }
-            other = baseRef
+            guard let targets = await baseTargets(baseRef, in: workspace) else { return head }
+            others = targets
         } else {
             guard let startHead, DiffCommit.isValidSHA(startHead) else { return head }
-            other = startHead
+            others = [startHead]
         }
-        guard let output = try? await read(["merge-base", "HEAD", other], in: workspace) else { return head }
+        // With the upstream: the nearest ancestor of HEAD on either, so nothing already on the base counts.
+        guard let output = try? await read(["merge-base", "HEAD"] + others, in: workspace) else { return head }
         let id = output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty, id.allSatisfy(\.isHexDigit) else { return head }
         return DiffBase(revision: id, label: String(id.prefix(7)))

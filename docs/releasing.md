@@ -144,7 +144,9 @@ answering.
   platform in `release-notes/platforms`). Write one with `/ptr:release-note <issue>` or
   `scripts/release-notes/create.sh <type> [--platform mac,ios] "<note>" <ref>`. Rules: a sub-issue of a feature is
   `INTERNAL` and the feature gets one `NEW` when it ships; a `FIXED` for an unshipped feature is folded into its `NEW`;
-  fixes of one kind merge into one line with several refs; one sentence, past tense, under 100 characters.
+  fixes of one kind merge into one line with several refs;
+  one short present-tense sentence about what the reader sees (about 60 characters, 80 at most; no mechanics, no
+  parentheticals): the style `/ptr:release-note` spells out.
 - **Compile**: the release compiles them (`scripts/release-notes/compile.sh mac <v>`): `release-notes/mac/<v>.md`
   (NEW / FIXED / INTERNAL) from every line listing `mac`, which loses `mac`; a fragment goes once no platform is left.
   `scripts/release-notes/read.sh mac <v> [private]` prints the public text (no INTERNAL, no `(#N)`): the website's

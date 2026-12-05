@@ -19,7 +19,13 @@ gh api graphql -f query='query($number: Int!) { repository(owner: "hsousa", name
    - Diff only touches non-product files (scripts, docs, `.claude/`, `release-notes/`, tests) or label `chore`/`refactor`/`docs` → `INTERNAL`.
    - Label `bug` → `FIXED`; label `feature` → `NEW`; else ask.
 4. Platforms (`release-notes/platforms` lists them; pass `--platform` only to narrow): diff touches only `apps/mac/` (or `helpers/`) → `mac`; only `apps/ios/` → `ios`; daemon (`packages/PercolatorCore`, `PercolatorSlots`), protocol, client, UI packages, or both apps → omit the flag (every platform). `scripts/release-notes/check.sh` enforces at least the platforms its header maps (/ptr:done, CI).
-5. Text: one plain sentence for the person using the app (what they can now do or what no longer goes wrong, not how), past tense, under 100 characters, led by the feature's name when it has one ("Browser tabs: …"), no type/ref (the script adds them). One note per feature: its sub-issues and follow-up fixes merge into it (step 6) before a release, never a note each.
+5. Text: what a release notes reader sees, written for someone skimming a list. Keep it short.
+   - One plain sentence, present tense, **about 60 characters, 80 at most**. Name the outcome, not the mechanics: "A session can use several simulators at once.", not "A session can own several simulators at once (say an iPhone and an iPhone Duo); agents act on the one they opened last…".
+   - No parentheticals, semicolons, examples lists, edge cases, internal names (daemon internals, protocol, lanes, types) or how it works. One detail only when it's how you use the feature ("⌘-click opens a background tab").
+   - `NEW`: what you can now do ("Split two tabs side by side."). `FIXED`: what no longer goes wrong ("The transcript no longer goes blank after switching sessions.").
+   - A feature name may lead ("Settings: …") when it helps someone find the feature. No type/ref (the script adds them).
+   - `INTERNAL` notes are for the repo: short too, but naming the code is fine.
+   - One note per feature: its sub-issues and follow-up fixes merge into it (step 6) before a release, never a note each.
 6. Merge, don't duplicate: scan `release-notes/next/*.txt`. Same kind of fix → edit that line to the combined behaviour and append the ref (`(#1, #2)`). A `FIXED` for a feature whose `NEW` is still pending (not in any compiled `release-notes/<platform>/*.md`) → fold into the `NEW` text.
 7. Create, then print the file path and content:
 

@@ -79,6 +79,10 @@ run "$test_sh" PercolatorCore --filter Config
 check "a scoped run skips the iOS build" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorCore --filter Config" && lacks "xcodebuild" && echo 0 || echo 1)
 run "$test_sh" PercolatorUI --build
 check "--build builds with tests" $(has "swift build --package-path $root/packages/PercolatorUI --build-tests" && lacks "swift test" && echo 0 || echo 1)
+run "$test_sh" --guards
+check "--guards runs Protocol filtered to the guard suites" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorProtocol --filter AgentsDocSizeGuardTests|" && lacks "xcodebuild" && lacks "browser-host-test" && echo 0 || echo 1)
+run "$test_sh" --guards --filter X
+check "--guards takes no arguments" $([[ $status -eq 2 ]] && lacks "swift test" && echo 0 || echo 1)
 run "$test_sh" ProjectFormatCheck
 check "a tools package lane" $(has "swift test --package-path $root/tools/ProjectFormatCheck" && echo 0 || echo 1)
 run STUB_FAIL_PKG=PercolatorSlots "$test_sh"

@@ -14,7 +14,7 @@ export const contributingURL = `${repoURL}/blob/main/CONTRIBUTING.md`;
 export const issuesURL = `${repoURL}/issues`;
 export const downloadURL = 'https://percolator.updates.butitworks.com/Percolator.dmg';
 
-// Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (website/AGENTS.md Analytics).
+// Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (docs/internals/website.md Analytics).
 export const analyticsToken = '';
 
 const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');

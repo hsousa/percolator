@@ -1,4 +1,4 @@
-// Static assets only, no Worker script (website/AGENTS.md Hosting). Same Cloudflare account as butitworks.com.
+// Static assets only, no Worker script (docs/internals/website.md Hosting). Same Cloudflare account as butitworks.com.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "percolator-website",

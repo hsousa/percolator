@@ -227,15 +227,18 @@ git -C "$repo" update-ref -d refs/remotes/origin/main
 (cd "$repo" && "$script") > "$work/out" 2>&1
 check "no origin/main (no merge-base) exits 2" $([[ $? -eq 2 ]]; echo $?)
 
-# The guards lane's filter: printed by the script, the one issue.md and done.md run (kept identical).
+# The guards lane's filter: printed by the script, run by test.sh --guards.
 filter=$("$script" --guards-filter)
 for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests CancellableWaitGuardTests WallClockWaitGuardTests IndexAfterExpectGuardTests \
   SpawnInheritanceGuardTests BlockingIOGuardTests TestWindowReleaseGuardTests TestWindowGuardTests ManualClockSyncTests BrowserRemoteInputTests LoopbackSourceTests PackageResolvedGuardTests; do
   [[ "|$filter|" == *"|$suite|"* ]]; check "guards filter runs $suite" $?
 done
+# The skills run the lane via test.sh --guards (which reads --guards-filter), never a copied filter.
+grep -qF -- "scripts/test.sh --guards" "$here/../../.claude/commands/ptr/done.md"
+check "done.md runs the guards lane via test.sh --guards" $?
 for command in issue done; do
-  grep -qF -- "--filter '$filter'" "$here/../../.claude/commands/ptr/$command.md"
-  check "$command.md runs the guards lane with the script's filter" $?
+  ! grep -qF -- "AgentsDocSizeGuardTests|" "$here/../../.claude/commands/ptr/$command.md"
+  check "$command.md holds no copy of the guards filter" $?
 done
 
 echo "affected-packages: $failures failures"

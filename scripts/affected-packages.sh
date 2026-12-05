@@ -16,7 +16,7 @@
 #   all                  scripts/test.sh (every package + browser host; guards included). Replaces the next five kinds.
 #   <Package>            one package: PercolatorProtocol PercolatorSlots PercolatorCore PercolatorClient PercolatorUI
 #                        ProjectFormatCheck
-#   guards               PercolatorProtocol filtered to `--guards-filter`: the repo-wide guard suites (they scan every
+#   guards               `scripts/test.sh --guards`: PercolatorProtocol filtered to `--guards-filter`: the repo-wide guard suites (they scan every
 #                        AGENTS.md and packages/, apps/, tools/, helpers/: nothing else adds this lane) and the Protocol
 #                        suites reading files outside the package (BrowserRemoteInputTests: helpers/browser-host;
 #                        LoopbackSourceTests: every Swift file; PackageResolvedGuardTests: manifests, resolved

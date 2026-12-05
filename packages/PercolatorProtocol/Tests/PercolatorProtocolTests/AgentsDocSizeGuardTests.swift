@@ -8,9 +8,9 @@ import Testing
 /// `docs/internals/*.md` is read on demand, never auto-loaded, and not budgeted. Scans the repo via `#filePath`.
 // 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
 @Suite(.timeLimit(.minutes(3)), .offThePool) struct AgentsDocSizeGuardTests {
-    static let maxFileBytes = 20 * 1024
-    static let maxRootBytes = 12 * 1024
-    static let maxChainBytes = 32 * 1024
+    static let maxFileBytes = 12 * 1024
+    static let maxRootBytes = 8 * 1024
+    static let maxChainBytes = 20 * 1024
     /// Directories never scanned (build output, checkouts of dependencies, worktrees of other sessions).
     static let skippedDirectories: Set<String> = [
         ".build", ".git", ".claude", ".superpowers", "node_modules", "DerivedData", "build", "Pods",

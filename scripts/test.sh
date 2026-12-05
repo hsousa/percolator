@@ -14,7 +14,9 @@
 #   scripts/test.sh PercolatorUI --build         build only (#753; verify lane `build:PercolatorUI`): sources + tests
 #                                                (`swift build --build-tests`) and the iOS build, no tests run; takes no
 #                                                other args
-#   scripts/test.sh BrowserHost                  only the browser host's C++ tests (scripts/browser-host/test.sh);
+#   scripts/test.sh --guards                     verify lane `guards`: PercolatorProtocol filtered to
+#                                                `affected-packages.sh --guards-filter`
+#   scripts/test.sh BrowserHost                 only the browser host's C++ tests (scripts/browser-host/test.sh);
 #                                                `--host` is the same. Queued with `xcslot run` when xcslot is on PATH.
 #   scripts/test.sh --mac                        Mac app unit tests (extra args go to xcodebuild)
 #   scripts/test.sh --ios                        iOS app unit tests (PercolatorCompanionTests) on a simulator of type
@@ -158,6 +160,11 @@ run_browser_host() {
   [[ $rc -eq 75 ]] && { echo "test.sh: queue full (xcslot exit 75), stopping" >&2; exit 75; }
   return $rc
 }
+# --guards: the verify scope's `guards` lane (affected-packages.sh), Protocol filtered to the repo-wide guard suites.
+if [[ $# -gt 0 && "$1" == "--guards" ]]; then
+  [[ $# -eq 1 ]] || { echo "test.sh: --guards takes no arguments (got: ${*:2})" >&2; exit 2; }
+  set -- PercolatorProtocol --filter "$("$root/scripts/affected-packages.sh" --guards-filter)"
+fi
 if [[ $# -gt 0 && ( "$1" == "BrowserHost" || "$1" == "--host" ) ]]; then
   shift
   [[ $# -eq 0 ]] || { echo "test.sh: the browser host tests take no arguments (got: $*)" >&2; exit 2; }

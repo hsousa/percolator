@@ -3,17 +3,12 @@
 The only GRDB importer (`internal import GRDB`); no Percolator types (ids are wire `"host:local"` strings, payloads `Data`). Public API never shows a GRDB type; a public type holding one is a `final class` (a struct field would load GRDB into importers, #998).
 
 - Conversations: read `docs/internals/conversation-store.md` before changing schema, open/recovery or backups.
-- Migrations (`Schema.migrator`): ids `"<n>-<name>"`, append only (never edited, renamed, removed), tables named literally. Parallel branches each append their own; on merge keep both, renumber the one not yet on `main`. A file with an unknown migration (newer daemon) throws `newerSchema` before any write: every store runs without the database (memory only, never writes). A payload change older daemons can't read needs a migration; additive optional fields don't.
-- One `DaemonDatabase` per daemon (`DaemonDatabaseOpening` in Core, shared by every store): never a second pool on the file in the daemon.
-- File, WAL companions and copies 0600, `backups/` 0700.
-
-## Tables: JSON per entity, the payload the only truth; columns only for what is queried; never a version field
-- `EntityTable` (#1003) = generic `(owner, id, json)`: accounts (+retired ids, defaults), paired devices, host cache, remembered projects, worktree slots, trusted-file lists. Values coerced on read: the owning Core store validates every row and drops a bad one alone. New one = `EntityTable` case + its own migration.
-- Typed tables (#1001, `StateTables.swift`): `project`, `session` (`projectID` -> `project` `ON DELETE CASCADE`), `sidebar`. Owner ids as columns with a cascading FK when deleting the owner must delete the rows. Row methods = `extension DaemonTransaction` in the store's own file: `upsertX` (`INSERT … ON CONFLICT(id) DO UPDATE`, never `INSERT OR REPLACE`: a replace deletes first, which cascades), `deleteX`, readers.
-- Agent logs (#1002, `AgentLogTables.swift`): `promptQueue`, `taskLog`, one row per agent, `sessionID` -> `session` cascade (a write for an unstored session throws).
-- Writes that belong together share ONE `DaemonDatabase.write { tx in … }` (typed tables and `tx.entities` (`EntityWriter`) alike): all commit or none. Reads: `read { tx in … }` (snapshot). `writeEntities` = a write of entity rows only.
-- Callers (Core stores) encode/decode payloads, own memory and publishing, call `write` synchronously from their actor's own serial queue (never the cooperative pool). A row that doesn't decode is skipped and left in place; a payload whose ids disagree with its row is skipped.
-- A Core store without a readable database writes nothing (nil, or after a failed load: a replace would erase unread rows) and fails closed: no pairing, no account create.
-- A restored backup loses `device` rows and `rememberedProject`/`project` trust (`trustedConfigHash`, `trustedLocalHash`, `trustedClaudeFiles`) (a revocation must not return); `promptQueue` rows lose `resume` (nothing restored sends itself). A new table or field granting access joins that list (`forgetRevocableRows`). `StateStore` sweeps no project folder after a recovery.
-- Stays a file: `host.json` (`HostIdentity`), `remote/host.key`, account directories, trusted-file copies, blobs, project folders (scrollback, attachments, `continuing/` marks).
-- A new table needs: migration, row methods + tests here (`StateTablesTests` shape: upsert in place, cascade, rollback, reopen), the Core store's crash/transaction test, its old files deleted at load. Core test helpers: `StateRows`, `TestDatabase`.
+- Migrations (`Schema.migrator`): ids `"<n>-<name>"`, append only (never edited, renamed, removed), tables named literally. Parallel branches each append their own; on merge keep both, renumber the one not yet on `main`. Unknown migration (newer daemon) throws `newerSchema` before any write: every store runs memory-only, never writes. A payload change older daemons can't read needs a migration; additive optional fields don't.
+- One `DaemonDatabase` per daemon (`DaemonDatabaseOpening` in Core, shared by every store): never a second pool on the file.
+- File, WAL companions, copies 0600; `backups/` 0700.
+- JSON payload per entity is the only truth; columns only for what is queried; never a version field. Upserts `INSERT … ON CONFLICT(id) DO UPDATE`, never `INSERT OR REPLACE` (deletes first, which cascades). Writes that belong together share ONE `write { tx in … }`: all commit or none.
+- Core stores encode/decode payloads, call `write` synchronously from their actor's own serial queue (never the cooperative pool); undecodable rows skipped and left in place.
+- No readable database (nil or failed load): the Core store writes nothing (a replace would erase unread rows) and fails closed: no pairing, no account create.
+- Restored backup loses `device` rows, project trust (`trustedConfigHash`, `trustedLocalHash`, `trustedClaudeFiles`), `promptQueue` `resume`: a revocation must not return. A new access-granting table/field joins `forgetRevocableRows`.
+- A new table needs: migration, row methods + tests (`StateTablesTests` shape), Core store crash/transaction test, old files deleted at load.
+- Read `docs/internals/store.md` before adding an entity/typed table, agent-log table or changing what stays a file.

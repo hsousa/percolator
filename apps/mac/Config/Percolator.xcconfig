@@ -21,7 +21,7 @@ LM_SKIP_METADATA_EXTRACTION = YES
 // Release build made before the key exists ships without one). scripts/release.sh reads this line.
 PERCOLATOR_SU_PUBLIC_KEY = GqVDT8yjBns0c1yjX+ya/nMPUhPp0p4lfse5k/MhhAo=
 
-// Flavors (apps/mac/AGENTS.md Configurations): never share bundle id, LaunchAgent label, URL scheme or helper name.
+// Flavors (docs/internals/mac-app.md Configurations): never share bundle id, LaunchAgent label, URL scheme or helper name.
 PRODUCT_NAME[config=Debug] = Percolator Dev
 PRODUCT_NAME[config=Release] = Percolator
 PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = com.butitworks.percolator.debug

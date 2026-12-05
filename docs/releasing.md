@@ -334,7 +334,7 @@ one, point `PERCOLATOR_ASC_KEY_ID` (the script's default) and the `asc` profile 
 Packages: every `Package.resolved` is committed (#1216): `Package.swift` pins only direct dependencies, and both
 apps' archives (`-disableAutomaticPackageResolution`, into `build/release/SourcePackages[-ios]`) build
 exactly these transitive versions. After any dependency change re-resolve and commit every resolved file
-(`scripts/AGENTS.md` Dependencies), else the release archive fails.
+(`docs/internals/ci.md` Dependencies), else the release archive fails.
 
 Xcode Cloud (workflow `Beta`, branch `release`) is disabled and the branch deleted: never re-enable it; its builds
 would take build numbers outside the shared count.

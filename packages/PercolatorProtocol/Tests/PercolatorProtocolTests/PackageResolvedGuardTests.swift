@@ -4,7 +4,7 @@ import Testing
 /// Committed resolved files (#1216): every package, tool, app project and the workspace commits its `Package.resolved`,
 /// each agrees with its manifest's pins (`exact:` in `Package.swift`, `up-to-next-major-version` in `project.xcproj`),
 /// and a dependency several of them resolve has one version and revision everywhere. CI fails when a resolution
-/// rewrites one (`.github/workflows/ci.yml`). Bumping: `scripts/AGENTS.md` Dependencies.
+/// rewrites one (`.github/workflows/ci.yml`). Bumping: `docs/internals/ci.md` Dependencies.
 // 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
 @Suite(.timeLimit(.minutes(3)), .offThePool) struct PackageResolvedGuardTests {
     /// `<repo>/` (the file is `<repo>/packages/PercolatorProtocol/Tests/PercolatorProtocolTests/<this>.swift`).

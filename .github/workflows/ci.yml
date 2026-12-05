@@ -118,7 +118,7 @@ jobs:
         run: ${{ matrix.lane.run }}
 
       # A clean clone must build main's transitive versions (#1216): a lane or resolve that rewrote or added a
-      # Package.resolved fails the job (bump recipe: scripts/AGENTS.md Dependencies).
+      # Package.resolved fails the job (bump recipe: docs/internals/ci.md Dependencies).
       - name: Package.resolved unchanged
         if: ${{ !cancelled() }}
         run: |

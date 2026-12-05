@@ -1,0 +1,1 @@
+FIXED ios: Sessions: a waiting approval or question shows when opened after another session. (#1194)

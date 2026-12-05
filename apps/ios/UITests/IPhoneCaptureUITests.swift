@@ -38,24 +38,22 @@ final class IPhoneCaptureUITests: XCTestCase {
             try await captureApprovalNotification(app, appearance)
             app.terminate()
 
-            // One launch per session: a fresh demo shows each one's turn and waiting card as first opened.
+            // One launch for every session (#1194: a waiting card shows opened after another session too).
             app = launch()
             open(app, "Shame the Snooze Button")
             XCTAssertTrue(element(app, "approval-allow").waitForExistence(timeout: 15), app.debugDescription)
             settle(1)
             capture("approval", appearance)
-            app.terminate()
+            back(app)
 
-            app = launch()
             open(app, "Raise the Honk Limit to 11")
             XCTAssertTrue(element(app, "transcript").waitForExistence(timeout: 15), app.debugDescription)
             settle(2)
             capture("agent", appearance)
-            app.terminate()
+            back(app)
 
-            app = launch()
             open(app, "Lost Pigeon Delivery Limits")
-            XCTAssertTrue(element(app, "transcript").waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertTrue(element(app, "question-card").waitForExistence(timeout: 15), app.debugDescription)
             settle(3)
             capture("question", appearance)
             app.terminate()
@@ -117,6 +115,12 @@ final class IPhoneCaptureUITests: XCTestCase {
         let row = element(app, "session-row-\(session)")
         XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
         row.tap()
+    }
+
+    /// Back to the sessions list (the pushed detail pops).
+    private func back(_ app: XCUIApplication) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "sessions.list").waitForExistence(timeout: 10), app.debugDescription)
     }
 
     /// Lets transitions and the transcript's layout reach a still frame. A capture has nothing to poll for.

@@ -3,10 +3,10 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while on screen and shows the
-/// shared agent surface over it. One tab for every agent its column shows (ADR 0016, #796): the lease is retargeted in
-/// the body pass that first shows another agent, its per-agent view state is the scene's (`state`), and the transcript
-/// retargets on the agent's layout source. File links and pictures (#479) open preview tabs and the viewer
+/// The agent tab (#982): leases the agent's shared `AgentSession` from the host's registry while in a window
+/// (`WindowAttachment`, #1194) and shows the shared agent surface over it. One tab for every agent its column shows
+/// (ADR 0016, #796): the lease is retargeted in the body pass that first shows another agent, its per-agent view state is
+/// the scene's (`state`), and the transcript retargets on the agent's layout source. File links and pictures (#479) open preview tabs and the viewer
 /// (`TranscriptFilesHolder`); link previews and account switching are left out until their iOS twins land; the composer
 /// field is the UITextView twin (#1075), its draft the shell's (`ComposerDrafts`).
 struct AgentTab: View {
@@ -58,11 +58,18 @@ struct AgentTab: View {
                 }
                 .animation(Motion.toggle(reduceMotion: reduceMotion), value: notice)
             }
-            // Shown again without a body pass: the lease released on disappear is taken again.
-            .onAppear { [lease, registry = scope.agentSessions] in lease.reacquire(from: registry) }
-            .onDisappear { [lease, drafts] in
-                lease.release()
-                drafts.flush()
+            // Held while in a window, never by `onAppear`/`onDisappear` (#1194: a destination pushed as the popped one
+            // goes gets a disappear and no appear after, and its hidden session stopped publishing its requests). Back in
+            // one without a body pass: the lease released on leaving is taken again.
+            .background {
+                WindowAttachment { [lease, drafts, registry = scope.agentSessions] attached in
+                    if attached {
+                        lease.reacquire(from: registry)
+                    } else {
+                        lease.release()
+                        drafts.flush()
+                    }
+                }
             }
             .alert("Couldn’t update the agent", isPresented: Binding(
                 get: { fixErrors[agentID] != nil }, set: { if !$0 { fixErrors[agentID] = nil } }

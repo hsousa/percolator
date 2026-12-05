@@ -34,6 +34,36 @@ final class DemoUITests: PercolatorCompanionUITestCase {
         XCTAssertFalse(allow.exists)
     }
 
+    /// #1194: a waiting session opened after another session's agent tab shows its card, as it does opened first.
+    func testAWaitingCardShowsWhenOpenedAfterAnotherSession() throws {
+        let app = launch()
+        app.buttons["sessions.demo"].tap()
+        XCTAssertTrue(element(app, "demo.bar").waitForExistence(timeout: 15), app.debugDescription)
+
+        open(app, "Raise the Honk Limit to 11")
+        XCTAssertTrue(element(app, "transcript").waitForExistence(timeout: 15), app.debugDescription)
+        back(app)
+
+        open(app, "Shame the Snooze Button")
+        XCTAssertTrue(element(app, "approval-allow").waitForExistence(timeout: 15), app.debugDescription)
+        back(app)
+
+        open(app, "Lost Pigeon Delivery Limits")
+        XCTAssertTrue(element(app, "question-card").waitForExistence(timeout: 15), app.debugDescription)
+    }
+
+    private func open(_ app: XCUIApplication, _ session: String) {
+        let row = element(app, "session-row-\(session)")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        row.tap()
+    }
+
+    /// Back to the sessions list (compact: the pushed detail pops).
+    private func back(_ app: XCUIApplication) {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "sessions.list").waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testTheBarLeadsToPairing() throws {
         let app = launch()
         app.buttons["sessions.demo"].tap()

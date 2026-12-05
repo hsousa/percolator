@@ -195,15 +195,21 @@ extension RealSimulatorTests {
         try #require(!closed.isError, "fold closed: \(closed.text)")
         try await checkPose("closed")
 
-        // Turned a quarter clockwise (the person's tab can; agent tools can't): Settings stays portrait, shown sideways.
-        let device = SimulatorDeviceParams(sessionID: rig.session, udid: udid)
-        #expect(try await rig.daemon.simulators.rotate(device, connection: nil) == 90)
-        try await checkPose("closed, turned 90°")
-        for _ in 0..<3 { _ = try await rig.daemon.simulators.rotate(device, connection: nil) }
+        // Turned with `simulator_rotate` (#1286), folded and open: Settings stays portrait, shown sideways; then back.
+        let turned = await call("simulator_rotate", #""orientation": "landscapeRight""#)
+        #expect(turned.text.contains("to landscapeRight"), "rotate closed: \(turned.text)")
+        try await checkPose("closed, landscapeRight")
+        let upright = await call("simulator_rotate", #""orientation": "portrait""#)
+        #expect(upright.text.contains("to portrait"), "rotate back closed: \(upright.text)")
 
         let open = await call("simulator_fold", #""pose": "open""#)
         try #require(!open.isError, "fold open: \(open.text)")
         try await checkPose("open")
+        let left = await call("simulator_rotate", #""direction": "left""#)
+        #expect(left.text.contains("to landscapeLeft"), "rotate open: \(left.text)")
+        try await checkPose("open, landscapeLeft")
+        let back = await call("simulator_rotate", #""orientation": "portrait""#)
+        #expect(back.text.contains("to portrait"), "rotate back open: \(back.text)")
     }
 
     /// Polls `simulator_ui_tree` (until the suite's time limit) until `done` holds on two identical reads 1 s apart (a

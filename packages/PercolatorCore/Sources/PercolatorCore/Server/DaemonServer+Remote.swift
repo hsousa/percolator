@@ -427,7 +427,8 @@ extension Request {
         case .simulatorInput(let params): params.sessionID
         case .simulatorScreenshot(let params): params.sessionID
         case .simulatorSubscribe(let target), .simulatorUnsubscribe(let target): target.sessionID
-        case .simulatorRecover(let params), .simulatorRotate(let params), .simulatorErase(let params): params.sessionID
+        case .simulatorRecover(let params), .simulatorErase(let params): params.sessionID
+        case .simulatorRotate(let params): params.sessionID
         case .simulatorButton(let params): params.sessionID
         case .simulatorOpenTab(let params): params.sessionID
         case .simulatorUITree(let params): params.sessionID

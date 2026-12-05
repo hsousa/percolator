@@ -11,6 +11,7 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case simulatorScreenshot = "simulator_screenshot", simulatorTap = "simulator_tap", simulatorSwipe = "simulator_swipe"
     case simulatorType = "simulator_type", simulatorButton = "simulator_button", simulatorUITree = "simulator_ui_tree"
     case simulatorSettings = "simulator_settings", simulatorApp = "simulator_app", simulatorFold = "simulator_fold"
+    case simulatorRotate = "simulator_rotate", simulatorRecover = "simulator_recover", simulatorErase = "simulator_erase"
 
     case workspaceLayout = "workspace_layout", workspaceOpen = "workspace_open", workspaceClose = "workspace_close"
     case workspaceMove = "workspace_move", workspaceReveal = "workspace_reveal", workspaceRegion = "workspace_region"

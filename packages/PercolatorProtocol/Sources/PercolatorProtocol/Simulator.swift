@@ -73,6 +73,61 @@ public struct SimulatorDeviceParams: Codable, Hashable, Sendable {
     public init(sessionID: SessionID, udid: String) { self.sessionID = sessionID; self.udid = udid }
 }
 
+/// A device's physical orientation, UIDeviceOrientation naming: the device turned clockwise from portrait lands in
+/// `landscapeRight` (90), then `portraitUpsideDown` (180), `landscapeLeft` (270). Added in 178 (#1286).
+public enum SimulatorOrientation: String, Codable, Hashable, Sendable, CaseIterable {
+    case portrait, landscapeRight, portraitUpsideDown, landscapeLeft
+
+    /// Clockwise degrees from portrait.
+    public var degrees: Int {
+        switch self {
+        case .portrait: 0
+        case .landscapeRight: 90
+        case .portraitUpsideDown: 180
+        case .landscapeLeft: 270
+        }
+    }
+
+    /// The orientation `degrees` clockwise from portrait (any multiple of 90, wrapped); nil when not a quarter turn.
+    public init?(degrees: Int) {
+        guard degrees % 90 == 0 else { return nil }
+        let wrapped = ((degrees % 360) + 360) % 360
+        guard let match = Self.allCases.first(where: { $0.degrees == wrapped }) else { return nil }
+        self = match
+    }
+}
+
+/// `simulator.rotate`'s turn: `right` = clockwise. Added in 178 (#1286).
+public enum SimulatorRotateDirection: String, Codable, Hashable, Sendable, CaseIterable { case left, right }
+
+/// `simulator.rotate`: neither `direction` nor `orientation` = one turn right, answered `.accepted` (as before 178); one
+/// of them = that turn, or the turns reaching that orientation, answered `.simulatorRotated`; both = `invalidRequest`.
+/// An unknown direction or orientation fails the request. Fields added in 178 (#1286).
+public struct SimulatorRotateParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var udid: String
+    public var direction: SimulatorRotateDirection?
+    public var orientation: SimulatorOrientation?
+
+    public init(sessionID: SessionID, udid: String, direction: SimulatorRotateDirection? = nil, orientation: SimulatorOrientation? = nil) {
+        self.sessionID = sessionID; self.udid = udid; self.direction = direction; self.orientation = orientation
+    }
+
+    /// Whether the caller asked for the `.simulatorRotated` answer.
+    public var namesATurn: Bool { direction != nil || orientation != nil }
+}
+
+/// `simulator.rotate`'s answer when it named a turn: the device's orientation after it, and the turn clients show
+/// (`displayDegrees`: a foldable's lit-screen picture turn, else the device's). Added in 178 (#1286).
+public struct SimulatorRotated: Codable, Hashable, Sendable {
+    public var orientation: SimulatorOrientation
+    public var displayDegrees: Int
+
+    public init(orientation: SimulatorOrientation, displayDegrees: Int) {
+        self.orientation = orientation; self.displayDegrees = displayDegrees
+    }
+}
+
 public struct SimulatorControlParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var udid: String

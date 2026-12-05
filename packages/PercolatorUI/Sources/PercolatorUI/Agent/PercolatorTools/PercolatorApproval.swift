@@ -211,6 +211,10 @@ struct PercolatorApproval {
         case .simulatorFold:
             [Field("pose", String(localized: "Pose", bundle: #bundle)),
              number("angle", String(localized: "Angle", bundle: #bundle)), udid]
+        case .simulatorRotate:
+            [Field("orientation", String(localized: "Orientation", bundle: #bundle)),
+             Field("direction", String(localized: "Direction", bundle: #bundle)), udid]
+        case .simulatorRecover, .simulatorErase: [udid]
         case .workspaceOpen:
             [Field("kind", String(localized: "Kind", bundle: #bundle)), path, region,
              Field("preset", String(localized: "Preset", bundle: #bundle)), reveal]
@@ -285,6 +289,9 @@ struct PercolatorApproval {
         case .simulatorSettings: (String(localized: "Change a simulator setting", bundle: #bundle), String(localized: "Allow this setting to be changed?", bundle: #bundle))
         case .simulatorApp: (String(localized: "Control a simulator app", bundle: #bundle), String(localized: "Allow this app action?", bundle: #bundle))
         case .simulatorFold: (String(localized: "Fold the simulator", bundle: #bundle), String(localized: "Allow the simulator to be folded?", bundle: #bundle))
+        case .simulatorRotate: (String(localized: "Rotate the simulator", bundle: #bundle), String(localized: "Allow the simulator to be rotated?", bundle: #bundle))
+        case .simulatorRecover: (String(localized: "Restart the simulator helper", bundle: #bundle), String(localized: "Allow the simulator helper to be restarted?", bundle: #bundle))
+        case .simulatorErase: (String(localized: "Erase a simulator", bundle: #bundle), String(localized: "Allow this simulator's apps and data to be erased?", bundle: #bundle))
         case .workspaceLayout: (String(localized: "Read the workspace", bundle: #bundle), String(localized: "Allow the workspace layout to be read?", bundle: #bundle))
         case .workspaceOpen: (String(localized: "Open a tab", bundle: #bundle), String(localized: "Allow this tab to be opened?", bundle: #bundle))
         case .workspaceClose: (String(localized: "Close a tab", bundle: #bundle), String(localized: "Allow this tab to be closed?", bundle: #bundle))

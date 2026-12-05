@@ -625,6 +625,32 @@ public actor DaemonSession: ToolContext {
         }
     }
 
+    public func simulatorRotate(udid: String, direction: SimulatorRotateDirection?, orientation: SimulatorOrientation?) async throws -> SimulatorRotated {
+        try await serially {
+            let response = try await sendHeld(udid, resend: false, what: "the rotation") {
+                .simulatorRotate(SimulatorRotateParams(sessionID: $0, udid: udid, direction: direction, orientation: orientation))
+            }
+            guard case .simulatorRotated(let rotated) = response else { throw Self.unexpected(response) }
+            return rotated
+        }
+    }
+
+    public func simulatorRecover(udid: String) async throws {
+        try await serially {
+            _ = try await sendHeld(udid, resend: false, what: "the recovery") { .simulatorRecover(SimulatorDeviceParams(sessionID: $0, udid: udid)) }
+        }
+    }
+
+    public func eraseSimulator(udid: String) async throws {
+        try await closeSimulator(udid: udid)
+        do {
+            _ = try await send(.simulatorErase(params(udid)), resend: false, what: "simulator_erase")
+        } catch let error as ToolError {
+            // The daemon checks ownership only at the erase: say the close before it already happened.
+            throw ToolError("\(error.message). It was not erased but is now shut down; simulator_open boots it again.", code: error.code)
+        }
+    }
+
     public func simulatorUITree(udid: String) async throws -> SimulatorUITree {
         let response = try await sendHeld(udid, resend: true, what: "simulator_ui_tree") { .simulatorUITree(SimulatorDeviceParams(sessionID: $0, udid: udid)) }
         guard case .simulatorUITree(let tree) = response else { throw Self.unexpected(response) }
@@ -677,7 +703,7 @@ public actor DaemonSession: ToolContext {
     static let shutdownPolls = 2
 
     /// The touch/type/button lane: one call at a time, in arrival order.
-    private func serially(_ body: () async throws -> Void) async throws {
+    private func serially<Value>(_ body: () async throws -> Value) async throws -> Value {
         if inputBusy {
             await withCheckedContinuation { inputWaiters.append($0) }
         } else {
@@ -687,7 +713,7 @@ public actor DaemonSession: ToolContext {
             if inputWaiters.isEmpty { inputBusy = false } else { inputWaiters.removeFirst().resume() }
         }
         try Task.checkCancellation()
-        try await body()
+        return try await body()
     }
 
     private func sendHeld(_ udid: String, resend: Bool, what: String, request: (SessionID) -> Request) async throws -> Response {

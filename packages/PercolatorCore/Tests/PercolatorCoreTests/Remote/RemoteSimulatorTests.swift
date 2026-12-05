@@ -63,7 +63,7 @@ import PercolatorProtocol
                 .simulatorScreenshot(SimulatorScreenshotParams(sessionID: session, udid: "B2", attachTo: nil)),
                 .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "B2", id: "x", offset: 0, length: 1)),
                 .simulatorRecover(device), .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "B2", button: .home)),
-                .simulatorRotate(device), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
+                .simulatorRotate(SimulatorRotateParams(sessionID: device.sessionID, udid: device.udid)), .simulatorErase(device), .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: "B2")),
                 .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: Self.host, local: "tab"), udid: "B2")),
             ]
         }

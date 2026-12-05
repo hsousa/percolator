@@ -273,10 +273,16 @@ import Testing
                 Issue.record("expected the non-holder to be refused"); await tool.close(); return
             }
             #expect(refused.code == .simulatorNotAttached)
+            // #1286: the tab's rotate and recover are the tool's too; erase only for a device its checkout owns (not this one).
+            let left = SimulatorRotateParams(sessionID: rig.session, udid: "B2", direction: .left)
+            guard case .simulatorRotated = try await tool.request(.simulatorRotate(left)) else {
+                Issue.record("the tool's rotate was refused"); await tool.close(); return
+            }
+            #expect(try await tool.request(.simulatorRecover(device)) == .accepted)
             let stranger = SessionID(host: rig.session.host, local: "elsewhere")
             let denied: [Request] = [
                 .simulatorSubscribe(SessionTarget(sessionID: rig.session)), .simulatorUnsubscribe(SessionTarget(sessionID: rig.session)),
-                .simulatorRecover(device), .simulatorRotate(device), .simulatorErase(device),
+                .simulatorErase(device),
                 .simulatorUITree(SimulatorDeviceParams(sessionID: stranger, udid: "B2")),
                 .simulatorList(SessionTarget(sessionID: stranger)),
             ]

@@ -15,7 +15,8 @@ extension PercolatorTool {
              .browserWaitFor, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserScreenshot:
             .browser
         case .simulatorList, .simulatorOpen, .simulatorClose, .simulatorScreenshot, .simulatorTap, .simulatorSwipe,
-             .simulatorType, .simulatorButton, .simulatorUITree, .simulatorSettings, .simulatorApp, .simulatorFold:
+             .simulatorType, .simulatorButton, .simulatorUITree, .simulatorSettings, .simulatorApp, .simulatorFold,
+             .simulatorRotate, .simulatorRecover, .simulatorErase:
             .simulator
         case .workspaceLayout, .workspaceOpen, .workspaceClose, .workspaceMove, .workspaceReveal, .workspaceRegion:
             .workspace
@@ -173,6 +174,15 @@ extension ToolSummary {
                 return String(localized: "Folded simulator to \(Int(angle.rounded()))°", bundle: #bundle)
             }
             return String(localized: "Folded simulator", bundle: #bundle)
+        case .simulatorRotate:
+            if let orientation = arguments.short("orientation") { return String(localized: "Rotated simulator to \(orientation)", bundle: #bundle) }
+            return switch arguments.input["direction"]?.stringValue {
+            case "left": String(localized: "Rotated simulator left", bundle: #bundle)
+            case "right": String(localized: "Rotated simulator right", bundle: #bundle)
+            default: String(localized: "Rotated simulator", bundle: #bundle)
+            }
+        case .simulatorRecover: return String(localized: "Restarted simulator helper", bundle: #bundle)
+        case .simulatorErase: return String(localized: "Erased simulator", bundle: #bundle)
         default: return tool.rawValue
         }
     }

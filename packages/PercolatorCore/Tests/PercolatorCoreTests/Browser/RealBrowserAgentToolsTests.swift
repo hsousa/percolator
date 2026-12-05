@@ -59,6 +59,11 @@ actor HostToolContext: ToolContext {
     func simulatorText(udid: String, text: String, keys: [String]) async throws { throw Self.unused }
     func simulatorButton(udid: String, name: SimulatorButton) async throws { throw Self.unused }
     func simulatorFold(udid: String, angle: Double) async throws { throw Self.unused }
+    func simulatorRotate(udid: String, direction: SimulatorRotateDirection?, orientation: SimulatorOrientation?) async throws -> SimulatorRotated {
+        throw Self.unused
+    }
+    func simulatorRecover(udid: String) async throws { throw Self.unused }
+    func eraseSimulator(udid: String) async throws { throw Self.unused }
     func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw Self.unused }
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw Self.unused }
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw Self.unused }

@@ -92,6 +92,126 @@ import Testing
         #expect(await service.orientation(udid: Self.udid) == 90)
     }
 
+    // MARK: rotate naming a turn (#1286)
+
+    private func rotate(_ service: SimulatorService, direction: SimulatorRotateDirection? = nil,
+                        orientation: SimulatorOrientation? = nil) async throws -> SimulatorRotated {
+        try await service.rotate(SimulatorRotateParams(sessionID: session, udid: Self.udid, direction: direction, orientation: orientation),
+                                 connection: nil)
+    }
+
+    @Test func aLeftTurnAsksTheWorkerToTurnLeft() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        await worker.trackRotation()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(try await rotate(service, direction: .left) == SimulatorRotated(orientation: .landscapeLeft, displayDegrees: 270))
+        #expect(await worker.rotateDirections == ["left"])
+        #expect(try await rotate(service, direction: .right) == SimulatorRotated(orientation: .portrait, displayDegrees: 0))
+    }
+
+    /// An orientation is one absolute `orientationSet`, never relative turns.
+    @Test(arguments: SimulatorOrientation.allCases)
+    func anOrientationIsOneAbsoluteSet(target: SimulatorOrientation) async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        await worker.trackRotation()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(try await rotate(service, orientation: target) == SimulatorRotated(orientation: target, displayDegrees: target.degrees))
+        #expect(await worker.orientationSets == [target.rawValue])
+        #expect(await worker.rotateDirections.isEmpty)
+        #expect(await service.deviceOrientation(udid: Self.udid) == target.degrees)
+    }
+
+    @Test func anOrientationGoesThereAndBackAfterTurns() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        await worker.trackRotation()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        _ = try await rotate(service, direction: .left)
+        #expect(try await rotate(service, orientation: .landscapeRight).orientation == .landscapeRight)
+        #expect(try await rotate(service, orientation: .portrait).orientation == .portrait)
+        #expect(await worker.orientationSets == ["landscapeRight", "portrait"])
+    }
+
+    /// After a daemon restart the record reads portrait while the device may be turned: the set is sent anyway.
+    @Test func theRecordedOrientationNeverSkipsTheSetButTheHoldIsChecked() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        let params = SimulatorRotateParams(sessionID: session, udid: Self.udid, orientation: .portrait)
+        #expect(await code { _ = try await service.rotate(params, connection: UUID()) } == .simulatorNotAttached)
+        #expect(await worker.orientationSets.isEmpty)
+        #expect(try await rotate(service, orientation: .portrait) == SimulatorRotated(orientation: .portrait, displayDegrees: 0))
+        #expect(await worker.orientationSets == ["portrait"])
+    }
+
+    /// A set's reply without degrees still lands the device where it was asked to go.
+    @Test func aSetReplyWithoutDegreesRecordsTheTarget() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(try await rotate(service, orientation: .landscapeLeft) == SimulatorRotated(orientation: .landscapeLeft, displayDegrees: 270))
+    }
+
+    @Test func anOrientationOnAnUnattachedDeviceIsRefused() async {
+        let service = make(StubWorker())
+        #expect(await code { _ = try await rotate(service, orientation: .landscapeLeft) } == .simulatorNotAttached)
+    }
+
+    @Test func aDirectionAndAnOrientationTogetherAreRefusedBeforeAnyTurn() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(await code { _ = try await rotate(service, direction: .left, orientation: .portrait) } == .invalidRequest)
+        #expect(await worker.rotateDirections.isEmpty)
+    }
+
+    /// A foldable's lit screen turns its picture apart from the device: the device rotation comes from `deviceDegrees`,
+    /// and the answer shows both.
+    @Test func aFoldableRecordsTheDeviceRotationApartFromThePictureTurn() async throws {
+        let worker = StubWorker(capabilities: ["rotation", "fold"])
+        await worker.setReply("rotate", result: ["degrees": "180", "deviceDegrees": "90"])
+        await worker.setReply("orientationSet", result: ["degrees": "0", "deviceDegrees": "270"])
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        #expect(try await rotate(service, direction: .right) == SimulatorRotated(orientation: .landscapeRight, displayDegrees: 180))
+        #expect(try await rotate(service, orientation: .landscapeLeft) == SimulatorRotated(orientation: .landscapeLeft, displayDegrees: 0))
+        #expect(await worker.orientationSets == ["landscapeLeft"])
+    }
+
+    /// A refused set records nothing: the known orientation stays.
+    @Test func aRefusedSetKeepsTheKnownOrientation() async throws {
+        let worker = StubWorker(capabilities: ["rotation"])
+        await worker.trackRotation()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false)
+        _ = try await rotate(service, direction: .right)
+        await worker.setReply("orientationSet", ok: false, message: "rotation unavailable")
+        #expect(await message { _ = try await rotate(service, orientation: .landscapeLeft) } == "rotation unavailable")
+        #expect(await service.deviceOrientation(udid: Self.udid) == 90)
+    }
+
+    @Test func theHandlerAnswersWhereANamedTurnLanded() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let worker = StubWorker(capabilities: ["rotation"])
+        await worker.trackRotation()
+        let service = make(worker)
+        let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals,
+                                     hostID: ManagerFixture.host, gate: .test, simulators: service)
+        let mine = UUID()
+        _ = try await service.attach(device, holder: mine, wantsRing: false)
+        let left = SimulatorRotateParams(sessionID: session, udid: Self.udid, direction: .left)
+        #expect(await handler.handle(.simulatorRotate(left), connection: mine, isRemote: false)
+            == .simulatorRotated(SimulatorRotated(orientation: .landscapeLeft, displayDegrees: 270)))
+        let both = SimulatorRotateParams(sessionID: session, udid: Self.udid, direction: .left, orientation: .portrait)
+        guard case .failure(let refused) = await handler.handle(.simulatorRotate(both), connection: mine, isRemote: false) else {
+            Issue.record("both were served"); return
+        }
+        #expect(refused.code == .invalidRequest)
+    }
+
     @Test func aRecordedOrientationIsReappliedToANewWorker() async throws {
         let first = StubWorker()
         await first.setReply("rotate", result: ["orientation": "landscapeLeft", "degrees": "270"])
@@ -228,11 +348,26 @@ import Testing
 
     @Test func recoverWhenFusedClearsTheFuseAndReasksTheRing() async throws {
         let worker = StubWorker(capabilities: ["framebuffer"], fused: true)
+        await worker.setReply("ringStart", result: ["name": "/percolator-test-unlinked", "width": "4", "height": "2"])
         let service = make(worker)
         _ = try await service.attach(device, holder: UUID(), wantsRing: false)
         try await service.recover(device, connection: nil)
         #expect(await worker.recoverCalls == 1)
         #expect(await worker.requests.last?.op == "ringStart")
+    }
+
+    /// A tool's hold started no ring (#291): its recover relaunches the worker by a hello, never a frame pump (#1286).
+    @Test func recoverOfAToolOnlyWorkerStartsNoRing() async throws {
+        let worker = StubWorker(capabilities: ["framebuffer", "rotation"], fused: true)
+        await worker.trackRotation()
+        let service = make(worker)
+        _ = try await service.attach(device, holder: UUID(), wantsRing: false, startsRing: false)
+        _ = try await service.rotate(SimulatorRotateParams(sessionID: session, udid: Self.udid, direction: .left), connection: nil)
+        try await service.recover(device, connection: nil)
+        #expect(await worker.recoverCalls == 1)
+        #expect(await worker.requests.contains { $0.op == "ringStart" } == false)
+        // The relaunched child starts portrait: the recorded rotation is replayed.
+        #expect(await worker.orientationSets == ["landscapeLeft"])
     }
 
     @Test func recoverPicksUpTheReHelloedCapabilities() async throws {
@@ -264,7 +399,7 @@ import Testing
         _ = try await service.attach(device, holder: mine, wantsRing: false)
         let home = SimulatorButtonParams(sessionID: session, udid: Self.udid, button: .home)
         #expect(await handler.handle(.simulatorButton(home), connection: mine, isRemote: false) == .accepted)
-        #expect(await handler.handle(.simulatorRotate(device), connection: mine, isRemote: false) == .accepted)
+        #expect(await handler.handle(.simulatorRotate(SimulatorRotateParams(sessionID: device.sessionID, udid: device.udid)), connection: mine, isRemote: false) == .accepted)
         #expect(await handler.handle(.simulatorRecover(device), connection: mine, isRemote: false) == .accepted)
         guard case .failure(let refused) = await handler.handle(.simulatorButton(home), connection: other, isRemote: false) else {
             Issue.record("a connection without a hold was served"); return
@@ -320,6 +455,7 @@ import Testing
 
     @Test func aFusedRecoverReappliesTheRecordedOrientationToTheRelaunchedWorker() async throws {
         let worker = StubWorker(capabilities: ["framebuffer"], fused: true)
+        await worker.setReply("ringStart", result: ["name": "/percolator-test-unlinked", "width": "4", "height": "2"])
         await worker.setReply("rotate", result: ["degrees": "270"])
         let service = make(worker)
         _ = try await service.attach(device, holder: UUID(), wantsRing: false)

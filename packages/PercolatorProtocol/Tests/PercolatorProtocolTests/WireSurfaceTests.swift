@@ -243,6 +243,7 @@ import Testing
         case .simulatorDevice: "simulatorDevice"
         case .simulatorScreenshot: "simulatorScreenshot"
         case .simulatorFrameImage: "simulatorFrameImage"
+        case .simulatorRotated: "simulatorRotated"
         case .simulatorScreenshotChunk: "simulatorScreenshotChunk"
         case .simulatorAttached: "simulatorAttached"
         case .simulatorTab: "simulatorTab"
@@ -568,6 +569,7 @@ import Testing
         175: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         176: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         177: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        178: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -703,6 +705,7 @@ import Testing
         175: ["mac", "ios", "cli", "test", "tool"],
         176: ["mac", "ios", "cli", "test", "tool"],
         177: ["mac", "ios", "cli", "test", "tool"],
+        178: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -835,6 +838,7 @@ import Testing
         175: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         176: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         177: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        178: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1000,7 +1004,7 @@ import Testing
             .simulatorUnsubscribe(SessionTarget(sessionID: session.id)),
             .simulatorRecover(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
             .simulatorButton(SimulatorButtonParams(sessionID: session.id, udid: "U", button: .home)),
-            .simulatorRotate(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
+            .simulatorRotate(SimulatorRotateParams(sessionID: session.id, udid: "U")),
             .simulatorErase(SimulatorDeviceParams(sessionID: session.id, udid: "U")),
             .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session.id)),
             .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session.id, tabID: simulatorTab, udid: "U")),
@@ -1068,6 +1072,7 @@ import Testing
             .simulatorTab(simulatorTab),
             .simulatorUITree(SimulatorUITree(width: 1, height: 2, elements: [])),
             .simulatorFrameImage(SimulatorFrameImage(png: Data([1]))),
+            .simulatorRotated(SimulatorRotated(orientation: .landscapeLeft, displayDegrees: 270)),
             .simulatorScreenshotChunk(SimulatorScreenshotChunk(data: Data([1]), total: 1)),
             .browserViewport(BrowserViewport(w: 800, h: 600, scale: 2)),
             .browserMedia(BrowserMediaAttached(streamID: SimulatorWire.streamFlag | 1, epoch: 1)),
@@ -1389,6 +1394,7 @@ import Testing
         175: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         176: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         177: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        178: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1592,5 +1598,6 @@ extension WireSurfaceTests {
         175: [64, 96, 96],
         176: [64, 96, 96],
         177: [64, 96, 96],
+        178: [64, 96, 96],
     ]
 }

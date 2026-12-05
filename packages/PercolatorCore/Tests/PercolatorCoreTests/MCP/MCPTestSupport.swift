@@ -401,6 +401,7 @@ actor FakeToolContext: ToolContext {
         case button(String, SimulatorButton), uiTree(String), control(String, SimulatorSetting, String)
         case app(String, SimulatorAppAction, String)
         case fold(String, Double)
+        case rotate(String, SimulatorRotateDirection?, SimulatorOrientation?), recover(String), erase(String)
         case ensure(String?)
     }
 
@@ -516,6 +517,18 @@ actor FakeToolContext: ToolContext {
     }
 
     func simulatorFold(udid: String, angle: Double) async throws { try record(.fold(udid, angle)) }
+
+    /// What `simulatorRotate` answers (nil = the asked orientation, else portrait, shown as is).
+    var rotated: SimulatorRotated?
+    func setRotated(_ rotated: SimulatorRotated?) { self.rotated = rotated }
+    func simulatorRotate(udid: String, direction: SimulatorRotateDirection?, orientation: SimulatorOrientation?) async throws -> SimulatorRotated {
+        try record(.rotate(udid, direction, orientation))
+        let landed = orientation ?? .portrait
+        return rotated ?? SimulatorRotated(orientation: landed, displayDegrees: landed.degrees)
+    }
+
+    func simulatorRecover(udid: String) async throws { try record(.recover(udid)) }
+    func eraseSimulator(udid: String) async throws { try record(.erase(udid)) }
 }
 
 /// An `MCPServer` running over in-memory lines: `send` a line, `next()` reads the next line it wrote.

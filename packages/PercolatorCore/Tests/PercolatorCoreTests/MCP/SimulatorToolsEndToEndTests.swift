@@ -285,6 +285,25 @@ import Testing
         }
     }
 
+    /// #1286: rotate to landscape and back, and recover, through the daemon's tab path.
+    @Test(.timeLimit(.minutes(1)))
+    func rotateAndRecoverReachTheDevice() async throws {
+        let worker = StubWorker(capabilities: ["hid", "rotation"])
+        await worker.trackRotation()
+        try await Self.run(worker: worker) { rig in
+            let harness = MCPHarness(context: await rig.context())
+            let landscape = await harness.callTool(id: 1, "simulator_rotate", arguments: #"{"orientation": "landscapeLeft"}"#)
+            #expect(landscape.text == "Rotated \(Self.udid) to landscapeLeft (270° clockwise from portrait).", "\(landscape.text ?? "")")
+            let back = await harness.callTool(id: 2, "simulator_rotate", arguments: #"{"orientation": "portrait"}"#)
+            #expect(back.text == "Rotated \(Self.udid) to portrait (0° clockwise from portrait).", "\(back.text ?? "")")
+            #expect(await worker.orientationSets == ["landscapeLeft", "portrait"])
+            let recovered = await harness.callTool(id: 3, "simulator_recover")
+            #expect(recovered.isError == false, "\(recovered.text ?? "")")
+            #expect(await worker.invalidations == 1)
+            await harness.finish()
+        }
+    }
+
     // MARK: refusals
 
     @Test(.timeLimit(.minutes(1)))

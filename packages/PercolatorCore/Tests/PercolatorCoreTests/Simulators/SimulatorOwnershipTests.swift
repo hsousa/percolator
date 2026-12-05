@@ -67,6 +67,8 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             case let args where args.count == 2 && args[0] == "boot":
                 state.states[args[1]] = "Booted"
                 return Data()
+            case let args where args.count == 2 && args[0] == "erase":
+                return Data()
             default:
                 throw SimctlError.failed(status: 2, message: "unrouted")
             }
@@ -348,6 +350,39 @@ final class CatalogSimctl: SimctlRunning, Sendable {
             #expect(try await rig.client.request(
                 .hostSetSetting(HostSettingParams(key: HostSettingKey.xcslotSimIsolation, value: .bool(false)))) == .accepted)
             #expect(try await waitFor { try await session.simulatorIsolation() == false })
+        }
+    }
+
+    /// #1286: a tool erases only a simulator its session's checkout owns; another session's or nobody's is denied before
+    /// simctl hears of it.
+    @Test func aToolErasesOnlyItsOwnSessionsSimulator() async throws {
+        let simctl = Self.fixture()
+        try await Self.run(simctl) { rig in
+            rig.sims.update {
+                $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root), FakeSimRegistry.sim(Self.theirs, worktree: rig.second.root)]
+            }
+            let agent = try #require(rig.first.session.agents.first?.id)
+            let token = await rig.daemon.toolTokens.mint(scope: ToolScope(sessionID: rig.first.session.id, agentID: agent))
+            let (tool, _) = try await DaemonClient.connect(socketPath: rig.socket, clientKind: .tool, token: token)
+            for udid in [Self.theirs, Self.nobodys] {
+                let denied = try await tool.request(.simulatorErase(SimulatorDeviceParams(sessionID: rig.first.session.id, udid: udid)))
+                guard case .failure(let refusal) = denied else { Issue.record("erased \(udid)"); continue }
+                #expect(refusal.message.contains("not allowed for this tool"), "\(udid)")
+            }
+            await tool.close()
+            #expect(!simctl.calls.contains { $0.first == "erase" })
+            // Its own, shut down: `simulator_erase`'s path (detach, no shutdown needed, erase) reaches simctl.
+            let socket = rig.socket
+            let session = DaemonSession(sessionID: rig.first.session.id) {
+                try await DaemonClient.connect(socketPath: socket, clientKind: .tool, token: token)
+            }
+            try await session.eraseSimulator(udid: Self.mine)
+            #expect(simctl.calls.filter { $0.first == "erase" } == [["erase", Self.mine]])
+            #expect(!simctl.calls.contains { $0.first == "shutdown" })
+            // Ownership changed since the tool listed it: the refusal says the device was closed first.
+            let refused = await #expect(throws: ToolError.self) { try await session.eraseSimulator(udid: Self.theirs) }
+            #expect(refused?.message.hasSuffix("It was not erased but is now shut down; simulator_open boots it again.") == true)
+            #expect(simctl.calls.filter { $0.first == "erase" }.count == 1)
         }
     }
 

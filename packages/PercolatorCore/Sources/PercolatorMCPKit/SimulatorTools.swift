@@ -9,7 +9,7 @@ import PercolatorProtocol
 /// #1017), never another session's; with the host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
-        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold,
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase,
     ]
 
     static let maxTextLength = 1000
@@ -377,6 +377,74 @@ public enum SimulatorTools {
         return ToolResult(text: "Folded \(udid) to \(degrees)°" + (pose.map { " (\($0.rawValue))." } ?? ".") + (await sharedLine(device, context)))
     }
 
+    static let rotate = ToolDefinition(
+        name: "simulator_rotate",
+        description: """
+            Rotate a booted simulator, as the simulator tab's rotate control does: to an orientation (portrait, \
+            landscapeLeft = turned left from portrait, landscapeRight = turned right, portraitUpsideDown), or one turn \
+            left or right. Pass exactly one of orientation or direction. Works on a foldable folded or open. Screenshots, \
+            simulator_ui_tree and taps follow the rotated screen: take a simulator_screenshot or simulator_ui_tree \
+            afterwards. Returns the orientation it landed in.
+            """,
+        inputSchema: schema([
+            "orientation": .object(["type": .string("string"), "enum": .array(SimulatorOrientation.allCases.map { .string($0.rawValue) }),
+                                    "description": .string("The orientation to turn to.")]),
+            "direction": .object(["type": .string("string"), "enum": .array(SimulatorRotateDirection.allCases.map { .string($0.rawValue) }),
+                                  "description": .string("One quarter turn: left (counter-clockwise) or right (clockwise).")]),
+            "udid": udidProperty,
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["orientation", "direction", "udid"])
+        let orientation = try args.optionalChoice("orientation", of: SimulatorOrientation.self)
+        let direction = try args.optionalChoice("direction", of: SimulatorRotateDirection.self)
+        guard (orientation == nil) != (direction == nil) else { throw ToolError("pass exactly one of orientation or direction") }
+        let target = try await resolve(args, context)
+        let udid = target.udid
+        let rotated = try await context.simulatorRotate(udid: udid, direction: direction, orientation: orientation)
+        let picture = rotated.displayDegrees == rotated.orientation.degrees
+            ? "" : " Its lit screen shows the picture turned \(rotated.displayDegrees)° clockwise."
+        return ToolResult(text: "Rotated \(udid) to \(rotated.orientation.rawValue) (\(rotated.orientation.degrees)° clockwise from portrait).\(picture)"
+            + (await sharedLine(target, context)))
+    }
+
+    static let recover = ToolDefinition(
+        name: "simulator_recover",
+        description: """
+            Restart a simulator's helper process, as the simulator tab's Retry does. Use it when simulator tools keep \
+            failing with "stopped after repeated crashes", or when accessibility settings read as unavailable after \
+            Xcode changed. The device itself keeps running. Returns a confirmation line.
+            """,
+        inputSchema: schema(["udid": udidProperty])
+    ) { arguments, context in
+        let target = try await resolve(try Arguments(arguments, allowed: ["udid"]), context)
+        try await context.simulatorRecover(udid: target.udid)
+        return ToolResult(text: "Restarted the helper of \(target.udid).\(await sharedLine(target, context))")
+    }
+
+    static let erase = ToolDefinition(
+        name: "simulator_erase",
+        description: """
+            Erase one of this session's simulators: shuts it down if it is booted, then deletes its apps, data and \
+            settings (Erase All Content and Settings). Only a simulator of this session's own (simulator_list marks them) \
+            can be erased. udid is required (from simulator_list): a simulator is never erased by guess. Call \
+            simulator_open afterwards to boot it again. Returns a confirmation line.
+            """,
+        inputSchema: schema(["udid": eraseUDIDProperty], required: ["udid"])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["udid"])
+        guard let udid = try givenUDID(args) else {
+            throw ToolError("simulator_erase needs the udid of the simulator to erase (simulator_list lists them).")
+        }
+        guard let device = try await context.simulators().first(where: { $0.udid == udid }) else {
+            throw ToolError("No simulator \(udid) on this Mac: simulator_list lists them.")
+        }
+        guard device.ownedBySession == true else {
+            throw ToolError("\(udid) isn't this session's own simulator: simulator_erase only erases one of this session's (simulator_list marks them).")
+        }
+        try await context.eraseSimulator(udid: udid)
+        return ToolResult(text: "Erased \(udid): it is shut down with no apps or data. simulator_open boots it again.")
+    }
+
     // MARK: device resolution
 
     /// What `simulator_open` adds when the opened device is this session's own (#1256).
@@ -536,6 +604,11 @@ public enum SimulatorTools {
     static let closeUDIDProperty: JSONValue = .object([
         "type": .string("string"),
         "description": .string("The udid (from simulator_list) of the simulator to shut down."),
+    ])
+
+    static let eraseUDIDProperty: JSONValue = .object([
+        "type": .string("string"),
+        "description": .string("The udid (from simulator_list) of this session's simulator to erase."),
     ])
 
     static func fractionProperty(_ description: String) -> JSONValue {

@@ -17,7 +17,7 @@ import PercolatorProtocol
     static let simulatorToolNames = [
         "simulator_list", "simulator_open", "simulator_close", "simulator_screenshot", "simulator_tap", "simulator_swipe",
         "simulator_type", "simulator_button", "simulator_ui_tree", "simulator_settings", "simulator_app",
-        "simulator_fold",
+        "simulator_fold", "simulator_rotate", "simulator_recover", "simulator_erase",
     ]
 
     private static func context(_ devices: [SimulatorDevice] = [booted, off]) async -> FakeToolContext {

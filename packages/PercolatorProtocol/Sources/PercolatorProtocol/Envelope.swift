@@ -282,8 +282,9 @@ public enum Request: Sendable, Equatable {
     case simulatorUnsubscribe(SessionTarget)
     case simulatorRecover(SimulatorDeviceParams)
     case simulatorButton(SimulatorButtonParams)
-    /// 90° clockwise per call.
-    case simulatorRotate(SimulatorDeviceParams)
+    /// 90° clockwise per call, answering `.accepted`; with `direction` or `orientation` (178, #1286) it turns that way and
+    /// answers `.simulatorRotated`.
+    case simulatorRotate(SimulatorRotateParams)
     /// The device must be shut down.
     case simulatorErase(SimulatorDeviceParams)
     case simulatorOpenTab(SimulatorOpenTabParams)
@@ -653,8 +654,8 @@ public enum Request: Sendable, Equatable {
         case .simulatorInput(let params): try container.encode(params, forKey: key)
         case .simulatorScreenshot(let params): try container.encode(params, forKey: key)
         case .simulatorSubscribe(let params), .simulatorUnsubscribe(let params): try container.encode(params, forKey: key)
-        case .simulatorRecover(let params), .simulatorRotate(let params), .simulatorErase(let params):
-            try container.encode(params, forKey: key)
+        case .simulatorRecover(let params), .simulatorErase(let params): try container.encode(params, forKey: key)
+        case .simulatorRotate(let params): try container.encode(params, forKey: key)
         case .simulatorButton(let params): try container.encode(params, forKey: key)
         case .simulatorOpenTab(let params): try container.encode(params, forKey: key)
         case .simulatorUITree(let params): try container.encode(params, forKey: key)
@@ -845,7 +846,7 @@ public enum Request: Sendable, Equatable {
         case "simulator.unsubscribe": .simulatorUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "simulator.recover": .simulatorRecover(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.button": .simulatorButton(try container.decode(SimulatorButtonParams.self, forKey: key))
-        case "simulator.rotate": .simulatorRotate(try container.decode(SimulatorDeviceParams.self, forKey: key))
+        case "simulator.rotate": .simulatorRotate(try container.decode(SimulatorRotateParams.self, forKey: key))
         case "simulator.erase": .simulatorErase(try container.decode(SimulatorDeviceParams.self, forKey: key))
         case "simulator.openTab": .simulatorOpenTab(try container.decode(SimulatorOpenTabParams.self, forKey: key))
         case "simulator.uiTree": .simulatorUITree(try container.decode(SimulatorDeviceParams.self, forKey: key))
@@ -926,6 +927,8 @@ public enum Response: Sendable, Equatable {
     case simulatorScreenshot(SimulatorScreenshot)
     /// `simulator.frameImage`'s answer. Added in 74 (#351).
     case simulatorFrameImage(SimulatorFrameImage)
+    /// `simulator.rotate`'s answer when it named a direction or orientation. Added in 178 (#1286).
+    case simulatorRotated(SimulatorRotated)
     /// `simulator.screenshot.read`'s answer. Added in 77 (#312).
     case simulatorScreenshotChunk(SimulatorScreenshotChunk)
     /// `simulator.attach`'s answer. Added in 64 (#289).
@@ -1047,6 +1050,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorDevice(let value): try put("simulatorDevice", value)
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorFrameImage(let value): try put("simulatorFrameImage", value)
+        case .simulatorRotated(let value): try put("simulatorRotated", value)
         case .simulatorScreenshotChunk(let value): try put("simulatorScreenshotChunk", value)
         case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .simulatorTab(let value): try put("simulatorTab", value)
@@ -1133,6 +1137,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorDevice": .simulatorDevice(try container.decode(SimulatorDevice.self, forKey: key))
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorFrameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImage.self, forKey: key))
+        case "simulatorRotated": .simulatorRotated(try container.decode(SimulatorRotated.self, forKey: key))
         case "simulatorScreenshotChunk": .simulatorScreenshotChunk(try container.decode(SimulatorScreenshotChunk.self, forKey: key))
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))

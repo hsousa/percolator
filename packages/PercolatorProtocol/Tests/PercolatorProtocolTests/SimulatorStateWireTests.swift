@@ -80,7 +80,7 @@ import Testing
         .simulatorUnsubscribe(SessionTarget(sessionID: session)),
         .simulatorRecover(SimulatorDeviceParams(sessionID: session, udid: udid)),
         .simulatorButton(SimulatorButtonParams(sessionID: session, udid: udid, button: .lock)),
-        .simulatorRotate(SimulatorDeviceParams(sessionID: session, udid: udid)),
+        .simulatorRotate(SimulatorRotateParams(sessionID: session, udid: udid)),
         .simulatorErase(SimulatorDeviceParams(sessionID: session, udid: udid)),
         .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: nil, region: .main)),
         .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: tab, udid: udid)),

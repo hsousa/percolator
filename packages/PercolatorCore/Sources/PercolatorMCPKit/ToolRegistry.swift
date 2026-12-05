@@ -97,6 +97,12 @@ public protocol ToolContext: Sendable {
     func simulatorText(udid: String, text: String, keys: [String]) async throws
     func simulatorButton(udid: String, name: SimulatorButton) async throws
     func simulatorFold(udid: String, angle: Double) async throws
+    /// One turn `direction`, or the turns to `orientation` (exactly one given); where the device landed.
+    func simulatorRotate(udid: String, direction: SimulatorRotateDirection?, orientation: SimulatorOrientation?) async throws -> SimulatorRotated
+    /// Restarts the device's worker (`simulator.recover`).
+    func simulatorRecover(udid: String) async throws
+    /// Releases the hold, shuts the device down unless it already is, then erases it (`simulator.erase`).
+    func eraseSimulator(udid: String) async throws
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws
@@ -195,10 +201,15 @@ public struct ToolResult: Sendable, Equatable {
     /// Any error a handler throws, worded for the agent: a `ToolError`'s or a daemon `ProtocolError`'s message as is.
     static func failure(_ error: any Error) -> ToolResult {
         switch error {
-        case let error as ToolError: ToolResult(text: error.message, isError: true)
-        case let error as ProtocolError: ToolResult(text: error.message, isError: true)
+        case let error as ToolError: ToolResult(text: worded(error.message, code: error.code), isError: true)
+        case let error as ProtocolError: ToolResult(text: worded(error.message, code: error.code), isError: true)
         default: ToolResult(text: "Tool failed: \(error)", isError: true)
         }
+    }
+
+    /// A fused simulator worker's refusal names the tool that restarts it (#1286).
+    private static func worded(_ message: String, code: ProtocolError.Code?) -> String {
+        code == .workerFuse ? "\(message). simulator_recover restarts it." : message
     }
 }
 

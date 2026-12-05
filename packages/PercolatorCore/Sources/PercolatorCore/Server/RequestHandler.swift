@@ -596,17 +596,21 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
-    /// screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), ensure, each naming the scope's session. A screenshot's
+    /// rotate, recover, screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), ensure, each naming the scope's session. A screenshot's
     /// `attachTo` agent must be in that session too (tool connections skip the read loop's `simulatorRefusal`).
-    /// Subscribe/unsubscribe (server streams), recover, rotate, erase, setTabDevice and `screenshot.read` (full-resolution
-    /// bytes are for UI clients; a tool gets the inline copy and the attachment) stay denied.
+    /// Erase only a device the session's checkout owns (#1286: it wipes the device). Subscribe/unsubscribe (server
+    /// streams), setTabDevice and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
+    /// and the attachment) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
         case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
-             .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold,
+             .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorRotate, .simulatorRecover,
              .simulatorOpenTab, .simulatorFrameImage, .simulatorEnsure:
             return true
+        case .simulatorErase(let params):
+            guard let simulatorOwnership, let checkout = await simulatorCheckout(scope.sessionID) else { return false }
+            return await simulatorOwnership.udids(of: checkout.worktree).contains(params.udid)
         case .simulatorScreenshot(let params):
             guard let agent = params.attachTo else { return true }
             return await store.session(containingAgent: agent)?.id == scope.sessionID
@@ -648,7 +652,10 @@ public struct RequestHandler: RequestHandling {
         // Button/rotate/recover need this connection's hold on a held device; erase drops every hold (device shut down).
         // Orientation reaches clients through the ring header / lane `config`, not this reply.
         case .simulatorButton(let params): try await simulators.button(params, connection: connection ?? SimulatorService.noConnection)
-        case .simulatorRotate(let params): _ = try await simulators.rotate(params, connection: connection ?? SimulatorService.noConnection)
+        // A bare rotate (the tab's control) answers `.accepted`; one naming a turn (agent tools, 178) answers where it landed.
+        case .simulatorRotate(let params):
+            let rotated = try await simulators.rotate(params, connection: connection ?? SimulatorService.noConnection)
+            if params.namesATurn { return .simulatorRotated(rotated) }
         case .simulatorErase(let params): try await simulators.erase(params)
         case .simulatorRecover(let params): try await simulators.recover(params, connection: connection ?? SimulatorService.noConnection)
         // Agent tools (#291): uiTree/text need this connection's hold like input; app needs a booted device only.

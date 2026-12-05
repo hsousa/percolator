@@ -459,7 +459,7 @@ import PercolatorProtocol
             .simulatorUnsubscribe(SessionTarget(sessionID: session)),
             .simulatorRecover(device),
             .simulatorButton(SimulatorButtonParams(sessionID: session, udid: "UDID", button: .home)),
-            .simulatorRotate(device),
+            .simulatorRotate(SimulatorRotateParams(sessionID: device.sessionID, udid: device.udid)),
             .simulatorErase(device),
             .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session)),
             .simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: session, tabID: SimulatorTabID(host: session.host, local: "t"), udid: "UDID")),
@@ -477,7 +477,7 @@ import PercolatorProtocol
     static let allowedSimulatorMethods: Set<String> = [
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
-        "simulator.fold", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
+        "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
     static let kindCount = 187

@@ -192,8 +192,24 @@ actor StubWorker: SimWorking {
         if let scripted {
             return SimWorkerReply(id: request.id, ok: scripted.ok, message: scripted.message, result: scripted.result)
         }
+        if tracksRotation, request.op == "rotate" {
+            rotationDegrees = (rotationDegrees + (request.args["direction"] == "left" ? 270 : 90)) % 360
+            return SimWorkerReply(id: request.id, ok: true, message: nil, result: ["degrees": String(rotationDegrees)])
+        }
+        if tracksRotation, request.op == "orientationSet", let value = request.args["value"] {
+            rotationDegrees = ["landscapeRight": 90, "portraitUpsideDown": 180, "landscapeLeft": 270][value] ?? 0
+            return SimWorkerReply(id: request.id, ok: true, message: nil, result: ["degrees": String(rotationDegrees)])
+        }
         return SimWorkerReply(id: request.id, ok: true, message: nil, result: nil)
     }
+
+    /// `rotate` (unscripted) answers like a device: its own `degrees`, turned 90 by each `direction` (right = clockwise);
+    /// `orientationSet` sets them.
+    private var tracksRotation = false
+    private var rotationDegrees = 0
+    func trackRotation() { tracksRotation = true }
+    var rotateDirections: [String] { requests.filter { $0.op == "rotate" }.compactMap { $0.args["direction"] } }
+    var orientationSets: [String] { requests.filter { $0.op == "orientationSet" }.compactMap { $0.args["value"] } }
 
     /// Scripted replies by op (later calls replace earlier ones); unscripted ops reply ok with no result.
     private var replies: [String: (ok: Bool, message: String?, result: [String: String]?)] = [:]

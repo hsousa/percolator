@@ -399,7 +399,7 @@ import PercolatorProtocol
         await #expect(throws: ProtocolError.self) { try await session.erase() }
         #expect(source.requests.contains(.simulatorButton(SimulatorButtonParams(sessionID: Self.session, udid: Self.udid, button: .home))))
         #expect(source.requests.contains(.simulatorControl(SimulatorControlParams(sessionID: Self.session, udid: Self.udid, setting: .appearance, value: "dark"))))
-        #expect(source.requests.contains(.simulatorRotate(SimulatorDeviceParams(sessionID: Self.session, udid: Self.udid))))
+        #expect(source.requests.contains(.simulatorRotate(SimulatorRotateParams(sessionID: Self.session, udid: Self.udid))))
         await session.stop()
     }
 

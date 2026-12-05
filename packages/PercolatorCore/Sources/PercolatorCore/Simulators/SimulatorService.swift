@@ -672,25 +672,42 @@ actor SimulatorService {
         await changed()
     }
 
-    /// `simulator.rotate`: worker `rotate {direction: right}`; records the device rotation (reply `deviceDegrees`, else
-    /// `degrees`; re-applied to a new worker) and, on a foldable, the picture turn (`degrees`). A reply without `degrees`
-    /// keeps the known orientation; a worker detached or replaced across the await records nothing (its successor was
-    /// oriented from what was recorded then).
-    func rotate(_ params: SimulatorDeviceParams, connection: UUID?) async throws -> Int {
-        let token = workerTokens[params.udid]
-        let reply = try await workerOp(params.udid, connection: connection,
-                                       SimWorkerRequest(op: "rotate", args: ["direction": "right"]))
-        guard let degrees = reply.result?["degrees"].flatMap({ Int($0) }) else {
-            await changed()
-            return orientation(udid: params.udid)
+    /// `simulator.rotate`: `direction` (default right) = one worker `rotate` turn; `orientation` = one absolute worker
+    /// `orientationSet` (sent even when the record says it is already there: the record may be stale after a daemon
+    /// restart, and one op cannot be split by another caller's turn); both = `invalidRequest`. Answers the recorded device
+    /// orientation and the turn clients show.
+    func rotate(_ params: SimulatorRotateParams, connection: UUID?) async throws -> SimulatorRotated {
+        switch (params.direction, params.orientation) {
+        case (_?, _?): throw ProtocolError(code: .invalidRequest, message: "Pass a direction or an orientation, not both")
+        case (nil, let target?):
+            try await turn(params.udid, SimWorkerRequest(op: "orientationSet", args: ["value": target.rawValue]),
+                           landing: target.degrees, connection: connection)
+        case (let direction, nil):
+            try await turn(params.udid, SimWorkerRequest(op: "rotate", args: ["direction": (direction ?? .right).rawValue]),
+                           landing: nil, connection: connection)
         }
-        guard token != nil, workerTokens[params.udid] == token else {
+        return SimulatorRotated(orientation: SimulatorOrientation(degrees: deviceOrientation(udid: params.udid)) ?? .portrait,
+                                displayDegrees: orientation(udid: params.udid))
+    }
+
+    /// One worker `rotate` or `orientationSet`; records the device rotation (reply `deviceDegrees`, else `degrees`, else
+    /// `landing` for an absolute set; re-applied to a new worker) and, on a foldable, the picture turn (`degrees`). A
+    /// relative turn whose reply lacks `degrees` keeps the known orientation; a worker detached or replaced across the
+    /// await records nothing (its successor was oriented from what was recorded then).
+    private func turn(_ udid: String, _ request: SimWorkerRequest, landing: Int?, connection: UUID?) async throws {
+        let token = workerTokens[udid]
+        let reply = try await workerOp(udid, connection: connection, request)
+        let degrees = reply.result?["degrees"].flatMap { Int($0) }
+        guard let device = reply.result?["deviceDegrees"].flatMap({ Int($0) }) ?? degrees ?? landing else {
+            await changed()
+            return
+        }
+        guard token != nil, workerTokens[udid] == token else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator was detached while rotating")
         }
-        orientations[params.udid] = reply.result?["deviceDegrees"].flatMap { Int($0) } ?? degrees
-        if workerCapabilities[params.udid]?.contains("fold") == true { folds[params.udid, default: .init()].pictureDegrees = degrees }
+        orientations[udid] = device
+        if let degrees, workerCapabilities[udid]?.contains("fold") == true { folds[udid, default: .init()].pictureDegrees = degrees }
         await changed()
-        return degrees
     }
 
     /// The turn clients show for `udid` (clockwise degrees from portrait): a foldable's lit-screen picture turn when known,
@@ -788,20 +805,22 @@ actor SimulatorService {
         await changed()
     }
 
-    /// `simulator.recover`: a fused worker gets `recover()` then a ring re-ask (`ringStart` relaunches it); every worker
-    /// then drops its cached hello and re-hellos (the AX helper Retry: a fixed toolchain is picked up).
+    /// `simulator.recover`: a fused worker gets `recover()` then, when it had a ring, a ring re-ask (`ringStart` relaunches
+    /// it); a ring-less one (tool-only holds, #1286) is relaunched by a hello alone, never starting a frame pump nobody
+    /// reads. Every worker then drops its cached hello and re-hellos (the AX helper Retry: a fixed toolchain is picked up).
     func recover(_ params: SimulatorDeviceParams, connection: UUID?) async throws {
         let worker = try heldWorker(params.udid, connection: connection, refusal: "Attach the simulator before recovering it")
         let fused = await worker.status == .fused
         if fused { await worker.recover() }
         await worker.invalidateCapabilities()
-        if fused {
+        if fused, rings[params.udid] != nil {
             // `refreshRing` asks `capabilities(udid:)` first (the relaunch's one hello), then `ringStart`; the relaunched
             // child assumes portrait, so the recorded orientation is re-applied.
             _ = try? await refreshRing(udid: params.udid)
             await reapplyOrientation(udid: params.udid, worker: worker)
         } else {
             _ = await capabilities(udid: params.udid)
+            if fused { await reapplyOrientation(udid: params.udid, worker: worker) }
         }
         // A fixed toolchain (AX helper Retry) makes the accessibility values readable now.
         await refreshSettings(udid: params.udid, readAX: true)

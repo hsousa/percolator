@@ -27,6 +27,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let canMoveDown: Bool
         /// The other regions it can move to.
         public let moveTargets: [LayoutRegion]
+        /// What the tab says about itself under its title (a browser page's host); nil = nothing of its own.
+        public let subtitle: String?
 
         public var id: String { surface.id }
 
@@ -130,7 +132,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
                     canClose: session.canClose(surface),
                     canMoveUp: index > 0,
                     canMoveDown: index < surfaces.count - 1,
-                    moveTargets: Self.regions.filter { $0 != region }
+                    moveTargets: Self.regions.filter { $0 != region },
+                    subtitle: Self.subtitle(of: surface, in: session)
                 )
             }
             return Section(region: region, rows: rows)
@@ -191,6 +194,18 @@ public struct WorkspacePresentation: Equatable, Sendable {
         [session, project, isCompact ? nil : host].compactMap(\.self).joined(separator: " · ")
     }
 
+    /// The title menu's second line for `pane`: what its tab says about itself (`Row.subtitle`, or `published` by its
+    /// surface: a simulator's device), else the session line under the left or one pane's title; the right half's
+    /// says nothing of the session.
+    public func subtitle(for pane: SplitSide?, published: String?, sessionLine: String) -> String? {
+        titleRow(for: pane)?.subtitle ?? published ?? (pane == .right ? nil : sessionLine)
+    }
+
+    private static func subtitle(of surface: Surface, in session: Session) -> String? {
+        guard case .browser(let id) = surface else { return nil }
+        return TabPresentation.browserSubtitle(session.browserTabs?.first { $0.id == id })
+    }
+
     public var isEmpty: Bool { sections.isEmpty }
     public var hasUnseen: Bool { !prunedUnseen.isEmpty }
 
@@ -218,11 +233,12 @@ public struct WorkspacePresentation: Equatable, Sendable {
 
     /// A reveal (#67) at `WorkspaceWidth.isWide` splits beside the agent (a shown split takes it in its right half),
     /// unless the person closed the split in this session; nil = only the dot (narrow, closed, on screen, or no room).
+    /// It leaves the width to decide (`isShown` nil, unless the person showed it by hand): a narrower window hides it.
     public func splitAfterRevealing(_ surface: Surface) -> SessionSplit? {
         guard layout.region(of: surface) != nil, !shown.contains(surface), width.isWide, width.fitsSplit,
               stored?.userClosed != true else { return nil }
         var next = stored ?? SessionSplit()
-        next.isShown = true
+        if next.isShown != true { next.isShown = nil }
         if let split {
             next.left = split.left
             next.right = surface

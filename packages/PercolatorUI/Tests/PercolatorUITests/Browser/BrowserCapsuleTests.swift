@@ -3,8 +3,8 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// The iOS browser's bottom capsule (#1265): what it shows collapsed, and how taps, page touches and page scrolls move
-/// it between minimized, collapsed and expanded.
+/// The iOS browser's bottom capsule (#1265): what it names minimized, and how taps, page touches and page scrolls move
+/// it between the address row and minimized.
 @Suite(.timeLimit(.minutes(1))) struct BrowserCapsuleTests {
     static let tabID = BrowserTabID(host: HostID(rawValue: "h"), local: "t1")
 
@@ -40,101 +40,70 @@ import Testing
         #expect(BrowserCapsule.title(url: "data:text/plain,hi") == "data:text/plain,hi")
     }
 
-    // MARK: Start
+    // MARK: Row
 
-    @Test func aNewTabStartsExpandedAndALoadedOneCollapsed() {
-        #expect(BrowserCapsule.initial(for: Self.tab("")).mode == .expanded)
-        #expect(BrowserCapsule.initial(for: Self.tab("about:blank")).mode == .expanded)
-        #expect(BrowserCapsule.initial(for: Self.tab("https://example.com")).mode == .collapsed)
-        #expect(BrowserCapsule.initial(for: nil).mode == .expanded)
+    @Test func itStartsAsTheAddressRow() {
+        #expect(BrowserCapsule().mode == .expanded)
+        #expect(BrowserCapsule().pageTouches == 0)
     }
 
-    // MARK: Tap and collapse
-
-    @Test func aTapExpandsFromEitherSmallerState() {
-        var capsule = BrowserCapsule(mode: .collapsed)
-        capsule.tap()
-        #expect(capsule.mode == .expanded)
-        capsule = BrowserCapsule(mode: .minimized)
+    @Test func aTapRestoresTheRowFromMinimized() {
+        var capsule = BrowserCapsule(mode: .minimized)
         capsule.tap()
         #expect(capsule.mode == .expanded)
     }
 
-    @Test func collapseOnlyLeavesTheExpandedState() {
-        var capsule = BrowserCapsule(mode: .expanded)
-        capsule.collapse()
-        #expect(capsule.mode == .collapsed)
-        capsule = BrowserCapsule(mode: .minimized)
-        capsule.collapse()
-        #expect(capsule.mode == .minimized)
+    @Test func aNewPageBringsTheRowBack() {
+        var capsule = BrowserCapsule(mode: .minimized)
+        capsule.pageChanged()
+        #expect(capsule.mode == .expanded, "a new page shows at its top")
     }
 
-    @Test func aNewPageCollapsesTheAddressRowUnlessThePersonIsTyping() {
-        var capsule = BrowserCapsule(mode: .expanded)
-        capsule.pageChanged(editing: true)
-        #expect(capsule.mode == .expanded, "typing an address keeps the row")
-        capsule.pageChanged(editing: false)
-        #expect(capsule.mode == .collapsed)
-        capsule = BrowserCapsule(mode: .minimized)
-        capsule.pageChanged(editing: false)
-        #expect(capsule.mode == .collapsed, "a new page shows at its top: the capsule comes back")
-    }
-
-    @Test func aTouchOnThePageCollapsesTheExpandedCapsule() {
-        var capsule = BrowserCapsule(mode: .expanded)
+    @Test func eachTouchOnThePageCountsAndLeavesTheRow() {
+        var capsule = BrowserCapsule()
         capsule.pageInput(Self.mouse(.down))
-        #expect(capsule.mode == .collapsed)
+        capsule.pageInput(Self.mouse(.down))
+        #expect(capsule.pageTouches == 2)
+        #expect(capsule.mode == .expanded)
     }
 
     @Test func pointerMovesAndKeysChangeNothing() {
-        var capsule = BrowserCapsule(mode: .expanded)
+        var capsule = BrowserCapsule()
         capsule.pageInput(Self.mouse(.move))
         capsule.pageInput(Self.mouse(.up))
         capsule.pageInput(.text("a"))
-        #expect(capsule.mode == .expanded)
+        #expect(capsule == BrowserCapsule())
     }
 
     // MARK: Scroll
 
     @Test func scrollingTowardThePageEndShrinksItPastTheThreshold() {
-        var capsule = BrowserCapsule(mode: .collapsed)
+        var capsule = BrowserCapsule()
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold / 2))
-        #expect(capsule.mode == .collapsed, "a nudge is not a scroll")
+        #expect(capsule.mode == .expanded, "a nudge is not a scroll")
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold))
         #expect(capsule.mode == .minimized)
     }
 
-    @Test func scrollingBackTowardTheTopRestoresIt() {
+    @Test func scrollingBackTowardTheTopRestoresTheRow() {
         var capsule = BrowserCapsule(mode: .minimized)
         capsule.pageInput(Self.wheel(-BrowserCapsule.scrollThreshold * 2))
-        #expect(capsule.mode == .collapsed)
-        capsule.pageInput(Self.wheel(-BrowserCapsule.scrollThreshold * 2))
-        #expect(capsule.mode == .collapsed, "never expands by itself")
+        #expect(capsule.mode == .expanded)
     }
 
     @Test func aDirectionChangeStartsTheTravelOver() {
-        var capsule = BrowserCapsule(mode: .collapsed)
+        var capsule = BrowserCapsule()
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold * 0.9))
         capsule.pageInput(Self.wheel(-BrowserCapsule.scrollThreshold * 0.1))
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold * 0.9))
-        #expect(capsule.mode == .collapsed)
-    }
-
-    @Test func scrollingWhileExpandedLeavesTheAddressRow() {
-        var down = BrowserCapsule(mode: .expanded)
-        down.pageInput(Self.wheel(BrowserCapsule.scrollThreshold * 2))
-        #expect(down.mode == .minimized)
-        var up = BrowserCapsule(mode: .expanded)
-        up.pageInput(Self.wheel(-BrowserCapsule.scrollThreshold * 2))
-        #expect(up.mode == .collapsed)
+        #expect(capsule.mode == .expanded)
     }
 
     @Test func aTapForgetsTheTravelSoFar() {
-        var capsule = BrowserCapsule(mode: .collapsed)
+        var capsule = BrowserCapsule()
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold * 0.9))
         capsule.tap()
-        capsule.collapse()
         capsule.pageInput(Self.wheel(BrowserCapsule.scrollThreshold * 0.2))
-        #expect(capsule.mode == .collapsed)
+        #expect(capsule.mode == .expanded)
     }
 }

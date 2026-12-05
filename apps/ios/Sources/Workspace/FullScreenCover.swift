@@ -4,10 +4,11 @@ import UIKit
 
 /// A simulator or browser tab full screen (#1266), presented by the tab's own view as a `fullScreenCover` (so it draws
 /// the same stream): the content edge to edge on black, no status bar or system overlays. The controls are a floating
-/// glass pill at the top (the tab's controls, then Exit): shown on entry and on a three-finger tap or a shake, hidden
-/// about 4 s later (PercolatorUI `FullScreenControls`), with a one-time hint the first time. While hidden the pill stays
-/// laid out, invisible and untouchable, so a menu or popover opened from it isn't torn down with it. VoiceOver keeps it
-/// shown (three-finger gestures are VoiceOver's) and its escape exits; a hardware keyboard exits with Esc or ⌘↩.
+/// glass pill at the top (the tab's controls, then Exit): shown on entry and on a tap along the top edge, a three-finger
+/// tap or a shake, hidden about 4 s later (PercolatorUI `FullScreenControls`), with a one-time hint the first time.
+/// While hidden the pill stays laid out, invisible and untouchable, so a menu or popover opened from it isn't torn down
+/// with it. VoiceOver keeps it shown (three-finger gestures are VoiceOver's) and its escape exits; a hardware keyboard
+/// exits with Esc or ⌘↩.
 struct FullScreenCover<Content: View, Controls: View>: View {
     /// The controls stay while this holds (the browser's address field is being edited).
     var holdsControls = false
@@ -25,7 +26,7 @@ struct FullScreenCover<Content: View, Controls: View>: View {
             VStack(spacing: Spacing.s) {
                 pill
                 if model.showsHint {
-                    Text("Three-finger tap or shake for controls")
+                    Text("Tap the top edge for controls")
                         .font(.callout)
                         .padding(.horizontal, Spacing.m)
                         .padding(.vertical, Spacing.s)
@@ -45,7 +46,8 @@ struct FullScreenCover<Content: View, Controls: View>: View {
             // Any touch on the pill counts as a use: another 4 s.
             .simultaneousGesture(TapGesture().onEnded { model.used() })
             keyboardExits
-            ThreeFingerTap { model.summon() }
+            topEdge
+            WindowTap(touches: 3) { model.summon() }
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -67,6 +69,29 @@ struct FullScreenCover<Content: View, Controls: View>: View {
         .onChange(of: voiceOver || holdsControls) { _, keeps in model.keepsShown = keeps }
         .onReceive(NotificationCenter.default.publisher(for: .deviceDidShake)) { _ in model.summon() }
     }
+
+    /// A tap along the top edge while the controls hide shows them: the visible way back (three fingers and a shake don't
+    /// exist in a simulator). A window recognizer beside the content's own touches, so the tap still reaches the page or
+    /// device under it; the element only names it for VoiceOver and tests (it takes no touches itself).
+    private var topEdge: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: Self.edgeHeight)
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+            .background {
+                WindowTap(touches: 1, topEdge: Self.edgeHeight) { if !model.shown { model.summon() } }
+                    .frame(width: 0, height: 0)
+            }
+            .accessibilityElement()
+            .accessibilityLabel(Text("Show Controls"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.summon() }
+            .accessibilityHidden(model.shown)
+            .accessibilityIdentifier("workspace.fullScreen.edge")
+    }
+
+    static var edgeHeight: CGFloat { PaneBarMetrics.control / 2 }
 
     private var pill: some View {
         HStack(spacing: Spacing.s) {
@@ -113,13 +138,16 @@ struct FullScreenCover<Content: View, Controls: View>: View {
     }
 }
 
-/// A three-finger tap anywhere in the window while this view is in it: a recognizer on the window itself, beside every
-/// view's own touch handling (the device's and the page's touch layers still get their touches).
-private struct ThreeFingerTap: UIViewRepresentable {
+/// A tap with `touches` fingers anywhere in the window (or, with `topEdge`, within that many points of its top) while
+/// this view is in it: a recognizer on the window itself, beside every view's own touch handling (the device's and the
+/// page's touch layers still get their touches).
+private struct WindowTap: UIViewRepresentable {
+    let touches: Int
+    var topEdge: CGFloat?
     let action: @MainActor () -> Void
 
     func makeUIView(context: Context) -> InstallerView {
-        let view = InstallerView()
+        let view = InstallerView(touches: touches, topEdge: topEdge)
         view.action = action
         return view
     }
@@ -128,15 +156,23 @@ private struct ThreeFingerTap: UIViewRepresentable {
 
     final class InstallerView: UIView, UIGestureRecognizerDelegate {
         var action: (@MainActor () -> Void)?
-        private lazy var recognizer: UITapGestureRecognizer = {
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-            tap.numberOfTouchesRequired = 3
-            tap.cancelsTouchesInView = false
-            tap.delaysTouchesEnded = false
-            tap.delegate = self
-            return tap
-        }()
+        private let topEdge: CGFloat?
+        private let recognizer: UITapGestureRecognizer
         private weak var installedOn: UIWindow?
+
+        init(touches: Int, topEdge: CGFloat?) {
+            self.topEdge = topEdge
+            recognizer = UITapGestureRecognizer()
+            super.init(frame: .zero)
+            recognizer.addTarget(self, action: #selector(tapped))
+            recognizer.numberOfTouchesRequired = touches
+            recognizer.cancelsTouchesInView = false
+            recognizer.delaysTouchesEnded = false
+            recognizer.delegate = self
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -146,6 +182,11 @@ private struct ThreeFingerTap: UIViewRepresentable {
         }
 
         @objc private func tapped() { action?() }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let topEdge, let window else { return true }
+            return touch.location(in: window).y <= topEdge
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }

@@ -30,10 +30,10 @@ extension WorkspacePresentation {
     }
 }
 
-/// The full-screen controls (#1266): a floating pill shown on entry and on a three-finger tap or a shake, hidden again
-/// `lifetime` (4 s) after it was shown or last used, so the whole screen goes to the content. The first entry also
-/// shows the one-time hint (`hintSeen` then stays true: the host stores it). While `keepsShown` (VoiceOver, which owns
-/// three-finger gestures; an address being typed) they never hide.
+/// The full-screen controls (#1266): a floating pill shown on entry and on a tap on the top edge, a three-finger tap or a
+/// shake, hidden again `lifetime` (4 s) after it was shown or last used, so the whole screen goes to the content. The
+/// first entry also shows the one-time hint (`hintSeen` then stays true: the host stores it). While `keepsShown`
+/// (VoiceOver, which owns three-finger gestures; an address being typed) they never hide.
 @MainActor @Observable public final class FullScreenControls {
     public static let defaultLifetime: Duration = .seconds(4)
 
@@ -74,7 +74,7 @@ extension WorkspacePresentation {
         if showsHint { hintTask = after(lifetime) { $0.showsHint = false } }
     }
 
-    /// A three-finger tap or a shake.
+    /// A tap on the top edge, a three-finger tap or a shake.
     public func summon() {
         guard entered else { return }
         show()

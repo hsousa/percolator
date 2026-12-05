@@ -174,7 +174,7 @@ import Testing
 
     @Test func wideDefaultsToTheAgentBesideTheLastSideOrBottomTab() {
         let p = Self.presentation(selection: SurfaceSelection(main: .files, bottom: .terminal(Self.dev)), width: Self.wide)
-        #expect(p.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.4))
+        #expect(p.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.5))
         #expect(p.shown == [.agent(Self.core), .diff])
         let bottom = Self.presentation(
             selection: SurfaceSelection(bottom: .terminal(Self.dev)), lastSecondary: .bottom, width: Self.wide)
@@ -186,7 +186,7 @@ import Testing
         #expect(Self.presentation(collapsed, width: Self.wide).split?.right == .diff)
         // No side or bottom tab: the next open one.
         #expect(Self.presentation(SessionLayout(main: [.files, .agent(Self.core)]), width: Self.wide).split
-            == .init(left: .agent(Self.core), right: .files, rightFraction: 0.4))
+            == .init(left: .agent(Self.core), right: .files, rightFraction: 0.5))
     }
 
     @Test func belowTheThresholdOnePaneUntilASplitIsStarted() {
@@ -195,7 +195,7 @@ import Testing
         #expect(landscape.canSplit)
         #expect(!landscape.showsSplitToggle)
         let started = Self.presentation(split: landscape.splitStarting(with: .diff), width: Self.phoneLandscape)
-        #expect(started.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.4))
+        #expect(started.split == .init(left: .agent(Self.core), right: .diff, rightFraction: 0.5))
         // A portrait iPhone has no room: no split, even a stored one.
         let portrait = Self.presentation(split: SessionSplit(isShown: true), width: Self.narrow)
         #expect(portrait.split == nil)
@@ -246,7 +246,7 @@ import Testing
         #expect(WorkspaceSplitGeometry.clamped(0.4, width: 1000) == 0.4)
         #expect(WorkspaceSplitGeometry.clamped(0.1, width: 1000) == 0.28)
         #expect(WorkspaceSplitGeometry.clamped(0.95, width: 1000) == 0.72)
-        #expect(WorkspaceSplitGeometry.clamped(.nan, width: 1000) == 0.4)
+        #expect(WorkspaceSplitGeometry.clamped(.nan, width: 1000) == 0.5)
         #expect(WorkspaceSplitGeometry.clamped(0.2, width: 400) == 0.5, "no room for two panes")
         #expect(WorkspaceSplitGeometry.rightWidth(0.4, width: 1000) == 400)
         let p = Self.presentation(split: SessionSplit(rightFraction: 0.05), width: Self.wide)
@@ -264,6 +264,22 @@ import Testing
         #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: -100, predicted: -400, width: 1000)
             == .close(keeping: .right))
         #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: -100, predicted: -300, width: 1000) == .resize(0.5))
+    }
+
+    @Test func aDragNearHalfSnapsOntoIt() {
+        // 1000 pt: within 12 pt of the middle the divider sits on it, as the Mac's side divider does.
+        #expect(WorkspaceSplitGeometry.live(from: 0.4, translation: -90, width: 1000) == 0.5)
+        #expect(WorkspaceSplitGeometry.live(from: 0.4, translation: -112, width: 1000) == 0.5, "exactly 12 pt")
+        #expect(abs(WorkspaceSplitGeometry.live(from: 0.4, translation: -113, width: 1000) - 0.513) < 1e-9, "13 pt off: left")
+        #expect(WorkspaceSplitGeometry.dragEnd(from: 0.4, translation: -95, predicted: -100, width: 1000) == .resize(0.5))
+        #expect(WorkspaceSplitGeometry.isSnapped(0.5))
+        #expect(!WorkspaceSplitGeometry.isSnapped(0.4))
+    }
+
+    @Test func aHalfsTitleTakesTheRoomItsControlsLeave() {
+        #expect(WorkspaceSplitGeometry.titleWidth(half: 320, controls: 100, gap: 6) == 214)
+        #expect(WorkspaceSplitGeometry.titleWidth(half: 320, controls: 0, gap: 6) == 320, "no controls: no gap")
+        #expect(WorkspaceSplitGeometry.titleWidth(half: 80, controls: 100, gap: 6) == 0, "never negative")
     }
 
     @Test func voiceOverAdjustsInStepsWithinTheMinimums() {
@@ -404,6 +420,31 @@ import Testing
         #expect(WorkspacePresentation.subtitle(session: "fix", project: nil, host: "Mac", isCompact: true) == "fix")
     }
 
+    /// A pane's second line: its tab's own (a browser page's host under its title, a simulator's device published by
+    /// its surface), else the session line on the left or one pane; the right half says nothing of the session.
+    @Test func aPanesSubtitleIsItsTabsOwnElseTheSessionLine() {
+        let browser = BrowserTabID(host: Self.host, local: "b")
+        var session = Self.session(layout: SessionLayout(main: [.agent(Self.core)], side: [.browser(browser)]))
+        session.browserTabs = [BrowserTab(id: browser, url: "https://www.snout.care/pricing", title: "Snout · Pricing")]
+        let split = SessionSplit(isShown: true, left: .agent(Self.core), right: .browser(browser))
+        let p = WorkspacePresentation(
+            session: session, selection: SurfaceSelection(), focus: nil, lastSecondary: nil, unseen: [], split: split,
+            width: Self.wide)
+        #expect(p.titleRow(for: .right)?.title == "Snout · Pricing")
+        #expect(p.subtitle(for: .right, published: nil, sessionLine: "s · p") == "snout.care")
+        #expect(p.subtitle(for: .left, published: nil, sessionLine: "s · p") == "s · p")
+        #expect(p.subtitle(for: .left, published: "iPhone 17 Pro", sessionLine: "s · p") == "iPhone 17 Pro")
+        // No page title: the title already is the host, so no second line of its own; the right half then has none.
+        session.browserTabs = [BrowserTab(id: browser, url: "https://www.snout.care/")]
+        let untitled = WorkspacePresentation(
+            session: session, selection: SurfaceSelection(), focus: nil, lastSecondary: nil, unseen: [], split: split,
+            width: Self.wide)
+        #expect(untitled.titleRow(for: .right)?.title == "www.snout.care")
+        #expect(untitled.subtitle(for: .right, published: nil, sessionLine: "s · p") == nil)
+        // A page titled as its host says it once.
+        #expect(TabPresentation.browserSubtitle(BrowserTab(id: browser, url: "https://snout.care/", title: "snout.care")) == nil)
+    }
+
     // MARK: Reveal dots and auto-split (#67, #1263)
 
     @Test func aRevealOfAHiddenTabMarksItUnseenUntilShown() {
@@ -431,12 +472,21 @@ import Testing
 
     @Test func aWideRevealSplitsBesideTheAgent() {
         let shown = Self.presentation(width: Self.wide)
+        // The width still decides: a reveal never pins the split shown, so a narrower window (a Duo turned to
+        // portrait) hides it again.
         #expect(shown.splitAfterRevealing(.terminal(Self.zsh))
-            == SessionSplit(isShown: true, left: .agent(Self.core), right: .terminal(Self.zsh)))
-        // One pane showing Files (the person never closed the split, it was hidden by a narrower width).
+            == SessionSplit(left: .agent(Self.core), right: .terminal(Self.zsh)))
+        let revealed = Self.presentation(split: shown.splitAfterRevealing(.terminal(Self.zsh)), width: Self.wide)
+        #expect(revealed.split?.right == .terminal(Self.zsh))
+        let turned = Self.presentation(split: shown.splitAfterRevealing(.terminal(Self.zsh)), width: Self.phoneLandscape)
+        #expect(turned.split == nil)
+        // One pane showing Files (the person never closed the split).
         let one = Self.presentation(focus: .files, split: SessionSplit(isShown: false), width: Self.wide)
-        #expect(one.splitAfterRevealing(.diff) == SessionSplit(isShown: true, left: .agent(Self.core), right: .diff))
-        #expect(one.splitAfterRevealing(.agent(Self.core)) == SessionSplit(isShown: true, left: .agent(Self.core), right: .files))
+        #expect(one.splitAfterRevealing(.diff) == SessionSplit(left: .agent(Self.core), right: .diff))
+        #expect(one.splitAfterRevealing(.agent(Self.core)) == SessionSplit(left: .agent(Self.core), right: .files))
+        // A split the person showed by hand stays shown.
+        let byHand = Self.presentation(split: SessionSplit(isShown: true), width: Self.wide)
+        #expect(byHand.splitAfterRevealing(.terminal(Self.zsh))?.isShown == true)
         // The agent shown alone: a reveal of it changes nothing.
         #expect(Self.presentation(focus: .agent(Self.core), split: SessionSplit(isShown: false), width: Self.wide)
             .splitAfterRevealing(.agent(Self.core)) == nil)

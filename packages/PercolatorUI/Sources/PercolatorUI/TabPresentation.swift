@@ -18,6 +18,14 @@ public struct TabPresentation: Equatable, Sendable {
         return String(localized: "New Tab", bundle: #bundle)
     }
 
+    /// A browser tab's second line under its page title (#1262 title menu): the page's host (`BrowserCapsule.title`);
+    /// nil while the title already is the host (no page title, or one that says the same) or nothing is loaded.
+    public static func browserSubtitle(_ tab: BrowserTab?) -> String? {
+        guard let title = tab?.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty,
+              let host = BrowserCapsule.title(url: tab?.url), host != title else { return nil }
+        return host
+    }
+
     /// The file name a `file://` address names (ADR 0022), decoded; nil for anything else or a bare folder.
     static func localFileName(_ url: String) -> String? {
         guard url.prefix(7).lowercased() == "file://", let parsed = URL(string: url) else { return nil }

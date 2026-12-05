@@ -272,24 +272,30 @@ struct SessionWorkspace: View {
     @ToolbarContentBuilder private func toolbar(
         _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some ToolbarContent {
-        let subtitle = WorkspacePresentation.subtitle(
+        let sessionLine = WorkspacePresentation.subtitle(
             session: session.name, project: projectName, host: host.name, isCompact: isCompact)
+        // Each pane's second line: its tab's own (a page's host, a simulator's device), else the session line (#1262).
+        let leftBar = state.paneBar(for: .left, showing: presentation.surface(in: nil))
+        let rightBar = state.paneBar(for: .right, showing: presentation.split?.right)
         ToolbarItem(placement: .principal) {
             if presentation.split != nil {
                 SplitTitleBar(state: state) {
-                    tabsMenu(presentation, actions, pane: .left, subtitle: subtitle)
+                    tabsMenu(presentation, actions, pane: .left, subtitle: presentation.subtitle(
+                        for: .left, published: leftBar?.subtitle, sessionLine: sessionLine))
                 } leftControls: {
-                    state.paneBar(for: .left, showing: presentation.surface(in: nil))?.view
+                    leftBar?.view
                 } right: {
-                    tabsMenu(presentation, actions, pane: .right, subtitle: nil)
+                    tabsMenu(presentation, actions, pane: .right, subtitle: presentation.subtitle(
+                        for: .right, published: rightBar?.subtitle, sessionLine: sessionLine))
                 } rightControls: {
-                    state.paneBar(for: .right, showing: presentation.split?.right)?.view
+                    rightBar?.view
                 }
             } else {
-                tabsMenu(presentation, actions, pane: nil, subtitle: subtitle)
+                tabsMenu(presentation, actions, pane: nil, subtitle: presentation.subtitle(
+                    for: nil, published: leftBar?.subtitle, sessionLine: sessionLine))
             }
         }
-        if presentation.split == nil, let controls = state.paneBar(for: .left, showing: presentation.surface(in: nil)) {
+        if presentation.split == nil, let controls = leftBar {
             // Its own glass groups (`PaneBarGroup`), as in a split's half: the system's shared capsule would wrap them.
             ToolbarItem(placement: .topBarTrailing) { controls.view }
                 .sharedBackgroundVisibility(.hidden)
@@ -394,8 +400,9 @@ struct SessionWorkspace: View {
 }
 
 /// The split's divider (#1263): a 1 pt line through the bar, in a 44 pt hit area. A drag resizes live (memory) and stores
-/// the share on release; a release past a pane's minimum closes the split keeping the other pane. VoiceOver adjusts it
-/// in steps. Rules: PercolatorUI `WorkspaceSplitGeometry`.
+/// the share on release; near half it snaps there (animated, with a haptic on the way in, as the Mac's); a release past
+/// a pane's minimum closes the split keeping the other pane. VoiceOver adjusts it in steps. Rules: PercolatorUI
+/// `WorkspaceSplitGeometry`.
 private struct SplitDivider: View {
     let width: Double
     let fraction: Double
@@ -404,6 +411,9 @@ private struct SplitDivider: View {
     let adjust: (Double) -> Void
     /// The share when the drag began (the live one moves under it).
     @State private var start: Double?
+    /// Times a drag landed on the snap point: the haptic's trigger (never a stored share changing).
+    @State private var snaps = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Rectangle()
@@ -430,6 +440,7 @@ private struct SplitDivider: View {
                 }
             }
             .accessibilityIdentifier("workspace.split.divider")
+            .sensoryFeedback(.impact(weight: .medium), trigger: snaps)
     }
 
     private var drag: some Gesture {
@@ -437,7 +448,15 @@ private struct SplitDivider: View {
             .onChanged { value in
                 let from = start ?? fraction
                 if start == nil { start = fraction }
-                state.dragFraction = WorkspaceSplitGeometry.live(from: from, translation: value.translation.width, width: width)
+                let live = WorkspaceSplitGeometry.live(from: from, translation: value.translation.width, width: width)
+                let shown = state.dragFraction ?? fraction
+                // Onto or off the snap point: the divider jumps, animated as the Mac's side divider's snap.
+                if WorkspaceSplitGeometry.isSnapped(live) != WorkspaceSplitGeometry.isSnapped(shown) {
+                    if WorkspaceSplitGeometry.isSnapped(live) { snaps += 1 }
+                    withAnimation(Motion.dropSlide(reduceMotion: reduceMotion)) { state.dragFraction = live }
+                } else {
+                    state.dragFraction = live
+                }
             }
             .onEnded { value in
                 let from = start ?? fraction
@@ -460,24 +479,55 @@ private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightC
     @ViewBuilder let right: Right
     @ViewBuilder let rightControls: RightControls
 
+    /// Each half's controls' width: its title gets the rest.
+    @State private var leftControlsWidth = 0.0
+    @State private var rightControlsWidth = 0.0
+    @State private var rightWidth = 0.0
+
     /// The halves are measured: before that the left half has no width and its controls would draw over the right one.
     private var measured: Bool { state.dividerX > state.titleAreaMinX }
+
+    /// Each side of the divider keeps this much bar: the left half's controls end, the right half's title begins.
+    private static var dividerGap: Double { Spacing.xl }
+
+    private var leftWidth: Double { max(0, state.dividerX - state.titleAreaMinX - Self.dividerGap) }
+
+    /// Nil (unbounded) until the half is measured: a 0 pt title could stay blank in the bar.
+    private func titleWidth(_ width: Double, controls: Double) -> Double? {
+        guard measured, width > 0 else { return nil }
+        // Two gaps: title | spacer | controls in an HStack spaced `Spacing.s`.
+        return WorkspaceSplitGeometry.titleWidth(half: width, controls: controls, gap: 2 * Spacing.s)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: Spacing.s) {
                 left.layoutPriority(-1)
+                    .environment(\.paneTitleMaxWidth, titleWidth(leftWidth, controls: leftControlsWidth))
                 Spacer(minLength: 0)
-                if measured { leftControls }
+                if measured {
+                    // A container, so a half without controls measures 0.
+                    HStack(spacing: 0) { leftControls }
+                        .onGeometryChange(for: Double.self) { $0.size.width } action: { leftControlsWidth = $0 }
+                        .onDisappear { leftControlsWidth = 0 }
+                }
             }
-            .frame(width: max(0, state.dividerX - state.titleAreaMinX - Spacing.s), alignment: .leading)
+            .frame(width: leftWidth, alignment: .leading)
             HStack(spacing: Spacing.s) {
                 right.layoutPriority(-1)
+                    .environment(\.paneTitleMaxWidth, titleWidth(rightWidth, controls: rightControlsWidth))
                 Spacer(minLength: 0)
-                if measured { rightControls }
+                if measured {
+                    // A container, so a half without controls measures 0.
+                    HStack(spacing: 0) { rightControls }
+                        .onGeometryChange(for: Double.self) { $0.size.width } action: { rightControlsWidth = $0 }
+                        .onDisappear { rightControlsWidth = 0 }
+                }
             }
-            .padding(.leading, Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { rightWidth = $0 }
+            // The left half stops `dividerGap` before the divider: the right title starts as far after it.
+            .padding(.leading, 2 * Self.dividerGap)
         }
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: Double.self) { $0.frame(in: .global).minX } action: { state.titleAreaMinX = $0 }

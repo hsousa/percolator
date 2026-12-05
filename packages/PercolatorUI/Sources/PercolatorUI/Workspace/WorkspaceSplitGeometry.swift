@@ -19,12 +19,16 @@ public struct WorkspaceWidth: Equatable, Sendable {
     public var fitsSplit: Bool { workspace >= WorkspaceSplitGeometry.minimumSplitWidth }
 }
 
-/// The split's divider (#1263): a 1 pt line in a 44 pt hit area, at least 280 pt per pane, the right half 40% by default;
-/// a release (or fling) past a pane's minimum closes the split, keeping the other pane. Pure, so the rules are tested.
+/// The split's divider (#1263): a 1 pt line in a 44 pt hit area, at least 280 pt per pane, halves by default (as the
+/// Mac's side panel); a drag near half snaps onto it (as the Mac's side divider, #820); a release (or fling) past a
+/// pane's minimum closes the split, keeping the other pane. Pure, so the rules are tested.
 public enum WorkspaceSplitGeometry {
     public static let minimumPane = 280.0
     public static let dividerHitWidth = 44.0
-    public static let defaultRightFraction = 0.4
+    public static let defaultRightFraction = 0.5
+    /// The share a drag snaps onto, and how close (points) the divider must come to it.
+    public static let snapFraction = 0.5
+    public static let snapDistance = 12.0
     /// A VoiceOver increment or decrement.
     public static let accessibilityStep = 0.1
 
@@ -44,11 +48,18 @@ public enum WorkspaceSplitGeometry {
         (clamped(fraction, width: width) * width).rounded()
     }
 
-    /// The share while dragging: the divider follows the finger (rightward shrinks the right half), clamped.
+    /// The share while dragging: the divider follows the finger (rightward shrinks the right half), clamped; within
+    /// `snapDistance` of half it sits on half.
     public static func live(from fraction: Double, translation: Double, width: Double) -> Double {
         guard width > 0 else { return clamped(fraction, width: width) }
-        return clamped((rightWidth(fraction, width: width) - translation) / width, width: width)
+        let right = rightWidth(fraction, width: width) - translation
+        // Compared in points, before dividing: exactly `snapDistance` away snaps.
+        if abs(right - snapFraction * width) <= snapDistance { return clamped(snapFraction, width: width) }
+        return clamped(right / width, width: width)
     }
+
+    /// The divider sits on the snap point (the view taps a haptic on the way in).
+    public static func isSnapped(_ fraction: Double) -> Bool { fraction == snapFraction }
 
     public enum DragEnd: Equatable, Sendable {
         case resize(Double)
@@ -64,6 +75,12 @@ public enum WorkspaceSplitGeometry {
         if landing < minimumPane { return .close(keeping: .left) }
         if width - landing < minimumPane { return .close(keeping: .right) }
         return .resize(live(from: fraction, translation: translation, width: width))
+    }
+
+    /// A split half's title menu's room in the nav bar (#1263): the half's width less its controls and the gap before
+    /// them (none without controls), never negative. The title truncates within it rather than run into the other half.
+    public static func titleWidth(half: Double, controls: Double, gap: Double) -> Double {
+        max(0, half - (controls > 0 ? controls + gap : 0))
     }
 
     /// A VoiceOver step: increment grows the right half.

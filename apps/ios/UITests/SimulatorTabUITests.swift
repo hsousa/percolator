@@ -135,5 +135,12 @@ final class SimulatorTabUITests: PercolatorCompanionUITestCase {
         let hidden = NSPredicate(format: "value == %@", "content")
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: hidden, evaluatedWith: cover)], timeout: 30), .completed,
                        "the whole screen goes to the device")
+        // A tap along the top edge brings them back (the simulator can't do three fingers or a shake). The edge takes no
+        // touches itself (they still reach the device): tap the screen there.
+        XCTAssertTrue(element(app, "workspace.fullScreen.edge").exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 8)).tap()
+        let shown = NSPredicate(format: "value == %@", "controls")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: shown, evaluatedWith: cover)], timeout: 5), .completed,
+                       "the top edge summons the controls")
     }
 }

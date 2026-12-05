@@ -46,19 +46,20 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: shown, evaluatedWith: nil)], timeout: 20), .completed,
                        app.debugDescription)
 
-        // ⋯ > Type on Page: the capsule collapses to the host chip and the page's host.
+        // ⋯ > Type on Page: the address row stays (one tap on the field edits it), the field lets go.
         element(app, "browser-menu").tap()
         let typeOnPage = tabsMenuItem(app, "Type on Page")
         XCTAssertTrue(typeOnPage.waitForExistence(timeout: 5), app.debugDescription)
         typeOnPage.tap()
-        let capsule = element(app, "browser-capsule")
-        XCTAssertTrue(capsule.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(element(app, "browser-host-chip").exists)
-        XCTAssertTrue(field.waitForNonExistence(timeout: 5), "collapsed: no address field")
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "always the address row: \(app.debugDescription)")
+        XCTAssertFalse(element(app, "browser-host-chip").exists)
+        XCTAssertNotEqual(field.value(forKey: "hasKeyboardFocus") as? Bool, true, "the page took the keyboard")
+        // One tap on the address edits it (the page's keyboard goes).
+        field.tap()
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: focused, evaluatedWith: nil)], timeout: 5), .completed,
+                       "one tap focuses the address field")
 
-        // A tap expands it again; ⋯ > Dev Servers… shows its popover (presented as the menu closes).
-        capsule.tap()
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        // ⋯ > Dev Servers… shows its popover (presented as the menu closes).
         element(app, "browser-menu").tap()
         let servers = tabsMenuItem(app, "Dev Servers…")
         XCTAssertTrue(servers.waitForExistence(timeout: 5), app.debugDescription)
@@ -70,7 +71,7 @@ final class BrowserTabUITests: PercolatorCompanionUITestCase {
 
         // ⋯ holds every other action.
         element(app, "browser-menu").tap()
-        for title in ["Hide Keyboard", "Dev Servers…", "Copy URL", "Open in Safari", "Close Tab"] {
+        for title in ["Type on Page", "Dev Servers…", "Copy URL", "Open in Safari", "Close Tab"] {
             XCTAssertTrue(tabsMenuItem(app, title).waitForExistence(timeout: 5), "\(title): \(app.debugDescription)")
         }
         XCTAssertTrue(app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear'")).firstMatch.exists,

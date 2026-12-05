@@ -37,15 +37,20 @@ public struct PaneBarContent: Equatable, @unchecked Sendable {
     private let key: any Equatable
     private let sameKey: (any Equatable) -> Bool
     public let view: AnyView
+    /// The pane title's second line the surface asks for (a simulator's device); nil = the workspace's own.
+    public let subtitle: String?
 
-    init<Key: Equatable>(id: AnyHashable, key: Key, view: AnyView) {
+    init<Key: Equatable>(id: AnyHashable, key: Key, subtitle: String? = nil, view: AnyView) {
         self.id = id
         self.key = key
         sameKey = { ($0 as? Key) == key }
+        self.subtitle = subtitle
         self.view = view
     }
 
-    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.sameKey(rhs.key) }
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.subtitle == rhs.subtitle && lhs.sameKey(rhs.key)
+    }
 }
 
 /// The nearest pane's controls (the first one published wins: a pane holds one surface).
@@ -59,9 +64,12 @@ public struct PaneBarKey: PreferenceKey {
 
 extension View {
     /// Publishes this surface's nav-bar controls. `id` names the surface (another tab or device is a new id), `key`
-    /// holds every value `content` shows.
-    func paneBar(id: some Hashable, key: some Equatable, @ViewBuilder content: () -> some View) -> some View {
-        preference(key: PaneBarKey.self, value: PaneBarContent(id: AnyHashable(id), key: key, view: AnyView(content())))
+    /// holds every value `content` shows; `subtitle` goes under the pane's title.
+    func paneBar(
+        id: some Hashable, key: some Equatable, subtitle: String? = nil, @ViewBuilder content: () -> some View
+    ) -> some View {
+        preference(key: PaneBarKey.self, value: PaneBarContent(
+            id: AnyHashable(id), key: key, subtitle: subtitle, view: AnyView(content())))
     }
 }
 

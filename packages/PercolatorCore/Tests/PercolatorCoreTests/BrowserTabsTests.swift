@@ -142,6 +142,19 @@ import PercolatorProtocol
         #expect(moved.browserTabs == [BrowserTab(id: Self.first, url: "https://example.com/b")])
     }
 
+    /// A page moving its `#anchor` as it scrolls commits the same document and gets no new title: it keeps the one it
+    /// has, so a tab's title doesn't drop to the host on every scroll. Any other commit is a new document.
+    @Test func aFragmentOnlyCommitKeepsTheTitle() throws {
+        let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/a#top", title: "A")])
+        let hash = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a#pricing"), in: session)
+        #expect(hash.browserTabs?.first?.title == "A")
+        #expect(hash.browserTabs?.first?.url == "https://example.com/a#pricing")
+        let bare = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/a"), in: session)
+        #expect(bare.browserTabs?.first?.title == "A")
+        let path = try BrowserTabs.update(BrowserTabs.Update(tabID: Self.first, url: "https://example.com/b#pricing"), in: session)
+        #expect(path.browserTabs?.first?.title == nil)
+    }
+
     @Test func aTitleForAnotherURLThanTheTabsIsIgnored() throws {
         // Window 1 reported /a's title after window 2's commit of /b reached the daemon: the tab stays on /b.
         let session = Self.session(tabs: [BrowserTab(id: Self.first, url: "https://example.com/b", title: "B")])

@@ -126,5 +126,8 @@ import Testing
         #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("b"), key: 1, view: view))
         #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("a"), key: 2, view: view))
         #expect(PaneBarContent(id: AnyHashable("a"), key: 1, view: view) != PaneBarContent(id: AnyHashable("a"), key: "1", view: view))
+        // The device under the title changing is a new bar: the title reads it.
+        #expect(PaneBarContent(id: AnyHashable("a"), key: 1, subtitle: "iPhone 17", view: view)
+            != PaneBarContent(id: AnyHashable("a"), key: 1, subtitle: "iPad Pro", view: view))
     }
 }

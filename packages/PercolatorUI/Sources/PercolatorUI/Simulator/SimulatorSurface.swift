@@ -554,7 +554,8 @@ public struct SimulatorSurface: View {
 
         func body(content: Content) -> some View {
             if chrome != .inPane {
-                content.paneBar(id: ObjectIdentifier(session), key: key) {
+                // The device under the pane's title (#1262).
+                content.paneBar(id: ObjectIdentifier(session), key: key, subtitle: model.label.title) {
                     SimulatorPaneBar(model: model, current: session.key.udid, controls: $controls, zoom: zoom, paneWidth: paneWidth,
                                      fullScreen: chrome == .fullScreen, actions: actions, onConfirmErase: onConfirmErase,
                                      onShowPicker: onShowPicker)

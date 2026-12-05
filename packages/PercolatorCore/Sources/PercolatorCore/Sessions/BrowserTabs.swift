@@ -43,6 +43,11 @@ enum BrowserTabs {
         code: .invalidRequest, message: "Only http, https and local file addresses open in a browser tab")
 
     /// Trimmed, at most `maxTitleCharacters`; blank is nil.
+    /// `url` up to its `#`.
+    static func withoutFragment(_ url: String) -> Substring {
+        url.prefix { $0 != "#" }
+    }
+
     static func cleanTitle(_ title: String?) -> String? {
         guard let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         return String(trimmed.prefix(maxTitleCharacters))
@@ -97,9 +102,9 @@ enum BrowserTabs {
         var title: String?
     }
 
-    /// A commit (no `title`) stores the URL (never empty) and clears the title. A title (`title` set) is for the URL the
-    /// tab shows; one naming another URL is stale (sent before a newer commit landed) and changes nothing, so it never
-    /// moves the tab back.
+    /// A commit (no `title`) stores the URL (never empty) and clears the title, unless only its fragment changed: that is
+    /// the same document (a page moving its `#anchor` as it scrolls), whose title Chromium never sends again. A title (`title` set) is for the URL the tab shows; one naming another URL
+    /// is stale (sent before a newer commit landed) and changes nothing, so it never moves the tab back.
     static func update(_ params: Update, in session: Session) throws -> Session {
         try validate(url: params.url, allowEmpty: false)
         guard var tabs = session.browserTabs, let index = tabs.firstIndex(where: { $0.id == params.tabID }) else {
@@ -108,8 +113,9 @@ enum BrowserTabs {
         if params.title != nil, tabs[index].url != params.url { return session }
         // A commit to another origin drops the old site's favicon (#398) until the host reports the new page's.
         if params.title == nil, origin(of: params.url) != origin(of: tabs[index].url) { tabs[index].favicon = nil }
+        let sameDocument = params.title == nil && withoutFragment(params.url) == withoutFragment(tabs[index].url)
         tabs[index].url = params.url
-        tabs[index].title = cleanTitle(params.title)
+        if !sameDocument { tabs[index].title = cleanTitle(params.title) }
         var result = session
         result.browserTabs = tabs
         return result

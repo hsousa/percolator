@@ -71,6 +71,9 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         tabsMenuItem(app, "New Tab…").tap()
         XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForExistence(timeout: 5))
         XCTAssertFalse(element(app, "workspace.newTab.kind.files").isEnabled)
+        // ... and says why; a kind that can open says nothing.
+        XCTAssertEqual(element(app, "workspace.newTab.kind.files").value as? String, "Open")
+        XCTAssertNotEqual(element(app, "workspace.newTab.kind.terminal").value as? String, "Open")
         element(app, "workspace.newTab.cancel").tap()
         XCTAssertTrue(element(app, "workspace.newTab.kind.files").waitForNonExistence(timeout: 5))
 

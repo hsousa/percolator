@@ -22,6 +22,8 @@ struct TabsMenu: View {
     let closeSplit: (SplitSide) -> Void
     /// Full Screen (#1266): the pane's simulator or browser tab as a cover.
     let enterFullScreen: (Surface) -> Void
+    /// A split half's room (`SplitTitleBar`): the label truncates within it rather than run into the other half.
+    @Environment(\.paneTitleMaxWidth) private var maxWidth
 
     var body: some View {
         Menu {
@@ -70,7 +72,7 @@ struct TabsMenu: View {
         } label: {
             TitleLabel(
                 row: presentation.titleRow(for: pane), subtitle: subtitle ?? "",
-                hasUnseen: presentation.hasUnseen && pane != .right)
+                hasUnseen: presentation.hasUnseen && pane != .right, leading: pane != nil, maxWidth: maxWidth)
         }
         .menuOrder(.fixed)
         .accessibilityLabel(presentation.titleAccessibilityLabel(for: pane))
@@ -86,14 +88,21 @@ struct TabsMenu: View {
     }
 }
 
-/// The pane's icon and name with a chevron (its dot = an unseen reveal), the session under them; 44 pt tall.
+/// The pane's icon and name with a chevron (its dot = an unseen reveal), the session under them; 44 pt tall. Centred
+/// for the one pane, leading in a split's half (`leading`), never wider than `maxWidth` (each line truncates).
 private struct TitleLabel: View {
     let row: WorkspacePresentation.Row?
     let subtitle: String
     let hasUnseen: Bool
+    let leading: Bool
+    let maxWidth: Double?
 
     var body: some View {
-        VStack(spacing: 0) {
+        CappedWidth(cap: maxWidth) { label }
+    }
+
+    private var label: some View {
+        VStack(alignment: leading ? .leading : .center, spacing: 0) {
             HStack(spacing: Spacing.s) {
                 if let row {
                     Image(systemName: row.symbol).imageScale(.small)
@@ -122,6 +131,30 @@ private struct TitleLabel: View {
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
+}
+
+/// Proposes at most `cap` points of width to its content, whatever it is offered (a toolbar menu sizes its label at the
+/// ideal width, where a frame's maximum wouldn't truncate the text).
+private struct CappedWidth: Layout {
+    let cap: Double?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: capped(proposal))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        guard let cap else { return proposal }
+        return ProposedViewSize(width: max(0, min(proposal.width ?? cap, cap)), height: proposal.height)
+    }
+}
+
+extension EnvironmentValues {
+    /// The width a split half's title menu may take (`SplitTitleBar`); nil = the one pane's, unbounded.
+    @Entry var paneTitleMaxWidth: Double?
 }
 
 /// The shown pane's tab: Move ▸ (up, down, to another area) and Close (`Session.canClose`, `TabCloseConfirmation`).
@@ -168,7 +201,7 @@ private struct PaneActions: View {
 }
 
 /// New Tab… (#435, a sheet since #1262): the area on top (Side by default), then the kinds; tapping one creates it there
-/// and shows it. A kind the session holds one of and has open is disabled.
+/// and shows it. Rows read as plain text; a kind the session holds one of and has open is dimmed, marked Open and disabled.
 struct NewTabSheet: View {
     let layout: SessionLayout
     let actions: WorkspaceActions
@@ -194,13 +227,21 @@ struct NewTabSheet: View {
                 }
                 Section {
                     ForEach(NewTabKind.allCases) { kind in
+                        let available = kind.isAvailable(in: layout)
                         Button {
                             dismiss()
                             Task { await actions.open(kind, in: region) }
                         } label: {
-                            Label(kind.title, systemImage: kind.symbol)
+                            // A list of choices, not links: plain text, the one already open dimmed and saying so.
+                            HStack {
+                                Label(kind.title, systemImage: kind.symbol)
+                                Spacer()
+                                if !available { Text("Open").foregroundStyle(.secondary) }
+                            }
+                            .foregroundStyle(available ? .primary : .secondary)
                         }
-                        .disabled(!kind.isAvailable(in: layout))
+                        .disabled(!available)
+                        .accessibilityValue(available ? Text(verbatim: "") : Text("Open"))
                         .accessibilityIdentifier("workspace.newTab.kind.\(kind.rawValue)")
                     }
                 }

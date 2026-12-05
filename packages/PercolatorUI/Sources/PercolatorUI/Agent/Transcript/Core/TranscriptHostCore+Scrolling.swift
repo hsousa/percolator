@@ -354,7 +354,7 @@ extension TranscriptHostCore {
         var groupID: String?
         if index == nil {
             for (offset, item) in items.enumerated() {
-                guard case .row(.toolGroup(let group)) = item, group.tools.contains(where: { $0.id == reveal.rowID }) else { continue }
+                guard case .row(.toolGroup(let group)) = item, group.members.contains(where: { $0.id == reveal.rowID }) else { continue }
                 (index, groupID) = (offset, group.id)
                 break
             }
@@ -418,8 +418,16 @@ extension TranscriptHostCore {
         case .drawn(let drawn), .waiting(.some(let drawn)): layout = drawn
         case .waiting(.none), .hosted: return 0
         }
-        guard let region = layout.regions.first(where: { $0.key == call || $0.id == "tool-line-\(call)" }) else { return 0 }
-        return FoldGeometry(folds: layout.folds, expansion: expansion(of: layout)).y(region.rect.minY)
+        return Self.offset(of: call, in: layout, expansion: expansion(of: layout))
+    }
+
+    /// Where step `id` of a group's layout starts under `expansion`: a call's line, or a thought (#1291: a long one's
+    /// toggle, its key; a brief one's words); 0 when the layout has none.
+    static func offset(of id: String, in layout: RowLayout, expansion: [String: Bool]) -> Double {
+        guard let region = layout.regions.first(where: {
+            $0.key == id || $0.id == "tool-line-\(id)" || $0.id == ThinkingLayout.regionID(id)
+        }) else { return 0 }
+        return FoldGeometry(folds: layout.folds, expansion: expansion).y(region.rect.minY)
     }
 
     /// Records the geometry our own change left (no follow: we just placed it).

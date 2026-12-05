@@ -143,9 +143,15 @@ struct TranscriptRowView: View {
                 ToolLine(tool: tool)
             }
         case .toolGroup(let group):
-            // Its calls one per line: both apps' transcripts draw groups (`ToolLayout.group`, #846, #847), not this view.
+            // Its steps one per line: both apps' transcripts draw groups (`ToolLayout.group`, #846, #847), not this view.
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(group.tools) { ToolLine(tool: $0) }
+                ForEach(group.members) { member in
+                    switch member {
+                    case .tool(let tool) where ToolSummary.isSubagent(tool.name): SubagentBlock(tool: tool)
+                    case .tool(let tool): ToolLine(tool: tool)
+                    case .thought(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
+                    }
+                }
             }
         case .turn(_, let result, let at): TurnFooter(result: result, at: at)
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)

@@ -20,6 +20,42 @@ import Testing
         #expect(Self.header(Self.call("commandExecution"), Self.call("Bash")) == "Ran 2 commands")
     }
 
+    /// #1291: while the group works its header is what the agent last said it does; done, the counts.
+    @Test func aWorkingGroupReadsAsItsNewestThought() {
+        let read = Self.call("Read")
+        let running = Self.call("Bash", done: false)
+        let working = ToolGroup(members: [.thought(id: "t1", text: "**Reading**", isStreaming: false), .tool(read),
+                                          .thought(id: "t2", text: "Now I'm running\nthe *tests*.", isStreaming: false),
+                                          .tool(running)])
+        #expect(ToolGroupText.title(working) == "Now I'm running the tests.")
+        // No call running: the activity row below says it, the header the counts (never both).
+        let streaming = ToolGroup(members: [.tool(read), .thought(id: "t", text: "**Planning", isStreaming: true)])
+        #expect(ToolGroupText.title(streaming) == "Read a file")
+        // The newest thought that says something: long prose after a headline keeps the headline.
+        let prose = ToolGroup(members: [.thought(id: "t1", text: "**Reading config**", isStreaming: false), .tool(running),
+                                        .thought(id: "t2", text: "Long.\n\nProse.", isStreaming: false)])
+        #expect(ToolGroupText.title(prose) == "Reading config")
+        let done = ToolGroup(members: [.thought(id: "t", text: "**Reading**", isStreaming: false), .tool(read), .tool(Self.call("Bash"))])
+        #expect(ToolGroupText.title(done) == "Read a file, ran a command")
+        #expect(Self.header(Self.call("Task", done: false), Self.call("Agent", done: false)) == "Running 2 subagents")
+        #expect(Self.header(Self.call("Task", done: false), Self.call("Bash")) == "Running a subagent, ran a command")
+        // Working without a thought to say it: the counts.
+        #expect(ToolGroupText.title(ToolGroup(tools: [read, running])) == "Read a file, running a command")
+    }
+
+    /// #1291: the edits' line counts add up; none without an edit.
+    @Test func theEditsLineCountsAddUp() {
+        let one = Self.call("Edit", ["file_path": .string("/a.swift"), "old_string": .string("a"), "new_string": .string("b\nc")])
+        let two = Self.call("Write", ["file_path": .string("/b.swift"), "content": .string("x\ny\nz")])
+        let parts = [one, two].compactMap { ToolSummary($0).changes }
+        #expect(parts.count == 2)
+        let sum = ToolGroupText.changes(ToolGroup(tools: [one, Self.call("Bash"), two]))
+        #expect(sum?.added == parts.map(\.added).reduce(0, +))
+        #expect(sum?.removed == parts.map(\.removed).reduce(0, +))
+        #expect((sum?.added ?? 0) > 0)
+        #expect(ToolGroupText.changes(ToolGroup(tools: [Self.call("Bash"), Self.call("Read")])) == nil)
+    }
+
     @Test func kindsReadInTheOrderTheyFirstRanWithSingulars() {
         let header = Self.header(Self.call("Read"), Self.call("Bash"), Self.call("Read"), Self.call("Edit"))
         #expect(header == "Read 2 files, ran a command, edited a file")
@@ -33,7 +69,7 @@ import Testing
     }
 
     @Test(arguments: [
-        ("WebFetch", "Fetched a page"), ("Skill", "Ran a skill"), ("TodoWrite", "Updated todos"), ("TaskUpdate", "Updated todos"),
+        ("WebFetch", "Fetched a page"), ("Skill", "Ran a skill"), ("Task", "Ran a subagent"), ("Agent", "Ran a subagent"), ("TodoWrite", "Updated todos"), ("TaskUpdate", "Updated todos"),
         ("imageView", "Viewed an image"), ("mcp__percolator__browser_click", "Used the browser"), ("mcp__other__thing", "Used a tool"),
     ])
     func everyKindHasItsPhrase(_ name: String, _ phrase: String) {

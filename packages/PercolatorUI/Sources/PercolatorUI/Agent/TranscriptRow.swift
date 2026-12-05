@@ -64,24 +64,70 @@ extension TranscriptRow {
     }
 }
 
-/// A run of tool calls shown as one row (#580): no visible row between them, none a subagent or an answered question.
+/// The agent's work between two of its messages shown as one row (#580, #1291): its tool calls (edits and subagents
+/// included) and the thoughts with text between them; no visible row between them, none an answered question.
 public struct ToolGroup: Equatable, Identifiable, Sendable {
-    /// In call order; at least two when built.
-    public let tools: [ToolRow]
-    /// Named after the run's first call: stable while the run grows (an older page extending it renames it).
+    /// One step: a call, or a thought with text.
+    public enum Member: Equatable, Identifiable, Sendable {
+        case tool(ToolRow)
+        case thought(id: String, text: String, isStreaming: Bool)
+
+        public var id: String {
+            switch self {
+            case .tool(let tool): tool.id
+            case .thought(let id, _, _): id
+            }
+        }
+
+        var tool: ToolRow? {
+            if case .tool(let tool) = self { tool } else { nil }
+        }
+
+        /// The row it is outside a group.
+        var row: TranscriptRow {
+            switch self {
+            case .tool(let tool): .tool(tool)
+            case .thought(let id, let text, let isStreaming): .thinking(id: id, text: text, isStreaming: isStreaming)
+            }
+        }
+    }
+
+    /// In order; at least two, one a call, when built.
+    public let members: [Member]
+    /// Named after the run's first step: stable while the run grows (an older page extending it renames it).
     public let id: String
     /// What `id` starts with.
     static let idPrefix = "group-"
 
-    public init(tools: [ToolRow]) {
-        self.tools = tools
-        id = Self.idPrefix + (tools.first?.id ?? "")
+    public init(members: [Member]) {
+        self.members = members
+        id = Self.idPrefix + (members.first?.id ?? "")
+    }
+
+    public init(tools: [ToolRow]) { self.init(members: tools.map(Member.tool)) }
+
+    /// The calls, in order.
+    public var tools: [ToolRow] { members.compactMap(\.tool) }
+    /// The same group with each call `transform`ed.
+    func mappingTools(_ transform: (ToolRow) -> ToolRow) -> ToolGroup {
+        ToolGroup(members: members.map { member in member.tool.map { .tool(transform($0)) } ?? member })
     }
     /// Members that ended badly (an error result or a denial).
     public var failedCount: Int { tools.count(where: \.isFailed) }
     /// The newest member still running (a live group shows it unless another carries the job, `ToolJobRules.liveMember`);
     /// nil once all have ended.
     public var runningTool: ToolRow? { tools.last(where: \.isRunning) }
+    /// What its newest thought that says something on one line says (`ThoughtText.summary`, as the activity row reads
+    /// it); nil without one.
+    public var latestThought: String? {
+        for case .thought(_, let text, _) in members.reversed() {
+            if let summary = ThoughtText.summary(text) { return summary }
+        }
+        return nil
+    }
+    /// Still working: a call runs. Its header then says what the agent does now (`latestThought`) instead of what it
+    /// did; with no call running the live activity row below says it (`TurnActivityRules.headline`), never both.
+    public var isWorking: Bool { runningTool != nil }
 }
 
 /// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.

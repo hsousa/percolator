@@ -48,7 +48,6 @@ import Testing
     /// Every visible non-tool row ends a run: two groups either side of it.
     @Test(arguments: [
         ("text", Self.assistant("x", [.text("said")])),
-        ("thought", Self.assistant("x", [.thinking("hmm")])),
         ("notice", ConversationItem.notice(AgentNotice(level: .info, text: "note"))),
         ("unrecognized", ConversationItem.unrecognized(.string("?"))),
         ("prompt", TranscriptBuilderTests.user("x", "more")),
@@ -76,32 +75,42 @@ import Testing
         #expect(Self.members(rows.first) == ["a", "b", "c"])
     }
 
-    /// A subagent call keeps its own block and splits the run; so does an answered question's card, and an edit (#858:
-    /// it previews its diff, so it stays its own row).
-    @Test(arguments: ["Task", "Agent", "AskUserQuestion", "Edit", "MultiEdit", "Write"])
-    func aCallWithItsOwnBlockSplitsTheRun(_ name: String) {
+    /// An answered question's card splits the run (#1291: nothing else of the agent's work does).
+    @Test func anAnsweredQuestionSplitsTheRun() {
         let conversation = Conversation(items: [
-            Self.assistant("m", [Self.tool("a"), Self.tool("own", name), Self.tool("b"), Self.tool("c")]),
+            Self.assistant("m", [Self.tool("a"), Self.tool("own", "AskUserQuestion"), Self.tool("b"), Self.tool("c")]),
         ])
         let rows = Self.grouped(conversation)
         #expect(rows.map(\.id) == ["a", "own", "group-b"])
     }
 
-    /// #858: an edit in the middle of a run splits it; at an end it leaves the rest one group; alone it is its own row.
-    @Test func anEditInTheMiddleOfARunSplitsIt() {
-        let middle = Conversation(items: [
-            Self.assistant("m", [Self.tool("a"), Self.tool("b"), Self.tool("e", "Edit"), Self.tool("c"), Self.tool("d")]),
+    /// #1291: edits and subagents are steps of the work like any call: they join the run, alone they keep their row.
+    @Test(arguments: ["Task", "Agent", "Edit", "MultiEdit", "Write"])
+    func editsAndSubagentsJoinTheRun(_ name: String) {
+        let run = Conversation(items: [Self.assistant("m", [Self.tool("a"), Self.tool("own", name), Self.tool("b")])])
+        let rows = Self.grouped(run)
+        #expect(rows.map(\.id) == ["group-a"])
+        #expect(Self.members(rows.first) == ["a", "own", "b"])
+        let lone = Conversation(items: [Self.assistant("m", [.text("x"), Self.tool("own", name), .text("y")])])
+        #expect(Self.grouped(lone).map(\.id) == ["m#0", "own", "m#2"])
+    }
+
+    /// #1291: a thought with text is a step too: with a call it joins the run, the group named after the first step;
+    /// a lone thought, or thoughts with no call, keep their rows.
+    @Test func thoughtsJoinTheRunAroundTheirCalls() {
+        let conversation = Conversation(items: [
+            TranscriptBuilderTests.user("u", "go"),
+            Self.assistant("m1", [.thinking("**Reading**"), Self.tool("a")]),
+            Self.assistant("m2", [.thinking("Now the tests."), Self.tool("b"), .text("done")]),
+            Self.assistant("m3", [.thinking("one"), .thinking("two"), .text("again")]),
+            TranscriptBuilderTests.done,
         ])
-        let rows = Self.grouped(middle)
-        #expect(rows.map(\.id) == ["group-a", "e", "group-c"])
-        #expect(Self.members(rows.first) == ["a", "b"])
-        #expect(Self.members(rows.last) == ["c", "d"])
-        let ends = Conversation(items: [
-            Self.assistant("m", [Self.tool("e", "Write"), Self.tool("a"), Self.tool("b"), Self.tool("f", "MultiEdit")]),
-        ])
-        #expect(Self.grouped(ends).map(\.id) == ["e", "group-a", "f"])
-        let lone = Conversation(items: [Self.assistant("m", [Self.tool("e", "Edit")])])
-        #expect(Self.grouped(lone).map(\.id) == ["e"])
+        let rows = Self.grouped(conversation)
+        #expect(rows.map(\.id) == ["u", "group-m1#0", "m2#2", "m3#0", "m3#1", "m3#2", "item-4"])
+        guard case .toolGroup(let group) = rows[1] else { Issue.record("no group"); return }
+        #expect(group.members.map(\.id) == ["m1#0", "a", "m2#0", "b"])
+        #expect(group.tools.map(\.id) == ["a", "b"])
+        #expect(group.latestThought == "Now the tests.")
     }
 
     @Test func failedAndDeniedCallsStayMembersAndAreCounted() {

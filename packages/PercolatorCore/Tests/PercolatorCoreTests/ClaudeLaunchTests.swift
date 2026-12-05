@@ -21,6 +21,9 @@ import Testing
         )
         #expect(launch.executable.path == "/bin/claude")
         #expect(launch.arguments == ClaudeLaunch.baseArguments + ["--session-id", "00000000-0000-4000-8000-000000000001"])
+        // #1291: every thought carries a summary (the default leaves most empty).
+        let display = try #require(launch.arguments.firstIndex(of: "--thinking-display"))
+        #expect(launch.arguments[display + 1] == "summarized")
         #expect(launch.environment == ["PATH": "/bin", "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"])
         #expect(launch.currentDirectory.path == "/code/app")
     }

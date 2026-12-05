@@ -72,6 +72,8 @@ enum CodexWire {
         "thread/started", "thread/status/changed", "turn/diff/updated", "account/updated", "mcpServer/startupStatus/updated",
         "hook/started", "hook/completed", "remoteControl/status/changed", "skills/changed",
         "item/commandExecution/outputDelta", "thread/goal/cleared", "item/reasoning/textDelta",
+        // Codex writing to, or polling (empty stdin), a command it still runs: nothing for the command's row (#1291).
+        "item/commandExecution/terminalInteraction",
     ]
 
     /// JSON-RPC's "method not found", the answer to a server request the daemon doesn't handle.

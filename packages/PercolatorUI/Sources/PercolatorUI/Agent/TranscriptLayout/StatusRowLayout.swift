@@ -132,7 +132,7 @@ enum StatusRowLayout {
         let mark = TurnActivityMetrics.markSize
         let textX = mark + spacing
         let available = max(context.width - textX, 1)
-        let words = TurnActivityRules.text(activity.status)
+        let words = TurnActivityRules.text(activity)
         let digits = TranscriptFonts.monospacedDigits(font)
         let wordsWidth: Double
         if activity.startedAt != nil {

@@ -53,7 +53,9 @@ enum ToolLayout {
     /// call's fold to today's body, so a call's state is the same grouped or not. While a call runs, the closed group
     /// also shows the newest running call's line under the header (an inverted band of the same key: the open group
     /// drops it, its entries show the call).
-    static func group(_ group: ToolGroup, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+    /// Thoughts (#1291) and subagents are steps too: each laid out as its own row nested (a thought's toggle a fold).
+    static func group(_ group: ToolGroup, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
+                      markdown: MarkdownBlockCache) -> RowLayout {
         let inset = TranscriptRowInsets.compact
         let key = group.id
         let indent = Double(Spacing.xl)
@@ -82,11 +84,20 @@ enum ToolLayout {
         }
         let stackTop = bandStart + Double(Spacing.s)
         var y = stackTop
-        for (index, tool) in group.tools.enumerated() {
+        for (index, member) in group.members.enumerated() {
             if index > 0 { y += Double(Spacing.s) }
-            let layout = line(tool, version: version, context: nested, entry: true)
-            build.embed(layout, at: CGPoint(x: indent, y: y - inset))
-            y += layout.height - 2 * inset
+            let layout: RowLayout
+            switch member {
+            case .tool(let tool) where !ToolSummary.isSubagent(tool.name):
+                layout = line(tool, version: version, context: nested, entry: true)
+            default:
+                let row = TranscriptLayoutBuilder.layout(member.row, version: version, context: nested, pieces: pieces,
+                                                         markdown: markdown)
+                layout = row.foldable() ?? row.settledCollapsed()
+            }
+            let memberInset = TranscriptRowInsets.vertical(for: .row(member.row))
+            build.embed(layout, at: CGPoint(x: indent, y: y - memberInset))
+            y += layout.height - 2 * memberInset
         }
         let stackEnd = y
         build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
@@ -95,7 +106,7 @@ enum ToolLayout {
                         toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
                         chevron: header.chevron.offsetBy(dx: 0, dy: inset))
         build.folds.insert(fold, at: 0)
-        build.regions.insert(AccessibleRegion(id: "tool-group-\(group.tools.first?.id ?? "")", rect: fold.toggle, text: header.label,
+        build.regions.insert(AccessibleRegion(id: "tool-group-\(group.members.first?.id ?? "")", rect: fold.toggle, text: header.label,
                                               kind: .toggle, key: key), at: 0)
         return build.row(id: group.id, version: version, context: context, height: stackEnd + inset)
     }
@@ -335,19 +346,25 @@ enum ToolLayout {
             return trailing
         }
 
-        /// A group's header: tile, its summary (`ToolGroupText.header`, one line truncated in the middle), "N failed" and
-        /// a triangle in `.error` when members ended badly, chevron.
+        /// A group's header: tile, its words (`ToolGroupText.title`, one line truncated in the middle), "N failed" and
+        /// a triangle in `.error` when members ended badly, the edits' "+N −M" (right to left), chevron.
         static func group(_ group: ToolGroup, context: TranscriptLayoutContext) -> Header {
             let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
             let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
             let tile = ToolLine.tileSize
             var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
-            let summary = ToolGroupText.header(group)
+            let summary = ToolGroupText.title(group)
             var spoken = summary
+            if let changes = ToolGroupText.changes(group) {
+                trailing.text(changes.removedText, size: meta, role: .removed, spacing: 0)
+                trailing.text(changes.addedText, size: meta, role: .added, spacing: Double(Spacing.xs))
+                spoken += ", " + changes.addedText + " " + changes.removedText
+            }
             if group.failedCount > 0 {
                 let text = String(localized: "\(group.failedCount) failed", bundle: .module)
-                trailing.text(text, size: meta, role: .error, spacing: 0)
+                let spacing = trailing.items.isEmpty ? 0 : Double(Spacing.s)
+                trailing.text(text, size: meta, role: .error, spacing: spacing)
                 trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: Double(Spacing.xs))
                 spoken += ", " + text
             }

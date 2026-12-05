@@ -12,7 +12,7 @@ import Testing
     typealias Probe = TranscriptRenderTests.Probe
     typealias Rows = TranscriptDrawnRowsTests
 
-    static let thought = TranscriptRow.thinking(id: "t", text: "I should read the file first.\nThen edit it.", isStreaming: false)
+    static let thought = TranscriptRow.thinking(id: "t", text: "I should read the file first.\n\nThen edit it.", isStreaming: false)
 
     static func probe(_ rows: [TranscriptRow], files: TranscriptFiles? = nil) async -> (Probe, TranscriptLayoutStore) {
         let stores = TranscriptLayoutStores()

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import PercolatorProtocol
 import Synchronization
@@ -133,7 +134,7 @@ enum TranscriptLayoutBuilder {
             StatusRowLayout.activity(activity, version: version, context: context)
         case .notice(let id, let value): CardRowLayout.notice(id: id, value: value, version: version, context: context)
         case .tool(let tool): ToolLayout.make(tool, version: version, context: context, pieces: pieces, markdown: markdown)
-        case .toolGroup(let group): ToolLayout.group(group, version: version, context: context)
+        case .toolGroup(let group): ToolLayout.group(group, version: version, context: context, pieces: pieces, markdown: markdown)
         case .todos(let card): TodoCardLayout.make(card, version: version, context: context)
         // A live hosted card (`TranscriptHostedCell`): nothing drawn, its height is the card's.
         case .pendingQuestion(let pending):
@@ -236,16 +237,33 @@ enum TranscriptLayoutBuilder {
 }
 
 /// A thought (`ThinkingLine`): its `Thinking…`/`Thought` label and, when it has text, a chevron (together the toggle)
-/// and the thought under them, `Spacing.l` in behind a 2 pt bar, wrapped at the row's width. Both states laid out:
-/// collapsed is the label between compact insets.
+/// and the thought under them (inline Markdown drawn, `ThoughtText.styled`), `Spacing.l` in behind a 2 pt bar, wrapped
+/// at the row's width. Both states laid out: collapsed is the label between compact insets. A thought of only headlines
+/// (#1291) is those, wrapped at the row's width, in the label's place: nothing to expand.
 enum ThinkingLayout {
     static let barWidth = 2.0
+    /// A brief thought's one region (#1291): a reveal of the thought inside a group scrolls to it.
+    static func regionID(_ id: String) -> String { "thought-\(id)" }
 
     static func make(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let inset = TranscriptRowInsets.compact
+        let labelSize = TranscriptType.thinkingLabelSize(bodySize: context.bodySize)
+        let labelFont = TranscriptFonts.system(size: labelSize)
+        // A brief thought (#1291: headlines, Claude's summaries once ended) is its words in the label's place, no toggle.
+        if ThoughtText.showsWords(text, isStreaming: isStreaming) {
+            let shown = ThoughtText.headlines(text).map(ThoughtText.line) ?? text
+            let string = thoughtString(ThoughtText.styled(shown), size: labelSize)
+            let words = string.string
+            let line = TextLayout(string, x: 0, width: max(context.width, 1), lineSpacing: 0)
+            let piece = PieceLayout(texts: [.init(layout: line, origin: .zero, role: .chrome)], quoteBar: nil, height: line.height)
+            return RowLayout(id: id, version: version, context: context,
+                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
+                             height: inset + line.height + inset,
+                             regions: [AccessibleRegion(id: regionID(id), rect: CGRect(x: 0, y: inset, width: context.width,
+                                                                                    height: line.height), text: words)])
+        }
         let labelString = isStreaming
             ? String(localized: "Thinking…", bundle: .module) : String(localized: "Thought", bundle: .module)
-        let labelFont = TranscriptFonts.system(size: TranscriptType.thinkingLabelSize(bodySize: context.bodySize))
         let label = TextLayout(TranscriptText.plain(labelString, font: labelFont, role: .secondary), x: 0,
                                width: .greatestFiniteMagnitude, lineSpacing: 0)
         let labelWidth = label.lines.first?.width ?? 0
@@ -260,10 +278,11 @@ enum ThinkingLayout {
                              height: chevronSize)
         let labelPiece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil,
                                      height: label.height, decorations: [.chevron(chevron)])
-        let thoughtFont = TranscriptFonts.system(size: TranscriptType.thinkingSize(bodySize: context.bodySize))
         let indent = Double(Spacing.l)
-        let thought = TextLayout(TranscriptText.plain(text, font: thoughtFont, role: .secondary), x: 0,
+        let styled = ThoughtText.styled(text)
+        let thought = TextLayout(thoughtString(styled, size: TranscriptType.thinkingSize(bodySize: context.bodySize)), x: 0,
                                  width: context.width - indent, lineSpacing: TranscriptType.thinkingLineSpacing)
+        let shown = thought.string.string
         let body = PieceLayout(texts: [.init(layout: thought, origin: CGPoint(x: indent, y: 0), role: .body)], quoteBar: nil,
                                height: thought.height,
                                decorations: [.thoughtBar(CGRect(x: 0, y: 0, width: barWidth, height: thought.height))])
@@ -273,7 +292,7 @@ enum ThinkingLayout {
         let regions = [
             AccessibleRegion(id: nil, rect: toggle, text: labelString, kind: .toggle),
             AccessibleRegion(id: nil, rect: CGRect(x: indent, y: bodyY, width: context.width - indent, height: thought.height),
-                             text: text, expandedOnly: true),
+                             text: shown, expandedOnly: true),
         ]
         return RowLayout(
             id: id, version: version, context: context,
@@ -282,6 +301,22 @@ enum ThinkingLayout {
             height: bodyY + thought.height + inset, collapsedHeight: inset + label.height + inset, toggle: toggle,
             regions: regions
         )
+    }
+
+    /// The thought's runs in the thought's size, secondary: strong bold, emphasis italic, code monospaced (the colour
+    /// stays the thought's, as `ThinkingLine` draws it).
+    static func thoughtString(_ styled: AttributedString, size: Double) -> NSAttributedString {
+        let base = TranscriptFonts.system(size: size)
+        let out = NSMutableAttributedString()
+        for run in styled.runs {
+            let intent = run.inlinePresentationIntent ?? []
+            var font = intent.contains(.code) ? TranscriptFonts.monospaced(size: size) : base
+            let traits: CTFontSymbolicTraits = [intent.contains(.stronglyEmphasized) ? .traitBold : [],
+                                                intent.contains(.emphasized) ? .traitItalic : []]
+            if !traits.isEmpty { font = TranscriptFonts.traits(font, traits) }
+            out.append(TranscriptText.plain(String(styled[run.range].characters), font: font, role: .secondary))
+        }
+        return out
     }
 }
 

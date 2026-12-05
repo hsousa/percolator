@@ -209,6 +209,88 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("hmm")]), .unrecognized(.string("?"))]) == .thinking)
     }
 
+    // MARK: Headline (#1291)
+
+    static func activity(_ items: [ConversationItem], results: [String: ToolResult] = [:]) -> TurnActivity? {
+        var conversation = Conversation(items: items)
+        conversation.toolResults = results
+        for case let .activity(turn) in rows(conversation) { return turn }
+        return nil
+    }
+
+    /// The latest headline of the turn's thoughts says what the agent is doing, streaming or after the thought ended.
+    @Test func theTurnsLatestThoughtHeadlineIsTheLine() {
+        let streaming = Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Refining head**\n\n**Scaling portrait**")])])
+        #expect(streaming == TurnActivity(status: .thinking, startedAt: Self.started, headline: "Scaling portrait"))
+        #expect(streaming.map(TurnActivityRules.text) == "Scaling portrait…")
+
+        let afterCall = Self.activity(
+            [Builder.user("u", "go"), Builder.assistant("r", [.thinking("**Checking clearance**")]), Builder.assistant("m", [Self.use("t", "Bash")])],
+            results: ["t": Self.result("t")]
+        )
+        #expect(afterCall == TurnActivity(status: .working, startedAt: Self.started, headline: "Checking clearance"))
+
+        let latest = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**First**")]),
+                                    Builder.assistant("b", [.thinking("Long prose.\n\nWith no headline.")])])
+        #expect(latest?.headline == "First", "a thought without one keeps the earlier headline")
+        // #1291: a brief thought (Claude's summaries) says it in its words; a sentence takes no ellipsis.
+        let brief = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**First**")]),
+                                   Builder.assistant("b", [.thinking("Now I'm checking the **session**.")])])
+        #expect(brief?.headline == "Now I'm checking the session.")
+        #expect(brief.map(TurnActivityRules.text) == "Now I'm checking the session.")
+    }
+
+    /// #1291: a thought inside a group (the work between messages) is still the turn's newest; a group ending in a
+    /// thought still streaming is thinking.
+    @Test func aThoughtInsideAGroupIsTheLine() {
+        var conversation = Conversation(items: [
+            Builder.user("u", "go"),
+            Builder.assistant("a", [.thinking("**Reading**"), Self.use("t1", "Read")]),
+            Builder.assistant("b", [Self.use("t2", "Bash"), .thinking("**Planning the fix")]),
+        ])
+        conversation.toolResults = ["t1": Self.result("t1"), "t2": Self.result("t2")]
+        let rows = TranscriptBuilder.rows(from: conversation, activity: Self.running, showingActivity: true, groupingToolCalls: true)
+        #expect(rows.contains { if case .toolGroup = $0 { true } else { false } })
+        let turn = rows.compactMap { if case .activity(let turn) = $0 { turn } else { nil } }.first
+        #expect(turn == TurnActivity(status: .thinking, startedAt: Self.started, headline: "Planning the fix"))
+        // A group whose thoughts say nothing on one line (long prose) leaves the status words.
+        var prose = Conversation(items: [
+            Builder.user("u", "go"),
+            Builder.assistant("a", [.thinking("Long prose.\n\nMore of it."), Self.use("t1", "Read"), Self.use("t2", "Bash")]),
+        ])
+        prose.toolResults = ["t1": Self.result("t1"), "t2": Self.result("t2")]
+        let proseRows = TranscriptBuilder.rows(from: prose, activity: Self.running, showingActivity: true, groupingToolCalls: true)
+        let quiet = proseRows.compactMap { if case .activity(let turn) = $0 { turn } else { nil } }.first
+        #expect(quiet == TurnActivity(status: .working, startedAt: Self.started))
+        // A reply since the thought: what it said is done.
+        let replied = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**Planning the fix**"), .text("Done.")]),
+                                     Builder.assistant("b", [Self.use("t3", "Bash")])], results: ["t3": Self.result("t3")])
+        #expect(replied == TurnActivity(status: .working, startedAt: Self.started))
+    }
+
+    @Test func noHeadlineFromProseAnEarlierTurnOrWhileWriting() {
+        #expect(Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("I should **not** guess.\n\nOr should I.")])])?
+            .headline == nil)
+        let earlier = [Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Old turn**")]), Builder.user("v", "again")]
+        #expect(Self.activity(earlier)?.headline == nil)
+        let writing = Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Planning**"), .text("Here")])])
+        #expect(writing == TurnActivity(status: .writing, startedAt: Self.started))
+        #expect(writing.map(TurnActivityRules.text) == "Writing…")
+    }
+
+    @Test func theRowDrawsAndVersionsTheHeadline() throws {
+        let activity = TurnActivity(status: .thinking, startedAt: nil, headline: "Refining head")
+        let row = TranscriptLayoutBuilder.layout(
+            .activity(activity), version: 1,
+            context: TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false),
+            pieces: TranscriptPieceCache()
+        )
+        #expect(row.pieces.first?.layout.texts.first?.layout.string.string == "Refining head…")
+        #expect(row.regions.first?.text == "Refining head…")
+        let plain = TurnActivity(status: .thinking, startedAt: nil)
+        #expect(TranscriptItem.row(.activity(activity)).contentVersion != TranscriptItem.row(.activity(plain)).contentVersion)
+    }
+
     // MARK: Text
 
     @Test func everyStatusHasItsOwnWords() {

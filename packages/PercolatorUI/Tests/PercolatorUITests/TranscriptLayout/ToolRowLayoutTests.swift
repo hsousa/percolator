@@ -339,7 +339,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func aNestedThoughtFoldsUnderItsLabel() throws {
-        let thought = TranscriptRow.thinking(id: "t", text: "Hmm.\nYes.", isStreaming: false)
+        let thought = TranscriptRow.thinking(id: "t", text: "Hmm.\n\nYes.", isStreaming: false)
         let row = try #require(Self.layout(Self.subagent([thought])))
         let fold = try Self.fold(row, "t")
         #expect(!fold.expandsByDefault && fold.chevron != nil)

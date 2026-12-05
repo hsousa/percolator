@@ -199,7 +199,7 @@ import Testing
         #expect(regions.count == 2)
         #expect(regions.first?.accessibilityValue() as? String == "Expanded")
         #expect(regions.last?.accessibilityRole() == .staticText)
-        #expect(regions.last.flatMap(Self.text) == "I should read the file first.\nThen edit it.")
+        #expect(regions.last.flatMap(Self.text) == "I should read the file first.\n\nThen edit it.")
     }
 
     // MARK: Sent date

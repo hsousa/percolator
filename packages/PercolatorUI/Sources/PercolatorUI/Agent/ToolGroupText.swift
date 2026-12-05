@@ -2,11 +2,12 @@ import Foundation
 import PercolatorProtocol
 
 /// What a tool group (#580) reads as: its header, one phrase per kind of call in the order each kind first ran
-/// ("Ran 2 commands, read 3 files"), and each call's entry line, a verb and its subject. Pure, so it is tested.
+/// ("Ran 2 commands, read 3 files") or, while it works, what the agent last said it does (#1291), and each call's entry
+/// line, a verb and its subject. Pure, so it is tested.
 public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
-        case command, read, edit, search, fetch, skill, image, todos
+        case subagent, command, read, edit, search, fetch, skill, image, todos
         case browser, simulator, workspace, sessions, disk, history, editor, other
     }
 
@@ -25,6 +26,7 @@ public enum ToolGroupText {
     static let shownKinds = 3
 
     static func kind(of tool: ToolRow) -> Kind {
+        if ToolSummary.isSubagent(tool.name) { return .subagent }
         if let family = ToolSummary.percolatorTool(tool)?.family {
             return switch family {
             case .browser: .browser
@@ -50,6 +52,20 @@ public enum ToolGroupText {
         case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return .todos
         default: return .other
         }
+    }
+
+    /// The header's words: while the group works (`ToolGroup.isWorking`), its newest thought on one line
+    /// (`ToolGroup.latestThought`) when it has one; else `header`.
+    public static func title(_ group: ToolGroup) -> String {
+        if group.isWorking, let thought = group.latestThought { return thought }
+        return header(group)
+    }
+
+    /// The edits' line counts summed (shown after the header as "+N −M"); nil without an edit that counted any.
+    public static func changes(_ group: ToolGroup) -> ToolSummary.ChangeCounts? {
+        let counts = group.tools.compactMap { ToolSummary($0).changes }
+        guard !counts.isEmpty else { return nil }
+        return ToolSummary.ChangeCounts(added: counts.reduce(0) { $0 + $1.added }, removed: counts.reduce(0) { $0 + $1.removed })
     }
 
     /// The header: a phrase per kind in first-seen order, past the first `shownKinds` ", +N more" (the calls left), the
@@ -99,6 +115,7 @@ public enum ToolGroupText {
         case .fetch: (String(localized: "Fetching", bundle: #bundle), String(localized: "Fetched", bundle: #bundle))
         case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
+        case .subagent: (String(localized: "Running subagent", bundle: #bundle), String(localized: "Ran subagent", bundle: #bundle))
         case .todos, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .other: nil
         }
         return running ? tenses?.present : tenses?.past
@@ -116,6 +133,10 @@ public enum ToolGroupText {
     static func phrase(_ kind: Kind, count: Int, running: Bool) -> String {
         let one = count == 1
         switch (kind, running) {
+        case (.subagent, false):
+            return one ? String(localized: "ran a subagent", bundle: #bundle) : String(localized: "ran \(count) subagents", bundle: #bundle)
+        case (.subagent, true):
+            return one ? String(localized: "running a subagent", bundle: #bundle) : String(localized: "running \(count) subagents", bundle: #bundle)
         case (.command, false):
             return one ? String(localized: "ran a command", bundle: #bundle) : String(localized: "ran \(count) commands", bundle: #bundle)
         case (.command, true):

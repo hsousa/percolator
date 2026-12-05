@@ -35,7 +35,7 @@ final class DecisionMarkInsertion {
             return .tool(tool.marked(mark))
         case .toolGroup(let group):
             guard group.tools.contains(where: { marks[$0.id] != nil }) else { return row }
-            return .toolGroup(ToolGroup(tools: group.tools.map { tool in marks[tool.id].map(tool.marked) ?? tool }))
+            return .toolGroup(group.mappingTools { tool in marks[tool.id].map(tool.marked) ?? tool })
         default:
             return row
         }

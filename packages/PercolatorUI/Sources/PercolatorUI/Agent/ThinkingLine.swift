@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// `Thinking…` / `Thought ›`, expandable to the thought itself. A thought without text (its display omitted, signature
-/// only) is a plain line: nothing to expand, so its height never changes.
+/// only) is a plain line: nothing to expand, so its height never changes; so is a thought of only headlines (#1291), which
+/// shows them in the label's place. The thought's inline Markdown is drawn (`ThoughtText`).
 public struct ThinkingLine: View {
     let text: String
     let isStreaming: Bool
@@ -17,7 +18,9 @@ public struct ThinkingLine: View {
         self.id = id
     }
 
-    var expandable: Bool { !text.isEmpty }
+    var expandable: Bool { !text.isEmpty && !ThoughtText.showsWords(text, isStreaming: isStreaming) }
+
+    var headlines: [String]? { ThoughtText.headlines(text) }
 
     private var expanded: Bool {
         guard expandable else { return false }
@@ -52,7 +55,7 @@ public struct ThinkingLine: View {
             }
             if expanded {
                 // Upright behind a rule (#660): long italic runs read poorly.
-                Text(verbatim: text).font(TranscriptType.thinking).lineSpacing(TranscriptType.thinkingLineSpacing)
+                Text(ThoughtText.styled(text)).font(TranscriptType.thinking).lineSpacing(TranscriptType.thinkingLineSpacing)
                     .foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, Spacing.l)
@@ -65,7 +68,15 @@ public struct ThinkingLine: View {
 
     private var label: some View {
         Group {
-            if isStreaming { Text("Thinking…", bundle: .module) } else { Text("Thought", bundle: .module) }
+            if let headlines {
+                Text(ThoughtText.styled(ThoughtText.line(headlines))).frame(maxWidth: .infinity, alignment: .leading)
+            } else if ThoughtText.showsWords(text, isStreaming: isStreaming) {
+                Text(ThoughtText.styled(text)).frame(maxWidth: .infinity, alignment: .leading)
+            } else if isStreaming {
+                Text("Thinking…", bundle: .module)
+            } else {
+                Text("Thought", bundle: .module)
+            }
         }
         .font(.callout).foregroundStyle(.secondary)
     }

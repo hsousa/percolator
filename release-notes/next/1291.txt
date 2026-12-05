@@ -1,0 +1,1 @@
+NEW: Transcript: an agent's work between two messages folds into one row that sums up what it ran and edited and, while it works, says what it is doing; Claude's thoughts carry short summaries and Codex's read as one-line headlines. (#1291)

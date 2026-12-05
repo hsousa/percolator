@@ -108,6 +108,26 @@ import Testing
         #expect(viewport.highlighted == [group.id])
     }
 
+    /// #1291: a thought inside a group is revealed like a call: the group opens and its line is where it scrolls.
+    @Test func aThoughtInACollapsedGroupExpandsTheGroupToIt() throws {
+        let (core, viewport) = Core.make()
+        let calls = (1 ... 8).map { ToolGroup.Member.tool(Self.tool("t\($0)")) }
+        let long = ToolGroup.Member.thought(id: "long", text: "Long.\n\nProse.", isStreaming: false)
+        let group = ToolGroup(members: calls + [.thought(id: "th", text: "Checking the session.", isStreaming: false), long])
+        let rows = Array(Self.rows.prefix(10)) + [TranscriptRow.toolGroup(group)] + Array(Self.rows.dropFirst(10))
+        Self.update(core, rows, reveal: TranscriptReveal(rowID: "th"))
+        viewport.drain()
+        #expect(core.rowState.isExpanded(group.id, default: false))
+        let layout = TranscriptLayoutBuilder.layout(.toolGroup(group), version: 1, context: ProseBlockLayoutTests.context,
+                                                    pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 5))
+        let open = [group.id: true]
+        let call = TranscriptHostCore.offset(of: "t8", in: layout, expansion: open)
+        let brief = TranscriptHostCore.offset(of: "th", in: layout, expansion: open)
+        let longOne = TranscriptHostCore.offset(of: "long", in: layout, expansion: open)
+        #expect(call > 0 && brief > call && longOne > brief, "\(call) \(brief) \(longOne)")
+        #expect(TranscriptHostCore.offset(of: "missing", in: layout, expansion: open) == 0)
+    }
+
     @Test func thePersonScrollingLetsGoOfTheRow() throws {
         let (core, viewport) = Core.make()
         Self.update(core, Self.rows, reveal: TranscriptReveal(rowID: "r10"))

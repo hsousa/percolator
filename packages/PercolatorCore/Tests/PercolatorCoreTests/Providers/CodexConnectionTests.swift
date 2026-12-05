@@ -623,6 +623,16 @@ enum CodexReplay {
 
     // MARK: Reasoning and other items
 
+    /// #1291: Codex writing to, or waiting on (empty `stdin`), a command it still runs adds nothing to its row; never
+    /// an unrecognized tile.
+    @Test(arguments: ["", "y\n"])
+    func aTerminalInteractionWithARunningCommandShowsNothing(stdin: String) {
+        var connection = CodexConnection()
+        let line = #"{"method":"item/commandExecution/terminalInteraction","params":{"itemId":"exec-1","processId":"40964","#
+            + #""stdin":"\#(stdin.replacingOccurrences(of: "\n", with: "\\n"))","threadId":"t","turnId":"u"}}"#
+        #expect(connection.decode(line: Replay.line(line)).isEmpty)
+    }
+
     @Test func reasoningSummariesStreamAsOneThinkingBlock() {
         var connection = CodexConnection()
         func decode(_ text: String) -> [AgentEvent] { Replay.events(connection.decode(line: Replay.line(text))) }

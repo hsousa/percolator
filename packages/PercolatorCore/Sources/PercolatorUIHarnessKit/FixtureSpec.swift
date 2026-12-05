@@ -93,7 +93,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         /// #985: one finished reply, `linkReply`, holding a non-web (`ftp:`) Markdown link: a tap asks first.
         case link
         /// #847: five tool calls in a row (`toolu_g1`...`toolu_g5`: Bash, Read, a failed Bash, Bash = group
-        /// `tool-group-toolu_g1`; then an Edit, its own row), then "Ran the checks …".
+        /// `tool-group-toolu_g1`; then an Edit, a step of the same group since #1291), then "Ran the checks …".
         case toolRun
         /// #926: a task list ("First step" in progress, "Second step" pending), "Planned the work in two steps."; the
         /// next prompt sent finishes both ("Finished both steps."), the one after only answers ("Nothing left to do.").

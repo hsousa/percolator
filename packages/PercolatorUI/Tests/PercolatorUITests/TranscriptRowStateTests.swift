@@ -191,7 +191,7 @@ import AppKit
     }
 
     @Test func thinkingLineWithAnIdKeepsStoredExpansion() async {
-        let text = (0..<20).map { "thought \($0)" }.joined(separator: "\n")
+        let text = (0..<20).map { "thought \($0)" }.joined(separator: "\n\n")
         let state = TranscriptRowState()
         let collapsed = await Self.height(of: ThinkingLine(text: text, isStreaming: false, id: "th"), state: state)
         state.setExpanded("th", true)
@@ -216,12 +216,30 @@ import AppKit
     /// height a thought with text has collapsed.
     @Test func anEmptyThoughtStaysOneLineWhenFlaggedExpanded() async {
         let state = TranscriptRowState()
-        let withText = await Self.height(of: ThinkingLine(text: "a thought", isStreaming: false, id: "th"), state: state)
+        let withText = await Self.height(of: ThinkingLine(text: "a thought\n\nmore", isStreaming: false, id: "th"), state: state)
         state.setExpanded("empty", true)
         let empty = await Self.height(of: ThinkingLine(text: "", isStreaming: false, id: "empty"), state: state)
         #expect(abs(empty - withText) < 0.5, "an expanded empty thought is \(empty) high, a collapsed one \(withText)")
         #expect(!ThinkingLine(text: "", isStreaming: false).expandable)
-        #expect(ThinkingLine(text: "x", isStreaming: false).expandable)
+        #expect(ThinkingLine(text: "x\n\ny", isStreaming: false).expandable)
+        // #1291: a brief one (Claude's summaries) is its words: nothing to expand.
+        #expect(!ThinkingLine(text: "Checking the session.", isStreaming: false).expandable)
+    }
+
+    /// #1291: a thought of only headlines shows them on its one line, nothing to expand, as its drawn layout.
+    @Test func aHeadlineOnlyThoughtStaysOneLineWhenFlaggedExpanded() async {
+        let state = TranscriptRowState()
+        state.setExpanded("th", true)
+        let line = ThinkingLine(text: "**Refining**\n\n**Scaling**", isStreaming: true, id: "th")
+        #expect(!line.expandable)
+        #expect(line.headlines == ["Refining", "Scaling"])
+        let height = await Self.height(of: line, state: state)
+        let empty = await Self.height(of: ThinkingLine(text: "", isStreaming: false, id: "empty"), state: state)
+        #expect(abs(height - empty) < 0.5, "headlines are \(height) high, an empty thought \(empty)")
+        // A streaming prose thought keeps its Thinking… label and its toggle.
+        let prose = ThinkingLine(text: "so far\n\nand on", isStreaming: true, id: "prose")
+        #expect(prose.expandable && prose.headlines == nil)
+        #expect(abs(await Self.height(of: prose, state: state) - empty) < 0.5)
     }
 
     @Test func thinkingLineTogglesTheStoreWithAnIdElseItsLocalFlag() {

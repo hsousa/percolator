@@ -87,7 +87,7 @@ import AppKit
     /// A thought lays out both states: collapsed is its label line between compact insets, expanded adds the thought
     /// under it. The label and chevron are the toggle.
     @Test func aThoughtLaysOutCollapsedAndExpanded() throws {
-        let row = try #require(Self.thinking("I should read the file first.\nThen edit it."))
+        let row = try #require(Self.thinking("I should read the file first.\n\nThen edit it."))
         let collapsed = try #require(row.collapsedHeight)
         let label = try #require(row.pieces.first)
         let labelText = try #require(label.layout.texts.first)
@@ -101,7 +101,7 @@ import AppKit
         #expect(row.pieces.count == 2 && body.expandedOnly)
         #expect(Double(body.origin.y) == Self.bottom(label) + Double(Spacing.s))
         let thought = try #require(body.layout.texts.first)
-        #expect(thought.layout.string.string == "I should read the file first.\nThen edit it.")
+        #expect(thought.layout.string.string == "I should read the file first.\n\nThen edit it.")
         #expect(Double(thought.origin.x) == Double(Spacing.l), "the thought sits Spacing.l in, every line")
         #expect(thought.layout.lines.allSatisfy { $0.origin.x == 0 })
         #expect(body.layout.decorations == [.thoughtBar(CGRect(x: 0, y: 0, width: 2, height: body.layout.height))])
@@ -132,7 +132,7 @@ import AppKit
     /// A streaming thought reads Thinking…; a thought with no text (signature only) is the label alone: no chevron,
     /// no toggle, one height.
     @Test func aStreamingAndAnEmptyThought() throws {
-        let streaming = try #require(Self.thinking("so far", streaming: true))
+        let streaming = try #require(Self.thinking("so far\n\nand on", streaming: true))
         #expect(streaming.pieces.first?.layout.texts.first?.layout.string.string == "Thinking…")
         #expect(streaming.collapsedHeight != nil)
 
@@ -142,6 +142,59 @@ import AppKit
         #expect(empty.pieces[0].layout.decorations.isEmpty)
         #expect(empty.height(expanded: true) == empty.height)
         #expect(empty.height == TranscriptRowInsets.compact * 2 + empty.pieces[0].layout.height)
+    }
+
+    /// #1291: a brief thought (one short paragraph: Claude's summaries) is its words, Markdown drawn, in the label's
+    /// place: no toggle, one text region.
+    @Test func aBriefThoughtIsItsWords() throws {
+        let row = try #require(Self.thinking("Checking the **live** session."))
+        #expect(row.collapsedHeight == nil && row.toggle == nil)
+        #expect(row.pieces.count == 1)
+        let line = try #require(row.pieces.first?.layout.texts.first?.layout)
+        #expect(line.string.string == "Checking the live session.")
+        #expect(row.regions.map(\.text) == ["Checking the live session."])
+        #expect(row.regions.first?.id == ThinkingLayout.regionID("t"))
+        // Still streaming it is Thinking…, so its words never show and then fold away as it grows.
+        let streaming = try #require(Self.thinking("Checking the **live** session.", streaming: true))
+        #expect(streaming.pieces.first?.layout.texts.first?.layout.string.string == "Thinking…")
+        #expect(streaming.collapsedHeight != nil)
+    }
+
+    /// #1291: a thought of only headlines (Codex's summaries) is its headlines on one line in the label's place, streaming
+    /// or not: no chevron, no toggle, no body.
+    @Test(arguments: [false, true])
+    func aHeadlineOnlyThoughtIsOneLineOfHeadlines(streaming: Bool) throws {
+        let row = try #require(Self.thinking("**Refining head silhouette**\n\n**Scaling upper portrait**", streaming: streaming))
+        try #require(row.pieces.count == 1)
+        #expect(row.pieces[0].layout.texts.first?.layout.string.string == "Refining head silhouette · Scaling upper portrait")
+        #expect(row.pieces[0].layout.decorations.isEmpty)
+        #expect(row.collapsedHeight == nil && row.toggle == nil)
+        #expect(row.height == TranscriptRowInsets.compact * 2 + row.pieces[0].layout.height)
+        #expect(row.regions.map(\.text) == ["Refining head silhouette · Scaling upper portrait"])
+    }
+
+    /// Headlines longer than the row wrap rather than run off its edge.
+    @Test func longHeadlinesWrapAtTheRowWidth() throws {
+        let narrow = TranscriptLayoutContext(width: 200, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+        let row = try #require(Self.layout(.thinking(id: "t", text: "**Adjusting effect-line clearance**\n\n**Testing radial ray clearance**",
+                                                     isStreaming: false), context: narrow))
+        let line = try #require(row.pieces.first?.layout.texts.first?.layout)
+        #expect(line.lines.count > 1)
+        #expect(line.lines.allSatisfy { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) <= 200.5 })
+    }
+
+    /// A prose thought draws its inline Markdown: the heading's `**` gone, its run bold.
+    @Test func aProseThoughtDrawsItsMarkdown() throws {
+        let row = try #require(Self.thinking("**Planning**\n\nRead the file first."))
+        let thought = try #require(row.pieces.last?.layout.texts.first?.layout)
+        #expect(thought.string.string == "Planning\n\nRead the file first.")
+        let heading = try #require(thought.string.attribute(TranscriptText.fontKey, at: 0, effectiveRange: nil))
+        let prose = try #require(thought.string.attribute(TranscriptText.fontKey, at: thought.string.length - 1, effectiveRange: nil))
+        // swiftlint:disable:next force_cast
+        #expect(CTFontGetSymbolicTraits(heading as! CTFont).contains(.traitBold))
+        // swiftlint:disable:next force_cast
+        #expect(!CTFontGetSymbolicTraits(prose as! CTFont).contains(.traitBold))
+        #expect(row.regions.last?.text == "Planning\n\nRead the file first.")
     }
 
     /// A thought has no message action strip, whatever the context reserves for replies.
@@ -155,7 +208,7 @@ import AppKit
     #if os(macOS)
     /// Fonts as `ThinkingLine` draws them: the label at `.callout`, the thought at `TranscriptType.thinking` (`.body`).
     @Test func thinkingFontsMatchTheirTextStyles() throws {
-        let row = try #require(Self.thinking("thought"))
+        let row = try #require(Self.thinking("thought\n\nmore"))
         func size(_ layout: TextLayout) -> Double {
             let font = layout.string.attribute(TranscriptText.fontKey, at: 0, effectiveRange: nil) as! CTFont  // swiftlint:disable:this force_cast
             return CTFontGetSize(font)
@@ -164,7 +217,7 @@ import AppKit
         let thought = try #require(row.pieces.last?.layout.texts.first?.layout)
         #expect(size(label) == TranscriptType.thinkingLabelSize(bodySize: Self.context.bodySize))
         #expect(size(thought) == TranscriptType.thinkingSize(bodySize: Self.context.bodySize))
-        #expect(thought.lines.count == 1)
+        #expect(thought.lines.count == 3)
         let roles = Set(row.pieces.flatMap(\.layout.texts).flatMap(\.layout.lines).flatMap(\.runs).map(\.role))
         #expect(roles == [.secondary])
     }

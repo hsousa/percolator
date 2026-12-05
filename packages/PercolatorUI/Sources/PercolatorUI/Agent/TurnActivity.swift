@@ -20,10 +20,14 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
     public var status: Status
     /// The daemon's `Agent.turnStartedAt`; nil shows no elapsed time.
     public var startedAt: Date?
+    /// What the agent says it is doing (#1291): its newest thought on one line (`ThoughtText.summary`), shown in place
+    /// of the status words while it thinks or works; nil while it writes.
+    public var headline: String?
 
-    public init(status: Status, startedAt: Date?) {
+    public init(status: Status, startedAt: Date?, headline: String? = nil) {
         self.status = status
         self.startedAt = startedAt
+        self.headline = headline
     }
 }
 
@@ -62,13 +66,7 @@ enum TurnActivityRules {
     static func status<Rows: BidirectionalCollection<TranscriptRow>>(
         for rows: Rows, streamingEmptyThought: Bool = false
     ) -> TurnActivity.Status? {
-        let boundary = rows.lastIndex {
-            switch $0 {
-            case .prompt, .turn, .exit: true
-            default: false
-            }
-        }
-        let turn = rows[(boundary.map { rows.index(after: $0) } ?? rows.startIndex)...]
+        let turn = inFlight(rows)
         // A group's members (#580) run like the calls they are.
         if turn.contains(where: { $0.toolRows.contains(where: \.isRunning) }) { return nil }
         if streamingEmptyThought { return .thinking }
@@ -80,9 +78,51 @@ enum TurnActivityRules {
         }
         switch last {
         case .thinking(_, _, true): return .thinking
+        // A group's last step a thought still streaming (#1291).
+        case .toolGroup(let group) where group.members.last.map(isStreamingThought) ?? false: return .thinking
         case .text(_, _, true, _, _): return .writing
         default: return .working
         }
+    }
+
+    private static func isStreamingThought(_ member: ToolGroup.Member) -> Bool {
+        if case .thought(_, _, true) = member { true } else { false }
+    }
+
+    /// What the newest thought of the turn in flight says (#1291, `ThoughtText.summary`; a group's included), for a
+    /// status that isn't `.writing`; none from before the turn's newest reply.
+    static func headline<Rows: BidirectionalCollection<TranscriptRow>>(for rows: Rows, status: TurnActivity.Status) -> String? {
+        guard status == .thinking || status == .working else { return nil }
+        for row in inFlight(rows).reversed() {
+            switch row {
+            case .thinking(_, let text, _):
+                if let summary = ThoughtText.summary(text) { return summary }
+            case .toolGroup(let group):
+                if let summary = group.latestThought { return summary }
+            // A reply since: what a thought before it said is done.
+            case .text: return nil
+            default: break
+            }
+        }
+        return nil
+    }
+
+    /// The rows of the turn in flight: after the latest prompt or turn end (a turn a background task woke has no prompt).
+    private static func inFlight<Rows: BidirectionalCollection<TranscriptRow>>(_ rows: Rows) -> Rows.SubSequence {
+        let boundary = rows.lastIndex {
+            switch $0 {
+            case .prompt, .turn, .exit: true
+            default: false
+            }
+        }
+        return rows[(boundary.map { rows.index(after: $0) } ?? rows.startIndex)...]
+    }
+
+    /// The row's words: the headline (an ellipsis after it unless it ends a sentence), else the status's.
+    static func text(_ activity: TurnActivity) -> String {
+        guard let headline = activity.headline else { return text(activity.status) }
+        if let last = headline.last, ".!?:…".contains(last) { return headline }
+        return String(localized: "\(headline)…", bundle: #bundle)
     }
 
     static func text(_ status: TurnActivity.Status) -> String {

@@ -593,8 +593,8 @@ import Testing
         #expect(short.stablePrefix == long.stablePrefix)
     }
 
-    /// A reply that starts as an empty thought joins the run before it (it has no rows yet); once it streams text it is
-    /// split out again, so each later chunk rebuilds the reply alone, however long the run.
+    /// A reply that starts as an empty thought joins the run before it (it has no rows yet); once its text starts it is
+    /// split out again (#1291: a thought with text stays in the run), so each later chunk rebuilds the reply alone, however long the run.
     @Test func aReplyAfterALongRunIsSplitOutOfItsEntry() {
         func cost(calls: Int) -> (first: Int, next: Int) {
             var driver = Driver()
@@ -611,12 +611,13 @@ import Testing
             var previous: TranscriptRows?
             Self.check(driver, transcript, previous: &previous)
             var before = transcript.counters.rowsBuilt
-            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 0, kind: .thinking, text: "hmm")))
+            driver.apply(Self.block("reply", 1, .text("")))
+            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 1, kind: .text, text: "hmm")))
             driver.publish()
             Self.check(driver, transcript, previous: &previous)
             let first = transcript.counters.rowsBuilt - before
             before = transcript.counters.rowsBuilt
-            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 0, kind: .thinking, text: " more")))
+            driver.apply(.blockDelta(BlockDelta(messageID: "reply", index: 1, kind: .text, text: " more")))
             driver.publish()
             Self.check(driver, transcript, previous: &previous)
             #expect(transcript.counters.fullBuilds == 1)
@@ -627,6 +628,35 @@ import Testing
         // The first text rebuilt the run it was merged into; after the split, a chunk costs the reply's row.
         #expect(short.first == 6 && long.first == 51)
         #expect(short.next == 1 && long.next == 1)
+    }
+
+    /// #1291: thoughts are steps of a run: streamed before, between and after calls across items, every update equals the
+    /// full build, the run one group once it holds a call.
+    @Test func thoughtsStreamIntoTheRunAroundTheirCalls() {
+        var driver = Driver()
+        driver.activity = AgentActivity(isTurnActive: true)
+        driver.apply(Self.user("u"))
+        let transcript = IncrementalTranscript(groupingToolCalls: true)
+        var previous: TranscriptRows?
+        driver.apply(Self.start("a"))
+        driver.apply(Self.block("a", 0, .thinking("")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(.blockDelta(BlockDelta(messageID: "a", index: 0, kind: .thinking, text: "**Reading**")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(Self.block("a", 1, Self.tool("t1")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(Self.start("b"))
+        driver.apply(Self.block("b", 0, .thinking("")))
+        driver.apply(.blockDelta(BlockDelta(messageID: "b", index: 0, kind: .thinking, text: "Next the tests.")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(Self.block("b", 1, Self.tool("t2")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        #expect(Array(driver.build(transcript)).contains { if case .toolGroup(let group) = $0 { group.members.count == 4 } else { false } })
     }
 }
 

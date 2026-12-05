@@ -58,7 +58,7 @@ struct TurnActivityRow: View {
             GlyphSpinner(color: .secondary)
                 .frame(width: TurnActivityMetrics.markSize, height: TurnActivityMetrics.markSize)
                 .accessibilityHidden(true)
-            Text(verbatim: TurnActivityRules.text(activity.status))
+            Text(verbatim: TurnActivityRules.text(activity))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -81,7 +81,7 @@ struct TurnActivityRow: View {
         .frame(maxWidth: .infinity, minHeight: TurnActivityMetrics.contentHeight, alignment: .leading)
         // The words only: a time that changes every second would make VoiceOver repeat the row.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: TurnActivityRules.text(activity.status)))
+        .accessibilityLabel(Text(verbatim: TurnActivityRules.text(activity)))
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier(TurnActivity.rowID)
     }

@@ -14,8 +14,8 @@ public enum TranscriptBuilder {
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
-    /// `groupingToolCalls` turns each run of 2+ tool calls into one `.toolGroup` row (#580, `grouping(_:)`), at every
-    /// level; the agent surface and Tasks detail pass true (both apps).
+    /// `groupingToolCalls` turns each run of the agent's work (2+ steps, one a call) into one `.toolGroup` row (#580,
+    /// #1291, `grouping(_:)`), at every level; the agent surface and Tasks detail pass true (both apps).
     public static func rows(
         from conversation: Conversation, activity: AgentActivity = AgentActivity(), now: Date = .now,
         markingForkPoints: Bool = false, showingActivity: Bool = false, groupingToolCalls: Bool = false,
@@ -69,7 +69,8 @@ public enum TranscriptBuilder {
                 rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
             } else if let status = TurnActivityRules.status(
                 for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity)) {
-                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
+                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt,
+                                                   headline: TurnActivityRules.headline(for: body, status: status))))
             }
         }
         if let queue = conversation.queue {
@@ -143,29 +144,37 @@ public enum TranscriptBuilder {
         return nil
     }
 
-    /// A row a run of tool calls can take in: a call drawn as a tool line. A subagent keeps its own block, an
-    /// answered question its card (by name, so a question's answer landing never moves it in or out of a run) and an
-    /// edit its own row (its diff on demand).
+    /// A row a run of the agent's work can take in (#1291): any call (edits and subagents too) and a thought. Only an
+    /// answered question keeps its card (by name, so a question's answer landing never moves it in or out of a run).
     static func joinsRun(_ row: TranscriptRow) -> Bool {
-        guard case .tool(let tool) = row else { return false }
-        return !ToolSummary.isSubagent(tool.name) && tool.name != AnsweredQuestions.toolName && !EditDiff.isEdit(tool.name)
+        switch row {
+        case .tool(let tool): tool.name != AnsweredQuestions.toolName
+        case .thinking: true
+        default: false
+        }
     }
 
-    /// `rows` with each run of 2+ consecutive `joinsRun` rows made one `.toolGroup` (#580); every other row, and a lone
-    /// call, as it was. A run ends at any other row (text, a thought with text, a notice, a prompt, a turn's end, an
-    /// exit, a subagent, an answered question): rows with no row (an empty thought, #578) never split one.
+    /// `rows` with each run of consecutive `joinsRun` rows holding 2+ steps, one a call, made one `.toolGroup` (#580,
+    /// #1291); every other row, a lone call and a run of thoughts alone as they were. A run ends at any other row (text,
+    /// a notice, a prompt, a turn's end, an exit, an answered question): rows with no row (an empty thought, #578) never
+    /// split one.
     static func grouping(_ rows: [TranscriptRow]) -> [TranscriptRow] {
         var out: [TranscriptRow] = []
         out.reserveCapacity(rows.count)
-        var run: [ToolRow] = []
+        var run: [ToolGroup.Member] = []
         func endRun() {
-            if run.count == 1 { out.append(.tool(run[0])) } else if run.count > 1 { out.append(.toolGroup(ToolGroup(tools: run))) }
+            if run.count > 1, run.contains(where: { $0.tool != nil }) {
+                out.append(.toolGroup(ToolGroup(members: run)))
+            } else {
+                out += run.map(\.row)
+            }
             run = []
         }
         for row in rows {
-            if joinsRun(row), case .tool(let tool) = row {
-                run.append(tool)
-            } else {
+            switch row {
+            case .tool(let tool) where joinsRun(row): run.append(.tool(tool))
+            case .thinking(let id, let text, let isStreaming): run.append(.thought(id: id, text: text, isStreaming: isStreaming))
+            default:
                 endRun()
                 out.append(row)
             }

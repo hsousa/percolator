@@ -18,7 +18,7 @@ import Testing
     typealias Links = TranscriptDrawnLinkTests
 
     static let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "next", queuedAt: Date(timeIntervalSince1970: 0)), paused: false)
-    static let rows: [TranscriptRow] = [Prompts.prompt("hi"), Links.reply, .thinking(id: "t", text: "hm", isStreaming: false), queued]
+    static let rows: [TranscriptRow] = [Prompts.prompt("hi"), Links.reply, .thinking(id: "t", text: "hm\n\nyes", isStreaming: false), queued]
 
     final class Opened {
         var links: [(URL, Bool)] = []

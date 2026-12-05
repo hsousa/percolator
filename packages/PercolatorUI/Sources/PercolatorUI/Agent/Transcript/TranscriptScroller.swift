@@ -71,8 +71,8 @@ struct TranscriptScroller {
         guard anchorID.hasPrefix(ToolGroup.idPrefix) else { return [:] }
         let call = String(anchorID.dropFirst(ToolGroup.idPrefix.count))
         var groups: [String: [String]] = [:]
-        for case .row(.toolGroup(let group)) in items where group.tools.contains(where: { $0.id == call }) {
-            groups[group.id] = group.tools.map(\.id)
+        for case .row(.toolGroup(let group)) in items where group.members.contains(where: { $0.id == call }) {
+            groups[group.id] = group.members.map(\.id)
         }
         return groups
     }

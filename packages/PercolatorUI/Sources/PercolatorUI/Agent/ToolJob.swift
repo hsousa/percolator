@@ -91,7 +91,7 @@ enum ToolJobRules {
         switch row {
         case .tool(let tool) where tool.id == toolID: .tool(tool.withJob(job))
         case .toolGroup(let group) where group.tools.contains(where: { $0.id == toolID }):
-            .toolGroup(ToolGroup(tools: group.tools.map { $0.id == toolID ? $0.withJob(job) : $0 }))
+            .toolGroup(group.mappingTools { $0.id == toolID ? $0.withJob(job) : $0 })
         default: row
         }
     }

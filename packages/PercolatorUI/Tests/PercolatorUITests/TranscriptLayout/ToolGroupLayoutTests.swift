@@ -149,4 +149,57 @@ import Testing
         state.prune(keeping: TranscriptRowState.ids(in: []))
         #expect(!state.isExpanded("group-a", default: false) && !state.isExpanded("a", default: false))
     }
+
+    // MARK: Steps (#1291)
+
+    static func layout(members: [ToolGroup.Member]) -> RowLayout {
+        TranscriptLayoutBuilder.layout(.toolGroup(ToolGroup(members: members)), version: 1, context: Rows.context,
+                                       pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 50))
+    }
+
+    /// A thought is a step: its words nested in order with the calls; a subagent keeps its block (its own fold) nested.
+    @Test func thoughtsAndSubagentsAreStepsInsideTheGroup() throws {
+        let agent = ToolRow(id: "s", name: "Task", input: .object(["description": .string("Look around")]),
+                            result: Rows.result("found", id: "s"), children: [.text(id: "s-1", text: "inner", isStreaming: false)])
+        let row = Self.layout(members: [.tool(Self.call("a", description: "List a")),
+                                        .thought(id: "t", text: "Checking the subagent next.", isStreaming: false),
+                                        .tool(agent)])
+        let group = try Rows.fold(row, "group-a")
+        let a = try Rows.fold(row, "a"), sub = try Rows.fold(row, "s" + TranscriptRowState.subagentSuffix)
+        #expect(a.start > group.start && sub.end <= group.end && sub.start > a.end)
+        let texts = Rows.texts(row)
+        #expect(texts.contains("Checking the subagent next."))
+        let thought = try #require(row.regions.first { $0.text == "Checking the subagent next." })
+        #expect(thought.rect.minY > a.toggle.maxY && thought.rect.maxY < sub.toggle.minY, "the thought sits between its calls")
+        #expect(abs(thought.rect.minX - a.toggle.minX) < 0.5, "the thought nests where the calls do")
+        #expect(texts.first == "Ran a command, ran a subagent")
+    }
+
+    /// While a call runs, the header is the newest thought; done, the counts with the edits' "+N −M" after them.
+    @Test func theHeaderIsTheNewestThoughtWhileWorkingThenCountsAndLines() throws {
+        let working = Self.layout(members: [.thought(id: "t", text: "**Running the tests**", isStreaming: false),
+                                            .tool(Self.call("a", result: nil, running: true)), .tool(Self.call("b"))])
+        #expect(Rows.texts(working).first == "Running the tests")
+        let edit = ToolRow(id: "e", name: "Write", input: .object(["file_path": .string("/x.swift"), "content": .string("1\n2")]),
+                           result: Rows.result("ok", id: "e"), children: [])
+        let changes = try #require(ToolSummary(edit).changes)
+        let done = Self.layout(members: [.thought(id: "t", text: "**Writing**", isStreaming: false), .tool(edit), .tool(Self.call("b"))])
+        let texts = Rows.texts(done)
+        #expect(texts.first == "Edited a file, ran a command")
+        #expect(texts.contains(changes.addedText) && texts.contains(changes.removedText))
+        #expect(done.regions.first?.text.hasSuffix(", \(changes.addedText) \(changes.removedText)") == true)
+    }
+
+    #if os(macOS)
+    /// The SwiftUI twin (`TranscriptRowView`, Tasks detail fallback) draws every step: a thought and a subagent add height.
+    @MainActor @Test func theSwiftUIGroupDrawsEveryStep() {
+        let agent = ToolRow(id: "s", name: "Task", input: .object(["description": .string("Look around")]),
+                            result: Rows.result("found", id: "s"), children: [])
+        let calls = SwiftUIRowHeight.height(.toolGroup(ToolGroup(tools: [Self.call("a"), Self.call("b")])), width: 700)
+        let steps = SwiftUIRowHeight.height(
+            .toolGroup(ToolGroup(members: [.tool(Self.call("a")), .thought(id: "t", text: "Checking.", isStreaming: false),
+                                           .tool(Self.call("b")), .tool(agent)])), width: 700)
+        #expect(steps > calls + 20)
+    }
+    #endif
 }

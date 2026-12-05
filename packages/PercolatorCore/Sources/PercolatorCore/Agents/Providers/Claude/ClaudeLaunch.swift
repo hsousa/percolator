@@ -7,7 +7,11 @@ enum ClaudeLaunch {
     static let streamArguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
 
     /// Structured mode: NDJSON in and out, partial messages, permission prompts answered by the daemon over stdio.
-    static let baseArguments = streamArguments + ["--include-partial-messages", "--permission-prompt-tool", "stdio"]
+    /// `--thinking-display summarized` (#1291): every thought carries a short summary; Claude Code's default ("updates")
+    /// leaves most empty. ("highlights" is refused outside sessions Anthropic hosts.)
+    static let baseArguments = streamArguments + [
+        "--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized",
+    ]
 
     /// Claude session IDs are UUIDs; anything else is never put in argv or a transcript path.
     static func isValidSessionID(_ id: String) -> Bool {

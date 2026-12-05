@@ -10,7 +10,8 @@ enum CodexFixtures {
         .appending(path: "Fixtures/codex", directoryHint: .isDirectory)
 
     static let scenarios = [
-        "approval-accept", "approval-decline", "auth-failure", "catalog", "interrupt", "name", "plan", "resume", "turn",
+        "approval-accept", "approval-decline", "auth-failure", "catalog", "interrupt", "mcp-approval-accept", "mcp-approval-decline", "name",
+        "plan", "resume", "turn",
         "user-input",
     ]
 

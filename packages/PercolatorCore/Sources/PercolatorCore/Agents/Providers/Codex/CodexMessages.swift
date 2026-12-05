@@ -30,6 +30,11 @@ enum CodexWire {
 
     static let commandApproval = "item/commandExecution/requestApproval"
     static let fileChangeApproval = "item/fileChange/requestApproval"
+    /// An MCP server's elicitation, also how Codex asks before an MCP tool call (`_meta.codex_approval_kind`
+    /// `mcp_tool_call`, #1288); answered `{action}`, never `{decision}`.
+    static let mcpElicitation = "mcpServer/elicitation/request"
+    /// `_meta.codex_approval_kind` of an elicitation asking to run an MCP tool.
+    static let mcpToolCallApprovalKind = "mcp_tool_call"
 
     /// Who reviews approval requests (`ApprovalsReviewer`), sent on `thread/start`, `thread/resume` and every `turn/start`:
     /// always the person, through Percolator's approval UI, even when their Codex config says `approvals_reviewer =
@@ -49,8 +54,9 @@ enum CodexWire {
     }
     /// The notifications the daemon sends (`ClientNotification`).
     static let sentNotifications: Set<String> = [initialized]
-    /// The server requests answered with a decision; every other one is refused with `methodNotFound`.
-    static let approvalRequests: Set<String> = [commandApproval, fileChangeApproval]
+    /// The server requests answered with a decision (an elicitation with an action); every other one is refused with
+    /// `methodNotFound`.
+    static let approvalRequests: Set<String> = [commandApproval, fileChangeApproval, mcpElicitation]
 
     /// The notifications `CodexConnection` maps (`ServerNotification`).
     static let handledNotifications: Set<String> = [

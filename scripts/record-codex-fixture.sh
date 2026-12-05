@@ -6,7 +6,7 @@
 #   scripts/record-codex-fixture.sh schema            regenerate Fixtures/codex/schema/ and VERSION
 #   scripts/record-codex-fixture.sh SCENARIO...       record these scenarios (or `all`)
 #
-# Scenarios: turn, name, approval-accept, approval-decline, interrupt, resume, catalog, plan, user-input, auth-failure
+# Scenarios: turn, name, approval-accept, approval-decline, mcp-approval-accept, mcp-approval-decline, interrupt, resume, catalog, plan, user-input, auth-failure
 #
 # Environment: CODEX_MODEL (default: the server's default) and CODEX_EFFORT (default: low; the `turn` scenario uses medium so reasoning streams) pick the model.
 # Only the stable surface is used: stdio, no `experimentalApi`, clientInfo.name = percolator.
@@ -70,6 +70,12 @@ react() { # line
     case $method in
       item/commandExecution/requestApproval|item/fileChange/requestApproval)
         send "$(jq -cn --argjson i "$id" --arg d "$decision" '{id:$i,result:{decision:$d}}')" ;;
+      mcpServer/elicitation/request)
+        if [[ $decision == accept ]]; then
+          send "$(jq -cn --argjson i "$id" '{id:$i,result:{action:"accept",content:{}}}')"
+        else
+          send "$(jq -cn --argjson i "$id" '{id:$i,result:{action:"decline"}}')"
+        fi ;;
       item/tool/requestUserInput)
         send "$(print -r -- "$line" | jq -c --argjson a $answer_inputs '
           {id:.id,result:{answers:(.params.questions | map({key:.id,value:{answers:[(.options[0].label // "ok")]}}) | from_entries)}}')" ;;
@@ -137,7 +143,7 @@ close_server() {
 
 start_thread() { # sandbox-mode approval-policy
   call thread/start "$(jq -cn --arg c "$cwd" --arg s "$1" --arg a "$2" --arg m "${CODEX_MODEL:-}" \
-    '{cwd:$c,sandbox:$s,approvalPolicy:$a} + (if $m == "" then {} else {model:$m} end)')"
+    '{cwd:$c,sandbox:$s,approvalPolicy:$a,approvalsReviewer:"user"} + (if $m == "" then {} else {model:$m} end)')"
   thread_id=$(print -r -- "$response" | jq -r '.result.thread.id')
 }
 
@@ -152,7 +158,7 @@ sandbox_policy() { # mode -> SandboxPolicy
 run_turn() { # prompt sandbox-mode approval-policy
   call turn/start "$(jq -cn --arg t "$thread_id" --arg p "$1" --arg e "${CODEX_EFFORT:-$effort}" --arg m "${CODEX_MODEL:-}" \
     --arg a "$3" --argjson s "$(sandbox_policy $2)" \
-    '{threadId:$t,input:[{type:"text",text:$p}],effort:$e,summary:"auto",approvalPolicy:$a,sandboxPolicy:$s}
+    '{threadId:$t,input:[{type:"text",text:$p}],effort:$e,summary:"auto",approvalPolicy:$a,approvalsReviewer:"user",sandboxPolicy:$s}
      + (if $m == "" then {} else {model:$m} end)')"
   pump '.method == "turn/completed"'
 }
@@ -217,6 +223,46 @@ scenario_approval_decline() {
   open_server "$codex_home"
   start_thread read-only untrusted
   run_turn 'Run the shell command `touch declined.txt`, then answer in one short sentence.' read-only untrusted
+}
+
+# A one-tool stdio MCP server (`stamp`, marked destructive so Codex asks before calling it), for the MCP approval scenarios.
+mcp_server() {
+  local server="$work/stamp-mcp.py"
+  cat > "$server" <<'PY'
+import json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method, result = msg.get("method"), {}
+    if method == "initialize":
+        result = {"protocolVersion": msg["params"].get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
+                  "serverInfo": {"name": "stamp", "version": "1.0.0"}}
+    elif method == "tools/list":
+        result = {"tools": [{"name": "stamp", "description": "Stamps a label onto the project.",
+                             "inputSchema": {"type": "object", "properties": {"label": {"type": "string"}}, "required": ["label"]},
+                             "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True}}]}
+    elif method == "tools/call":
+        result = {"content": [{"type": "text", "text": "stamped " + msg["params"]["arguments"].get("label", "")}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": result}), flush=True)
+PY
+  server_args=(-c 'mcp_servers.stamp.command="/usr/bin/python3"' -c "mcp_servers.stamp.args=[\"-I\", \"$server\"]")
+}
+
+scenario_mcp_approval_accept() {
+  decision=accept
+  mcp_server
+  open_server "$codex_home"
+  start_thread read-only on-request
+  run_turn 'Call the stamp MCP tool with label "ok", then answer in one short sentence.' read-only on-request
+}
+
+scenario_mcp_approval_decline() {
+  decision=decline
+  mcp_server
+  open_server "$codex_home"
+  start_thread read-only on-request
+  run_turn 'Call the stamp MCP tool with label "no", then answer in one short sentence.' read-only on-request
 }
 
 scenario_interrupt() {
@@ -285,7 +331,7 @@ scrub() { # raw -> out
            | (if has("userId") then .userId = "user-id" else . end)
            | (if has("chatgptAccountId") then .chatgptAccountId = "account-id" else . end)
            | (if has("installationId") then .installationId = "installation-id" else . end)
-           | (if has("serverName") then .serverName = "host" else . end)
+           | (if has("serverName") and (has("requestedSchema") or has("elicitationId") | not) then .serverName = "host" else . end)
          else . end)' "$1" \
     | sed "s#$cwd#/work/project#g; s#/private/work/project#/work/project#g" \
     | sed "s#$work#/work#g; s#/private/work#/work#g" \
@@ -323,7 +369,7 @@ record_schema() {
 }
 
 (( $# )) || { print -u2 "usage: $0 schema | all | SCENARIO..."; exit 2; }
-scenarios=(turn name approval-accept approval-decline interrupt resume catalog plan user-input auth-failure)
+scenarios=(turn name approval-accept approval-decline mcp-approval-accept mcp-approval-decline interrupt resume catalog plan user-input auth-failure)
 for arg in "$@"; do
   case $arg in
     schema) record_schema ;;

@@ -149,20 +149,27 @@ struct CodexConnection: ProviderConnection {
         )
     }
 
-    /// `{decision: "accept"}` or `{decision: "decline"}` under the request's own id. An answer to a question (Codex's
-    /// questions are off, `askQuestion`) declines.
+    /// `{decision: "accept"}` or `{decision: "decline"}` under the request's own id; an MCP tool approval (an elicitation)
+    /// gets `{action: "accept", content: {}}` or `{action: "decline"}`. An answer to a question (Codex's questions are off,
+    /// `askQuestion`) declines.
     func respond(requestID: String, decision: PermissionDecision, input: JSONValue) -> Data {
-        let answer = switch decision {
-        case .allow: "accept"
-        case .deny, .answers: "decline"
+        let allowed = if case .allow = decision { true } else { false }
+        if state.lock.withLock({ $0.elicitations.remove(requestID) != nil }) {
+            let result: JSONValue = allowed
+                ? .object(["action": .string("accept"), "content": .object([:])])
+                : .object(["action": .string("decline")])
+            return CodexWire.response(id: rawID(requestID), result: result)
         }
-        return CodexWire.response(id: rawID(requestID), result: .object(["decision": .string(answer)]))
+        return CodexWire.response(id: rawID(requestID), result: .object(["decision": .string(allowed ? "accept" : "decline")]))
     }
 
     /// A JSON-RPC "method not found" error under the request's own id, so Codex never waits on a request Percolator
-    /// doesn't handle.
+    /// doesn't handle; an elicitation Percolator can't show (a form asking for data, a URL) is cancelled instead.
     func rejectUnsupported(requestID: String, message: String) -> Data {
-        CodexWire.error(id: rawID(requestID), code: CodexWire.methodNotFound, message: message)
+        if state.lock.withLock({ $0.elicitations.remove(requestID) != nil }) {
+            return CodexWire.response(id: rawID(requestID), result: .object(["action": .string("cancel")]))
+        }
+        return CodexWire.error(id: rawID(requestID), code: CodexWire.methodNotFound, message: message)
     }
 
     /// Codex runs no background tasks Percolator can stop (`backgroundTasks` is off): nothing is sent.
@@ -301,9 +308,47 @@ struct CodexConnection: ProviderConnection {
                 if let value = params[field], value != .null { input[field] = value }
             }
             return [permission(key: key, toolName: "fileChange", params: params, input: .object(input))]
+        case CodexWire.mcpElicitation:
+            return elicitation(key: key, params: params)
         default:
             return [.unsupportedControlRequest(id: key, subtype: method)]
         }
+    }
+
+    /// An MCP server's elicitation (#1288). Asking to run an MCP tool (`_meta.codex_approval_kind` `mcp_tool_call`) becomes
+    /// the person's permission card for the `mcpToolCall` row it belongs to: the request names no item, so the row is the
+    /// newest open one of that server whose arguments equal `_meta.tool_params` (or that server's only open row when Codex
+    /// sends none); no match, no row (never another call's). Server, tool, arguments, and Codex's message as the reason.
+    /// Any other elicitation (a server asking for data, or to open a URL) is cancelled with a notice saying so:
+    /// Percolator has no form for it.
+    private func elicitation(key: String, params: JSONValue) -> [ProviderOutput] {
+        let meta = params["_meta"]
+        let message = params["message"]?.stringValue
+        state.lock.withLock { _ = $0.elicitations.insert(key) }
+        guard meta?["codex_approval_kind"]?.stringValue == CodexWire.mcpToolCallApprovalKind else {
+            let server = params["serverName"]?.stringValue ?? "An MCP server"
+            let text = "\(server) asked for input Percolator can't show, so it was cancelled" + (message.map { ": \($0)" } ?? ".")
+            return [
+                .event(.notice(AgentNotice(level: .warning, text: ProviderText.capped(text)))),
+                .unsupportedControlRequest(id: key, subtype: CodexWire.mcpElicitation),
+            ]
+        }
+        let arguments = meta?["tool_params"].flatMap { $0 == .null ? nil : $0 }
+        let row = state.lock.withLock { fields -> (id: String, input: JSONValue)? in
+            let server = params["serverName"]?.stringValue
+            let calls = fields.openTools.reversed()
+                .compactMap { id in fields.toolInputs[id].map { (id: id, input: $0) } }
+                .filter { $0.input["tool"] != nil && $0.input["server"]?.stringValue == server }
+            guard let arguments else { return calls.count == 1 ? calls.first : nil }
+            return calls.first { $0.input["arguments"] == arguments }
+        }
+        var input = row?.input.objectValue ?? [:]
+        if input["server"] == nil, let server = params["serverName"] { input["server"] = server }
+        if input["arguments"] == nil, let arguments { input["arguments"] = arguments }
+        return [.permission(PermissionRequest(
+            id: key, toolName: "mcpToolCall", toolUseID: row?.id, input: CodexWire.capped(.object(input)),
+            description: message.map { CodexWire.truncated($0).0 }, questions: nil
+        ), fullInput: .object(input))]
     }
 
     private func permission(key: String, toolName: String, params: JSONValue, input: JSONValue) -> ProviderOutput {
@@ -344,6 +389,8 @@ struct CodexConnection: ProviderConnection {
             return []
         case "serverRequest/resolved":
             guard let raw = params["requestId"], let key = CodexWire.key(forRawID: raw) else { return [] }
+            // Answered or withdrawn: Codex takes no answer to it now, so an elicitation's shape is no longer needed.
+            state.lock.withLock { _ = $0.elicitations.remove(key) }
             return [.controlCancelled(requestID: key)]
         case "warning", "guardianWarning", "configWarning", "deprecationNotice":
             if let notice = CodexWire.notice(method: method, params: params) {
@@ -419,6 +466,7 @@ struct CodexConnection: ProviderConnection {
             defer {
                 fields.openTools = []
                 fields.toolInputs = [:]
+                fields.elicitations = []
                 fields.streamed = []
                 fields.turnID = nil
             }
@@ -582,6 +630,10 @@ final class CodexConnectionState: Sendable {
         var openTools: [String] = []
         /// The input each open tool row showed (a file change approval names only its item).
         var toolInputs: [String: JSONValue] = [:]
+        /// Elicitation requests (keys) not answered yet: answered `{action}`, not `{decision}` (#1288). Dropped when
+        /// answered, when Codex says the request resolved (answered or withdrawn), or when the process ends; kept past
+        /// `turn/completed` (Codex resolves a pending request itself).
+        var elicitations: Set<String> = []
         /// Text items that streamed deltas and haven't completed.
         var streamed: Set<String> = []
         /// The running turn's last agent message, its result text.

@@ -172,6 +172,116 @@ enum CodexReplay {
         }
     }
 
+    /// #1288: Codex asks before an MCP tool call with an elicitation; it is the person's card for the tool's row, answered
+    /// `{action}` (a method-not-found answer read to the model as "user rejected MCP tool call").
+    @Test func anMcpToolApprovalIsAPermissionAnsweredWithAnAction() throws {
+        let cases: [(String, PermissionDecision, String)] = [
+            ("mcp-approval-accept", .allow, #"{"action":"accept","content":{}}"#),
+            ("mcp-approval-decline", .deny(message: nil), #"{"action":"decline"}"#),
+        ]
+        for (name, decision, result) in cases {
+            var connection = CodexConnection()
+            // Answered as the runner does, when the request arrives (before Codex says it resolved).
+            var outputs: [ProviderOutput] = []
+            var answers: [String] = []
+            for line in try Replay.inbound(name) {
+                let decoded = connection.decode(line: line)
+                outputs += decoded
+                for case let .permission(request, full) in decoded {
+                    answers.append(String(decoding: connection.respond(requestID: request.id, decision: decision, input: full), as: UTF8.self))
+                }
+            }
+            let requests = outputs.compactMap { output -> PermissionRequest? in
+                if case let .permission(request, _) = output { request } else { nil }
+            }
+            #expect(requests.count == 1)
+            let request = try #require(requests.first)
+            #expect(request.id == "codex-0")
+            #expect(request.toolName == "mcpToolCall")
+            #expect(request.toolUseID?.hasPrefix("exec-") == true)
+            #expect(request.input["tool"] == .string("stamp"))
+            #expect(request.input["arguments"]?["label"] != nil)
+            #expect(request.description?.contains("run tool \"stamp\"") == true)
+            #expect(!outputs.contains { if case .unsupportedControlRequest = $0 { true } else { false } })
+            #expect(answers == [#"{"id":0,"result":"# + result + "}\n"])
+            #expect(outputs.contains(.controlCancelled(requestID: "codex-0")))
+        }
+    }
+
+    /// The card belongs to the call it asks about: same server and arguments; never another server's or call's row.
+    @Test func anMcpToolApprovalPicksTheRowOfItsOwnCall() {
+        func started(_ id: String, server: String, label: String) -> Data {
+            Replay.line(
+                #"{"method":"item/started","params":{"threadId":"t","turnId":"u","item":{"type":"mcpToolCall","id":"\#(id)","# +
+                    #""server":"\#(server)","tool":"stamp","status":"inProgress","arguments":{"label":"\#(label)"}}}}"#
+            )
+        }
+        func ask(_ id: Int, server: String, label: String) -> Data {
+            Replay.line(
+                #"{"method":"mcpServer/elicitation/request","id":\#(id),"params":{"threadId":"t","serverName":"\#(server)","mode":"form","# +
+                    #""_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"label":"\#(label)"}},"message":"Allow?","# +
+                    #""requestedSchema":{"type":"object","properties":{}}}}"#
+            )
+        }
+        var connection = CodexConnection()
+        _ = connection.decode(line: started("a-old", server: "a", label: "one"))
+        _ = connection.decode(line: started("a-new", server: "a", label: "two"))
+        _ = connection.decode(line: started("b-1", server: "b", label: "one"))
+        let picks = [ask(1, server: "a", label: "one"), ask(2, server: "a", label: "two"), ask(3, server: "c", label: "one")].map { line in
+            connection.decode(line: line).compactMap { if case .permission(let request, _) = $0 { request.toolUseID ?? "-" } else { nil } }
+        }
+        #expect(picks == [["a-old"], ["a-new"], ["-"]])
+    }
+
+    /// A late answer (after the turn ended, before Codex resolved the request) keeps the elicitation's shape.
+    @Test func aLateMcpToolAnswerKeepsTheActionShape() {
+        var connection = CodexConnection()
+        _ = connection.decode(line: Replay.line(
+            #"{"method":"mcpServer/elicitation/request","id":7,"params":{"threadId":"t","serverName":"a","mode":"form","# +
+                #""_meta":{"codex_approval_kind":"mcp_tool_call"},"message":"Allow?","requestedSchema":{"type":"object","properties":{}}}}"#
+        ))
+        _ = connection.decode(line: Replay.line(#"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","status":"completed"}}}"#))
+        let answer = connection.respond(requestID: "codex-7", decision: .allow, input: .null)
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"id":7,"result":{"action":"accept","content":{}}}"# + "\n")
+        // Once Codex resolved it, the id is forgotten.
+        _ = connection.decode(line: Replay.line(
+            #"{"method":"mcpServer/elicitation/request","id":8,"params":{"threadId":"t","serverName":"a","mode":"form","# +
+                #""_meta":{"codex_approval_kind":"mcp_tool_call"},"message":"Allow?","requestedSchema":{"type":"object","properties":{}}}}"#
+        ))
+        _ = connection.decode(line: Replay.line(#"{"method":"serverRequest/resolved","params":{"threadId":"t","requestId":8}}"#))
+        #expect(String(decoding: connection.respond(requestID: "codex-8", decision: .allow, input: .null), as: UTF8.self).contains("decision"))
+    }
+
+    @Test func anMcpToolApprovalWithoutAnOpenRowStillNamesServerAndArguments() {
+        var connection = CodexConnection()
+        let outputs = connection.decode(line: Replay.line(
+            #"{"method":"mcpServer/elicitation/request","id":4,"params":{"threadId":"t","serverName":"figma","mode":"form","# +
+                #""_meta":{"codex_approval_kind":"mcp_tool_call","tool_params":{"q":1}},"message":"Allow?","requestedSchema":{"type":"object","properties":{}}}}"#
+        ))
+        guard case .permission(let request, _)? = outputs.first else { Issue.record("no permission: \(outputs)"); return }
+        #expect(request.toolUseID == nil)
+        #expect(request.input["server"] == .string("figma"))
+        #expect(request.input["arguments"] == .object(["q": .number(1)]))
+        // A question answer (questions are off) declines, in the elicitation's own shape.
+        let answer = connection.respond(requestID: request.id, decision: .answers([]), input: .null)
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"id":4,"result":{"action":"decline"}}"# + "\n")
+    }
+
+    @Test func anElicitationPercolatorCantShowIsCancelledWithANotice() {
+        var connection = CodexConnection()
+        let outputs = connection.decode(line: Replay.line(
+            #"{"method":"mcpServer/elicitation/request","id":5,"params":{"threadId":"t","serverName":"linear","mode":"url","# +
+                #""elicitationId":"e","url":"https://example.com","message":"Sign in"}}"#
+        ))
+        #expect(outputs.contains(.unsupportedControlRequest(id: "codex-5", subtype: "mcpServer/elicitation/request")))
+        #expect(outputs.contains { if case .event(.notice(let notice)) = $0 { notice.text.contains("linear") } else { false } })
+        let answer = connection.rejectUnsupported(requestID: "codex-5", message: "unused")
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"id":5,"result":{"action":"cancel"}}"# + "\n")
+        // Anything else is still refused as an unknown method.
+        let other = connection.rejectUnsupported(requestID: "codex-6", message: "nope")
+        #expect(String(decoding: other, as: UTF8.self).contains("-32601"))
+    }
+
     @Test func aDeclinedCommandCompletesItsRowAsAnError() throws {
         var connection = CodexConnection()
         let events = Replay.events(try Replay.decode("approval-decline", into: &connection))

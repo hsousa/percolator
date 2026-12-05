@@ -1,0 +1,1 @@
+FIXED: Codex asks you before it runs an MCP tool instead of the call failing as "rejected". (#1288)

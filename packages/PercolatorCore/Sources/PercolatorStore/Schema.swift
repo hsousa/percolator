@@ -12,6 +12,7 @@ enum Schema {
         migrator.registerMigration("4-agent-logs", migrate: agentLogs)
         migrator.registerMigration("5-drop-browser-grants", migrate: dropBrowserGrants)
         migrator.registerMigration(compactConversationsID, migrate: compactConversations)
+        migrator.registerMigration("7-agent-notes", migrate: agentNotes)
         return migrator
     }
 
@@ -124,6 +125,18 @@ enum Schema {
                 CREATE INDEX \(table)_session ON \(table)(sessionID);
                 """)
         }
+    }
+
+    /// Each agent's one-time note for its next prompt (#758), shaped like the agent logs; a row goes with its session.
+    private static func agentNotes(_ db: Database) throws {
+        try db.execute(sql: """
+            CREATE TABLE agentNote (
+                agentID TEXT PRIMARY KEY NOT NULL,
+                sessionID TEXT NOT NULL REFERENCES session(id) ON DELETE CASCADE,
+                json BLOB NOT NULL
+            );
+            CREATE INDEX agentNote_session ON agentNote(sessionID);
+            """)
     }
 
     /// ADR 0028. `payload` is the only truth per row; every other row column but the keys is derived from it.

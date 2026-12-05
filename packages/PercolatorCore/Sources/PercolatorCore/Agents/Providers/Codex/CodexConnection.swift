@@ -109,7 +109,7 @@ struct CodexConnection: ProviderConnection {
     /// `turn/start`'s `input`: the turn's text, or with attachments its `parts` in order as `text` and `localImage{path}`
     /// items (an image that couldn't be prepared is named by its path in the text).
     static func input(_ turn: TurnRequest) -> [JSONValue] {
-        guard !turn.attachments.isEmpty else { return [.object(["type": .string("text"), "text": .string(turn.text)])] }
+        guard !turn.attachments.isEmpty else { return [.object(["type": .string("text"), "text": .string(turn.plainText)])] }
         var input: [JSONValue] = []
         func appendText(_ text: String) {
             guard !text.isEmpty else { return }

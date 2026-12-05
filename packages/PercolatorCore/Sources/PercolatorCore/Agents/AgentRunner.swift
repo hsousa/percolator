@@ -346,6 +346,9 @@ actor AgentRunner {
     /// An interrupt the connection couldn't encode yet (Codex can't name the turn before it answers the prompt): it is
     /// sent once the prompt's answer arrives (`promptAnswered`), unless the turn ended first.
     private var interruptUnsent = false
+    /// Run when the provider refuses the current turn's prompt (an error answer, `promptFailed`): what the caller gave
+    /// `startTurn` as `onRefused`, cleared by the next start.
+    private var refusedHandler: (@Sendable () async -> Void)?
     /// What a start whose process ended before the prompt was published throws (set by `ended`).
     private var startFailure: ProtocolError?
     private var startSettledWaiters: [CheckedContinuation<Void, Never>] = []
@@ -460,10 +463,15 @@ actor AgentRunner {
     /// `checksAccount` (the agent runs on a stored account) the provider's `accountCheck` is asked on the running process
     /// first: a signed-out answer fails the turn once (`.authFailed`, one failed result) without sending the prompt.
     /// `kind` `.idleCompaction`: a housekeeping turn (`TurnKind`), bracketed by `.housekeeping(true/false)` updates.
+    /// `preamble` goes to the provider ahead of `text` (`TurnRequest.preamble`), never in the published message. Returns
+    /// whether the prompt was written (false: refused for a signed-out account, nothing sent). `onRefused` runs if the
+    /// provider then answers the written prompt with an error (a connection that `answersPrompts`).
+    @discardableResult
     func startTurn(
         _ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, kind: TurnKind = .prompt,
-        queued: String? = nil, launchWithSettings launch: SettingsLauncher
-    ) async throws {
+        queued: String? = nil, preamble: String? = nil, onRefused: (@Sendable () async -> Void)? = nil,
+        launchWithSettings launch: SettingsLauncher
+    ) async throws -> Bool {
         let generation = stopGeneration
         // A turn the agent woke for on its own can begin after the caller saw it idle (#484): this prompt goes once that
         // turn ends, unless it waits on the person (then busy, like any turn).
@@ -493,6 +501,7 @@ actor AgentRunner {
         promptPublished = false
         interruptWhileStarting = false
         interruptUnsent = false
+        refusedHandler = nil
         startFailure = nil
         turnCacheTTL = nil
         cancelInterruptGrace()
@@ -563,7 +572,7 @@ actor AgentRunner {
             apply(.event(.turnCompleted(result)), from: process)
             finishStarting()
             retireNowIfIdle()
-            return
+            return false
         }
         let answered = connection.capabilities.answersPrompts
         let requestID: String
@@ -578,7 +587,8 @@ actor AgentRunner {
         }
         let promptID = UUID().uuidString.lowercased()
         self.promptID = promptID
-        let turn = TurnRequest(text: text, settings: processSettings, requestID: requestID, promptID: promptID, attachments: attachments)
+        let turn = TurnRequest(
+            text: text, settings: processSettings, requestID: requestID, promptID: promptID, attachments: attachments, preamble: preamble)
         connection.beginTurn(idleCompaction: kind == .idleCompaction)
         do {
             try process.write(connection.prompt(turn))
@@ -590,12 +600,14 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "\(name) stopped accepting input: \(error)")
         }
         turnGeneration += 1
+        refusedHandler = onRefused
         if answered, let control { watchAnswer(to: requestID, over: control, from: process, turn: turnGeneration) }
         if interruptWhileStarting {
             // Asked for while the prompt was on its way (the flush, its id): the turn now exists to be stopped.
             interruptWhileStarting = false
             sendInterrupt(to: process)
         }
+        return true
     }
 
     /// The provider's name in what the runner says.
@@ -642,7 +654,8 @@ actor AgentRunner {
         Task { [weak self] in
             switch await channel.await(requestID) {
             case .success: await self?.promptAnswered(from: source, turn: turn)
-            case .failure(let failure): await self?.promptFailed(failure, from: source, turn: turn)
+            case .failure(let failure):
+                if let refused = await self?.promptFailed(failure, from: source, turn: turn) { await refused() }
             }
         }
     }
@@ -654,16 +667,20 @@ actor AgentRunner {
         sendInterrupt(to: source)
     }
 
-    private func promptFailed(_ failure: ProviderFailure, from source: ManagedProcess, turn: Int) {
-        guard source === process, inTurn, turn == turnGeneration else { return }
+    /// Ends the turn on an error answer; returns the turn's `onRefused` to run then (nil for a timeout or a stale answer).
+    private func promptFailed(_ failure: ProviderFailure, from source: ManagedProcess, turn: Int) -> (@Sendable () async -> Void)? {
+        guard source === process, inTurn, turn == turnGeneration else { return nil }
         if failure.timedOut {
             Self.logger.info("\(self.name, privacy: .public) didn't answer a prompt in time for \(self.agentID.local, privacy: .public); the turn goes on")
             // The turn may have been named some other way meanwhile (Codex's `turn/started`).
             promptAnswered(from: source, turn: turn)
-            return
+            return nil
         }
+        let refused = refusedHandler
+        refusedHandler = nil
         let result = TurnResult(isError: true, subtype: "error", text: failure.message, durationMs: nil, costUSD: nil)
         apply(.event(.turnCompleted(result)), from: source)
+        return refused
     }
 
     private func finishStarting() {

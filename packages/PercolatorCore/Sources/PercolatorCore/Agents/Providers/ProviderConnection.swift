@@ -159,8 +159,18 @@ struct TurnRequest: Sendable, Equatable {
     var promptID: String? = nil
     /// The prompt's attachments with their stored files (#130); providers send `parts`, never `text` alone, when non-empty.
     var attachments: [ResolvedAttachment] = []
+    /// The daemon's one-time note sent ahead of `text` (#758, `AgentNoteLog`); never part of the person's message.
+    var preamble: String? = nil
 
-    var parts: [PromptPart] { PromptSegments.parts(text, attachments: attachments) }
+    var parts: [PromptPart] {
+        let parts = PromptSegments.parts(text, attachments: attachments)
+        guard let preamble, !preamble.isEmpty else { return parts }
+        if case .text(let first)? = parts.first { return [.text(preamble + first)] + parts.dropFirst() }
+        return [.text(preamble)] + parts
+    }
+
+    /// `text` with the preamble ahead of it: what a provider sends as plain text when there are no attachments.
+    var plainText: String { (preamble ?? "") + text }
 }
 
 /// A settings request to a running process: a change, or reading back what it applies.

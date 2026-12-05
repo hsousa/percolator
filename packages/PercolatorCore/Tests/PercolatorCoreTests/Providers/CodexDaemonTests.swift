@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import PercolatorStore
 import Testing
 @testable import PercolatorCore
 import UniformTypeIdentifiers
@@ -19,10 +20,10 @@ import UniformTypeIdentifiers
         static func make(
             version: String? = nil, allowUntested: Bool = false, appServer: Bool = true, conversationIdleTimeout: Duration = .seconds(600),
             hostCache: any HostCaching = NoHostCache(),
-            codex provider: CodexProvider = .patient
+            codex provider: CodexProvider = .patient, recordTurns: Bool = false
         ) async throws -> Fixture {
             let base = try await ManagerFixture.make(
-                conversationIdleTimeout: conversationIdleTimeout, hostCache: hostCache, providers: AgentProviders([ClaudeProvider(), provider])
+                recordTurns: recordTurns, conversationIdleTimeout: conversationIdleTimeout, hostCache: hostCache, providers: AgentProviders([ClaudeProvider(), provider])
             )
             let codex = try FakeCodex.make(in: base.temp.url)
             if let version { try codex.version(version) }
@@ -90,6 +91,23 @@ import UniformTypeIdentifiers
         func turnTexts() -> [String] {
             turnStarts().compactMap { $0["input"]?.arrayValue?.first?["text"]?.stringValue }
         }
+    }
+
+    /// A move note (#758) whose prompt Codex refuses is armed again for the next prompt.
+    @Test func aRefusedPromptGivesTheMoveNoteBack() async throws {
+        let f = try await Fixture.make(recordTurns: true)
+        defer { f.base.temp.remove() }
+        let session = try await f.codexSession()
+        let agent = session.agents[0].id
+        let note = #"{"moved":{"from":"/old/ptr-01","to":"/new/ptr-02"}}"#
+        try f.base.database.seedNoteRow(agent, of: session.id, note)
+        let steps = try FakeCodex.scenario("turn")
+        let start = try #require(steps.firstIndex(of: "#request turn/start"))
+        try f.codex.enqueue(Array(steps[...start]) + [#"{"id":@ID:turn/start@,"error":{"code":-32600,"message":"no thread"}}"#, "#hang"])
+        try await f.prompt(session, "go")
+        #expect(await f.waitUntilSettled(session))
+        #expect(f.turnTexts().first?.hasPrefix("<percolator-note>This session moved from /old/ptr-01") == true)
+        #expect(await f.eventually { (try? f.base.database.noteRow(agent)) != nil })
     }
 
     // MARK: Recorded values

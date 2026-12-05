@@ -272,10 +272,27 @@ actor AgentSupervisor {
             let checksAccount = session.accountID.map { !Account.isSystem($0) } ?? false
             // Just before the start, after every refusal above: a refused start never stamps `sentAt`.
             if let location { await recordSent(resolved, in: location, agent: agentID) }
-            try await runner(for: agentID, in: session, provider: provider).startTurn(
-                text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
-                queued: queued, launchWithSettings: launch
-            )
+            // A move the agent wasn't told of yet (#758) leads the person's next prompt, once. Never a daemon turn (its text
+            // must start with its own element) nor a slash command (it would no longer run as one): those keep it.
+            let move = kind == .prompt && !AgentNoteLog.isCommand(text) ? noteLog(for: session)?.move(of: agentID) : nil
+            // Taken before the write, given back when nothing was sent (a throw, a signed-out account) or the provider
+            // refuses the written prompt: the refusal may arrive before this resumes, so it never races a later removal.
+            if move != nil { removeNote(of: agentID, in: session) }
+            var onRefused: (@Sendable () async -> Void)?
+            if let move {
+                onRefused = { [weak self] in await self?.restoreNote(move, of: agentID, in: session) }
+            }
+            let sent: Bool
+            do {
+                sent = try await runner(for: agentID, in: session, provider: provider).startTurn(
+                    text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
+                    queued: queued, preamble: move.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
+                )
+            } catch {
+                if let move { restoreNote(move, of: agentID, in: session) }
+                throw error
+            }
+            if !sent, let move { restoreNote(move, of: agentID, in: session) }
         } catch {
             if let mintedID {
                 await forgetUnusedSessionID(mintedID, agent: agentID, in: session.id, history: history, provider: provider)
@@ -672,6 +689,25 @@ actor AgentSupervisor {
     /// Where `session`'s agents' queued prompts are kept; nil without a database.
     func queueLog(for session: Session) -> PromptQueueLog? {
         database.map { PromptQueueLog(database: $0, session: session.id) }
+    }
+
+    /// Where `session`'s agents' one-time notes are kept (#758); nil without a database.
+    private func noteLog(for session: Session) -> AgentNoteLog? {
+        database.map { AgentNoteLog(database: $0, session: session.id) }
+    }
+
+    /// Drops the agent's note: taken by a prompt, or its conversation was cleared. A failure only logs (the note is sent again).
+    private func removeNote(of agentID: AgentID, in session: Session) {
+        do { try noteLog(for: session)?.remove(agentID) } catch {
+            Self.logger.error("Couldn't remove the note of \(agentID.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Arms `move` again: the prompt that carried it was refused.
+    private func restoreNote(_ move: AgentNoteLog.Move, of agentID: AgentID, in session: Session) {
+        do { try noteLog(for: session)?.noteMove(of: agentID, from: move.from, to: move.to) } catch {
+            Self.logger.error("Couldn't restore the note of \(agentID.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     private func removeTaskLog(of agentID: AgentID, in session: Session) {
@@ -1499,10 +1535,17 @@ extension AgentSupervisor {
 extension AgentSupervisor {
     /// `session` (as stored now) moved to another folder (#749, unarchive into another pool slot): each agent's current
     /// conversation is made resumable from there (`AgentProvider.relocateConversation`).
-    func relocateConversations(of session: Session, project: Project) async {
+    /// Each agent with a conversation is also told of the move on its next prompt (`AgentNoteLog`, #758): `from` is the
+    /// folder its history names.
+    func relocateConversations(of session: Session, from: String, project: Project) async {
         let config = await configs.config(for: project)
+        let to = session.workspace(in: project).path
         for agent in session.agents {
-            guard let conversationID = agent.conversationID, let provider = provider(for: agent) else { continue }
+            guard let conversationID = agent.conversationID else { continue }
+            do { try noteLog(for: session)?.noteMove(of: agent.id, from: from, to: to) } catch {
+                Self.logger.error("Couldn't note the move of \(agent.id.description, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+            guard let provider = provider(for: agent) else { continue }
             let history = await historyContext(for: agent, in: session, project: project, config: config)
             await provider.relocateConversation(conversationID, context: history)
         }
@@ -1663,6 +1706,7 @@ extension AgentSupervisor {
         cacheTTLs[agentID] = nil
         // An evicted or never-built book is not loaded just to be cleared: its log is removed directly.
         if let book = books[agentID] { book.clear() } else { removeTaskLog(of: agentID, in: session) }
+        removeNote(of: agentID, in: session)
         books[agentID] = nil
         runners[agentID] = nil
         dropQueue(agentID, in: session)

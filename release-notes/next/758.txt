@@ -1,0 +1,1 @@
+FIXED: A restored session's agent no longer edits files in its old worktree. (#758)

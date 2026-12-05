@@ -243,6 +243,32 @@ import Testing
 
     static let turnThread = "01a193b7-73e8-7571-9618-9f7a629b8716"
 
+    /// `onRefused` (#758) runs once Codex answers the written prompt with an error, never for an accepted one.
+    @Test(.timeLimit(.minutes(1)))
+    func aRefusedPromptRunsItsRefusalHandlerAndAnAcceptedOneDoesnt() async throws {
+        for refused in [true, false] {
+            let f = try Fixture()
+            defer { f.temp.remove() }
+            let steps = try FakeCodex.scenario("turn")
+            let start = try #require(steps.firstIndex(of: "#request turn/start"))
+            try f.fake.enqueue(refused
+                ? Array(steps[...start]) + [#"{"id":@ID:turn/start@,"error":{"code":-32600,"message":"no thread"}}"#, "#hang"]
+                : steps)
+            let calls = Mutex(0)
+            var updates = f.log.stream.makeAsyncIterator()
+            try await f.runner.startTurn("hi", idleTimeout: .seconds(60), preamble: "note\n\n", onRefused: { calls.withLock { $0 += 1 } },
+                                         launchWithSettings: { [fake = f.fake, temp = f.temp] in
+                LaunchPlan(configuration: fake.configuration(workspace: temp.url), settings: AgentSettings(), conversation: .new(id: nil))
+            })
+            let seen = await updates.collect { $0.endsTurn || AgentRunnerSeamTests.isExit($0) }
+            #expect(seen.last == .turnEnded(succeeded: !refused))
+            if refused { #expect(await waitFor { calls.withLock { $0 } == 1 }) }
+            #expect(calls.withLock { $0 } == (refused ? 1 : 0))
+            #expect(try #require(try await f.fake.waitForStdinLine(containing: "turn/start")).contains("note\\n\\nhi"))
+            await f.runner.stop()
+        }
+    }
+
     /// The recorded turn up to its `turn/start`, whose answer comes 0.3 s late (the turn named `tu-late`); then the fake
     /// expects a `turn/interrupt` and ends the turn interrupted.
     static func lateTurnAnswerSteps() throws -> [String] {

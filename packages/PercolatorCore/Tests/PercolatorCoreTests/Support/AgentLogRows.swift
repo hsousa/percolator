@@ -13,6 +13,14 @@ extension DaemonDatabase {
         try read { try $0.taskLog(agentID: agent.description) }.map { String(decoding: $0, as: UTF8.self) }
     }
 
+    func noteRow(_ agent: AgentID) throws -> String? {
+        try read { try $0.agentNote(agentID: agent.description) }.map { String(decoding: $0, as: UTF8.self) }
+    }
+
+    func seedNoteRow(_ agent: AgentID, of session: SessionID, _ json: String) throws {
+        try write { try $0.upsertAgentNote(agentID: agent.description, sessionID: session.description, json: Data(json.utf8)) }
+    }
+
     /// Stores `json` as the agent's row, as a hand edit or another build would have left it.
     func seedQueueRow(_ agent: AgentID, of session: SessionID, _ json: String) throws {
         try write { try $0.upsertPromptQueue(agentID: agent.description, sessionID: session.description, json: Data(json.utf8)) }
@@ -62,6 +70,7 @@ struct LogDatabase {
 
     var queue: PromptQueueLog { PromptQueueLog(database: database, session: Self.session) }
     var tasks: TaskLog { TaskLog(database: database, session: Self.session) }
+    var notes: AgentNoteLog { AgentNoteLog(database: database, session: Self.session) }
 
     func remove() {
         try? database.close()

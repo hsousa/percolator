@@ -1,7 +1,7 @@
 import Foundation
 internal import GRDB
 
-/// The per-agent logs (#1002): one JSON row per agent, `promptQueue` and `taskLog`. `sessionID` cascades, so a removed
+/// The per-agent logs (#1002): one JSON row per agent, `promptQueue`, `taskLog` and `agentNote` (#758). `sessionID` cascades, so a removed
 /// session's or project's rows go with it; a row of a session that isn't stored can't be written.
 extension DaemonTransaction {
     public func upsertPromptQueue(agentID: String, sessionID: String, json: Data) throws {
@@ -26,6 +26,19 @@ extension DaemonTransaction {
 
     public func deleteTaskLog(agentID: String) throws {
         try deleteAgentLog("taskLog", agentID: agentID)
+    }
+
+    /// The agent's one-time note for its next prompt (#758).
+    public func upsertAgentNote(agentID: String, sessionID: String, json: Data) throws {
+        try upsertAgentLog("agentNote", agentID: agentID, sessionID: sessionID, json: json)
+    }
+
+    public func agentNote(agentID: String) throws -> Data? {
+        try agentLog("agentNote", agentID: agentID)
+    }
+
+    public func deleteAgentNote(agentID: String) throws {
+        try deleteAgentLog("agentNote", agentID: agentID)
     }
 
     private func upsertAgentLog(_ table: String, agentID: String, sessionID: String, json: Data) throws {

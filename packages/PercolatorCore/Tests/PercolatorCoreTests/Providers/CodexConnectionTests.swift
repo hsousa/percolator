@@ -774,10 +774,22 @@ enum CodexReplay {
         return ResolvedAttachment(number: number, info: info, path: URL(fileURLWithPath: "/s/sha/\(name)"), image: image)
     }
 
-    private func attachmentInput(_ text: String, _ attachments: [ResolvedAttachment]) throws -> JSONValue? {
+    private func attachmentInput(_ text: String, _ attachments: [ResolvedAttachment], preamble: String? = nil) throws -> JSONValue? {
         var connection = CodexConnection()
         _ = connection.decode(line: Replay.line(#"{"id":"percolator-ctl-2","result":{"thread":{"id":"th-1"}}}"#))
-        return try Replay.json(connection.prompt(TurnRequest(text: text, settings: nil, requestID: "percolator-ctl-3", attachments: attachments)))["params"]?["input"]
+        let turn = TurnRequest(text: text, settings: nil, requestID: "percolator-ctl-3", attachments: attachments, preamble: preamble)
+        return try Replay.json(connection.prompt(turn))["params"]?["input"]
+    }
+
+    /// The daemon's one-time note (#758) goes first, in the same text item as the person's text.
+    @Test func aPreambleLeadsTheFirstTextItemWithAndWithoutAttachments() throws {
+        #expect(try attachmentInput("hi", [], preamble: "note\n\n") == .array([.object(["type": .string("text"), "text": .string("note\n\nhi")])]))
+        let image = Self.resolvedImage(1, "a.png", .file(URL(fileURLWithPath: "/s/a.png")))
+        #expect(try attachmentInput("[Image #1] x", [image], preamble: "note\n\n") == .array([
+            .object(["type": .string("text"), "text": .string("note\n\n[Image #1]")]),
+            .object(["type": .string("localImage"), "path": .string("/s/a.png")]),
+            .object(["type": .string("text"), "text": .string(" x")]),
+        ]))
     }
 
     @Test func aPromptWithAttachmentsSendsOrderedTextAndLocalImageItems() throws {

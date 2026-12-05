@@ -764,7 +764,7 @@ struct ClaudeAdapter {
 
     static func userMessage(_ turn: TurnRequest) -> Data {
         guard !turn.attachments.isEmpty else {
-            return userLine(.string(turn.text), promptID: turn.promptID)
+            return userLine(.string(turn.plainText), promptID: turn.promptID)
         }
         var blocks: [JSONValue] = []
         func appendText(_ text: String) {

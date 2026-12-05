@@ -35,6 +35,16 @@ import UniformTypeIdentifiers
         #expect(data.last == UInt8(ascii: "\n"))
     }
 
+    /// The daemon's one-time note (#758) goes ahead of the person's text, in the same text (or first text block).
+    @Test func aPreambleLeadsThePromptWithAndWithoutAttachments() throws {
+        let plain = ClaudeAdapter.userMessage(TurnRequest(text: "hi", settings: nil, requestID: "r", preamble: "note\n\n"))
+        #expect(try Self.content(plain) as? String == "note\n\nhi")
+        let image = Self.image(1, .inline(mediaType: "image/png", data: Data([1])))
+        let blocks = try Self.blocks(TurnRequest(text: "[Image #1] x", settings: nil, requestID: "r", attachments: [image], preamble: "note\n\n"))
+        #expect(blocks.map { $0["type"] as? String } == ["text", "image", "text"])
+        #expect(blocks[0]["text"] as? String == "note\n\n[Image #1]")
+    }
+
     @Test func attachmentsBecomeOrderedTextAndImageBlocks() throws {
         let image = Self.image(1, .inline(mediaType: "image/png", data: Data([1, 2, 3])))
         let turn = TurnRequest(text: "see [Image #1] and [File #2]", settings: nil, requestID: "r", attachments: [image, Self.file(2)])

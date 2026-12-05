@@ -871,7 +871,7 @@ public actor SessionManager {
         }
         // In another folder now: the agents' conversations must resume from there.
         if let recheckout, recheckout.workspace != session.workspace, let project = await store.project(session.projectID) {
-            await agents.relocateConversations(of: restored, project: project)
+            await agents.relocateConversations(of: restored, from: session.workspace(in: project).path, project: project)
         }
         return restored
     }

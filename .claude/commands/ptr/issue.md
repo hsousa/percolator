@@ -11,15 +11,12 @@ Issue: $ARGUMENTS (empty → ask; `gh issue list -R hsousa/percolator`).
 
 - `gh issue view <n> -R hsousa/percolator --comments`; download attached images/logs and use them.
 - Blocked by or ordered after open issues → say so and wait (skip the rest of intake).
-- Board → In Progress:
+- Status Backlog (not scoped) → say so; offer `/ptr:grill` instead of implementing.
+- Issue status → In progress (`IS_kgAE`):
 
 ```bash
-ITEM_ID=$(gh api graphql -f query='
-  query($id: ID!) { node(id: $id) { ... on Issue { projectItems(first: 10) { nodes { id project { id } } } } } }' \
-  -f id="$(gh issue view <n> -R hsousa/percolator --json id -q .id)" \
-  | jq -r '.data.node.projectItems.nodes[] | select(.project.id == "PVT_kwHOAB-B8s4BnzZj") | .id')
-gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
-  --field-id PVTSSF_lAHOAB-B8s4BnzZjzhmWVLU --single-select-option-id 47fc9ee4
+gh api graphql -f query='mutation($id: ID!) { setIssueStatus(input: {issueId: $id, statusId: "IS_kgAE"}) { clientMutationId } }' \
+  -f id="$(gh issue view <n> -R hsousa/percolator --json id -q .id)"
 ```
 
 - Branch: `git fetch origin main`. Main checkout on `main`: `git pull --ff-only`, then `git switch -c claude/<n>-<slug>`. Already on `claude/…` → ask whether to continue. In a Percolator session worktree (`ptr-NN`/`wt-NN`) the branch is the session's (daemon-named): keep it, never rename or `switch -c`; empty `git log origin/main..HEAD` + clean tree → `git reset --hard origin/main`, else ask. In a worktree never touch the main checkout or `git switch main`. Never two Debug apps at once (shared Debug state).
@@ -33,7 +30,7 @@ gh project item-edit --project-id PVT_kwHOAB-B8s4BnzZj --id "$ITEM_ID" \
 | `new-flow` (sheet, route, tab, menu command, a11y id) | logic side | yes (write now, run at verify) |
 | `polish` (copy, spacing, symbol) | skip, say why | skip, say why |
 
-Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 files, else `large`. Path: **routine** (default: bugs, features, refactors, tooling, wire additions on an existing pattern) or **design-heavy** (new subsystem, new wire/protocol design, security model, cross-layer, epics, "needs design"). State class, scope, path. Design-heavy on a Sonnet session → suggest Opus (`/model`) now.
+Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 files, else `large`. Path: **routine** (default: bugs, features, refactors, tooling, wire additions on an existing pattern) or **design-heavy** (new subsystem, new wire/protocol design, security model, cross-layer, a Feature to break into sub-issues, "needs design"). State class, scope, path. Design-heavy on a Sonnet session → suggest Opus (`/model`) now.
 
 ## 3. Design
 

@@ -1,6 +1,6 @@
 name: Bug report
 description: Something in Percolator doesn't work as it should.
-labels: [bug]
+type: Bug
 body:
   - type: markdown
     attributes:

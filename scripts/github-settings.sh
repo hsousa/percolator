@@ -18,7 +18,7 @@ if [[ "$private" != true && "$private" != false ]]; then
 fi
 
 # Metadata, merge methods (squash only: one `type: description (#issue)` commit per PR, the PR's sign-offs kept in its
-# body), features off (one inbox: issues; the Projects board stays a private user project).
+# body), features off (one inbox: issues, tracked by issue type, Priority field and status; no Projects board).
 put PATCH "" << 'EOF'
 {
   "description": "A native agentic IDE for macOS and iOS: coding agents side by side in git worktrees, with terminals, a browser and an iOS simulator they can drive, and your Macs on your iPhone.",

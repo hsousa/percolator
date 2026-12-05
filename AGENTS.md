@@ -10,7 +10,7 @@ Personal native agentic IDE. Per-Mac daemon `percolatord` owns projects, session
 - An area note lives in the AGENTS.md of the dir owning the code; a new one needs a sibling `CLAUDE.md` containing exactly `@AGENTS.md`; inside a SwiftPM target's sources list both in `exclude:`, in an app folder's `membership-exceptions`.
 - Budget (`AgentsDocSizeGuardTests`): root ≤ 8 KB, each AGENTS.md ≤ 12 KB, root + ancestors + file ≤ 20 KB; warns past 90%. Never raise a limit.
 - Update the owning file in the same change that alters the behavior; delete notes made false.
-- Read when relevant: `apps/mac/UITests/AGENTS.md` (before any `--ui` run), `docs/internals/testing.md` (waits, timeouts, clocks, process handling in tests), `docs/internals/github.md` (labels, board ids, repo settings).
+- Read when relevant: `apps/mac/UITests/AGENTS.md` (before any `--ui` run), `docs/internals/testing.md` (waits, timeouts, clocks, process handling in tests), `docs/internals/github.md` (issue types, priority, status ids, repo settings).
 
 ## Build & Test
 
@@ -53,7 +53,7 @@ scripts/release.sh mac|ios|all [--version <v>] [--dry-run]   # docs/releasing.md
 - Tab placement: `SessionLayout.openingRegion` is THE rule everywhere (open tab stays; else named region; else beside browser/simulator/preview siblings; else `Surface.defaultRegion`). Agent tools: `region(forAgentOpening:)`. Popups: after opener.
 - Remote session streams need `sub session:<id>`: client models hold it via `SessionTopic`, never `sub` by hand.
 - Commits: `type: description (#issue)` (feat, fix, chore, refactor, test, docs, build). Push to `main` as work lands.
-- Issues: `hsousa/percolator`, create with `/ptr:create-issue`; milestone `v1`, `epic` holds sub-issues.
+- Issues: `hsousa/percolator`, create with `/ptr:create-issue`; milestone `v1`. Type (Feature/Bug/Task), Priority field and status, not labels; a parent is a Feature with sub-issues. Ids, cancelling by hand: `docs/internals/github.md`.
 
 ## Context hygiene
 

@@ -20,5 +20,5 @@ Interview the user until you share one understanding. Model it as a design tree:
 Show the settled tree (decision → choice → one-line reason, plus rejected options) and ask the user to confirm it. Act only after the confirmation, then:
 - Hard-to-reverse architecture decisions (wire format, persisted schema, security model, layering, third-party dependency) → ADR from `docs/adr/template.md`, next number + index line in `docs/adr/README.md`.
 - Everything else → a comment on the issue (the confirmation is the approval to post), or the body of a new issue via `/ptr:create-issue`.
-- Work too big for one issue → sub-issues via `/ptr:create-issue` (parent epic, blocked-by order). Stop and hand off the list.
+- Work too big for one issue → sub-issues via `/ptr:create-issue` (parent = the Feature being broken down, blocked-by order; parent status Backlog → Todo). Stop and hand off the list.
 - Called from `/ptr:issue` for a routine issue → return to its design step with the decisions; nothing to file.

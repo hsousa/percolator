@@ -1,6 +1,6 @@
 name: Feature request
 description: Something Percolator should do. Read CONTRIBUTING.md first; large features may be declined.
-labels: [feature]
+type: Feature
 body:
   - type: textarea
     id: problem

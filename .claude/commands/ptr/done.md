@@ -82,7 +82,7 @@ After the 3rd rejection, or on any other push failure (hook, network, auth): rel
 
 ## 6. Close issues
 
-For every issue in the squashed history: `gh issue close <n> -R hsousa/percolator` (no comment). Report, don't close, epics whose children are now all closed.
+For every issue in the squashed history: `gh issue close <n> -R hsousa/percolator` (no comment; closing sets the issue status Done). Report, don't close, parent issues whose sub-issues are now all closed.
 
 ## 7. Clean up
 

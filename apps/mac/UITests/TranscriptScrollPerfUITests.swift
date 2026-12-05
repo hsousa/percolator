@@ -1,7 +1,7 @@
 import XCTest
 
-/// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from Claude's
-/// transcript, then scrolled with real scroll-wheel events (#106). The functional tests always run; the hitch
+/// A long, table-heavy conversation (`LargeTranscript`, ~5.8 MB) loaded the way a daemon restart loads it, from its
+/// conversation store, then scrolled with real scroll-wheel events (#106). The functional tests always run; the hitch
 /// measurements (over the table-heavy answers; into an earlier page as it lands, #768) run only with `PERCOLATOR_PERF=1`
 /// in the test runner's environment (`scripts/perf.sh`).
 final class TranscriptScrollPerfUITests: PercolatorUITestCase {
@@ -129,7 +129,8 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         try await expectWheelScrollsTheTranscript(over: cell, up: up, "a wheel over a table didn't scroll the transcript")
     }
 
-    /// Scrolls up in steps until a static text containing one of `texts` is in view; nil after 20 steps.
+    /// Scrolls up in steps until a static text containing one of `texts` is in view and hittable (not under the
+    /// toolbar, which the transcript scrolls beneath); nil after 20 steps.
     private func scrollUp(untilOneOf texts: [String], up: CGFloat) -> XCUIElement? {
         for _ in 0 ..< 20 {
             // Every match, not the first: drawn rows (ADR 0014) are in the tree however far, and the context tables
@@ -138,7 +139,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
                 self.transcript.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
                     .allElementsBoundByIndex
             }
-            if let shown = matches.first(where: { isVisible($0) }) { return shown }
+            if let shown = matches.first(where: { isVisible($0) && $0.isHittable }) { return shown }
             transcript.scroll(byDeltaX: 0, deltaY: up * 400)
         }
         return nil
@@ -154,9 +155,9 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
 
     // MARK: Loading
 
-    /// Writes the large transcript through a first prompt, restarts the daemon (it then rebuilds the conversation from
-    /// the transcript, newest 4 MiB first) and waits until the app shows its last answer at the bottom. Returns that answer.
-    /// `loadSession` adds a worktree session for `PerfLoad` to build in.
+    /// Streams the large conversation as a first prompt's turn, restarts the daemon cleanly (it then serves the
+    /// conversation from its store, newest 1 MiB first, older pages on demand) and waits until the app shows its last
+    /// answer at the bottom. Returns that answer. `loadSession` adds a worktree session for `PerfLoad` to build in.
     private func loadLargeConversation(loadSession: Bool = false) async throws -> XCUIElement {
         let template = try installLargeTranscriptFakeClaude()
         let size = (try FileManager.default.attributesOfItem(atPath: template.path)[.size] as? Int) ?? 0
@@ -170,18 +171,15 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         field.click()
         field.typeText("load")
         element("composer-send").click()
-        XCTAssertTrue(
-            transcript.staticTexts[LargeTranscript.writtenReply].firstMatch.waitForExistence(timeout: 30),
-            "the fake claude never wrote the transcript; static texts: \(staticTexts())"
-        )
-
-        // The live turn only wrote the transcript; a restarted daemon rebuilds the conversation from it.
-        restartDaemon()
-
         let last = text(containing: LargeTranscript.lastMarker)
+        XCTAssertTrue(last.waitForExistence(timeout: 60), "the fake claude never streamed the conversation; static texts: \(staticTexts())")
+
+        // Clean, so the store holds the whole turn; the restarted daemon pages the conversation in from it (#869).
+        restartDaemon(clean: true)
+
         XCTAssertTrue(
             last.waitForExistence(timeout: 60),
-            "the conversation did not load from the transcript; static texts: \(staticTexts()); transcripts: \(transcriptFiles()); "
+            "the conversation did not load again after the restart; static texts: \(staticTexts()); "
                 + "daemon log tail:\n\(daemon.logText().suffix(4000))"
         )
         let deadline = Date().addingTimeInterval(10)
@@ -190,11 +188,25 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         return last
     }
 
-    /// Kills the daemon and starts it again, waiting until the app is connected to the new one. Synchronous (a `measure`
-    /// block can't await): the start runs detached while this waits on the main run loop.
-    private func restartDaemon() {
+    /// Kills the daemon (`clean`: stops it with `daemon.shutdown`, saving what it holds) and starts it again, waiting
+    /// until the app is connected to the new one. Synchronous (a `measure` block can't await): the stop and start run
+    /// detached while this waits on the main run loop.
+    private func restartDaemon(clean: Bool = false) {
         let daemon: TestDaemon = daemon
-        daemon.kill()
+        if clean {
+            let stopped = XCTestExpectation(description: "the daemon stopped")
+            Task.detached {
+                do {
+                    try await daemon.stopForRestart()
+                    stopped.fulfill()
+                } catch {
+                    XCTFail("the daemon did not stop cleanly: \(error)")
+                }
+            }
+            XCTAssertEqual(XCTWaiter().wait(for: [stopped], timeout: 30), .completed, "the daemon did not stop; log tail:\n\(daemon.logText().suffix(4000))")
+        } else {
+            daemon.kill()
+        }
         XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20), "the app never noticed the daemon was gone")
         let started = XCTestExpectation(description: "the daemon started again")
         Task.detached {
@@ -208,7 +220,7 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40), "the app never connected to the restarted daemon")
     }
 
-    /// The same, then back at the bottom of the conversation the restarted daemon rebuilt: the newest window, with
+    /// The same, then back at the bottom of the conversation the restarted daemon serves: the newest window, with
     /// `last` in view.
     private func restartDaemon(showing last: XCUIElement, up: CGFloat) {
         restartDaemon()
@@ -329,15 +341,6 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         guard element.exists, let frame = try? element.snapshot().frame else { return false }
         let overlap = frame.intersection(transcript.frame)
         return !overlap.isNull && overlap.height > 0
-    }
-
-    /// The transcript files under the test's Claude config dir, with their sizes, for a failure message.
-    private func transcriptFiles() -> [String] {
-        let root = claudeConfigDirectory.appending(path: "projects")
-        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey])
-        return (enumerator?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "jsonl" }.map { url in
-            "\(url.path) (\((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? -1) bytes)"
-        }
     }
 
     /// The start of the transcript's accessibility tree, for a failure message only: one snapshot (fetching each static

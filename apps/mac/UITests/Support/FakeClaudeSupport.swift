@@ -409,32 +409,49 @@ extension PercolatorUITestCase {
         try Data().write(to: daemon.home.appending(path: "login-callback"))
     }
 
-    /// A fake `claude` whose first prompt writes `LargeTranscript` as the session's Claude transcript (the template in the
-    /// daemon's home, `@ID@` replaced by the `--session-id` it was started with, at `<config dir>/projects/<working
-    /// directory, non-alphanumerics as ->/<id>.jsonl` like the real CLI) and answers with `LargeTranscript.writtenReply`.
-    /// The daemon shows that conversation only once it rebuilds it from the transcript (a restart). The config dir is
-    /// `claudeConfigDirectory` (through `env.CLAUDE_CONFIG_DIR`, which the daemon reads too), and the script refuses any
-    /// other place, so the real `~/.claude` is never written. Returns the template.
+    /// A fake `claude` whose first launch (`--session-id`) answers its first prompt with the whole `LargeTranscript` as
+    /// one live turn (the daemon stores it in its conversation store, which a restarted daemon reloads from: #869) and
+    /// also writes it as the session's Claude transcript (the template in the daemon's home, `@ID@` replaced by the
+    /// session id, at `<config dir>/projects/<working directory, non-alphanumerics as ->/<id>.jsonl` like the real CLI),
+    /// which a restarted daemon needs to `--resume` it. A `--resume` launch answers with `LargeTranscript.writtenReply`.
+    /// The config dir is `claudeConfigDirectory` (through `env.CLAUDE_CONFIG_DIR`, which the daemon reads too), and the
+    /// script refuses any other place, so the real `~/.claude` is never written. Returns the template.
     @discardableResult
     func installLargeTranscriptFakeClaude() throws -> URL {
+        let lines = try LargeTranscript.lines()
         let template = daemon.home.appending(path: "large-transcript.jsonl")
-        try (LargeTranscript.lines().joined(separator: "\n") + "\n").write(to: template, atomically: true, encoding: .utf8)
+        try (lines.joined(separator: "\n") + "\n").write(to: template, atomically: true, encoding: .utf8)
+        let initLine = #"{"type":"system","subtype":"init","cwd":"/work/project","session_id":"@ID@","tools":[],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"auto"}"#
+        func resultLine(_ text: String) -> String {
+            #"{"type":"result","subtype":"success","is_error":false,"result":"\#(text)","duration_ms":1,"total_cost_usd":0}"#
+        }
+        // Transcript lines read as stream lines too: the same `type`/`uuid`/`message`, the stream's extra fields optional.
+        let large = daemon.home.appending(path: "large-transcript-stream.jsonl")
+        try ([initLine] + lines + [resultLine(LargeTranscript.lastMarker)]).joined(separator: "\n").appending("\n")
+            .write(to: large, atomically: true, encoding: .utf8)
         let turn = daemon.home.appending(path: "large-transcript-turn.jsonl")
-        try #"""
-        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"@ID@","tools":[],"mcp_servers":[],"model":"claude-sonnet-5-5","permissionMode":"auto"}
-        {"type":"assistant","message":{"id":"msg_written","role":"assistant","content":[{"type":"text","text":"\#(LargeTranscript.writtenReply)"}]},"parent_tool_use_id":null}
-        {"type":"result","subtype":"success","is_error":false,"result":"\#(LargeTranscript.writtenReply)","duration_ms":1,"total_cost_usd":0}
+        try """
+        \(initLine)
+        {"type":"assistant","message":{"id":"msg_written","role":"assistant","content":[{"type":"text","text":"\(LargeTranscript.writtenReply)"}]},"parent_tool_use_id":null}
+        \(resultLine(LargeTranscript.writtenReply))
 
-        """#.write(to: turn, atomically: true, encoding: .utf8)
+        """.write(to: turn, atomically: true, encoding: .utf8)
         let home = daemon.home.path
         let script = daemon.home.appending(path: "fake-claude-large")
         try """
         #!/bin/zsh -f
         \(Self.awaitPrompt)
         args=("$@")
+        resume=0
         for i in {1..$#args}; do
           if [[ $args[i] == --session-id || $args[i] == --resume ]]; then id=$args[i+1]; fi
+          if [[ $args[i] == --resume ]]; then resume=1; fi
         done
+        if (( resume )); then
+          sed "s/@ID@/$id/g" \(turn.path)
+          while IFS= read -r input; do :; done
+          exit 0
+        fi
         dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
         # Only ever inside the test's throwaway home: the real ~/.claude stays untouched.
         case $dir in
@@ -445,7 +462,7 @@ extension PercolatorUITestCase {
         folder=$dir/projects/${cwd//[^A-Za-z0-9]/-}
         mkdir -p $folder
         sed "s/@ID@/$id/g" \(template.path) > $folder/$id.jsonl
-        sed "s/@ID@/$id/g" \(turn.path)
+        sed "s/@ID@/$id/g" \(large.path)
         while IFS= read -r input; do :; done
 
         """.write(to: script, atomically: true, encoding: .utf8)
@@ -467,9 +484,8 @@ extension PercolatorUITestCase {
 /// client caps rows, so bytes alone trigger paging. Megabytes of rendered markdown would be far too tall to scroll
 /// through in a UI test, so most of the bytes are tool results, which a collapsed tool line shows as one row: each
 /// exchange carries three results of `resultLength` characters (just under `ToolResult.maxContentLength`, 32,768, so
-/// none is cut). The transcript is ~6.0 MB and rebuilds into 241 items. A restarted daemon decodes only its newest
-/// ~4 MiB first (#648), numbered from 0, and the snapshot is the newest 1 MiB of that; the first page reaches the start
-/// of the decoded part, so the daemon loads the rest below index 0 and the page crosses it (#781). The oldest exchanges,
+/// none is cut). The transcript is ~6.0 MB, 241 items (after the prompt that streams it). A restarted daemon serves them
+/// from its conversation store (#869): the snapshot is the newest 1 MiB, the pages older ones; the oldest exchanges,
 /// with the first marker, arrive after a couple of `load-earlier` clicks.
 /// Kept in step by hand with `TranscriptLargeConversation` (its newest rows, for PercolatorUI's tests) and
 /// `TranscriptScrollBenchmark.contextMessage` in `packages/PercolatorUI/Tests/PercolatorUITests`: a change to the shape of

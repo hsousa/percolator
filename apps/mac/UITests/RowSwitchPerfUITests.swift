@@ -70,8 +70,8 @@ final class RowSwitchPerfUITests: PercolatorUITestCase {
     }
 
     /// Two worktree sessions with a conversation each (plus, under load, a third running the build), the app showing
-    /// the first. `large`: each conversation is `LargeTranscript` (its fake `claude` writes it, a daemon restart rebuilds
-    /// it), then that session's own prompt, which tells the two transcripts apart.
+    /// the first. `large`: each conversation is `LargeTranscript` (its fake `claude` streams it, a daemon restart serves
+    /// it from the store), then that session's own prompt, which tells the two transcripts apart.
     private func prepare(large: Bool = false) async throws {
         if large { try installLargeTranscriptFakeClaude() } else { try installRecordedFakeClaude() }
         let names = ["main"] + Self.sessions + (PerfLoad.isRequested ? ["load"] : [])
@@ -108,8 +108,8 @@ final class RowSwitchPerfUITests: PercolatorUITestCase {
         try switchTo(Self.sessions[0])
     }
 
-    /// Each session's first prompt makes its fake `claude` write `LargeTranscript`; a restarted daemon rebuilds both
-    /// conversations from it.
+    /// Each session's first prompt makes its fake `claude` stream `LargeTranscript`; a cleanly restarted daemon serves
+    /// both conversations from its store (#869).
     private func loadLargeConversations() async throws {
         for name in Self.sessions {
             let row = element("session-row-\(name)")
@@ -118,10 +118,10 @@ final class RowSwitchPerfUITests: PercolatorUITestCase {
             sendPrompt("load-\(name)")
             XCTAssertTrue(transcriptText("load-\(name)").waitForExistence(timeout: 20), "\(name)'s load prompt never showed")
             XCTAssertTrue(
-                transcriptText(LargeTranscript.writtenReply).waitForExistence(timeout: 30), "\(name)'s fake claude never wrote the transcript"
+                transcriptText(LargeTranscript.lastMarker).waitForExistence(timeout: 60), "\(name)'s fake claude never streamed the conversation"
             )
         }
-        daemon.kill()
+        try await daemon.stopForRestart()
         XCTAssertTrue(element("connection-banner").waitForExistence(timeout: 20))
         try await daemon.start()
         XCTAssertTrue(element("connection-banner").waitForNonExistence(timeout: 40))

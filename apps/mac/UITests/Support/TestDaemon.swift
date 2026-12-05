@@ -271,7 +271,7 @@ final class TestDaemon: @unchecked Sendable {
         try await start()
     }
 
-    /// Starts the daemon (again, after `kill`) and waits until it accepts a connection.
+    /// Starts the daemon (again, after `kill` or `stopForRestart`) and waits until it accepts a connection.
     func start() async throws {
         if let process, process.isRunning { throw HarnessError.alreadyStarted }
         let pinned = try pinRemotePort()
@@ -343,6 +343,21 @@ final class TestDaemon: @unchecked Sendable {
     /// (`UITestDaemonReplacer`) instead of restarting anything.
     var replaceRequested: Bool {
         FileManager.default.fileExists(atPath: home.appending(path: "ui-test-replace-requested").path)
+    }
+
+    /// The first half of a clean restart, as the app's Restart asks for it (`daemon.shutdown`, `restart: true`): the
+    /// daemon saves what it holds (its conversation log flushes at shutdown) and exits; clients take the ordinary
+    /// reconnect path until `start` (a SIGTERM would announce a quit, which leaves the app stopped). Unlike `kill`, nothing
+    /// written just before is lost. Keeps the home. A daemon still up after 20 s fails it.
+    func stopForRestart() async throws {
+        guard let process, process.isRunning else { throw HarnessError.daemonExited(log: logText()) }
+        try await withConnection { client, _ in
+            guard case .accepted = try await client.request(.daemonShutdown(DaemonShutdownParams(restart: true))) else {
+                throw ClientError.unexpectedResponse
+            }
+        }
+        guard Self.waitForExit(process, timeout: 20) else { throw HarnessError.timedOut("the daemon was still running 20 s after daemon.shutdown") }
+        self.process = nil
     }
 
     /// SIGKILL: a crash, so nothing is cleaned up (the socket file stays behind).

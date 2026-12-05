@@ -347,18 +347,32 @@ enum TableLayout {
         return zip(floors, lacking).map { $0 + room * $1 / total }
     }
 
-    /// One text element per non-empty cell at its text, piece-relative (as the SwiftUI grid's `Text`s; one long value
-    /// for the whole table doesn't match UI queries). A wide table's cells sit where they are unscrolled in its clip.
-    static func cellRegions(in piece: PieceLayout) -> [AccessibleRegion] {
+    /// One text element per table row (#191; one per cell made a `/context` answer hundreds of elements), piece-relative,
+    /// spanning the row's cells: the header reads its names ("A, B"), a body row its cells under their headers
+    /// ("A: c, B: d"). Empty cells are left out (under an empty header a cell reads bare), an empty row reads nothing. A
+    /// wide table's rows sit where they are unscrolled in its clip.
+    static func rowRegions(in piece: PieceLayout, table: MarkdownTableModel) -> [AccessibleRegion] {
         let clip = piece.decorations.lazy.compactMap { if case .clip(let slot) = $0 { slot } else { nil } }.first
         let texts = clip?.content.texts ?? piece.texts
         let offset = clip.map { CGPoint(x: $0.rect.minX, y: $0.rect.minY) } ?? .zero
-        return texts.compactMap { placed in
-            let text = placed.layout.string.string.replacingOccurrences(of: AgentMarkdown.chipPad, with: "")
-            guard !text.isEmpty else { return nil }
-            let width = placed.layout.lines.map { $0.origin.x + $0.width }.max() ?? 0
-            return AccessibleRegion(id: nil, rect: CGRect(x: placed.origin.x + offset.x, y: placed.origin.y + offset.y,
-                                                          width: width, height: placed.layout.height), text: text)
+        let columns = table.header.count
+        guard columns > 0 else { return [] }
+        let headers = table.header.map(\.plainText)
+        let spoken = [headers.filter { !$0.isEmpty }.joined(separator: ", ")] + table.rows.map { cells in
+            zip(headers, cells.map(\.plainText)).compactMap { header, cell in
+                cell.isEmpty ? nil : header.isEmpty ? cell : "\(header): \(cell)"
+            }.joined(separator: ", ")
+        }
+        return spoken.enumerated().compactMap { index, text in
+            let cells = texts.dropFirst(index * columns).prefix(columns)
+            guard !text.isEmpty, let first = cells.first else { return nil }
+            let top = cells.map { Double($0.origin.y) }.min() ?? 0
+            let bottom = cells.map { Double($0.origin.y) + $0.layout.height }.max() ?? 0
+            let trailing = cells.map { Double($0.origin.x) + ($0.layout.lines.map { $0.origin.x + $0.width }.max() ?? 0) }
+                .max() ?? 0
+            return AccessibleRegion(id: nil, rect: CGRect(x: first.origin.x + offset.x, y: top + offset.y,
+                                                          width: trailing - first.origin.x, height: bottom - top),
+                                    text: text)
         }
     }
 

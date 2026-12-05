@@ -163,7 +163,7 @@ enum TranscriptLayoutBuilder {
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
         // A reply reads as regions in block order (#741): one per prose row (paragraph run, list item, quote, as
-        // `ProseRow`s), a code block's label and code, a table's cells, a file image.
+        // `ProseRow`s), a code block's label and code, a table's rows, a file image.
         var regions: [AccessibleRegion] = []
         var folds: [Fold] = []
         func cached(_ source: TranscriptPieceCache.Source, width: Double? = nil, make: () -> PieceLayout) -> PieceLayout {
@@ -205,7 +205,7 @@ enum TranscriptLayoutBuilder {
             case .table(let table):
                 let piece = cached(.table(table)) { TableLayout.make(table, context: context).piece }
                 placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y), quoteBarAbove: 0))
-                regions += TableLayout.cellRegions(in: piece).map { $0.offsetBy(dy: y) }
+                regions += TableLayout.rowRegions(in: piece, table: table).map { $0.offsetBy(dy: y) }
                 y += piece.height
             case .rule:
                 let piece = PieceLayout(texts: [], quoteBar: nil, height: ruleThickness,

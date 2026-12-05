@@ -316,23 +316,62 @@ import Testing
     }
 
     /// A reply with code or a table reads as regions: prose text, the code's language label (`code-block-language`)
-    /// and code (`code-block`), each table cell (a wide table's at their unscrolled place in its clip); one without keeps
-    /// a single element.
+    /// and code (`code-block`), one per table row (#191); one without keeps a single element.
     @Test func codeAndTableRowsReadAsRegions() throws {
         let row = try #require(Self.reply("Intro\n\n" + Self.fence("print(1)", "py") + "\n\n| A | B |\n|---|---|\n| c | d |"))
         let byID = Dictionary(row.regions.compactMap { region in region.id.map { ($0, region) } }, uniquingKeysWith: { a, _ in a })
         #expect(byID["code-block-language"]?.text == "Python")
         #expect(byID["code-block"]?.text == "print(1)")
         #expect(row.regions.first?.text == "Intro")
-        // One element per cell, at the cell (as the SwiftUI grid's `Text`s; one long value doesn't match UI queries).
-        let cells = row.regions.suffix(4)
-        #expect(cells.map(\.text) == ["A", "B", "c", "d"])
+        // One element per table row: the header names, then each row's cells under their headers.
+        let rows = row.regions.suffix(2)
+        #expect(rows.map(\.text) == ["A, B", "A: c, B: d"])
         let table = row.pieces[3]
         let first = try #require(table.layout.texts.first)
-        #expect(cells.first?.rect.origin == CGPoint(x: first.origin.x, y: table.origin.y + first.origin.y))
+        #expect(rows.first?.rect.origin == CGPoint(x: first.origin.x, y: table.origin.y + first.origin.y))
         let code = try #require(byID["code-block"])
         #expect(abs(Double(code.rect.minY) - (Double(row.pieces[1].origin.y) + CodeBlockMetrics.headerHeight)) < 0.001)
         #expect(Self.reply("Just prose")?.regions.map(\.text) == ["Just prose"], "prose alone reads per block too (#741)")
+    }
+
+    /// A table row reads only its non-empty cells (a cell under an empty header bare); an empty row reads nothing (#191).
+    /// Each row's element spans its cells, the tallest wrapped one included.
+    @Test func tableRowsSkipEmptyCellsAndEmptyRows() throws {
+        let tall = String(repeating: "wrapping words ", count: 40)
+        let markdown = "| A | |\n|---|---|\n| x | y |\n| | |\n| | z |\n| `code` | \(tall) |"
+        let row = try #require(Self.reply(markdown))
+        let tallText = tall.trimmingCharacters(in: .whitespaces)
+        try #require(row.regions.map(\.text) == ["A", "A: x, y", "z", "A: code, \(tallText)"])
+        let texts = row.pieces[0].layout.texts, top = row.pieces[0].origin.y
+        try #require(texts.count == 10)
+        // Row-major cells, two per row: each row's element holds both of its cells' text, top to bottom.
+        for (region, cells) in zip(row.regions, [[0, 1], [2, 3], [6, 7], [8, 9]]) {
+            let bounds = region.rect.insetBy(dx: -0.001, dy: -0.001)
+            for index in cells {
+                let cell = texts[index]
+                let corner = CGPoint(x: cell.origin.x, y: top + cell.origin.y)
+                #expect(bounds.contains(corner), "\(region.text) misses cell \(index)")
+                #expect(bounds.contains(CGPoint(x: corner.x, y: corner.y + cell.layout.height - 0.01)),
+                        "\(region.text) cuts cell \(index)")
+            }
+        }
+        #expect(row.regions[3].rect.height >= texts[9].layout.height)
+    }
+
+    /// A table too wide for the row reads per row too, each at its unscrolled place in the clip (#191).
+    @Test func aWideTableReadsPerRowAtItsUnscrolledPlace() throws {
+        let words = (0..<12).map { "column-\($0)-unbreakable" }
+        let header = "| " + words.joined(separator: " | ") + " |"
+        let rule = "|" + String(repeating: "---|", count: words.count)
+        let row = try #require(Self.reply(header + "\n" + rule + "\n" + header))
+        let clip = try #require(Self.clips(row.pieces[0].layout).first)
+        try #require(row.regions.count == 2)
+        #expect(row.regions[0].text == words.joined(separator: ", "))
+        #expect(row.regions[1].text == words.map { "\($0): \($0)" }.joined(separator: ", "))
+        let first = try #require(clip.content.texts.first)
+        #expect(row.regions[0].rect.origin == CGPoint(x: clip.rect.minX + first.origin.x,
+                                                      y: row.pieces[0].origin.y + clip.rect.minY + first.origin.y))
+        #expect(row.regions[0].rect.width > clip.rect.width)
     }
 
     /// Clipped content still reads as the row's text; a file image beside code reads as its name.

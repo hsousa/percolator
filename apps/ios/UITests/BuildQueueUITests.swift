@@ -57,6 +57,11 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(run.waitForExistence(timeout: 15), app.debugDescription)
         run.tap()
         waitFor(element(app, "slot-job-title"), containing: "build")
+        // Pushed as the first one popped (#1280): still following once the push settled (a stray disappear, #1194, would
+        // drop the timeline).
+        let window = element(app, "slot-job-window")
+        XCTAssertTrue(window.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(window.waitForNonExistence(timeout: 3), "the timeline went while on screen")
 
         // Show Session: the sheet closes on the job's session.
         element(app, "slot-job-show-session").tap()

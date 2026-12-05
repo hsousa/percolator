@@ -1,0 +1,1 @@
+FIXED ios: Sessions: a preview, Diff, Tasks or Simulator tab shows when its session is opened after another one. (#1280)

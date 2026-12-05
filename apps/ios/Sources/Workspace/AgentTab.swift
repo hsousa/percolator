@@ -61,14 +61,12 @@ struct AgentTab: View {
             // Held while in a window, never by `onAppear`/`onDisappear` (#1194: a destination pushed as the popped one
             // goes gets a disappear and no appear after, and its hidden session stopped publishing its requests). Back in
             // one without a body pass: the lease released on leaving is taken again.
-            .background {
-                WindowAttachment { [lease, drafts, registry = scope.agentSessions] attached in
-                    if attached {
-                        lease.reacquire(from: registry)
-                    } else {
-                        lease.release()
-                        drafts.flush()
-                    }
+            .whileInWindow { [lease, drafts, registry = scope.agentSessions] attached in
+                if attached {
+                    lease.reacquire(from: registry)
+                } else {
+                    lease.release()
+                    drafts.flush()
                 }
             }
             .alert("Couldn’t update the agent", isPresented: Binding(

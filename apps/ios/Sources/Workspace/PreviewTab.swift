@@ -64,16 +64,20 @@ struct PreviewTab: View {
                     .accessibilityIdentifier("preview-tab-closed")
             }
         }
-        .onAppear { acquire() }
+        // In a window, never `onAppear`/`onDisappear` (#1280: the stray disappear left the tab blank on screen).
+        .whileInWindow { [export] attached in
+            if attached {
+                acquire()
+            } else {
+                shareTask?.cancel()
+                release()
+                export.removeAll()
+            }
+        }
         .onChange(of: path) { release(); mode = .file; acquire() }
         // Unarchived while shown: the daemon ended the watch while archived; follow again.
         .onChange(of: session.status) { old, new in
             if old == .archived, new != .archived { lease?.preview.restart() }
-        }
-        .onDisappear { [export] in
-            shareTask?.cancel()
-            release()
-            export.removeAll()
         }
         .sheet(item: $sharing) { file in
             ActivityShareSheet(file: file).presentationDetents([.medium, .large])

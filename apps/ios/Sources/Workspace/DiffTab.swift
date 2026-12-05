@@ -58,17 +58,21 @@ struct DiffTab: View {
         .onAppear {
             // The window's first look at this session's diff decides its Wrap Lines default.
             if state.diffReview == nil { state.diffReview = DiffReviewState(layout: layout) }
-            guard lease == nil else { return }
-            lease = SessionLease.acquire(DiffSessionKey(session.id), from: scope.diffSessions)
-            leaseSource(for: choice)
         }
         .onChange(of: choice) { _, current in leaseSource(for: current) }
-        .onDisappear {
-            scoped?.release()
-            scoped = nil
-            guard let held = lease else { return }
-            lease = nil
-            held.release()
+        // In a window, never `onAppear`/`onDisappear` (#1280: the stray disappear left the tab blank on screen).
+        .whileInWindow { attached in
+            if attached {
+                guard lease == nil else { return }
+                lease = SessionLease.acquire(DiffSessionKey(session.id), from: scope.diffSessions)
+                leaseSource(for: choice)
+            } else {
+                scoped?.release()
+                scoped = nil
+                guard let held = lease else { return }
+                lease = nil
+                held.release()
+            }
         }
     }
 

@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+extension View {
+    /// `changed` as the view joins (true) or leaves (false) a window (`WindowAttachment`): where a workspace surface takes
+    /// and releases its leases (#1194, #1280), never `onAppear`/`onDisappear`.
+    func whileInWindow(_ changed: @escaping @MainActor (Bool) -> Void) -> some View {
+        background { WindowAttachment(changed: changed) }
+    }
+}
+
 /// Tells its view joining (true) or leaving (false) a window, once per change (#1194): what holds a lease while on
 /// screen. SwiftUI's `onAppear`/`onDisappear` aren't that: a destination pushed as the popped one goes sends it
 /// `onDisappear` and no `onAppear` after, while it stays on screen.

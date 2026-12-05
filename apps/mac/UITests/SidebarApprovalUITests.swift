@@ -126,6 +126,22 @@ final class SidebarApprovalUITests: PercolatorUITestCase {
         assertAnswered(row)
     }
 
+    /// #1280: the waiting session shown after another one's agent tab keeps its card on screen (on iOS a stray
+    /// `onDisappear` released the agent's lease and its hidden session stopped publishing, #1194).
+    func testTheCardStaysOnScreenShownAfterAnotherSession() async throws {
+        let row = try await waitingRow()
+        row.click()
+        XCTAssertTrue(transcriptAllow().waitForExistence(timeout: 15), "the conversation shows no Allow")
+        let demo = element("session-row-demo")
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), "no row for demo")
+        demo.click()
+        XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10), "demo shows no agent")
+        row.click()
+        let allow = transcriptAllow()
+        XCTAssertTrue(allow.waitForExistence(timeout: 15), "the card didn't come back")
+        XCTAssertFalse(allow.waitForNonExistence(timeout: 3), "the card went while on screen")
+    }
+
     /// The card goes with the answer and the call's own row carries the mark (#941): Allowed, or Denied.
     func testTheAnsweredCallCarriesItsMark() async throws {
         let row = try await waitingRow()

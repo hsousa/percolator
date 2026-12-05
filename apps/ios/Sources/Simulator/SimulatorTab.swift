@@ -70,14 +70,19 @@ private struct SimulatorTabContent: View {
                     .accessibilityHidden(true)
             }
         }
-        .onAppear {
-            let made = controller ?? makeController()
-            controller = made
-            made.appear(.pane, udid: udid, live: grace?.live ?? true)
+        // In a window, never `onAppear`/`onDisappear` (#1280: the stray disappear left the tab blank on screen). Under
+        // the full-screen cover the pane may leave its window: the cover's place holds the device meanwhile.
+        .whileInWindow { attached in
+            if attached {
+                let made = controller ?? makeController()
+                controller = made
+                made.appear(.pane, udid: udid, live: grace?.live ?? true)
+            } else {
+                controller?.disappear(.pane)
+            }
         }
         .onChange(of: udid) { _, new in controller?.update(udid: new, live: grace?.live ?? true) }
         .onChange(of: grace?.live ?? true) { _, live in controller?.update(udid: udid, live: live) }
-        .onDisappear { controller?.disappear(.pane) }
         .fullScreenCover(isPresented: $fullScreen) {
             // Always the cover's chrome (its Exit): never an empty screen while the controller is still to come.
             SimulatorFullScreen(controller: controller, udid: udid, errorMessage: $errorMessage) { fullScreen = false }

@@ -22,14 +22,16 @@ struct TasksTab: View {
                     provider: scope.store.providerInfo(for: scope.store.provider(ofAgent: agentID)))
             }
         }
-        .onAppear {
-            guard lease == nil else { return }
-            lease = SessionLease.acquire(agentID, from: scope.agentSessions)
-        }
-        .onDisappear {
-            guard let held = lease else { return }
-            lease = nil
-            held.release()
+        // In a window, never `onAppear`/`onDisappear` (#1280: the stray disappear left the tab blank on screen).
+        .whileInWindow { attached in
+            if attached {
+                guard lease == nil else { return }
+                lease = SessionLease.acquire(agentID, from: scope.agentSessions)
+            } else {
+                guard let held = lease else { return }
+                lease = nil
+                held.release()
+            }
         }
     }
 }

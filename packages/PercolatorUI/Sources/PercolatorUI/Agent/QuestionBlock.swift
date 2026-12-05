@@ -8,8 +8,10 @@ import SwiftUI
 /// wide column, below them otherwise; the hovered option's, else the chosen one's), a note behind "Add note", and a footer
 /// with Skip and Next/Submit. Answers outlive the view (the draft is the session's, #594).
 /// Keys: digits pick (Other's digit too), ↩ = Next/Submit outside the fields, ⌘↩ everywhere. Digit keycaps show on the
-/// hovered row only while the card has the keys (#848). Card keys are window shortcuts (`keyboardShortcut`), not
+/// hovered row only while the card has the keys. Card keys are window shortcuts (`keyboardShortcut`) on hidden twins, not
 /// `onKeyPress` on a focusable card: in the agent surface the card never took focus, not even from a click (VM runs, #407).
+/// A digit or bare ↩ (a field's ↩ untyped) acts only after `QuestionKeyGate`'s quiet (#848); clicks never wait. While
+/// the card has the keys its buttons stay out of key focus (Full Keyboard Access: Tab then Space would answer early).
 struct QuestionBlock: View {
     private enum Field: Hashable { case other, notes }
 
@@ -28,6 +30,9 @@ struct QuestionBlock: View {
     @State private var rowFrames: [Int: CGRect] = [:]
     @State private var cardFrame = CGRect.zero
     @State private var width = 0.0
+    @State private var gate = QuestionKeyGate()
+    /// Text was typed in the focused field since it took the keyboard: its ↩ is never withheld.
+    @State private var typedInField = false
     @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -71,6 +76,14 @@ struct QuestionBlock: View {
         .onHover { inside in if !inside, questionPointer == nil { hover.leftCard() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: { cardFrame = $0; followPointer() }
         .onChange(of: questionPointer?.location) { followPointer() }
+        #if os(macOS)
+        .background {
+            QuestionKeyMonitor(gate: gate, isActive: bindsShortcuts && !isResponding, cardFieldFocused: focus != nil)
+        }
+        #endif
+        .onAppear { gate.restart() }
+        .onChange(of: cardKeys) { _, has in if has { gate.tookKeys() } }
+        .onChange(of: focus) { typedInField = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question-card")
     }
@@ -97,6 +110,7 @@ struct QuestionBlock: View {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
+        .background { digitShortcuts(question, index: index) }
         // A fresh view per question so the fields, hover and focus don't carry over between tabs.
         .id(index)
     }
@@ -107,20 +121,48 @@ struct QuestionBlock: View {
 
     private func showsKeycap(row: Int) -> Bool { cardKeys && hover.pointer == row }
 
+    /// The digits, on invisible twins so a click never waits for the quiet: each acts only when the gate lets it.
+    @ViewBuilder
+    private func digitShortcuts(_ question: UserQuestion, index: Int) -> some View {
+        if cardKeys {
+            ForEach(0...question.options.count, id: \.self) { row in
+                if let key = QuestionDraft.digitKey(option: row), let action = digitAction(row: row, question: question, index: index) {
+                    Button { if gate.mayAct() { action() } } label: { EmptyView() }
+                        .keyboardShortcut(KeyboardShortcut(KeyEquivalent(key), modifiers: []))
+                        .focusable(false)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    /// What a row's digit does: as its click. A chosen single-select Other has none (its field is the row).
+    private func digitAction(row: Int, question: UserQuestion, index: Int) -> (() -> Void)? {
+        if row < question.options.count { return { pick(option: row, question: index, multi: question.multiSelect) } }
+        guard draft.isOtherChosen(question: index) else { return { pickOther(index) } }
+        return question.multiSelect ? { withToggle { draft.pickOther(question: index) } } : nil
+    }
+
+    private func pick(option: Int, question: Int, multi: Bool) {
+        draft.pick(option: option, question: question)
+        hover.hovered = nil
+        if !multi { focus = nil }
+    }
+
     private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, of count: Int, multi: Bool) -> some View {
         let selected = draft.isSelected(option: optionIndex, question: question)
         // Click and digit both pick: a single choice is never cleared by its own key or a second click.
         return Button {
-            draft.pick(option: optionIndex, question: question)
-            hover.hovered = nil
-            if !multi { focus = nil }
+            pick(option: optionIndex, question: question, multi: multi)
         } label: {
             QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex),
                                      showsKeycap: showsKeycap(row: optionIndex))
                 .background(hover.pointer == optionIndex ? PendingCardStyle.hover : .clear)
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: optionIndex).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+        .focusable(!cardKeys, interactions: .activate)
         .onHover { inside in hovered(inside, row: optionIndex, of: count) }
         .modifier(RowFrame(row: optionIndex, frames: $rowFrames, changed: followPointer))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -139,7 +181,7 @@ struct QuestionBlock: View {
                 }
                 .textFieldStyle(.roundedBorder)
                 .focused($focus, equals: .other)
-                .onSubmit { advance() }
+                .onSubmit(submitField)
                 .accessibilityIdentifier("question-other-\(index)")
             }
             .overlay(alignment: .topLeading) {
@@ -147,7 +189,7 @@ struct QuestionBlock: View {
                 if question.multiSelect {
                     Button { withToggle { draft.pickOther(question: index) } } label: { Color.clear.frame(width: 20, height: 20).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
-                        .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: row).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+                        .focusable(!cardKeys, interactions: .activate)
                         // The element is the mark itself (its frame is where a click lands), then placed over it.
                         .accessibilityLabel(Text("Other", bundle: .module))
                         .accessibilityIdentifier("question-other-row-\(index)")
@@ -165,7 +207,7 @@ struct QuestionBlock: View {
                 .background(hover.pointer == row ? PendingCardStyle.hover : .clear)
             }
             .buttonStyle(.plain)
-            .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: row).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
+            .focusable(!cardKeys, interactions: .activate)
             .onHover { inside in hovered(inside, row: row, of: row) }
             .modifier(RowFrame(row: row, frames: $rowFrames, changed: followPointer))
             .accessibilityIdentifier("question-other-row-\(index)")
@@ -204,7 +246,7 @@ struct QuestionBlock: View {
                     .lineLimit(1...4)
                     .textFieldStyle(.roundedBorder)
                     .focused($focus, equals: .notes)
-                    .onSubmit { advance() }
+                    .onSubmit(submitField)
                     .accessibilityIdentifier("question-notes-\(index)")
                 }
             }
@@ -232,19 +274,22 @@ struct QuestionBlock: View {
                 PendingCardButtonLabel(title: Text("Skip", bundle: .module))
             }
             .buttonStyle(PendingCardButtonStyle())
+            .focusable(!cardKeys, interactions: .activate)
             .accessibilityIdentifier("question-skip")
             Button { advance() } label: {
                 PendingCardButtonLabel(title: Text(draft.isLast ? "Submit" : "Next", bundle: .module),
                                        keys: bindsShortcuts ? ["⌘", "↩"] : [], onAccent: true)
             }
             .buttonStyle(PendingCardButtonStyle(prominent: true))
+            .focusable(!cardKeys, interactions: .activate)
             .keyboardShortcut(bindsShortcuts ? KeyboardShortcut(.return, modifiers: .command) : nil)
             .disabled(!canAdvance)
             .accessibilityIdentifier(draft.isLast ? "question-submit" : "question-next")
             // A button takes one shortcut: bare ↩ (outside the fields) rides on an invisible twin.
             .background {
-                Button { advance() } label: { EmptyView() }
+                Button { if gate.mayAct() { advance() } } label: { EmptyView() }
                     .keyboardShortcut(cardKeys ? KeyboardShortcut(.return, modifiers: []) : nil)
+                    .focusable(false)
                     .disabled(!canAdvance)
                     .opacity(0)
                     .allowsHitTesting(false)
@@ -265,6 +310,11 @@ struct QuestionBlock: View {
         } else {
             page { $0.next() }
         }
+    }
+
+    /// ↩ in a field: withheld only while nothing was typed there since it took the keyboard and the card isn't quiet.
+    private func submitField() {
+        if gate.fieldReturnActs(typedSinceFocus: typedInField) { advance() }
     }
 
     /// Moves to another question; typing focus leaves the fields so digits and ↩ belong to the card again.
@@ -298,11 +348,11 @@ struct QuestionBlock: View {
     }
 
     private func otherBinding(_ question: Int) -> Binding<String> {
-        Binding(get: { draft.otherText(question: question) }, set: { draft.setOther($0, question: question) })
+        Binding(get: { draft.otherText(question: question) }, set: { draft.setOther($0, question: question); typedInField = true })
     }
 
     private func notesBinding(_ question: Int) -> Binding<String> {
-        Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question) })
+        Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question); typedInField = true })
     }
 }
 

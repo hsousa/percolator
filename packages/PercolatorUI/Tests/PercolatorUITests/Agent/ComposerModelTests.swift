@@ -200,6 +200,24 @@ import Testing
         #expect(agent.model.notice == .failure("busy"))
     }
 
+    /// #848: typed within the last second, emptying included; a write that changes nothing doesn't count.
+    @Test func typedRecentlyLastsTheQuietAfterEachChange() async {
+        let typing = ManualClock()
+        let model = ComposerModel(clock: ManualClock(), typingClock: typing)
+        let target = ComposerModel.Target(draft: nil, initialText: "", write: { _ in })
+        model.setText("", in: target)
+        #expect(!model.typedRecently, "no change")
+        model.setText("a", in: target)
+        #expect(model.typedRecently)
+        await typing.waitForSleepers(1)
+        typing.advance(by: QuestionKeyGate.quiet - .milliseconds(1))
+        model.setText("", in: target)
+        #expect(model.typedRecently, "emptying is typing")
+        await typing.waitForSleepers(1)
+        typing.advance(by: QuestionKeyGate.quiet)
+        #expect(await waitFor { !model.typedRecently })
+    }
+
     // MARK: Draft writes
 
     @Test func typingIsWrittenAfterAPauseForItsOwnAgent() async {

@@ -135,6 +135,13 @@ import Testing
         #expect(!resigns("go on", sending: "go"))
     }
 
+    /// #848: typed in within the last second (even a field just emptied) keeps the keyboard: the card never takes it from
+    /// a live field.
+    @Test func keepsFocusWhileTheComposerWasJustTypedIn() {
+        #expect(!PendingShortcuts.shouldResignComposerFocus(previousFirst: nil, currentFirst: "a", text: "", sending: nil, typedRecently: true))
+        #expect(PendingShortcuts.shouldResignComposerFocus(previousFirst: nil, currentFirst: "a", text: "", sending: nil, typedRecently: false))
+    }
+
     /// Retry re-sends the last prompt's text with its attachments (number and id; the daemon fills `info`) (#130).
     @Test func retryResendsTheLastPromptWithItsAttachments() throws {
         let id = AttachmentID(hashing: Data([1]))

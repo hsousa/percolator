@@ -62,12 +62,22 @@ final class ComposerModel {
     /// The target of the debounced write: written with its text as it is when the write runs.
     @ObservationIgnored private var pendingWrite: Target?
     @ObservationIgnored private var draftWriteTask: Task<Void, Never>?
+    /// The text changed within the last `QuestionKeyGate.quiet` (#848): a question card appearing now doesn't take the
+    /// keyboard from the field (`PendingShortcuts.shouldResignComposerFocus`).
+    @ObservationIgnored private(set) var typedRecently = false
+    @ObservationIgnored private var typingTask: Task<Void, Never>?
+    /// Times `typedRecently` (its own clock: the draft write's tests count that clock's sleepers).
+    @ObservationIgnored private let typingClock: any Clock<Duration>
 
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: any Clock<Duration> = ContinuousClock(), typingClock: any Clock<Duration> = ContinuousClock()) {
         self.clock = clock
+        self.typingClock = typingClock
     }
 
-    isolated deinit { draftWriteTask?.cancel() }
+    isolated deinit {
+        draftWriteTask?.cancel()
+        typingTask?.cancel()
+    }
 
     // MARK: Reading
 
@@ -93,9 +103,21 @@ final class ComposerModel {
         if let draft = target.draft { draft.setText(new) } else { ownText = new }
         noteEmpty(ComposerState.isEmpty(new))
         guard new != old else { return }
+        noteTyped()
         textChanged(to: new)
         followToken(from: oldToken, in: target)
         scheduleDraftWrite(new, in: target)
+    }
+
+    private func noteTyped() {
+        typedRecently = true
+        typingTask?.cancel()
+        let clock = typingClock
+        typingTask = Task { [weak self] in
+            try? await clock.sleep(for: QuestionKeyGate.quiet)
+            guard !Task.isCancelled else { return }
+            self?.typedRecently = false
+        }
     }
 
     /// The draft changed its text itself (a stored attach, its send's clear): what a text change does to the notice and

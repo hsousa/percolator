@@ -287,7 +287,8 @@ public struct AgentSurfaceView: View {
             // The composer usually keeps focus after sending, which would leave ⏎ / ⌘⌫ unreachable.
             let sending = attachments?.draft.sendingText ?? surface.composer.sendingText
             let text = surface.composer.text(in: composerTarget)
-            if PendingShortcuts.shouldResignComposerFocus(previousFirst: old, currentFirst: new, text: text, sending: sending) {
+            if PendingShortcuts.shouldResignComposerFocus(
+                previousFirst: old, currentFirst: new, text: text, sending: sending, typedRecently: surface.composer.typedRecently) {
                 composerFocused = false
             }
         }
@@ -575,9 +576,12 @@ enum PendingShortcuts {
     }
 
     /// A request became the oldest pending one (first appearance or a new first id): free the shortcuts, unless the
-    /// person is mid-message (#930: the next digit would answer the card). `sending`: the text of a send in flight, which
-    /// stays in the field until the daemon answers.
-    static func shouldResignComposerFocus<ID: Equatable>(previousFirst: ID?, currentFirst: ID?, text: String, sending: String?) -> Bool {
-        currentFirst != nil && currentFirst != previousFirst && (ComposerState.isEmpty(text) || text == sending)
+    /// person is mid-message (#930: the next digit would answer the card) or typed in the field within the last second
+    /// (#848: a field just emptied is still being typed in). `sending`: the text of a send in flight, which stays in the
+    /// field until the daemon answers.
+    static func shouldResignComposerFocus<ID: Equatable>(
+        previousFirst: ID?, currentFirst: ID?, text: String, sending: String?, typedRecently: Bool = false
+    ) -> Bool {
+        currentFirst != nil && currentFirst != previousFirst && !typedRecently && (ComposerState.isEmpty(text) || text == sending)
     }
 }

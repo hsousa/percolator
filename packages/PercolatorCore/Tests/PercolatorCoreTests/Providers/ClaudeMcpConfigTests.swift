@@ -75,10 +75,10 @@ import Testing
         #expect(launch.environment[McpServerLaunch.tokenVariable] == nil)
     }
 
-    /// #1114, ADR 0035: only the two tools the daemon gates itself, in every permission mode config can pick, as one argv
-    /// element (the flag is variadic) naming the launch's own server.
+    /// #1289, ADR 0042: every tool of the launch's own server, in every permission mode config can pick, as one argv
+    /// element (the flag is variadic).
     @Test(arguments: [String?.none, "manual", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], ["percolator", "other"])
-    func onlySessionCreateAndSessionPlanArePreAllowed(mode: String?, server: String) throws {
+    func everyToolOfTheOwnServerIsPreAllowed(mode: String?, server: String) throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let base = try launch(in: temp)
@@ -91,7 +91,7 @@ import Testing
             accountOverlay: [:], mcp: mcp
         )
         let allowing = launch.arguments.filter { $0.lowercased().hasPrefix("--allowed") }
-        #expect(allowing == ["--allowedTools=mcp__\(server)__session_create,mcp__\(server)__session_plan"])
+        #expect(allowing == ["--allowedTools=mcp__\(server)"])
     }
 
     @Test func withoutMcpNothingChanges() throws {

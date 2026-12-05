@@ -1,6 +1,6 @@
 # 0035. Claude pre-allows the tools the daemon gates itself
 
-- Status: Accepted
+- Status: Superseded by 0042
 - Issue: #1114
 
 ## Context

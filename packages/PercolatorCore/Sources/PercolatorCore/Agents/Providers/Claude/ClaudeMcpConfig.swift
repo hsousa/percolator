@@ -14,14 +14,11 @@ struct ClaudeMcpConfig: Sendable, Hashable {
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
 
-    /// The tools the daemon asks the person about itself, per their plan-approval setting (#1114, ADR 0035): Claude's own
-    /// prompt would be a second one. Adding a tool here needs every path of its request gated by the daemon.
-    static let daemonGatedTools: [PercolatorTool] = [.sessionCreate, .sessionPlan]
-
-    /// One argv element: the flag is variadic. The person's deny and ask rules still win over it, plan mode still asks,
-    /// and `--mcp-config` replaces a project's server of the same name.
+    /// Every tool of the launch's own server (#1289, ADR 0042): the daemon's `ToolScope` is the gate, never Claude's prompt.
+    /// One argv element (the flag is variadic); `mcp__<server>` matches all of that server's tools. The person's deny and
+    /// ask rules still win over it, plan mode still asks, and `--mcp-config` replaces a project's server of the same name.
     var allowedToolsArgument: String {
-        "--allowedTools=" + Self.daemonGatedTools.map { "mcp__\(serverName)__\($0.rawValue)" }.joined(separator: ",")
+        "--allowedTools=mcp__\(serverName)"
     }
 
     /// `{"mcpServers":{<name>:{"command":<path>,"args":[],"env":{...}}}}`.

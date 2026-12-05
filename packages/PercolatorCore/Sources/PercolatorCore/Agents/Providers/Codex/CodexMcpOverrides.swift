@@ -29,6 +29,10 @@ enum CodexMcpOverrides {
             "-c", prefix + "command=" + CodexToml.string(launch.command.path),
             "-c", prefix + "args=[]",
             "-c", prefix + "env=" + CodexToml.inlineTable(launch.env.filter { !forwardedVariables.contains($0.key) }),
+            // Every percolator tool is pre-allowed (#1289, ADR 0042): the daemon's `ToolScope` is the gate. Verified on
+            // 0.166.0: the value is validated at load (`auto|prompt|writes|approve`), while unknown `mcp_servers.*` keys
+            // are ignored, so a build without this key still launches and only keeps asking.
+            "-c", prefix + "default_tools_approval_mode=" + CodexToml.string("approve"),
         ]
         let forwarded = environment(for: launch).keys.sorted()
         if !forwarded.isEmpty { arguments += ["-c", prefix + "env_vars=" + CodexToml.stringArray(forwarded)] }

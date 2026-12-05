@@ -150,6 +150,17 @@ final class TranscriptDrawnCell: NSView {
     var selectionDrag: (anchor: TranscriptSelection, granularity: SelectionGranularity)?
     /// Set while the cell makes itself first responder: it takes focus only for a selection, never on a click.
     var takingFocus = false
+    /// The toolbar button the keyboard focuses on this row (#200), its action id; nil: none.
+    var keyboardAction: String?
+    /// Whether Full Keyboard Access is on (the table's): a message row is a key view then (#200).
+    var fullKeyboardAccess: () -> Bool = { false }
+    /// The keyboard focus moved on this row's toolbar: its row id and the focused action (nil: none any more).
+    var onKeyboardFocus: ((_ rowID: String, _ actionID: String?) -> Void)?
+    /// Tab past the row's last button (`forward`) or Shift-Tab past its first (`outOfTable`: ⌃⇥ or ⌃⇧⇥ from any): the
+    /// table moves focus on.
+    var onKeyboardLeave: ((_ cell: TranscriptDrawnCell, _ forward: Bool, _ outOfTable: Bool) -> Void)?
+    /// Set while the table hands this row the keyboard's focus: Tab (`true`) or Shift-Tab brought it.
+    var keyboardEntry: Bool?
     /// Disclosure chevrons, one per toggle that has one: own views, so their turns animate (`frameCenterRotation`).
     private var chevrons: [NSImageView] = []
     /// Where each chevron sits (unturned) and the key it shows.
@@ -194,6 +205,8 @@ final class TranscriptDrawnCell: NSView {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
             selectionDrag = nil
+            // Another row: the last row's toolbar loses the keyboard's focus (#200).
+            focusKeyboard(nil)
         }
         let landing = revealLanding(of: layout, expansion: expansion, newRow: newRow)
         let springs = newRow && entersLive && layout.springsIn
@@ -225,6 +238,7 @@ final class TranscriptDrawnCell: NSView {
     /// The table shows another agent (ADR 0016): the next row shown is another row even under the same id (thumbnails,
     /// Copy flash, selection drag and code scroll offsets start over).
     func forgetRow() {
+        focusKeyboard(nil)
         rowLayout = nil
         stopReveal()
         clipViews.forEach { $0.forgetRow() }

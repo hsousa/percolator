@@ -464,8 +464,8 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertEqual(copyButton(in: replyStrip).frame.minX, reply.frame.minX, accuracy: 30, "the reply's toolbar isn't at the reply's leading edge")
     }
 
-    /// With keyboard navigation on, Shift-Tab from the composer walks back into the transcript; focusing a toolbar button
-    /// shows the toolbar and Space runs it.
+    /// With keyboard navigation on, ⌃⇧⇥ from the composer (its ⇧⇥ cycles the permission mode, #1072) walks back into the
+    /// transcript; focusing a toolbar button shows the toolbar and Space runs it (#200).
     func testKeyboardNavigationReachesTheToolbar() async throws {
         let (transcript, _, reply) = try await sendHelloAndWait(extraArguments: ["-AppleKeyboardUIMode", "2"])
         let strip = try toolbar(under: reply, in: transcript)
@@ -473,12 +473,22 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         element("composer-field").click()
         var shown = false
         for _ in 0 ..< 12 {
+            app.typeKey(.tab, modifierFlags: [.control, .shift])
+            if waitForToolbar(strip, shown: true, timeout: 3) { shown = true; break }
+        }
+        guard shown else { return XCTFail("⌃⇧⇥ from the composer never reached the reply's toolbar") }
+        // Entered from below at its last button: ⇧⇥ walks back to Copy.
+        let copy = copyButton(in: strip)
+        func copyFocused() -> Bool {
+            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: copy)
+            return XCTWaiter.wait(for: [focused], timeout: 2) == .completed
+        }
+        var onCopy = copyFocused()
+        for _ in 0 ..< 6 where !onCopy {
             app.typeKey(.tab, modifierFlags: .shift)
-            if waitForToolbar(strip, shown: true, timeout: 1) { shown = true; break }
+            onCopy = copyFocused()
         }
-        guard shown else {
-            throw XCTSkip("keyboard navigation never reached the reply's toolbar (the transcript's cells may not join the key view loop)")
-        }
+        XCTAssertTrue(onCopy, "⇧⇥ never focused the reply's Copy")
         app.typeKey(.space, modifierFlags: [])
         assertClipboardPastes("Hello from Claude.")
     }

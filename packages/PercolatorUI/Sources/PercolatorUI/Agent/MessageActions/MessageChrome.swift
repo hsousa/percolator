@@ -63,7 +63,8 @@ struct MessageChrome<Content: View>: View {
 
 #if os(macOS)
 /// A message's action strip (`MessageActions.stripHeight` tall, its row's width): the toolbar shown while `isHovered`,
-/// while one of its buttons has keyboard focus, or always for kinds that ask. Under a hosted row's content
+/// while one of its buttons has keyboard focus (SwiftUI's on a hosted row, `keyboardFocus` on a drawn one), or always for
+/// kinds that ask. Under a hosted row's content
 /// (`MessageChrome`) and in the drawn rows' table overlay (`TranscriptChromeOverlay`).
 struct MessageStrip: View {
     /// The strip's coordinate space: where its reported items are (`MessageStripReport.Item.frame`).
@@ -71,6 +72,9 @@ struct MessageStrip: View {
 
     let target: MessageTarget
     let isHovered: Bool
+    /// The button a drawn row's keyboard focus is on (#200; the table's, `MessageStripKeyFocus`): the toolbar shows with it
+    /// drawn focused.
+    var keyboardFocus: String?
     @Environment(\.messageActionContext) private var context
     @Environment(\.messageStripReporter) private var reporter
     @State private var items: [MessageStripReport.Item] = []
@@ -78,7 +82,7 @@ struct MessageStrip: View {
     @FocusState private var focusedAction: String?
 
     private var isShown: Bool {
-        isHovered || focusedAction != nil || MessageActions.toolbarAlwaysVisible(for: target.kind)
+        isHovered || focusedAction != nil || keyboardFocus != nil || MessageActions.toolbarAlwaysVisible(for: target.kind)
             || MessageActions.toolbarForcedVisible(for: target, context: context)
     }
 
@@ -92,7 +96,7 @@ struct MessageStrip: View {
             .overlay(alignment: MessageStripPlacement.alignment(for: target.kind).swiftUI) {
                 if isShown {
                     MessageToolbar(target: target, actions: MessageActions.actions(for: target, context: context),
-                                   focusedAction: $focusedAction) {
+                                   focusedAction: $focusedAction, keyboardFocus: keyboardFocus) {
                         if let sentAt = target.sentAt { MessageToolbarTimestamp(sentAt: sentAt, rowID: target.rowID) }
                     }
                     .transition(.opacity)

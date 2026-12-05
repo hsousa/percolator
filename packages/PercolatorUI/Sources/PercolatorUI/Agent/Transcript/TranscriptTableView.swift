@@ -9,6 +9,17 @@ final class TranscriptTableView: NSTableView {
     /// focus from the Composer.
     override var acceptsFirstResponder: Bool { false }
 
+    /// With Full Keyboard Access on, the window's tab order stops at the table, which hands focus to a message row in
+    /// view (#200: SwiftUI's key view loop never reaches the rows inside it).
+    override var canBecomeKeyView: Bool { coordinator?.keyboardEntryCell(forward: true) != nil }
+
+    override func becomeFirstResponder() -> Bool {
+        let forward = window?.keyViewSelectionDirection != .selectingPrevious
+        guard let coordinator, coordinator.keyboardEntryCell(forward: forward) != nil else { return false }
+        coordinator.handOverKeyboardFocus(forward: forward)
+        return true
+    }
+
     /// Lets what lives inside a row (a drawn cell and its toggles, Retry, tiles, Load earlier, the pending question card)
     /// take a click; never the table or a row view itself. Refused, the table keeps the mouse-down and the view never sees it.
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {

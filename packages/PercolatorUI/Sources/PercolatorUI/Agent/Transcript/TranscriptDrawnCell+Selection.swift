@@ -71,12 +71,14 @@ extension TranscriptDrawnCell: NSUserInterfaceValidations {
     override var acceptsFirstResponder: Bool { takingFocus }
 
     override func becomeFirstResponder() -> Bool {
+        enteredByKeyboard()
         needsDisplay = true
         updateClipHighlights()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
+        focusKeyboard(nil)
         needsDisplay = true
         updateClipHighlights()
         return true

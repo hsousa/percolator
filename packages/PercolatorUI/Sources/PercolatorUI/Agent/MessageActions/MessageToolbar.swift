@@ -7,6 +7,8 @@ struct MessageToolbar<Accessory: View>: View {
     let target: MessageTarget
     let actions: [MessageAction]
     let focusedAction: FocusState<String?>.Binding
+    /// The button a drawn row's keyboard focus is on (#200): drawn with the focus ring SwiftUI draws on a focused one.
+    var keyboardFocus: String?
     @ViewBuilder let accessory: Accessory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var flash = ConfirmationFlash()
@@ -32,6 +34,11 @@ struct MessageToolbar<Accessory: View>: View {
             }
         }
         .buttonStyle(MessageToolbarButtonStyle(prominent: action.style == .labeled))
+        .overlay {
+            if keyboardFocus == action.id {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+            }
+        }
         .disabled(!action.isEnabled)
         .focused(focusedAction, equals: action.id)
         .help(Text(verbatim: "\(action.title)\n\(action.detail)"))

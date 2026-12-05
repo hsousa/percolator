@@ -12,10 +12,18 @@ struct MessageStripEntry: Equatable, Identifiable {
     var alignment: MessageStripPlacement.Alignment { MessageStripPlacement.alignment(for: target.kind) }
 }
 
-/// What the overlay shows: the strips of the drawn message rows in view and the row under the pointer.
+/// The toolbar button the keyboard focuses (#200): its row's strip shows, the button drawn focused.
+struct MessageStripKeyFocus: Equatable {
+    let rowID: String
+    let actionID: String
+}
+
+/// What the overlay shows: the strips of the drawn message rows in view, the row under the pointer and the button the
+/// keyboard focuses.
 @MainActor @Observable final class TranscriptChromeModel {
     var strips: [MessageStripEntry] = []
     var hovered: String?
+    var keyboardFocus: MessageStripKeyFocus?
     /// The table's `agentEpoch` the strips were placed in: another one makes every strip anew.
     var agentEpoch = 0
 }
@@ -47,12 +55,17 @@ struct TranscriptChromeOverlay: View {
         .accessibilityHidden(true)
     }
 
-    /// Reads the hovered row in its own body: a hover change re-renders the strips, not the overlay's list.
+    /// Reads the hovered row and the keyboard's focus in its own body: a change re-renders the strips, not the overlay's
+    /// list.
     private struct Strip: View {
         let model: TranscriptChromeModel
         let target: MessageTarget
 
-        var body: some View { MessageStrip(target: target, isHovered: model.hovered == target.rowID) }
+        var body: some View {
+            let focus = model.keyboardFocus
+            MessageStrip(target: target, isHovered: model.hovered == target.rowID,
+                         keyboardFocus: focus?.rowID == target.rowID ? focus?.actionID : nil)
+        }
     }
 }
 
@@ -106,6 +119,19 @@ extension TranscriptTableCoordinator {
         var heightAnimations = 0
         /// What each strip in the overlay shows, by row id: its row's cell mirrors it in accessibility.
         var reports: [String: MessageStripReport] = [:]
+        /// Whether Full Keyboard Access is on: message rows are key views then (#200; tests replace it).
+        var fullKeyboardAccess: @MainActor () -> Bool = { NSApp?.isFullKeyboardAccessEnabled ?? false }
+        /// The overlay's keyboard focus to take on the next turn (`TranscriptTable+Keyboard`); nil: none pending.
+        var pendingKeyboardFocus: MessageStripKeyFocus??
+        /// Tab (`true`) or Shift-Tab out of the table: the window's key view after or before it (tests replace it).
+        var leaveTable: @MainActor (NSTableView, Bool) -> Void = { table, forward in
+            if forward { table.window?.selectKeyView(following: table) } else { table.window?.selectKeyView(preceding: table) }
+        }
+    }
+
+    var fullKeyboardAccess: @MainActor () -> Bool {
+        get { chrome.fullKeyboardAccess }
+        set { chrome.fullKeyboardAccess = newValue }
     }
 
     /// Rows changed height, `animating` (an animation started) or at once.
@@ -133,6 +159,8 @@ extension TranscriptTableCoordinator {
         chrome.reports = [:]
         chrome.overlay?.isHidden = true
         linkPreviewer?.hover.hover(nil, by: self)
+        // The previous agent's focused button: dropped on the next turn (a focus taken since wins).
+        if keyboardFocus != nil { setKeyboardFocus(nil) }
     }
 
     var chromeModel: TranscriptChromeModel { chrome.model }

@@ -137,8 +137,10 @@ extension TranscriptDrawnCell {
             element.setAccessibilityLabel(item.label)
             element.setAccessibilityValue(item.value)
             switch item.role {
-            case .button(_, let isEnabled):
+            case .button(let actionID, let isEnabled):
                 element.setAccessibilityRole(.button)
+                // The button the keyboard focuses on this row (#200).
+                element.setAccessibilityFocused(actionID == keyboardAction)
                 element.setAccessibilityHelp(item.hint)
                 element.setAccessibilityEnabled(isEnabled)
             case .text:
@@ -240,15 +242,7 @@ extension TranscriptDrawnCell {
         override func accessibilityPerformPress() -> Bool {
             guard let cell, case .button(let id, true) = item.role else { return false }
             // Accessibility calls in on main.
-            return MainActor.assumeIsolated {
-                guard let action = (cell.messageActions?() ?? []).first(where: { $0.id == id && $0.isEnabled }) else { return false }
-                action.perform()
-                if let confirmation = action.confirmation {
-                    NSAccessibility.post(element: NSApp?.mainWindow as Any, notification: .announcementRequested,
-                                         userInfo: [.announcement: confirmation, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-                }
-                return true
-            }
+            return MainActor.assumeIsolated { cell.performMessageAction(id) }
         }
     }
 

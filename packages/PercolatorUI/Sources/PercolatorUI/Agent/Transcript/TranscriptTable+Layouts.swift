@@ -67,6 +67,7 @@ extension TranscriptTableCoordinator {
         if let index = indexByID[id] { core.spendQuiet(index, shown: layout) }
         cell.entersLive = false
         cell.selection = textSelection.selection(in: id)
+        cell.revalidateKeyboardFocus()
     }
 
     /// What a drawn cell takes from the surface: files, attachments, Retry, Open in Tasks, Reduce Motion, Copy's pasteboard,
@@ -86,6 +87,11 @@ extension TranscriptTableCoordinator {
         cell.openDiff = diffOpener == nil ? nil : { [weak self] path in self?.diffOpener?.open(path) }
         cell.pasteboard = messageActionContext.pasteboard
         cell.selectionController = textSelection
+        cell.fullKeyboardAccess = { [weak self] in self?.fullKeyboardAccess() ?? false }
+        cell.onKeyboardFocus = { [weak self] rowID, actionID in self?.keyboardFocusChanged(rowID: rowID, actionID: actionID) }
+        cell.onKeyboardLeave = { [weak self] cell, forward, outOfTable in
+            self?.keyboardLeft(cell, forward: forward, outOfTable: outOfTable)
+        }
     }
 
     /// The table's text selection (#740): drawn rows' layouts and expansion; a change re-shows the rows it touched.

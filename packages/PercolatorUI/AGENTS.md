@@ -37,6 +37,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 
 ## Message actions
 New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageKind`; side effects via `MessageActionContext` (add a default); id `message-action-<id>-<rowID>`; hidden buttons are absent from the AX tree. Queued rows: actions from `context.queue` (`QueueActions`). Fork needs `forkable` + `context.fork` + `AgentSurfaceRules.offersFork`.
+Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands focus to a drawn row, which keeps the focused button (`MessageToolbarKeyFocus`, shown via `TranscriptChromeModel.keyboardFocus`); never SwiftUI focus in the overlay. Rows still refuse click focus (`acceptsFirstResponder`).
 
 ## Links
 - Clicks: pure `LinkClickRoute` via `LinkOpener`; non-web, non-`mailto:` asks first; nothing reaches the system unasked. Links = native `.link` runs calling `openURL`, never a per-link view. Destination in a bubble, never `.help`. `.linkPreviews(_:files:item:)` once per SwiftUI row root. One stable `LinkPreviewer`/`TranscriptFiles` per surface (`!==`). Rules pure in `TranscriptFileLinks`; never rewrite streaming text. Read `docs/internals/links.md` before changing link hover/bubbles or bumping SwiftTerm.

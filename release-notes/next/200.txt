@@ -1,0 +1,1 @@
+FIXED: The keyboard can reach a message's toolbar buttons in the transcript. (#200)

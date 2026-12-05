@@ -1,24 +1,6 @@
 import Foundation
 import PercolatorProtocol
 
-public enum ClientError: Error, Equatable, Sendable {
-    case connectionClosed
-    case unexpectedResponse
-    case eventBufferOverflow
-    /// `sendInput` for a terminal this connection has no stream for.
-    case notSubscribed
-    /// The input queue is full; the daemon (or the link) is not keeping up.
-    case inputBackpressure
-}
-
-public enum TerminalEvent: Sendable, Equatable {
-    /// Contiguous, deduplicated bytes: replay first, then live.
-    case output(Data)
-    /// `.exited`, `.closed` and `.overflow` end the stream; `.inputDropped` does not. After `.inputDropped` the daemon
-    /// discards all further input to that terminal until the client resubscribes (or unsubscribes): resubscribe to recover.
-    case ended(TerminalNoticeKind)
-}
-
 /// Connection to `percolatord`: correlated request/response plus a stream of pushed events.
 public actor DaemonClient {
     private let connection: any FrameTransport
@@ -31,7 +13,7 @@ public actor DaemonClient {
     public var isClosed: Bool { closed }
     private let eventsContinuation: AsyncStream<SequencedEvent>.Continuation
     /// One conversation subscription. `watermark` is the seq of the last event the consumer has (the snapshot's, to begin with).
-    private struct AgentSubscription {
+    struct AgentSubscription {
         let continuation: AsyncStream<AgentStreamEvent>.Continuation
         let capacity: Int
         var watermark: UInt64
@@ -40,16 +22,16 @@ public actor DaemonClient {
     /// new subscription, so whatever arrives first is a replaced subscription's stale tail or is only meaningful relative
     /// to the snapshot's seq. The agent's confirmed subscription (if any) keeps receiving until this one is accepted:
     /// as its response is handled, not when `subscribe` resumes (#1136).
-    private struct PendingAgentSubscription {
+    struct PendingAgentSubscription {
         let requestID: UInt64
         let continuation: AsyncStream<AgentStreamEvent>.Continuation
         let capacity: Int
         var held: [AgentStreamEvent] = []
     }
-    private var agentStreams: [AgentID: AgentSubscription] = [:]
+    var agentStreams: [AgentID: AgentSubscription] = [:]
     /// One diff subscription. `revision` is the newest summary delivered; until the subscribe response is known (`confirmed`
     /// false) pushes are held (only the newest matters) because only the response says what they follow.
-    private struct DiffSubscription {
+    struct DiffSubscription {
         let continuation: AsyncStream<DiffSummary>.Continuation
         var revision: UInt64 = 0
         var confirmed = false
@@ -57,11 +39,11 @@ public actor DaemonClient {
     }
     /// One stream per session and scope (#1154): a window may follow a session's Session scope while another follows its
     /// Uncommitted one.
-    private struct DiffStreamKey: Hashable {
+    struct DiffStreamKey: Hashable {
         let session: SessionID
         let scope: DiffScope
     }
-    private var diffStreams: [DiffStreamKey: DiffSubscription] = [:]
+    var diffStreams: [DiffStreamKey: DiffSubscription] = [:]
     /// The one slot-queue subscription (`DaemonClient+Slots.swift`).
     var slotStream: SlotSubscription?
     /// `slots.follow` streams by job id (`DaemonClient+SlotTimeline.swift`).
@@ -87,10 +69,10 @@ public actor DaemonClient {
     var simulatorLaneEpochs: [UInt32: UInt32] = [:]
     /// Browser media lanes by stream id (`DaemonClient+BrowserMedia.swift`, #317); routed before simulator lanes.
     var browserMediaLanes: [UInt32: BrowserMediaLane] = [:]
-    private var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
+    var pendingAgentStreams: [AgentID: PendingAgentSubscription] = [:]
     /// One terminal output stream. Output is deduplicated by byte offset: `watermark` is the offset of the next byte
     /// the consumer needs. Until the subscribe response is known it is nil and everything is held.
-    private struct TerminalStreamState {
+    struct TerminalStreamState {
         enum Held {
             case chunk(offset: UInt64, bytes: Data)
             case notice(TerminalNoticeKind)
@@ -101,7 +83,7 @@ public actor DaemonClient {
         var held: [Held] = []
         var heldBytes = 0
     }
-    private var terminalStreams: [UInt32: TerminalStreamState] = [:]
+    var terminalStreams: [UInt32: TerminalStreamState] = [:]
     /// The stream input goes to: the newest one the daemon has confirmed (or the first one still pending).
     private var currentTerminalStream: [TerminalID: UInt32] = [:]
     private var nextStreamID: UInt32 = 1
@@ -820,13 +802,29 @@ public actor DaemonClient {
     /// No task holds the client across a suspension (reader and sender hold it weakly; the sender parks in `inputQueue`), and
     /// a pending request or gate wait keeps its caller (hence the client) alive, so none is left here: only the transport,
     /// tasks and the streams consumers may still iterate need ending (all idempotent after `close()`).
-    isolated deinit {
+    /// Plain, never `isolated` (#1093: queued onto a busy actor, the runtime's enqueue retain can outlive it -> abort).
+    /// Ends what `finishStreams` does (keep in step) but waiters: each waiter's task holds the client.
+    deinit {
         readerTask?.cancel()
         inputQueue.close()
         senderTask?.cancel()
         connection.cancel()
         eventsContinuation.finish()
-        finishStreams()
+        for subscription in diffStreams.values { subscription.continuation.finish() }
+        slotStream?.continuation.finish()
+        for subscription in slotTimelineStreams.values { subscription.continuation.finish() }
+        for subscription in filesStreams.values { subscription.continuation.finish() }
+        for continuation in fileWatchStreams.values { continuation.finish() }
+        for continuation in editorStreams.values { continuation.finish() }
+        for open in pendingEditorOpens.values { open.continuation.finish() }
+        for continuation in portsStreams.values { continuation.finish() }
+        for stream in simulatorFollowers.values.flatMap(\.streams.values) { stream.finish() }
+        notificationStream?.finish()
+        for lane in simulatorLanes.values { lane.finish() }
+        for lane in browserMediaLanes.values { lane.finish(.connectionLost) }
+        for stream in terminalStreams.values { stream.buffer.finish() }
+        for subscription in agentStreams.values { subscription.continuation.finish() }
+        for subscription in pendingAgentStreams.values { subscription.continuation.finish() }
     }
 
     func startReading() {
@@ -962,8 +960,8 @@ public actor DaemonClient {
         finishStreams()
     }
 
-    /// Ends every subscription stream. Synchronous, spawns nothing, captures nothing:
-    /// safe in `deinit`.
+    /// Ends every subscription stream. A new registry is ended here AND in `deinit` (nonisolated: it can't call this),
+    /// and gets a stream in `openOneStreamOfEachKind`.
     private func finishStreams() {
         let diffs = diffStreams.values
         diffStreams.removeAll()

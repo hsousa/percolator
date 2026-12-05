@@ -21,6 +21,17 @@ import PercolatorProtocol
         }
     }
 
+    /// True when `probe` (reading a stream to its end) returns within `seconds`.
+    private static func ends(_ probe: @escaping @Sendable () async -> Void, within seconds: Int = 5) async -> Bool {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self)
+        let reader = Task {
+            await probe()
+            continuation.finish()
+        }
+        defer { reader.cancel() }
+        return await ends(stream, within: seconds)
+    }
+
     /// A client on a unix socket whose peer accepts every terminal subscribe and reports input frames.
     private static func terminalClient() async throws -> (client: DaemonClient?, peer: TerminalPeer, cleanup: @Sendable () -> Void) {
         let path = "/tmp/percolator-deinit-\(UUID().uuidString.prefix(6).lowercased()).sock"
@@ -35,6 +46,43 @@ import PercolatorProtocol
             peer.cancelAll()
             try? FileManager.default.removeItem(atPath: path)
         })
+    }
+
+    /// #1093: an `isolated deinit` released while another thread runs the actor is queued onto it, and the runtime's
+    /// enqueue (priority escalation) holds a retain the queued deinit can outrun: `swift_defaultActor_destroy` then sees
+    /// a retain count of 2 and aborts. The deinit must run inline at the last release, never as a job on the actor.
+    @Test(.timeLimit(.minutes(1)))
+    func theLastReleaseDeinitsInlineWhileAnotherThreadRunsTheActor() async {
+        let (near, _) = LoopbackTransport.pair()
+        var client: DaemonClient? = await DaemonClient.open(transport: near)
+        let squatter = ExecutorSquatter(on: client!)
+        let holding = Task(priority: .low) { await squatter.hold() }
+        #expect(await waitFor { squatter.isHolding }, "the squatter never got the client's executor")
+        client = nil
+        let cancelledAtRelease = near.cancelCount >= 1
+        squatter.release()
+        await holding.value
+        #expect(cancelledAtRelease, "the dropped client's deinit was queued behind its busy actor")
+        #expect(await waitFor { near.cancelCount >= 1 })
+    }
+
+    /// The deinit ends every registry `finishStreams` does (it can't call it: nonisolated, #1093).
+    @Test(.timeLimit(.minutes(1)))
+    func droppingAClientEndsAStreamOfEveryKind() async {
+        let (near, _) = LoopbackTransport.pair()
+        var client: DaemonClient? = await DaemonClient.open(transport: near)
+        let host = TerminalClientTests.host
+        var probes = await client!.openOneStreamOfEachKind(
+            session: SessionID(host: host, local: "s"), agent: AgentID(host: host, local: "a"), terminal: TerminalClientTests.term)
+        let sink = RecordingFrameSink()
+        let simulatorLane = await client!.openSimulatorLane(streamID: 1, sink: sink, maxLongSide: 100, codecPrefs: [])
+        probes["simulatorLane"] = { for await _ in simulatorLane.states {} }
+        let browserLane = await client!.openBrowserMediaLane(streamID: 2, epoch: 1, sink: sink)
+        probes["browserLane"] = { for await _ in browserLane.states {} }
+        client = nil
+        for (kind, probe) in probes.sorted(by: { $0.key < $1.key }) {
+            #expect(await Self.ends(probe), "the dropped client left its \(kind) stream open")
+        }
     }
 
     @Test(.timeLimit(.minutes(1)))

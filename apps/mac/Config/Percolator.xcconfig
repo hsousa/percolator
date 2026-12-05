@@ -41,3 +41,6 @@ PERCOLATOR_MENU_BAR_NAME[config=Release] = Percolator Menu
 // Sparkle (`UpdatePolicy`): no updater without an https feed and a key, so Debug never runs one.
 PERCOLATOR_FEED_URL[config=Debug] =
 PERCOLATOR_FEED_URL[config=Release] = https:/$()/percolator.updates.butitworks.com/appcast.xml
+// Beta updates (#1274, ADR 0041, `UpdateChannel`): baked forever like the feed; the redirect answers it.
+PERCOLATOR_BETA_FEED_URL[config=Debug] =
+PERCOLATOR_BETA_FEED_URL[config=Release] = https:/$()/percolator.updates.butitworks.com/beta/appcast.xml

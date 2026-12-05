@@ -7,6 +7,9 @@ import SwiftUI
 /// Mac's Full Disk Access notice while its daemon lacks it (#964).
 struct GeneralPane: View {
     @Environment(AppModel.self) private var app
+    /// Absent in previews; offers betas only in a build with an updater and a beta feed (#1274).
+    @Environment(Updater.self) private var updater: Updater?
+    @AppStorage(UpdateChannel.storageKey) private var receivesBetaUpdates = false
     @AppStorage(ProviderBadgeMode.storageKey) private var providerBadgeMode = ProviderBadgeMode.default.rawValue
     @AppStorage(LinkOpenMode.storageKey) private var linkOpenMode = LinkOpenMode.default.rawValue
     @AppStorage(TerminalFontSetting.familyKey) private var terminalFontFamily = ""
@@ -82,9 +85,23 @@ struct GeneralPane: View {
         }
     }
 
+    private func betaUpdatesSection(_ updater: Updater) -> some View {
+        Section {
+            Toggle("Get beta updates", isOn: $receivesBetaUpdates)
+                .accessibilityIdentifier("settings-beta-updates")
+                .onChange(of: receivesBetaUpdates) { updater.betaChannelChanged() }
+        } footer: {
+            Text("""
+                Beta builds of the next version, before its release. Turning this off keeps the beta you have until \
+                the release that follows it. This setting stays on this Mac.
+                """)
+        }
+    }
+
     var body: some View {
         Form {
             if let notice = fullDiskAccessNotice { fullDiskAccessSection(notice) }
+            if let updater, updater.offersBetaUpdates { betaUpdatesSection(updater) }
             Section {
                 Picker("Provider badge", selection: mode) {
                     Text("Always").tag(ProviderBadgeMode.always.rawValue)

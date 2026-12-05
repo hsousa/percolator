@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Print a platform's compiled release notes. Public (default): NEW and FIXED sections only, trailing issue refs
-# stripped. With "private": the whole file as stored.
+# stripped. With "private": the whole file as stored. A beta (YY.N-beta.K, #1274) reads its snapshot in <platform>/beta/.
 #
 # Usage: scripts/release-notes/read.sh <platform> <version> [private]
 set -euo pipefail
@@ -13,9 +13,9 @@ source "$here/lib.sh"
 platform=$1 version=$2 mode=${3:-}
 [[ -z "$mode" || "$mode" == private ]] || die "third argument must be 'private', got '$mode'"
 require_platform "$platform"
-require_version "$version"
+require_any_version "$version"
 
-file="$notes_dir/$platform/$version.md"
+file=$(notes_path "$platform" "$version")
 [[ -f "$file" ]] || die "no release notes for $platform $version at $file"
 
 if [[ "$mode" == private ]]; then

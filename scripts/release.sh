@@ -25,6 +25,10 @@
 #                                            committed or built; a tagged version is left for a re-run to resume
 #   scripts/release.sh mac|ios|all --status   read-only: `::state <app> <version> <stage> [detail]` per app, stage
 #                                            nothing|pending|notes-waiting|committed|tagged|built|pushed|drafted|released
+#   scripts/release.sh mac|ios|all --beta     a beta YY.N-beta.K of the next version (#1274, ADR 0041; docs/releasing.md
+#                                            Betas): a prerelease, TestFlight group Beta, notes = every pending line
+#   scripts/release.sh mac|ios|all --promote|--no-promote  a final of a version with betas (one of them required):
+#                                            ship the newest beta's build (tagged on its commit) or build afresh
 # For an agent (/ptr:release, #1273), stdout carries `::phase <id> start|waiting|progress|done|failed [detail]` lines:
 # a CI wait announces its run URL and ETA, then a line per minute's poll; a long wait (notarization, App Store Connect)
 # a heartbeat every PERCOLATOR_RELEASE_HEARTBEAT seconds (60); a failure `::phase <id> failed exit=<n>`.
@@ -34,8 +38,9 @@
 # Every tool is overridable by env (XCODEBUILD, CODESIGN, XCRUN, DITTO, HDIUTIL, SPCTL, SECURITY, PLISTBUDDY, CURL,
 # GIT, GH, ASC, JQ, SPARKLE_BIN, DSYMS = scripts/dsyms, WEBSITE = scripts/website.sh), as are PERCOLATOR_RELEASE_ROOT,
 # PERCOLATOR_RELEASE_YEAR, PERCOLATOR_RELEASE_REPO, PERCOLATOR_NOTARY_PROFILE,
-# PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID}, PERCOLATOR_TESTFLIGHT_GROUP, PERCOLATOR_RELEASE_NOW (epoch
-# seconds), PERCOLATOR_RELEASE_SLEEP, PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and
+# PERCOLATOR_ASC_{PROFILE,KEY_ID,ISSUER_ID,KEY_PATH,APP_ID}, PERCOLATOR_TESTFLIGHT_{GROUP,BETA_GROUP},
+# PERCOLATOR_{FEED,BETA_FEED}_URL, PERCOLATOR_RELEASE_NOW (epoch seconds), PERCOLATOR_RELEASE_SLEEP,
+# PERCOLATOR_RELEASE_ATTEMPTS, PERCOLATOR_RELEASE_CI_POLLS and
 # PERCOLATOR_RELEASE_ASC_POLLS, PERCOLATOR_RELEASE_HEARTBEAT (scripts/tests/test-release.sh runs it against stubs).
 set -euo pipefail
 export NO_COLOR=1
@@ -46,6 +51,8 @@ profile=${PERCOLATOR_NOTARY_PROFILE:-percolator-notary}
 repo=${PERCOLATOR_RELEASE_REPO:-hsousa/percolator}
 # Baked into every build, never changes: a redirect rule sends it to the latest GitHub Release's asset.
 feed=${PERCOLATOR_FEED_URL:-https://percolator.updates.butitworks.com/appcast.xml}
+# The beta feed (#1274, ADR 0041), baked too: the redirect sends it to the newest mac/* release's, prereleases included.
+beta_feed=${PERCOLATOR_BETA_FEED_URL:-https://percolator.updates.butitworks.com/beta/appcast.xml}
 ci_workflow=${PERCOLATOR_CI_WORKFLOW:-CI}
 ci_polls=${PERCOLATOR_RELEASE_CI_POLLS:-40}
 now=${PERCOLATOR_RELEASE_NOW:-$(date +%s)}
@@ -107,9 +114,11 @@ heartbeat() { # heartbeat <phase id> <command...>: runs it; while it runs, a pro
   wait "$ticker" 2> /dev/null || true
   return "$code"
 }
-usage() { sed -n '2,39s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,45s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
 
 platform= version= versions=() dry_run=0 notes_approved=0 website=1 ci_waived= with= preflight_only=0 status_only=0
+beta=0 promote=
+promoting=0 newest_beta_tag= beta_version= beta_commit= beta_release_id= # (a promotion's: set by the preflight or resume)
 while (($#)); do
   case "$1" in
     --version) [[ $# -ge 2 ]] || die "--version needs a value"; version=$2; versions+=("$2"); shift ;;
@@ -122,6 +131,9 @@ while (($#)); do
     --no-website) website=0 ;;
     --preflight-only) preflight_only=1 ;;
     --status) status_only=1 ;;
+    --beta) beta=1 ;;
+    --promote) promote=1 ;;
+    --no-promote) promote=0 ;;
     -h | --help) usage; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z "$platform" ]] || die "unexpected argument $1 (the version is --version <v>)"; platform=$1 ;;
@@ -137,6 +149,7 @@ case "$platform" in
   *) die "unknown app '$platform' (mac, ios, all)" ;;
 esac
 ((!preflight_only || !dry_run)) || die "--preflight-only runs the gates alone; --dry-run builds too: pick one"
+((!beta)) || [[ -z "$promote" ]] || die "--promote and --no-promote are for a final release, not --beta"
 version_config_rel=apps/$platform/Config/Project.xcconfig
 other_config_rel=apps/$other/Config/Project.xcconfig
 # --with <other>=<v> (from `all`): the release commit also releases the other app at <v>, its notes waiting beside ours.
@@ -158,6 +171,29 @@ source "$here/github-release.sh"
 
 g() { "$GIT" -C "$root" "$@"; }
 short() { g rev-parse --short "$1"; }
+# Betas (#1274, ADR 0041): YY.N-beta.K, a prerelease of YY.N; the release of YY.N outranks all of them.
+is_stable() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)*$ ]]; }
+is_beta() { [[ "$1" =~ ^[0-9]+(\.[0-9]+)*-beta\.[0-9]+$ ]]; }
+release_gt() { # release_gt <a> <b>: a > b, each YY.N[.P] or YY.N-beta.K
+  local a=${1%%-beta.*} b=${2%%-beta.*} ak= bk=
+  [[ "$1" != *-beta.* ]] || ak=${1##*-beta.}
+  [[ "$2" != *-beta.* ]] || bk=${2##*-beta.}
+  version_gt "$a" "$b" && return 0
+  version_gt "$b" "$a" && return 1
+  [[ -n "$bk" ]] || return 1 # (b is the release: nothing of its version outranks it)
+  [[ -z "$ak" ]] || ((10#$ak > 10#$bk))
+}
+display_of() { # display_of <version>: "26.3 beta 2" for a beta, the version itself otherwise
+  if [[ "$1" == *-beta.* ]]; then echo "${1%%-beta.*} beta ${1##*-beta.}"; else echo "$1"; fi
+}
+newest_beta() { # newest_beta <platform> <YY.N>: its highest beta tag of that version, nothing when none
+  local t k best= bk=0
+  while IFS= read -r t; do
+    k=${t#"$1/$2-beta."}
+    [[ "$k" =~ ^[0-9]+$ ]] && ((10#$k > bk)) && { bk=$((10#$k)); best=$t; }
+  done <<< "$(g tag --list "$1/$2-beta.*")"
+  echo "$best"
+}
 version_gt() { # version_gt <a> <b>: a > b, comparing dotted numbers component by component
   local -a x y
   local i n a b
@@ -199,15 +235,29 @@ pending_for() { # pending_for <platform>: the fragments (repo paths, one per lin
   done
   shopt -u nullglob
 }
-waiting_version() { # waiting_version <platform>: the version of its compiled notes waiting for review (untracked)
+waiting_version() { # waiting_version <platform> [beta]: the version of its compiled notes (a beta's snapshot with
+  # "beta") waiting for review (untracked); with $beta set, a beta's
+  local dir=
+  [[ "${2:-}" != beta ]] && ((!beta)) || dir=beta/
   g status --porcelain --untracked-files=all -- "release-notes/$1" |
-    sed -n "s|^?? release-notes/$1/\([0-9][0-9.]*\)\.md\$|\1|p" | head -1
+    sed -n "s|^?? release-notes/$1/$dir\([0-9][0-9.]*\(-beta\.[0-9][0-9]*\)\{0,1\}\)\.md\$|\1|p" | head -1
 }
 head_releases() { # head_releases <platform>: HEAD is its release commit (tagged, or a combined one: see adds_notes)
   local o=mac
   [[ -n "$(g tag --points-at HEAD --list "$1/*")" ]] && return 0
   [[ "$1" != mac ]] || o=ios
-  adds_notes "$1" "release-notes/$1/" "$o"
+  adds_notes "$1" "release-notes/$1/" "$o" || promoted_half "$1"
+}
+promoted_at_head() { # promoted_at_head <platform>: the version whose notes HEAD, a promotion's notes commit (#1274), adds
+  g log -1 --format=%b HEAD | grep -q '^Promoted: ' || return 0
+  g diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD -- "release-notes/$1/" |
+    sed -n "s|^release-notes/$1/\([0-9][0-9.]*\)\.md\$|\1|p" | head -1
+}
+promoted_half() { # promoted_half <platform>: HEAD is a promotion's notes commit adding the platform's notes, its tag
+  # still missing (`all --promote` stopped after the Mac)
+  local v
+  v=$(promoted_at_head "$1")
+  [[ -n "$v" ]] && ! g rev-parse -q --verify "refs/tags/$1/$v" > /dev/null
 }
 adds_notes() { # adds_notes <platform> <notes path> <other>: HEAD, tagged <other>/*, adds the platform's notes there
   [[ -n "$(g tag --points-at HEAD --list "$3/*")" ]] && g rev-parse -q --verify HEAD^ > /dev/null &&
@@ -221,21 +271,40 @@ release_all() {
   local entry p v mac_version= ios_version= included=() waiting=() args=() common=() code answer again
   for entry in ${versions[@]+"${versions[@]}"}; do
     case "$entry" in
-      mac=* | ios=*) v=${entry#*=}; require_version "$v"; if [[ "$entry" == mac=* ]]; then mac_version=$v; else ios_version=$v; fi ;;
+      mac=* | ios=*) v=${entry#*=}; if ((beta)); then require_beta_version "$v"; else require_version "$v"; fi; if [[ "$entry" == mac=* ]]; then mac_version=$v; else ios_version=$v; fi ;;
       *) die "all takes a version per app: --version mac=<v> --version ios=<v> (got '$entry')" ;;
     esac
     again+=" --version $entry"
   done
   [[ -z "$with" ]] || die "--with is for one app (all passes it)"
   for p in mac ios; do
-    if [[ -n "$(pending_for "$p")" || -n "$(waiting_version "$p")" ]] || head_releases "$p"; then included+=("$p"); else
+    # (HEAD a promotion's notes commit: that app's release is that version, its tag on the beta's commit, so resuming
+    # it needs the version; the lines added after the beta stay pending for the next one)
+    v=$(promoted_at_head "$p")
+    if [[ -n "$v" ]]; then
+      if [[ "$p" == mac ]]; then mac_version=${mac_version:-$v}; else ios_version=${ios_version:-$v}; fi
+    fi
+    if [[ -n "$v" || -n "$(pending_for "$p")" || -n "$(waiting_version "$p")" ]] || head_releases "$p"; then included+=("$p"); else
       echo "$p: nothing pending, skipped"
     fi
   done
   ((${#included[@]})) || die "nothing to release: no app has pending or waiting notes, or an unfinished release at HEAD"
+  if [[ "$promote" == 1 ]]; then # (one notes commit promotes both; a fresh build of the other needs its own commit)
+    for p in "${included[@]}"; do
+      if [[ "$p" == mac ]]; then v=$mac_version; else v=$ios_version; fi
+      [[ -n "$v" ]] || v=$("$here/release-version.sh" "$p") || die "can't work out the next version"
+      g rev-parse -q --verify "refs/tags/$p/$v" > /dev/null || [[ -n "$(newest_beta "$p" "$v")" ]] ||
+        die "all --promote: $p has no beta of $v to promote; release the apps one at a time (the one with a beta: scripts/release.sh <app> --promote)"
+    done
+  fi
   ((dry_run == 0)) || common+=(--dry-run)
   ((preflight_only == 0)) || common+=(--preflight-only)
   [[ -z "$ci_waived" ]] || common+=(--ci-waived "$ci_waived")
+  ((!beta)) || common+=(--beta)
+  case "$promote" in 1) common+=(--promote) ;; 0) common+=(--no-promote) ;; esac
+  [[ -z "$promote" ]] || again+=" --$( ((promote)) || echo no-)promote"
+  ((!beta)) || again+=" --beta"
+  waiting_rel() { if ((beta)); then echo "release-notes/$1/beta/$(waiting_version "$1").md"; else echo "release-notes/$1/$(waiting_version "$1").md"; fi; }
   version_of() { if [[ "$1" == mac ]]; then echo "$mac_version"; else echo "$ios_version"; fi; }
   run_app() { # run_app <platform> [args...]: this script for one app; sets code
     local p=$1; shift
@@ -260,13 +329,13 @@ release_all() {
     ((${#waiting[@]})) || exit 0
     echo
     echo "The notes wait for the person's OK (uncommitted; edits allowed):"
-    for p in "${waiting[@]}"; do echo "  release-notes/$p/$(waiting_version "$p").md"; done
+    for p in "${waiting[@]}"; do echo "  $(waiting_rel "$p")"; done
     if [[ -t 0 ]]; then
       answer=
       read -r -p "Edit them if needed, then type ok to freeze them and release (anything else stops): " answer || true
       [[ "$answer" == ok ]] || { echo "Stopped; the compiled notes stay for the next run."; exit 3; }
     else
-      for p in "${waiting[@]}"; do phase notes waiting "release-notes/$p/$(waiting_version "$p").md"; done
+      for p in "${waiting[@]}"; do phase notes waiting "$(waiting_rel "$p")"; done
       echo "Then run:"
       echo "  scripts/release.sh all$again --notes-approved"
       echo "To drop them: git checkout -- release-notes && git clean -fd release-notes"
@@ -289,18 +358,22 @@ release_all() {
 # build/release; built; pushed; drafted), else compiled notes waiting for the OK, a combined release commit at HEAD
 # its tag still missing (committed), pending fragments (the next version), or nothing left (released, its URL).
 release_status() {
-  local p t v found work_dir verified fragments count stage
+  local p t b c v found work_dir verified fragments count stage
   g fetch -q --tags origin main 2> /dev/null || echo "warning: can't fetch origin; reading local tags only" >&2
   for p in mac ios; do
     [[ "$platform" == all || "$platform" == "$p" ]] || continue
     t=$(newest_tag "$p") stage=
-    if [[ -n "$t" ]]; then
+    b=$(newest_beta "$p" "$("$here/release-version.sh" "$p")") # (a beta of the next version: an unfinished one, or
+    for c in "$t" "$b"; do                                      # the build a final may promote; after the stable one)
+      [[ -n "$c" ]] || continue
+      t=$c
       v=${t#"$p/"}
       found=$(gh_releases_tagged "$repo" "$t") || die "can't list the releases of $repo (gh auth status?)"
       work_dir="$release_root/$v"
       [[ "$p" == mac ]] || work_dir="$release_root/ios-$v"
       verified=$work_dir/assets.sha256 # (what resume checks before it trusts the build)
       [[ "$p" == mac ]] || verified=$work_dir/PercolatorCompanion.xcarchive/Info.plist
+      [[ ! -f "$work_dir/promoted" || "$p" == mac ]] || verified=$work_dir/promoted
       if [[ -z "$found" ]]; then
         if [[ -n "$(g ls-remote --tags origin "refs/tags/$t" 2> /dev/null)" ]]; then stage=pushed
         elif [[ -f "$work_dir/built" && "$(cat "$work_dir/built")" == "$(g rev-parse "$t^{commit}")" &&
@@ -309,19 +382,23 @@ release_status() {
         fi
       elif [[ "$found" == *true* ]]; then stage=drafted
       fi
-      if [[ -n "$stage" ]]; then echo "::state $p $v $stage"; continue; fi
-    fi
+      [[ -z "$stage" ]] || break
+    done
+    if [[ -n "$stage" ]]; then echo "::state $p $v $stage"; continue; fi
     v=$(waiting_version "$p")
     if [[ -n "$v" ]]; then echo "::state $p $v notes-waiting release-notes/$p/$v.md"; continue; fi
+    v=$(waiting_version "$p" beta)
+    if [[ -n "$v" ]]; then echo "::state $p $v notes-waiting release-notes/$p/beta/$v.md"; continue; fi
     if [[ -z "$(g tag --points-at HEAD --list "$p/*")" ]] && head_releases "$p"; then
-      v=$(g show "HEAD:apps/$p/Config/Project.xcconfig" | sed -n 's/^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*//p' | head -1)
-      echo "::state $p $v committed"; continue
+      # (the notes file the commit adds names the version: a beta's MARKETING_VERSION is its YY.N)
+      v=$(g diff-tree --no-commit-id --name-only -r --diff-filter=A HEAD -- "release-notes/$p/" | sed -n 's|.*/\([^/]*\)\.md$|\1|p' | head -1)
+      echo "::state $p $v committed$(promoted_half "$p" && echo ' promote')"; continue
     fi
     fragments=$(pending_for "$p") || exit 1 # (it named the bad fragment)
     count=$(grep -c . <<< "$fragments" || true)
     if ((count > 0)); then
       v=$("$here/release-version.sh" "$p") || die "can't work out the next version"
-      echo "::state $p $v pending $count fragment$( ((count == 1)) || echo s)"
+      echo "::state $p $v pending $count fragment$( ((count == 1)) || echo s)${b:+ beta=${b#"$p/"}}"
     elif [[ -n "$t" ]]; then
       echo "::state $p ${t#"$p/"} released https://github.com/$repo/releases/tag/$t"
     else
@@ -395,8 +472,10 @@ publish_release() {
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -z "$found" ]]; then
     # Never retried blindly: a create that failed after GitHub made it would leave two drafts.
-    "$GH" release create "$tag" --repo "$repo" --draft --verify-tag --title "Percolator $version" \
-      --notes-file "$work/release-notes.md" > /dev/null || echo "warning: creating the draft failed; checking whether it exists" >&2
+    # A beta is a prerelease (#1274): never latest, so the feed, Percolator.dmg and /releases/latest stay stable.
+    "$GH" release create "$tag" --repo "$repo" --draft --verify-tag --title "Percolator $display" \
+      $( ((!beta)) || echo --prerelease) --notes-file "$work/release-notes.md" > /dev/null ||
+      echo "warning: creating the draft failed; checking whether it exists" >&2
     # GitHub's release list shows a new draft only after a few seconds.
     for ((try = 1; try <= gh_attempts; try++)); do
       found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo"
@@ -412,8 +491,20 @@ publish_release() {
   gh_upload_assets "$repo" "$tag" "$id" "$work/assets" "$work/assets.sha256" || die "the upload isn't complete; re-run to send what's missing"
   if [[ "$draft" == true ]]; then
     step publish "Publishing $tag"
-    gh_retry "$GH" api -X PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest=true > /dev/null ||
-      die "publishing $tag failed; re-run to retry"
+    gh_retry "$GH" api -X PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest="$( ((beta)) && echo false || echo true)" \
+      > /dev/null || die "publishing $tag failed; re-run to retry"
+  fi
+  if ((beta)); then
+    latest=$(gh_retry "$GH" api "repos/$repo/releases/latest" --jq .tag_name 2> /dev/null) || latest=
+    [[ "$latest" != "$tag" ]] || die "the beta $tag is the latest release of $repo: make the last stable one latest (gh release edit <tag> --latest)"
+    echo
+    echo "Published Percolator $display (prerelease):"
+    echo "  release   https://github.com/$repo/releases/tag/$tag"
+    echo "  appcast   $beta_feed (opted-in installs)"
+    echo "Skipped the website (a beta)"
+    phase website skipped
+    phase release done "https://github.com/$repo/releases/tag/$tag"
+    return
   fi
   latest=$(gh_retry "$GH" api "repos/$repo/releases/latest" --jq .tag_name) || die "can't read the latest release of $repo"
   [[ "$latest" == "$tag" ]] || die "published, but the latest release of $repo is '$latest', not $tag (gh release edit $tag --latest)"
@@ -473,7 +564,7 @@ check_ios_archive() {
   local info="$archive/Info.plist" value
   [[ -f "$info" ]] || die "no archive at $archive"
   value=$("$PLISTBUDDY" -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$info" 2> /dev/null || true)
-  [[ "$value" == "$version" ]] || die "the archive's CFBundleShortVersionString is '$value', expected $version"
+  [[ "$value" == "$marketing" ]] || die "the archive's CFBundleShortVersionString is '$value', expected $marketing"
   value=$("$PLISTBUDDY" -c 'Print :ApplicationProperties:CFBundleVersion' "$info" 2> /dev/null || true)
   [[ "$value" == "$build" ]] || die "the archive's CFBundleVersion is '$value', expected $build"
 }
@@ -520,7 +611,8 @@ archive_digest() { # the archive's files and contents, one digest: a re-run uplo
 }
 what_to_test() { # the public notes as TestFlight shows them: plain text, section names for headings, <= 4000 characters
   local text
-  text=$(sed -e 's/^## NEW$/New/' -e 's/^## FIXED$/Fixed/' -e 's/^## //' <<< "${public_notes:-Percolator $version}")
+  text=$(sed -e 's/^## NEW$/New/' -e 's/^## FIXED$/Fixed/' -e 's/^## NEW SINCE BETA \([0-9]*\)$/New since beta \1/' \
+    -e 's/^## //' <<< "${public_notes:-Percolator $display}")
   if ((${#text} > 4000)); then text="${text:0:3997}…"; fi
   printf '%s' "$text"
 }
@@ -531,6 +623,7 @@ publish_ios() {
   local output try build_id existing notes in_group found
   step testflight.upload "Uploading build $build to App Store Connect"
   for ((try = 1; ; try++)); do
+    if ((promoting)); then echo "Build $build is on TestFlight already ($newest_beta_tag's)"; break; fi
     if output=$(heartbeat testflight.upload "$XCODEBUILD" -exportArchive -archivePath "$archive" \
       -exportPath "$work/upload" -exportOptionsPlist "$work/UploadOptions.plist" "${asc_auth[@]}" 2>&1); then
       break
@@ -587,13 +680,103 @@ publish_ios() {
   step github "GitHub Release $tag (not latest: the Mac's feed follows latest)"
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -z "$found" ]]; then
-    "$GH" release create "$tag" --repo "$repo" --verify-tag --latest=false --title "Percolator $version for iOS" \
-      --notes-file "$work/release-notes.md" > /dev/null || die "creating the GitHub Release $tag failed; re-run to retry"
+    "$GH" release create "$tag" --repo "$repo" --verify-tag --latest=false --title "Percolator $display for iOS" \
+      $( ((!beta)) || echo --prerelease) --notes-file "$work/release-notes.md" > /dev/null ||
+      die "creating the GitHub Release $tag failed; re-run to retry"
   fi
   echo
-  echo "Released Percolator $version ($build) for iOS: in TestFlight group $testflight_group, waiting for Beta App Review"
+  echo "Released Percolator $display ($build) for iOS: in TestFlight group $testflight_group, waiting for Beta App Review"
   echo "  release   https://github.com/$repo/releases/tag/$tag"
   phase release done "https://github.com/$repo/releases/tag/$tag"
+}
+
+stage() { ln -f "$1" "$2" 2> /dev/null || cp -f "$1" "$2"; } # (a copy across volumes)
+# Appcast: this release's item only, its enclosure at this release's download URL (the redirect serves the latest
+# release's appcast.xml, so any older install updates straight to it).
+# The earlier releases' zips sit beside this one: generate_appcast makes a delta from each (its delta enclosures at the
+# same prefix: the deltas are assets of this release). Only the files the manifest names are uploaded.
+make_appcast() { # make_appcast: $updates/appcast.xml (+ deltas) for $updates/Percolator-$version.zip
+  step appcast "Making the appcast"
+  for name in ${delta_sources[@]+"${delta_sources[@]}"}; do stage "$archives/$name" "$updates/$name"; done
+  appcast_args=(--download-url-prefix "https://github.com/$repo/releases/download/$tag/" --maximum-versions 1
+    --maximum-deltas "$delta_count")
+  if [[ -n "$public_notes" ]]; then
+    printf '%s\n' "$public_notes" > "$updates/Percolator-$version.md"
+    appcast_args+=(--embed-release-notes)
+  fi
+  # The EdDSA key goes to generate_appcast as a file: the Keychain item trusts generate_keys (it made it), so exporting
+  # asks nothing, while generate_appcast's own Keychain read prompts for the login password and an unattended release
+  # hangs there. A folder only this user can read, removed right after (and on any exit, on_exit).
+  key_dir=$(mktemp -d "${TMPDIR:-/tmp}/percolator-release-key.XXXXXX") || die "can't make a folder for the EdDSA key"
+  chmod 700 "$key_dir"
+  "$SPARKLE_BIN/generate_keys" -x "$key_dir/ed25519" > /dev/null ||
+    die "generate_keys can't export the EdDSA key from the login Keychain"
+  appcast_args+=(--ed-key-file "$key_dir/ed25519")
+  "$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates" || die "generate_appcast failed"
+  rm -rf "$key_dir"; key_dir=
+  [[ -f "$updates/appcast.xml" ]] || die "generate_appcast made no appcast.xml"
+  # A beta's item says so where Sparkle shows the version (ADR 0041: the build itself says $marketing, so it can be
+  # promoted). The feed isn't signed (no SURequireSignedFeed), so the edit needs no new signature.
+  if ((beta)); then
+    short="<sparkle:shortVersionString>$marketing</sparkle:shortVersionString>"
+    [[ "$(grep -c -F "$short" "$updates/appcast.xml")" == 1 ]] || die "the appcast has no single $short to label as $display"
+    sed -i '' "s|$short|<sparkle:shortVersionString>$display</sparkle:shortVersionString>|" "$updates/appcast.xml"
+  fi
+  deltas=$(cd "$updates" && find . -maxdepth 1 -type f -name '*.delta' | sed 's|^\./||' | LC_ALL=C sort)
+  echo "Deltas: $(grep -c . <<< "$deltas" || true) (from ${#delta_sources[@]} earlier releases)"
+}
+
+check_sparkle_key() { # Sparkle's tools are there, and the Keychain's EdDSA key is the xcconfig's
+  local tool keychain_key
+  for tool in generate_appcast generate_keys; do
+    [[ -x "$SPARKLE_BIN/$tool" ]] || die "no $tool in $SPARKLE_BIN"
+  done
+  keychain_key=$("$SPARKLE_BIN/generate_keys" -p) || die "generate_keys -p can't read the EdDSA key from the login Keychain"
+  keychain_key=$(tr -d " \t\r\n" <<< "$keychain_key")
+  [[ "$keychain_key" == "$public_key" ]] ||
+    die "the Keychain's EdDSA public key is '$keychain_key', but Percolator.xcconfig's PERCOLATOR_SU_PUBLIC_KEY is $public_key"
+}
+# promote_mac (#1274): the beta's verified zip and DMG (its local build, else downloaded from its prerelease and
+# checked against GitHub's digest) become this release's; a stable appcast item from the same zip, deltas from the
+# earlier releases; the dSYMs stay on the beta's release (scripts/dsyms fetch finds them there).
+promote_mac() {
+  local src="$release_root/$beta_version" name from state digest
+  step promote "Taking $newest_beta_tag's build" # (Sparkle's tools and key: checked in the preflight)
+  mkdir -p "$work/beta"
+  for name in "Percolator-$beta_version.zip" "Percolator-$beta_version.dmg"; do
+    from="$src/assets/$name"
+    if [[ -f "$src/built" && "$(cat "$src/built")" == "$beta_commit" && -f "$from" ]] &&
+      grep -q -x -F "$(gh_sha256 "$from") $name" "$src/assets.sha256" 2> /dev/null; then
+      stage "$from" "$work/beta/$name"
+      echo "  $name: the verified local build"
+      continue
+    fi
+    state= digest=
+    read -r _ state digest <<< "$(gh_release_assets "$repo" "$beta_release_id" | awk -v n="$name" '$1 == n' | head -1)" || true
+    [[ "$state" == uploaded && "$digest" == sha256:* ]] || die "$newest_beta_tag has no complete $name with a digest"
+    gh_retry "$GH" release download "$newest_beta_tag" --repo "$repo" --pattern "$name" --dir "$work/beta" --clobber > /dev/null ||
+      die "downloading $name from $newest_beta_tag failed; re-run to retry"
+    [[ "sha256:$(gh_sha256 "$work/beta/$name")" == "$digest" ]] || die "the downloaded $name isn't $newest_beta_tag's ($digest)"
+    echo "  $name: downloaded from $newest_beta_tag"
+  done
+  zip="$updates/Percolator-$version.zip"
+  dmg="$work/Percolator-$version.dmg"
+  stage "$work/beta/Percolator-$beta_version.zip" "$zip"
+  stage "$work/beta/Percolator-$beta_version.dmg" "$dmg"
+  make_appcast
+  assets="$work/assets"
+  mkdir -p "$assets"
+  stage "$zip" "$assets/Percolator-$version.zip"
+  stage "$dmg" "$assets/Percolator-$version.dmg"
+  stage "$dmg" "$assets/Percolator.dmg"
+  stage "$updates/appcast.xml" "$assets/appcast.xml"
+  while IFS= read -r name; do [[ -z "$name" ]] || stage "$updates/$name" "$assets/$name"; done <<< "$deltas"
+  {
+    printf '%s\n' "Percolator-$version.zip" "Percolator-$version.dmg" Percolator.dmg appcast.xml
+    [[ -z "$deltas" ]] || printf '%s\n' "$deltas"
+  } | while IFS= read -r name; do
+    echo "$(gh_sha256 "$assets/$name") $name"
+  done > "$work/assets.sha256"
 }
 
 # resume: the tag exists. Push and publish what its build verified; never rebuild.
@@ -603,27 +786,36 @@ resume() {
   phase resume start
   release_commit=$(g rev-parse "$tag^{commit}")
   base=$(g rev-parse "$release_commit^")
+  local built_commit=$release_commit
+  if [[ -f "$work/promoted" ]]; then # (a promotion: the tag is on the beta's commit, main gets the notes commit)
+    promoting=1
+    read -r release_commit newest_beta_tag < "$work/promoted"
+    base=$(g rev-parse "$release_commit^")
+  fi
   command -v "$GH" > /dev/null || die "$GH not found"
   found=$(gh_releases_tagged "$repo" "$tag") || die "can't list the releases of $repo (gh auth status?)"
   if [[ -n "$found" && "$found" != *true* && "$(grep -c . <<< "$found")" == 1 ]]; then
-    if [[ "$platform" == ios ]]; then echo "Percolator $version for iOS is already released: https://github.com/$repo/releases/tag/$tag"; else
-      echo "Percolator $version is already published: https://github.com/$repo/releases/tag/$tag"
+    if [[ "$platform" == ios ]]; then echo "Percolator $display for iOS is already released: https://github.com/$repo/releases/tag/$tag"; else
+      echo "Percolator $display is already published: https://github.com/$repo/releases/tag/$tag"
     fi
     phase release done "https://github.com/$repo/releases/tag/$tag"
     exit 0
   fi
   local verified=$work/assets.sha256
   [[ "$platform" == mac ]] || verified=$archive/Info.plist
-  [[ -f "$work/built" && "$(cat "$work/built")" == "$release_commit" && -e "$verified" ]] ||
+  [[ "$platform" == mac ]] || ((!promoting)) || verified=$work/promoted
+  [[ -f "$work/built" && "$(cat "$work/built")" == "$built_commit" && -e "$verified" ]] ||
     die "the tag $tag exists, but $work holds no verified build of it, and publishing never rebuilds. If it isn't" \
       "pushed, drop it (git tag -d $tag, and git reset --hard $tag^ when HEAD is its release commit) and release again"
   if [[ "$platform" == ios ]]; then
     for tool in "$ASC" "$JQ" "$XCODEBUILD" "$PLISTBUDDY"; do command -v "$tool" > /dev/null || die "$tool not found"; done
     [[ -f "$asc_key_path" ]] || die "no App Store Connect API key at $asc_key_path (docs/releasing.md iOS)"
-    build=$(g rev-list --count "$release_commit")
-    check_ios_archive
-    [[ -f "$work/archive.sha256" && "$(archive_digest)" == "$(cat "$work/archive.sha256")" ]] ||
-      die "$archive isn't the archive the build verified; release a new version"
+    build=$(g rev-list --count "$built_commit")
+    if ((!promoting)); then
+      check_ios_archive
+      [[ -f "$work/archive.sha256" && "$(archive_digest)" == "$(cat "$work/archive.sha256")" ]] ||
+        die "$archive isn't the archive the build verified; release a new version"
+    fi
     public_notes=$("$here/release-notes/read.sh" ios "$version") || die "can't read the release notes for ios $version"
   else
     while read -r sha name; do
@@ -632,7 +824,7 @@ resume() {
         die "$work/assets/$name isn't the file the build verified; release a new version"
     done < "$work/assets.sha256"
   fi
-  echo "Resuming Percolator $version$for_app: built and verified at $(short "$release_commit")"
+  echo "Resuming Percolator $display$for_app: built and verified at $(short "$built_commit")"
   if [[ -z "$(g ls-remote --tags origin "refs/tags/$tag" 2> /dev/null)" ]]; then
     g fetch -q origin main || die "can't fetch origin main"
     # (origin/main at the release commit: another app's run of the same commit pushed it, #1245.)
@@ -650,22 +842,41 @@ resume() {
 # Which version: a tagged HEAD resumes its release (the highest version tagged there); else the next one, counting
 # origin's tags too.
 g fetch -q --tags origin main || die "can't fetch origin main"
+if [[ -n "$version" ]] && is_beta "$version"; then beta=1; fi # (--version 26.3-beta.2 is a beta)
+((!beta)) || [[ -z "$promote" ]] || die "--promote and --no-promote are for a final release, not a beta ($version)"
 if [[ -z "$version" ]]; then
   at_head=
   while IFS= read -r t; do
-    [[ "${t#"$platform/"}" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-    if [[ -z "$at_head" ]] || version_gt "${t#"$platform/"}" "${at_head#"$platform/"}"; then at_head=$t; fi
+    v=${t#"$platform/"}
+    # (no kind given: a beta tagged at HEAD resumes too; a promotion's HEAD is never its beta's release)
+    if ((beta)); then is_beta "$v" || continue
+    elif [[ -z "$promote" ]]; then is_stable "$v" || is_beta "$v" || continue
+    else is_stable "$v" || continue
+    fi
+    if [[ -z "$at_head" ]] || release_gt "$v" "${at_head#"$platform/"}"; then at_head=$t; fi
   done <<< "$(g tag --points-at HEAD --list "$platform/*")"
-  if [[ -n "$at_head" ]]; then version=${at_head#"$platform/"}; else
-    version=$("$here/release-version.sh" "$platform") || die "can't work out the next version"
+  if [[ -n "$at_head" ]]; then
+    version=${at_head#"$platform/"}
+    if is_beta "$version"; then beta=1; fi
+  else
+    version=$("$here/release-version.sh" "$platform" $( ((!beta)) || echo --beta)) || die "can't work out the next version"
   fi
 fi
-require_version "$version"
+if ((beta)); then require_beta_version "$version"; else require_version "$version"; fi
+marketing=${version%%-beta.*} # what the build says (CFBundleShortVersionString): a beta's is its YY.N
+display=$(display_of "$version")
+if ((beta)); then
+  testflight_group=${PERCOLATOR_TESTFLIGHT_BETA_GROUP:-Beta}
+  notes_rel="release-notes/$platform/beta/$version.md"
+else
+  notes_rel="release-notes/$platform/$version.md"
+fi
+notes_file="$root/$notes_rel"
 tag="$platform/$version"
 work="$release_root/$version"
 [[ "$platform" == mac ]] || work="$release_root/ios-$version" # (the apps' versions overlap)
 archive="$work/PercolatorCompanion.xcarchive"
-echo "Releasing Percolator $version$for_app"
+echo "Releasing Percolator $display$for_app"
 if g rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
   ((dry_run == 0)) || die "the tag $tag already exists"
   if ((preflight_only)); then # (the gates ran before it was tagged; a re-run without --preflight-only resumes)
@@ -687,15 +898,13 @@ fi
 for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || die "$tool not found"
 done
-notes_rel="release-notes/$platform/$version.md"
-notes_file="$root/$notes_rel"
 # Clean, except the notes earlier runs compiled and left for review (exit 3): only release-notes/, this version's file
 # and the other app's waiting file among them (`all` compiles both before one review).
 # What compile.sh leaves: this version's new notes file, and existing fragments rewritten or deleted. Nothing else.
 tree=$(g status --porcelain --untracked-files=all)
 notes_waiting=0
 if [[ -n "$tree" ]]; then
-  other_notes_re="^\?\? release-notes/$other/[0-9][0-9.]*\.md\$"
+  other_notes_re="^\?\? release-notes/$other/(beta/)?[0-9][0-9.]*(-beta\.[0-9]+)?\.md\$"
   unexpected=$(grep -v -x -F "?? $notes_rel" <<< "$tree" | grep -v -E "$other_notes_re" |
     grep -v -E '^ [MD] release-notes/next/[^/]+\.txt$' || true)
   if [[ -z "$unexpected" ]] && grep -q -x -F "?? $notes_rel" <<< "$tree"; then notes_waiting=1
@@ -704,19 +913,22 @@ if [[ -n "$tree" ]]; then
     die "the git tree isn't clean; commit or stash first:"$'\n'"$tree"
   fi
 fi
+with_notes_rel=
 if [[ -n "$with_version" ]]; then
-  require_version "$with_version"
-  grep -q -x -F "?? release-notes/$other/$with_version.md" <<< "$tree" ||
-    die "--with $with: release-notes/$other/$with_version.md isn't waiting for review"
+  if ((beta)); then require_beta_version "$with_version"; with_notes_rel="release-notes/$other/beta/$with_version.md"; else
+    require_version "$with_version"; with_notes_rel="release-notes/$other/$with_version.md"
+  fi
+  grep -q -x -F "?? $with_notes_rel" <<< "$tree" || die "--with $with: $with_notes_rel isn't waiting for review"
 fi
 # Follow (#1245): HEAD is a release commit made for both apps (`all`): tagged by the other app, it adds this version's
 # notes and sets this version; this run tags and builds it, never committing (the commit is the other app's, pushed already).
 follow=0
 if [[ -z "$tree" ]] && adds_notes "$platform" "$notes_rel" "$other" &&
-  g show "HEAD:$version_config_rel" | grep -q -E "^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*${version//./\\.}[[:space:]]*\$"; then
+  g show "HEAD:$version_config_rel" | grep -q -E "^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*${marketing//./\\.}[[:space:]]*\$"; then
   follow=1
 fi
-((notes_approved == 0 || notes_waiting || follow)) ||
+# (A promoted final's notes may be committed already: `all` commits both apps' in the Mac's notes commit.)
+((notes_approved == 0 || notes_waiting || follow)) || { [[ "$promote" == 1 ]] && g cat-file -e "HEAD:$notes_rel" 2> /dev/null; } ||
   die "--notes-approved only approves notes an earlier run compiled and left for review ($notes_rel isn't waiting)"
 base=$(g rev-parse HEAD)
 [[ "$base" == "$(g rev-parse origin/main)" ]] ||
@@ -728,9 +940,33 @@ fi
 while IFS= read -r released; do
   [[ -n "$released" ]] || continue
   v=${released#"$platform/"}
-  [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-  version_gt "$version" "$v" || die "version $version isn't greater than the released $released"
+  is_stable "$v" || is_beta "$v" || continue
+  release_gt "$version" "$v" || die "version $version isn't greater than the released $released"
 done <<< "$(g tag --list "$platform/*")"
+# A final of a version with betas (#1274): ship the newest beta's build (--promote) or build afresh (--no-promote);
+# the person decides (/ptr:release asks), never a default.
+newest_beta_tag=
+if ((!beta)); then
+  newest_beta_tag=$(newest_beta "$platform" "$version")
+  if [[ -n "$newest_beta_tag" && -z "$promote" ]]; then
+    die "$version has betas (newest $newest_beta_tag): --promote ships its build, --no-promote builds afresh"
+  fi
+  [[ "$promote" != 1 || -n "$newest_beta_tag" ]] || die "--promote: $version has no beta to promote"
+fi
+# Promotion (#1274, ADR 0041): the final is the newest beta's build. Its tag goes on the beta's commit; its gates are
+# that commit's (the window is checked again: time passed); CI and the build were checked when the beta was made.
+promoting=0 src_rev=HEAD beta_version= beta_commit= beta_release_id=
+if [[ "$promote" == 1 ]]; then
+  promoting=1
+  beta_version=${newest_beta_tag#"$platform/"} beta_commit=$(g rev-parse "$newest_beta_tag^{commit}") src_rev=$beta_commit
+  found=$(gh_releases_tagged "$repo" "$newest_beta_tag") || die "can't list the releases of $repo (gh auth status?)"
+  [[ -n "$found" && "$found" != *true* && "$(grep -c . <<< "$found")" == 1 ]] ||
+    die "--promote: $newest_beta_tag isn't a published release; finish it first (scripts/release.sh $platform --version $beta_version)"
+  beta_release_id=${found%% *}
+  g show "$beta_commit:$version_config_rel" | grep -q -E "^[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*${version//./\\.}[[:space:]]*\$" ||
+    die "--promote: $newest_beta_tag's commit doesn't build $version"
+  echo "Promoting $newest_beta_tag ($(short "$beta_commit")): its build ships as $version"
+fi
 
 # The version the release commit writes: exactly one unconditional MARKETING_VERSION line in the app's project xcconfig.
 version_config="$root/$version_config_rel"
@@ -739,9 +975,10 @@ version_config="$root/$version_config_rel"
   die "$version_config_rel needs exactly one MARKETING_VERSION line, unconditional"
 
 # Protocol window (ADR 0036): a frozen floor, no higher than the other app's newest release's current; raised only to a
-# version a release of the other app shipped at least 90 days ago (TestFlight builds expire after 90 days).
-current=$(protocol_value HEAD current)
-floor=$(protocol_value HEAD minimumPeer)
+# version a release of the other app shipped at least 90 days ago (TestFlight builds expire after 90 days). Only stable
+# tags count, a beta's included (ADR 0041): betas reach only their testers.
+current=$(protocol_value "$src_rev" current)
+floor=$(protocol_value "$src_rev" minimumPeer)
 [[ "$current" =~ ^[0-9]+$ ]] || die "can't read ProtocolVersion.current from $proto"
 [[ "$floor" =~ ^[0-9]+$ ]] ||
   die "ProtocolVersion.minimumPeer is '$floor', not a frozen number: the first public release freezes the floor" \
@@ -763,6 +1000,7 @@ if [[ -n "$previous" ]]; then
     shipped=
     while read -r t date; do
       [[ -n "$t" ]] || continue
+      is_stable "${t#"$other/"}" || continue # (#1274: a beta never reached the other app's stable users)
       v=$(protocol_value "$t" current)
       [[ "$v" =~ ^[0-9]+$ ]] || continue
       if ((v >= floor && date <= now - 90 * 86400)); then shipped=$t; fi
@@ -798,6 +1036,15 @@ if [[ "$platform" == mac ]]; then
   public_key=${public_key//\$()/}
   public_key=$(echo "$public_key" | tr -d "\"' \t\r")
   [[ -n "$public_key" ]] || die "PERCOLATOR_SU_PUBLIC_KEY is empty in apps/mac/Config/Percolator.xcconfig (run Sparkle's generate_keys)"
+  if ((promoting)); then # (no archive resolves Sparkle's tools: the pinned package, fetched when this checkout lacks it)
+    if [[ ! -x "$SPARKLE_BIN/generate_appcast" || ! -x "$SPARKLE_BIN/generate_keys" ]]; then
+      "$here/remove-stale-pbxproj.sh" "$root"
+      "$XCODEBUILD" -resolvePackageDependencies -project "$root/apps/mac/Percolator.xcodeproj" -scheme Percolator \
+        -clonedSourcePackagesDirPath "$release_root/SourcePackages" -disableAutomaticPackageResolution > /dev/null ||
+        die "can't resolve the Mac app's packages (Sparkle's tools)"
+    fi
+    check_sparkle_key
+  fi
   # The DMG is signed by the identity's SHA-1 hash: a renewed certificate keeps the same name.
   identities=$("$SECURITY" find-identity -v -p codesigning)
   identity_line=$(grep -m1 -e "\"Developer ID Application: .* ($team)\"" <<< "$identities" || true)
@@ -810,18 +1057,20 @@ fi
 
 # The build number is the commit count on main, of the release commit about to be made.
 build=$(($(g rev-list --count "$base") + 1))
+((!promoting)) || build=$(g rev-list --count "$beta_commit") # (the beta's build ships)
 
 if [[ "$platform" == mac ]]; then
-  # The live appcast (through the redirect), so a version or build that can't ship is refused before any build.
+  # The live appcast (through the redirect), so a version or build that can't ship is refused before any build; a beta
+  # checks the beta feed's build too (its items say "26.3 beta 1": only the stable feed's versions compare).
   fetched=$(mktemp -d)
-  live_appcast="$fetched/appcast.xml"
-  code=0
-  http=$("$CURL" -fsSL -o "$live_appcast" -w '%{http_code}' "$feed") || code=$?
-  if [[ "$http" == 404 ]]; then
-    echo "no live appcast at $feed: first release"
-  elif ((code != 0)); then
-    die "fetching $feed failed (curl $code, HTTP $http)"
-  else
+  check_feed() { # check_feed <url> <file name>
+    local live_appcast="$fetched/$2" code=0 http existing
+    http=$("$CURL" -fsSL -o "$live_appcast" -w '%{http_code}' "$1") || code=$?
+    if [[ "$http" == 404 ]]; then
+      echo "no live appcast at $1: first release"
+      return 0
+    fi
+    ((code == 0)) || die "fetching $1 failed (curl $code, HTTP $http)"
     # Both spellings: the <sparkle:version> element and the older enclosure attribute.
     published() { # published <name>: every value of sparkle:<name> in the live appcast
       grep -o -e "<sparkle:$1>[^<]*</sparkle:$1>" -e "sparkle:$1=\"[^\"]*\"" "$live_appcast" |
@@ -829,14 +1078,16 @@ if [[ "$platform" == mac ]]; then
     }
     while IFS= read -r existing; do
       [[ "$existing" =~ ^[0-9]+(\.[0-9]+)*$ ]] || continue
-      version_gt "$version" "$existing" || die "version $version isn't greater than the live appcast's version $existing"
+      version_gt "$marketing" "$existing" || die "version $marketing isn't greater than the live appcast's version $existing"
     done <<< "$(published shortVersionString)"
     while IFS= read -r existing; do
       [[ "$existing" =~ ^[0-9]+$ ]] || continue
       ((build > 10#$existing)) ||
         die "build $build isn't greater than the live appcast's build $existing (release from main, after the last release)"
     done <<< "$(published version)"
-  fi
+  }
+  check_feed "$feed" appcast.xml
+  ((!beta)) || check_feed "$beta_feed" beta-appcast.xml
 else
   # TestFlight: the API key xcodebuild signs and uploads with, the build number above every build App Store Connect has
   # (Xcode Cloud's included), the external group, and what Beta App Review needs (a dry run only warns about those).
@@ -845,8 +1096,13 @@ else
     die "asc can't list the builds of app $asc_app (asc --profile $asc_profile; docs/releasing.md iOS)"
   testflight_build=$("$JQ" -r '[.data[].attributes.version | tonumber? // empty] | max // 0' <<< "$builds_json") ||
     die "can't read the builds of app $asc_app"
-  ((build > testflight_build)) ||
-    die "build $build isn't greater than TestFlight's build $testflight_build (release from main, after the last release)"
+  if ((promoting)); then
+    "$JQ" -e --arg b "$build" 'any(.data[]; .attributes.version == $b)' <<< "$builds_json" > /dev/null ||
+      die "--promote: TestFlight has no build $build ($newest_beta_tag)"
+  else
+    ((build > testflight_build)) ||
+      die "build $build isn't greater than TestFlight's build $testflight_build (release from main, after the last release)"
+  fi
   groups_json=$(asc_ testflight groups list --app "$asc_app" --output json) || die "asc can't list the TestFlight groups"
   "$JQ" -e --arg g "$testflight_group" 'any(.data[]; .attributes.name == $g and .attributes.isInternalGroup != true)' \
     <<< "$groups_json" > /dev/null ||
@@ -881,13 +1137,22 @@ if [[ "$platform" == mac ]]; then # an iOS release never touches them (its versi
   earlier=() # "<version> <id>", newest first
   while read -r t id; do
     v=${t#mac/}
-    [[ "$v" =~ ^[0-9]+(\.[0-9]+)*$ ]] && version_gt "$version" "$v" || continue
-    for ((i = 0; i < ${#earlier[@]}; i++)); do version_gt "$v" "${earlier[i]%% *}" && break; done
+    { is_stable "$v" || is_beta "$v"; } && release_gt "$version" "$v" || continue # (betas too, #1274)
+    [[ "$v" != "$beta_version" ]] || continue # (a promoted beta is this very build)
+    for ((i = 0; i < ${#earlier[@]}; i++)); do release_gt "$v" "${earlier[i]%% *}" && break; done
     earlier=(${earlier[@]+"${earlier[@]:0:i}"} "$v $id" ${earlier[@]+"${earlier[@]:i}"})
   done <<< "$listed"
+  # The newest stable release is always a source (every non-beta Mac runs it), then the newest others.
+  chosen=() stable_entry=
+  for entry in ${earlier[@]+"${earlier[@]}"}; do is_stable "${entry%% *}" && { stable_entry=$entry; break; }; done
+  [[ -z "$stable_entry" ]] || chosen+=("$stable_entry")
+  for entry in ${earlier[@]+"${earlier[@]}"}; do
+    ((${#chosen[@]} < delta_count)) || break
+    [[ "$entry" == "$stable_entry" ]] || chosen+=("$entry")
+  done
   mkdir -p "$archives"
   delta_sources=()
-  for entry in ${earlier[@]+"${earlier[@]:0:delta_count}"}; do
+  for entry in ${chosen[@]+"${chosen[@]}"}; do
     read -r v id <<< "$entry"
     name="Percolator-$v.zip"
     state= digest=
@@ -958,9 +1223,12 @@ wait_run() { # wait_run <id>: until the CI run completes, a progress line per mi
 }
 ci=0 ci_waiver=
 current_phase=preflight.ci
-ci_green "$base" || ci=$?
+((promoting)) || ci_green "$base" || ci=$?
 if ((ci == 2)); then die "can't read the CI runs of $repo (gh auth status?)"; fi
-if ((ci == 0)); then
+if ((promoting)); then
+  echo "CI: checked when $newest_beta_tag was built"
+  phase preflight.ci skipped promoted
+elif ((ci == 0)); then
   echo "CI is green for $(short "$base")"
   phase preflight.ci done green
 elif ((dry_run)); then
@@ -1010,20 +1278,29 @@ fi
 
 # 2. Release notes: compiled (unless an earlier run left them for review), nothing for the app left pending, then the
 # person's OK before they're frozen in the release commit.
+# A beta snapshots every pending line, consuming none (#1274: the final compiles them).
 if [[ ! -f "$notes_file" ]]; then
-  step notes "Compiling the release notes"
-  "$here/release-notes/compile.sh" "$platform" "$version" > /dev/null ||
-    die "can't compile the release notes for $platform $version (scripts/release-notes/compile.sh $platform $version)"
+  if ((beta)); then
+    step notes "Writing the beta's release notes"
+    "$here/release-notes/beta.sh" "$platform" "$version" > /dev/null ||
+      die "can't write the release notes for $platform $version (scripts/release-notes/beta.sh $platform $version)"
+  else
+    step notes "Compiling the release notes"
+    "$here/release-notes/compile.sh" "$platform" "$version" ${beta_commit:+--at "$beta_commit"} > /dev/null ||
+      die "can't compile the release notes for $platform $version (scripts/release-notes/compile.sh $platform $version)"
+  fi
   compiled_now=1
 else
   compiled_now=0 # committed (already frozen) or waiting for review
 fi
-pending=$(pending_for "$platform" | sed 's/^/  /')
-[[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"$'\n'
+if ((!beta && !promoting)); then # (a promotion leaves the lines added after its beta pending)
+  pending=$(pending_for "$platform" | sed 's/^/  /')
+  [[ -z "$pending" ]] || die "release notes for $platform still pending (scripts/release-notes/compile.sh $platform $version):"$'\n'"$pending"$'\n'
+fi
 # The Mac's appcast and GitHub Release carry the year's earlier releases' notes too (#1235: Sparkle shows only
-# the newest item's); iOS (TestFlight, per build) only this release's.
+# the newest item's); iOS (TestFlight, per build) and a beta (its notes are every pending line) only this release's.
 notes_reader=read.sh
-[[ "$platform" != mac ]] || notes_reader=history.sh
+[[ "$platform" != mac ]] || ((beta)) || notes_reader=history.sh
 public_notes=$("$here/release-notes/$notes_reader" "$platform" "$version") || die "can't read the release notes for $platform $version"
 echo
 echo "Public release notes ($notes_rel; INTERNAL and (#N) refs are left out):"
@@ -1059,37 +1336,68 @@ set_version() { # set_version <xcconfig> <version>
   awk -v v="$2" '/^[[:space:]]*MARKETING_VERSION[[:space:]]*=/ { sub(/=.*/, "= " v) } { print }' "$1" > "$1.release" &&
     mv "$1.release" "$1"
 }
-if ((follow)); then
+if ((promoting)); then
+  # The notes (and the consumed fragments) in a commit on main; the tag on the beta's commit, the build it ships.
+  step commit "Release notes commit; tag $tag on $newest_beta_tag's commit $(short "$beta_commit")"
+  rollback_armed=1
+  if [[ -n "$(g status --porcelain --untracked-files=all -- release-notes)" ]]; then
+    committed=("$notes_rel")
+    if [[ -d "$next_dir" || -n "$(g ls-files -- release-notes/next)" ]]; then committed+=(release-notes/next); fi
+    subject="chore: release Percolator $version for $app_name"
+    if [[ -n "$with_version" ]]; then committed+=("$with_notes_rel"); subject+=" and $with_version for $other_name"; fi
+    g add -A -- "${committed[@]}"
+    g commit -q -m "$subject" -m "Promoted: $newest_beta_tag's build" || die "can't make the release notes commit"
+  fi
+  release_commit=$(g rev-parse HEAD)
+elif ((follow)); then
   step commit "Tag $tag on the release commit $(short "$release_commit")"
   rollback_armed=1
 else
   step commit "Release commit and tag $tag"
-  set_version "$version_config" "$version"
+  set_version "$version_config" "$marketing"
   rollback_armed=1
-  subject="chore: release Percolator $version for $app_name"
+  subject="chore: release Percolator $display for $app_name"
   committed=("$version_config_rel" "$notes_rel")
-  # (The consumed fragments: a pathspec matching nothing, on disk or in the index, fails the add.)
-  if [[ -d "$next_dir" || -n "$(g ls-files -- release-notes/next)" ]]; then committed+=(release-notes/next); fi
+  # (The consumed fragments: a pathspec matching nothing, on disk or in the index, fails the add. A beta consumes none.)
+  if ((!beta)) && [[ -d "$next_dir" || -n "$(g ls-files -- release-notes/next)" ]]; then committed+=(release-notes/next); fi
   if [[ -n "$with_version" ]]; then
     other_config="$root/$other_config_rel"
     [[ "$(grep -c '^[[:space:]]*MARKETING_VERSION[[:space:]]*=' "$other_config" || true)" == 1 ]] ||
       die "$other_config_rel needs exactly one MARKETING_VERSION line, unconditional"
-    set_version "$other_config" "$with_version"
-    committed+=("$other_config_rel" "release-notes/$other/$with_version.md")
-    subject+=" and $with_version for $other_name"
+    set_version "$other_config" "${with_version%%-beta.*}"
+    committed+=("$other_config_rel" "$with_notes_rel")
+    subject+=" and $(display_of "$with_version") for $other_name"
   fi
   g add -A -- "${committed[@]}"
   g commit -q -m "$subject" ${ci_waiver:+-m "$ci_waiver"} || die "can't make the release commit"
   release_commit=$(g rev-parse HEAD)
 fi
-g tag -a "$tag" "$release_commit" -m "Percolator $version" || die "can't create the tag $tag"
-[[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"
+if ((promoting)); then
+  g tag -a "$tag" "$beta_commit" -m "Percolator $display ($newest_beta_tag's build)" || die "can't create the tag $tag"
+else
+  g tag -a "$tag" "$release_commit" -m "Percolator $display" || die "can't create the tag $tag"
+  [[ "$(g rev-list --count HEAD)" == "$build" ]] || die "build number drift: expected $build"
+fi
 
 # Work dir
 updates="$work/updates"
 rm -rf "$work"
 mkdir -p "$updates"
-printf '%s\n' "${public_notes:-Percolator $version}" > "$work/release-notes.md"
+printf '%s\n' "${public_notes:-Percolator $display}" > "$work/release-notes.md"
+if ((promoting)); then
+  echo "$beta_commit" > "$work/built"
+  echo "$release_commit $newest_beta_tag" > "$work/promoted" # (what a resume pushes to main: the notes commit)
+  [[ "$platform" != mac ]] || promote_mac
+  if ((dry_run)); then
+    echo
+    echo "Checked Percolator $version$for_app: $newest_beta_tag's build $build, ready to publish as $tag."
+    phase release done dry-run
+    exit 0 # (the notes commit and tag are dropped on exit)
+  fi
+  push_release
+  if [[ "$platform" == ios ]]; then publish_ios; else publish_release; fi
+  exit 0
+fi
 if [[ "$platform" == ios ]]; then
   build_ios
   echo "$release_commit" > "$work/built"
@@ -1104,7 +1412,7 @@ if [[ "$platform" == ios ]]; then
   publish_ios
   exit 0
 fi
-echo "Percolator $version ($build), signed as $identity ($identity_hash)"
+echo "Percolator $display ($build), signed as $identity ($identity_hash)"
 
 # 4. Archive the tagged commit and export (the version comes from the committed xcconfig); packages = the committed Package.resolved
 # (#1216): a stale one fails the archive instead of re-resolving to versions nothing tested.
@@ -1127,13 +1435,7 @@ step archive "Archiving"
 
 # Sparkle's tools come with the package the archive resolved; the Keychain's EdDSA key must be the xcconfig's, or
 # generate_appcast would sign an update no installed copy accepts.
-for tool in generate_appcast generate_keys; do
-  [[ -x "$SPARKLE_BIN/$tool" ]] || die "no $tool in $SPARKLE_BIN"
-done
-keychain_key=$("$SPARKLE_BIN/generate_keys" -p) || die "generate_keys -p can't read the EdDSA key from the login Keychain"
-keychain_key=$(tr -d " \t\r\n" <<< "$keychain_key")
-[[ "$keychain_key" == "$public_key" ]] ||
-  die "the Keychain's EdDSA public key is '$keychain_key', but Percolator.xcconfig's PERCOLATOR_SU_PUBLIC_KEY is $public_key"
+check_sparkle_key
 cat > "$work/ExportOptions.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1237,8 +1539,10 @@ plist_value() { "$PLISTBUDDY" -c "Print :$1" "$info" 2> /dev/null || true; }
 [[ $(plist_value SUFeedURL) == "$feed" ]] || die "SUFeedURL is '$(plist_value SUFeedURL)', expected $feed"
 [[ $(plist_value SUPublicEDKey) == "$public_key" ]] ||
   die "SUPublicEDKey is '$(plist_value SUPublicEDKey)', expected Percolator.xcconfig's $public_key"
-[[ $(plist_value CFBundleShortVersionString) == "$version" ]] ||
-  die "CFBundleShortVersionString is '$(plist_value CFBundleShortVersionString)', expected $version"
+[[ $(plist_value CFBundleShortVersionString) == "$marketing" ]] ||
+  die "CFBundleShortVersionString is '$(plist_value CFBundleShortVersionString)', expected $marketing"
+[[ $(plist_value PercolatorBetaFeedURL) == "$beta_feed" ]] ||
+  die "PercolatorBetaFeedURL is '$(plist_value PercolatorBetaFeedURL)', expected $beta_feed"
 [[ $(plist_value CFBundleVersion) == "$build" ]] || die "CFBundleVersion is '$(plist_value CFBundleVersion)', expected $build"
 
 
@@ -1288,44 +1592,21 @@ step gatekeeper "Checking Gatekeeper"
 "$SPCTL" -a -t open --context context:primary-signature -vv "$dmg" || die "Gatekeeper rejects the DMG"
 
 
-# Appcast: this release's item only, its enclosure at this release's download URL (the redirect serves the latest
-# release's appcast.xml, so any older install updates straight to it).
-# The earlier releases' zips sit beside this one: generate_appcast makes a delta from each (its delta enclosures at the
-# same prefix: the deltas are assets of this release). Only the files the manifest names are uploaded.
-step appcast "Making the appcast"
-stage() { ln -f "$1" "$2" 2> /dev/null || cp -f "$1" "$2"; } # (a copy across volumes)
-for name in ${delta_sources[@]+"${delta_sources[@]}"}; do stage "$archives/$name" "$updates/$name"; done
-appcast_args=(--download-url-prefix "https://github.com/$repo/releases/download/$tag/" --maximum-versions 1
-  --maximum-deltas "$delta_count")
-if [[ -n "$public_notes" ]]; then
-  printf '%s\n' "$public_notes" > "$updates/Percolator-$version.md"
-  appcast_args+=(--embed-release-notes)
-fi
-# The EdDSA key goes to generate_appcast as a file: the Keychain item trusts generate_keys (it made it), so exporting
-# asks nothing, while generate_appcast's own Keychain read prompts for the login password and an unattended release
-# hangs there. A folder only this user can read, removed right after (and on any exit, on_exit).
-key_dir=$(mktemp -d "${TMPDIR:-/tmp}/percolator-release-key.XXXXXX") || die "can't make a folder for the EdDSA key"
-chmod 700 "$key_dir"
-"$SPARKLE_BIN/generate_keys" -x "$key_dir/ed25519" > /dev/null ||
-  die "generate_keys can't export the EdDSA key from the login Keychain"
-appcast_args+=(--ed-key-file "$key_dir/ed25519")
-"$SPARKLE_BIN/generate_appcast" "${appcast_args[@]}" "$updates" || die "generate_appcast failed"
-rm -rf "$key_dir"; key_dir=
-[[ -f "$updates/appcast.xml" ]] || die "generate_appcast made no appcast.xml"
-deltas=$(cd "$updates" && find . -maxdepth 1 -type f -name '*.delta' | sed 's|^\./||' | LC_ALL=C sort)
-echo "Deltas: $(grep -c . <<< "$deltas" || true) (from ${#delta_sources[@]} earlier releases)"
+make_appcast
 
 # The assets exactly as verified, with their SHA-256: publishing (now or on a re-run) uploads these, never a rebuild.
 assets="$work/assets"
 mkdir -p "$assets"
 stage "$zip" "$assets/Percolator-$version.zip"
 stage "$dmg" "$assets/Percolator-$version.dmg"
-stage "$dmg" "$assets/Percolator.dmg"
+((beta)) || stage "$dmg" "$assets/Percolator.dmg" # (the first-install link follows latest: never a beta)
 stage "$updates/appcast.xml" "$assets/appcast.xml"
 stage "$dsyms_zip" "$assets/Percolator-$build.dSYMs.zip"
 while IFS= read -r name; do [[ -z "$name" ]] || stage "$updates/$name" "$assets/$name"; done <<< "$deltas"
 {
-  printf '%s\n' "Percolator-$version.zip" "Percolator-$version.dmg" Percolator.dmg appcast.xml "Percolator-$build.dSYMs.zip"
+  printf '%s\n' "Percolator-$version.zip" "Percolator-$version.dmg"
+  ((beta)) || echo Percolator.dmg
+  printf '%s\n' appcast.xml "Percolator-$build.dSYMs.zip"
   [[ -z "$deltas" ]] || printf '%s\n' "$deltas"
 } | while IFS= read -r name; do
   echo "$(gh_sha256 "$assets/$name") $name"

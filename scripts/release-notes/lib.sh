@@ -44,3 +44,12 @@ parse_fragment_line() {
     IFS=$old_ifs
   fi
 }
+
+# Betas (#1274, ADR 0041): YY.N-beta.K (K >= 1), a prerelease of YY.N; no patch betas.
+is_beta_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+-beta\.[1-9][0-9]*$ ]]; }
+require_beta_version() { is_beta_version "$1" || die "a beta version is YY.N-beta.K (K >= 1), got '$1'"; }
+# require_any_version <version>: a release (YY.N, YY.N.P) or a beta (YY.N-beta.K).
+require_any_version() { is_beta_version "$1" || require_version "$1"; }
+# notes_path <platform> <version>: its compiled notes; a beta's snapshot lives in <platform>/beta/ (the website reads
+# only <platform>/<version>.md).
+notes_path() { if is_beta_version "$2"; then echo "$notes_dir/$1/beta/$2.md"; else echo "$notes_dir/$1/$2.md"; fi; }

@@ -73,6 +73,8 @@ if [[ "$1" == -exportArchive && -f "$(option -archivePath)/Info.plist" ]]; then
   exit 0
 fi
 case "$1" in
+  -resolvePackageDependencies) # STUB_RESOLVE_SPARKLE: the dir whose tools the resolve brings into SPARKLE_BIN
+    [[ -z "${STUB_RESOLVE_SPARKLE:-}" ]] || { mkdir -p "$SPARKLE_BIN"; cp -R "$STUB_RESOLVE_SPARKLE/." "$SPARKLE_BIN/"; } ;;
   archive)
     archive=$(option -archivePath); mkdir -p "$archive"
     # The version comes from the checked-out xcconfig (the release commit writes it), unless passed.
@@ -116,6 +118,7 @@ case "$1" in
   <key>CFBundleVersion</key><string>${STUB_BUILD-$build}</string>
   <key>SUFeedURL</key><string>${STUB_FEED-https://percolator.updates.butitworks.com/appcast.xml}</string>
   <key>SUPublicEDKey</key><string>${STUB_KEY-testPublicKey=}</string>
+  <key>PercolatorBetaFeedURL</key><string>${STUB_BETA_FEED-https://percolator.updates.butitworks.com/beta/appcast.xml}</string>
 </dict>
 </plist>
 PLIST
@@ -233,8 +236,11 @@ echo "generate_appcast $* | files: $(ls "$dir" | LC_ALL=C sort | tr '\n' ' ')| e
 key=; for ((i = 1; i < $#; i++)); do [[ "${!i}" == --ed-key-file ]] && { j=$((i + 1)); key=${!j}; }; done
 [[ -n "$key" && "$(cat "$key" 2> /dev/null)" == testPrivateKey= ]] && echo "appcast-key-read $key" >> "$STUB_LOG"
 [[ -n "${STUB_APPCAST_FAIL:-}" ]] && { echo "generate_appcast: error" >&2; exit 1; }
-echo '<rss><channel><item>new</item></channel></rss>' > "$dir/appcast.xml"
 args=("$@") max=5
+versions=$(cd "$dir" && ls Percolator-*.zip | sed -e 's/^Percolator-//' -e 's/\.zip$//' | sort -t. -k1,1n -k2,2n -k3,3n)
+# (the newest zip's CFBundleShortVersionString: a beta's build says its YY.N)
+short=$(tail -1 <<< "$versions"); short=${short%%-beta.*}
+echo "<rss><channel><item>new<sparkle:shortVersionString>$short</sparkle:shortVersionString></item></channel></rss>" > "$dir/appcast.xml"
 for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == --maximum-deltas ]] && max=${args[i + 1]}; done
 versions=$(cd "$dir" && ls Percolator-*.zip | sed -e 's/^Percolator-//' -e 's/\.zip$//' | sort -t. -k1,1n -k2,2n -k3,3n)
 newest=$(tail -1 <<< "$versions")
@@ -287,7 +293,7 @@ release_json() { # release_json <dir>
     digest=${STUB_DIGEST:-sha256:$(shasum -a 256 "$f" | cut -d' ' -f1)}
     assets+="$sep{\"name\":\"$name\",\"state\":\"$state\",\"digest\":\"$digest\"}"; sep=,
   done
-  echo "{\"id\":$(basename "$d"),\"tag_name\":\"$(cat "$d/tag")\",\"draft\":$(cat "$d/draft"),\"assets\":[$assets]}"
+  echo "{\"id\":$(basename "$d"),\"tag_name\":\"$(cat "$d/tag")\",\"draft\":$(cat "$d/draft"),\"prerelease\":$(cat "$d/prerelease" 2> /dev/null || echo false),\"assets\":[$assets]}"
 }
 find_tag() { local d; for d in "$STORE"/rel/*; do [[ -d "$d" && "$(cat "$d/tag")" == "$1" ]] && { echo "$d"; return; }; done; }
 jqf=$(option --jq)
@@ -317,6 +323,7 @@ case "$1 $2" in
     [[ "${STUB_CREATE:-}" == before ]] && { echo "HTTP 422: Validation Failed" >&2; exit 1; }
     n=$(($(ls "$STORE/rel" 2> /dev/null | wc -l) + 1)); d="$STORE/rel/$n"
     mkdir -p "$d/assets"; echo "$3" > "$d/tag"; has --draft && echo true > "$d/draft" || echo false > "$d/draft"
+    has --prerelease && echo true > "$d/prerelease"; echo "$(option --title)" > "$d/title"
     cp "$(option --notes-file)" "$d/notes"
     echo "${STUB_LIST_LAG:-0}" > "$STORE/lag" # GitHub's list shows a new draft only after a while
     [[ "${STUB_CREATE:-}" == after ]] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
@@ -401,7 +408,9 @@ case "$1 $2 ${3:-}" in
   "testflight groups list")
     public=',{"id":"g2","attributes":{"name":"Public","isInternalGroup":false}}'
     [[ -z "${STUB_ASC_NO_GROUP:-}" ]] || public=
-    echo "{\"data\":[{\"id\":\"g1\",\"attributes\":{\"name\":\"Internal\",\"isInternalGroup\":true}}$public]}" ;;
+    beta=',{"id":"g3","attributes":{"name":"Beta","isInternalGroup":false}}' # (#1274: STUB_ASC_NO_BETA_GROUP drops it)
+    [[ -z "${STUB_ASC_NO_BETA_GROUP:-}" ]] || beta=
+    echo "{\"data\":[{\"id\":\"g1\",\"attributes\":{\"name\":\"Internal\",\"isInternalGroup\":true}}$public$beta]}" ;;
   "testflight review view")
     if [[ -n "${STUB_ASC_NO_CONTACT:-}" ]]; then
       echo '{"data":[{"attributes":{"contactEmail":null,"contactFirstName":null,"contactLastName":null,"contactPhone":null}}]}'
@@ -1795,6 +1804,266 @@ refuses "all with a malformed app version" -- all --version mac=v1
 refuses "an app=version for one app" -- mac --version mac=26.4
 refuses "no app named (all listed)" -- --version 26.2
 grep -q 'mac|ios|all' "$work/out"; check "the no-app refusal offers all" $?
+
+# Betas (#1274, ADR 0041): YY.N-beta.K from a release commit on main; notes = every pending line, none consumed; a
+# GitHub prerelease never latest, no Percolator.dmg, no website; the appcast item labelled; TestFlight group Beta.
+make_repo
+fragment a "NEW mac: Beta thing. (#400)"; fragment b "INTERNAL: Plumbing. (#401)"
+run -- mac --version 26.4-beta.1
+((status == 3)) && [[ "$(git_ status --porcelain --untracked-files=all)" == "?? release-notes/mac/beta/26.4-beta.1.md" ]] &&
+  grep -q -x '::phase notes waiting release-notes/mac/beta/26.4-beta.1.md' "$work/out" &&
+  grep -q 'mac --version 26.4-beta.1 --notes-approved' "$work/out" && no_archive
+check "beta: the snapshot waits for the OK (exit 3), no fragment consumed" $?
+build=$(($(git_ rev-list --count HEAD) + 1))
+run -- mac --version 26.4-beta.1 --notes-approved
+check "beta: a Mac beta exits 0" $((status == 0 ? 0 : 1))
+commit=$(git_ rev-parse HEAD) d=$(rel_of mac/26.4-beta.1)
+[[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 beta 1 for Mac" &&
+  "$(git -C "$origin" rev-parse main)" == "$commit" && "$(git -C "$origin" rev-parse 'refs/tags/mac/26.4-beta.1^{commit}')" == "$commit" ]]
+check "beta: one release commit on main, tagged mac/26.4-beta.1, pushed" $?
+git_ show HEAD:apps/mac/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 26.4$' &&
+  git_ show HEAD:release-notes/mac/beta/26.4-beta.1.md | grep -q 'Beta thing' &&
+  git_ cat-file -e HEAD:release-notes/next/a.txt && git_ cat-file -e HEAD:release-notes/next/b.txt &&
+  ! git_ cat-file -e HEAD:release-notes/mac/26.4.md 2> /dev/null
+check "beta: the commit sets MARKETING_VERSION 26.4 and the snapshot; fragments stay pending" $?
+grep -q "^xcodebuild archive.* CURRENT_PROJECT_VERSION=$build\( \|$\)" "$work/log"; check "beta: the build number is the commit count" $?
+[[ "$(cat "$d/prerelease")" == true && "$(cat "$d/draft")" == false && "$(cat "$d/title")" == "Percolator 26.4 beta 1" &&
+  ! -s "$store/latest" ]] && grep -q '^gh api -X PATCH .*make_latest=false' "$work/log"
+check "beta: a published GitHub prerelease, never made latest" $?
+[[ -f "$d/assets/Percolator-26.4-beta.1.zip" && -f "$d/assets/Percolator-26.4-beta.1.dmg" && ! -e "$d/assets/Percolator.dmg" ]] &&
+  grep -q '<sparkle:shortVersionString>26.4 beta 1</sparkle:shortVersionString>' "$d/assets/appcast.xml"
+check "beta: zip and dmg named for the beta, no Percolator.dmg, the appcast item says 26.4 beta 1" $?
+grep -q 'Beta thing' "$d/notes" && ! grep -q -e 'Earlier in' -e 'Plumbing' "$d/notes"; check "beta: its notes are the public pending lines, no history" $?
+! grep -q '^website' "$work/log" && grep -q -x '::phase website skipped' "$work/out"; check "beta: no website deploy" $?
+grep -q '^curl .*/beta/appcast.xml' "$work/log"; check "beta: the beta feed's builds are checked too" $?
+run -- mac --version 26.4-beta.1
+((status == 0)) && grep -q 'already published' "$work/out" && no_archive; check "beta: a re-run of a published beta resumes nothing" $?
+run -- mac
+((status == 0)) && grep -q 'Percolator 26.4 beta 1 is already published' "$work/out" && no_archive
+check "beta: a bare re-run on the beta's tagged HEAD resumes that beta" $?
+run STUB_BETA_FEED=https://example.com/beta.xml -- mac --version 26.4-beta.2 --dry-run
+((status != 0)) && grep -q 'PercolatorBetaFeedURL' "$work/out"; check "beta: a build without the baked beta feed is refused" $?
+
+# Beta versions: the next beta by default; ordered after every release and beta tag
+make_repo
+fragment a "NEW mac: Beta thing. (#400)"
+git_ tag mac/26.3 HEAD~1; git_ tag mac/26.4-beta.1 HEAD~1; git_ tag mac/26.4-beta.2 HEAD~1; known_tags="mac/26.3 mac/26.4-beta.1 mac/26.4-beta.2 "
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --beta --dry-run
+((status == 0)) && grep -q 'Releasing Percolator 26.4 beta 3' "$work/out"; check "beta: --beta picks the next beta of the next version" $?
+git_ clean -fdq release-notes # (the dry run leaves its snapshot for review)
+refuses "a beta below an existing beta" -- mac --version 26.4-beta.1 --notes-approved
+refuses "a beta of a released version" -- mac --version 26.3-beta.9
+refuses "--beta with a stable --version" -- mac --beta --version 26.5
+refuses "--beta with --promote" -- mac --beta --promote
+
+# A final of a version with betas: --promote or --no-promote, the person's call
+refuses "a final with betas and neither --promote nor --no-promote" -- mac --version 26.4
+grep -q 'mac/26.4-beta.2.*--promote.*--no-promote' "$work/out"; check "the refusal names the newest beta and both options" $?
+run -- mac --version 26.4 --no-promote --dry-run
+((status == 0)) && grep -q '^xcodebuild archive' "$work/log"; check "--no-promote builds the final afresh" $?
+refuses "--promote of a version without betas" -- mac --version 26.5 --promote
+refuses "--promote with a beta version" -- mac --version 26.4-beta.2 --promote
+grep -q 'for a final release, not a beta (26.4-beta.2)' "$work/out"; check "--promote with a beta version says why" $?
+
+# Deltas from betas too: the 3 newest published below this version, prereleases included
+make_repo
+fragment a "NEW mac: Beta thing. (#400)"
+for t in mac/26.1 mac/26.2 mac/26.3 mac/26.4-beta.1; do seed_release "$t"; done
+run -- mac --version 26.4-beta.2 --dry-run
+[[ "$(downloads)" == "mac/26.2 mac/26.3 mac/26.4-beta.1 " ]] && grep -q '^generate_appcast.*| files: Percolator-26.2.zip Percolator-26.3.zip Percolator-26.4-beta.1.zip ' "$work/log"
+check "beta: delta sources are the 3 newest published releases, betas included" $?
+make_repo
+fragment a "NEW mac: Final thing. (#400)"
+for t in mac/26.2 mac/26.3 mac/26.4-beta.1 mac/26.4-beta.2 mac/26.4-beta.3; do seed_release "$t"; done
+run -- mac --version 26.4 --no-promote --dry-run
+[[ "$(downloads)" == "mac/26.3 mac/26.4-beta.2 mac/26.4-beta.3 " ]]
+check "deltas: the newest stable release is always a source, betas fill the rest" $?
+
+# The protocol window counts only stable releases of the other app (a beta never reached its stable users)
+make_repo
+proto 170 160; commit_all "old"; git_ tag mac/26.1
+proto 175 165; commit_all "ios"; git_ tag ios/26.1-beta.1
+proto 180 170; commit_all "raised floor"
+known_tags="mac/26.1 "
+refuses "a floor raised to a version only an iOS beta shipped (90+ days ago)" PERCOLATOR_RELEASE_NOW=$(($(date +%s) + 91 * 86400)) -- mac --version 26.2
+
+# Status: an unfinished beta, a beta's waiting snapshot, the newest beta beside pending fragments
+make_repo
+fragment a "NEW mac: Beta thing. (#400)"
+git_ tag mac/26.1-beta.1
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.1-beta.1 tagged" ]]; check "--status: an unfinished beta is reported at its stage" $?
+seed_release mac/26.1-beta.1
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.1 pending 1 fragment beta=26.1-beta.1" ]]; check "--status: pending names the beta a final may promote" $?
+git_ tag -d mac/26.1-beta.1 > /dev/null; rm -rf "$store/rel"/*
+run -- mac --version 26.1-beta.1
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.1-beta.1 notes-waiting release-notes/mac/beta/26.1-beta.1.md" ]]
+check "--status: a beta's waiting snapshot" $?
+make_repo
+git_ tag -a mac/26.2 -m x; git_ push -q origin mac/26.2
+seed_release mac/26.3-beta.1
+run PERCOLATOR_RELEASE_YEAR=26 -- mac --status
+[[ "$(status_of mac)" == "::state mac 26.2 pushed" ]]; check "--status: an unfinished stable release comes before a newer beta" $?
+
+# iOS betas: TestFlight group Beta (external, Beta App Review); a GitHub prerelease
+echo key > "$work/AuthKey_TEST.p8"
+make_repo
+fragment a "NEW ios: Phone beta. (#402)"
+run -- ios --version 26.3-beta.1
+((status == 3)) && [[ -f "$repo/release-notes/ios/beta/26.3-beta.1.md" ]]; check "beta: an iOS beta's snapshot waits for the OK" $?
+run -- ios --version 26.3-beta.1 --notes-approved
+d=$(rel_of ios/26.3-beta.1)
+((status == 0)) && [[ "$(cat "$store/asc/groups")" == Beta && -f "$store/asc/submitted" ]] && grep -q 'Phone beta' "$store/asc/notes" &&
+  [[ "$(cat "$d/prerelease")" == true && "$(cat "$d/title")" == "Percolator 26.3 beta 1 for iOS" ]] &&
+  [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.3 beta 1 for iOS" ]] &&
+  git_ show HEAD:apps/ios/Config/Project.xcconfig | grep -q '^MARKETING_VERSION = 26.3$'
+check "beta: an iOS beta goes to TestFlight group Beta (review submitted), a GitHub prerelease" $?
+make_repo
+fragment a "NEW ios: Phone beta. (#402)"
+ios_refuses_tagged STUB_ASC_NO_BETA_GROUP=1 -- ios --version 26.3-beta.1; check "beta: refused without an external TestFlight group Beta" $?
+
+# Both apps' betas: one review, one release commit, two beta tags
+make_repo
+both_fragments
+beta_both=(all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1)
+run -- "${beta_both[@]}"
+((status == 3)) && waiting mac/beta/26.4-beta.1.md && waiting ios/beta/26.3-beta.1.md &&
+  grep -q 'scripts/release.sh all --version mac=26.4-beta.1 --version ios=26.3-beta.1 --beta --notes-approved' "$work/out"
+check "all --beta: both snapshots wait for one OK" $?
+run -- "${beta_both[@]}" --notes-approved
+commit=$(git_ rev-parse HEAD)
+((status == 0)) && [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 beta 1 for Mac and 26.3 beta 1 for iOS" &&
+  "$(origin_tag mac/26.4-beta.1)" == "$commit" && "$(origin_tag ios/26.3-beta.1)" == "$commit" ]] &&
+  git_ cat-file -e HEAD:release-notes/next/a.txt
+check "all --beta: one release commit tagged with both betas, fragments kept" $?
+
+# Promotion (#1274): a final ships the newest beta's build: tag on the beta's commit, the beta's verified zip/dmg (local
+# or downloaded, digest-checked), a stable appcast item, notes from the lines present at the beta, no rebuild
+promote_setup() { # promote_setup: a published Mac beta 26.4-beta.1, then a fragment added after it
+  make_repo
+  fragment a "NEW mac: Beta thing. (#400)"
+  run -- mac --version 26.4-beta.1; run -- mac --version 26.4-beta.1 --notes-approved
+  beta_commit=$(git_ rev-parse HEAD)
+  fragment z "FIXED mac: After the beta. (#409)"
+  known_tags="mac/26.4-beta.1 "
+}
+promote_setup
+run -- mac --version 26.4 --promote
+((status == 3)) && grep -q 'Beta thing' "$repo/release-notes/mac/26.4.md" && ! grep -q 'After the beta' "$repo/release-notes/mac/26.4.md" &&
+  [[ ! -e "$repo/release-notes/next/a.txt" && -f "$repo/release-notes/next/z.txt" ]] && no_archive
+check "promote: the notes hold only the lines present at the beta; later ones stay pending" $?
+run -- mac --version 26.4 --promote --notes-approved
+d=$(rel_of mac/26.4) bd=$(rel_of mac/26.4-beta.1)
+check "promote: exits 0" $((status == 0 ? 0 : 1))
+[[ "$(origin_tag mac/26.4)" == "$beta_commit" && "$(git -C "$origin" rev-parse main)" == "$(git_ rev-parse HEAD)" &&
+  "$(git_ rev-parse HEAD^)" == "$base" && "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac" ]] &&
+  git_ log -1 --format=%b | grep -q "Promoted: mac/26.4-beta.1's build" && git_ cat-file -e HEAD:release-notes/next/z.txt
+check "promote: mac/26.4 tags the beta's commit; a notes commit on main, the later fragment kept" $?
+no_archive && ! grep -q '^xcrun notarytool submit' "$work/log" && ! grep -q '^gh run list' "$work/log"; check "promote: nothing is rebuilt, notarized or CI-checked" $?
+cmp -s "$d/assets/Percolator-26.4.zip" "$bd/assets/Percolator-26.4-beta.1.zip" && cmp -s "$d/assets/Percolator.dmg" "$bd/assets/Percolator-26.4-beta.1.dmg" &&
+  [[ ! -e "$d/assets/Percolator-$(git_ rev-list --count "$beta_commit").dSYMs.zip" ]]
+check "promote: the release ships the beta's exact zip and dmg (its dSYMs stay on the beta's release)" $?
+[[ "$(cat "$d/draft")" == false && ! -e "$d/prerelease" && "$(cat "$store/latest")" == "$(basename "$d")" ]] &&
+  grep -q '<sparkle:shortVersionString>26.4</sparkle:shortVersionString>' "$d/assets/appcast.xml"
+check "promote: published as latest with a stable appcast item" $?
+grep -q '^generate_appcast.*--download-url-prefix https://github.com/owner/app/releases/download/mac/26.4/ ' "$work/log" &&
+  grep -q '^generate_appcast.*| files: Percolator-26.4.md Percolator-26.4.zip | ' "$work/log"
+check "promote: the appcast's enclosure is the final's; no delta from the promoted beta (the same build)" $?
+grep -q '^website deploy' "$work/log"; check "promote: the website is refreshed" $?
+
+promote_setup
+rm -rf "$repo/build/release/26.4-beta.1"
+run STUB_DOWNLOAD_CORRUPT=Percolator-26.4-beta.1.zip -- mac --version 26.4 --promote; run STUB_DOWNLOAD_CORRUPT=Percolator-26.4-beta.1.zip -- mac --version 26.4 --promote --notes-approved
+main_unmoved() { [[ "$(git -C "$origin" rev-parse main)" == "$base" && -z "$(origin_tag mac/26.4)" ]]; }
+((status != 0)) && grep -q "isn't mac/26.4-beta.1's" "$work/out" && main_unmoved && [[ -z "$(git_ tag --list mac/26.4)" ]]
+check "promote: a downloaded beta asset that isn't the published one stops before the push" $?
+run -- mac --version 26.4 --promote --notes-approved
+((status == 0)) && grep -q '^gh release download mac/26.4-beta.1 .*Percolator-26.4-beta.1.zip' "$work/log" &&
+  cmp -s "$(rel_of mac/26.4)/assets/Percolator-26.4.zip" "$(rel_of mac/26.4-beta.1)/assets/Percolator-26.4-beta.1.zip"
+check "promote: without the local build, the beta's assets are downloaded" $?
+
+promote_setup
+rm -rf "$work/sparkle.fresh"
+run SPARKLE_BIN="$work/sparkle.fresh" STUB_RESOLVE_SPARKLE="$sparkle" -- mac --version 26.4 --promote
+((status == 3)) && grep -q "^xcodebuild -resolvePackageDependencies .*-clonedSourcePackagesDirPath $repo/build/release/SourcePackages" "$work/log"
+resolved=$?
+run SPARKLE_BIN="$work/sparkle.fresh" -- mac --version 26.4 --promote --notes-approved
+((resolved == 0 && status == 0)) && no_archive && ! grep -q '^xcodebuild -resolvePackageDependencies' "$work/log"
+check "promote: without Sparkle's tools in this checkout, the pinned package is resolved, nothing archived" $?
+promote_setup
+rm -rf "$sparkle.empty"; mkdir -p "$sparkle.empty"
+run SPARKLE_BIN="$sparkle.empty" -- mac --version 26.4 --promote
+((status != 0)) && grep -q 'no generate_appcast' "$work/out" && main_unmoved && [[ -z "$(git_ tag --list mac/26.4)" && ! -e "$repo/release-notes/mac/26.4.md" ]]
+check "promote: Sparkle's tools missing after the resolve stop the preflight, before the notes" $?
+
+promote_setup
+run -- mac --version 26.4 --promote --dry-run
+((status == 0)) && main_unmoved && [[ -z "$(git_ tag --list mac/26.4)" && "$(git_ rev-parse HEAD)" == "$base" ]] && no_archive
+check "promote: a dry run checks and drops the notes commit and tag" $?
+run STUB_UPLOAD_FAIL="99 HTTP 500" -- mac --version 26.4 --promote; run STUB_UPLOAD_FAIL="99 HTTP 500" -- mac --version 26.4 --promote --notes-approved
+((status != 0)) && [[ "$(origin_tag mac/26.4)" == "$beta_commit" ]]; check "promote: a failed upload leaves it pushed" $?
+run -- mac --version 26.4
+((status == 0)) && no_archive && [[ "$(cat "$(rel_of mac/26.4)/draft")" == false ]]; check "promote: a re-run publishes it, never rebuilding" $?
+
+make_repo
+fragment a "NEW mac: Beta thing. (#400)"
+git_ tag mac/26.4-beta.1; known_tags="mac/26.4-beta.1 "
+refuses "--promote of a beta that isn't published" -- mac --version 26.4 --promote
+
+# iOS promotion: the beta's TestFlight build goes to Public (no upload); notes from the lines at the beta
+make_repo
+fragment a "NEW ios: Phone beta. (#402)"
+run -- ios --version 26.3-beta.1; run -- ios --version 26.3-beta.1 --notes-approved
+ios_beta=$(git_ rev-parse HEAD) ios_build=$(git_ rev-list --count HEAD)
+run -- ios --version 26.3 --promote; run -- ios --version 26.3 --promote --notes-approved
+((status == 0)) && [[ "$(origin_tag ios/26.3)" == "$ios_beta" && "$(uploads_of 26.3)" == 0 ]] && grep -q -x Public "$store/asc/groups" &&
+  grep -q "^asc .*builds info .*--build-number $ios_build" "$work/log" && [[ ! -e "$(rel_of ios/26.3)/prerelease" ]]
+check "promote: an iOS final adds the beta's build to Public, uploads nothing" $?
+make_repo
+fragment a "NEW ios: Phone beta. (#402)"
+run -- ios --version 26.3-beta.1; run -- ios --version 26.3-beta.1 --notes-approved
+rm -f "$store/asc/uploaded/"*
+ios_refuses_tagged -- ios --version 26.3 --promote; grep -q 'TestFlight has no build' "$work/out"
+check "promote: refused when TestFlight lacks the beta's build" $?
+
+# Both apps promoted: one notes review, one notes commit, each tag on its beta's commit
+make_repo
+both_fragments
+run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1; run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1 --notes-approved
+beta_commit=$(git_ rev-parse HEAD)
+run -- all --promote --version mac=26.4 --version ios=26.3
+((status == 3)) && waiting mac/26.4.md && waiting ios/26.3.md; check "all --promote: both apps' notes wait for one OK" $?
+run -- all --promote --version mac=26.4 --version ios=26.3 --notes-approved
+((status == 0)) && [[ "$(origin_tag mac/26.4)" == "$beta_commit" && "$(origin_tag ios/26.3)" == "$beta_commit" ]] &&
+  [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac and 26.3 for iOS" && "$(git_ rev-parse HEAD^)" == "$beta_commit" ]] &&
+  ! mac_archived && ! ios_archived
+check "all --promote: one notes commit for both, each tag on the betas' commit, nothing rebuilt" $?
+make_repo
+both_fragments
+run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1; run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1 --notes-approved
+beta_commit=$(git_ rev-parse HEAD)
+fragment z "FIXED mac: After the beta. (#409)"
+run -- all --promote --version mac=26.4 --version ios=26.3
+run STUB_ASC_NO_GROUP=1 -- all --promote --version mac=26.4 --version ios=26.3 --notes-approved
+((status != 0)) && [[ "$(origin_tag mac/26.4)" == "$beta_commit" && -z "$(origin_tag ios/26.3)" ]]; check "all --promote: iOS failing leaves the Mac released" $?
+run PERCOLATOR_RELEASE_YEAR=26 -- all --status
+[[ "$(status_of ios)" == "::state ios 26.3 committed promote" ]]; check "--status: the iOS half of a promotion is committed, to promote" $?
+run -- all --promote --notes-approved
+((status == 0)) && [[ "$(origin_tag ios/26.3)" == "$beta_commit" ]] && grep -q 'Percolator 26.4 is already published' "$work/out" &&
+  git_ cat-file -e HEAD:release-notes/next/z.txt
+check "all --promote: the re-run (no versions, a Mac line pending since the beta) promotes iOS, the Mac already done" $?
+
+# all --promote needs a beta for each app it releases (one notes commit promotes both)
+make_repo
+both_fragments
+run -- mac --version 26.4-beta.1; run -- mac --version 26.4-beta.1 --notes-approved
+known_tags="mac/26.4-beta.1 "
+run -- all --promote --version mac=26.4 --version ios=26.3
+((status != 0)) && grep -q 'ios has no beta of 26.3 to promote; release the apps one at a time' "$work/out" && ! grep -q '^==> ' "$work/out" &&
+  [[ -z "$(git_ status --porcelain)" ]]
+check "all --promote: refused when an app has no beta, before anything runs" $?
 
 echo
 if ((failures)); then echo "$failures failed"; exit 1; fi

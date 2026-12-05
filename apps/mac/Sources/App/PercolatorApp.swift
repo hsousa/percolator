@@ -19,7 +19,7 @@ struct PercolatorApp: App {
             "NSQuitAlwaysKeepsWindows": true, LinkOpenMode.storageKey: LinkOpenMode.default.rawValue,
             TerminalFontSetting.familyKey: "", TerminalFontSetting.sizeKey: TerminalFontSetting.defaultSize,
             ImageSizeSetting.storageKey: ImageSizePreset.standard.rawValue,
-            PreviewTextOptions.wrapDefaultKey: PreviewTextOptions.wrapDefault,
+            PreviewTextOptions.wrapDefaultKey: PreviewTextOptions.wrapDefault, UpdateChannel.storageKey: false,
         ]
     }
 
@@ -64,6 +64,8 @@ struct PercolatorApp: App {
         Settings {
             SettingsView()
                 .environment(model)
+                // General's "Get beta updates" (#1274).
+                .environment(updater)
         }
         // Resizable from the content's minimum up; the window itself is set up by `SettingsWindowSizing`.
         .windowResizability(.contentMinSize)

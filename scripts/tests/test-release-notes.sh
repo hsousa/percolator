@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/release-version.sh and scripts/release-notes/{create,compile,read,history,strip-refs}.sh in a throwaway git repo.
+# Tests for scripts/release-version.sh and scripts/release-notes/{create,compile,read,history,strip-refs,beta}.sh in a throwaway git repo.
 # Run: scripts/tests/test-release-notes.sh
 set -uo pipefail
 
@@ -58,6 +58,22 @@ run "$version_sh" mac; out_is "26.11"; check "version: non-numeric / extra-compo
 run "$version_sh" watch; [[ $? -ne 0 ]] && out_has "unknown platform"; check "version: unknown platform refused" $?
 run "$version_sh"; [[ $? -ne 0 ]]; check "version: missing platform refused" $?
 PERCOLATOR_RELEASE_YEAR=2026 run "$version_sh" mac; [[ $? -ne 0 ]] && out_has "two digits"; check "version: bad year refused" $?
+
+# --- release-version.sh --beta (#1274): the next version's next beta; betas never move the stable count ---
+fresh
+run "$version_sh" mac --beta; out_is "26.1-beta.1"; check "beta: no tags -> YY.1-beta.1" $?
+tag mac/26.1; tag mac/26.2
+run "$version_sh" mac --beta; out_is "26.3-beta.1"; check "beta: first beta of the next version" $?
+tag mac/26.3-beta.1
+run "$version_sh" mac --beta; out_is "26.3-beta.2"; check "beta: the next beta of that version" $?
+run "$version_sh" mac; out_is "26.3"; check "beta: a beta tag doesn't move the next stable version" $?
+tag mac/26.3-beta.9; tag mac/26.3-beta.10
+run "$version_sh" mac --beta; out_is "26.3-beta.11"; check "beta: beta numbers compare numerically" $?
+tag ios/26.3-beta.20
+run "$version_sh" mac --beta; out_is "26.3-beta.11"; check "beta: the other platform's betas are ignored" $?
+tag mac/26.3
+run "$version_sh" mac --beta; out_is "26.4-beta.1"; check "beta: after the final, betas of the next version" $?
+run "$version_sh" mac --bogus; [[ $? -ne 0 ]]; check "version: unknown option refused" $?
 
 # --- create.sh ---
 fresh
@@ -330,6 +346,89 @@ D. (abc123)
 E. (ABCDEF1)
 F. (deadbeef) mid
 G. (see below)"; check "strip-refs: trailing 7-40 lowercase hex hashes (and mixed) removed, others kept" $?
+
+# --- beta.sh (#1274): a beta's notes = every pending line for the platform, fragments untouched; NEW SINCE BETA k ---
+beta_sh="$scripts/release-notes/beta.sh"
+fresh
+note 1 "NEW mac: Shiny. (#1)"; note 2 "FIXED: Broken. (#2)"; note 3 "INTERNAL: Tidy. (#3)"; note 4 "NEW ios: Phone. (#4)"
+git -C "$repo" add -A; git -C "$repo" commit -q -m notes
+run "$beta_sh" mac 26.3-beta.1; rc=$?
+[[ $rc -eq 0 ]] && file_is "$repo/release-notes/mac/beta/26.3-beta.1.md" "## NEW
+- Shiny. (#1)
+
+## FIXED
+- Broken. (#2)
+
+## INTERNAL
+- Tidy. (#3)"; check "beta: snapshot of the platform's pending lines in release-notes/<p>/beta/" $?
+[[ -z "$(git -C "$repo" status --porcelain -- release-notes/next)" ]]; check "beta: fragments are not consumed" $?
+[[ ! -e "$repo/release-notes/mac/26.3.md" ]]; check "beta: no stable notes file is written" $?
+run "$beta_sh" mac 26.3-beta.1; [[ $? -ne 0 ]] && out_has "already exist"; check "beta: an existing snapshot is refused" $?
+run "$beta_sh" mac 26.3; [[ $? -ne 0 ]] && out_has "YY.N-beta.K"; check "beta: a stable version is refused" $?
+git -C "$repo" add -A; git -C "$repo" commit -q -m beta1
+note 5 "FIXED mac: Another. (#5)"; note 6 "INTERNAL mac: Plumbing. (#6)"
+run "$beta_sh" mac 26.3-beta.2; rc=$?
+[[ $rc -eq 0 ]] && file_is "$repo/release-notes/mac/beta/26.3-beta.2.md" "## NEW SINCE BETA 1
+- Another. (#5)
+
+## NEW
+- Shiny. (#1)
+
+## FIXED
+- Broken. (#2)
+- Another. (#5)
+
+## INTERNAL
+- Tidy. (#3)
+- Plumbing. (#6)"; check "beta: lines new since the previous beta (public only) lead" $?
+run "$read_sh" mac 26.3-beta.2
+out_is "## NEW SINCE BETA 1
+- Another.
+
+## NEW
+- Shiny.
+
+## FIXED
+- Broken.
+- Another."; check "read: a beta's public text keeps NEW SINCE, no INTERNAL, no refs" $?
+rm "$next/5.txt"; git -C "$repo" add -A; git -C "$repo" commit -q -m beta2
+run "$beta_sh" mac 26.3-beta.4; rc=$?
+[[ $rc -eq 0 ]] && ! grep -q "SINCE" "$repo/release-notes/mac/beta/26.3-beta.4.md"
+check "beta: nothing new since the newest earlier beta (2, beta 3 skipped) = no NEW SINCE section" $?
+run "$beta_sh" ios 26.1-beta.1; rc=$?
+[[ $rc -eq 0 ]] && file_is "$repo/release-notes/ios/beta/26.1-beta.1.md" "## NEW
+- Phone. (#4)
+
+## FIXED
+- Broken. (#2)
+
+## INTERNAL
+- Tidy. (#3)"; check "beta: per platform" $?
+fresh
+run "$beta_sh" mac 26.3-beta.1; [[ $? -ne 0 ]] && out_has "no pending release notes"; check "beta: nothing pending is refused" $?
+run "$read_sh" mac 26.3-beta.9; [[ $? -ne 0 ]] && out_has "no release notes"; check "read: a missing beta snapshot is refused" $?
+
+# --- compile.sh --at <rev> (#1274, a promoted beta): only lines present at that commit are consumed ---
+fresh
+note 1 "NEW: At beta. (#1)"; noten 2 "FIXED mac: Kept fix. (#2)"
+git -C "$repo" add -A; git -C "$repo" commit -q -m beta; at=$(git -C "$repo" rev-parse HEAD)
+noten 2 "FIXED mac: Kept fix. (#2)" "NEW mac: Later line. (#7)"; note 3 "NEW: Later file. (#3)"
+printf 'NEW mac: At beta. (#1)\n' > "$next/1.txt" # (iOS compiled the line since: its platform list changed)
+git -C "$repo" add -A; git -C "$repo" commit -q -m later
+run "$compile" mac 26.3 --at "$at"; rc=$?
+[[ $rc -eq 0 ]] && file_is "$repo/release-notes/mac/26.3.md" "## NEW
+- At beta. (#1)
+
+## FIXED
+- Kept fix. (#2)"; check "compile --at: only the lines present at the commit (by type and text)" $?
+[[ ! -e "$next/1.txt" ]] && file_is "$next/2.txt" "NEW mac: Later line. (#7)" && file_is "$next/3.txt" "NEW: Later file. (#3)"
+check "compile --at: later lines and files stay pending" $?
+git -C "$repo" checkout -q -- release-notes; rm -f "$repo/release-notes/mac/26.3.md"
+run "$compile" mac 26.3 --at nosuchrev; [[ $? -ne 0 ]] && out_has "nosuchrev"; check "compile --at: an unknown commit is refused" $?
+fresh
+note 3 "NEW: Later file. (#3)"; git -C "$repo" add -A; git -C "$repo" commit -q -m later
+run "$compile" mac 26.3 --at "$(git -C "$repo" rev-parse HEAD^)"; [[ $? -ne 0 ]] && out_has "no pending release notes"
+check "compile --at: nothing present at the commit is refused" $?
 
 # --- end to end: create -> compile -> read ---
 fresh

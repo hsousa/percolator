@@ -3,19 +3,45 @@
 # release-notes/<platform>/<version>.md, then remove the platform from the consumed lines. A line with no platform list
 # means every platform; a line left with no platforms is dropped, a file left with no lines is deleted.
 #
-# Usage: scripts/release-notes/compile.sh <platform> [version]
+# Usage: scripts/release-notes/compile.sh <platform> [version] [--at <rev>]
 #   version defaults to scripts/release-version.sh <platform>
+#   --at <rev> (#1274, a promoted beta): consume only the lines (by type and text, whatever their platform list is now)
+#   that release-notes/next/<same file> held at <rev>; later ones stay pending.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &> /dev/null && pwd)
 # shellcheck source=lib.sh
 source "$here/lib.sh"
 
-[[ $# -ge 1 && $# -le 2 ]] || { echo "Usage: scripts/release-notes/compile.sh <platform> [version]" >&2; exit 1; }
-platform=$1
+usage="Usage: scripts/release-notes/compile.sh <platform> [version] [--at <rev>]"
+args=() at=
+while (($#)); do
+  case "$1" in
+    --at) [[ $# -ge 2 ]] || { echo "$usage" >&2; exit 1; }; at=$2; shift ;;
+    -*) echo "$usage" >&2; exit 1 ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+[[ ${#args[@]} -ge 1 && ${#args[@]} -le 2 ]] || { echo "$usage" >&2; exit 1; }
+platform=${args[0]}
 require_platform "$platform"
-version=${2:-$("$here/../release-version.sh" "$platform")}
+version=${args[1]:-$("$here/../release-version.sh" "$platform")}
 require_version "$version"
+if [[ -n "$at" ]]; then
+  "${GIT:-git}" -C "$root" rev-parse -q --verify "$at^{commit}" > /dev/null || die "no commit $at in $root"
+fi
+present_at() { # present_at <file> <type> <text>: the fragment held that line at $at (any platform list); always without --at
+  [[ -n "$at" ]] || return 0
+  local old
+  old=$("${GIT:-git}" -C "$root" show "$at:${1#"$root/"}" 2> /dev/null) || return 1
+  while IFS= read -r old_line || [[ -n "$old_line" ]]; do
+    [[ -n "${old_line//[[:space:]]/}" ]] || continue
+    parse_fragment_line "$old_line" "$1@$at"
+    [[ "$frag_type" == "$2" && "$frag_text" == "$3" ]] && return 0
+  done <<< "$old"
+  return 1
+}
 
 out="$notes_dir/$platform/$version.md"
 [[ ! -e "$out" ]] || die "release notes for $platform $version already exist: $out"
@@ -37,7 +63,7 @@ for file in "$next_dir"/*.txt; do
     parse_fragment_line "$line" "$file"
     line=$frag_line type=$frag_type plist=$frag_plist text=$frag_text
     effective=${plist:-$all}
-    if ! list_has "$effective" "$platform"; then
+    if ! list_has "$effective" "$platform" || ! present_at "$file" "$type" "$text"; then
       printf '%s\n' "$line" >> "$stage/new.$n"
       continue
     fi

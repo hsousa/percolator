@@ -58,4 +58,4 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - Person approval sheet/window, unverified banner, remote inspector: read internals before changing.
 
 ## Release
-- `scripts/release.sh mac`: read `docs/releasing.md`. Sparkle app-only, off in Debug/UI/unit tests.
+- `scripts/release.sh mac`: read `docs/releasing.md`. Sparkle app-only, off in Debug/UI/unit tests. `scripts/tests/test-release.sh` (~20 min).

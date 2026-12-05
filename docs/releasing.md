@@ -9,6 +9,7 @@ compatibility is the protocol window (ADR 0036), not the app versions.
 | | |
 |---|---|
 | Appcast (baked into every build, never changes) | `https://percolator.updates.butitworks.com/appcast.xml` |
+| Beta appcast (baked too, never changes; opted-in installs, #1274) | `https://percolator.updates.butitworks.com/beta/appcast.xml` |
 | First-install link (always the latest DMG) | `https://percolator.updates.butitworks.com/Percolator.dmg` |
 | Where both lead | `https://github.com/hsousa/percolator/releases/latest/download/<file>` (302 from the Worker `percolator-updates`) |
 | Release assets | `Percolator-<v>.zip`, `Percolator-<v>.dmg`, `Percolator.dmg`, `appcast.xml`, `Percolator-<build>.dSYMs.zip`, a `Percolator<build>-<old build>.delta` per delta source |
@@ -36,16 +37,66 @@ answering.
    from a folder outside the repo holding the two files below), attached to `percolator.updates.butitworks.com` as a
    Workers **Custom Domain**: that gives the two-level hostname its own certificate (the zone's free one covers only
    `*.butitworks.com`; a plain proxied DNS record there fails the TLS handshake). Check:
-   `curl -sI https://percolator.updates.butitworks.com/appcast.xml` = 302 to `…/releases/latest/download/appcast.xml`.
+   `curl -sI https://percolator.updates.butitworks.com/appcast.xml` = 302 to `…/releases/latest/download/appcast.xml`,
+   `…/beta/appcast.xml` = 302 to `…/releases/download/<newest mac tag>/appcast.xml` (with `X-Percolator-Beta-Fallback`:
+   GitHub didn't answer, the stable feed instead; anonymous API calls share Cloudflare's egress limit: then
+   `wrangler secret put GITHUB_TOKEN`, a fine-grained token with no permissions beyond public read). Local
+   `wrangler dev` may need `--compatibility-date` at its workerd's newest date.
 
    ```js
    // worker.js
+   // /appcast.xml, /Percolator.dmg -> the latest GitHub Release's asset (stable only: a prerelease is never latest).
+   // /beta/appcast.xml (#1274, ADR 0041) -> the appcast.xml of the newest published mac/* release, prereleases included
+   // (GitHub's API, cached 5 minutes; the GITHUB_TOKEN secret, when set, lifts the shared anonymous rate limit); when
+   // GitHub can't answer, the stable feed (an opted-in install keeps updating), marked X-Percolator-Beta-Fallback.
+   const repo = "hsousa/percolator";
    const files = new Set(["/appcast.xml", "/Percolator.dmg"]);
+   const latest = (path) => `https://github.com/${repo}/releases/latest/download${path}`;
+
+   // [YY, N, P, beta K or Infinity]: a release outranks its betas.
+   function rank(tag) {
+     const m = /^mac\/(\d+)\.(\d+)(?:\.(\d+))?(?:-beta\.(\d+))?$/.exec(tag);
+     if (!m) return null;
+     return [Number(m[1]), Number(m[2]), Number(m[3] ?? 0), m[4] === undefined ? Infinity : Number(m[4])];
+   }
+   function newer(a, b) {
+     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i];
+     return false;
+   }
+
+   async function newestMacTag(env) {
+     const headers = { "User-Agent": "percolator-updates", Accept: "application/vnd.github+json" };
+     if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+     const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=50`, {
+       headers,
+       cf: { cacheTtlByStatus: { "200-299": 300, "400-599": 60 }, cacheEverything: true },
+     });
+     if (!response.ok) throw new Error(`GitHub ${response.status}`);
+     let best = null, bestRank = null;
+     for (const release of await response.json()) {
+       if (release.draft) continue;
+       const r = rank(release.tag_name);
+       if (!r || !release.assets.some((a) => a.name === "appcast.xml" && a.state === "uploaded")) continue;
+       if (!best || newer(r, bestRank)) { best = release.tag_name; bestRank = r; }
+     }
+     return best;
+   }
+
    export default {
-     fetch(request) {
+     async fetch(request, env) {
        const { pathname } = new URL(request.url);
-       if (!files.has(pathname)) return new Response("Not found\n", { status: 404 });
-       return Response.redirect(`https://github.com/hsousa/percolator/releases/latest/download${pathname}`, 302);
+       if (files.has(pathname)) return Response.redirect(latest(pathname), 302);
+       if (pathname === "/beta/appcast.xml") {
+         let tag = null, reason = "no mac release";
+         try { tag = await newestMacTag(env); } catch (error) { reason = String(error.message ?? error); }
+         if (!tag) {
+           return new Response(null, {
+             status: 302, headers: { Location: latest("/appcast.xml"), "X-Percolator-Beta-Fallback": reason },
+           });
+         }
+         return Response.redirect(`https://github.com/${repo}/releases/download/${tag}/appcast.xml`, 302);
+       }
+       return new Response("Not found\n", { status: 404 });
      },
    };
    ```
@@ -84,6 +135,8 @@ answering.
   `scripts/release-version.sh mac|ios` prints the next `YY.N`, used unless `--version` is given. The release commit
   writes the version into `apps/<app>/Config/Project.xcconfig`'s `MARKETING_VERSION` (exactly one unconditional line),
   so the tagged commit builds the version it claims; between releases it keeps the last one.
+- **Betas** (#1274, ADR 0041): `YY.N-beta.K`, a prerelease of the next `YY.N` (below, Betas). Beta tags never count
+  towards the next `YY.N`; `scripts/release-version.sh <app> --beta` prints the next beta.
 - **Build number** (`CFBundleVersion`) = the commit count of the release commit on `main` (`git rev-list --count`),
   shared by Mac and iOS, above every published build.
 - **Notes** are fragments, one file per change: `release-notes/next/<issue>.txt`, each line
@@ -144,7 +197,8 @@ least every minute. What it reads from the script:
    released; a dry run only warns. `--ci-waived "<why>"` (the person's call, never an agent's default) releases
    without a green `test` job: nothing is dispatched, the warning names the reason and the release commit's body
    records it (`CI waived: <why>`); pass it on the `--notes-approved` run too.
-   **Delta sources** (#1145): the newest 3 published (non-draft) `mac/*` GitHub Releases below this version; each one's
+   **Delta sources** (#1145): the newest 3 published (non-draft) `mac/*` GitHub Releases below this version, the newest
+   stable one always among them (#1274: betas fill the rest); each one's
    `Percolator-<v>.zip` is downloaded into `build/release/archives/` unless already there with the asset's SHA-256
    `digest` (the cache keeps only the current 3, ~330 MB each). A release without that asset, a failed download or
    another digest gives no delta (a warning; installs of it take the full zip); a release list that can't be read
@@ -296,6 +350,52 @@ A re-run of a tagged version never rebuilds: it uploads the verified archive (`b
 files' digest) and finishes the
 remaining steps; with the GitHub Release made it says it's already released.
 
+## Betas (#1274, ADR 0041)
+
+```bash
+scripts/release.sh mac|ios|all --beta              # the next beta of the next version (26.4-beta.1, -beta.2, …)
+scripts/release.sh mac --version 26.4-beta.2       # a beta version implies --beta
+scripts/release.sh mac --version 26.4 --promote    # the final ships the newest beta's build; or --no-promote
+```
+
+- **What a beta is**: the release flow with these differences. Tag `<app>/<YY.N>-beta.<K>` on a release commit on `main`
+  (`chore: release Percolator 26.4 beta 2 for Mac[ and … for iOS]`) that sets `MARKETING_VERSION` to the plain `YY.N`
+  (the app says `26.4 (build N)`, so its build can become the final) and adds the notes snapshot. Same gates (CI,
+  `--ci-waived`, signing, notarization, the protocol window), the same notes review (exit 3, `--notes-approved`),
+  resume and `--status`.
+- **Notes**: `scripts/release-notes/beta.sh <app> <v>` writes `release-notes/<app>/beta/<v>.md` = every pending line
+  for the app, plus `## NEW SINCE BETA <k>` (the public lines absent from the newest earlier beta's snapshot). No
+  fragment is consumed. `read.sh` reads it (TestFlight shows the heading as "New since beta k"); no "Earlier in"
+  history. The website reads only `release-notes/<app>/<v>.md`.
+- **Mac**: a GitHub **prerelease**, published with `make_latest=false` (the script checks latest isn't it), so the stable
+  feed, `Percolator.dmg` and `/releases/latest` never see it; no `Percolator.dmg` asset, no website deploy. The
+  appcast item's `shortVersionString` is rewritten to `26.4 beta 2` (the feed isn't signed: no `SURequireSignedFeed`;
+  turning that on means re-signing after the edit). The preflight also checks the build against the beta feed. Delta
+  sources = the newest stable release below this version (what every non-beta Mac runs), then the newest others,
+  prereleases included, 3 in all (for finals too).
+- **Opt-in** (Mac): Settings > General "Get beta updates" (`UpdateChannel`, defaults key `PercolatorBetaUpdates`,
+  shown only with an updater and a baked `PercolatorBetaFeedURL`, which the build check requires): Sparkle's
+  `feedURLString(for:)` returns the beta feed. Opted-in installs move to a final when it is the newest release; turning
+  it off keeps the beta until a higher stable build (Sparkle never downgrades).
+- **iOS**: TestFlight group `Beta` (`PERCOLATOR_TESTFLIGHT_BETA_GROUP`), Beta App Review submitted; a GitHub prerelease
+  `Percolator 26.3 beta 1 for iOS`. `Public` only ever gets finals.
+- **Protocol window**: only stable tags count as the other app having shipped a protocol for the 90-day rule (and as
+  its newest release): betas reach only their testers.
+- **Final of a version with betas**: refused without `--promote` or `--no-promote` (`/ptr:release` asks).
+  `--no-promote` = an ordinary release (fresh build). `--promote` needs the newest beta's GitHub Release published and
+  its commit building this version: notes compiled with `compile.sh <app> <v> --at <beta commit>` (only the fragment
+  lines present at the beta, matched by type and text; later ones stay pending), a notes commit on `main`
+  (`Promoted: <beta tag>'s build` in its body), the tag `<app>/<v>` on the **beta's** commit. CI and the build aren't
+  repeated (the window is). Mac: the beta's zip and DMG, from `build/release/<beta>/` when verified there, else
+  downloaded from its prerelease and checked against GitHub's digest, renamed to the final's; a stable appcast item from
+  the same zip (no delta from the promoted beta: same build); no dSYMs asset (they stay on the beta's release); then
+  latest, website. Sparkle's tools come from the pinned package (`-resolvePackageDependencies` in the preflight when
+  `build/release/SourcePackages` lacks them: no archive resolves them). `all --promote` needs a beta of each app it
+  releases (one notes commit promotes both); otherwise release the apps one at a time. iOS: no upload; the beta's TestFlight build (refused unless App Store Connect has it) gets What to
+  Test, group `Public`, and a review submission only if it has none. `build/release/<v>/promoted` (`<notes commit>
+  <beta tag>`) tells a resume what to push.
+- `all --beta` / `all --promote`: one notes review, one commit for both, as below.
+
 ## Both apps at once (#1245)
 
 ```bash
@@ -346,7 +446,7 @@ would take build numbers outside the shared count.
 | App Group | `group.com.butitworks.percolator.ios` | `group.com.butitworks.percolator.ios.debug` |
 | Keychain access group | `$(AppIdentifierPrefix)com.butitworks.percolator.ios` | `$(AppIdentifierPrefix)com.butitworks.percolator.ios.debug` |
 | App Store Connect record | "Percolator: Agentic IDE" ("Percolator" is taken), app id `6833256273`, SKU `PERCOLATOR-IOS` | none (development signing only) |
-| TestFlight | internal group `Internal` (all builds, feedback on); external `Public` (public link, feedback on; each release's build, after Beta App Review) | none |
+| TestFlight | internal group `Internal` (all builds, feedback on); external `Public` (public link, feedback on; each release's build, after Beta App Review); external `Beta` (public link `https://testflight.apple.com/join/2TrhHa1D`, feedback on; each beta's build, after Beta App Review; #1274) | none |
 
 Every target of a flavor (app and extensions) lists that flavor's App Group and keychain access group. Keychain
 Sharing needs no portal step (the group is the team prefix + an id of the team); App Groups do.

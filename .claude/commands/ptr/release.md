@@ -1,11 +1,12 @@
 ---
-argument-hint: "[mac|ios|all] [--version <v> | mac=<v> ios=<v>] [--no-website]"
+argument-hint: "[mac|ios|all] [--beta | --promote | --no-promote] [--version <v> | mac=<v> ios=<v>] [--no-website]"
 description: Release the Mac and/or iOS app phase by phase, reporting as it goes; resumes a release left mid-way.
 ---
 
 # Release
 
-Input: `$ARGUMENTS`. Flow and gates: `docs/releasing.md` (read its Making a release / iOS / Both apps sections first).
+Input: `$ARGUMENTS`. Flow and gates: `docs/releasing.md` (read its Making a release / iOS / Both apps / Betas sections
+first).
 Every `scripts/release.sh` call here is one plain command (AGENTS.md Bash rules).
 
 **Feedback rule:** the person never goes more than ~1 minute without a status line from you while a release runs.
@@ -14,13 +15,19 @@ Long commands always run in the background; never a silent foreground call.
 ## 1. Plan
 
 1. `scripts/release.sh all --status` (read-only). Each `::state <app> <version> <stage> [detail]`:
-   - `pending N fragments` → releasable at `<version>`; `nothing` → skip that app.
+   - `pending N fragments` → releasable at `<version>`; `nothing` → skip that app. With `beta=<v>`, that version has a
+     published beta (#1274).
    - `notes-waiting <file>` → an earlier run compiled notes: go to step 3.2 (open them for review).
    - `committed` (iOS half of a combined commit), `tagged`, `built`, `pushed`, `drafted` → unfinished: resume with
-     step 4's command (`all … --notes-approved` for `committed`, else `scripts/release.sh <app> --version <v>`).
+     step 4's command (`all … --notes-approved` for `committed` (`committed promote`: add `--promote`), else `scripts/release.sh <app> --version <v>`).
      `tagged` (no verified build) is refused by the script: show its message, ask the person.
    - `released <url>` with nothing pending → nothing to do; say so and stop.
 2. App: `$ARGUMENTS`'s, else both pending → offer `all` (one notes review, one release commit), else the one pending.
+   Kind (`AskUserQuestion` unless `$ARGUMENTS` says): a **beta** (`--beta`: `<v>-beta.K` to opted-in Macs and the
+   TestFlight `Beta` group) or the **final**. A final whose version has a beta (`beta=<v>`) also asks: **promote**
+   (`--promote`: ship that beta's build, notes = only the fragments present at it) or a **new build** (`--no-promote`).
+   The script refuses a final with betas without one of them. Pass the chosen flag on every call below. `all --promote`
+   needs a `beta=` for each app it releases; promoting one app only: release the apps one at a time.
 3. CI: `gh run list -R hsousa/percolator --workflow CI --branch main --commit <HEAD sha> --json databaseId,status,conclusion,url`.
    Green `test` job → say so; otherwise say up front that the preflight dispatches CI and waits (tens of minutes).
 4. Post the plan in one short message: app(s), version(s), stage, CI state, what runs next. Releasing is outward-facing:
@@ -74,7 +81,9 @@ The archive phase prints xcodebuild output, not markers: during it say "archivin
 ## 5. Wrap up
 
 - Links: the GitHub Release(s) from `::phase release done`, the appcast `https://percolator.updates.butitworks.com/appcast.xml`
-  (Mac), TestFlight `https://appstoreconnect.apple.com/apps/6833256273/testflight/ios` and the public link
-  `https://testflight.apple.com/join/vuqE7yh1` (iOS: the build waits for Beta App Review).
+  (Mac; a beta: `…/beta/appcast.xml`, opted-in installs only), TestFlight
+  `https://appstoreconnect.apple.com/apps/6833256273/testflight/ios` and the public link
+  `https://testflight.apple.com/join/vuqE7yh1` (a beta: group `Beta`, `https://testflight.apple.com/join/2TrhHa1D`; iOS:
+  the build waits for Beta App Review).
 - A website warning (`::phase website failed`) → say to run `scripts/website.sh deploy`.
 - `session_report`: `done` when released; `blocked`/`failed` with the reason otherwise.

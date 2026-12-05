@@ -22,6 +22,9 @@ final class TranscriptPendingQuestionCell: NSView {
 
     private let focus = FocusRelay()
 
+    /// The pointer over the card, from the table's tracking area (#770; SwiftUI's hover never fired here in the VM).
+    let pointer = QuestionPointer()
+
     init(pending: PendingQuestion, host: PendingQuestionHost) {
         id = pending.id
         hosting = NSHostingView(rootView: Root(pending: pending, host: host, report: { _ in }))
@@ -44,7 +47,13 @@ final class TranscriptPendingQuestionCell: NSView {
         rooted = true
         var relayed = host
         relayed.onFocusGained = { [focus] in focus.action?() }
-        hosting.rootView = Root(pending: pending, host: relayed) { [weak self] height in self?.heightChanged(height) }
+        hosting.rootView = Root(pending: pending, host: relayed, pointer: pointer) { [weak self] height in self?.heightChanged(height) }
+    }
+
+    /// The table's pointer (window coordinates; nil = off the table or out of view), in the card's space.
+    func pointerMoved(toWindow point: NSPoint?) {
+        let location = point.map { hosting.convert($0, from: nil) }
+        if pointer.location != location { pointer.location = location }
     }
 
     private var rooted = false

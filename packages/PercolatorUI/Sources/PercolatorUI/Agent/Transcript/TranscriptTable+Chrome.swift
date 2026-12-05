@@ -255,10 +255,12 @@ extension TranscriptTableCoordinator {
         guard let tableView else { return }
         var hovered: String?
         var url: URL?
+        var inView: NSPoint?
         if let pointer = chrome.pointerInWindow {
             let point = tableView.convert(pointer, from: nil)
             let row = tableView.row(at: point)
-            if row > 0, row <= items.count, tableView.visibleRect.contains(point) {
+            if tableView.visibleRect.contains(point) { inView = pointer }
+            if row > 0, row <= items.count, inView != nil {
                 hovered = items[row - 1].id
                 if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell {
                     url = cell.link(at: cell.convert(point, from: tableView))
@@ -271,6 +273,8 @@ extension TranscriptTableCoordinator {
             if hovered != nil { checkGeometry("hover", frames: true) }
         }
         linkPreviewer?.hover.hover(url, by: self)
+        // The live question card's hover follows this pointer too (#770): SwiftUI's never fired in its hosting view.
+        for cell in pendingQuestions.cells.values { cell.pointerMoved(toWindow: inView) }
     }
 
     // MARK: Cells

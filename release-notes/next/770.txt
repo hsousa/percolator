@@ -1,0 +1,1 @@
+FIXED: Hovering a question's options reliably shows their preview. (#770)

@@ -22,7 +22,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 
 ## Transcript (`Agent/Transcript/`)
 - Core in `Transcript/Core/` (`TranscriptHostCore`, no `#if os`): host behaviour goes there (+`TranscriptHostCoreTests`); Mac table and iOS `TranscriptCollection` are adapters. Cell behaviour (slots, toggle hits, colours, insets) goes in shared `TranscriptCellPlacement`/`TranscriptPalette.spec`/`TranscriptColumn` + tests, never one cell. Never size the iOS canvas with the cell (`TranscriptCellDrawing`).
-- Mac rows are `TranscriptDrawnCell`s at their layout's height, never measured; no hosting root per row except the pending question.
+- Mac rows are `TranscriptDrawnCell`s at their layout's height, never measured; no hosting root per row except the pending question (its hover = the table's pointer via `QuestionPointer`, never SwiftUI's alone: #770).
 - No `insertRows` above a shown row: `renumberKeepingRowViews`.
 - Custom-drawn rows (ADR 0014, `Agent/TranscriptLayout/`, CoreText, off main, colourless): a new `TranscriptRow` case needs its layout + tests. Read `docs/internals/transcript-layout.md` before changing layout, row kinds, selection, retarget, text motion, jump-to-message.
 - Row state surviving cell reuse lives in `TranscriptRowState`, never row `@State`; new per-agent coordinator state: kept in `TranscriptMemory` or cleared in `retarget`.

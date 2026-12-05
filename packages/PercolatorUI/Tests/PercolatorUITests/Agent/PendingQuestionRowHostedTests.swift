@@ -95,6 +95,32 @@ import Testing
         await session.stop()
     }
 
+    /// #770: the card's hover follows the table's pointer (SwiftUI's never fired in the VM), located from the hosted
+    /// card's top-left; off the table it is nowhere.
+    @Test func theCardFollowsTheTablesPointer() async throws {
+        let (window, session, _) = await surface()
+        let coordinator = try #require(coordinator(in: window))
+        let table = try #require(coordinator.tableView)
+        let cell = try #require(cell(in: window))
+        #expect(await waitUntil { (self.rowHeight(window) ?? 0) > 200 && cell.bounds.height > 200 })
+        let hosting = try #require(cell.subviews.first)
+        // 10 points into the card from its top-left, in the window.
+        let topLeft = hosting.convert(NSPoint(x: 10, y: hosting.isFlipped ? 10 : hosting.bounds.height - 10), to: nil)
+        #expect(cell.pointer.location == nil)
+        coordinator.pointerMoved(toWindow: topLeft)
+        let location = try #require(cell.pointer.location)
+        #expect(abs(location.x - 10) < 0.5 && abs(location.y - 10) < 0.5, "\(location)")
+        // Outside the table's visible rect (left of it): nowhere, as when the pointer leaves.
+        coordinator.pointerMoved(toWindow: table.convert(NSPoint(x: table.visibleRect.minX - 5, y: table.visibleRect.midY), to: nil))
+        #expect(cell.pointer.location == nil)
+        coordinator.pointerMoved(toWindow: topLeft)
+        #expect(cell.pointer.location != nil)
+        coordinator.pointerMoved(toWindow: nil)
+        #expect(cell.pointer.location == nil)
+        window.close()
+        await session.stop()
+    }
+
     /// Opening the note grows the card: the row follows its height.
     @Test func theRowFollowsTheCardsHeight() async throws {
         let (window, session, _) = await surface()

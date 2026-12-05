@@ -9,13 +9,6 @@ import XCTest
 final class AgentQuestionUITests: PercolatorUITestCase {
     private static let notes = "Keep the spacing tight"
 
-    /// Running in a virtual machine (the VM lane): the hypervisor's flag.
-    private static let inVirtualMachine: Bool = {
-        var present: Int32 = 0
-        var size = MemoryLayout<Int32>.size
-        return sysctlbyname("kern.hv_vmm_present", &present, &size, nil, 0) == 0 && present == 1
-    }()
-
     private var transcript: XCUIElement { app.scrollViews["transcript"].firstMatch }
 
     /// An element inside the transcript.
@@ -96,11 +89,8 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         let pane = element("question-preview")
         XCTAssertTrue(pane.exists, "no preview pane")
         waitForLabel(pane, containing: "Hover or pick")
-        // #770: in the UI-test VM a hover over an option never reaches it (the local lane checks it).
-        if !Self.inVirtualMachine {
-            element("question-option-0-1").hover()
-            waitForLabel(pane, containing: "Details")
-        }
+        element("question-option-0-1").hover()
+        waitForLabel(pane, containing: "Details")
 
         // A digit picks with no click (the composer let go of the keys); with the pointer off the options the pane shows
         // the chosen option's preview.

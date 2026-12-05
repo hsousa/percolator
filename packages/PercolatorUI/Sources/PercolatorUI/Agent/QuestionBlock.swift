@@ -21,11 +21,12 @@ struct QuestionBlock: View {
     let respond: (PermissionDecision) -> Void
     /// The answers so far: the agent's `AgentSession.questionDrafts` entry, so they outlive this view (#594).
     @Binding private var draft: QuestionDraft
-    /// The option last under the pointer, whose preview the pane shows. Kept while the pointer moves on inside the card
-    /// (into the pane to scroll or copy it); cleared when it leaves the card or an option is picked.
-    @State private var hovered: Int?
-    /// The row under the pointer right now (its keycap shows); Other = the options' count.
-    @State private var pointer: Int?
+    /// The option whose preview the pane shows and the row under the pointer (its keycap shows): `QuestionHover`.
+    @State private var hover = QuestionHover()
+    /// Set by the Mac transcript (#770): the pointer comes from its table, not `onHover`; rows report their frames.
+    @Environment(\.questionPointer) private var questionPointer
+    @State private var rowFrames: [Int: CGRect] = [:]
+    @State private var cardFrame = CGRect.zero
     @State private var width = 0.0
     @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -67,7 +68,9 @@ struct QuestionBlock: View {
             }
             .background(.background, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
         }
-        .onHover { inside in if !inside { hovered = nil } }
+        .onHover { inside in if !inside, questionPointer == nil { hover.leftCard() } }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: { cardFrame = $0; followPointer() }
+        .onChange(of: questionPointer?.location) { followPointer() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question-card")
     }
@@ -80,11 +83,11 @@ struct QuestionBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionOptionsLayout(
                 width: width, hasPreviews: draft.hasPreviews(question: index), options: question.options,
-                shownPreview: draft.shownPreviewOption(question: index, highlighted: hovered)
+                shownPreview: draft.shownPreviewOption(question: index, highlighted: hover.hovered)
             ) {
                 ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
                     if optionIndex > 0 { PendingCardHairline() }
-                    optionRow(option, question: index, option: optionIndex, multi: question.multiSelect)
+                    optionRow(option, question: index, option: optionIndex, of: question.options.count, multi: question.multiSelect)
                 }
                 if !question.options.isEmpty { PendingCardHairline() }
                 otherRow(question, index: index)
@@ -102,26 +105,24 @@ struct QuestionBlock: View {
         QuestionDraft.digitKey(option: row).map { String($0) }
     }
 
-    private func showsKeycap(row: Int) -> Bool { cardKeys && pointer == row }
+    private func showsKeycap(row: Int) -> Bool { cardKeys && hover.pointer == row }
 
-    private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, multi: Bool) -> some View {
+    private func optionRow(_ option: QuestionOption, question: Int, option optionIndex: Int, of count: Int, multi: Bool) -> some View {
         let selected = draft.isSelected(option: optionIndex, question: question)
         // Click and digit both pick: a single choice is never cleared by its own key or a second click.
         return Button {
             draft.pick(option: optionIndex, question: question)
-            hovered = nil
+            hover.hovered = nil
             if !multi { focus = nil }
         } label: {
             QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex),
                                      showsKeycap: showsKeycap(row: optionIndex))
-                .background(pointer == optionIndex ? PendingCardStyle.hover : .clear)
+                .background(hover.pointer == optionIndex ? PendingCardStyle.hover : .clear)
         }
         .buttonStyle(.plain)
         .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: optionIndex).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
-        .onHover { inside in
-            if inside { hovered = optionIndex }
-            if inside { pointer = optionIndex } else if pointer == optionIndex { pointer = nil }
-        }
+        .onHover { inside in hovered(inside, row: optionIndex, of: count) }
+        .modifier(RowFrame(row: optionIndex, frames: $rowFrames, changed: followPointer))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("question-option-\(question)-\(optionIndex)")
     }
@@ -161,18 +162,19 @@ struct QuestionBlock: View {
                                          showsKeycap: showsKeycap(row: row)) {
                     Text("Other", bundle: .module).font(TranscriptType.prose)
                 }
-                .background(pointer == row ? PendingCardStyle.hover : .clear)
+                .background(hover.pointer == row ? PendingCardStyle.hover : .clear)
             }
             .buttonStyle(.plain)
             .keyboardShortcut(cardKeys ? QuestionDraft.digitKey(option: row).map { KeyboardShortcut(KeyEquivalent($0), modifiers: []) } : nil)
-            .onHover { inside in if inside { pointer = row } else if pointer == row { pointer = nil } }
+            .onHover { inside in hovered(inside, row: row, of: row) }
+            .modifier(RowFrame(row: row, frames: $rowFrames, changed: followPointer))
             .accessibilityIdentifier("question-other-row-\(index)")
         }
     }
 
     private func pickOther(_ index: Int) {
         withToggle { draft.pickOther(question: index) }
-        hovered = nil
+        hover.hovered = nil
         if draft.isOtherChosen(question: index) { focusSoon(.other) }
     }
 
@@ -268,9 +270,22 @@ struct QuestionBlock: View {
     /// Moves to another question; typing focus leaves the fields so digits and ↩ belong to the card again.
     private func page(_ move: (inout QuestionDraft) -> Void) {
         move(&draft)
-        hovered = nil
-        pointer = nil
+        hover = QuestionHover()
+        rowFrames = [:]
         focus = nil
+    }
+
+    /// SwiftUI's hover over row `row` (of `count` options): only where no `QuestionPointer` drives it.
+    private func hovered(_ inside: Bool, row: Int, of count: Int) {
+        guard questionPointer == nil else { return }
+        if inside { hover.entered(row: row, optionCount: count) } else { hover.exited(row: row) }
+    }
+
+    /// The Mac transcript's pointer over the rows as laid out now (asked again when a row or the card moves under it).
+    private func followPointer() {
+        guard let questionPointer, draft.questions.indices.contains(draft.page) else { return }
+        hover.point(at: questionPointer.location, rows: rowFrames, card: cardFrame,
+                    optionCount: draft.questions[draft.page].options.count)
     }
 
     private func withToggle(_ change: () -> Void) {
@@ -288,5 +303,21 @@ struct QuestionBlock: View {
 
     private func notesBinding(_ question: Int) -> Binding<String> {
         Binding(get: { draft.notesText(question: question) }, set: { draft.setNotes($0, question: question) })
+    }
+}
+
+/// A question row's frame in `QuestionPointer.space` (#770): what the Mac transcript's pointer is matched against.
+/// Another question's rows replace them all (`page`).
+private struct RowFrame: ViewModifier {
+    let row: Int
+    @Binding var frames: [Int: CGRect]
+    let changed: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: {
+                frames[row] = $0
+                changed()
+            }
     }
 }

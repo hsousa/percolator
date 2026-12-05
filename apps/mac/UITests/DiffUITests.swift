@@ -27,6 +27,11 @@ final class DiffUITests: PercolatorUITestCase {
         item.click()
     }
 
+    /// A text holding `text` (a plain Text exposes its string as `value`).
+    private static func containing(_ text: String) -> NSPredicate {
+        NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+    }
+
     private func commit(_ message: String, in repo: URL) throws {
         try daemon.git(["add", "-A"], in: repo)
         try daemon.git(
@@ -47,7 +52,8 @@ final class DiffUITests: PercolatorUITestCase {
         openDiff()
         XCTAssertTrue(element("diff-card-README.md").waitForExistence(timeout: 10))
         XCTAssertTrue(element("diff-card-body-README.md").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["changed"].waitForExistence(timeout: 10))
+        // The code column is one text (a line is not an element of its own).
+        XCTAssertTrue(app.staticTexts.matching(Self.containing("changed")).firstMatch.waitForExistence(timeout: 10))
         waitForLabel(element("diff-file-count"), containing: "1 file")
 
         // A new file written while the tab is open appears without any action.
@@ -225,7 +231,7 @@ final class DiffUITests: PercolatorUITestCase {
         picker.radioButtons["Changes"].click()
         let changes = element("preview-changes")
         XCTAssertTrue(changes.waitForExistence(timeout: 10), "Changes didn't show the file's diff")
-        XCTAssertTrue(changes.staticTexts["changed"].waitForExistence(timeout: 10), "The diff card shows no hunk")
+        XCTAssertTrue(changes.staticTexts.matching(Self.containing("changed")).firstMatch.waitForExistence(timeout: 10), "The diff card shows no hunk")
         picker.radioButtons["File"].click()
         XCTAssertTrue(waitGone(changes), "File didn't go back to the file")
         XCTAssertTrue(element("preview-name").exists)

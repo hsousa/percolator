@@ -10,13 +10,16 @@ import SwiftUI
 /// colour alone), highlighted text and word-level emphasis. Unwrapped, the gutter stays put while the code scrolls
 /// sideways on its own (the outer view keeps the vertical wheel: `DiffWheelRouter`); wrapped, nothing scrolls sideways.
 /// A solid content surface (no glass).
+///
+/// Cost: a card is built whole as it nears the screen, so its views must not grow with its lines. Unwrapped, the gutter
+/// and the code are ONE `Text` each at an exact line height, and the line backgrounds one `Canvas` behind them (a view
+/// per line stalled fast scrolling for a frame or more per card); wrapped, lines differ in height, so each is a row of a
+/// lazy stack.
 public struct DiffFileView: View {
     let file: DiffFile
     let wrapLines: Bool
     /// Highlighted lines by row id, valid only for the hash they were built from.
     @State private var highlighted: (hash: String, lines: [String: AttributedString])?
-    /// The code column's visible width: rows are at least this wide, so a line's background spans the card.
-    @State private var viewportWidth: CGFloat = 0
 
     public init(file: DiffFile, wrapLines: Bool = false) {
         self.file = file
@@ -25,7 +28,8 @@ public struct DiffFileView: View {
 
     public var body: some View {
         let rows = DiffPresentation.rows(for: file)
-        let width = Self.gutterWidth(for: file)
+        let digits = Self.digits(for: file)
+        let styled = highlighted.flatMap { $0.hash == file.hash ? $0.lines : nil }
         Group {
             if rows.isEmpty {
                 Text("No text changes.", bundle: .module)
@@ -33,23 +37,11 @@ public struct DiffFileView: View {
                     .padding(Spacing.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if wrapLines {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in wrappedRow(row, gutterWidth: width) }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in wrappedRow(row, digits: digits, styled: styled) }
                 }
             } else {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { row in gutterRow(row, gutterWidth: width) }
-                    }
-                    .fixedSize()
-                    ScrollView(.horizontal) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(rows) { row in codeRow(row) }
-                        }
-                        .frame(minWidth: viewportWidth, alignment: .leading)
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-                }
+                unwrapped(rows, digits: digits, styled: styled)
             }
         }
         .font(.callout.monospaced())
@@ -59,60 +51,69 @@ public struct DiffFileView: View {
         .accessibilityIdentifier("diff-card-body-\(file.path)")
     }
 
-    // MARK: Unwrapped: gutter and code side by side, row for row
+    // MARK: Unwrapped: one gutter text, one code text, the backgrounds drawn behind
 
-    @ViewBuilder
-    private func gutterRow(_ row: DiffPresentation.Row, gutterWidth: CGFloat) -> some View {
-        switch row.kind {
-        case .hunkHeader:
-            Text(verbatim: " ")
-                .padding(.vertical, Spacing.xs)
-                .frame(width: gutterChrome(gutterWidth), alignment: .leading)
-                .background(.quaternary.opacity(0.4))
-        case .line(let line, _):
-            HStack(spacing: Spacing.s) {
-                number(line.oldNumber, width: gutterWidth)
-                number(line.newNumber, width: gutterWidth)
-                Text(verbatim: Self.marker(line.kind)).foregroundStyle(.secondary).frame(width: 12)
+    private func unwrapped(_ rows: [DiffPresentation.Row], digits: Int, styled: [String: AttributedString]?) -> some View {
+        let height = Self.lineHeight
+        return HStack(alignment: .top, spacing: 0) {
+            Text(verbatim: Self.gutter(rows, digits: digits))
+                .foregroundStyle(.tertiary)
+                .lineHeight(.exact(points: height))
+                .fixedSize()
+                .padding(.leading, Spacing.m)
+                .padding(.trailing, Spacing.s)
+            ScrollView(.horizontal) {
+                Text(Self.code(rows, styled: styled))
+                    .lineHeight(.exact(points: height))
+                    .fixedSize()
+                    .padding(.trailing, Spacing.m)
             }
-            .lineLimit(1)
-            .padding(.leading, Spacing.m)
-            .frame(width: gutterChrome(gutterWidth), alignment: .leading)
-            .background(Self.background(line.kind))
         }
+        .background { DiffLineBackgrounds(kinds: rows.map(\.background)) }
     }
+
+    /// The gutter column: each row's old and new numbers right-aligned in `digits` columns and its marker; a hunk header's
+    /// row is blank.
+    nonisolated static func gutter(_ rows: [DiffPresentation.Row], digits: Int) -> String {
+        rows.map { row in
+            switch row.kind {
+            case .hunkHeader: " "
+            case .line(let line, _): gutterLine(line, digits: digits)
+            }
+        }
+        .joined(separator: "\n")
+    }
+
+    nonisolated static func gutterLine(_ line: DiffHunkLine, digits: Int) -> String {
+        func number(_ value: Int?) -> String {
+            let text = value.map(String.init) ?? ""
+            return String(repeating: " ", count: max(0, digits - text.count)) + text
+        }
+        return "\(number(line.oldNumber)) \(number(line.newNumber)) \(marker(line.kind))"
+    }
+
+    /// The code column: each row's text (highlighted when `styled` has it, with its emphasis), a hunk header in the
+    /// secondary colour; one line per row.
+    nonisolated static func code(_ rows: [DiffPresentation.Row], styled: [String: AttributedString]?) -> AttributedString {
+        var result = AttributedString()
+        for (index, row) in rows.enumerated() {
+            if index > 0 { result.append(AttributedString("\n")) }
+            switch row.kind {
+            case .hunkHeader(let header):
+                var text = lineText(nil, plain: header)
+                text.foregroundColor = .secondary
+                result.append(text)
+            case .line(let line, let emphasis):
+                result.append(text(for: line, styled: styled?[row.id], emphasis: emphasis))
+            }
+        }
+        return result
+    }
+
+    // MARK: Wrapped: one row per line
 
     @ViewBuilder
-    private func codeRow(_ row: DiffPresentation.Row) -> some View {
-        switch row.kind {
-        case .hunkHeader(let header):
-            Text(verbatim: header)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, Spacing.xs)
-                .padding(.trailing, Spacing.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.4))
-        case .line(let line, let emphasis):
-            text(for: line, id: row.id, emphasis: emphasis)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.trailing, Spacing.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Self.background(line.kind))
-        }
-    }
-
-    /// The gutter's width: both number columns, the marker, the spacing between and the leading padding.
-    private func gutterChrome(_ gutterWidth: CGFloat) -> CGFloat {
-        Spacing.m + gutterWidth * 2 + 12 + Spacing.s * 3
-    }
-
-    // MARK: Wrapped: one column
-
-    @ViewBuilder
-    private func wrappedRow(_ row: DiffPresentation.Row, gutterWidth: CGFloat) -> some View {
+    private func wrappedRow(_ row: DiffPresentation.Row, digits: Int, styled: [String: AttributedString]?) -> some View {
         switch row.kind {
         case .hunkHeader(let header):
             Text(verbatim: header)
@@ -123,34 +124,28 @@ public struct DiffFileView: View {
                 .background(.quaternary.opacity(0.4))
         case .line(let line, let emphasis):
             HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                number(line.oldNumber, width: gutterWidth)
-                number(line.newNumber, width: gutterWidth)
-                Text(verbatim: Self.marker(line.kind)).foregroundStyle(.secondary).frame(width: 12)
-                text(for: line, id: row.id, emphasis: emphasis).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                Text(verbatim: Self.gutterLine(line, digits: digits)).foregroundStyle(.tertiary)
+                Text(Self.text(for: line, styled: styled?[row.id], emphasis: emphasis))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, Spacing.m)
             .background(Self.background(line.kind))
         }
     }
 
-    private func number(_ value: Int?, width: CGFloat) -> some View {
-        Text(verbatim: value.map(String.init) ?? "")
-            .monospacedDigit()
-            .foregroundStyle(.tertiary)
-            .frame(width: width, alignment: .trailing)
-    }
+    // MARK: Shared
 
-    private func text(for line: DiffHunkLine, id: String, emphasis: Range<Int>?) -> Text {
-        var styled = Self.lineText(highlighted.flatMap { $0.hash == file.hash ? $0.lines[id] : nil }, plain: line.text)
-        if let emphasis, let range = Self.range(of: emphasis, in: styled) {
-            styled[range].backgroundColor = (line.kind == .added ? Color.diffAdded : Color.diffRemoved).opacity(0.35)
+    nonisolated private static func text(for line: DiffHunkLine, styled: AttributedString?, emphasis: Range<Int>?) -> AttributedString {
+        var text = lineText(styled, plain: line.text)
+        if let emphasis, let range = range(of: emphasis, in: text) {
+            text[range].backgroundColor = (line.kind == .added ? Color.diffAdded : Color.diffRemoved).opacity(0.35)
         }
-        return Text(styled)
+        return text
     }
 
-    /// A line's text, highlighted when available. An empty line is a space, highlighted or not: `Text("")` is shorter than
-    /// a line, and the unwrapped code column must keep the gutter's row height or every blank line shifts it up.
+    /// A line's text, highlighted when available. An empty line is a space, highlighted or not: an empty line in the wrapped
+    /// rows' `Text` is shorter than a line.
     nonisolated static func lineText(_ highlighted: AttributedString?, plain: String) -> AttributedString {
         let text = highlighted ?? AttributedString(plain)
         return text.characters.isEmpty ? AttributedString(" ") : text
@@ -168,7 +163,7 @@ public struct DiffFileView: View {
             return styled
         }
         guard !Task.isCancelled, let result else { return }
-        // Tagged with the hash the rows came from: if the file moved on meanwhile, `text(for:)` ignores this result.
+        // Tagged with the hash the rows came from: if the file moved on meanwhile, the body ignores this result.
         highlighted = (hash, result)
     }
 
@@ -180,7 +175,7 @@ public struct DiffFileView: View {
         }
     }
 
-    private static func background(_ kind: DiffHunkLine.Kind) -> Color {
+    fileprivate static func background(_ kind: DiffHunkLine.Kind) -> Color {
         switch kind {
         case .added: .diffAdded.opacity(0.18)
         case .removed: .diffRemoved.opacity(0.18)
@@ -188,9 +183,10 @@ public struct DiffFileView: View {
         }
     }
 
-    /// The width of a line-number column wide enough for the file's largest number.
-    private static func gutterWidth(for file: DiffFile) -> CGFloat {
-        gutterWidth(largestNumber: file.hunks.flatMap(\.lines).compactMap { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0)
+    /// Digits of a line-number column wide enough for the file's largest number (at least two).
+    private static func digits(for file: DiffFile) -> Int {
+        let largest = file.hunks.lazy.flatMap(\.lines).map { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0
+        return max(String(largest).count, 2)
     }
 
     /// A line-number column wide enough for `largestNumber` (at least two digits). Shared with the Files preview.
@@ -198,23 +194,70 @@ public struct DiffFileView: View {
         CGFloat(max(String(largestNumber).count, 2)) * 8 + 4
     }
 
+    #if canImport(AppKit)
+    private static var codeFont: NSFont {
+        NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+    }
+    #else
+    private static var codeFont: UIFont {
+        UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
+    }
+    #endif
+
     /// One column of `.callout.monospaced()`.
     static var codeAdvance: CGFloat {
-        #if canImport(AppKit)
-        let font = NSFont.monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
-        #else
-        let font = UIFont.monospacedSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
-        #endif
-        return ("0" as NSString).size(withAttributes: [.font: font]).width
+        ("0" as NSString).size(withAttributes: [.font: codeFont]).width
+    }
+
+    /// One line of `.callout.monospaced()`, rounded up to a whole point: every row of the unwrapped columns is this tall,
+    /// so gutter, code and backgrounds stay row for row (a fallback font in a line can't make it taller).
+    static var lineHeight: CGFloat {
+        let font = codeFont
+        return ceil(font.ascender - font.descender + font.leading)
     }
 
     /// An `AttributedString` range for a UTF-16 offset range, nil when it doesn't fit the string.
-    private static func range(of offsets: Range<Int>, in text: AttributedString) -> Range<AttributedString.Index>? {
+    nonisolated private static func range(of offsets: Range<Int>, in text: AttributedString) -> Range<AttributedString.Index>? {
         let utf16 = String(text.characters).utf16
         guard offsets.upperBound <= utf16.count,
               let lower = utf16.index(utf16.startIndex, offsetBy: offsets.lowerBound, limitedBy: utf16.endIndex),
               let upper = utf16.index(utf16.startIndex, offsetBy: offsets.upperBound, limitedBy: utf16.endIndex),
               let from = AttributedString.Index(lower, within: text), let to = AttributedString.Index(upper, within: text) else { return nil }
         return from ..< to
+    }
+}
+
+extension DiffPresentation.Row {
+    /// What fills the row's band behind both unwrapped columns.
+    fileprivate var background: DiffLineBackgrounds.Kind {
+        switch kind {
+        case .hunkHeader: .hunkHeader
+        case .line(let line, _): .line(line.kind)
+        }
+    }
+}
+
+/// The unwrapped rows' backgrounds, one band per row of equal height (the columns' exact line height), in one `Canvas`.
+struct DiffLineBackgrounds: View {
+    enum Kind: Equatable {
+        case hunkHeader
+        case line(DiffHunkLine.Kind)
+    }
+
+    let kinds: [Kind]
+
+    var body: some View {
+        Canvas { context, size in
+            guard !kinds.isEmpty else { return }
+            let height = size.height / CGFloat(kinds.count)
+            for (index, kind) in kinds.enumerated() {
+                let band = Path(CGRect(x: 0, y: CGFloat(index) * height, width: size.width, height: height))
+                switch kind {
+                case .hunkHeader: context.fill(band, with: .style(.quaternary.opacity(0.4)))
+                case .line(.context): continue
+                case .line(let line): context.fill(band, with: .color(DiffFileView.background(line)))
+                }
+            }
+        }
     }
 }

@@ -1,0 +1,1 @@
+FIXED: Diff tab: scrolling through large changes stays smooth instead of stuttering. (#1281)

@@ -152,9 +152,11 @@ public struct DiffSurfaceView: View {
                 spy.keep(Set(current.map(\.path)))
             }
             .sheet(isPresented: $showsNavigatorSheet) {
-                DiffNavigatorSheet(tree: tree, files: files, state: state, current: spy.current) { path in
-                    state.wrappedValue.pickInSheet(path)
-                    showsNavigatorSheet = false
+                DiffSpyReader(spy: spy) { current in
+                    DiffNavigatorSheet(tree: tree, files: files, state: state, current: current) { path in
+                        state.wrappedValue.pickInSheet(path)
+                        showsNavigatorSheet = false
+                    }
                 }
             }
         }
@@ -170,10 +172,16 @@ public struct DiffSurfaceView: View {
     }
 
     private func navigator(_ tree: DiffTree) -> some View {
+        DiffSpyReader(spy: spy) { current in
+            navigator(tree, current: current)
+        }
+    }
+
+    private func navigator(_ tree: DiffTree, current: String?) -> some View {
         DiffNavigatorView(
             tree: tree,
             collapsedFolders: state.collapsedFolders,
-            current: spy.current,
+            current: current,
             isViewed: { state.wrappedValue.isViewed($0) },
             onPick: { path in
                 reveal(path)
@@ -280,6 +288,8 @@ public struct DiffSurfaceView: View {
             )
             .clipShape(Self.headerShape(radius: radius, collapsed: collapsed))
             .overlay { Self.headerShape(radius: radius, collapsed: collapsed).strokeBorder(.separator) }
+            // Pinned, the header sits over its own card's lines: outside its rounded corners they would show through.
+            .background(.background)
         }
         .id(file.path)
     }
@@ -377,6 +387,15 @@ final class DiffSpy {
         let next = DiffScrollSpy.current(bottoms.map { DiffScrollSpy.Card(path: $0.key, minY: $0.value, maxY: $0.value) }, top: 0)
         if next != current { current = next }
     }
+}
+
+/// Reads the card on screen in its own body: the surface's body must not, or every card scrolling past the top would
+/// rebuild every card.
+private struct DiffSpyReader<Content: View>: View {
+    let spy: DiffSpy
+    @ViewBuilder let content: (String?) -> Content
+
+    var body: some View { content(spy.current) }
 }
 
 /// A focus restore that happens once per appearance of a surface: later rebuilds of its views (the cards vanishing when

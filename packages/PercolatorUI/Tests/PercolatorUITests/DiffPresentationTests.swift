@@ -74,6 +74,44 @@ import PercolatorProtocol
         #expect(addedEmphasis == 8 ..< 9)
         #expect(Set(rows.map(\.id)).count == rows.count)
     }
+
+    static let twoHunks = DiffFile(
+        sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), path: "A.swift", hash: "h", isBinary: false, tooLarge: false,
+        hunks: [
+            DiffHunk(header: "@@ -9,2 +9,2 @@", oldStart: 9, oldCount: 2, newStart: 9, newCount: 2, lines: [
+                DiffHunkLine(kind: .context, oldNumber: 9, newNumber: 9, text: ""),
+                DiffHunkLine(kind: .removed, oldNumber: 10, newNumber: nil, text: "let b = 2"),
+                DiffHunkLine(kind: .added, oldNumber: nil, newNumber: 10, text: "let b = 3"),
+            ]),
+            DiffHunk(header: "@@ -120 +120 @@", oldStart: 120, oldCount: 1, newStart: 120, newCount: 1, lines: [
+                DiffHunkLine(kind: .context, oldNumber: 120, newNumber: 120, text: "end"),
+            ]),
+        ]
+    )
+
+    /// Unwrapped, the gutter and the code are one text each: line for line, so the rows stay aligned.
+    @Test func theUnwrappedColumnsHaveOneLinePerRow() {
+        let rows = DiffPresentation.rows(for: Self.twoHunks)
+        let gutter = DiffFileView.gutter(rows, digits: 3).components(separatedBy: "\n")
+        let code = String(DiffFileView.code(rows, styled: nil).characters).components(separatedBy: "\n")
+        #expect(gutter.count == rows.count)
+        #expect(code.count == rows.count)
+        #expect(gutter == [" ", "  9   9  ", " 10     −", "     10 +", " ", "120 120  "])
+        // A hunk header reads in the code column; an empty line is a space, as tall as any other.
+        #expect(code == ["@@ -9,2 +9,2 @@", " ", "let b = 2", "let b = 3", "@@ -120 +120 @@", "end"])
+    }
+
+    @Test func theCodeColumnKeepsHighlightsAndEmphasis() throws {
+        let rows = DiffPresentation.rows(for: Self.twoHunks)
+        var styled = AttributedString("end")
+        styled.foregroundColor = .red
+        let code = DiffFileView.code(rows, styled: [rows[5].id: styled])
+        let end = try #require(code.range(of: "end"))
+        #expect(code[end].foregroundColor == .red)
+        // `2` and `3` differ: only they carry the emphasis.
+        let emphasized = code.runs.filter { $0.backgroundColor != nil }.map { String(code[$0.range].characters) }
+        #expect(emphasized == ["2", "3"])
+    }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct FocusRestoreOnceTests {

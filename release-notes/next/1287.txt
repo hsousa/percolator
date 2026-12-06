@@ -1,1 +1,0 @@
-INTERNAL: The large-transcript UI and perf tests load their conversation through the daemon's conversation store again, so they pass after a restart. (#1287)

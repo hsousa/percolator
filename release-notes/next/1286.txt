@@ -1,1 +1,0 @@
-NEW: Agents can rotate a simulator, restart its helper after crashes, and erase their session's own simulators. (#1286)

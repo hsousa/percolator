@@ -1,1 +1,0 @@
-NEW: An agent acts on what another of your sessions asks it, so sessions can work together without you repeating the request. (#1290)

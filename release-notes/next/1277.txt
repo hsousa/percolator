@@ -1,1 +1,0 @@
-INTERNAL: Agent docs and skills trimmed for token cost. (#1277)

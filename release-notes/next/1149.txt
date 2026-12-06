@@ -1,1 +1,0 @@
-INTERNAL: Core test daemons no longer watch the real disk's free space, so tests pass on a nearly full disk. (#1149)

@@ -1,1 +1,0 @@
-NEW: Disk cleanup: build data of deleted checkouts made by other tools is reclaimed too. (#1221)

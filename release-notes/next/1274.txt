@@ -1,1 +1,0 @@
-NEW mac: Added "Get beta updates" in Settings > General, for builds of the next version. (#1274)

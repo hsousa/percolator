@@ -1,1 +1,0 @@
-FIXED: An agent's question no longer takes an answer from keys typed as it appears: a number or Return answers only once you've stopped typing for a second. (#848)

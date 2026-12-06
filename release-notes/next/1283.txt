@@ -1,1 +1,0 @@
-FIXED: iPad and iPhone split: titles no longer overlap, and browser tabs keep their page title on #anchor links. (#1283)

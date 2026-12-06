@@ -1,1 +1,0 @@
-FIXED: VoiceOver reads transcript tables one row at a time. (#191)

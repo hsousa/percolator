@@ -1,1 +1,0 @@
-NEW: Claude and Codex use Percolator's own tools (tabs, browser, simulators, sessions) without asking each time. (#1289)

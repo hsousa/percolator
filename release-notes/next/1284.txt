@@ -1,1 +1,0 @@
-NEW ios: Sessions: a shorter title menu with New Tab in it, ◫ to split, browser pages edge to edge, and simulator controls at the right edge. (#1284)

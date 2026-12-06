@@ -1,1 +1,0 @@
-FIXED: The app no longer crashes, now and then, when a connection to a Mac ends while it is busy. (#1093)

@@ -1,0 +1,1 @@
+FIXED: Pushes and pull requests Claude makes show as a notice with a link. (#1298)

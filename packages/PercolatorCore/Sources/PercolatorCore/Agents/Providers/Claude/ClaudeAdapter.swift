@@ -147,6 +147,7 @@ struct ClaudeAdapter {
             if let output = Self.taskOutput(subtype: subtype, json) { return [output] }
             if subtype == "informational", let notice = Self.informationalNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "compact_boundary" { return compactionEnd(parent: parent) + compactBoundary(json, parent: parent, sentAt: sentAt()) }
+            if subtype == "code_change_published", let notice = Self.codeChangeNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "status" { return compactionStatus(json) }
             if subtype == "permission_check_status" { return Self.permissionCheck(json).map { [.event(.toolActivity($0))] } ?? [] }
             if subtype == "permission_denied" { return [.event(.notice(Self.permissionDenial(json)))] }
@@ -657,6 +658,22 @@ struct ClaudeAdapter {
             id: json["uuid"]?.stringValue, level: AgentNoticeLevel(provider: json["level"]?.stringValue),
             text: ProviderText.capped(content), sentAt: sentAt
         )
+    }
+
+    /// A `system`/`code_change_published` line (#1298): Claude Code pushed a branch or changed a pull request itself.
+    /// An info notice naming the change (`action` past tense, `identifier` the PR number) over its `url`.
+    private static func codeChangeNotice(_ json: JSONValue, sentAt: Date?) -> AgentNotice? {
+        func field(_ key: String) -> String? {
+            json[key]?.stringValue.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+        }
+        let url = field("url")
+        let isPullRequest = url.map { $0.contains("/pull/") || $0.contains("/merge_requests/") } ?? false
+        var text = isPullRequest ? "Pull request" : "Code change"
+        if let identifier = field("identifier") { text += " #" + ProviderText.capped(identifier) }
+        if let action = field("action") { text += " " + ProviderText.capped(action) }
+        if let url { text += "\n" + ProviderText.capped(url) }
+        guard text != "Code change" else { return nil }
+        return AgentNotice(id: json["uuid"]?.stringValue, level: .info, text: text, sentAt: sentAt)
     }
 
     /// A `system`/`permission_denied` line (#812, auto mode): a warning on the denied call's row (`tool_use_id`), every

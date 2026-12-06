@@ -468,6 +468,19 @@ import PercolatorProtocol
         #expect(transcript.decode(line).isEmpty)
     }
 
+    /// #1298: Claude Code pushing a change shows as an info notice with the pull request's number and link, not as
+    /// an unrecognized output.
+    @Test func codeChangePublishedIsAnInfoNotice() {
+        let line = Data(#"{"type":"system","subtype":"code_change_published","action":"pushed","identifier":"17","provider":"github","repo":"o/r","url":"https://github.com/o/r/pull/17","session_id":"s","uuid":"u"}"#.utf8)
+        var adapter = ClaudeAdapter()
+        let notices = adapter.decode(line).compactMap { output -> AgentNotice? in
+            if case let .event(.notice(notice)) = output { notice } else { nil }
+        }
+        #expect(notices.count == 1)
+        #expect(notices.first?.level == .info)
+        #expect(notices.first?.text == "Pull request #17 pushed\nhttps://github.com/o/r/pull/17")
+    }
+
     func signals(_ outputs: [ProviderOutput]) -> [TaskSignal] {
         outputs.compactMap { if case let .task(signal) = $0 { signal } else { nil } }
     }

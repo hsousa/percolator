@@ -126,7 +126,7 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
         return nil
     }
     /// Still working: a call runs. Its header then says what the agent does now (`latestThought`) instead of what it
-    /// did; with no call running the live activity row below says it (`TurnActivityRules.headline`), never both.
+    /// did.
     public var isWorking: Bool { runningTool != nil }
 }
 

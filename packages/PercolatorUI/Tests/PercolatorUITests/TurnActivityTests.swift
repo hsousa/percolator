@@ -209,7 +209,7 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("hmm")]), .unrecognized(.string("?"))]) == .thinking)
     }
 
-    // MARK: Headline (#1291)
+    // MARK: Words (#654)
 
     static func activity(_ items: [ConversationItem], results: [String: ToolResult] = [:]) -> TurnActivity? {
         var conversation = Conversation(items: items)
@@ -218,77 +218,88 @@ import Testing
         return nil
     }
 
-    /// The latest headline of the turn's thoughts says what the agent is doing, streaming or after the thought ended.
-    @Test func theTurnsLatestThoughtHeadlineIsTheLine() {
-        let streaming = Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Refining head**\n\n**Scaling portrait**")])])
-        #expect(streaming == TurnActivity(status: .thinking, startedAt: Self.started, headline: "Scaling portrait"))
-        #expect(streaming.map(TurnActivityRules.text) == "Scaling portrait…")
-
-        let afterCall = Self.activity(
-            [Builder.user("u", "go"), Builder.assistant("r", [.thinking("**Checking clearance**")]), Builder.assistant("m", [Self.use("t", "Bash")])],
-            results: ["t": Self.result("t")]
-        )
-        #expect(afterCall == TurnActivity(status: .working, startedAt: Self.started, headline: "Checking clearance"))
-
-        let latest = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**First**")]),
-                                    Builder.assistant("b", [.thinking("Long prose.\n\nWith no headline.")])])
-        #expect(latest?.headline == "First", "a thought without one keeps the earlier headline")
-        // #1291: a brief thought (Claude's summaries) says it in its words; a sentence takes no ellipsis.
-        let brief = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**First**")]),
-                                   Builder.assistant("b", [.thinking("Now I'm checking the **session**.")])])
-        #expect(brief?.headline == "Now I'm checking the session.")
-        #expect(brief.map(TurnActivityRules.text) == "Now I'm checking the session.")
+    static func word(at seconds: TimeInterval, start: Date? = started) -> String {
+        TurnActivityWords.word(since: start, now: started.addingTimeInterval(seconds))
     }
 
-    /// #1291: a thought inside a group (the work between messages) is still the turn's newest; a group ending in a
-    /// thought still streaming is thinking.
-    @Test func aThoughtInsideAGroupIsTheLine() {
-        var conversation = Conversation(items: [
-            Builder.user("u", "go"),
-            Builder.assistant("a", [.thinking("**Reading**"), Self.use("t1", "Read")]),
-            Builder.assistant("b", [Self.use("t2", "Bash"), .thinking("**Planning the fix")]),
-        ])
-        conversation.toolResults = ["t1": Self.result("t1"), "t2": Self.result("t2")]
-        let rows = TranscriptBuilder.rows(from: conversation, activity: Self.running, showingActivity: true, groupingToolCalls: true)
-        #expect(rows.contains { if case .toolGroup = $0 { true } else { false } })
-        let turn = rows.compactMap { if case .activity(let turn) = $0 { turn } else { nil } }.first
-        #expect(turn == TurnActivity(status: .thinking, startedAt: Self.started, headline: "Planning the fix"))
-        // A group whose thoughts say nothing on one line (long prose) leaves the status words.
-        var prose = Conversation(items: [
-            Builder.user("u", "go"),
-            Builder.assistant("a", [.thinking("Long prose.\n\nMore of it."), Self.use("t1", "Read"), Self.use("t2", "Bash")]),
-        ])
-        prose.toolResults = ["t1": Self.result("t1"), "t2": Self.result("t2")]
-        let proseRows = TranscriptBuilder.rows(from: prose, activity: Self.running, showingActivity: true, groupingToolCalls: true)
-        let quiet = proseRows.compactMap { if case .activity(let turn) = $0 { turn } else { nil } }.first
-        #expect(quiet == TurnActivity(status: .working, startedAt: Self.started))
-        // A reply since the thought: what it said is done.
-        let replied = Self.activity([Builder.user("u", "go"), Builder.assistant("a", [.thinking("**Planning the fix**"), .text("Done.")]),
-                                     Builder.assistant("b", [Self.use("t3", "Bash")])], results: ["t3": Self.result("t3")])
-        #expect(replied == TurnActivity(status: .working, startedAt: Self.started))
+    /// The turn starts on "Percolating…" and keeps it for the first period, whatever the agent does.
+    @Test func everyTurnStartsPercolating() {
+        #expect(Self.word(at: 0) == "Percolating…")
+        #expect(Self.word(at: TurnActivityWords.period - 0.1) == "Percolating…")
+        #expect(Self.word(at: 30, start: nil) == "Percolating…", "no start: nothing to rotate from")
+        #expect(Self.word(at: -5) == "Percolating…", "a start ahead of this clock")
     }
 
-    @Test func noHeadlineFromProseAnEarlierTurnOrWhileWriting() {
-        #expect(Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("I should **not** guess.\n\nOr should I.")])])?
-            .headline == nil)
-        let earlier = [Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Old turn**")]), Builder.user("v", "again")]
-        #expect(Self.activity(earlier)?.headline == nil)
-        let writing = Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Planning**"), .text("Here")])])
-        #expect(writing == TurnActivity(status: .writing, startedAt: Self.started))
-        #expect(writing.map(TurnActivityRules.text) == "Writing…")
+    /// From then on another word each period, never the one before it, every word reachable.
+    @Test func theWordChangesEveryPeriodNeverRepeatingBackToBack() {
+        let period = TurnActivityWords.period
+        let words = (0..<400).map { Self.word(at: Double($0) * period + 0.5) }
+        #expect(zip(words, words.dropFirst()).allSatisfy { $0 != $1 })
+        #expect(Set(words) == Set(TurnActivityWords.all))
+        // Steady within a period.
+        #expect(Self.word(at: period + 0.1) == Self.word(at: 2 * period - 0.1))
     }
 
-    @Test func theRowDrawsAndVersionsTheHeadline() throws {
-        let activity = TurnActivity(status: .thinking, startedAt: nil, headline: "Refining head")
-        let row = TranscriptLayoutBuilder.layout(
-            .activity(activity), version: 1,
-            context: TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false),
-            pieces: TranscriptPieceCache()
-        )
-        #expect(row.pieces.first?.layout.texts.first?.layout.string.string == "Refining head…")
-        #expect(row.regions.first?.text == "Refining head…")
-        let plain = TurnActivity(status: .thinking, startedAt: nil)
-        #expect(TranscriptItem.row(.activity(activity)).contentVersion != TranscriptItem.row(.activity(plain)).contentVersion)
+    /// The turn's start seeds it: every view of the turn shows the same word at the same time, another turn another run.
+    @Test func theTurnsStartSeedsTheWords() {
+        let period = TurnActivityWords.period
+        let run = (1...20).map { Self.word(at: Double($0) * period) }
+        #expect(run == (1...20).map { Self.word(at: Double($0) * period) })
+        let other = Self.started.addingTimeInterval(1)
+        let otherRun = (1...20).map {
+            TurnActivityWords.word(since: other, now: other.addingTimeInterval(Double($0) * period))
+        }
+        #expect(run != otherRun)
+    }
+
+    /// A new word crossfades in: only after one was drawn, only when it changed, never under Reduce Motion.
+    @Test func aNewWordCrossfadesOnlyWhenItChanges() {
+        #expect(TurnActivityWords.crossfades(from: "Brewing…", to: "Fizzing…", reduceMotion: false))
+        #expect(!TurnActivityWords.crossfades(from: "Brewing…", to: "Brewing…", reduceMotion: false))
+        #expect(!TurnActivityWords.crossfades(from: nil, to: "Brewing…", reduceMotion: false))
+        #expect(!TurnActivityWords.crossfades(from: "Brewing…", to: "Fizzing…", reduceMotion: true))
+    }
+
+    @Test func theWordsAreBubblyAndEndInAnEllipsis() {
+        #expect(TurnActivityWords.all.first == "Percolating…")
+        #expect(TurnActivityWords.all.count == 14)
+        #expect(Set(TurnActivityWords.all).count == TurnActivityWords.all.count)
+        #expect(TurnActivityWords.all.allSatisfy { $0.hasSuffix("…") })
+    }
+
+    /// The thoughts stay in the transcript (#1293): the line carries no thought text, whatever the agent thinks.
+    @Test func theLineCarriesNoThoughtText() {
+        let thinking = Self.activity([Builder.user("u", "go"), Builder.assistant("m", [.thinking("**Refining head**")])])
+        #expect(thinking == TurnActivity(status: .thinking, startedAt: Self.started))
+    }
+
+    /// The row: the bubbles' slot, then the words' slot (the cell draws the word and the time), at body size; VoiceOver
+    /// reads plain "Working…".
+    @Test func theRowHasTheBubblesAndTheWordsSlot() throws {
+        let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
+        let row = TranscriptLayoutBuilder.layout(.activity(TurnActivity(status: .thinking, startedAt: Self.started)),
+                                                 version: 1, context: context, pieces: TranscriptPieceCache())
+        let piece = try #require(row.pieces.first)
+        #expect(piece.layout.texts.isEmpty, "the cell draws the words")
+        var bubbles: CGRect?
+        var words: ActivityWordsSlot?
+        for decoration in piece.layout.decorations {
+            if case .bubbles(let rect) = decoration { bubbles = rect }
+            if case .activityWords(let slot) = decoration { words = slot }
+        }
+        let mark = try #require(bubbles)
+        let slot = try #require(words)
+        #expect(slot.fontSize == context.bodySize)
+        #expect(slot.start == Self.started)
+        #expect(Double(mark.width) == TurnActivityMetrics.markSize(bodySize: context.bodySize))
+        #expect(slot.x > mark.maxX)
+        #expect(row.regions.first?.text == "Working…")
+        // Above and below it, a reply's room (#654); one fixed height whatever the word.
+        #expect(Double(piece.origin.y) == TranscriptRowInsets.replyTop)
+        #expect(row.height == 2 * TranscriptRowInsets.replyTop + piece.layout.height, "the same room below")
+        let other = TranscriptLayoutBuilder.layout(.activity(TurnActivity(status: .working, startedAt: nil)),
+                                                   version: 1, context: context, pieces: TranscriptPieceCache())
+        #expect(other.height == row.height)
     }
 
     // MARK: Text

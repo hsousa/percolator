@@ -69,8 +69,7 @@ public enum TranscriptBuilder {
                 rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
             } else if let status = TurnActivityRules.status(
                 for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity)) {
-                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt,
-                                                   headline: TurnActivityRules.headline(for: body, status: status))))
+                rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
             }
         }
         if let queue = conversation.queue {

@@ -215,8 +215,8 @@ import Foundation
             stroke(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: palette(.fill(style)), in: context)
         case .languageMark(let rect, let mark):
             symbols.drawMark(mark, in: rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
-        case .fade, .attachments, .retry, .spinner, .indeterminateBar, .elapsed, .openInTasks, .clip, .copyCode, .openDiff,
-             .toolTip:
+        case .fade, .attachments, .retry, .spinner, .bubbles, .indeterminateBar, .elapsed, .activityWords, .openInTasks, .clip,
+             .copyCode, .openDiff, .toolTip:
             break
         }
     }

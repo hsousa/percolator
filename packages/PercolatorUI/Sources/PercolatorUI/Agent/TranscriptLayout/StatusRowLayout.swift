@@ -5,7 +5,7 @@ import PercolatorProtocol
 
 /// The transcript's one-line status rows as layouts (ADR 0014): a turn's footer (`TurnFooter`), an exit (`ExitRow`), a
 /// provider notice (`AgentNoticeRow`) and the live activity line (`TurnActivityRow`). A glyph is a tinted symbol slot;
-/// Retry, the spinner and the ticking time are the cell's own views in slots laid out here.
+/// Retry, the bubbles and the ticking word and time are the cell's own, in slots laid out here.
 enum StatusRowLayout {
     /// A symbol's slot is this many times its point size wide (SF Symbols run about 1.1-1.25 times).
     static let symbolWidthRatio = 1.25
@@ -120,47 +120,31 @@ enum StatusRowLayout {
 
     // MARK: Activity
 
-    /// The live line while the agent works: the spinner, what the agent is doing (callout secondary, one line,
-    /// truncated in the middle) and, from `TurnActivityRules.elapsedThreshold` on, the turn's time (tertiary, drawn by the
-    /// cell each second in its slot, so a tick lays nothing out). At least `TurnActivityMetrics.contentHeight` tall.
+    /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,
+    /// from `TurnActivityRules.elapsedThreshold` on, the turn's time, both drawn by the cell each second in their slot
+    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall, a reply's room above and below.
     static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         if activity.status == .compacting { return compacting(activity, version: version, context: context) }
-        let inset = TranscriptRowInsets.standard
-        let size = TranscriptType.size(.callout, bodySize: context.bodySize)
-        let font = TranscriptFonts.system(size: size)
-        let spacing = Double(Spacing.s)
-        let mark = TurnActivityMetrics.markSize
-        let textX = mark + spacing
-        let available = max(context.width - textX, 1)
-        let words = TurnActivityRules.text(activity)
-        let digits = TranscriptFonts.monospacedDigits(font)
-        let wordsWidth: Double
-        if activity.startedAt != nil {
-            let sample = TextLayout(TranscriptText.plain(elapsedSample, font: digits), x: 0, width: .greatestFiniteMagnitude,
-                                    lineSpacing: 0)
-            wordsWidth = available - spacing - (sample.lines.first?.width ?? 0)
-        } else {
-            wordsWidth = available
-        }
-        let text = TextLayout(TranscriptText.plain(words, font: font, role: .secondary), x: 0, width: max(wordsWidth, 1),
-                              lineSpacing: 0, maxLines: 1, truncation: .middle)
-        let height = max(TurnActivityMetrics.contentHeight, text.height)
-        let textY = (height - text.height) / 2
-        let texts: [PieceLayout.PlacedText] = [.init(layout: text, origin: CGPoint(x: textX, y: textY), role: .body)]
-        var decorations: [PieceLayout.Decoration] = [
-            .spinner(CGRect(x: 0, y: (height - mark) / 2, width: mark, height: mark)),
+        let top = TranscriptRowInsets.replyTop, bottom = TranscriptRowInsets.replyTop
+        let size = context.bodySize
+        let mark = TurnActivityMetrics.markSize(bodySize: size)
+        let probe = TextLayout(TranscriptText.plain(TurnActivityWords.all[0], font: TranscriptFonts.system(size: size)), x: 0,
+                               width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let line = probe.lines.first
+        let height = max(line.map { $0.bottom - $0.top } ?? size, mark)
+        let baseline = (height - (line.map { $0.bottom - $0.top } ?? 0)) / 2 + (line.map { $0.origin.y - $0.top } ?? size)
+        let decorations: [PieceLayout.Decoration] = [
+            .bubbles(CGRect(x: 0, y: (height - mark) / 2, width: mark, height: mark)),
+            .activityWords(ActivityWordsSlot(x: mark + Double(Spacing.s), height: height, baseline: baseline, fontSize: size,
+                                             start: activity.startedAt)),
         ]
-        let afterWords = textX + PromptLayout.inkWidth(text) + spacing
-        if let start = activity.startedAt, let line = text.lines.first {
-            decorations.append(.elapsed(ElapsedSlot(x: afterWords, baseline: textY + line.origin.y, fontSize: size, start: start)))
-        }
-        let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations)
+        let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: decorations)
         return RowLayout(id: TurnActivity.rowID, version: version, context: context,
-                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-                         height: inset + height + inset,
+                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: top), quoteBarAbove: 0)],
+                         height: top + height + bottom,
                          regions: [AccessibleRegion(id: TurnActivity.rowID,
-                                                    rect: CGRect(x: 0, y: inset, width: context.width, height: height),
-                                                    text: words)])
+                                                    rect: CGRect(x: 0, y: top, width: context.width, height: height),
+                                                    text: TurnActivityRules.text(.working))])
     }
 
     // MARK: Compacting

@@ -2,9 +2,10 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// What the live row at the end of the transcript says while a turn runs and no call does (#579, #1100): what the agent
-/// is doing now and when the turn began. A running call speaks for itself on its row (its status, time and slot job:
-/// `ToolJob`). Built from the turn's state and its rows, never from a provider's ids.
+/// The live row at the end of the transcript while a turn runs and no call does (#579, #1100): the rising bubbles, a
+/// word that changes as the turn goes on (`TurnActivityWords`, #654) and when the turn began. A running call speaks for
+/// itself on its row (its status, time and slot job: `ToolJob`); thoughts stay in the transcript. Built from the turn's
+/// state and its rows, never from a provider's ids.
 public struct TurnActivity: Equatable, Hashable, Sendable {
     public enum Status: Equatable, Hashable, Sendable {
         /// Nothing more specific is known (between a tool's result and the next output, before the first output).
@@ -18,25 +19,76 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
     public static let rowID = "turn-activity"
 
     public var status: Status
-    /// The daemon's `Agent.turnStartedAt`; nil shows no elapsed time.
+    /// The daemon's `Agent.turnStartedAt`; nil shows no elapsed time and no word but the first.
     public var startedAt: Date?
-    /// What the agent says it is doing (#1291): its newest thought on one line (`ThoughtText.summary`), shown in place
-    /// of the status words while it thinks or works; nil while it writes.
-    public var headline: String?
 
-    public init(status: Status, startedAt: Date?, headline: String? = nil) {
+    public init(status: Status, startedAt: Date?) {
         self.status = status
         self.startedAt = startedAt
-        self.headline = headline
     }
 }
 
-/// The row's one fixed height, so its words changing never moves the transcript end.
+/// The row's sizes: one line of body text, so its word changing never moves the transcript end.
 enum TurnActivityMetrics {
-    static let contentHeight = 16.0
-    static let markSize = 12.0
+    /// The bubbles' square beside body text of `bodySize`.
+    static func markSize(bodySize: Double) -> Double { bodySize - 1 }
     /// The compacting card's indeterminate bar (#910).
     static let barHeight = 4.0
+}
+
+/// The activity row's words (#654): every turn starts "Percolating…", then each `period` another at random, never the
+/// one before. The turn's start seeds the draw, so every view of the turn (both cells, the SwiftUI row, another client)
+/// shows the same word at the same time, and nothing is kept between draws.
+enum TurnActivityWords {
+    static let period = 9.0
+    /// A new word crossfades in over this long (none under Reduce Motion).
+    static let fade = 0.18
+
+    /// Whether drawing `word` where `drawn` was crossfades: a word was drawn, it changed, and motion is on.
+    static func crossfades(from drawn: String?, to word: String, reduceMotion: Bool) -> Bool {
+        guard let drawn, !reduceMotion else { return false }
+        return drawn != word
+    }
+
+    static let all: [String] = {
+        [
+            String(localized: "Percolating…", bundle: #bundle),
+            String(localized: "Brewing…", bundle: #bundle),
+            String(localized: "Bubbling…", bundle: #bundle),
+            String(localized: "Simmering…", bundle: #bundle),
+            String(localized: "Steeping…", bundle: #bundle),
+            String(localized: "Perking up…", bundle: #bundle),
+            String(localized: "Fizzing…", bundle: #bundle),
+            String(localized: "Effervescing…", bundle: #bundle),
+            String(localized: "Frothing…", bundle: #bundle),
+            String(localized: "Mulling…", bundle: #bundle),
+            String(localized: "Gurgling…", bundle: #bundle),
+            String(localized: "Distilling…", bundle: #bundle),
+            String(localized: "Infusing…", bundle: #bundle),
+            String(localized: "Grinding…", bundle: #bundle),
+        ]
+    }()
+
+    /// Periods drawn at most (a day): a turn past it keeps its last word.
+    private static let maxPeriods = 10_000
+
+    static func word(since start: Date?, now: Date) -> String {
+        let words = all
+        return words[index(since: start, now: now, count: words.count)]
+    }
+
+    static func index(since start: Date?, now: Date, count: Int) -> Int {
+        guard let start, count > 1 else { return 0 }
+        let elapsed = now.timeIntervalSince(start)
+        guard elapsed.isFinite, elapsed >= period else { return 0 }
+        let periods = Int(min(elapsed / period, Double(maxPeriods)))
+        var random = SplitMix64(seed: UInt64(bitPattern: Int64(start.timeIntervalSince1970.rounded(.down))))
+        var index = 0
+        for _ in 0..<periods {
+            index = (index + 1 + Int(random.next() % UInt64(count - 1))) % count
+        }
+        return index
+    }
 }
 
 enum TurnActivityRules {
@@ -89,24 +141,6 @@ enum TurnActivityRules {
         if case .thought(_, _, true) = member { true } else { false }
     }
 
-    /// What the newest thought of the turn in flight says (#1291, `ThoughtText.summary`; a group's included), for a
-    /// status that isn't `.writing`; none from before the turn's newest reply.
-    static func headline<Rows: BidirectionalCollection<TranscriptRow>>(for rows: Rows, status: TurnActivity.Status) -> String? {
-        guard status == .thinking || status == .working else { return nil }
-        for row in inFlight(rows).reversed() {
-            switch row {
-            case .thinking(_, let text, _):
-                if let summary = ThoughtText.summary(text) { return summary }
-            case .toolGroup(let group):
-                if let summary = group.latestThought { return summary }
-            // A reply since: what a thought before it said is done.
-            case .text: return nil
-            default: break
-            }
-        }
-        return nil
-    }
-
     /// The rows of the turn in flight: after the latest prompt or turn end (a turn a background task woke has no prompt).
     private static func inFlight<Rows: BidirectionalCollection<TranscriptRow>>(_ rows: Rows) -> Rows.SubSequence {
         let boundary = rows.lastIndex {
@@ -116,13 +150,6 @@ enum TurnActivityRules {
             }
         }
         return rows[(boundary.map { rows.index(after: $0) } ?? rows.startIndex)...]
-    }
-
-    /// The row's words: the headline (an ellipsis after it unless it ends a sentence), else the status's.
-    static func text(_ activity: TurnActivity) -> String {
-        guard let headline = activity.headline else { return text(activity.status) }
-        if let last = headline.last, ".!?:…".contains(last) { return headline }
-        return String(localized: "\(headline)…", bundle: #bundle)
     }
 
     static func text(_ status: TurnActivity.Status) -> String {

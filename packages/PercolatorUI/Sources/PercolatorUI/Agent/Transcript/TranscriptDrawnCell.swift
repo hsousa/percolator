@@ -108,9 +108,13 @@ final class TranscriptDrawnCell: NSView {
     private(set) var copyButtons: [TranscriptCopyCodeButton] = []
     /// The native views a row may carry, made the first time a row needs one: Retry, the activity spinner, the tiles.
     private(set) var retryButton: NSButton?
-    /// Spinners: the activity row's, a running tool's (several in a subagent).
+    /// Spinners: a running tool's (several in a subagent), a task's.
     private(set) var spinners: [GlyphSpinnerNSView] = []
     var spinner: GlyphSpinnerNSView? { spinners.first { !$0.isHidden } }
+    /// The activity row's rising bubbles (#654), made the first time a row needs it.
+    private(set) var bubbleMark: BubbleMarkNSView?
+    /// The activity row's word and time (#654), made the first time a row needs it.
+    private(set) var activityWords: ActivityWordsNSView?
     /// The compacting card's indeterminate bar (#910), the cell's own view like the spinners.
     private(set) var progressBars: [CompactionBarNSView] = []
     var progressBar: CompactionBarNSView? { progressBars.first { !$0.isHidden } }
@@ -363,6 +367,39 @@ final class TranscriptDrawnCell: NSView {
             view.frame = spinnerRects[index]
             view.arc.update(color: color, reduceMotion: reduceMotion)
         }
+        if let rect = placement.bubbles.first {
+            let view = bubbleMark ?? {
+                let view = BubbleMarkNSView()
+                view.setAccessibilityElement(false)
+                addSubview(view)
+                bubbleMark = view
+                return view
+            }()
+            var brand = TranscriptPalette.appKit()(.brand)
+            effectiveAppearance.performAsCurrentDrawingAppearance { brand = TranscriptPalette.appKit()(.brand) }
+            view.isHidden = false
+            view.frame = rect
+            view.mark.update(color: brand, reduceMotion: reduceMotion)
+        } else {
+            bubbleMark?.isHidden = true
+        }
+        if let words = placement.activityWords {
+            let view = activityWords ?? {
+                let view = ActivityWordsNSView()
+                addSubview(view)
+                activityWords = view
+                return view
+            }()
+            view.now = { [weak self] in self?.now() ?? Date() }
+            view.reduceMotion = reduceMotion
+            view.isHidden = false
+            view.frame = words.rect
+            view.slot = words.slot
+            view.needsDisplay = true  // the colours follow the appearance
+        } else {
+            activityWords?.isHidden = true
+            activityWords?.slot = nil
+        }
         while progressBars.count < barRects.count {
             let view = CompactionBarNSView()
             view.setAccessibilityElement(false)
@@ -536,13 +573,21 @@ final class TranscriptDrawnCell: NSView {
     /// What the time slot shows now (nil: under `TurnActivityRules.elapsedThreshold`, or no slot).
     var elapsedText: String? { elapsedSlot.flatMap { TurnActivityRules.elapsed(since: $0.start, now: now()) } }
 
-    /// Once a second from the turn's start (the seconds change on the second) while the row shows a time slot in a
+    /// The activity row's words slot (#654), if the row has one.
+    var activityWordsSlot: ActivityWordsSlot? {
+        shownDecorations().lazy.compactMap { if case .activityWords(let slot) = $0.0 { slot } else { nil } }.first
+    }
+
+    /// When what ticks began: the compacting card's time or the activity row's turn (nil: nothing ticks).
+    private var tickingStart: Date? { elapsedSlot?.start ?? activityWordsSlot?.start }
+
+    /// Once a second from the turn's start (the seconds change on the second) while the row shows a ticking slot in a
     /// window; only the slot redraws, nothing lays out.
     private func updateElapsedTimer() {
         elapsedTimer?.invalidate()
         elapsedTimer = nil
-        guard let slot = elapsedSlot, window != nil else { return }
-        let fraction = now().timeIntervalSince(slot.start).truncatingRemainder(dividingBy: 1)
+        guard let start = tickingStart, window != nil else { return }
+        let fraction = now().timeIntervalSince(start).truncatingRemainder(dividingBy: 1)
         let timer = Timer(fire: now().addingTimeInterval(1 - max(fraction, 0)), interval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickElapsed() }
         }
@@ -550,13 +595,17 @@ final class TranscriptDrawnCell: NSView {
         elapsedTimer = timer
     }
 
-    /// Redraws the time slot (the timer's tick).
+    /// Redraws the ticking slot (the timer's tick): the compacting card's time, or the activity row's words view.
     func tickElapsed() {
+        if activityWordsSlot != nil {
+            activityWords?.tick()
+            return
+        }
         guard let slot = elapsedSlot else { return }
         let x = Self.contentX(width: Double(bounds.width))
         let piece = rowLayout?.pieces.first { $0.layout.decorations.contains(.elapsed(slot)) }
         let top = piece.map { Double($0.origin.y) } ?? 0
-        setNeedsDisplay(CGRect(x: x + slot.x, y: top, width: bounds.width - x - slot.x, height: bounds.height - top))
+        setNeedsDisplay(CGRect(x: x + slot.x, y: top, width: max(bounds.width - x - slot.x, 0), height: bounds.height - top))
     }
 
     var isTicking: Bool { elapsedTimer?.isValid == true }

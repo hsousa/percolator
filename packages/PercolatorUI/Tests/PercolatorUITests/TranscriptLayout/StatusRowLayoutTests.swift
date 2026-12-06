@@ -149,36 +149,58 @@ import Testing
 
     // MARK: Activity
 
-    /// The activity line: spinner, words, and a time slot after them on their baseline; one fixed height.
-    @Test func theActivityLineHasSpinnerWordsAndTimeSlot() throws {
+    /// The activity line (#654): the bubbles centred on one body line, the words slot after them on its baseline; a
+    /// reply's room above and below.
+    @Test func theActivityLineHasBubblesAndAWordsSlot() throws {
         let start = Date(timeIntervalSince1970: 100)
         let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: start)))
         #expect(row.id == TurnActivity.rowID)
         let piece = try #require(row.pieces.first)
-        let text = try #require(piece.layout.texts.first)
-        #expect(text.layout.string.string == TurnActivityRules.text(.thinking))
         let decorations = piece.layout.decorations
-        let spinner = try #require(decorations.compactMap { if case .spinner(let r) = $0 { r } else { nil } }.first)
-        #expect(spinner.width == TurnActivityMetrics.markSize && spinner.minX == 0)
-        let elapsed = try #require(decorations.compactMap { if case .elapsed(let slot) = $0 { slot } else { nil } }.first)
-        #expect(elapsed.start == start)
-        #expect(near(elapsed.x, text.origin.x + PromptLayout.inkWidth(text.layout) + Double(Spacing.s)))
-        #expect(near(elapsed.baseline, text.origin.y + text.layout.lines[0].origin.y))
-        #expect(piece.layout.height >= TurnActivityMetrics.contentHeight)
-        #expect(near(row.height, 2 * Self.inset + piece.layout.height))
+        let bubbles = try #require(decorations.compactMap { if case .bubbles(let r) = $0 { r } else { nil } }.first)
+        let mark = TurnActivityMetrics.markSize(bodySize: Self.context.bodySize)
+        #expect(bubbles.width == mark && bubbles.minX == 0)
+        #expect(near(bubbles.midY, piece.layout.height / 2))
+        let words = try #require(decorations.compactMap { if case .activityWords(let slot) = $0 { slot } else { nil } }.first)
+        #expect(words.start == start)
+        #expect(near(words.x, mark + Double(Spacing.s)))
+        #expect(words.baseline > 0 && words.baseline < piece.layout.height)
+        #expect(!decorations.contains { if case .spinner = $0 { true } else { false } })
+        #expect(near(row.height, 2 * TranscriptRowInsets.replyTop + piece.layout.height))
         #expect(row.regions.map(\.id) == [TurnActivity.rowID])
     }
 
-    /// No start time: no time slot. Long words stay on one line, cut in the middle.
-    @Test func longActivityWordsStayOnOneLine() throws {
-        var context = Self.context
-        context.width = 50
-        let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: nil)), context: context)
-        let piece = try #require(row.pieces.first)
-        #expect(!piece.layout.decorations.contains { if case .elapsed = $0 { true } else { false } })
-        let text = try #require(piece.layout.texts.first)
-        try #require(text.layout.lines.count == 1)
-        #expect(text.layout.lines[0].width <= 50 - Double(text.origin.x) + 0.5)
+    /// What the words slot draws: the word, then the time a `Spacing.s` after it from ten seconds on; no time without a
+    /// start.
+    @Test func theWordsSlotDrawsTheWordThenTheTime() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: start)
+        let grey = CGColor(gray: 0.5, alpha: 1)
+        let early = ActivityWordsLine(slot, width: 500, now: start.addingTimeInterval(3), wordColour: grey, timeColour: grey)
+        #expect(early.runs.map(\.text) == ["Percolating…"])
+        let later = ActivityWordsLine(slot, width: 500, now: start.addingTimeInterval(65), wordColour: grey, timeColour: grey)
+        try #require(later.runs.count == 2)
+        #expect(later.runs[1].text == "1m 5s")
+        let wordWidth = CTLineGetTypographicBounds(later.runs[0].line, nil, nil, nil)
+        #expect(near(later.runs[1].x, wordWidth + Double(Spacing.s)))
+        let noStart = ActivityWordsLine(ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: nil),
+                                        width: 500, now: start.addingTimeInterval(65), wordColour: grey, timeColour: grey)
+        #expect(noStart.runs.map(\.text) == ["Percolating…"])
+    }
+
+    /// A narrow row: the time goes first, then the word is cut at its end; nothing draws past the width.
+    @Test func theWordsFitANarrowRow() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: start)
+        let grey = CGColor(gray: 0.5, alpha: 1)
+        let now = start.addingTimeInterval(65)
+        let wordOnly = ActivityWordsLine(slot, width: 500, now: start.addingTimeInterval(3), wordColour: grey, timeColour: grey)
+        let wordWidth = CTLineGetTypographicBounds(try #require(wordOnly.runs.first).line, nil, nil, nil)
+        let noTime = ActivityWordsLine(slot, width: wordWidth + 4, now: now, wordColour: grey, timeColour: grey)
+        #expect(noTime.runs.count == 1, "no room for the time")
+        let cut = ActivityWordsLine(slot, width: wordWidth / 2, now: now, wordColour: grey, timeColour: grey)
+        try #require(cut.runs.count == 1)
+        #expect(CTLineGetTypographicBounds(cut.runs[0].line, nil, nil, nil) <= wordWidth / 2 + 0.5)
     }
 
     /// The time is not part of the row's version: a tick lays nothing out.

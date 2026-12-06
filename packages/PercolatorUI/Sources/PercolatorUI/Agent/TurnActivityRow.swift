@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// The live line at the end of the transcript while the agent works (#579): the working spinner (still under Reduce
-/// Motion), what the agent is doing, and the turn's elapsed time once it is worth showing. Never while a call runs
-/// (#1100: the call's row says it). One line at one height: only its words change, so it never moves the transcript end.
+/// The live line at the end of the transcript while the agent works (#579, #654): the rising bubbles (still under Reduce
+/// Motion), the turn's word, and its elapsed time once it is worth showing. Never while a call runs (#1100: the call's
+/// row says it). One line at one height: only its words change, so it never moves the transcript end.
 struct TurnActivityRow: View {
     let activity: TurnActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The bubbles follow the text size (`TurnActivityMetrics.markSize` at the default body size, scaled with it).
+    @ScaledMetric(relativeTo: .body) private var markSize = TurnActivityMetrics.markSize(bodySize: TranscriptType.defaultBodySize)
 
     var body: some View {
         if activity.status == .compacting {
@@ -56,37 +59,49 @@ struct TurnActivityRow: View {
         .accessibilityIdentifier(TurnActivity.rowID)
     }
 
+    /// The drawn row's twin (#654, `StatusRowLayout.activity`): the bubbles, the turn's word in the brand colour at body
+    /// size and its time; a new word crossfades in each `TurnActivityWords.period`. No start: the first word, still.
     private var line: some View {
         HStack(spacing: Spacing.s) {
-            GlyphSpinner(color: .secondary)
-                .frame(width: TurnActivityMetrics.markSize, height: TurnActivityMetrics.markSize)
+            BubbleMarkView(color: .brand)
+                .frame(width: markSize, height: markSize)
                 .accessibilityHidden(true)
-            Text(verbatim: TurnActivityRules.text(activity))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
             if let start = activity.startedAt {
                 // Once a second, from the turn's start so the seconds change on the second.
                 TimelineView(.periodic(from: start, by: 1)) { context in
-                    if let elapsed = TurnActivityRules.elapsed(since: start, now: context.date) {
-                        Text(verbatim: elapsed)
-                            .monospacedDigit()
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
+                    words(start: start, now: context.date)
                 }
+            } else {
+                words(start: nil, now: Date())
             }
         }
-        .font(.callout)
-        // A floor, not a cap: the macOS callout line is under it (so the row is exactly the estimate), a larger text
-        // size elsewhere grows the row instead of drawing over its neighbours.
-        .frame(maxWidth: .infinity, minHeight: TurnActivityMetrics.contentHeight, alignment: .leading)
-        // The words only: a time that changes every second would make VoiceOver repeat the row.
+        .font(TranscriptType.prose)
+        .padding(.vertical, TranscriptRowInsets.replyTop - TranscriptRowInsets.standard)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Plain words: a pun or a time that changes would make VoiceOver repeat the row.
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: TurnActivityRules.text(activity)))
+        .accessibilityLabel(Text(verbatim: TurnActivityRules.text(.working)))
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier(TurnActivity.rowID)
+    }
+
+    /// The word, then the time when it is worth showing; the word cut at its end when the row is too narrow.
+    private func words(start: Date?, now: Date) -> some View {
+        let word = TurnActivityWords.word(since: start, now: now)
+        return HStack(spacing: Spacing.s) {
+            Text(verbatim: word)
+                .foregroundStyle(.brand)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(reduceMotion ? nil : .easeInOut(duration: TurnActivityWords.fade), value: word)
+            if let elapsed = TurnActivityRules.elapsed(since: start, now: now) {
+                Text(verbatim: elapsed)
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
     }
 }
 

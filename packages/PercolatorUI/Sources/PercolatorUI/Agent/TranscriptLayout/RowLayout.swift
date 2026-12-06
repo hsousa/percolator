@@ -60,8 +60,13 @@ struct PieceLayout: Sendable {
         case attachments(AttachmentRowSlot)
         /// The exit row's Retry button: the cell places a native button here when it has a retry.
         case retry(CGRect)
-        /// The activity row's spinner (the cell's own view).
+        /// A running tool's or task's spinner (the cell's own view).
         case spinner(CGRect)
+        /// The activity row's rising bubbles (#654, the cell's own view: `BubbleMark`).
+        case bubbles(CGRect)
+        /// The activity row's word and time: the cell draws both each second from the turn's start (#654, never laid
+        /// out per tick: the word changes, the row doesn't).
+        case activityWords(ActivityWordsSlot)
         /// The compacting card's indeterminate bar (#910): the cell's own view sliding a thumb along its track.
         case indeterminateBar(CGRect)
         /// The activity row's elapsed time: the cell draws it each second from `start` (never laid out per tick).
@@ -363,6 +368,16 @@ struct ElapsedSlot: Equatable, Sendable {
     let baseline: Double
     let fontSize: Double
     let start: Date
+}
+
+/// Where the activity row's word draws (#654): from `x` to the row's end, `height` tall from the piece's top, on the
+/// line's `baseline`, at body `fontSize`, in the brand colour; the turn's time follows it (`ActivityWordsLine`).
+struct ActivityWordsSlot: Equatable, Sendable {
+    let x: Double
+    let height: Double
+    let baseline: Double
+    let fontSize: Double
+    let start: Date?
 }
 
 /// A fold's state to show a piece in (`PlacedPiece.shownWhen`).

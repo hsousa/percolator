@@ -32,6 +32,8 @@ import Testing
             .openDiff(CGRect(x: 20, y: 0, width: 10, height: 10), path: "a.swift"),
             .openInTasks(CGRect(x: 0, y: 5, width: 40, height: 10), toolID: "tool-1"),
             .spinner(CGRect(x: 2, y: 2, width: 8, height: 8)),
+            .bubbles(CGRect(x: 0, y: 3, width: 14, height: 14)),
+            .activityWords(ActivityWordsSlot(x: 20, height: 18, baseline: 12, fontSize: 15, start: nil)),
         ])
         let layout = RowLayout(id: "r", version: 1, context: Self.context,
                                pieces: [Self.placed(first, y: 0, x: 4), Self.placed(second, y: 20)], height: 40)
@@ -40,6 +42,9 @@ import Testing
         #expect(placement.retry == CGRect(x: x + 5, y: 2, width: 30, height: 10))
         #expect(placement.spinners == [CGRect(x: x + 4, y: 0, width: 8, height: 8), CGRect(x: x + 2, y: 22, width: 8, height: 8)])
         #expect(placement.bars == [CGRect(x: x, y: 21, width: 50, height: 3)])
+        #expect(placement.bubbles == [CGRect(x: x, y: 23, width: 14, height: 14)])
+        // The words run from their x to the row's end.
+        #expect(placement.activityWords?.rect == CGRect(x: x + 20, y: 20, width: Self.context.width - 20, height: 18))
         #expect(placement.copies == [.init(rect: CGRect(x: x + 5, y: 20, width: 10, height: 10), value: "ls")])
         #expect(placement.openDiffs == [.init(rect: CGRect(x: x + 20, y: 20, width: 10, height: 10), value: "a.swift")])
         #expect(placement.openTask == .init(rect: CGRect(x: x, y: 25, width: 40, height: 10), value: "task-a"))

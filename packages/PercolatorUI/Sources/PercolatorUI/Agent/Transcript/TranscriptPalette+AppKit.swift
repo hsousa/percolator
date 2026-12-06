@@ -53,6 +53,7 @@ enum AppKitTranscriptColours {
         case .diffAdded: NSColor(Color.diffAdded)
         case .diffRemoved: NSColor(Color.diffRemoved)
         case .waitingText: NSColor(Color.statusWaitingText)
+        case .brand: NSColor(Color.brand)
         }
     }
 

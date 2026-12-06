@@ -17,6 +17,15 @@ struct TranscriptCellPlacement: Equatable {
 
     var retry: CGRect?
     var spinners: [CGRect] = []
+    /// The activity row's rising bubbles (#654).
+    var bubbles: [CGRect] = []
+    /// The activity row's word and time (#654): the slot, and where it draws, from its x to the row's end.
+    var activityWords: Words?
+
+    struct Words: Equatable {
+        var slot: ActivityWordsSlot
+        var rect: CGRect
+    }
     var bars: [CGRect] = []
     var tiles: Tiles?
     /// Open in Tasks with the task key it opens.
@@ -51,6 +60,10 @@ struct TranscriptCellPlacement: Equatable {
             switch decoration.decoration {
             case .retry(let rect): if actions.retry { placement.retry = moved(rect) }
             case .spinner(let rect): placement.spinners.append(moved(rect))
+            case .bubbles(let rect): placement.bubbles.append(moved(rect))
+            case .activityWords(let slot):
+                let width = max(layout.context.width - origin.x - slot.x, 0)
+                placement.activityWords = Words(slot: slot, rect: moved(CGRect(x: slot.x, y: 0, width: width, height: slot.height)))
             case .indeterminateBar(let rect): placement.bars.append(moved(rect))
             case .attachments(let slot): placement.tiles = Tiles(slot: slot, rect: moved(slot.rect), opacity: decoration.opacity)
             case .openInTasks(let rect, let tool):

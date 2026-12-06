@@ -24,6 +24,8 @@ struct TranscriptPalette {
         case imagePlaceholder
         /// The text selection's highlight; `emphasized`: the row has focus in the key window.
         case selection(emphasized: Bool)
+        /// `Color.brand`: the activity line's bubbles and word (#654).
+        case brand
     }
 
     let resolve: (Colour) -> CGColor
@@ -50,6 +52,8 @@ struct TranscriptPalette {
             case diffAdded, diffRemoved
             /// The asset catalog's `Color.statusWaitingText`.
             case waitingText
+            /// The asset catalog's `Color.brand`.
+            case brand
         }
 
         var base: Base
@@ -68,6 +72,7 @@ struct TranscriptPalette {
         case .quoteBar: Spec(base: .secondaryLabel, opacity: 0.5)
         case .thoughtBar, .imagePlaceholder: Spec(base: .quaternaryLabel)
         case .selection(let emphasized): Spec(base: .selection(emphasized: emphasized))
+        case .brand: Spec(base: .brand)
         }
     }
 

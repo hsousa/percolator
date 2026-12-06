@@ -1,0 +1,1 @@
+NEW: While an agent works, Percolator bubbles away with words of its own. (#654)

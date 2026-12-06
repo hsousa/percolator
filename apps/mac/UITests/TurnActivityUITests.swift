@@ -1,7 +1,7 @@
 import XCTest
 
-/// The live activity row (#579): while a turn runs, the transcript ends with `turn-activity` (spinner + what the agent
-/// is doing), the pinned transcript keeps it in view under a reply longer than the pane, and it goes when the turn ends.
+/// The live activity row (#579, #654): while a turn runs, the transcript ends with `turn-activity` (rising bubbles + a
+/// word, read as plain "Working…"), the pinned transcript keeps it in view under a reply longer than the pane, and it goes when the turn ends.
 /// The fake `claude` answers the first prompt with the recorded text turn plus a long reply and no `result`, so the turn
 /// stays running until an `interrupt` control request ends it.
 final class TurnActivityUITests: PercolatorUITestCase {
@@ -65,10 +65,10 @@ final class TurnActivityUITests: PercolatorUITestCase {
         XCTAssertTrue(wait(activity(), "exists == true AND hittable == true"), "the activity row isn't in view at the transcript end")
         let row = activity().frame
         XCTAssertTrue(transcript().frame.contains(row), "the activity row \(row) is outside the transcript \(transcript().frame)")
-        // A static-text element exposes its accessibility label as its value on macOS. The turn's last output is its
-        // reply, still streaming for want of a result.
+        // A static-text element exposes its accessibility label as its value on macOS. The reply still streams (no
+        // result), yet the row reads plain "Working…": never its changing word (#654).
         let spoken = activity().value as? String ?? ""
-        XCTAssertEqual(spoken, "Writing…", "label: '\(activity().label)'")
+        XCTAssertEqual(spoken, "Working…", "label: '\(activity().label)'")
         XCTAssertFalse(element("jump-to-latest").exists, "the transcript stopped following its end")
 
         // The turn ends: the row goes, and the transcript still ends in view.

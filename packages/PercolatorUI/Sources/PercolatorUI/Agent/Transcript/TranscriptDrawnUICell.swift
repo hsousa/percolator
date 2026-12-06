@@ -75,6 +75,10 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     var shownExpansion: Expansion { drawing.shown(expansion) }
     private(set) var retryButton: UIButton?
     private(set) var spinners: [GlyphSpinnerUIView] = []
+    /// The activity row's rising bubbles (#654): one view per slot (a row has at most one), made on first need.
+    private(set) var bubbleMarks: [BubbleMarkUIView] = []
+    /// The word the activity row drew last (#654): a new one crossfades in.
+    private(set) var drawnActivityWord: String?
     private(set) var progressBars: [CompactionBarUIView] = []
     private(set) var openTaskButton: UIButton?
     private var openTaskKey: String?
@@ -131,6 +135,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             return
         }
         let newRow = layout.id != rowLayout?.id
+        // Another turn's activity row (or none): the word drawn last says nothing about it.
+        if Self.activityStart(layout) != rowLayout.flatMap(Self.activityStart) { drawnActivityWord = nil }
         if newRow {
             dropThumbnails()
             copyButtons.forEach { $0.resetFlash() }
@@ -214,6 +220,9 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         placeOpenDiffs(placement.openDiffs)
         place(&spinners, at: placement.spinners, make: GlyphSpinnerUIView.init) { [traitCollection, reduceMotion] view in
             view.arc.update(color: UIColor.secondaryLabel.resolvedColor(with: traitCollection).cgColor, reduceMotion: reduceMotion)
+        }
+        place(&bubbleMarks, at: placement.bubbles, make: BubbleMarkUIView.init) { [traitCollection, reduceMotion] view in
+            view.mark.update(color: TranscriptPalette.uiKit(traits: traitCollection)(.brand), reduceMotion: reduceMotion)
         }
         place(&progressBars, at: placement.bars, make: CompactionBarUIView.init) { [reduceMotion] in $0.update(reduceMotion: reduceMotion) }
         placeTiles(placement.tiles)
@@ -430,17 +439,42 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         return nil
     }
 
-    /// Once a second from the turn's start while the row shows a time slot in a window; only the slot redraws.
+    /// The activity row's words slot (#654) and where it draws, if the row has one.
+    var activityWordsSlot: TranscriptCellPlacement.Words? { placement.activityWords }
+
+    /// The turn start of `layout`'s activity words, if it has them.
+    private static func activityStart(_ layout: RowLayout) -> Date? {
+        for case .activityWords(let slot) in layout.pieces.flatMap(\.layout.decorations) { return slot.start }
+        return nil
+    }
+
+    /// When what ticks began: the compacting card's time or the activity row's turn (nil: nothing ticks).
+    private var tickingStart: Date? { elapsedSlot?.slot.start ?? activityWordsSlot?.slot.start }
+
+    /// Once a second from the turn's start while the row shows a ticking slot in a window; only the canvas redraws.
     private func updateElapsedTimer() {
         elapsedTimer?.invalidate()
         elapsedTimer = nil
-        guard let (slot, _) = elapsedSlot, window != nil else { return }
-        let fraction = now().timeIntervalSince(slot.start).truncatingRemainder(dividingBy: 1)
+        guard let start = tickingStart, window != nil else { return }
+        let fraction = now().timeIntervalSince(start).truncatingRemainder(dividingBy: 1)
         let timer = Timer(fire: now().addingTimeInterval(1 - max(fraction, 0)), interval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.canvas.setNeedsDisplay() }
+            MainActor.assumeIsolated { self?.tickElapsed() }
         }
         RunLoop.main.add(timer, forMode: .common)
         elapsedTimer = timer
+    }
+
+    /// Redraws the canvas (the timer's tick); a new activity word crossfades in (a plain swap under Reduce Motion).
+    func tickElapsed() {
+        if let words = activityWordsSlot,
+           TurnActivityWords.crossfades(from: drawnActivityWord, to: TurnActivityWords.word(since: words.slot.start, now: now()),
+                                        reduceMotion: reduceMotion) {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = TurnActivityWords.fade
+            canvas.layer.add(fade, forKey: kCATransition)
+        }
+        canvas.setNeedsDisplay()
     }
 
     var isTicking: Bool { elapsedTimer?.isValid == true }
@@ -503,6 +537,20 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                                    palette: .uiKit(traits: traitCollection), symbols: UIKitTranscriptSymbols(traits: traitCollection),
                                    in: context)
         drawElapsed(in: context)
+        drawActivityWords(in: context)
+    }
+
+    /// The activity row's word and time in their slot (#654), as of now.
+    private func drawActivityWords(in context: CGContext) {
+        guard let words = activityWordsSlot else { return }
+        let palette = TranscriptPalette.uiKit(traits: traitCollection)
+        let line = ActivityWordsLine(words.slot, width: Double(words.rect.width), now: now(), wordColour: palette(.brand),
+                                     timeColour: palette(.tint(.tertiary)))
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        line.draw(words.slot, at: words.rect.origin, in: context)
+        drawnActivityWord = line.word
     }
 
     /// The activity row's time in its slot (tertiary, monospaced digits), as of now.

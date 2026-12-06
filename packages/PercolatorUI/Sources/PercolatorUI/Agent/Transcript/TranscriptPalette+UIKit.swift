@@ -43,6 +43,7 @@ enum UIKitTranscriptColours {
         case .diffAdded: UIColor(Color.diffAdded)
         case .diffRemoved: UIColor(Color.diffRemoved)
         case .waitingText: UIColor(Color.statusWaitingText)
+        case .brand: UIColor(Color.brand)
         }
     }
 

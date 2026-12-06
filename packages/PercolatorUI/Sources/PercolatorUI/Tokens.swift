@@ -10,6 +10,12 @@ extension ShapeStyle where Self == Color {
 }
 
 extension ShapeStyle where Self == Color {
+    /// Percolator's own teal (the icon's), for what is Percolator's voice (the transcript's activity line, #654): darker
+    /// in light mode so text reads (about 5.9:1 on white), the icon's lighter teal in dark mode. Never a status.
+    public static var brand: Color { Color("Brand", bundle: .module) }
+}
+
+extension ShapeStyle where Self == Color {
     /// Status that needs the person's attention (waiting on them, an account to sign in again or re-pin). A fixed system
     /// colour, never tinted (design system: status colours).
     public static var statusWaiting: Color { .orange }

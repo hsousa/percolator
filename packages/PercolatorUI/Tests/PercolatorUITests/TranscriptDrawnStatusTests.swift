@@ -140,18 +140,21 @@ import Testing
         #expect(asked == 1, "once per row shown")
     }
 
-    /// The spinner's colour follows the cell's appearance.
-    @Test func theSpinnerFollowsTheAppearance() throws {
+    /// The bubbles' colour (the brand's, #654) follows the cell's appearance.
+    @Test func theBubblesFollowTheAppearance() throws {
         let (cell, _) = try Self.cell(.activity(TurnActivity(status: .working, startedAt: nil)))
-        let spinner = try #require(cell.spinner)
+        let bubbles = try #require(cell.bubbleMark)
+        var colours: [CGColor?] = []
         for name in [NSAppearance.Name.darkAqua, .aqua] {
             let appearance = try #require(NSAppearance(named: name))
             cell.appearance = appearance
             cell.viewDidChangeEffectiveAppearance()
             var expected: CGColor?
-            appearance.performAsCurrentDrawingAppearance { expected = NSColor.secondaryLabelColor.cgColor }
-            #expect(spinner.arc.layer.strokeColor == expected, "\(name)")
+            appearance.performAsCurrentDrawingAppearance { expected = TranscriptPalette.appKit()(.brand) }
+            #expect(bubbles.mark.color == expected, "\(name)")
+            colours.append(bubbles.mark.color)
         }
+        #expect(colours[0] != colours[1], "a teal per appearance")
     }
 
     static func cell(_ row: TranscriptRow, expanded: Bool = false) throws -> (TranscriptDrawnCell, RowLayout) {
@@ -397,23 +400,72 @@ import Testing
 
     // MARK: Activity
 
-    /// The activity line: the spinner in its slot, the words one element `turn-activity`, the time from the turn's
-    /// start drawn in its slot (none under the threshold).
-    @Test func theActivityLineSpinsAndTellsTheTime() throws {
+    /// The activity line (#654): the rising bubbles in their slot, one element `turn-activity` reading plain "Working…"
+    /// (never the word), the word slot from the turn's start; another row hides the bubbles.
+    @Test func theActivityLineBubblesAndTellsTheTime() throws {
         let start = Date(timeIntervalSince1970: 1000)
         let row = TranscriptRow.activity(TurnActivity(status: .writing, startedAt: start))
         let layout = try Self.layout(row)
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
         cell.now = { start.addingTimeInterval(75) }
         cell.show(layout)
-        let spinner = try #require(cell.spinner)
-        #expect(!spinner.isHidden && spinner.frame.width == TurnActivityMetrics.markSize)
-        #expect(cell.elapsedText == "1m 15s")
-        cell.now = { start.addingTimeInterval(3) }
-        #expect(cell.elapsedText == nil)
-        #expect(Self.element(cell, TurnActivity.rowID)?.accessibilityValue() as? String == TurnActivityRules.text(.writing))
+        let bubbles = try #require(cell.bubbleMark)
+        #expect(!bubbles.isHidden && bubbles.frame.width == TurnActivityMetrics.markSize(bodySize: TranscriptType.designBodySize))
+        #expect(bubbles.mark.isAnimating)
+        #expect(bubbles.hitTest(NSPoint(x: 2, y: 2)) == nil, "clicks belong to the row")
+        #expect(cell.spinner == nil)
+        #expect(cell.activityWordsSlot?.start == start)
+        #expect(Self.element(cell, TurnActivity.rowID)?.accessibilityValue() as? String == TurnActivityRules.text(.working))
         cell.show(try Self.layout(Prompts.prompt("hi")))
-        #expect(spinner.isHidden && cell.elapsedSlot == nil)
+        #expect(bubbles.isHidden && cell.activityWordsSlot == nil)
+    }
+
+    /// Reduce Motion: the bubbles stand still, at once.
+    @Test func theBubblesStandStillUnderReduceMotion() throws {
+        let layout = try Self.layout(.activity(TurnActivity(status: .working, startedAt: nil)))
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
+        cell.show(layout)
+        let bubbles = try #require(cell.bubbleMark)
+        #expect(bubbles.mark.isAnimating)
+        cell.reduceMotion = true
+        #expect(!bubbles.mark.isAnimating)
+        cell.reduceMotion = false
+        #expect(bubbles.mark.isAnimating)
+    }
+
+    /// A tick that brings a new word crossfades the words view alone (the bubbles beside it keep rising); a tick within
+    /// the word's period, or under Reduce Motion, doesn't.
+    @Test func aNewWordCrossfadesIn() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        let layout = try Self.layout(.activity(TurnActivity(status: .working, startedAt: start)))
+        let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: layout.height))
+        cell.wantsLayer = true
+        cell.now = { start.addingTimeInterval(TurnActivityWords.period - 1) }
+        cell.show(layout)
+        let words = try #require(cell.activityWords)
+        #expect(!words.isHidden && words.hitTest(NSPoint(x: 2, y: 2)) == nil)
+        let rep = try #require(cell.bitmapImageRepForCachingDisplay(in: cell.bounds))
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        #expect(words.drawnWord == "Percolating…")
+        cell.tickElapsed()
+        #expect(words.layer?.animation(forKey: kCATransition) == nil, "same word")
+        cell.now = { start.addingTimeInterval(TurnActivityWords.period + 1) }
+        cell.tickElapsed()
+        #expect(words.layer?.animation(forKey: kCATransition) != nil)
+        #expect(cell.layer?.animation(forKey: kCATransition) == nil, "the row and its bubbles never fade")
+        words.layer?.removeAllAnimations()
+        cell.reduceMotion = true
+        cell.cacheDisplay(in: cell.bounds, to: rep)
+        cell.now = { start.addingTimeInterval(2 * TurnActivityWords.period + 1) }
+        cell.tickElapsed()
+        #expect(words.layer?.animation(forKey: kCATransition) == nil)
+        // Another turn's row: nothing drawn for it yet, so its first word never fades in.
+        let next = start.addingTimeInterval(500)
+        cell.show(try Self.layout(.activity(TurnActivity(status: .working, startedAt: next))))
+        #expect(words.drawnWord == nil)
+        // Another row hides the words.
+        cell.show(try Self.layout(Prompts.prompt("hi")))
+        #expect(words.isHidden && words.slot == nil)
     }
 
     /// The compacting card (#910): a bordered card (fill + border backdrops) with the title, an indeterminate bar (the
@@ -435,6 +487,9 @@ import Testing
         let bar = try #require(cell.progressBar)
         #expect(!bar.isHidden && bar.frame.height > 0)
         #expect(cell.elapsedText == "1m 15s")
+        // A tick redraws only the time (out of a window nothing records it): it still reads the card's slot.
+        cell.tickElapsed()
+        #expect(cell.elapsedText == "1m 15s" && cell.activityWords == nil)
         #expect(Self.element(cell, TurnActivity.rowID)?.accessibilityValue() as? String == TurnActivityRules.text(.compacting))
         // The next row takes the bar away.
         cell.show(try Self.layout(Prompts.prompt("hi")))
@@ -707,13 +762,13 @@ import Testing
         let clock = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: Self.width, height: activity.height))
         clock.now = { start.addingTimeInterval(75) }
         clock.show(activity)
-        let slot = try #require(clock.elapsedSlot)
+        let slot = try #require(clock.activityWordsSlot)
         let origin = try #require(activity.pieces.first).origin
         let base = CGPoint(x: TranscriptDrawnCell.contentX(width: Self.width) + origin.x + slot.x, y: origin.y + slot.baseline)
         let inked = try (0 ..< 40).contains { dx in
             try Self.pixel(clock, at: CGPoint(x: base.x + Double(dx), y: base.y - 3)).alphaComponent > 0
         }
-        #expect(inked, "the time draws after the words")
+        #expect(inked, "the word draws in its slot")
     }
 
     /// The hosted exit row (until #742) says what the drawn one says.

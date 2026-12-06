@@ -1,0 +1,2 @@
+FIXED ios: On an open iPhone Duo in portrait, the nav bar keeps clear of the status bar and keeps the sidebar button, tab title and simulator controls in reach. (#1296)
+INTERNAL mac: The shared simulator pane bar and split rules gained iOS-only steps; the Mac draws as before. (#1296)

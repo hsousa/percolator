@@ -292,6 +292,25 @@ import Testing
         #expect(WorkspaceSplitGeometry.titleWidth(half: 80, controls: 100, gap: 6) == 0, "never negative")
     }
 
+    /// An open Duo in portrait (669 pt): its status bar keeps the bar's content 134 pt from the trailing edge.
+    @Test func theRightHalfEndsBeforeWhatTheWindowKeepsTheBarClearOf() {
+        #expect(WorkspaceSplitGeometry.rightHalfEnd(paneMaxX: 669, barMaxX: 535) == 535, "an open Duo's status bar")
+        #expect(WorkspaceSplitGeometry.rightHalfEnd(paneMaxX: 669, barMaxX: 669) == 669, "nothing there")
+        #expect(WorkspaceSplitGeometry.rightHalfEnd(paneMaxX: 500, barMaxX: 653) == 500, "the pane ends first")
+        #expect(WorkspaceSplitGeometry.rightHalfEnd(paneMaxX: 0, barMaxX: 535) == 0, "not measured yet")
+        #expect(WorkspaceSplitGeometry.rightHalfEnd(paneMaxX: 669, barMaxX: 0) == 669, "no window yet")
+    }
+
+    /// An open Duo's right half (about 185 pt short of the status bar) gives ◫ up for its title; a roomy half keeps it.
+    @Test func aTightRightHalfDropsTheSplitToggle() {
+        let toggle = 44.0 + 8
+        #expect(!WorkspaceSplitGeometry.showsSplitToggle(half: 185, controls: 90, toggle: toggle, gap: 16))
+        #expect(WorkspaceSplitGeometry.showsSplitToggle(half: 400, controls: 90, toggle: toggle, gap: 16))
+        #expect(WorkspaceSplitGeometry.showsSplitToggle(half: 120 + 90 + toggle + 16, controls: 90, toggle: toggle, gap: 16), "exactly the minimum")
+        #expect(WorkspaceSplitGeometry.showsSplitToggle(half: 200, controls: 0, toggle: toggle, gap: 16), "no controls")
+        #expect(WorkspaceSplitGeometry.showsSplitToggle(half: 0, controls: 90, toggle: toggle, gap: 16), "not measured yet")
+    }
+
     /// #1284: the one pane's title lines align leading once the system pushed the menu off the bar's centre.
     @Test func aTitlePushedOffCentreAlignsLeading() {
         #expect(WorkspaceSplitGeometry.titleIsCentered(midX: 233, barMidX: 233))

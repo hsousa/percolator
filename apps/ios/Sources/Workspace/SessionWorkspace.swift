@@ -60,6 +60,7 @@ struct SessionWorkspace: View {
         GeometryReader { proxy in
             let widths = WorkspaceWidth(window: width.window, workspace: proxy.size.width)
             workspace(presentation(of: session, widths), actions(widths))
+                .background { BarRegionReader { [width] maxX in if width.barMaxX != maxX { width.barMaxX = maxX } } }
                 .onChange(of: proxy.size.width, initial: true) { _, new in width.workspace = new }
         }
     }
@@ -289,7 +290,8 @@ struct SessionWorkspace: View {
         let rightBar = state.paneBar(for: .right, showing: presentation.split?.right)
         ToolbarItem(placement: .principal) {
             if presentation.split != nil {
-                SplitTitleBar(state: state) {
+                SplitTitleBar(state: state, rightEnd: WorkspaceSplitGeometry.rightHalfEnd(
+                    paneMaxX: state.rightPaneMaxX, barMaxX: width.barMaxX)) {
                     tabsMenu(presentation, actions, pane: .left, subtitle: presentation.subtitle(
                         for: .left, published: leftBar?.subtitle, sessionLine: sessionLine))
                 } leftControls: {
@@ -492,30 +494,43 @@ private struct SplitDivider: View {
 /// Positions in window points (`WorkspaceViewState`).
 private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightControls: View, Toggle: View>: View {
     let state: WorkspaceViewState
+    /// Where the right half ends, in window points (`WorkspaceSplitGeometry.rightHalfEnd`): the right pane's edge, or
+    /// before an open Duo's status bar.
+    let rightEnd: Double
     @ViewBuilder let left: Left
     @ViewBuilder let leftControls: LeftControls
     @ViewBuilder let right: Right
     @ViewBuilder let rightControls: RightControls
-    /// ◫, drawn whether or not the halves are measured yet: the split's only way out from the bar.
+    /// ◫, drawn until the halves are measured and then while the right half has room for it (`showsToggle`).
     @ViewBuilder let toggle: Toggle
 
     /// Each half's controls' width: its title gets the rest.
     @State private var leftControlsWidth = 0.0
     @State private var rightControlsWidth = 0.0
+    /// The right half's controls without ◫: whether ◫ still fits beside them.
+    @State private var rightOwnControlsWidth = 0.0
+
+    /// ◫ while the right title keeps its room (`WorkspaceSplitGeometry.showsSplitToggle`): an open Duo's right half gives
+    /// it up, Show Alone in either title menu still ends the split. Always before the halves are measured.
+    private var showsToggle: Bool {
+        guard measured else { return true }
+        return WorkspaceSplitGeometry.showsSplitToggle(
+            half: rightWidth, controls: rightOwnControlsWidth, toggle: PaneBarMetrics.control + Spacing.s, gap: 2 * Spacing.s)
+    }
 
     /// The halves are measured: before that the left half has no width and its controls would draw over the right one.
-    private var measured: Bool { state.dividerX > state.titleAreaMinX && state.rightPaneMaxX > state.dividerX }
+    private var measured: Bool { state.dividerX > state.titleAreaMinX && rightEnd > state.dividerX }
 
     /// Each side of the divider keeps this much bar: the left half's controls end, the right half's title begins.
     private static var dividerGap: Double { Spacing.xl }
 
     private var leftWidth: Double { max(0, state.dividerX - state.titleAreaMinX - Self.dividerGap) }
 
-    /// From after the divider's gap to the right pane's edge: an explicit width, as the left half's, so the controls (◫
-    /// last) trail in it (#1284). A principal item is offered only its ideal width: a `maxWidth: .infinity` half drew its
-    /// controls right after its title.
+    /// From after the divider's gap to `rightEnd`: an explicit width, as the left half's, so the controls (◫ last) trail
+    /// in it (#1284). A principal item is offered only its ideal width: a `maxWidth: .infinity` half drew its controls
+    /// right after its title.
     private var rightWidth: Double {
-        max(0, state.rightPaneMaxX - state.dividerX - Self.dividerGap)
+        max(0, rightEnd - state.dividerX - Self.dividerGap)
     }
 
     /// Nil (unbounded) until the half is measured: a 0 pt title could stay blank in the bar.
@@ -545,8 +560,12 @@ private struct SplitTitleBar<Left: View, LeftControls: View, Right: View, RightC
                 Spacer(minLength: 0)
                 // A container, so a half without controls measures 0.
                 HStack(spacing: Spacing.s) {
-                    if measured { rightControls }
-                    toggle
+                    if measured {
+                        HStack(spacing: 0) { rightControls }
+                            .onGeometryChange(for: Double.self) { $0.size.width } action: { rightOwnControlsWidth = $0 }
+                            .onDisappear { rightOwnControlsWidth = 0 }
+                    }
+                    if showsToggle { toggle }
                 }
                 .onGeometryChange(for: Double.self) { $0.size.width } action: { rightControlsWidth = $0 }
                 .onDisappear { rightControlsWidth = 0 }
@@ -609,5 +628,51 @@ private struct NoTabsView: View {
         .emptyStateFill()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workspace.empty")
+    }
+}
+
+/// The window's room for a top bar (iOS 27.1 `UIView.LayoutRegion.bar`): `onChange` gets the x where its content must
+/// stop, in window points (an open Duo's status bar at the top trailing corner: 134 pt short of the edge). Read again on
+/// every layout and safe-area change (rotation, fold), sent only when it changes; nothing before iOS 27.1.
+private struct BarRegionReader: UIViewRepresentable {
+    let onChange: @MainActor (Double) -> Void
+
+    func makeUIView(context: Context) -> ReaderView { ReaderView() }
+
+    func updateUIView(_ view: ReaderView, context: Context) {
+        view.onChange = onChange
+        view.report()
+    }
+
+    final class ReaderView: UIView {
+        var onChange: (@MainActor (Double) -> Void)?
+        /// The last value sent: a body pass or layout that changes nothing sends nothing.
+        private var reported: Double?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            report()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            report()
+        }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            report()
+        }
+
+        func report() {
+            guard let window, #available(iOS 27.1, *) else { return }
+            let inset = window.edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: PaneBarMetrics.control)).right
+            // In window points, as the panes' `.global` frames: never a width measured in another space.
+            let maxX = Double(window.bounds.width - inset)
+            guard maxX != reported else { return }
+            reported = maxX
+            // Not during an update pass: the value feeds the bar SwiftUI is laying out.
+            Task { @MainActor [onChange] in onChange?(maxX) }
+        }
     }
 }

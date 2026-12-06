@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func simulatorActionsAreHomeRotateScreenshotAndTheRestIsUnderMore() {
-        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 600)
+        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 800)
         #expect(bar.actions.map(\.action) == [.home, .rotate, .screenshot])
         #expect(bar.actions.allSatisfy { $0.enabled })
         #expect(bar.actions.map(\.action.identifier) == ["simulator-home", "simulator-rotate", "simulator-screenshot"])
@@ -33,7 +33,7 @@ import Testing
         state.foldable = true
         state.pose = true
         state.hinge = 90
-        let bar = SimulatorPaneBarModel.make(state: state, zoom: Self.fitZoom, paneWidth: 600)
+        let bar = SimulatorPaneBarModel.make(state: state, zoom: Self.fitZoom, paneWidth: 800)
         let poses = bar.more.compactMap { item -> SimulatorPose? in
             if case .pose(let pose, let enabled, _) = item, enabled { pose } else { nil }
         }
@@ -46,7 +46,7 @@ import Testing
 
     @Test func nothingBootedDisablesEveryControlAndMore() {
         let off = SimulatorToolbarState(home: false, lock: false, rotate: false, screenshot: false, controls: false)
-        let bar = SimulatorPaneBarModel.make(state: off, zoom: .make(zoom: .fit, enabled: false), paneWidth: 600)
+        let bar = SimulatorPaneBarModel.make(state: off, zoom: .make(zoom: .fit, enabled: false), paneWidth: 800)
         #expect(bar.actions.allSatisfy { !$0.enabled })
         #expect(!bar.moreEnabled)
     }
@@ -59,6 +59,17 @@ import Testing
         #expect(bar.groupCount == 2)
     }
 
+    /// A split's half on a phone (an open Duo's right half): the chip and ⋯ only; Screenshot leads ⋯, then Home and Rotate.
+    @Test func aTightPaneMovesScreenshotUnderMoreToo() {
+        let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 334)
+        #expect(bar.actions.isEmpty)
+        #expect(Array(bar.more.prefix(4)) == [.screenshot(enabled: true), .home(enabled: true), .rotate(enabled: true), .controls(enabled: true)])
+        #expect(bar.showsChip)
+        #expect(bar.groupCount == 2)
+        #expect(SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 360).actions.map(\.action) == [.screenshot])
+        #expect(SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 334, fullScreen: true).actions.count == 3)
+    }
+
     /// Full screen (#1266): the pill holds Home, Rotate, Screenshot and ⋯ at any width, and no device chip (no picker).
     @Test func fullScreenKeepsTheActionsTogetherWithoutTheChip() {
         let bar = SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 402, fullScreen: true)
@@ -68,7 +79,7 @@ import Testing
         #expect(SimulatorPaneBarModel.make(state: Self.allOn, zoom: Self.fitZoom, paneWidth: 402).showsChip)
     }
 
-    @Test(arguments: [(Double.nan, false), (0, false), (402, false), (499.9, false), (500, true), (900, true)])
+    @Test(arguments: [(Double.nan, false), (0, false), (402, false), (669, false), (759.9, false), (760, true), (900, true)])
     func theDeviceChipNamesTheDeviceOnlyInAWidePane(_ width: Double, _ named: Bool) {
         #expect(SimulatorPaneBarModel.chipShowsName(paneWidth: width) == named)
     }

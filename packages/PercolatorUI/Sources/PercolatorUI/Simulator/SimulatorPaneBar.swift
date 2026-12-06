@@ -2,7 +2,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The simulator pane's nav-bar controls on iOS (#1264): Home, Rotate and Screenshot as one group, everything else
-/// (the controls panel, Lock, a foldable's poses and hinge, zoom) under ⋯ (`simulator-controls`).
+/// (the controls panel, Lock, a foldable's poses and hinge, zoom) under ⋯ (`simulator-controls`). Narrower panes move
+/// Home and Rotate (`wideMinWidth`), then Screenshot (`screenshotMinWidth`), to the head of ⋯.
 struct SimulatorPaneBarModel: Equatable, Sendable {
     enum Action: CaseIterable, Sendable {
         case home, rotate, screenshot
@@ -22,7 +23,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
     }
 
     enum MoreItem: Equatable, Sendable {
-        case home(enabled: Bool), rotate(enabled: Bool)
+        case screenshot(enabled: Bool), home(enabled: Bool), rotate(enabled: Bool)
         case controls(enabled: Bool)
         case lock(enabled: Bool)
         case pose(SimulatorPose, enabled: Bool, active: Bool)
@@ -31,7 +32,7 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
 
         var enabled: Bool {
             switch self {
-            case .home(let on), .rotate(let on), .controls(let on), .lock(let on), .pose(_, let on, _), .hinge(let on), .zoomIn(let on), .zoomOut(let on),
+            case .screenshot(let on), .home(let on), .rotate(let on), .controls(let on), .lock(let on), .pose(_, let on, _), .hinge(let on), .zoomIn(let on), .zoomOut(let on),
                  .fit(let on), .actualSize(let on): on
             }
         }
@@ -40,11 +41,17 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
     var actions: [ActionItem]
     var more: [MoreItem]
 
-    /// The pane width from which the device chip names the device and Home and Rotate sit beside Screenshot. Narrower
-    /// (a phone), the title menu needs the room: the chip shows its glyph only and Home and Rotate lead ⋯.
-    static let wideMinWidth: Double = 500
+    /// The pane width from which the device chip names the device and Home and Rotate sit beside Screenshot: the bar
+    /// keeps room for its leading button and the title menu beside them. Narrower (a phone, an open Duo's 669 pt where
+    /// the wide controls pushed the sidebar button and the title menu off the bar), the chip shows its glyph only and
+    /// Home and Rotate lead ⋯.
+    static let wideMinWidth: Double = 760
 
-    var groupCount: Int { (actions.isEmpty ? 0 : 1) + (more.isEmpty ? 0 : 1) }
+    /// The pane width from which Screenshot keeps its button beside the chip. Narrower (a split's half on a phone, an open
+    /// Duo's right half above all, whose bar also gives way to the status bar), it leads ⋯ so the title keeps some room.
+    static let screenshotMinWidth: Double = 360
+
+    var groupCount: Int { (actions.isEmpty && !showsChip ? 0 : 1) + (more.isEmpty ? 0 : 1) }
     /// ⋯ opens only when something in it works.
     var moreEnabled: Bool { more.contains { $0.enabled } }
 
@@ -54,11 +61,14 @@ struct SimulatorPaneBarModel: Equatable, Sendable {
     /// `fullScreen` (#1266): the cover's pill, at any width Home, Rotate and Screenshot together, no device chip.
     static func make(state: SimulatorToolbarState, zoom: SimulatorZoomButtons, paneWidth: Double, fullScreen: Bool = false) -> Self {
         let wide = fullScreen || chipShowsName(paneWidth: paneWidth)
+        // Unmeasured (0, NaN) is not tight: the first bar stays the one a measured phone pane gets.
+        let tight = !fullScreen && paneWidth.isFinite && paneWidth > 0 && paneWidth < screenshotMinWidth
         let screenshot = ActionItem(action: .screenshot, enabled: state.screenshot)
         let actions = wide
             ? [ActionItem(action: .home, enabled: state.home), ActionItem(action: .rotate, enabled: state.rotate), screenshot]
-            : [screenshot]
-        var more: [MoreItem] = wide ? [] : [.home(enabled: state.home), .rotate(enabled: state.rotate)]
+            : tight ? [] : [screenshot]
+        var more: [MoreItem] = tight ? [.screenshot(enabled: state.screenshot)] : []
+        if !wide { more += [.home(enabled: state.home), .rotate(enabled: state.rotate)] }
         more += [.controls(enabled: state.controls), .lock(enabled: state.lock)]
         if state.foldable {
             let nearest = SimulatorPose.nearest(hinge: state.hinge)
@@ -155,6 +165,13 @@ struct SimulatorPaneBar: View {
 
     @ViewBuilder private func moreItem(_ item: SimulatorPaneBarModel.MoreItem) -> some View {
         switch item {
+        case .screenshot(let enabled):
+            Button { actions.screenshot(false) } label: {
+                Label { SimulatorPaneBarModel.Action.screenshot.title } icon: {
+                    Image(systemName: SimulatorPaneBarModel.Action.screenshot.systemImage)
+                }
+            }
+            .disabled(!enabled)
         case .home(let enabled):
             Button { actions.press(.home) } label: {
                 Label { SimulatorPaneBarModel.Action.home.title } icon: { Image(systemName: SimulatorPaneBarModel.Action.home.systemImage) }

@@ -101,6 +101,9 @@ import UIKit
 @MainActor @Observable final class SceneWidth {
     var window = 0.0
     var workspace = 0.0
+    /// Where the nav bar's content must stop, in window points (`BarRegionReader`; 0 = not known): an open Duo's status
+    /// bar sits at the bar's top trailing corner.
+    var barMaxX = 0.0
 
     var value: WorkspaceWidth { WorkspaceWidth(window: window, workspace: workspace) }
 }

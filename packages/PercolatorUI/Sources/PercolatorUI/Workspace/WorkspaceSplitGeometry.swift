@@ -83,6 +83,26 @@ public enum WorkspaceSplitGeometry {
         max(0, half - (controls > 0 ? controls + gap : 0))
     }
 
+    /// The title room under which a split's right half gives up ◫ (#1284): Show Alone in either half's title menu also
+    /// ends the split.
+    public static let minimumTitleBesideToggle = 120.0
+
+    /// ◫ ends the right half while its title keeps `minimumTitleBesideToggle` beside the half's controls and ◫ (an open
+    /// Duo's right half, short of the status bar, drops it). `toggle` counts its spacing from the controls; unmeasured
+    /// (`half` 0) keeps it: the split's way out shows.
+    public static func showsSplitToggle(half: Double, controls: Double, toggle: Double, gap: Double) -> Bool {
+        guard half > 0 else { return true }
+        return titleWidth(half: half, controls: controls + toggle, gap: gap) >= minimumTitleBesideToggle
+    }
+
+    /// Where a split's right half of the nav bar ends (window points): the right pane's edge, or sooner where the window
+    /// keeps a top bar's content clear of its trailing edge (an open Duo's status bar sits at the bar's top trailing
+    /// corner). `barMaxX` = where the bar's content must stop, in window points; 0 = not known.
+    public static func rightHalfEnd(paneMaxX: Double, barMaxX: Double) -> Double {
+        guard barMaxX > 0 else { return paneMaxX }
+        return min(paneMaxX, barMaxX)
+    }
+
     /// The one pane's title menu sits centred in its bar (#1284): the system moves the principal item leading when the
     /// trailing controls leave no room (a folded Duo's simulator), and its two lines then align leading as a split
     /// half's do. Within a point of the bar's centre (rounding), else leading.

@@ -141,7 +141,8 @@ struct SimulatorDeviceButton: View {
     var body: some View {
         Button { showsPicker.toggle() } label: {
             HStack(spacing: Spacing.s) {
-                Image(systemName: "iphone").foregroundStyle(.secondary)
+                // Secondary beside the name; alone (an unnamed chip) it is the control and reads as one, not disabled.
+                Image(systemName: "iphone").foregroundStyle(showsName ? .secondary : .primary)
                 if showsName {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(verbatim: label.title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.tail)

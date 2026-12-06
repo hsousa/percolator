@@ -24,13 +24,16 @@ answering.
 1. **Developer ID certificate.** In Xcode > Settings > Accounts > the THP5S299RN team > Manage Certificates, add a
    *Developer ID Application* certificate (only the Account Holder can create it). Check:
    `security find-identity -v -p codesigning` lists `Developer ID Application: … (THP5S299RN)`.
-2. **Notarization credentials.** Create an app-specific password at appleid.apple.com, then store it in the Keychain:
+2. **Notarization credentials.** The release uses the App Store Connect API key file (One-time setup 4, iOS) for
+   `notarytool`: it works with the Mac locked. Fallback, used when `PERCOLATOR_NOTARY_PROFILE` is set or the key file is
+   missing: an app-specific password from appleid.apple.com in the login Keychain (a locked Keychain can't read it):
 
    ```bash
    xcrun notarytool store-credentials percolator-notary --apple-id <apple id> --team-id THP5S299RN
    ```
 
-   (`PERCOLATOR_NOTARY_PROFILE` picks another profile name.) Nothing secret is in the repo or the script's output.
+   Nothing secret is in the repo or the script's output. The Mac preflight also signs a throwaway binary with the
+   Developer ID identity, so a locked login Keychain fails in the first minute, not mid-release.
 3. **GitHub CLI.** `gh auth login` with a token that can write releases and dispatch workflows on `hsousa/percolator`
    (`gh auth status`).
 4. **Redirect Worker** `percolator-updates` (Cloudflare account of `butitworks.com`, deployed with `wrangler deploy`

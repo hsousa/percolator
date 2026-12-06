@@ -137,7 +137,8 @@ case " $* " in
   *" --verify "*)
     if matches "${STUB_VERIFY_FAIL:-}"; then echo "$target: invalid signature" >&2; exit 1; fi ;;
   *" --force "*)
-    if matches "${STUB_RESIGN_FAIL:-}"; then echo "$target: errSecInternalComponent" >&2; exit 1; fi ;;
+    if matches "${STUB_RESIGN_FAIL:-}"; then echo "$target: errSecInternalComponent" >&2; exit 1; fi
+    if [[ -n "${STUB_PROBE_FAIL:-}" && "$target" == */probe ]]; then echo "$target: errSecInternalComponent" >&2; exit 1; fi ;;
   *" --entitlements "*)
     # Each browser host helper app's own entitlements, as sign.sh's install mode signs them; none for the rest.
     # STUB_DROP_ENTITLEMENT / STUB_ADD_ENTITLEMENT = "<bundle>:<key>" take one away from / give one to one bundle.
@@ -1267,6 +1268,15 @@ run PERCOLATOR_NOTARY_PROFILE=other-profile -- mac --version 26.2 --dry-run
 grep -q '^xcrun notarytool history --keychain-profile other-profile' "$work/log" &&
   grep -q '^xcrun notarytool submit .*--keychain-profile other-profile' "$work/log"
 check "PERCOLATOR_NOTARY_PROFILE picks the profile" $?
+refuses "a signing key that can't sign (a locked keychain)" STUB_PROBE_FAIL=1 -- mac --version 26.2
+grep -q 'login keychain locked' "$work/out"; check "the signing refusal names the locked keychain" $?
+echo key > "$work/AuthKey_TEST.p8"
+run -- mac --version 26.2 --dry-run
+grep -q "^xcrun notarytool history --key $work/AuthKey_TEST.p8 --key-id T9A27CZKM9 --issuer d61f93ca-7007-43de-9376-21d2da4aaa01" "$work/log" &&
+  grep -q "^xcrun notarytool submit .*--key $work/AuthKey_TEST.p8 --key-id T9A27CZKM9" "$work/log" &&
+  ! grep -q -e '--keychain-profile' "$work/log"
+check "notarization uses the API key when its file exists" $?
+rm "$work/AuthKey_TEST.p8"
 printf 'MARKETING_VERSION = 0.1\nMARKETING_VERSION[config=Release] = 0.2\n' > "$repo/apps/mac/Config/Project.xcconfig"; commit_all "two versions"
 refuses "a conditional MARKETING_VERSION line" -- mac --version 26.2
 grep -q 'exactly one MARKETING_VERSION line' "$work/out"; check "the MARKETING_VERSION refusal says why" $?

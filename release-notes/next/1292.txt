@@ -1,0 +1,1 @@
+INTERNAL: The release notarizes with the App Store Connect API key, and its preflight signs a probe, so a locked Mac fails early. (#1292)

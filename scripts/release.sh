@@ -80,6 +80,15 @@ asc_key_id=${PERCOLATOR_ASC_KEY_ID:-T9A27CZKM9}
 asc_issuer=${PERCOLATOR_ASC_ISSUER_ID:-d61f93ca-7007-43de-9376-21d2da4aaa01}
 asc_key_path=${PERCOLATOR_ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$asc_key_id.p8}
 asc_app=${PERCOLATOR_ASC_APP_ID:-6833256273}
+# Notarization credentials: the App Store Connect API key (a file: works with the Mac locked, unlike a login-keychain
+# item), unless PERCOLATOR_NOTARY_PROFILE names a keychain profile or the key file is missing (then `profile`).
+if [[ -z ${PERCOLATOR_NOTARY_PROFILE:-} && -f "$asc_key_path" ]]; then
+  notary_auth=(--key "$asc_key_path" --key-id "$asc_key_id" --issuer "$asc_issuer")
+  notary_auth_name="the App Store Connect API key $asc_key_id"
+else
+  notary_auth=(--keychain-profile "$profile")
+  notary_auth_name="the keychain profile '$profile' (xcrun notarytool store-credentials $profile)"
+fi
 testflight_group=${PERCOLATOR_TESTFLIGHT_GROUP:-Public}
 asc_polls=${PERCOLATOR_RELEASE_ASC_POLLS:-20}
 SPARKLE_BIN=${SPARKLE_BIN:-$release_root/SourcePackages/artifacts/sparkle/Sparkle/bin}
@@ -1051,8 +1060,14 @@ if [[ "$platform" == mac ]]; then
   identity=$(sed -n 's/.*"\(Developer ID Application: .*\)".*/\1/p' <<< "$identity_line")
   identity_hash=$(sed -n 's/^[[:space:]]*[0-9]*)[[:space:]]*\([0-9A-Fa-f]\{40\}\)[[:space:]].*/\1/p' <<< "$identity_line")
   [[ -n "$identity" && -n "$identity_hash" ]] || die "no 'Developer ID Application: … ($team)' identity in the keychain"
-  "$XCRUN" notarytool history --keychain-profile "$profile" > /dev/null ||
-    die "notarytool can't use the keychain profile '$profile' (xcrun notarytool store-credentials $profile)"
+  "$XCRUN" notarytool history "${notary_auth[@]}" > /dev/null ||
+    die "notarytool can't use $notary_auth_name"
+  # The signing key must be usable too (a locked keychain fails here, not mid-release): sign a throwaway binary.
+  probe="$(mktemp -d)/probe"
+  cp /usr/bin/true "$probe"
+  "$CODESIGN" --force --sign "$identity_hash" --timestamp "$probe" > /dev/null 2>&1 ||
+    die "can't sign with the Developer ID identity (is the login keychain locked? security unlock-keychain)"
+  rm -rf "$(dirname "$probe")"
 fi
 
 # The build number is the commit count on main, of the release commit about to be made.
@@ -1558,12 +1573,12 @@ dsyms_zip="$dsyms_dir/Percolator-$build.dSYMs.zip"
 # Notarize, staple, DMG
 notarize() { # notarize <file>
   local output status=0 id
-  output=$(heartbeat "$current_phase" "$XCRUN" notarytool submit "$1" --keychain-profile "$profile" --wait 2>&1) ||
+  output=$(heartbeat "$current_phase" "$XCRUN" notarytool submit "$1" "${notary_auth[@]}" --wait 2>&1) ||
     status=$?
   echo "$output"
   if ((status != 0)) || ! grep -q 'status: Accepted' <<< "$output"; then
     id=$(sed -n 's/^[[:space:]]*id: //p' <<< "$output" | head -1)
-    die "notarization of $(basename "$1") failed; see xcrun notarytool log ${id:-<id>} --keychain-profile $profile"
+    die "notarization of $(basename "$1") failed; see xcrun notarytool log ${id:-<id>} ${notary_auth[*]}"
   fi
 }
 step notarize.app "Notarizing the app"

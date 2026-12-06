@@ -79,15 +79,17 @@ extension TranscriptHostCore {
 
     /// Asks the store for the layouts of `indices` (nil: every row, and the rows are then all asked in this context and
     /// store), newest first.
+    /// A view not sized yet (a new table's first update) asks for nothing: its first width pass asks for every row at the
+    /// width it has (#1148: asked at the conversation column's, every row was asked again at the real one).
     func requestLayouts(_ indices: IndexSet?) {
+        if viewport?.hasView == true, width <= 0 { return }
         if indices == nil { noteAllRequested() }
         let rows: [(TranscriptRow, Int)] = (indices.map(Array.init) ?? Array(items.indices)).compactMap { index in
             guard index < items.count, case .row(let row) = items[index] else { return nil }
             return (row, versions[index])
         }
         guard !rows.isEmpty else { return }
-        counters.layoutRequests += rows.count
-        // A landing for an agent the host has left since is not its row's (the ids may be shared).
+        counters.layoutRequests += rows.count        // A landing for an agent the host has left since is not its row's (the ids may be shared).
         layoutStore.request(rows, in: layoutContext, for: self) { [weak self, epoch = agentEpoch] id in
             if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
         }

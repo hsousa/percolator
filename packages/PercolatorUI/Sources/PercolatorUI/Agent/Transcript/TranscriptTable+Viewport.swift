@@ -15,7 +15,16 @@ extension TranscriptTableCoordinator: TranscriptViewport {
 
     var isInWindow: Bool { scrollView?.window != nil }
 
-    var width: Double { Double(scrollView?.contentView.bounds.width ?? 0) }
+    /// The clip's width with the vertical scroller shown, whether or not it is (#1148): a legacy scroller appearing after
+    /// the first layout (or hiding) never changes the column rows lay out at. Overlay scrollers take no width.
+    var width: Double {
+        guard let scrollView else { return 0 }
+        let shown = NSScrollView.contentSize(
+            forFrameSize: scrollView.frame.size, horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
+            borderType: scrollView.borderType, controlSize: scrollView.verticalScroller?.controlSize ?? .regular,
+            scrollerStyle: scrollView.scrollerStyle)
+        return Double(min(shown.width, scrollView.contentView.bounds.width))
+    }
 
     var isInLiveResize: Bool { liveResizeOverride ?? (panesResizing || scrollView?.inLiveResize ?? false) }
 

@@ -361,11 +361,16 @@ import Testing
         let host: NSHostingView<Harness>
         let window: NSWindow
 
-        init(_ model: Model) async {
+        /// `scrollers`: the transcript's scroller style from before the window opens (hosted tests pin overlay, #1143).
+        init(_ model: Model, scrollers: NSScroller.Style = .overlay) async {
             self.model = model
             host = NSHostingView(rootView: Harness(model: model))
             let window = TestWindow(width: 764, height: 502)
             window.contentView = host
+            if scrollers != .overlay {
+                host.layoutSubtreeIfNeeded()
+                Self.find(NSScrollView.self, in: host)?.scrollerStyle = scrollers
+            }
             // Ordered in (off-screen) so it lays out and draws like a visible window.
             window.show()
             self.window = window

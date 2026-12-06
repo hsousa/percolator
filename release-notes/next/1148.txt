@@ -1,0 +1,1 @@
+FIXED: Opening a conversation lays its messages out once, not twice, so it opens faster, also with scroll bars always shown. (#1148)

@@ -278,6 +278,24 @@ import Testing
         #expect(viewport.noted[0] == small)
     }
 
+    /// #1148: a view not sized yet (a new table's first update) asks for no layout; once sized, every row is asked once,
+    /// at its width (asked at the conversation column's, every row was asked again at the real one).
+    @Test func aViewNotSizedYetAsksForNothingUntilItIs() async {
+        let (core, viewport) = Self.make()
+        viewport.viewportWidth = 0
+        let rows = ["a", "b", "c"].map { Self.text($0) }
+        Self.update(core, rows)
+        #expect(core.counters.layoutRequests == 0)
+        viewport.viewportWidth = 500
+        core.requestLayoutsIfStale()
+        #expect(core.counters.layoutRequests == rows.count)
+        #expect(core.layouts.requestedContext?.width == TranscriptColumn.contentWidth(forColumn: 500))
+        #expect(await Self.waitForLandings(core, rows.count))
+        viewport.drain()
+        core.requestLayoutsIfStale()
+        #expect(core.counters.layoutRequests == rows.count, "nothing asked again at the same width")
+    }
+
     // MARK: Retarget and resume
 
     /// A retarget clears every per-agent state and bumps the epoch; the memory takes where the agent was left.

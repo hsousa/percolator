@@ -2,9 +2,9 @@
 import AppKit
 import Testing
 
-/// Overlay scrollers whatever pointing device the host has (#1143): with legacy ones (no trackpad: CI runners, a
-/// mouse-only Mac) a scroll view narrows by its scroller after its first layout, so a test counting layouts sees every
-/// row laid out twice. A test wanting legacy sets `scrollerStyle`.
+/// Overlay scrollers whatever pointing device the host has (#1143): legacy ones (no trackpad: CI runners, a mouse-only
+/// Mac) take width, so geometry would differ per host. A test wanting legacy sets `scrollerStyle` (the transcript
+/// probe's `scrollers:` before its window opens, #1148).
 ///
 /// AppKit caches `NSScroller.preferredScrollerStyle` on its first read, so the pin must land before any test reads it,
 /// whatever the order (#1246). Swift Testing builds every suite's traits while discovering tests, before any test runs

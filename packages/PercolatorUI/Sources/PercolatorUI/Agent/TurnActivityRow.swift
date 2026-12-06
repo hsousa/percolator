@@ -31,7 +31,10 @@ struct TurnActivityRow: View {
                 if let start = activity.startedAt {
                     TimelineView(.periodic(from: start, by: 1)) { context in
                         if let elapsed = TurnActivityRules.elapsed(since: start, now: context.date) {
-                            Text(verbatim: elapsed)
+                            // The slot is as wide as the longest time, so the card never changes width as it ticks.
+                            Text(verbatim: StatusRowLayout.elapsedSample)
+                                .hidden()
+                                .overlay(alignment: .leading) { Text(verbatim: elapsed) }
                                 .monospacedDigit()
                                 .foregroundStyle(.tertiary)
                                 .lineLimit(1)
@@ -43,7 +46,7 @@ struct TurnActivityRow: View {
             .font(.callout)
         }
         .padding(Spacing.m)
-        .frame(maxWidth: TodoCardLayout.minWidth, alignment: .leading)
+        .modifier(CompactingCardWidth())
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ToolLayout.cornerRadius))
         .overlay(RoundedRectangle(cornerRadius: ToolLayout.cornerRadius).strokeBorder(.quaternary))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -84,5 +87,16 @@ struct TurnActivityRow: View {
         .accessibilityLabel(Text(verbatim: TurnActivityRules.text(activity)))
         .accessibilityAddTraits(.isStaticText)
         .accessibilityIdentifier(TurnActivity.rowID)
+    }
+}
+
+/// The card's width as the drawn card has it: at least `TodoCardLayout.minWidth`, wider when the words need it, never
+/// wider than the row (then the words truncate).
+private struct CompactingCardWidth: ViewModifier {
+    func body(content: Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            content.frame(minWidth: TodoCardLayout.minWidth, alignment: .leading).fixedSize(horizontal: true, vertical: false)
+            content.frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

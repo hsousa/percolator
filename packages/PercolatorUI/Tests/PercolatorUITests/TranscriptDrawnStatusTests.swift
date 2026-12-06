@@ -441,6 +441,31 @@ import Testing
         #expect(bar.isHidden && cell.progressBar == nil)
     }
 
+    /// The card grows past its minimum width so the subtitle and the time slot never truncate (a narrow row still caps it).
+    @Test func theCompactingCardGrowsToFitItsSubtitleAndTime() throws {
+        // A larger text size (the user's setting) is what pushes the subtitle and the time past the 280pt minimum.
+        let context = TranscriptLayoutContext(width: 700, bodySize: 20, linkingFiles: false, actionStrip: TranscriptColumn.messageStrip)
+        let row = TranscriptRow.activity(TurnActivity(status: .compacting, startedAt: Date(timeIntervalSince1970: 1000)))
+        let card = TranscriptLayoutBuilder.layout(row, version: TranscriptItem.row(row).contentVersion, context: context,
+                                                  pieces: TranscriptPieceCache())
+        let detail = try #require(card.pieces.last?.layout.texts.first?.layout)
+        #expect(detail.lines.count == 1)
+        let box = try #require(card.backdrops.first?.rect)
+        #expect(box.width <= context.width)
+        // The 280pt minimum cut the subtitle ("Summarizing earlier mes…"): the card is wider than it now.
+        #expect(box.width > TodoCardLayout.minWidth)
+        #expect(detail.lines.count == 1 && PromptLayout.inkWidth(detail) + 2 * Double(Spacing.m) < box.width)
+    }
+
+    /// A row narrower than the card caps it: the words truncate instead.
+    @Test func aNarrowRowCapsTheCompactingCard() throws {
+        let context = TranscriptLayoutContext(width: 250, bodySize: 20, linkingFiles: false, actionStrip: TranscriptColumn.messageStrip)
+        let row = TranscriptRow.activity(TurnActivity(status: .compacting, startedAt: Date(timeIntervalSince1970: 1000)))
+        let card = TranscriptLayoutBuilder.layout(row, version: TranscriptItem.row(row).contentVersion, context: context,
+                                                  pieces: TranscriptPieceCache())
+        #expect(try #require(card.backdrops.first?.rect).width <= 250)
+    }
+
     /// Reduce Motion: the bar stands still (a part of the track), never slides.
     @Test func theBarStandsStillUnderReduceMotion() throws {
         let layout = try Self.layout(.activity(TurnActivity(status: .compacting, startedAt: nil)))

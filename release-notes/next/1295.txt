@@ -1,0 +1,1 @@
+FIXED: The compaction card no longer cuts off its subtitle. (#1295)

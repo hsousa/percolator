@@ -174,15 +174,21 @@ enum StatusRowLayout {
         let gap = Double(Spacing.s)
         let size = TranscriptType.size(.callout, bodySize: context.bodySize)
         let font = TranscriptFonts.system(size: size)
-        let width = min(context.width, TodoCardLayout.minWidth)
-        let inner = max(width - 2 * padding, 1)
         let words = TurnActivityRules.text(.compacting)
-        let title = TextLayout(TranscriptText.plain(words, font: font, role: .primary), x: 0, width: inner, lineSpacing: 0,
-                               maxLines: 1, truncation: .end)
         let detailWords = String(localized: "Summarizing earlier messages", bundle: .module)
         let sample = TextLayout(TranscriptText.plain(elapsedSample, font: TranscriptFonts.monospacedDigits(font), role: .secondary),
                                 x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
         let elapsedReserve = activity.startedAt == nil ? 0 : gap + (sample.lines.first?.width ?? 0)
+        // The card grows past its minimum so the detail and the time never truncate (the row's width still caps it).
+        let natural = TextLayout(TranscriptText.plain(detailWords, font: font, role: .secondary), x: 0,
+                                 width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let naturalTitle = TextLayout(TranscriptText.plain(words, font: font, role: .primary), x: 0,
+                                      width: .greatestFiniteMagnitude, lineSpacing: 0)
+        let needed = max(PromptLayout.inkWidth(natural) + elapsedReserve, PromptLayout.inkWidth(naturalTitle)) + 2 * padding
+        let width = min(context.width, max(TodoCardLayout.minWidth, needed.rounded(.up)))
+        let inner = max(width - 2 * padding, 1)
+        let title = TextLayout(TranscriptText.plain(words, font: font, role: .primary), x: 0, width: inner, lineSpacing: 0,
+                               maxLines: 1, truncation: .end)
         let detail = TextLayout(TranscriptText.plain(detailWords, font: font, role: .secondary), x: 0,
                                 width: max(inner - elapsedReserve, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
         let barHeight = TurnActivityMetrics.barHeight

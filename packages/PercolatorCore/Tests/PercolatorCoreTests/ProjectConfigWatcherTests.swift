@@ -124,20 +124,29 @@ import Testing
         #expect(clock.sleeperCount == 0)
     }
 
-    @Test func onlyGitProjectsAreWatchedOnceEach() async {
+    @Test func eachProjectIsWatchedOnce() async {
         let fake = FakeWatching()
         let watcher = ProjectConfigWatcher(watching: fake) { _ in }
+        // A non-git project is watched too, for its `.git` appearing.
         await watcher.watch(Self.project(git: false))
-        #expect(fake.started == 0)
+        #expect(fake.started == 1)
+        await watcher.stopAll()
+        #expect(fake.stopped == 1)
         let a = Self.project(at: "/tmp/a"), b = Self.project(at: "/tmp/b")
         await watcher.watch(a)
         await watcher.watch(a)
         await watcher.watch(b)
-        #expect(fake.started == 2)
+        #expect(fake.started == 3)
         #expect(await watcher.watchedProjects == [a.id, b.id])
         await watcher.stopAll()
-        #expect(fake.stopped == 2)
+        #expect(fake.stopped == 3)
         #expect(await watcher.watchedProjects.isEmpty)
+    }
+
+    @Test func gitMarkerIsOnlyRootDotGit() {
+        #expect(ProjectConfigWatcher.isGitMarker("/tmp/p/.git", root: "/tmp/p"))
+        #expect(!ProjectConfigWatcher.isGitMarker("/tmp/p/sub/.git", root: "/tmp/p"))
+        #expect(!ProjectConfigWatcher.isGitMarker("/tmp/p/.gitignore", root: "/tmp/p"))
     }
 
     @Test func aRefusedWatchIsNotKept() async {

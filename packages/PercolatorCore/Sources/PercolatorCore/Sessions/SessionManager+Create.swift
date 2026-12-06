@@ -247,6 +247,7 @@ extension SessionManager {
     /// `parentID`: set on the session in the same insert (`session.spawn`, #699), so a child never exists without its parent.
     /// `promptSuffix` (#943) is added to the first prompt as sent; the name and the namer see the prompt without it.
     func createSession(_ params: SessionCreateParams, parentID: SessionID?, promptSuffix: String? = nil) async throws -> SessionCreated {
+        await adoptGitIfNeeded(params.projectID)
         // Counted with no suspension after the lookup: a removal marked before this refuses it, one marked after waits for it.
         guard let project = await store.project(params.projectID), beginProjectCreate(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")

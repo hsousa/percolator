@@ -112,6 +112,7 @@ extension SessionManager {
         // First, so the global config's issues are logged even with no project.
         await projectSettings.logGlobalIssues()
         for project in await store.projects {
+            await adoptGitIfNeeded(project.id)
             await projectSettings.refresh(project.id)
         }
     }
@@ -129,6 +130,18 @@ extension SessionManager {
         for project in await store.projects { await watcher.watch(project) }
     }
 
+    /// A project added before its folder became a git repository stays non-git forever otherwise: when `.git` now
+    /// exists, flips the flag, swaps the watch to the repo config files and refreshes the settings (shared layer, git-only keys).
+    func adoptGitIfNeeded(_ id: ProjectID) async {
+        guard let project = await store.project(id), !project.isGitRepository, !removingProjects.contains(id) else { return }
+        let url = URL(fileURLWithPath: project.path, isDirectory: true)
+        guard await worktrees.isRepository(url) else { return }
+        guard let adopted = try? await store.updateProject(id, { $0.isGitRepository = true }), adopted.isGitRepository else { return }
+        await configWatcher?.unwatch(id)
+        await configWatcher?.watch(adopted)
+        await projectSettings.refresh(id)
+    }
+
     func stopConfigWatcher() async {
         guard let watcher = configWatcher else { return }
         configWatcher = nil
@@ -139,6 +152,7 @@ extension SessionManager {
     /// write, which then refreshes to no change): refresh, and reconcile its running agents when the settings moved.
     func configFilesChanged(_ id: ProjectID) async {
         guard !shuttingDown, await store.project(id) != nil else { return }
+        await adoptGitIfNeeded(id)
         let sessions = await store.sessions(in: id)
         let result = await projectSettings.refreshReportingPrevious(id)
         guard result.changed, let previous = result.previous else { return }

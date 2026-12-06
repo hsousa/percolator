@@ -1,0 +1,1 @@
+FIXED: A project that gained a git repository after it was added is now picked up, so it gets worktrees and the shared settings. (#1297)

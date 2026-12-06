@@ -5,8 +5,7 @@ import Synchronization
 
 /// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`) and the resolved icon image
 /// (`IconWatchPaths`) of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
-/// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). Non-git projects have no
-/// repo layers and aren't watched. A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
+/// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). A non-git project is watched only for its `.git` appearing (`SessionManager.adoptGitIfNeeded`). A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
 /// refresh on start and on requests.
 actor ProjectConfigWatcher {
     private let watching: any FileWatching
@@ -35,14 +34,20 @@ actor ProjectConfigWatcher {
     /// Starts watching `project`'s root and returns once the stream runs; nothing for a non-git project or one already
     /// watched.
     func watch(_ project: Project) async {
-        guard project.isGitRepository, watches[project.id] == nil else { return }
+        guard watches[project.id] == nil else { return }
         let id = project.id, onChange = onChange
+        let isGit = project.isGitRepository
         let debouncer = Debouncer(delay: debounce, clock: clock) { await onChange(id) }
         let rootURL = URL(fileURLWithPath: project.path, isDirectory: true).canonicalized
         let root = rootURL.path
         let iconPaths = iconPaths
         let handle = watching.watch(
-            rootURL, isRelevant: { Self.isConfigFile($0, root: root) || iconPaths.matches(id, eventPath: $0) }, onChange: { debouncer.poke() })
+            rootURL,
+            isRelevant: {
+                // A non-git project only waits for its `.git` to appear (it then becomes a git project).
+                guard isGit else { return Self.isGitMarker($0, root: root) }
+                return Self.isConfigFile($0, root: root) || iconPaths.matches(id, eventPath: $0)
+            }, onChange: { debouncer.poke() })
         guard handle.isWatching else {
             handle.stop()
             debouncer.stop()
@@ -64,6 +69,14 @@ actor ProjectConfigWatcher {
 
     func stopAll() {
         for id in Array(watches.keys) { unwatch(id) }
+    }
+
+    /// True for `<root>/.git` (a directory, or the file of a linked worktree).
+    static func isGitMarker(_ path: String, root: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        guard url.lastPathComponent == ".git" else { return false }
+        let parent = url.deletingLastPathComponent()
+        return parent.path == root || parent.canonicalized.path == root
     }
 
     /// True for `.percolator.json`, `.percolator.local.json` or `.mcp.json` directly in `root`, or `.claude/settings.json` under it (a canonical path). The parent is

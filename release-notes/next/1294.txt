@@ -1,0 +1,1 @@
+FIXED mac: Settings: a device's actions now sit in its title row. (#1294)

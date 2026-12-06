@@ -150,33 +150,49 @@ final class DeviceRevokeFlow {
     }
 }
 
-struct DeviceRow: View {
+struct DeviceRow<Actions: View, Footer: View>: View {
+    private static var iconWidth: CGFloat { 24 }
+
     let row: DevicesPaneModel.Row
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let footer: () -> Footer
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// A title row (icon, name, the actions on the right), the details under it in line with the name.
     var body: some View {
-        HStack(spacing: Spacing.m) {
-            Image(systemName: row.symbol)
-                .font(.title2)
-                .foregroundStyle(.secondary)
-                .frame(width: 24)
-                .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            HStack(spacing: Spacing.m) {
+                Image(systemName: row.symbol)
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                    .frame(width: Self.iconWidth)
+                    .accessibilityHidden(true)
+                title
+                Spacer(minLength: Spacing.m)
+                actions()
+            }
             details
+                .padding(.leading, Self.iconWidth + Spacing.m)
+            footer()
+                .padding(.leading, Self.iconWidth + Spacing.m)
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: Spacing.s) {
+            Text(verbatim: row.name).fontWeight(.medium)
+            if row.isCurrent {
+                Text(DevicesPaneModel.thisDeviceText)
+                    .font(.caption2)
+                    .padding(.horizontal, Spacing.xs)
+                    .background(.quaternary, in: Capsule())
+                    .accessibilityIdentifier("device-current-\(row.id)")
+            }
         }
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            HStack(spacing: Spacing.s) {
-                Text(verbatim: row.name).fontWeight(.medium)
-                if row.isCurrent {
-                    Text(DevicesPaneModel.thisDeviceText)
-                        .font(.caption2)
-                        .padding(.horizontal, Spacing.xs)
-                        .background(.quaternary, in: Capsule())
-                        .accessibilityIdentifier("device-current-\(row.id)")
-                }
-            }
             // One Text per line, so a narrow row wraps it as a sentence, never word by word in columns.
             Group {
                 if let kind = row.kind {
@@ -228,22 +244,33 @@ struct DevicePushTestButton: View {
     let disabled: Bool
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: Spacing.xs) {
-            Button(model.buttonTitle(for: row.id)) {
-                let (model, store, id) = (model, store, row.id)
-                Task { await model.send(deviceID: id) { try await store.sendPushTest(deviceID: $0) } }
-            }
-            .fixedSize()
-            .disabled(disabled || model.isSending(row.id))
-            .accessibilityIdentifier("device-push-test-\(row.id)")
-            if let result = model.result(for: row.id) {
-                Text(verbatim: result.text)
-                    .font(.caption)
-                    .foregroundStyle(result.isProblem ? Color.statusWaitingText : Color.secondary)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("device-push-test-result-\(row.id)")
-            }
+        let title = model.buttonTitle(for: row.id)
+        Button {
+            let (model, store, id) = (model, store, row.id)
+            Task { await model.send(deviceID: id) { try await store.sendPushTest(deviceID: $0) } }
+        } label: {
+            Label(title, systemImage: "bell.badge").labelStyle(.iconOnly)
+        }
+        .help(title)
+        .fixedSize()
+        .disabled(disabled || model.isSending(row.id))
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("device-push-test-\(row.id)")
+    }
+}
+
+/// The outcome of the last "Send Test Notification" for one device, under its details.
+struct DevicePushTestResult: View {
+    let row: DevicesPaneModel.Row
+    let model: PushTestModel
+
+    var body: some View {
+        if let result = model.result(for: row.id) {
+            Text(verbatim: result.text)
+                .font(.caption)
+                .foregroundStyle(result.isProblem ? Color.statusWaitingText : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("device-push-test-result-\(row.id)")
         }
     }
 }

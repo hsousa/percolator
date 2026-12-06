@@ -431,11 +431,7 @@ private struct RemoteDevicesSection<Policy: View>: View {
                     .accessibilityIdentifier("devices-empty")
             } else {
                 ForEach(devices.rows) { row in
-                    // The details take the width; the buttons keep their size (they never wrap the details into
-                    // one-word columns).
-                    HStack(spacing: Spacing.m) {
-                        DeviceRow(row: row)
-                            .layoutPriority(1)
+                    DeviceRow(row: row) {
                         if row.push?.canTest == true {
                             DevicePushTestButton(row: row, model: pushTests, store: host.store, disabled: readOnly)
                         }
@@ -445,6 +441,8 @@ private struct RemoteDevicesSection<Policy: View>: View {
                         .fixedSize()
                         .disabled(!DevicesPaneModel.canEdit(readOnly: readOnly))
                         .accessibilityIdentifier("device-revoke-\(row.id)")
+                    } footer: {
+                        DevicePushTestResult(row: row, model: pushTests)
                     }
                     .controlSize(.small)
                     .accessibilityElement(children: .contain)

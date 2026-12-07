@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Build queue for the picked host: whether the daemon's `xcodebuild`/`swift` queue shims are on, whether the
-/// user-level shims are installed, the UI-test VM (`VMImageSection`), the per-session simulator settings (`build-queue-sim-*`), each pool's budget and the
+/// user-level shims are installed, the UI-test VM (`VMImageSection`), the per-session simulator settings (`build-queue-sim-*`), the `xcode`, `tests` and `vm` budgets, "cores per build" and the
 /// recent runs (`build-queue-run-<job>`, each opening its job window; `build-queue-recent-empty|failure|refresh`). Writes
 /// go through `host.setSetting` (`setHostSetting`); the new value arrives by the `host.settings` event / slots snapshot,
 /// so the controls always show what the host holds.
@@ -82,11 +82,11 @@ struct BuildQueuePane: View {
                     get: { model.shimsOn },
                     set: { set(BuildQueuePaneModel.shimsKey, .bool($0), readOnly: !editable) }
                 )) {
-                    Text("Queue builds and tests")
-                    Text("Agents and terminals run xcodebuild and swift through this host's build queue.")
+                    Text("Queue builds and tests from agents and terminals")
                 }
                 .disabled(!editable)
                 .accessibilityIdentifier("build-queue-shims")
+                .settingDetail("Their xcodebuild and swift commands wait their turn in this host's build queue instead of all running at once.")
                 userShimsRow(model, editable: editable)
             }
             VMImageSection(host: host, editor: editor)
@@ -103,13 +103,14 @@ struct BuildQueuePane: View {
                             ForEach(row.options, id: \.self) { Text($0, format: .number).tag($0) }
                         } label: {
                             Text(verbatim: row.title)
-                            Text(verbatim: row.detail)
                         }
                         .disabled(!editable)
                         .accessibilityIdentifier(row.accessibilityID)
+                        .settingDetail { Text(verbatim: row.detail) }
                     }
+                    if let cores = model.cores { coresPicker(cores, editable: editable) }
                 } header: {
-                    Text("Running at once")
+                    Text("Limits")
                 } footer: {
                     Text(verbatim: BuildQueuePaneModel.budgetsFooter)
                 }
@@ -117,6 +118,23 @@ struct BuildQueuePane: View {
             recentRuns
         }
         .formStyle(.grouped)
+    }
+
+    private func coresPicker(_ cores: BuildQueuePaneModel.Cores, editable: Bool) -> some View {
+        Picker(selection: Binding(
+            get: { cores.selection },
+            set: { value in
+                guard let write = BuildQueuePaneModel.coresValue(value) else { return }
+                set(BuildQueuePaneModel.coresKey, write, readOnly: !editable)
+            }
+        )) {
+            ForEach(cores.options) { Text(verbatim: $0.label).tag($0.value) }
+        } label: {
+            Text(verbatim: BuildQueuePaneModel.coresTitle)
+        }
+        .disabled(!editable)
+        .accessibilityIdentifier("build-queue-cores")
+        .settingDetail { Text(verbatim: BuildQueuePaneModel.coresDetail) }
     }
 
     /// Title + status subtitle (+ the PATH folder while installed), the Install/Remove button trailing.
@@ -130,7 +148,9 @@ struct BuildQueuePane: View {
                     .accessibilityIdentifier("build-queue-user-shims-action")
             }
         } label: {
-            Text("Builds started outside Percolator")
+            Text("Queue builds started outside Percolator")
+        }
+        .settingDetail {
             Text(verbatim: model.userShimsText)
                 .accessibilityIdentifier("build-queue-user-shims")
             if let directory = model.userShimsPATHDirectory {
@@ -145,17 +165,20 @@ struct BuildQueuePane: View {
     private func simulators(_ model: BuildQueuePaneModel, editable: Bool) -> some View {
         Section {
             if let isolation = model.simIsolation {
-                Toggle("Give each session its own simulators", isOn: Binding(
+                Toggle(isOn: Binding(
                     get: { isolation },
                     set: { set(BuildQueuePaneModel.simIsolationKey, .bool($0), readOnly: !editable) }
-                ))
+                )) {
+                    Text("Give each session its own simulators")
+                }
                 .disabled(!editable)
                 .accessibilityIdentifier("build-queue-sim-isolation")
+                .settingDetail("Test runs that name a simulator use a private copy for that checkout, so sessions never boot, install on or wipe each other's.")
             }
             if let minutes = model.simIdleMinutes {
                 let idle = Binding(get: { idleEdit.shown(host: minutes) },
                                    set: { setIdle($0, host: minutes, readOnly: !editable) })
-                LabeledContent("Shut down idle session simulators after") {
+                LabeledContent {
                     HStack(spacing: Spacing.s) {
                         TextField("Minutes", value: idle, format: .number.grouping(.never))
                             .labelsHidden()
@@ -167,20 +190,14 @@ struct BuildQueuePane: View {
                             .labelsHidden()
                             .accessibilityIdentifier("build-queue-sim-idle-stepper")
                     }
+                } label: {
+                    Text("Shut down idle session simulators after")
                 }
                 .disabled(!editable || !model.simIdleEditable)
+                .settingDetail("Frees the memory a session's booted simulator holds once nothing uses it. 0 minutes never shuts them down.")
             }
         } header: {
             Text("Simulators")
-        } footer: {
-            VStack(alignment: .leading) {
-                if model.simIsolation != nil {
-                    Text("Test runs that name a simulator use a private copy for this checkout.")
-                }
-                if model.simIdleMinutes != nil {
-                    Text("0 minutes never shuts them down.")
-                }
-            }
         }
     }
 

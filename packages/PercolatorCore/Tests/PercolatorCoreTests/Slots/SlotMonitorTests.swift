@@ -331,7 +331,8 @@ func slotExited(_ process: Process) async -> Bool {
         let monitor = SlotMonitor(
             store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"])
         let (snapshot, _) = await monitor.subscribe()
-        #expect(snapshot.pools == [SlotPool(name: "xcode", budget: 2, used: 1)])
+        #expect(snapshot.pools == [SlotPool(
+            name: "xcode", budget: 2, used: 1, coresPerBuild: "auto", cores: ProcessInfo.processInfo.activeProcessorCount)])
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, .critical])
         await monitor.shutdown()
     }

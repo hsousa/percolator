@@ -9,10 +9,13 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         return try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
     }
 
+    private func slotConfig() -> [String: Any]? {
+        guard let data = try? Data(contentsOf: daemon.slotHome.appending(path: "v1/config.json")) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     private func poolBudget(_ pool: String) -> Int? {
-        guard let data = try? Data(contentsOf: daemon.slotHome.appending(path: "v1/config.json")),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pools = root["pools"] as? [String: Any], let entry = pools[pool] as? [String: Any] else { return nil }
+        guard let pools = slotConfig()?["pools"] as? [String: Any], let entry = pools[pool] as? [String: Any] else { return nil }
         return entry["budget"] as? Int
     }
 
@@ -77,6 +80,17 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         item.click()
         _ = try await daemon.poll("xcode budget 3 in the slot config", timeout: .seconds(10)) {
             self.poolBudget("xcode") == 3 ? true : nil
+        }
+
+        // Cores per build (#1299) writes beside the budgets.
+        let cores = app.popUpButtons.matching(identifier: "build-queue-cores").firstMatch
+        XCTAssertTrue(cores.waitForExistence(timeout: 10))
+        cores.click()
+        let share = app.menuItems["Even share"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "no Even share option")
+        share.click()
+        _ = try await daemon.poll("coresPerBuild fair in the slot config", timeout: .seconds(10)) {
+            self.slotConfig()?["coresPerBuild"] as? String == "fair" ? true : nil
         }
     }
 

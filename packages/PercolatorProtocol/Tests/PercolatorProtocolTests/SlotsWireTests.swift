@@ -143,6 +143,17 @@ import Testing
         #expect(try decode(#","outsideAgents":"yes""#) == nil, "wrong type")
     }
 
+    /// 179 (#1299): optional, tolerant.
+    @Test func poolCoresPerBuild() throws {
+        func decode(_ extra: String) throws -> SlotPool {
+            try PercolatorJSON.decoder().decode(SlotPool.self, from: Data(#"{"name":"xcode","budget":3,"used":1\#(extra)}"#.utf8))
+        }
+        #expect(try decode("") == SlotPool(name: "xcode", budget: 3, used: 1), "an older daemon's pool")
+        #expect(try decode(#","coresPerBuild":"12","cores":18"#) == SlotPool(name: "xcode", budget: 3, used: 1, coresPerBuild: "12", cores: 18))
+        #expect(try decode(#","coresPerBuild":12,"cores":"many""#) == SlotPool(name: "xcode", budget: 3, used: 1), "wrong types")
+        #expect(HostSettingKey.xcslotCoresPerBuild == "xcslot.coresPerBuild")
+    }
+
     @Test func unknownStateDecodesAsWaiting() throws {
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""paused""#.utf8)) == .waiting)
         #expect(try PercolatorJSON.decoder().decode(SlotJobState.self, from: Data(#""running""#.utf8)) == .running)
@@ -1385,6 +1396,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        179: [
+            "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
+                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1400,7 +1422,7 @@ import Testing
         job.folderWait = SlotFolderWait(folder: "/dd/P-x", holderID: "xcode:1")
         job.toolUseID = "toolu_01"
         job.outsideAgents = true
-        #expect(try keys(Self.snapshot.pools[0]) == pinned["SlotPool"])
+        #expect(try keys(SlotPool(name: "xcode", budget: 3, used: 0, coresPerBuild: "fair", cores: 18)) == pinned["SlotPool"])
         #expect(try keys(SlotFolderWait(folder: "/f", holderID: "xcode:1")) == pinned["SlotFolderWait"])
         #expect(try keys(job) == pinned["SlotJob"])
         #expect(try keys(Self.snapshot) == pinned["SlotSnapshot"])

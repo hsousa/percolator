@@ -38,6 +38,22 @@ struct WeightSuggestionTests {
         #expect(suggest(runs(Array(repeating: cores, count: 5))) == weight)
     }
 
+    /// A run held under every core (cores per build, #1299) shows what it was given, not what it wants: it can raise
+    /// its weight, never lower it.
+    @Test func aCappedRunNeverLowersItsWeight() {
+        func capped(_ used: Double, jobs: Int) -> [RunRecord] {
+            runs(Array(repeating: used, count: 5)).map {
+                var record = $0
+                record.weight = 2
+                record.jobs = jobs
+                return record
+            }
+        }
+        #expect(suggest(capped(4, jobs: 6)) == 2)
+        #expect(suggest(capped(17, jobs: 17)) == 3)
+        #expect(suggest(capped(4, jobs: 18)) == 1)
+    }
+
     @Test func clampsToOneAndTheBudget() {
         #expect(suggest(runs(Array(repeating: 0, count: 5))) == 1)
         #expect(suggest(runs(Array(repeating: 64, count: 5))) == 3)

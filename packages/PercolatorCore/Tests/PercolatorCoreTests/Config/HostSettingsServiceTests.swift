@@ -418,6 +418,65 @@ final class HostSettingsPublished: Sendable {
         #expect(configText() == nil)
     }
 
+    // MARK: Cores per build (#1299)
+
+    @Test func coresPerBuildGoesToXcslotInCallOrder() async throws {
+        let written = Mutex<[String]>([])
+        let published = published
+        let service = HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths), setPoolBudget: { _, _ in }, knownPools: { [] },
+            setCoresPerBuild: { setting in written.withLock { $0.append(setting.text) } }, publish: { published.append($0) }
+        )
+        for value in [HostSettingValue.string("all"), .string("fair"), .int(12), .unset] {
+            try await service.set(HostSettingParams(key: HostSettingKey.xcslotCoresPerBuild, value: value))
+        }
+        #expect(written.withLock { $0 } == ["all", "fair", "12", "auto"])
+        #expect(configText() == nil, "not the daemon's config")
+    }
+
+    @Test func coresPerBuildRefusesOtherValues() async {
+        for value in [HostSettingValue.string("auto"), .string("12"), .string("lots"), .int(0), .int(1025), .bool(true), .strings(["all"])] {
+            await expectInvalid(HostSettingKey.xcslotCoresPerBuild, value)
+        }
+        #expect(published.all.isEmpty)
+    }
+
+    @Test func anyOtherCoresWriteFailureIsInternal() async {
+        let published = published
+        let service = HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths), setPoolBudget: { _, _ in }, knownPools: { [] },
+            setCoresPerBuild: { _ in throw CocoaError(.fileWriteUnknown) }, publish: { published.append($0) }
+        )
+        do throws(ProtocolError) {
+            try await service.set(HostSettingParams(key: HostSettingKey.xcslotCoresPerBuild, value: .unset))
+            Issue.record("the write was accepted")
+        } catch {
+            #expect(error.code == .internalError)
+        }
+    }
+
+    /// Without a writer (tests' services) the key is still accepted.
+    @Test func coresPerBuildWithTheDefaultWriter() async throws {
+        try await set(HostSettingKey.xcslotCoresPerBuild, .string("all"))
+        #expect(published.all.count == 1)
+    }
+
+    @Test func aRefusedCoresWriteKeepsTheWritersCode() async {
+        let published = published
+        let service = HostSettingsService(
+            configFile: paths.configFile, loader: ConfigLoader(paths: paths), setPoolBudget: { _, _ in }, knownPools: { [] },
+            setCoresPerBuild: { _ in throw ProtocolError(code: .configFileInvalid, message: "refused") },
+            publish: { published.append($0) }
+        )
+        do throws(ProtocolError) {
+            try await service.set(HostSettingParams(key: HostSettingKey.xcslotCoresPerBuild, value: .unset))
+            Issue.record("the write was accepted")
+        } catch {
+            #expect(error.code == .configFileInvalid)
+        }
+        #expect(published.all.isEmpty)
+    }
+
     // MARK: Refusals
 
     @Test func unknownKeysAreRejectedAndNothingIsWritten() async {

@@ -148,7 +148,7 @@ struct RunCommand {
         if waited >= .seconds(1) { Console.error(WaitMessage.running(after: Double(waited.components.seconds))) }
 
         let ticket = held.ticket
-        let jobs = JobsHint.jobs(cores: ProcessInfo.processInfo.activeProcessorCount, weight: ticket.weight, used: held.usedAtAdmission ?? 0)
+        let jobs = jobs(ticket: ticket, used: held.usedAtAdmission ?? 0, budget: budget, store: store)
         let childEnvironment = childEnvironment(ticket: ticket, jobs: jobs, lease: lease, timeline: timeline)
         let command = JobsFlag.command(options.command, jobs: jobs)
         let qos = RunQoS.decide(environment: environment, prioritized: held.prioritizedAtAdmission)
@@ -440,6 +440,18 @@ struct RunCommand {
         child["XCSLOT_HELD"] = held.isEmpty ? ticket.pool : "\(held):\(ticket.pool)"
         child["XCSLOT_JOBS"] = "\(jobs)"
         return child
+    }
+
+    /// `XCSLOT_JOBS`: the ticket's share, capped in the `xcode` pool by "cores per build" (#1299), read at admission; `budget` is the
+    /// admitting attempt's. Other pools' budgets aren't CPU shares (`tests` is 64), so they get no cap.
+    private func jobs(ticket: Ticket, used: Int, budget: Int, store: SlotStore) -> Int {
+        let cores = PoolConfig.cores()
+        let cap = ticket.pool == PoolConfig.xcodePool
+            ? JobsHint.cap(
+                store.coresPerBuild(environment: environment), cores: cores, weight: ticket.weight,
+                budget: budget)
+            : nil
+        return JobsHint.jobs(cores: cores, weight: ticket.weight, used: used, cap: cap)
     }
 
     /// Without `--label`: the command's base name and arguments, at most 40 characters.

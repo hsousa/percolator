@@ -5,11 +5,26 @@ public struct SlotPool: Codable, Hashable, Sendable {
     public var name: String
     public var budget: Int
     public var used: Int
+    /// "Cores per build" in force on the host (`auto`, `all`, `fair` or a number) and its active cores: the `xcode`
+    /// pool only, nil from an older daemon or when malformed. Added in 179 (#1299).
+    public var coresPerBuild: String?
+    public var cores: Int?
 
-    public init(name: String, budget: Int, used: Int) {
+    public init(name: String, budget: Int, used: Int, coresPerBuild: String? = nil, cores: Int? = nil) {
         self.name = name
         self.budget = budget
         self.used = used
+        self.coresPerBuild = coresPerBuild
+        self.cores = cores
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        budget = try container.decode(Int.self, forKey: .budget)
+        used = try container.decode(Int.self, forKey: .used)
+        coresPerBuild = (try? container.decodeIfPresent(String.self, forKey: .coresPerBuild)) ?? nil
+        cores = (try? container.decodeIfPresent(Int.self, forKey: .cores)) ?? nil
     }
 }
 

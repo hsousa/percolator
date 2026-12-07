@@ -1,4 +1,5 @@
 import Foundation
+import SlotsClient
 
 /// The live store: every pool with a directory, ordered by `PoolRank`.
 public struct StoreSnapshot: Codable, Sendable, Equatable {
@@ -16,10 +17,12 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
         /// Waiting tickets' build folders locked by a build outside the queue (folder: pid, `BuildLock`, #1009); nil = none
         /// or older JSON.
         public var outsideHolds: [String: Int32]?
+        /// "Cores per build" in force, `xcode` only (#1299); nil elsewhere or in older JSON.
+        public var coresPerBuild: SlotsCoresPerBuild?
 
         public init(
             name: String, budget: Int, running: [Ticket], waiting: [Ticket], priority: Priority? = nil, memory: MemoryPressure? = nil,
-            outsideHolds: [String: Int32]? = nil
+            outsideHolds: [String: Int32]? = nil, coresPerBuild: SlotsCoresPerBuild? = nil
         ) {
             self.name = name
             self.budget = budget
@@ -28,6 +31,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             self.priority = priority
             self.memory = memory
             self.outsideHolds = outsideHolds
+            self.coresPerBuild = coresPerBuild
         }
 
         public init(from decoder: any Decoder) throws {
@@ -39,6 +43,7 @@ public struct StoreSnapshot: Codable, Sendable, Equatable {
             priority = try container.decodeIfPresent(Priority.self, forKey: .priority)
             memory = try? container.decodeIfPresent(MemoryPressure.self, forKey: .memory)
             outsideHolds = try? container.decodeIfPresent([String: Int32].self, forKey: .outsideHolds)
+            coresPerBuild = try? container.decodeIfPresent(SlotsCoresPerBuild.self, forKey: .coresPerBuild)
         }
 
         /// The level `ticket` waits on when only the memory gate holds it: `Admission.decide`'s rule (fits, pool not

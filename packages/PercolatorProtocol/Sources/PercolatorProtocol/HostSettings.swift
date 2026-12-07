@@ -1,8 +1,8 @@
 import Foundation
 
 /// The host-level settings a client edits with `host.setSetting` (Build queue, Session naming), as the daemon resolves
-/// them from its global `config.json`. In `Snapshot.hostSettings` and the `host.settings` event. Pool budgets aren't here:
-/// they come with the slots snapshot (`SlotPool.budget`). Added in 65 (#212).
+/// them from its global `config.json`. In `Snapshot.hostSettings` and the `host.settings` event. Pool budgets and cores per build
+/// aren't here: they come with the slots snapshot (`SlotPool`). Added in 65 (#212).
 public struct HostSettings: Codable, Hashable, Sendable {
     /// `sessions.autoName`, resolved (defaults applied).
     public struct AutoName: Codable, Hashable, Sendable {
@@ -303,6 +303,9 @@ public enum HostSettingKey {
         }
         return nil
     }
+    /// `xcslot.coresPerBuild`: the string `all` or `fair`, an int in `1...1024`, or unset (twice the fair share). The
+    /// value in force comes back as `SlotPool.coresPerBuild`. Added in 179 (#1299).
+    public static let xcslotCoresPerBuild = "xcslot.coresPerBuild"
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

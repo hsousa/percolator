@@ -167,6 +167,75 @@ import Testing
         #expect(try Data(contentsOf: config(box)) == Data(text.utf8))
     }
 
+    // MARK: cores (#1299)
+
+    @Test(arguments: [("all", #""all""#), ("fair", #""fair""#), ("12", "12")])
+    func coresWritesTheConfigKeepingTheRest(_ value: String, _ stored: String) async throws {
+        let box = try CLISandbox()
+        try FileManager.default.createDirectory(at: config(box).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"future":{"a":1},"pools":{"vm":{"budget":2}}}"#.utf8).write(to: config(box))
+        let result = try await box.run(["cores", value, "--json", "--api", "1"])
+        #expect(result.status == 0, "stderr: \(result.job.stderr)")
+        let document = try object(result.job)
+        #expect(document["kind"] as? String == "cores")
+        #expect(document["value"] as? String == value)
+        let written = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: config(box))) as? NSDictionary)
+        let expected = try JSONSerialization.jsonObject(
+            with: Data(#"{"coresPerBuild":\#(stored),"future":{"a":1},"pools":{"vm":{"budget":2}}}"#.utf8)) as? NSDictionary
+        #expect(written == expected)
+        // A budget write keeps it, and `auto` removes it.
+        #expect(try await box.run(["budget", "vm", "1", "--json"]).status == 0)
+        #expect((try JSONSerialization.jsonObject(with: Data(contentsOf: config(box))) as? [String: Any])?["coresPerBuild"] != nil)
+        #expect(try await box.run(["cores", "auto", "--json"]).status == 0)
+        #expect((try JSONSerialization.jsonObject(with: Data(contentsOf: config(box))) as? [String: Any])?["coresPerBuild"] == nil)
+    }
+
+    @Test func coresOnAnUnwritableStorePrintsAFailedError() async throws {
+        let box = try CLISandbox()
+        try Data().write(to: box.home)
+        let result = try await box.run(["cores", "fair", "--json"])
+        #expect(result.status == 1)
+        #expect(try object(result.job)["code"] as? String == "failed")
+    }
+
+    @Test func coresLeavesAConfigItCantEditUntouched() async throws {
+        let box = try CLISandbox()
+        try FileManager.default.createDirectory(at: config(box).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: config(box))
+        let result = try await box.run(["cores", "fair", "--json"])
+        #expect(result.status == 1)
+        #expect(try object(result.job)["code"] as? String == "invalidConfig")
+        #expect(try Data(contentsOf: config(box)) == Data("not json".utf8))
+    }
+
+    @Test(arguments: [
+        ["cores"], ["cores", "--json"], ["cores", "fair"], ["cores", "0", "--json"], ["cores", "1025", "--json"],
+        ["cores", "x", "--json"], ["cores", "1", "2", "--json"], ["cores", "fair", "--json", "--api", "2"],
+    ])
+    func coresRefusesBadArguments(_ arguments: [String]) async throws {
+        let box = try CLISandbox()
+        #expect(try await box.run(arguments).status == 64)
+        #expect(!FileManager.default.fileExists(atPath: config(box).path))
+    }
+
+    /// The `xcode` pool of `status` carries the setting in force and the host's cores; others don't.
+    @Test func statusCarriesCoresPerBuildOnTheXcodePool() async throws {
+        let box = try CLISandbox()
+        #expect(try await box.run(["budget", "vm", "1", "--json"]).status == 0)
+        func xcode() async throws -> [String: Any] {
+            let document = try object(try await box.run(["status", "--json", "--no-devices"]).job)
+            let pools = try #require(document["pools"] as? [[String: Any]])
+            #expect(pools.filter { $0["name"] as? String != "xcode" }.allSatisfy { $0["coresPerBuild"] == nil && $0["cores"] == nil })
+            return try #require(pools.first { $0["name"] as? String == "xcode" })
+        }
+        var pool = try await xcode()
+        #expect(pool["coresPerBuild"] as? String == "auto")
+        #expect(pool["cores"] as? Int == ProcessInfo.processInfo.activeProcessorCount)
+        #expect(try await box.run(["cores", "7", "--json"]).status == 0)
+        pool = try await xcode()
+        #expect(pool["coresPerBuild"] as? String == "7")
+    }
+
     @Test func budgetOnAnUnwritableStorePrintsAFailedError() async throws {
         let box = try CLISandbox()
         try Data().write(to: box.home)

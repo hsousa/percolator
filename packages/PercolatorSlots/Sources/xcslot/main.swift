@@ -25,6 +25,7 @@ case .prioritize(let worktree, let duration, let clear, let exclude, let json, l
         worktree: worktree, duration: duration, clear: clear, exclude: exclude, json: json, api: api, environment: environment))
 case .cancel(let pool, let seq, let api): exit(CancelCommand.run(pool: pool, seq: seq, api: api, environment: environment))
 case .budget(let pool, let budget, let api): exit(BudgetCommand.run(pool: pool, budget: budget, api: api, environment: environment))
+case .cores(let setting, let api): exit(CoresCommand.run(setting, api: api, environment: environment))
 case .follow(let pool, let seq, let api, let after):
     exit(await FollowCommand.follow(pool: pool, seq: seq, api: api, after: after, environment: environment))
 case .timelines(let api): exit(FollowCommand.timelines(api: api, environment: environment))

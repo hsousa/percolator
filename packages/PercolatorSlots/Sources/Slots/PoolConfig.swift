@@ -15,7 +15,7 @@ public enum SlotError: Error, Equatable, Sendable {
     case system(String, Int32)
 }
 
-/// Pool names, budgets and `config.json` (`{"pools": {"xcode": {"budget": 4}}}`).
+/// Pool names, budgets and `config.json` (`{"pools": {"xcode": {"budget": 4}}, "coresPerBuild": "fair"}`).
 public enum PoolConfig {
     public static let xcodePool = SlotsPools.xcode
     public static let vmPool = SlotsPools.vm
@@ -76,6 +76,36 @@ public enum PoolConfig {
         return Int(value)
     }
 
+    public static let coresPerBuildEnvironmentKey = "XCSLOT_CORES_PER_BUILD"
+    private static let coresPerBuildKey = "coresPerBuild"
+
+    /// An invalid variable or file value is ignored.
+    static func coresPerBuild(environment: [String: String], configFile: URL) -> SlotsCoresPerBuild {
+        if let text = environment[coresPerBuildEnvironmentKey], let setting = SlotsCoresPerBuild(text: text) { return setting }
+        guard let data = StoreFiles.read(configFile, limit: StoreFiles.maxConfigBytes),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .auto }
+        switch object[coresPerBuildKey] {
+        case let text as String: return SlotsCoresPerBuild(text: text) ?? .auto
+        case let number as NSNumber where CFGetTypeID(number) != CFBooleanGetTypeID():
+            return Int(exactly: number.doubleValue).flatMap { SlotsCoresPerBuild(text: "\($0)") } ?? .auto
+        default: return .auto
+        }
+    }
+
+    /// Sets `coresPerBuild` in `configFile` (`standard` removes it), like `setBudget`: every other key kept.
+    public static func setCoresPerBuild(_ setting: SlotsCoresPerBuild, configFile: URL) throws {
+        if case .cores(let count) = setting, !SlotsCoresPerBuild.range.contains(count) {
+            throw SlotError.invalidConfig("cores per build \(count) is outside \(SlotsCoresPerBuild.range)")
+        }
+        try update(configFile) { object in
+            switch setting {
+            case .auto: object[coresPerBuildKey] = nil
+            case .all, .fair: object[coresPerBuildKey] = setting.text
+            case .cores(let count): object[coresPerBuildKey] = count
+            }
+        }
+    }
+
     /// Sets `pools.<pool>.budget` in `configFile` (read-modify-write under `.config.lock` beside it, atomic rename),
     /// keeping every other key and pool. A missing file (or directory) is created. Throws `invalidPool`, or
     /// `invalidConfig` for a budget outside 1...`maxBudget` or a file that isn't a JSON object with object `pools` and
@@ -83,10 +113,7 @@ public enum PoolConfig {
     public static func setBudget(pool: String, budget: Int, configFile: URL) throws {
         try validate(pool)
         guard (1...maxBudget).contains(budget) else { throw SlotError.invalidConfig("budget \(budget) is outside 1...\(maxBudget)") }
-        let directory = configFile.deletingLastPathComponent()
-        try StoreFiles.createDirectory(directory)
-        try FileLock.withLock(at: directory.appending(path: ".config.lock").path) {
-            var object = try existingConfig(configFile)
+        try update(configFile) { object in
             var pools: [String: Any] = [:]
             if let existing = object["pools"] {
                 guard let dictionary = existing as? [String: Any] else { throw SlotError.invalidConfig("pools is not an object") }
@@ -100,6 +127,16 @@ public enum PoolConfig {
             entry["budget"] = budget
             pools[pool] = entry
             object["pools"] = pools
+        }
+    }
+
+    /// Read-modify-write under `.config.lock`, atomic rename; `change` throwing leaves the file untouched.
+    private static func update(_ configFile: URL, _ change: (inout [String: Any]) throws -> Void) throws {
+        let directory = configFile.deletingLastPathComponent()
+        try StoreFiles.createDirectory(directory)
+        try FileLock.withLock(at: directory.appending(path: ".config.lock").path) {
+            var object = try existingConfig(configFile)
+            try change(&object)
             let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
             try StoreFiles.writeAtomically(data + Data("\n".utf8), to: configFile)
         }

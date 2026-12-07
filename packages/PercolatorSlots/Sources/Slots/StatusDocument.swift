@@ -14,7 +14,8 @@ public enum StatusDocument {
                     job(ticket, position: index + 1, hold: hold(ticket, in: pool, now: now))
                 },
                 priority: pool.priority.map { SlotsStatus.Priority(worktree: $0.worktree, until: $0.until, exclude: $0.exclude) },
-                memory: pool.memory.flatMap { $0 == .normal ? nil : $0.rawValue }
+                memory: pool.memory.flatMap { $0 == .normal ? nil : $0.rawValue },
+                coresPerBuild: pool.coresPerBuild?.text, cores: pool.coresPerBuild == nil ? nil : PoolConfig.cores()
             )
         }
         let devices = includeDevices ? snapshot.devices.map { status in
@@ -52,7 +53,8 @@ extension SlotStore {
         var listed = snapshot
         listed.pools.append(StoreSnapshot.Pool(
             name: pool, budget: budget(pool: pool, environment: environment), running: [], waiting: [],
-            memory: MemoryGate.gatingLevel(pool: pool, environment: environment)
+            memory: MemoryGate.gatingLevel(pool: pool, environment: environment),
+            coresPerBuild: pool == PoolConfig.xcodePool ? coresPerBuild(environment: environment) : nil
         ))
         listed.pools.sort { PoolRank.rank($0.name) < PoolRank.rank($1.name) }
         return listed

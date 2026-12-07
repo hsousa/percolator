@@ -108,7 +108,36 @@ public struct SlotsBudgetSet: Codable, Sendable, Equatable {
     }
 }
 
-/// A `prioritize`, `cancel`, `budget`, `follow` or `shims` that failed (`kind` `error`), printed instead of its document; exit 1.
+/// `xcslot cores <value> --json` (`kind` `cores`): "cores per build" written to the store's `config.json` (#1299).
+public struct SlotsCoresSet: Codable, Sendable, Equatable {
+    public static let kind = "cores"
+
+    public var api: Int
+    /// `SlotsCoresPerBuild.text`.
+    public var value: String
+
+    public init(api: Int = SlotsAPI.current, value: String) {
+        self.api = api
+        self.value = value
+    }
+
+    enum CodingKeys: String, CodingKey { case api, kind, value }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        api = try c.decode(Int.self, forKey: .api)
+        value = (try? c.decodeIfPresent(String.self, forKey: .value)) ?? ""
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(api, forKey: .api)
+        try c.encode(Self.kind, forKey: .kind)
+        try c.encode(value, forKey: .value)
+    }
+}
+
+/// A `prioritize`, `cancel`, `budget`, `cores`, `follow` or `shims` that failed (`kind` `error`), printed instead of its document; exit 1.
 public struct SlotsQueueError: Codable, Sendable, Equatable, Error {
     public static let kind = "error"
 

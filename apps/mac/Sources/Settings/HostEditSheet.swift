@@ -115,9 +115,9 @@ struct HostEditSheet: View {
                     .accessibilityIdentifier("hosts-edit-headers")
                 Toggle(isOn: $model.quarantinesFiles) {
                     Text("Quarantine files saved from this host")
-                    Text("macOS checks apps and scripts saved from it before they first open, like downloads.")
                 }
                 .accessibilityIdentifier("hosts-edit-quarantine")
+                .settingDetail("macOS checks apps and scripts saved from it before they first open, like downloads.")
             }
             .formStyle(.grouped)
             .disabled(model.isSaving)

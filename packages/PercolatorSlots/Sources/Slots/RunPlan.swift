@@ -69,6 +69,8 @@ public enum CLICommand: Sendable, Equatable {
     case cancel(pool: String, seq: UInt64, api: Int?)
     /// `budget <pool> <n> --json [--api N]`.
     case budget(pool: String, budget: Int, api: Int?)
+    /// `cores <auto|all|fair|N> --json [--api N]` (#1299).
+    case cores(SlotsCoresPerBuild, api: Int?)
     /// `follow <pool>:<seq> --json [--api N] [--after CURSOR]` (#1059): the job's timeline, then its changes until it ends.
     case follow(pool: String, seq: UInt64, api: Int?, after: TimelineCursor?)
     /// `timelines --json [--api N]` (#1059): the retained timelines.
@@ -133,6 +135,7 @@ public enum CLIParse {
                xcslot prioritize --clear
                xcslot cancel <pool>:<seq> --json [--api N]
                xcslot budget <pool> <n> --json [--api N]               the pool's budget (config.json), 1–64
+               xcslot cores auto|all|fair|N --json [--api N]        cap on a build's -jobs/-j (config.json)
                xcslot follow <pool>:<seq> --json [--api N] [--after CURSOR]   a job's timeline, then JSON lines until it ends
                xcslot timelines --json [--api N]                      retained timelines
                xcslot sim register <udid> [--worktree PATH] | sim prune
@@ -180,6 +183,7 @@ public enum CLIParse {
         case "prioritize": return try parsePrioritize(&rest)
         case "cancel": return try parseCancel(&rest)
         case "budget": return try parseBudget(&rest)
+        case "cores": return try parseCores(&rest)
         case "follow": return try parseFollow(&rest)
         case "timelines":
             var json = false, api: Int?
@@ -546,6 +550,24 @@ public enum CLIParse {
         return .budget(pool: pool, budget: budget, api: api)
     }
 
+    static func parseCores(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        var setting: SlotsCoresPerBuild?, json = false, api: Int?
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("cores", &rest)
+            default:
+                guard setting == nil, let parsed = SlotsCoresPerBuild(text: arg) else {
+                    throw UsageError("cores: '\(arg)' is not default, all, fair or \(SlotsCoresPerBuild.range)")
+                }
+                setting = parsed
+            }
+        }
+        guard let setting else { throw UsageError("cores: needs default, all, fair or a number") }
+        guard json else { throw UsageError("cores: needs --json") }
+        return .cores(setting, api: api)
+    }
+
     static func parseFollow(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
         var job: (pool: String, seq: UInt64)?, json = false, api: Int?, after: TimelineCursor?
         while let arg = rest.next() {
@@ -790,10 +812,27 @@ public enum Nesting {
 /// `XCSLOT_JOBS` (#682): the run's share of the machine at admission, `cores × weight / (used + weight)` where `used` is
 /// the weight the other holders ran with. Alone = every core; beside others = its share of what runs with it. Fixed once
 /// admitted (a build can't resize), so later admissions overbook at most cores × H(budget) (budget 3: ≈ 1.8×).
+/// "Cores per build" (#1299) caps it in the `xcode` pool.
 public enum JobsHint {
-    public static func jobs(cores: Int, weight: Int, used: Int) -> Int {
+    /// The most `setting` allows a run of `weight` in a pool of `budget`; nil = no cap.
+    public static func cap(_ setting: SlotsCoresPerBuild, cores: Int, weight: Int, budget: Int) -> Int? {
+        let weight = max(1, weight), budget = max(1, budget)
+        func limited(_ perWeight: Int, over divisor: Int) -> Int {
+            let (product, overflow) = perWeight.multipliedReportingOverflow(by: weight)
+            return max(1, min(cores, overflow ? cores : product / divisor))
+        }
+        return switch setting {
+        case .all: nil
+        case .fair: limited(cores, over: budget)
+        case .auto: limited(2 * cores, over: budget)
+        case .cores(let count): limited(count, over: 1)
+        }
+    }
+
+    public static func jobs(cores: Int, weight: Int, used: Int, cap: Int? = nil) -> Int {
         let weight = max(1, weight)
-        return max(1, cores * weight / (max(0, used) + weight))
+        let share = max(1, cores * weight / (max(0, used) + weight))
+        return cap.map { max(1, min($0, share)) } ?? share
     }
 }
 

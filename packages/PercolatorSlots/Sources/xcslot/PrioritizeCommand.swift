@@ -54,6 +54,16 @@ enum BudgetCommand {
     }
 }
 
+/// `xcslot cores <auto|all|fair|N> --json [--api N]` (`QueueAPI.setCoresPerBuild`): the `cores` document, else an
+/// `error` one.
+enum CoresCommand {
+    static func run(_ setting: SlotsCoresPerBuild, api: Int?, environment: [String: String]) -> Int32 {
+        if let refusal = APIVersion.refusal(api) { return refusal }
+        let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
+        return QueueDocument.print(QueueAPI.setCoresPerBuild(setting, store: store))
+    }
+}
+
 /// One document line on stdout: the result's, or its `error` one (message on stderr too, exit 1).
 enum QueueDocument {
     static func print(_ result: Result<some Encodable, SlotsQueueError>) -> Int32 {

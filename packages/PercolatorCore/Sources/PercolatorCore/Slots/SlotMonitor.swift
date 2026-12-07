@@ -143,8 +143,8 @@ actor SlotMonitor: SlotSubscribing {
         return status
     }
 
-    /// An action's document; anything else is `internalError`, except a cancel's `notFound` and a budget's
-    /// `invalidConfig` (`configFileInvalid`).
+    /// An action's document; anything else is `internalError`, except a cancel's `notFound` and a `config.json` write's
+    /// (budget, cores) `invalidConfig` (`configFileInvalid`).
     private func act<Document: Decodable & Sendable & Equatable>(
         _ request: SlotQueueRequest, kind: String, as: Document.Type, failure: String
     ) async throws {
@@ -156,7 +156,7 @@ actor SlotMonitor: SlotSubscribing {
             return  // xcslot's watch prints the change
         case .error(let error) where error.code == .notFound && kind == SlotsCancelled.kind:
             throw ProtocolError(code: .notFound, message: error.message)
-        case .error(let error) where error.code == .invalidConfig && kind == SlotsBudgetSet.kind:
+        case .error(let error) where error.code == .invalidConfig && [SlotsBudgetSet.kind, SlotsCoresSet.kind].contains(kind):
             throw ProtocolError(code: .configFileInvalid, message: "xcslot config.json can't be updated: \(error.message)")
         case .error(let error):
             throw ProtocolError(code: .internalError, message: "\(failure): \(error.message)")
@@ -442,6 +442,12 @@ actor SlotMonitor: SlotSubscribing {
         try await act(
             .budget(pool: pool, budget: budget), kind: SlotsBudgetSet.kind, as: SlotsBudgetSet.self,
             failure: "Couldn't write the \(pool) budget")
+    }
+
+    /// The machine-wide "cores per build" (`xcslot cores`, #1299); the watch prints it like a budget.
+    func setCoresPerBuild(_ setting: SlotsCoresPerBuild) async throws {
+        try await act(
+            .cores(setting.text), kind: SlotsCoresSet.kind, as: SlotsCoresSet.self, failure: "Couldn't write the cores per build")
     }
 
     /// `xcode`, `vm` and every pool the store holds (an unreadable store adds none).

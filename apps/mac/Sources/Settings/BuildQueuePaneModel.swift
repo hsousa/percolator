@@ -1,35 +1,92 @@
 import Foundation
 import Observation
 import PercolatorProtocol
-import PercolatorUI
 
 /// What Settings > Build queue shows for the picked host: the queue-shim toggle, the user-shims status, the per-session
-/// simulator settings the host reports and one budget picker per pool the host reports (never a fixed list). Nil
-/// settings = the host hasn't sent them yet (loading).
+/// simulator settings the host reports, one budget picker per adjustable pool the host reports and "cores per build".
+/// Nil settings = the host hasn't sent them yet (loading).
 struct BuildQueuePaneModel: Equatable {
+    /// The pools with a real choice. `screen` is one screen, and any other pool is a script's own (often a lock, where a
+    /// higher budget breaks it): `xcslot budget` still sets those.
+    private struct PoolCopy {
+        let title: String
+        let purpose: String
+        let budgets: ClosedRange<Int>
+        /// xcslot's default budget when it is outside `budgets`, so it can be picked again.
+        var standard: Int?
+    }
+
+    private static let poolCopy: [String: PoolCopy] = [
+        "xcode": PoolCopy(
+            title: String(localized: "Xcode builds at once"),
+            purpose: String(localized: "Compiling with xcodebuild or swift, including the build before a test run, and Swift package tests."),
+            budgets: 1...16),
+        "tests": PoolCopy(
+            title: String(localized: "Test runs at once"),
+            purpose: String(localized: "Running xcodebuild tests once their build is done. These mostly wait on simulators and apps."),
+            budgets: 1...16, standard: 64),
+        "vm": PoolCopy(
+            title: String(localized: "UI-test virtual machines at once"),
+            purpose: String(localized: "Mac UI tests running in throwaway VMs. macOS allows no more than 2."),
+            budgets: 1...2),
+    ]
+
     struct Row: Identifiable, Equatable {
         let name: String
+        let title: String
+        /// What the pool runs, then its load.
+        let detail: String
         let used: Int
         let budget: Int
-        /// 1...16, plus the current budget when the config holds one outside it (the daemon accepts up to 64).
+        /// The pool's range, its default, and the current budget when the config holds one outside both.
         let options: [Int]
         var id: String { name }
-        /// The pool's name for people ("Xcode", "Tests"; `SlotPoolPresentation.displayName`).
-        var title: String { SlotPoolPresentation.displayName(forPool: name) }
-        /// What the pool runs, then its load: "Builds · 1 of 3 in use" (an unknown pool: the load alone).
-        var detail: String {
-            let load = used == 0 ? String(localized: "Idle") : String(localized: "\(used) of \(budget) in use")
-            guard let what = Self.purpose[name] else { return load }
-            return "\(what) · \(load)"
-        }
-        static let purpose: [String: String] = [
-            "xcode": String(localized: "Builds and package tests"),
-            "tests": String(localized: "App test runs"),
-            "vm": String(localized: "UI tests in VMs (macOS allows 2)"),
-            "screen": String(localized: "UI tests on this screen"),
-        ]
         /// `build-queue-budget-<pool>`.
         var accessibilityID: String { "build-queue-budget-\(name)" }
+    }
+
+    /// "Cores per build" (#1299), from the `xcode` pool; values are `SlotPool.coresPerBuild`'s.
+    struct Cores: Equatable {
+        struct Option: Identifiable, Equatable {
+            let value: String
+            let label: String
+            var id: String { value }
+        }
+        let selection: String
+        let options: [Option]
+    }
+
+    static let coresKey = HostSettingKey.xcslotCoresPerBuild
+    static let coresTitle = String(localized: "Processor cores per build")
+    static let coresDetail = String(
+        localized: """
+        The most cores one build may use. Automatic allows twice an even split between concurrent builds. \
+        Heavier builds get proportionally more.
+        """
+    )
+
+    /// What picking `value` writes; nil for one this app doesn't know.
+    static func coresValue(_ value: String) -> HostSettingValue? {
+        switch value {
+        case "auto": .unset
+        case "all", "fair": .string(value)
+        default: Int(value).map { .int($0) }
+        }
+    }
+
+    private static func coresPicker(_ selection: String, hostCores: Int) -> Cores {
+        var options = [
+            Cores.Option(value: "auto", label: String(localized: "Automatic (recommended)")),
+            Cores.Option(value: "all", label: String(localized: "All \(hostCores) cores")),
+            Cores.Option(value: "fair", label: String(localized: "Even share")),
+        ]
+        var counts = Array(1...max(1, min(hostCores, 1024)))
+        if let current = Int(selection), !counts.contains(current) { counts.append(current) }
+        options += counts.map { count in
+            Cores.Option(value: "\(count)", label: count == 1 ? String(localized: "1 core") : String(localized: "\(count) cores"))
+        }
+        if !options.contains(where: { $0.value == selection }) { options.append(Cores.Option(value: selection, label: selection)) }
+        return Cores(selection: selection, options: options)
     }
 
     static let shimsKey = HostSettingKey.xcslotShims
@@ -37,10 +94,14 @@ struct BuildQueuePaneModel: Equatable {
     static let simIdleKey = HostSettingKey.xcslotSimIdleShutdownMinutes
     static let simIdleRange = 0...1440
     static func budgetKey(_ pool: String) -> String { HostSettingKey.poolBudget(pool) }
-    static let standardBudgets = 1...16
 
-    static let userShimsInstalledText = String(localized: "Queued. Shells and tools find the shims once this folder is first on PATH:")
-    static let userShimsMissingText = String(localized: "Not queued. Install shims to queue builds from your own shells and tools.")
+    static let userShimsInstalledText = String(
+        localized: "Installed. Builds from your own shells and tools wait in the same queue once this folder is first on PATH:")
+    static let userShimsMissingText = String(
+        localized: """
+        Not installed: builds from your own shells and tools start right away and compete with queued ones. Installing adds \
+        stand-ins for xcodebuild and swift that queue them.
+        """)
     static let userShimsUnknownText = String(localized: "Status unavailable.")
     static let installTitle = String(localized: "Install")
     static let removeTitle = String(localized: "Remove")
@@ -48,8 +109,9 @@ struct BuildQueuePaneModel: Equatable {
     static let userShimsDirectory = "~/.local/share/xcslot/shims"
     static let budgetsFooter = String(
         localized: """
-        How many jobs of each kind run at once; a heavy build can take more than one. \
-        Higher clears the queue sooner but runs compete for CPU and memory; lower keeps this Mac responsive.
+        Work past a limit waits in the queue, and a heavy build can count as more than one. \
+        Higher limits clear the queue sooner but runs compete for CPU and memory; lower ones keep this Mac responsive. \
+        Changes apply to runs that start from now on.
         """
     )
     static let simIdleRefusal = String(localized: "Enter 0 to 1440 minutes.")
@@ -70,6 +132,8 @@ struct BuildQueuePaneModel: Equatable {
     let simIdleMinutes: Int?
     var simIdleEditable: Bool { simIsolation != false }
     let rows: [Row]
+    /// Nil: the host doesn't report it (older daemon or xcslot), so the picker is hidden.
+    let cores: Cores?
 
     /// The idle minutes typed or stepped but not yet echoed by the host: both controls show and step from it.
     struct SimIdleEdit: Equatable {
@@ -115,11 +179,19 @@ struct BuildQueuePaneModel: Equatable {
             userShimsWanted = nil
             userShimsPATHDirectory = nil
         }
-        rows = pools.map { pool in
-            let options = Self.standardBudgets.contains(pool.budget)
-                ? Array(Self.standardBudgets)
-                : (Array(Self.standardBudgets) + [pool.budget]).sorted()
-            return Row(name: pool.name, used: pool.used, budget: pool.budget, options: options)
+        rows = pools.compactMap { pool in
+            guard let copy = Self.poolCopy[pool.name] else { return nil }
+            let options = Set(Array(copy.budgets) + [copy.standard, pool.budget].compactMap { $0 }).sorted()
+            let load = pool.used == 0 ? String(localized: "Idle now.") : String(localized: "\(pool.used) of \(pool.budget) in use.")
+            return Row(
+                name: pool.name, title: copy.title, detail: "\(copy.purpose) \(load)", used: pool.used, budget: pool.budget,
+                options: options)
+        }
+        let xcode = pools.first { $0.name == "xcode" }
+        if let selection = xcode?.coresPerBuild, let hostCores = xcode?.cores {
+            cores = Self.coresPicker(selection, hostCores: hostCores)
+        } else {
+            cores = nil
         }
     }
 }

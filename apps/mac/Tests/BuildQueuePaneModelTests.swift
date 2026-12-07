@@ -75,24 +75,67 @@ import Testing
         #expect(edit.shown(host: 5) == 5)
     }
 
-    @Test func rowsFollowThePoolsInReportedOrder() {
-        let model = BuildQueuePaneModel(
-            settings: settings(),
-            pools: [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 4, used: 0), SlotPool(name: "gpu", budget: 3, used: 3)]
-        )
-        #expect(model.rows.map(\.name) == ["vm", "xcode", "gpu"])
-        #expect(model.rows.map(\.budget) == [2, 4, 3])
+    /// Only pools with a real choice: `screen` is one screen, and a custom pool is a script's own lock.
+    private static let pools = [
+        SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 4, used: 0),
+        SlotPool(name: "integrate", budget: 1, used: 1), SlotPool(name: "screen", budget: 1, used: 0),
+        SlotPool(name: "tests", budget: 64, used: 3),
+    ]
+
+    @Test func rowsAreTheAdjustablePoolsInReportedOrder() {
+        let model = BuildQueuePaneModel(settings: settings(), pools: Self.pools)
+        #expect(model.rows.map(\.name) == ["vm", "xcode", "tests"])
+        #expect(model.rows.map(\.budget) == [2, 4, 64])
         #expect(model.rows.map(\.used) == [1, 0, 3])
-        #expect(model.rows.map(\.accessibilityID) == ["build-queue-budget-vm", "build-queue-budget-xcode", "build-queue-budget-gpu"])
+        #expect(model.rows.map(\.accessibilityID) == ["build-queue-budget-vm", "build-queue-budget-xcode", "build-queue-budget-tests"])
     }
 
-    @Test func rowsNamePoolsForPeopleWithWhatTheyRunAndTheirLoad() {
-        let model = BuildQueuePaneModel(
-            settings: settings(),
-            pools: [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "xcode", budget: 4, used: 0), SlotPool(name: "gpu", budget: 3, used: 3)]
-        )
-        #expect(model.rows.map(\.title) == ["VMs", "Xcode", "Gpu"])
-        #expect(model.rows.map(\.detail) == ["UI tests in VMs (macOS allows 2) · 1 of 2 in use", "Builds and package tests · Idle", "3 of 3 in use"])
+    @Test func rowsSayWhatTheyRunAndTheirLoad() {
+        let model = BuildQueuePaneModel(settings: settings(), pools: Self.pools)
+        #expect(model.rows.map(\.title) == ["UI-test virtual machines at once", "Xcode builds at once", "Test runs at once"])
+        #expect(model.rows[0].detail == "Mac UI tests running in throwaway VMs. macOS allows no more than 2. 1 of 2 in use.")
+        #expect(model.rows[1].detail.hasSuffix(" Idle now."))
+        #expect(model.rows[2].detail.hasSuffix(" 3 of 64 in use."))
+    }
+
+    @Test func vmOptionsStopAtTwo() {
+        func options(_ budget: Int) -> [Int] {
+            BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "vm", budget: budget, used: 0)]).rows[0].options
+        }
+        #expect(options(2) == [1, 2])
+        #expect(options(1) == [1, 2])
+        #expect(options(4) == [1, 2, 4], "a hand-set value still shows")
+    }
+
+    // MARK: Cores per build (#1299)
+
+    private func cores(_ value: String?, _ cores: Int?) -> BuildQueuePaneModel.Cores? {
+        BuildQueuePaneModel(
+            settings: settings(), pools: [SlotPool(name: "xcode", budget: 3, used: 0, coresPerBuild: value, cores: cores)]).cores
+    }
+
+    @Test func coresPerBuildOffersEveryModeAndUpToTheHostsCores() {
+        let picker = cores("auto", 4)
+        #expect(picker?.selection == "auto")
+        #expect(picker?.options.map(\.value) == ["auto", "all", "fair", "1", "2", "3", "4"])
+        #expect(picker?.options.map(\.label) == ["Automatic (recommended)", "All 4 cores", "Even share", "1 core", "2 cores", "3 cores", "4 cores"])
+    }
+
+    @Test func coresPerBuildKeepsAValueItDoesNotOffer() {
+        #expect(cores("12", 4)?.options.map(\.value).last == "12")
+        #expect(cores("later", 2)?.options.map(\.value) == ["auto", "all", "fair", "1", "2", "later"])
+    }
+
+    @Test func coresPerBuildIsHiddenForAnOlderHost() {
+        #expect(cores(nil, nil) == nil)
+        #expect(cores("fair", nil) == nil)
+        #expect(cores(nil, 8) == nil)
+        #expect(BuildQueuePaneModel(settings: settings(), pools: []).cores == nil)
+    }
+
+    @Test func coresPerBuildWritesTheDaemonsValues() {
+        #expect(BuildQueuePaneModel.coresKey == "xcslot.coresPerBuild")
+        #expect(["auto", "all", "fair", "12", "later"].map(BuildQueuePaneModel.coresValue) == [.unset, .string("all"), .string("fair"), .int(12), nil])
     }
 
     @Test func noPoolsMeansNoRows() {
@@ -114,15 +157,19 @@ import Testing
 
     @Test func budgetOptionsKeepACurrentValueAboveSixteen() {
         let model = BuildQueuePaneModel(
-            settings: settings(), pools: [SlotPool(name: "a", budget: 17, used: 0), SlotPool(name: "b", budget: 64, used: 0), SlotPool(name: "c", budget: 100, used: 0)]
+            settings: settings(), pools: [SlotPool(name: "xcode", budget: 17, used: 0), SlotPool(name: "tests", budget: 64, used: 0)]
         )
         #expect(model.rows[0].options == Array(1...16) + [17])
         #expect(model.rows[1].options == Array(1...16) + [64])
-        #expect(model.rows[2].options == Array(1...16) + [100])
+    }
+
+    @Test func theTestsDefaultCanBePickedAgain() {
+        let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "tests", budget: 8, used: 0)])
+        #expect(model.rows[0].options == Array(1...16) + [64])
     }
 
     @Test func budgetBelowOneIsKeptToo() {
-        let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "a", budget: 0, used: 0)])
+        let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "xcode", budget: 0, used: 0)])
         #expect(model.rows[0].options == [0] + Array(1...16))
     }
 

@@ -37,7 +37,7 @@ public struct SlotStore: Sendable {
 
     public var devices: DeviceStore { DeviceStore(root: root) }
 
-    /// `<root>/config.json` (machine-wide pool budgets).
+    /// `<root>/config.json` (machine-wide pool budgets and "cores per build").
     public var configFile: URL { root.appending(path: "config.json") }
 
     /// Env (`XCSLOT_BUDGET` for `xcode`, `XCSLOT_VM_BUDGET` for `vm`) > `config.json` > default; never below 1.
@@ -48,6 +48,15 @@ public struct SlotStore: Sendable {
     /// Writes `pool`'s machine-wide budget to `config.json` (`PoolConfig.setBudget`).
     public func setBudget(pool: String, budget: Int) throws {
         try PoolConfig.setBudget(pool: pool, budget: budget, configFile: configFile)
+    }
+
+    /// Env (`XCSLOT_CORES_PER_BUILD`) > `config.json` > default (#1299).
+    public func coresPerBuild(environment: [String: String]) -> SlotsCoresPerBuild {
+        PoolConfig.coresPerBuild(environment: environment, configFile: configFile)
+    }
+
+    public func setCoresPerBuild(_ setting: SlotsCoresPerBuild) throws {
+        try PoolConfig.setCoresPerBuild(setting, configFile: configFile)
     }
 
     /// How far past `admittedAt + maxRun` a holder may be before a sweep treats it as stuck (its own watchdog gets this long).
@@ -146,7 +155,8 @@ public struct SlotStore: Sendable {
                 name: name, budget: budget(pool: name, environment: environment), running: running,
                 waiting: Admission.order(waiting, priority: active, now: now, predicted: predicted),
                 priority: active, memory: MemoryGate.gatingLevel(pool: name, environment: environment) { kernel },
-                outsideHolds: outside.isEmpty ? nil : outside
+                outsideHolds: outside.isEmpty ? nil : outside,
+                coresPerBuild: name == PoolConfig.xcodePool ? coresPerBuild(environment: environment) : nil
             )
         }
         // No `devices` here: probing device locks can delay an acquirer, and the daemon refreshes this often

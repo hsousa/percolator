@@ -15,7 +15,7 @@ enum GlobalConfigWrites {
 
 /// `host.setSetting` (#212): edits one allowlisted host setting and publishes the result (`host.settings`,
 /// `Snapshot.hostSettings`). Config keys go through `ConfigFileEditor` to the global `config.json` (comments and other
-/// keys kept); pool budgets through `xcslot budget` (`SlotMonitor.setBudget`). Every write, then a re-resolve and a
+/// keys kept); pool budgets and cores per build through `xcslot budget|cores` (`SlotMonitor`). Every write, then a re-resolve and a
 /// publish; resolves run one at a time in call order, so the last value published reflects every write before it.
 actor HostSettingsService {
     /// The read-only parts of `HostSettings`, asked on each resolve.
@@ -48,6 +48,7 @@ actor HostSettingsService {
         /// A key path in the global `config.json`; nil removes it.
         case config([String], ConfigFileEditor.JSONValue?)
         case poolBudget(pool: String, budget: Int)
+        case coresPerBuild(SlotsCoresPerBuild)
         /// A retired key an older client still sends (`browser.publicSites`, #1240): accepted, nothing written.
         case ignored
     }
@@ -59,6 +60,7 @@ actor HostSettingsService {
     private let configFile: URL
     private let loader: ConfigLoader
     private let setPoolBudget: @Sendable (String, Int) async throws -> Void
+    private let setCoresPerBuild: @Sendable (SlotsCoresPerBuild) async throws -> Void
     /// The pools a budget may be set for (`SlotMonitor.poolNames`: `xcode`, `vm` and every pool in the store).
     private let knownPools: @Sendable () async -> Set<String>
     private let probes: Probes
@@ -69,8 +71,8 @@ actor HostSettingsService {
     private let userShimsControl: @Sendable () async -> (any ShimsControl)?
     private let publish: @Sendable (HostSettings) async -> Void
     private var resolving: Task<Void, Never>?
-    /// The last pool budget write: the next one waits for it.
-    private var budgetWrite: Task<ProtocolError?, Never>?
+    /// The last `xcslot` setting write (budget, cores per build): the next one waits for it.
+    private var slotsWrite: Task<ProtocolError?, Never>?
     private let watching: (any FileWatching)?
     private let watchClock: any Clock<Duration>
     /// Made on the first resolve (with a `watching`); follows `Probes.cliDefaultsFiles` on every resolve.
@@ -86,13 +88,16 @@ actor HostSettingsService {
         knownPools: @escaping @Sendable () async -> Set<String>, probes: Probes = .none,
         providers: @escaping @Sendable () async -> [ProviderInfo] = { [] }, watching: (any FileWatching)? = nil,
         watchClock: any Clock<Duration> = ContinuousClock(),
-        userShimsControl: @escaping @Sendable () async -> (any ShimsControl)? = { nil }, publish: @escaping @Sendable (HostSettings) async -> Void
+        userShimsControl: @escaping @Sendable () async -> (any ShimsControl)? = { nil },
+        setCoresPerBuild: @escaping @Sendable (SlotsCoresPerBuild) async throws -> Void = { _ in },
+        publish: @escaping @Sendable (HostSettings) async -> Void
     ) {
         self.watching = watching
         self.watchClock = watchClock
         self.configFile = configFile
         self.loader = loader
         self.setPoolBudget = setPoolBudget
+        self.setCoresPerBuild = setCoresPerBuild
         self.knownPools = knownPools
         self.probes = probes
         self.providers = providers
@@ -258,23 +263,39 @@ actor HostSettingsService {
                 throw ProtocolError(code: .internalError, message: "Couldn't write \(file.lastPathComponent): \(error)")
             }
         case let .poolBudget(pool, budget):
-            // Chained in call order: the pool lookup and the write each run their own `xcslot`.
-            let previous = budgetWrite
-            let write = Task { () -> ProtocolError? in
-                _ = await previous?.value
-                do throws(ProtocolError) {
-                    try await writeBudget(pool: pool, budget: budget)
-                    return nil
-                } catch {
-                    return error
-                }
-            }
-            budgetWrite = write
-            if let error = await write.value { throw error }
+            try await chained { () async throws(ProtocolError) in try await self.writeBudget(pool: pool, budget: budget) }
+        case let .coresPerBuild(setting):
+            try await chained { () async throws(ProtocolError) in try await self.writeCoresPerBuild(setting) }
         case .ignored:
             return
         }
         await refresh()
+    }
+
+    /// Chained in call order: each write (and the pool lookup) runs its own `xcslot`.
+    private func chained(_ body: @escaping @Sendable () async throws(ProtocolError) -> Void) async throws(ProtocolError) {
+        let previous = slotsWrite
+        let write = Task { () -> ProtocolError? in
+            _ = await previous?.value
+            do throws(ProtocolError) {
+                try await body()
+                return nil
+            } catch {
+                return error
+            }
+        }
+        slotsWrite = write
+        if let error = await write.value { throw error }
+    }
+
+    private func writeCoresPerBuild(_ setting: SlotsCoresPerBuild) async throws(ProtocolError) {
+        do {
+            try await setCoresPerBuild(setting)
+        } catch let error as ProtocolError {
+            throw error
+        } catch {
+            throw ProtocolError(code: .internalError, message: "Couldn't write the cores per build: \(error)")
+        }
     }
 
     private func writeBudget(pool: String, budget: Int) async throws(ProtocolError) {
@@ -356,6 +377,17 @@ actor HostSettingsService {
             return .config(["host", "name"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
+        case (HostSettingKey.xcslotCoresPerBuild, .unset):
+            return .coresPerBuild(.auto)
+        case (HostSettingKey.xcslotCoresPerBuild, .string(let text)):
+            guard let setting = SlotsCoresPerBuild(text: text), setting == .all || setting == .fair else {
+                throw invalid("\(key) is all, fair or a number")
+            }
+            return .coresPerBuild(setting)
+        case (HostSettingKey.xcslotCoresPerBuild, .int(let count)):
+            let range = SlotsCoresPerBuild.range
+            guard range.contains(count) else { throw invalid("\(key) is \(range.lowerBound)...\(range.upperBound)") }
+            return .coresPerBuild(.cores(count))
         case (HostSettingKey.xcslotSimIsolation, .bool(let value)):
             return .config(["xcslot", "simIsolation"], .bool(value))
         case (HostSettingKey.xcslotSimIdleShutdownMinutes, .int(let minutes)):
@@ -432,7 +464,7 @@ actor HostSettingsService {
 
     private static let knownKeys: Set<String> = Set([
         HostSettingKey.autoNameEnabled, HostSettingKey.autoNameModel, HostSettingKey.autoNameInstructions,
-        HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.autoCompactAfter,
+        HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.xcslotCoresPerBuild, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
         HostSettingKey.historyAccess,
         HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,

@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SlotsClient
 
-/// The logic behind `xcslot status|prioritize|cancel|budget --json` (ADR 0030). Blocks (flocks).
+/// The logic behind `xcslot status|prioritize|cancel|budget|cores --json` (ADR 0030). Blocks (flocks).
 public enum QueueAPI {
     /// The `status` document of `store`; `xcode` listed even without a directory. No device leases.
     public static func status(store: SlotStore, environment: [String: String]) throws -> SlotsStatus {
@@ -33,6 +33,18 @@ public enum QueueAPI {
             return .failure(SlotsQueueError(code: .failed, message: "queue unavailable (\(error.reason))"))
         }
         return .success(SlotsBudgetSet(pool: pool, budget: budget))
+    }
+
+    /// Writes "cores per build" to the store's `config.json` (`PoolConfig.setCoresPerBuild`).
+    public static func setCoresPerBuild(_ setting: SlotsCoresPerBuild, store: SlotStore) -> Result<SlotsCoresSet, SlotsQueueError> {
+        do {
+            try store.setCoresPerBuild(setting)
+        } catch SlotError.invalidConfig(let reason) {
+            return .failure(SlotsQueueError(code: .invalidConfig, message: reason))
+        } catch {
+            return .failure(SlotsQueueError(code: .failed, message: "queue unavailable (\(error.reason))"))
+        }
+        return .success(SlotsCoresSet(value: setting.text))
     }
 
     /// How far a process's start may be from its ticket's `writerStartedAt` (stored to the millisecond).

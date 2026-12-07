@@ -33,7 +33,8 @@ enum SlotSessionMapper {
         let folded = testStepsOfVMRuns(status)
         func isListed(_ job: SlotsStatus.Job) -> Bool { !folded.contains(jobID(pool: job.pool, seq: job.seq)) }
         for pool in status.pools {
-            pools.append(SlotPool(name: pool.name, budget: pool.budget, used: pool.used))
+            pools.append(SlotPool(
+                name: pool.name, budget: pool.budget, used: pool.used, coresPerBuild: pool.coresPerBuild, cores: pool.cores))
             for running in pool.running.filter(isListed) {
                 let session = match(running.worktree, in: roots, isCheckoutRoot: isCheckoutRoot)
                 var job = job(running, state: .running, position: nil, session: session)

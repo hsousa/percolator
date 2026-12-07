@@ -86,9 +86,14 @@ public struct SlotsStatus: Codable, Sendable, Equatable {
         public var priority: Priority?
         /// The memory gate's level for this pool when not normal (`warn`, `critical`, or a newer level); nil = normal.
         public var memory: String?
+        /// "Cores per build" in force (`SlotsCoresPerBuild.text`) and the host's active cores; the `xcode` pool only, nil
+        /// from an older xcslot (#1299).
+        public var coresPerBuild: String?
+        public var cores: Int?
 
         public init(
-            name: String, budget: Int, used: Int, running: [Job], waiting: [Job], priority: Priority? = nil, memory: String? = nil
+            name: String, budget: Int, used: Int, running: [Job], waiting: [Job], priority: Priority? = nil, memory: String? = nil,
+            coresPerBuild: String? = nil, cores: Int? = nil
         ) {
             self.name = name
             self.budget = budget
@@ -97,9 +102,11 @@ public struct SlotsStatus: Codable, Sendable, Equatable {
             self.waiting = waiting
             self.priority = priority
             self.memory = memory
+            self.coresPerBuild = coresPerBuild
+            self.cores = cores
         }
 
-        enum CodingKeys: String, CodingKey { case name, budget, used, running, waiting, priority, memory }
+        enum CodingKeys: String, CodingKey { case name, budget, used, running, waiting, priority, memory, coresPerBuild, cores }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,6 +117,8 @@ public struct SlotsStatus: Codable, Sendable, Equatable {
             used = (try? c.decodeIfPresent(Int.self, forKey: .used)) ?? running.reduce(0) { $0 + $1.weight }
             priority = try? c.decodeIfPresent(Priority.self, forKey: .priority)
             memory = try? c.decodeIfPresent(String.self, forKey: .memory)
+            coresPerBuild = try? c.decodeIfPresent(String.self, forKey: .coresPerBuild)
+            cores = try? c.decodeIfPresent(Int.self, forKey: .cores)
         }
     }
 

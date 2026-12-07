@@ -31,7 +31,7 @@ public enum WeightSuggestion {
     /// Cores `record` kept busy on average; nil when it can't say: no CPU figure or admission time, too short, killed
     /// (124 = watchdog, ≥ 128 = signal: cut short), or admitted beside other holders (`XCSLOT_JOBS` gave it only its
     /// share, so it measured the weight it had, not its demand; nil `usedAtAdmission` = an older writer, counted).
-    /// A failing run (exit 1) still counts.
+    /// A failing run (exit 1) still counts. `suggestions` floors a run capped under every core at its own weight.
     static func coresUsed(_ record: RunRecord) -> Double? {
         guard let cpu = record.cpuSeconds, record.admittedAt != nil, (record.usedAtAdmission ?? 0) == 0,
               record.runSeconds >= minRunSeconds, record.exit != 124, record.exit < 128 else { return nil }
@@ -47,7 +47,12 @@ public enum WeightSuggestion {
     public static func suggestions(_ records: [RunRecord], cores: Int, budget: (String) -> Int) -> [Key: Int] {
         var samples: [Key: [Double]] = [:]
         for record in records {
-            guard let used = coresUsed(record) else { continue }
+            guard var used = coresUsed(record) else { continue }
+            // Held under every core (cores per build, #1299): it measured its limit, so it never lowers its weight.
+            let budget = budget(record.pool)
+            if let jobs = record.jobs, let ran = record.cores, jobs < ran, budget > 0 {
+                used = max(used, Double(record.weight) * Double(cores) / Double(budget))
+            }
             samples[Key(record), default: []].append(used)
         }
         return Dictionary(uniqueKeysWithValues: samples.compactMap { key, values in

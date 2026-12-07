@@ -255,14 +255,12 @@ struct RemoteAccessSection: View {
                     .accessibilityIdentifier("remote-fda-open-general")
             } label: {
                 Label {
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text(FullDiskAccessNotice.titleText)
-                        Text(FullDiskAccessNotice.remoteReason).font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(FullDiskAccessNotice.titleText)
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusWaiting)
                 }
             }
+            .settingDetail { Text(FullDiskAccessNotice.remoteReason) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("remote-fda")
         }

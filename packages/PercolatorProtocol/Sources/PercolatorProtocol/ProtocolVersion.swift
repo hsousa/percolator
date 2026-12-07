@@ -249,7 +249,9 @@ public enum ProtocolVersion {
 ///      `TrustFileParams.sessionID` (optional): trust judged on a session's workspace (#1271)
 /// 178: `simulator.rotate` takes `SimulatorRotateParams` (`direction`, `orientation` optional; `SimulatorOrientation`,
 ///      `SimulatorRotateDirection`) and answers `simulatorRotated` (`SimulatorRotated`) when it names a turn (#1286)
-    public static let current = 178
+/// 179: `SlotPool.coresPerBuild`, `.cores` (optional, the `xcode` pool), `host.setSetting` key
+///      `xcslot.coresPerBuild` (#1299)
+    public static let current = 179
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

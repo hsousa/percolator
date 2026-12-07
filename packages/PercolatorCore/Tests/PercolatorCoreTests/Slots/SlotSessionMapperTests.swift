@@ -34,6 +34,12 @@ import Testing
 
     static func store(_ pools: [SlotsStatus.Pool]) -> SlotsStatus { SlotsStatus(pools: pools) }
 
+    @Test func aPoolKeepsCoresPerBuild() {
+        let pool = SlotsStatus.Pool(name: "xcode", budget: 3, used: 0, running: [], waiting: [], coresPerBuild: "fair", cores: 18)
+        let snapshot = SlotSessionMapper.map(Self.store([pool]), sessions: [], projects: [], caseInsensitive: { _ in false })
+        #expect(snapshot.pools == [SlotPool(name: "xcode", budget: 3, used: 0, coresPerBuild: "fair", cores: 18)])
+    }
+
     @Test func aWorktreeSessionBeatsItsProjectsRootSession() {
         let home = Self.session("home", .root)
         let wt = Self.session("wt", Self.worktree("\(Self.root)/.worktrees/a"))

@@ -33,6 +33,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
             case .prioritize(let worktree, _, _): #"{"api":1,"kind":"prioritized","until":"2026-01-01T00:00:00Z","worktree":"\#(worktree)"}"#
             case .cancel(let id): #"{"api":1,"kind":"cancelled","id":"\#(id)"}"#
             case .budget(let pool, let budget): #"{"api":1,"kind":"budget","pool":"\#(pool)","budget":\#(budget)}"#
+            case .cores(let value): #"{"api":1,"kind":"cores","value":"\#(value)"}"#
             case .timelines: #"{"api":1,"kind":"timelines","timelines":[]}"#
             }
         }
@@ -239,12 +240,30 @@ final class FakeSlotQueueControl: SlotQueueControl {
         await monitor.shutdown()
     }
 
+    /// #1299: the real `xcslot` writes it, the status the daemon maps shows it, a corrupt file is refused.
+    @Test func theBundledXcslotWritesCoresPerBuildAndReportsACorruptFile() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = rig.monitor()
+        let config = rig.store.root.appending(path: "config.json")
+        try await monitor.setCoresPerBuild(.cores(7))
+        let (snapshot, _) = await monitor.subscribe()
+        let xcode = snapshot.pools.first { $0.name == "xcode" }
+        #expect(xcode?.coresPerBuild == "7")
+        #expect(xcode?.cores == ProcessInfo.processInfo.activeProcessorCount)
+        try Data("[]".utf8).write(to: config)
+        await expectCode(.configFileInvalid) { try await monitor.setCoresPerBuild(.fair) }
+        #expect(try Data(contentsOf: config) == Data("[]".utf8))
+        await monitor.shutdown()
+    }
+
     @Test func requestsSpellTheCLIsArguments() {
         #expect(SlotQueueRequest.status.arguments == ["status", "--no-devices", "--json", "--api", "1"])
         #expect(SlotQueueRequest.prioritize(worktree: "/w", minutes: 5, exclude: ["/w/a", "/w/b"]).arguments
             == ["prioritize", "/w", "--minutes", "5", "--exclude", "/w/a", "--exclude", "/w/b", "--json", "--api", "1"])
         #expect(SlotQueueRequest.cancel(jobID: "xcode:7").arguments == ["cancel", "xcode:7", "--json", "--api", "1"])
         #expect(SlotQueueRequest.budget(pool: "xcode", budget: 6).arguments == ["budget", "xcode", "6", "--json", "--api", "1"])
+        #expect(SlotQueueRequest.cores("fair").arguments == ["cores", "fair", "--json", "--api", "1"])
     }
 
     /// Each request is one this build's `xcslot` answers with a document (a usage error prints none).
@@ -255,7 +274,7 @@ final class FakeSlotQueueControl: SlotQueueControl {
         let environment = rig.store.environment()
         for request: SlotQueueRequest in [
             .status, .prioritize(worktree: rig.projectPath, minutes: 5, exclude: [rig.worktreePath]), .cancel(jobID: "xcode:7"),
-            .budget(pool: "-x", budget: 64), .timelines,
+            .budget(pool: "-x", budget: 64), .cores("12"), .timelines,
         ] {
             let output = try #require(await control.run(request, environment: environment))
             #expect(String(decoding: output, as: UTF8.self).contains(#""api":1,"#), "\(request)")

@@ -804,7 +804,7 @@ public final class Daemon: Sendable {
         SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] })
     }
 
-    /// `host.setSetting`: config keys to the global `config.json`, pool budgets through the slot monitor's store; publishes
+    /// `host.setSetting`: config keys to the global `config.json`, pool budgets and cores per build through the slot monitor's store; publishes
     /// through the store (`host.settings`, `Snapshot.hostSettings`). Agent defaults are checked against the published
     /// providers; the CLI defaults come from the providers in the agents' environment, their files watched (#668).
     private static func makeHostSettings(
@@ -818,6 +818,7 @@ public final class Daemon: Sendable {
             knownPools: { await slots.poolNames() }, probes: probes, providers: { await store.providers },
             // No young-stream rescans (#659): each would relaunch the CLI to re-probe, and the next resolve re-reads anyway.
             watching: FSEventsWatching(youthRescans: nil), userShimsControl: userShimsControl,
+            setCoresPerBuild: { try await slots.setCoresPerBuild($0) },
             publish: { await store.setHostSettings($0) }
         )
     }

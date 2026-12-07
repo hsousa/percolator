@@ -2,7 +2,7 @@ import Foundation
 import os
 import SlotsClient
 
-/// One `xcslot status|prioritize|cancel|budget|timelines --json` call (ADR 0030, #1058, #1078, #1059): how the daemon
+/// One `xcslot status|prioritize|cancel|budget|cores|timelines --json` call (ADR 0030, #1058, #1078, #1059): how the daemon
 /// reads the queue and the retained timelines on demand and acts on the queue. Every store write, signal and `live/` read
 /// is xcslot's.
 enum SlotQueueRequest: Sendable, Equatable {
@@ -11,6 +11,8 @@ enum SlotQueueRequest: Sendable, Equatable {
     case prioritize(worktree: String, minutes: Int, exclude: [String])
     case cancel(jobID: String)
     case budget(pool: String, budget: Int)
+    /// `SlotsCoresPerBuild.text` (#1299).
+    case cores(String)
     case timelines
 
     var arguments: [String] {
@@ -22,6 +24,7 @@ enum SlotQueueRequest: Sendable, Equatable {
             return ["prioritize", worktree, "--minutes", "\(minutes)"] + exclude.flatMap { ["--exclude", $0] } + api
         case .cancel(let jobID): return ["cancel", jobID] + api
         case .budget(let pool, let budget): return ["budget", pool, "\(budget)"] + api
+        case .cores(let value): return ["cores", value] + api
         case .timelines: return ["timelines"] + api
         }
     }

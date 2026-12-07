@@ -110,6 +110,8 @@ struct VMImageSection: View {
                     .accessibilityIdentifier("vm-image-cancel")
             } label: {
                 statusText(Text("Setting up…"))
+            }
+            .settingDetail {
                 if let step { Text(verbatim: step).lineLimit(2).truncationMode(.middle) }
                 if let percent {
                     ProgressView(value: Double(percent), total: 100) { EmptyView() } currentValueLabel: {
@@ -135,8 +137,8 @@ struct VMImageSection: View {
                 .accessibilityIdentifier("vm-image-delete-\(image.build)")
         } label: {
             Text(verbatim: image.title)
-            Text(verbatim: image.detail)
         }
+        .settingDetail { Text(verbatim: image.detail) }
     }
 
     private func refresh() async {
@@ -192,8 +194,8 @@ private struct VMImageXcodeRow: View {
             }
         } label: {
             Text(verbatim: row.isDefault ? String(localized: "\(row.title) (default)") : row.title)
-            detail
         }
+        .settingDetail { detail }
         .accessibilityIdentifier("vm-image-row-\(row.build)")
         if let request = row.sourceRequest {
             VMImageSourcePrompt(request: request, readOnly: readOnly, confirm: confirm).id(request)

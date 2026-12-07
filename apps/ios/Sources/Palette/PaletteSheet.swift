@@ -249,7 +249,7 @@ struct PaletteBody: View {
                 VStack(spacing: 0) {
                     ForEach(Array(list.actions.enumerated()), id: \.element.id) { index, action in
                         Button { model.performAction(at: index) } label: {
-                            Label(action.title, systemImage: action.symbol ?? "circle")
+                            PaletteActionLabel(action: action)
                                 .frame(maxWidth: .infinity, minHeight: geometry.rowMinHeight, alignment: .leading)
                                 .padding(.horizontal, geometry.rowHorizontalPadding)
                                 .background(index == list.selected ? Color.accentColor.opacity(0.2) : .clear,
@@ -258,6 +258,7 @@ struct PaletteBody: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("palette-action-\(action.id)")
+                        .accessibilityAddTraits(action.isChecked ? .isSelected : [])
                     }
                 }
                 .padding(geometry.sectionHorizontalInset)

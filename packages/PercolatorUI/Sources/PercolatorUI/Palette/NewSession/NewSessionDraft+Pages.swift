@@ -71,7 +71,7 @@ public extension NewSessionDraft {
         ]
         if offersAccountMenu {
             actions.append(PaletteAction(
-                id: "account", title: String(localized: "Provider and Account…", bundle: #bundle), symbol: "person.crop.circle",
+                id: "account", title: String(localized: "Provider…", bundle: #bundle), symbol: "sparkles",
                 effect: .push(accountPage)))
         }
         let model = StatusBarModel(statusBarInput, now: .now)
@@ -89,20 +89,29 @@ public extension NewSessionDraft {
         return PaletteItem(id: Self.pageID, title: String(localized: "New Session", bundle: #bundle), section: Self.pageID, actions: actions)
     }
 
-    /// Provider and account: every listed row of every provider (an unavailable provider's can't be picked, but the
-    /// current one).
+    /// Provider: one row per provider and account, led by the provider's mark and named after it (an unavailable
+    /// provider's can't be picked, but the current one).
     var accountPage: PalettePage {
         let target = target
         let items = accountGroups.flatMap { group in
             group.rows.map { row in
                 PaletteItem(
-                    id: "new-session-account-\(row.id)", title: row.title, subtitle: ProviderDisplay.name(for: group.provider),
-                    symbol: row.choice == target ? "checkmark" : nil, section: "new-session-accounts",
+                    id: "new-session-account-\(row.id)", title: ProviderDisplay.name(for: group.provider),
+                    subtitle: Self.accountDetail(row, in: group), section: "new-session-accounts",
                     actions: group.isSelectable(row, selection: target)
-                        ? [choose { [weak self] in self?.setTarget(row.choice) }] : [])
+                        ? [choose { [weak self] in self?.setTarget(row.choice) }] : [],
+                    providerIcon: ProviderIcon.icon(for: group.provider), isChecked: row.choice == target)
             }
         }
-        return PalettePage(id: "new-session-accounts", title: String(localized: "Provider and Account", bundle: #bundle), content: .list(items))
+        return PalettePage(id: "new-session-accounts", title: String(localized: "Provider", bundle: #bundle), content: .list(items))
+    }
+
+    /// Which account a provider row is: its name (only when the provider has several), then its email or sign-in state.
+    private static func accountDetail(_ row: ProviderAccountGroup.Row, in group: ProviderAccountGroup) -> String? {
+        let name = group.rows.count > 1 ? row.title : nil
+        let state = row.caption ?? (row.needsReauth ? String(localized: "Signed out", bundle: #bundle) : nil)
+        let parts = [name, state].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private func modelPage(_ model: StatusBarModel) -> PalettePage {

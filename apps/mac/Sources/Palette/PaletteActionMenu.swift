@@ -55,12 +55,10 @@ struct PaletteActionMenu: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(list.actions.enumerated()), id: \.element.id) { index, action in
-                    if index == 2 { Divider().padding(.vertical, Spacing.xs) }
+                    if index == 2, !list.isStep { Divider().padding(.vertical, Spacing.xs) }
                     HStack(spacing: Spacing.m) {
-                        if let symbol = action.symbol { Image(systemName: symbol).frame(width: 18) }
-                        Text(action.title).lineLimit(1)
-                        Spacer()
-                        if let chord = Self.chord(at: index) { PaletteKeycaps(keys: chord) }
+                        PaletteActionLabel(action: action)
+                        if !list.isStep, let chord = Self.chord(at: index) { PaletteKeycaps(keys: chord) }
                     }
                     .padding(.horizontal, Spacing.m)
                     .padding(.vertical, Spacing.s)
@@ -70,7 +68,7 @@ struct PaletteActionMenu: View {
                     .onTapGesture { model.performAction(at: index) }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("palette-action-\(action.id)")
-                    .accessibilityAddTraits(index == list.selected ? .isSelected : [])
+                    .accessibilityAddTraits(index == list.selected || action.isChecked ? .isSelected : [])
                 }
             }
             .padding(Spacing.xs)

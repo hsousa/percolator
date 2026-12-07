@@ -416,13 +416,27 @@ import Testing
         #expect(draft.picks == AgentSettings(model: "opus", effort: "low", permissionMode: "plan"))
         #expect(page("workspace").map(\.title).contains("Project folder"))
 
-        let codexSystem = page("account").first { $0.title == "System" && $0.subtitle == "Codex" }
-        apply(codexSystem)
+        // Rows are named after their provider; a provider with only its System account needs no second line.
+        #expect(page("account").map(\.title) == ["Claude", "Codex"])
+        #expect(page("account").map(\.subtitle) == [nil, nil])
+        #expect(page("account").map(\.isChecked) == [true, false])
+        #expect(page("account").allSatisfy { $0.providerIcon != nil })
+        apply(page("account").last)
         #expect(draft.target.provider == .codex)
         #expect(draft.picks == AgentSettings(), "another provider drops the picks")
     }
 
     // MARK: Composer
+
+    @Test func severalAccountsOfAProviderAreToldApartInTheProviderStep() {
+        source.providers = [Self.claude]
+        source.accounts = [Account(id: "work", label: "Work", email: "me@work.test", createdAt: .now)]
+        let draft = draft()
+        guard case .list(let items) = draft.accountPage.content else { Issue.record("not a list"); return }
+        #expect(draft.accountPage.title == "Provider")
+        #expect(items.map(\.title) == ["Claude", "Claude"])
+        #expect(items.map(\.subtitle) == ["System", "Work · me@work.test"])
+    }
 
     @Test func theComposersSendCreatesAndASeedReplacesTheText() async {
         let draft = draft()

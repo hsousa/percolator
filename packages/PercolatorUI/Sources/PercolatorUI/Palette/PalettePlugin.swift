@@ -132,13 +132,16 @@ public struct PaletteItem: Identifiable, Sendable {
     public let shortcut: String?
     public let actions: [PaletteAction]
     public let snippet: PaletteSnippet?
+    /// A provider's mark leading the row, and whether it is the current pick; both drawn in the ⌘K list's steps.
+    public let providerIcon: ProviderIcon?
+    public let isChecked: Bool
     /// Choosing the row counts for `PaletteRecents`; false for one-off results.
     public let recordsUse: Bool
 
     public init(
         id: String, title: String, subtitle: String? = nil, symbol: String? = nil, section: String, keywords: [String] = [],
         host: HostRef? = nil, shortcut: String? = nil, actions: [PaletteAction], snippet: PaletteSnippet? = nil,
-        recordsUse: Bool = true
+        recordsUse: Bool = true, providerIcon: ProviderIcon? = nil, isChecked: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -151,6 +154,8 @@ public struct PaletteItem: Identifiable, Sendable {
         self.actions = actions
         self.snippet = snippet
         self.recordsUse = recordsUse
+        self.providerIcon = providerIcon
+        self.isChecked = isChecked
     }
 }
 
@@ -172,8 +177,20 @@ public struct PaletteAction: Identifiable, Sendable {
     public let title: String
     public let symbol: String?
     public let effect: PaletteEffect
+    /// A step's row (a list page shown in the ⌘K list): its second line, provider mark and current-pick check.
+    public let subtitle: String?
+    public let providerIcon: ProviderIcon?
+    public let isChecked: Bool
+    /// What the list's field matches besides the title.
+    var searchKeywords: [String] { subtitle.map { [$0] } ?? [] }
 
-    public init(id: String, title: String, symbol: String? = nil, effect: PaletteEffect) {
+    public init(
+        id: String, title: String, symbol: String? = nil, effect: PaletteEffect, subtitle: String? = nil,
+        providerIcon: ProviderIcon? = nil, isChecked: Bool = false
+    ) {
+        self.subtitle = subtitle
+        self.providerIcon = providerIcon
+        self.isChecked = isChecked
         self.id = id
         self.title = title
         self.symbol = symbol

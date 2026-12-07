@@ -53,7 +53,11 @@ public struct PaletteActionList: Sendable {
     func opening(_ page: PalettePage) -> PaletteActionList? {
         guard case .list(let items) = page.content else { return nil }
         let rows = items.compactMap { row in
-            row.actions.first.map { PaletteAction(id: row.id, title: row.title, symbol: row.symbol, effect: $0.effect) }
+            row.actions.first.map {
+                PaletteAction(
+                    id: row.id, title: row.title, symbol: row.symbol, effect: $0.effect, subtitle: row.subtitle,
+                    providerIcon: row.providerIcon, isChecked: row.isChecked)
+            }
         }
         var step = PaletteActionList(item: PaletteItem(id: page.id, title: page.title, section: page.id, actions: rows))
         var base = self
@@ -61,6 +65,9 @@ public struct PaletteActionList: Sendable {
         step.parents = parents + [base]
         return step
     }
+
+    /// A step's rows are picks, not a row's actions: no ↵ / ⌘↵ keycaps or primary-actions divider.
+    public var isStep: Bool { !parents.isEmpty }
 
     /// The level this step was opened from, as it was left.
     var steppedBack: PaletteActionList? {
@@ -178,7 +185,7 @@ public struct PaletteFooter: Sendable {
         set {
             guard var list = actionList else { query = newValue; return }
             list.query = newValue
-            list.actions = PaletteMatcher.ranked(list.item.actions, query: newValue, title: \.title).map(\.element)
+            list.actions = PaletteMatcher.ranked(list.item.actions, query: newValue, keywords: \.searchKeywords, title: \.title).map(\.element)
             list.selected = 0
             actionList = list
         }

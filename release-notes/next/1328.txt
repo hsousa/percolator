@@ -1,0 +1,1 @@
+FIXED: Switching models during compaction no longer reverts afterwards. (#1328)

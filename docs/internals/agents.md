@@ -49,6 +49,7 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 
 - Claude (stream-json 2.1.331) sends `system`/`status` `status:"compacting"`, then `status:null` + `compact_result` (`success`; the failure value is unverified, so any value ends it), then `compact_boundary`. No progress or percentage anywhere. Fixture `compact-manual`.
 - `ClaudeAdapter`: `compacting` starts once (`startedAt` = `now()`), the end is sent once by whichever of `compact_result` or the boundary comes first; `beginTurn` clears a stale flag (interrupt/exit). `ConversationWindow.latest` carries `Conversation.compaction` so a late subscriber sees the card. Idle compaction (`idleCompaction`) and transcript mode send nothing.
+- A compaction ends with a second `init` carrying the model the turn began with, even after a successful `set_model` during it (checked on the real CLI). `AgentRunner.changedInTurn`: an `init` is not believed for a field `apply` changed in the same turn.
 
 ## Idle compaction (#449)
 

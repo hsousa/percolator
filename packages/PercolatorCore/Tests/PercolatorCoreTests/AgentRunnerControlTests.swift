@@ -178,6 +178,36 @@ extension AsyncStream<AgentRunnerUpdate>.Iterator {
         await f.runner.stop()
     }
 
+    /// Claude's `init` after a compaction names the model the turn began with, not one switched to meanwhile.
+    @Test(.timeLimit(.minutes(1)))
+    func aLaterInitOfTheTurnDoesNotUndoAChangeMadeInIt() async throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.fake.enqueue([
+            "#await", FakeLine.initialize(sessionID: Self.sessionID), FakeLine.text("compacting"),
+            "#control {}", "#control " + FakeLine.settingsResponse(model: "haiku", effort: nil),
+            FakeLine.initialize(sessionID: Self.sessionID), FakeLine.result("ok"),
+            // The next turn's init is believed again.
+            "#await", FakeLine.initialize(sessionID: Self.sessionID), FakeLine.result("again"),
+        ])
+        var updates = f.log.stream.makeAsyncIterator()
+        func effective(after seen: [AgentRunnerUpdate], from start: AgentSettings) -> AgentSettings {
+            seen.reduce(start) { current, update in
+                if case .effective(let reported) = update { reported.over(current) } else { current }
+            }
+        }
+        try await f.start("hi")
+        #expect(await f.runner.apply(AgentSettings(model: "haiku")))
+        let first = effective(after: await updates.collect { $0.endsTurn }, from: AgentSettings())
+        #expect(first.model == "haiku")
+        #expect(first.permissionMode == "default")
+
+        try await f.start("again")
+        let second = effective(after: await updates.collect { $0.endsTurn }, from: first)
+        #expect(second.model == "claude-test")
+        await f.runner.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func applyWithNothingRunningSendsNothing() async throws {
         let f = try Fixture()

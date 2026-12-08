@@ -372,6 +372,9 @@ actor AgentRunner {
     private var retireWhenIdle = false
     /// The resolved settings the running process has: its launch flags, then each `reconcile` target. nil with no process.
     private var processSettings: AgentSettings?
+    /// The fields `apply` changed during the turn in flight. A later `init` of that turn (Claude's after a compaction) still
+    /// names what the turn began with, so it isn't believed for these.
+    private var changedInTurn = AgentSettings()
     /// The running task count last sent to the owner (`publishTasks`).
     private var reportedRunning = 0
     /// The resolved settings last launched or reconciled, kept across exits (what `effective` was last made from).
@@ -504,6 +507,7 @@ actor AgentRunner {
         refusedHandler = nil
         startFailure = nil
         turnCacheTTL = nil
+        changedInTurn = AgentSettings()
         cancelInterruptGrace()
         answeredPrompts = []
         if kind == .idleCompaction {
@@ -830,6 +834,8 @@ actor AgentRunner {
     /// for it (`SettingsChange.cleared`) for every connection, this one included.
     func apply(_ changes: AgentSettings) async -> Bool {
         guard !changes.isEmpty, let process, let control else { return true }
+        // Before any await: the `init` may arrive while the requests are in flight.
+        if inTurn { changedInTurn = changes.over(changedInTurn) }
         if connection.capabilities.settingsPerTurn {
             processSettings = changes.over(processSettings)
             enqueue(.effective(changes))
@@ -1200,7 +1206,12 @@ actor AgentRunner {
                 if connection.isValidConversationID(info.conversationID) { enqueue(.sessionIdentified(info.conversationID)) }
                 // A provider that reports an effort here reports the one the turn runs with (Codex: the effort its
                 // `turn/start` sent, over the thread's default); Claude's init line carries none.
-                let reported = AgentSettings(model: info.model, effort: info.effort, permissionMode: info.permissionMode)
+                var reported = AgentSettings(model: info.model, effort: info.effort, permissionMode: info.permissionMode)
+                if inTurn {
+                    if changedInTurn.model != nil { reported.model = nil }
+                    if changedInTurn.effort != nil { reported.effort = nil }
+                    if changedInTurn.permissionMode != nil { reported.permissionMode = nil }
+                }
                 if !reported.isEmpty { enqueue(.effective(reported)) }
                 mergeCommands(info.slashCommands, from: source)
                 // Claude starts every turn with an `init`; one while nothing was sent is a turn a background task woke it for.
@@ -1222,6 +1233,7 @@ actor AgentRunner {
                 interruptRequestID = nil
                 if let abandonedPrompt, answeredPrompts.contains(abandonedPrompt) { self.abandonedPrompt = nil }
                 answeredPrompts = []
+                changedInTurn = AgentSettings()
                 // Without a turn to end, nothing else clears the owner's summary.
                 if hadPending, !inTurn { enqueue(.pendingRequest(nil)) }
                 // A running task's progress (or the person's own interrupt of it): nothing the person needs to hear about.

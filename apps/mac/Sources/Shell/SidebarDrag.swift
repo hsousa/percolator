@@ -32,6 +32,14 @@ enum SidebarListRow: Identifiable, Equatable {
         }
     }
 
+    /// The `SidebarRow`s this List row draws.
+    func rows(in rows: [SidebarRow]) -> [SidebarRow] {
+        switch self {
+        case .row(let row): [row]
+        case .groupRun(let headers): headers.map(SidebarRow.group)
+        }
+    }
+
     /// The loose projects drawn right after a group's last row: they get air above (a spacer row), so a project that
     /// left the group doesn't read as its last member.
     static func separatedProjects(_ rows: [SidebarRow]) -> Set<SidebarRowID> {

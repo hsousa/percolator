@@ -1,0 +1,4 @@
+FIXED mac: ⇧⌘[ and ⇧⌘] reach every session, not just the first nine. (#1329)
+NEW mac: The sidebar scrolls to the session you switch to. (#1329)
+NEW mac: The sidebar points to updates scrolled out of view. (#1329)
+INTERNAL ios: Shared sidebar model and views gain Mac-only additions. (#1329)

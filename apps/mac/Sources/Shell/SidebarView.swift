@@ -219,6 +219,8 @@ struct SidebarView: View {
     @State private var highlightedGroup: GroupID?
     /// The drag's unobserved bookkeeping: the List's and rows' frames for the List-level drop, the drag's source row.
     @State private var tracking = SidebarDragTracking()
+    /// The List's table: which rows are on screen, and the animated scroll to one.
+    @State private var scroll = SidebarScroll()
     /// The host's installed Xcodes for the session menus' Xcode submenu (#1067): read here, a menu builds only when open.
     @State private var installedXcodes: [XcodeInstall]?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -283,6 +285,10 @@ struct SidebarView: View {
         let sections = Dictionary(model.sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = SidebarRow.rows(of: model)
         let slots = rows.map(\.slot)
+        // One entry per List row (the table's rows).
+        let listRows = SidebarListRow.rows(rows)
+        let listRowIDs = listRows.map(\.id)
+        let updates = SidebarHiddenUpdates.updates(for: listRows.map { $0.rows(in: rows) }, in: model)
         return ScrollViewReader { proxy in
         List(selection: $scene.selection) {
             // One flat list (group headers, project headers, session rows), not nested `Section`s: a macOS sidebar List
@@ -290,7 +296,7 @@ struct SidebarView: View {
             // mouse click from selecting a row (VM-bisected, macOS 27). Rows are plain drag sources; the List is the one
             // drop target and finds the row under the pointer from the rows' frames.
             let separated = SidebarListRow.separatedProjects(rows)
-            ForEach(SidebarListRow.rows(rows)) { listRow in
+            ForEach(listRows) { listRow in
                 if let headers = listRow.headers {
                     // Stacked headers share a List row (`SidebarListRow`); each stays its own drag source and frame. A lone
                     // header takes this branch too, so a run growing or shrinking never swaps the row's view.
@@ -362,6 +368,8 @@ struct SidebarView: View {
                 .emptyStateFill()
             }
         }
+        .overlay { SidebarUpdateHints(scroll: scroll, updates: updates) }
+        .background { SidebarSelectionReveal(scene: scene, scroll: scroll, rows: listRowIDs).id(host.ref) }
         .onChange(of: footerHeight) {
             // The List shrinks from the bottom when the footer grows: keep the selected row in view (nil anchor =
             // minimal scroll, nothing when it is already visible).
@@ -457,6 +465,7 @@ struct SidebarView: View {
             )
                 .listRowInsets(Self.rowInsets)
                 .background(NativeSelectionSuppressor().accessibilityHidden(true))
+                .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
                 .listRowBackground(SidebarSelectionFill(
                     scene: scene, selection: .session(sessionRow.id), needsAttention: SidebarRowStyle.needsAttention(sessionRow.glyph)
                 ))
@@ -652,6 +661,7 @@ struct SidebarView: View {
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: topSpace)
             .listRowInsets(Self.headerInsets)
             .background(NativeSelectionSuppressor().accessibilityHidden(true))
+            .background(SidebarScrollProbe(scroll: scroll).accessibilityHidden(true))
             .listRowBackground(SidebarSelectionFill(scene: scene, selection: .project(section.id), topInset: topSpace))
             .tag(SceneSelection.project(section.id))
     }

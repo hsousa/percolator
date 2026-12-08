@@ -600,8 +600,14 @@ final class SceneModel {
     /// when it changes, so the Session menu follows this alone and not every session update.
     private(set) var quickSwitch: [SidebarModel.QuickSwitchItem] = []
 
-    func setQuickSwitch(_ items: [SidebarModel.QuickSwitchItem]) {
-        if items != quickSwitch { quickSwitch = items }
+    /// Every session the sidebar lists, in its order: what ⇧⌘[ / ⇧⌘] walk. `quickSwitch` is its first nine.
+    private(set) var cycleOrder: [SessionID] = []
+
+    func setSessionOrder(_ items: [SidebarModel.QuickSwitchItem]) {
+        let first = Array(items.prefix(9))
+        if first != quickSwitch { quickSwitch = first }
+        let order = items.map(\.id)
+        if order != cycleOrder { cycleOrder = order }
     }
 
     /// Restores the stored state, drops a host that is no longer known (back to This Mac, nothing selected), then
@@ -737,16 +743,15 @@ final class SceneModel {
         state = next
     }
 
-    /// ⇧⌘[ / ⇧⌘]: the session `step` places from the shown one in the sidebar's order (`quickSwitch`), wrapping.
+    /// ⇧⌘[ / ⇧⌘]: the session `step` places from the shown one in the sidebar's order (`cycleOrder`), wrapping.
     func cycleSession(_ step: Int) {
-        let order = quickSwitch.map(\.id)
-        guard let next = ClientSceneState.cycledSession(from: shownSession, in: order, step: step) else { return }
+        guard let next = ClientSceneState.cycledSession(from: shownSession, in: cycleOrder, step: step) else { return }
         selectedSessionID = next
     }
 
     /// Whether ⇧⌘[ / ⇧⌘] have a session to show.
     var canCycleSessions: Bool {
-        ClientSceneState.cycledSession(from: shownSession, in: quickSwitch.map(\.id), step: 1) != nil
+        ClientSceneState.cycledSession(from: shownSession, in: cycleOrder, step: 1) != nil
     }
 
     /// Keeps the agent's unsent composer text; restored with the window and when the agent's tab comes back.

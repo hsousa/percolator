@@ -297,26 +297,26 @@ private struct ScenePersistence: View {
     }
 }
 
-/// Side effects of the shown host's sidebar (#632): its body builds a `SidebarModel` for the quick-switch list, so it
+/// Side effects of the shown host's sidebar (#632): its body builds a `SidebarModel` for the session order, so it
 /// re-runs only when the sidebar's rows or the collapsed groups change, never on other window or store writes.
 private struct SidebarSideEffects: View {
     let scene: SceneModel
     let host: HostScope
 
-    private var quickSwitch: [SidebarModel.QuickSwitchItem] {
+    private var sessionOrder: [SidebarModel.QuickSwitchItem] {
         let store = host.store
         return SidebarModel(
             projects: store.projects, sessions: store.sidebarSessions, layout: store.sidebar,
             collapsedGroups: scene.collapsedGroupIDs, collapsedProjects: scene.collapsedProjectIDs,
             collapsedParents: scene.collapsedParentIDs
-        ).quickSwitch
+        ).sessionOrder
     }
 
     var body: some View {
         Color.clear
             .background { SelectionExpander(scene: scene, host: host) }
-            // The Session menu follows `scene.quickSwitch` only, set when the items change.
-            .onChange(of: quickSwitch, initial: true) { _, items in scene.setQuickSwitch(items) }
+            // The Session menu follows `scene`'s copy only, set when the items change.
+            .onChange(of: sessionOrder, initial: true) { _, items in scene.setSessionOrder(items) }
             // A group deleted here or by another client: its collapse key goes (only from a connected layout).
             .onChange(of: host.store.sidebar.groupIDs) { _, groups in
                 guard case .connected = host.store.connection else { return }

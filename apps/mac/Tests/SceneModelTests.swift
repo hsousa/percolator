@@ -393,19 +393,19 @@ import Testing
     @Test func quickSwitchChangesOnlyWhenTheItemsDo() {
         let model = SceneModel()
         let item = SidebarModel.QuickSwitchItem(id: Self.session.id, name: "main")
-        model.setQuickSwitch([item])
+        model.setSessionOrder([item])
         #expect(model.quickSwitch == [item])
         let changes = Mutex(0)
         withObservationTracking { _ = model.quickSwitch } onChange: { changes.withLock { $0 += 1 } }
-        model.setQuickSwitch([item])
+        model.setSessionOrder([item])
         #expect(changes.withLock { $0 } == 0)
-        model.setQuickSwitch([])
+        model.setSessionOrder([])
         #expect(changes.withLock { $0 } == 1)
     }
 
     @Test func switchingFollowsTheMenuItems() {
         let model = SceneModel()
-        model.setQuickSwitch([.init(id: Self.session.id, name: "main")])
+        model.setSessionOrder([.init(id: Self.session.id, name: "main")])
         let actions = SceneActions(scene: model, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
         actions.switchToSession(at: 3)
         #expect(model.selectedSessionID == nil)
@@ -416,7 +416,7 @@ import Testing
     /// The registry's commands read the window through this (#864).
     @Test func theCommandContextReflectsTheWindow() {
         let model = SceneModel()
-        model.setQuickSwitch([.init(id: Self.session.id, name: "main")])
+        model.setSessionOrder([.init(id: Self.session.id, name: "main")])
         let actions = SceneActions(scene: model, store: DaemonStore(connector: HostScopeFixtures.NeverConnects()))
         #expect(actions.commandContext == CommandContext(
             hasWindow: true, webInspectorTitle: actions.webInspectorTitle, quickSwitchNames: ["main"], canCycleSessions: true))
@@ -620,11 +620,11 @@ import Testing
         #expect(model.selectedSessionID == Self.session.id)
     }
 
-    @Test func cyclingSessionsFollowsTheQuickSwitchOrder() {
+    @Test func cyclingSessionsFollowsTheSidebarOrder() {
         let model = SceneModel()
         let second = SessionID(host: Self.host, local: "second")
         #expect(!model.canCycleSessions)
-        model.setQuickSwitch([.init(id: Self.session.id, name: "main"), .init(id: second, name: "second")])
+        model.setSessionOrder([.init(id: Self.session.id, name: "main"), .init(id: second, name: "second")])
         model.cycleSession(1)
         #expect(model.selectedSessionID == Self.session.id)
         model.cycleSession(1)
@@ -633,6 +633,19 @@ import Testing
         #expect(model.selectedSessionID == Self.session.id)
         model.cycleSession(-1)
         #expect(model.selectedSessionID == second)
+    }
+
+    @Test func cyclingReachesSessionsPastTheNinthShortcut() {
+        let model = SceneModel()
+        let items = (1...12).map { SidebarModel.QuickSwitchItem(id: SessionID(host: Self.host, local: "s\($0)"), name: "s\($0)") }
+        model.setSessionOrder(items)
+        #expect(model.quickSwitch == Array(items.prefix(9)))
+        model.selectedSessionID = items[8].id
+        model.cycleSession(1)
+        #expect(model.selectedSessionID == items[9].id)
+        model.selectedSessionID = items[0].id
+        model.cycleSession(-1)
+        #expect(model.selectedSessionID == items[11].id)
     }
 
     @Test func sessionNotFoundOnlyShowsOnceConnected() {

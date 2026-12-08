@@ -266,9 +266,11 @@ public struct SidebarModel: Equatable, Sendable {
     public let sections: [ProjectSection]
     public let runningCount: Int
     public let waitingCount: Int
-    /// Up to nine live sessions in the order the sidebar shows them (section order, then row order; collapsed
-    /// groups are skipped), for ⌘1–9.
-    public let quickSwitch: [QuickSwitchItem]
+    /// Every live session in the order the sidebar shows them (section order, then row order; collapsed groups,
+    /// projects and parents are skipped): what ⇧⌘[ / ⇧⌘] walk.
+    public let sessionOrder: [QuickSwitchItem]
+    /// The first nine of `sessionOrder`, for ⌘1–9.
+    public var quickSwitch: [QuickSwitchItem] { Array(sessionOrder.prefix(9)) }
     public var quickSwitchOrder: [SessionID] { quickSwitch.map(\.id) }
 
     /// `layout` is the host's (the mirror's `sidebar`): its effective form gives the project order, the groups and each
@@ -327,10 +329,9 @@ public struct SidebarModel: Equatable, Sendable {
         let counts = AttentionCounts(sessions: sessions)
         runningCount = counts.running
         waitingCount = counts.waiting
-        quickSwitch = sections
+        sessionOrder = sections
             .filter { !$0.isCollapsed }
             .flatMap(\.visibleRows)
-            .prefix(9)
             .map { QuickSwitchItem(id: $0.id, name: $0.name) }
     }
 

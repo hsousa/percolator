@@ -1,0 +1,168 @@
+import AppKit
+import PercolatorUI
+import SwiftUI
+
+/// The sidebar List's `NSTableView`: which List rows are on screen, and an animated scroll to one. AppKit because a
+/// List's `ScrollViewReader` doesn't animate on macOS and no SwiftUI API reports its visible rows. A table row is a
+/// List row, by index.
+@MainActor @Observable final class SidebarScroll {
+    /// The rows whose middle is clear of the toolbar and the footer; nil until the table is known.
+    private(set) var visibleRows: Range<Int>?
+    @ObservationIgnored private weak var table: NSTableView?
+    @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    /// A reveal asked for before the table was known (a restored selection).
+    @ObservationIgnored private var pending: Int?
+
+    /// Room left around a revealed row, so an update hint doesn't cover it.
+    private static let margin: CGFloat = 32
+
+    func attach(_ table: NSTableView) {
+        guard table !== self.table, let clip = table.enclosingScrollView?.contentView else { return }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        self.table = table
+        clip.postsBoundsChangedNotifications = true
+        table.postsFrameChangedNotifications = true
+        observers = [(NSView.boundsDidChangeNotification, clip as NSView), (NSView.frameDidChangeNotification, table)]
+            .map { name, view in
+                NotificationCenter.default.addObserver(forName: name, object: view, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.measureSoon() }
+                }
+            }
+        if let row = pending { reveal(row) }
+        measureSoon()
+    }
+
+    /// Scrolls the least that shows `row` whole; nothing when it already is.
+    func reveal(_ row: Int, animated: Bool = true) {
+        guard let table, let scrollView = table.enclosingScrollView else {
+            pending = row
+            return
+        }
+        pending = nil
+        guard row >= 0, row < table.numberOfRows else { return }
+        let clip = scrollView.contentView
+        let insets = clip.contentInsets
+        let frame = table.convert(table.rect(ofRow: row), to: clip)
+        let top = clip.bounds.minY + insets.top
+        let bottom = clip.bounds.maxY - insets.bottom
+        var target = clip.bounds
+        if frame.minY < top {
+            target.origin.y = frame.minY - insets.top - Self.margin
+        } else if frame.maxY > bottom {
+            target.origin.y = frame.maxY - clip.bounds.height + insets.bottom + Self.margin
+        } else {
+            return
+        }
+        let origin = clip.constrainBoundsRect(target).origin
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animated ? Motion.toggleDuration : 0
+            context.allowsImplicitAnimation = animated
+            clip.animator().setBoundsOrigin(origin)
+        }
+        scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// After the current layout pass: a notification may arrive from inside a SwiftUI update.
+    private func measureSoon() {
+        Task { @MainActor [weak self] in self?.measure() }
+    }
+
+    private func measure() {
+        guard let table, let clip = table.enclosingScrollView?.contentView else { return }
+        let insets = clip.contentInsets
+        let area = (clip.bounds.minY + insets.top)...(clip.bounds.maxY - insets.bottom)
+        let shown = (0..<table.numberOfRows).filter { area.contains(table.convert(table.rect(ofRow: $0), to: clip).midY) }
+        let range = shown.first.flatMap { first in shown.last.map { first..<($0 + 1) } }
+        if range != visibleRows { visibleRows = range }
+    }
+}
+
+/// Hands the List's table to `SidebarScroll` from a row's background.
+struct SidebarScrollProbe: NSViewRepresentable {
+    let scroll: SidebarScroll
+
+    final class Probe: NSView {
+        var scroll: SidebarScroll?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attach()
+        }
+
+        func attach() {
+            guard window != nil else { return }
+            let table = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? NSTableView }.first
+            if let table { scroll?.attach(table) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.scroll = scroll
+        view.attach()
+    }
+}
+
+/// Brings the window's selection into view each time it changes (⌘K, ⇧⌘[ / ⇧⌘], a new session). A row that isn't listed
+/// yet (a session just created, a group still expanding) is revealed when it is. Its own view: it reads the selection,
+/// which the List body never does (#633).
+struct SidebarSelectionReveal: View {
+    let scene: SceneModel
+    let scroll: SidebarScroll
+    let rows: [SidebarRowID]
+    /// The selection last brought into view: collapsing and expanding around it later never scrolls.
+    @State private var revealed: SidebarRowID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Anchor: Equatable {
+        let selected: SidebarRowID?
+        let index: Int?
+    }
+
+    var body: some View {
+        let selected: SidebarRowID? = switch scene.selection {
+        case .session(let id)?: .session(id)
+        case .project(let id)?: .project(id)
+        case nil: nil
+        }
+        Color.clear
+            .onChange(of: Anchor(selected: selected, index: selected.flatMap { rows.firstIndex(of: $0) }), initial: true) { _, anchor in
+                if anchor.selected != revealed { revealed = nil }
+                guard revealed == nil, let index = anchor.index else { return }
+                revealed = anchor.selected
+                // After the List has taken the rows of this update.
+                Task { @MainActor in scroll.reveal(index, animated: !reduceMotion) }
+            }
+    }
+}
+
+/// The pills over the List's ends while rows with news are scrolled out of view. Its own view: only it follows the
+/// scroll position.
+struct SidebarUpdateHints: View {
+    let scroll: SidebarScroll
+    let updates: [SidebarHiddenUpdates.Update?]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let hidden = SidebarHiddenUpdates(updates: updates, visible: scroll.visibleRows)
+        VStack {
+            if let above = hidden.above {
+                pill(above, edge: .top)
+            }
+            Spacer(minLength: 0)
+            if let below = hidden.below {
+                pill(below, edge: .bottom)
+            }
+        }
+        .padding(.vertical, Spacing.s)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: hidden)
+    }
+
+    private func pill(_ side: SidebarHiddenUpdates.Side, edge: VerticalEdge) -> some View {
+        SidebarUpdatesPill(side: side, edge: edge) { scroll.reveal(side.target, animated: !reduceMotion) }
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: edge == .top ? .top : .bottom)))
+    }
+}

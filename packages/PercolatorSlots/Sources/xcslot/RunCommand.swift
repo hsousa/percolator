@@ -14,6 +14,8 @@ struct RunCommand {
     var unqueuedOnRefusal: ShimTool?
     /// Private simulators this run uses unchecked: with any, it is supervised (never `exec`ed) and a failure checks them.
     private var unchecked: [SimCommand.Ensured] = []
+    /// Private simulators slimmed while shut down: with any, it is supervised and they are checked after it.
+    private var slimmed: [SimAPI.PreparedServices] = []
 
     func execute() async -> Int32 {
         // XCSLOT_BUILD_DIR names this ticket's build folder only (#751): read (`cold`), then gone for every child, exec'd
@@ -35,6 +37,7 @@ struct RunCommand {
         let rewrite = SimIsolation.rewrite(options.command, environment: environment)
         run.options.command = rewrite.command
         run.unchecked = rewrite.unchecked
+        run.slimmed = rewrite.slimmed
         return await run.queueAndRun(nesting)
     }
 
@@ -45,7 +48,7 @@ struct RunCommand {
         if queued || !udids.isEmpty, let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
-        if udids.isEmpty, !queued, unchecked.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if udids.isEmpty, !queued, unchecked.isEmpty, slimmed.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
@@ -225,10 +228,13 @@ struct RunCommand {
 
     /// A failed run, not one ended by a signal (128+n), may mean a reused simulator lost its runtime (#1030). The
     /// finished relay's signals go back to default first: they would be ignored while `simctl` runs.
+    /// Slimmed simulators the run booted are checked after any exit (#1321).
     private func checkSimulators(after status: Int32, relay: SignalRelay) {
-        guard status > 0, status < 128, !unchecked.isEmpty else { return }
+        let failed = status > 0 && status < 128 && !unchecked.isEmpty
+        guard failed || !slimmed.isEmpty else { return }
         relay.uninstall()
-        SimIsolation.checkAfterFailure(unchecked, environment: environment)
+        if failed { SimIsolation.checkAfterFailure(unchecked, environment: environment) }
+        SimIsolation.checkAfterBoot(slimmed, environment: environment)
     }
 
     /// Appends the run's `RunHistory` record (after the release: never holds the slot). Failures are silent: history
@@ -306,7 +312,7 @@ struct RunCommand {
     /// lease or unchecked simulators: `exec`. Else spawn and supervise it (exec would close the lease's CLOEXEC fds),
     /// then release.
     private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
-        if lease == nil, unchecked.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if lease == nil, unchecked.isEmpty, slimmed.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
         child[BuildState.folderVariable] = nil
         if let lease {

@@ -19,6 +19,9 @@ public struct SimRegistry: Sendable {
         /// The runtime identifier it was created or last used on (#1065: one private sim per name and runtime); nil from
         /// older writers until a use records the one `simctl` lists it under.
         public var runtime: String?
+        /// The resolved off ids of its services (`SlotsSimServices`, ADR 0045), set by `sim services`; nil = the built-in
+        /// defaults. Only a private simulator is slimmed.
+        public var servicesOff: [String]?
 
         public init(udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil) {
             self.udid = udid
@@ -36,13 +39,14 @@ public struct SimRegistry: Sendable {
     var file: URL { root.appending(path: "sims.json") }
     var lockPath: String { root.appending(path: ".sims.lock").path }
 
-    /// Adds `udid`, replacing an existing entry for it (whose name and runtime stay when nil).
+    /// Adds `udid`, replacing an existing entry for it (whose name and runtime stay when nil, its off-list always).
     public func register(udid: String, worktree: String, name: String? = nil, runtime: String? = nil, now: Date = Date()) throws {
         try mutate { entries in
             let existing = entries.first { $0.udid == udid }
             entries.removeAll { $0.udid == udid }
             var entry = Entry(udid: udid, worktree: worktree, registeredAt: now, name: name ?? existing?.name, lastUsed: now)
             entry.runtime = runtime ?? existing?.runtime
+            entry.servicesOff = existing?.servicesOff
             entries.append(entry)
         }
     }
@@ -69,6 +73,55 @@ public struct SimRegistry: Sendable {
             entries[index].lastUsed = now
             entries[index].runtimeMissing = nil
             if let runtime { entries[index].runtime = runtime }
+        }
+    }
+
+    /// Sets the off-list of a registered `udid` (nil = the built-in defaults). False when it isn't registered.
+    @discardableResult
+    public func setServices(udid: String, off: [String]?) throws -> Bool {
+        var found = false
+        try mutate { entries in
+            guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
+            entries[index].servicesOff = off
+            found = true
+        }
+        return found
+    }
+
+    /// The runtimes whose launchd jobs were checked against the service table (`SimServices.drift`), by runtime
+    /// identifier: the table labels each lacks. `<root>/sim-services.json`, written under `.sims.lock`.
+    public func serviceDrift() -> [String: [String]] {
+        guard let data = StoreFiles.read(driftFile, limit: StoreFiles.maxSimsBytes),
+              let drift = try? StoreCoding.decoder().decode(ServiceDrift.self, from: data) else { return [:] }
+        return drift.runtimes
+    }
+
+    /// Records `missing` for `runtime`; false when another writer recorded it first (it is logged once).
+    @discardableResult
+    public func recordServiceDrift(runtime: String, missing: [String]) throws -> Bool {
+        var recorded = false
+        try StoreFiles.createDirectory(root)
+        try FileLock.withLock(at: lockPath) {
+            try StoreFiles.sweepTemps(in: root)
+            var drift = ServiceDrift(runtimes: serviceDrift())
+            guard drift.runtimes[runtime] == nil else { return }
+            drift.runtimes[runtime] = missing
+            try StoreFiles.writeAtomically(try StoreCoding.encoder().encode(drift), to: driftFile)
+            recorded = true
+        }
+        return recorded
+    }
+
+    var driftFile: URL { root.appending(path: "sim-services.json") }
+
+    private struct ServiceDrift: Codable {
+        var runtimes: [String: [String]]
+
+        init(runtimes: [String: [String]]) { self.runtimes = runtimes }
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            runtimes = (try? c.decodeIfPresent([String: [String]].self, forKey: .runtimes)) ?? [:]
         }
     }
 

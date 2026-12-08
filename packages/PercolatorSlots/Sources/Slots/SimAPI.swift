@@ -112,11 +112,14 @@ public enum SimAPI {
         public var mayBeDirectory: @Sendable (String) -> Bool
         /// The runtimes `ensure` may reuse or create on (#1065).
         public var runtimeSupport: SimRuntimeSupport
+        /// Where slimming reads device states and writes `disabled.plist` (ADR 0045).
+        public var servicePaths: SimServices.Paths
 
         public init(
             store: SlotStore, xcrun: String, simctlTimeout: Int = SimAPI.defaultSimctlTimeout, ensureWait: Int = SimAPI.defaultEnsureWait,
             defaultPrefix: String = SimDestination.defaultPrefix, checkoutLabel: String? = nil, now: @escaping @Sendable () -> Date = { Date() },
-            mayBeDirectory: @escaping @Sendable (String) -> Bool = SimRegistry.mayBeDirectory, runtimeSupport: SimRuntimeSupport = .any
+            mayBeDirectory: @escaping @Sendable (String) -> Bool = SimRegistry.mayBeDirectory, runtimeSupport: SimRuntimeSupport = .any,
+            servicePaths: SimServices.Paths = SimServices.Paths(environment: [:])
         ) {
             self.store = store
             self.xcrun = xcrun
@@ -127,11 +130,12 @@ public enum SimAPI {
             self.now = now
             self.mayBeDirectory = mayBeDirectory
             self.runtimeSupport = runtimeSupport
+            self.servicePaths = servicePaths
         }
 
         /// As the CLI reads them: the store (`XCSLOT_HOME`), `XCSLOT_XCRUN`, `XCSLOT_SIMCTL_TIMEOUT`,
         /// `XCSLOT_SIM_ENSURE_WAIT`, `XCSLOT_SIM_PREFIX`, `XCSLOT_CHECKOUT_LABEL`; the runtimes of the active Xcode
-        /// (`DEVELOPER_DIR`, else `xcode-select`'s).
+        /// (`DEVELOPER_DIR`, else `xcode-select`'s); `SimServices.Paths` hooks.
         public init(environment: [String: String]) {
             func seconds(_ name: String) -> Int? { environment[name].flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil } }
             self.init(
@@ -140,7 +144,8 @@ public enum SimAPI {
                 ensureWait: seconds("XCSLOT_SIM_ENSURE_WAIT") ?? SimAPI.defaultEnsureWait,
                 defaultPrefix: SimDestination.prefix(environment: environment),
                 checkoutLabel: environment[SimDestination.labelVariable].flatMap { $0.isEmpty ? nil : $0 },
-                runtimeSupport: SimRuntimeSupport.active(environment: environment))
+                runtimeSupport: SimRuntimeSupport.active(environment: environment),
+                servicePaths: SimServices.Paths(environment: environment))
         }
     }
 
@@ -170,7 +175,9 @@ public enum SimAPI {
                     runtimeMissing: entry.runtimeMissing, state: listed?.state, directory: listed?.directory,
                     leased: devices.isHeld(udid: entry.udid),
                     gone: SimRegistry.worktreeIsGone(entry.worktree, isDirectory: context.mayBeDirectory),
-                    expired: listing.map { isExpired(entry, listed: $0[entry.udid], prefix: prefix, retention: retention, now: now) } ?? false)
+                    expired: listing.map { isExpired(entry, listed: $0[entry.udid], prefix: prefix, retention: retention, now: now) } ?? false,
+                    // The writer's rule (`prepareServices`): the context's prefix, not `--prefix`.
+                    servicesOff: isPrivate(entry, prefix: context.defaultPrefix) ? SimServices.off(entry) : nil)
             },
             listed: listing != nil)
     }
@@ -259,11 +266,14 @@ public enum SimAPI {
                     worktree: worktree, isDirectory: context.mayBeDirectory, support: context.runtimeSupport)
             }
         }
+        // The list the ensure read: the slimming's runtime check reuses it.
+        var listed: SimCatalog?
         func body() -> Result<Ensured, EnsureFailure> {
             ensureLocked(
                 worktree: worktree, sims: sims, xcrun: context.xcrun, timeout: context.simctlTimeout,
                 check: { catalog in
-                    SimDestination.isDeviceType(typeName, in: catalog)
+                    listed = catalog
+                    return SimDestination.isDeviceType(typeName, in: catalog)
                         ? nil : SimEnsure.unknownTypeMessage(typeName, in: catalog, support: context.runtimeSupport)
                 },
                 note: note, plan: plan)
@@ -279,7 +289,11 @@ public enum SimAPI {
             result = body()
         }
         switch result {
-        case .success(let ensured): return .success(SlotsSimEnsured(udid: ensured.udid, name: ensured.name, created: ensured.created))
+        case .success(let ensured):
+            // Private ones only (`prepareServices` checks the registry entry): every ensure, as the file can vanish.
+            if let prepared = prepareServices(udid: ensured.udid, catalog: listed, context: context, note: note), prepared.isInPlace,
+               let line = prepared.note { note(line) }
+            return .success(SlotsSimEnsured(udid: ensured.udid, name: ensured.name, created: ensured.created))
         case .failure(let failure):
             if case .ownedElsewhere(let udid, let owner) = failure.reason {
                 return .failure(SlotsSimError(code: .ownedElsewhere, message: failure.message, udid: udid, owner: owner))

@@ -122,6 +122,15 @@ extension WaitMessage {
 
     public static func simSkipped(_ why: String) -> String { "xcslot: simulator isolation skipped: \(why)" }
 
+    /// Any slimming note (`SimAPI.prepareServices`, `SlotsSimServices.note`).
+    public static func simNote(_ text: String) -> String { "xcslot: \(text)" }
+
+    public static func simNotSlimmed(privateName: String, udid: String, labels: [String]) -> String {
+        let shown = labels.prefix(5).joined(separator: ", ") + (labels.count > 5 ? ", …" : "")
+        return "xcslot: \(privateName) (\(udid)) booted with \(labels.count) service(s) it should run without (\(shown)); "
+            + "the next boot after an ensure applies them"
+    }
+
     public static func simRuntimeMissing(udid: String, privateName: String) -> String {
         "xcslot: the runtime of \(privateName) (\(udid)) is not available; the next run won't reuse it"
     }

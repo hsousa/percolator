@@ -14,6 +14,8 @@ enum SimIsolation {
         var command: [String]
         /// Taken from the registry without asking `simctl`: checked if the run fails (`checkAfterFailure`).
         var unchecked: [SimCommand.Ensured] = []
+        /// Slimmed while shut down: the run may boot them, checked after it (`checkAfterBoot`).
+        var slimmed: [SimAPI.PreparedServices] = []
     }
 
     static func rewrite(_ command: [String], environment: [String: String]) -> Rewrite {
@@ -29,6 +31,8 @@ enum SimIsolation {
             environment: SimCommand.withXcodeChoice(environment, directory: Paths.currentDirectory.path))
         var udids: [Int: String] = [:]
         var unchecked: [SimCommand.Ensured] = []
+        var slimmed: [SimAPI.PreparedServices] = []
+        let services = servicesContext(environment)
         for request in requests {
             let names = SimDestination.privateNames(prefix: prefix, label: checkout.label, name: request.name, worktree: worktree)
             // Without `OS=`, a registered private simulator of the type on a recorded runtime needs no `simctl`.
@@ -45,11 +49,19 @@ enum SimIsolation {
                 try? sims.touch(udid: simulator.udid, name: simulator.name)
                 udids[request.index] = simulator.udid
                 Console.error(WaitMessage.simRewritten(name: request.name, udid: simulator.udid, privateName: simulator.name))
+                // Before the run boots it (ADR 0045); the slimming line (once per device, only with something off)
+                // when this run is the one to boot it.
+                if let prepared = SimAPI.prepareServices(
+                    udid: simulator.udid, context: services, note: { Console.error(WaitMessage.simNote($0)) }),
+                    prepared.wasShutDown, prepared.note != nil, !slimmed.contains(where: { $0.udid == prepared.udid }) {
+                    if let line = prepared.note { Console.error(WaitMessage.simNote(line)) }
+                    slimmed.append(prepared)
+                }
             case .failure(let failure):
                 Console.error(WaitMessage.simSkipped(failure.message))
             }
         }
-        return Rewrite(command: SimDestination.rewritten(command, udids: udids), unchecked: unchecked)
+        return Rewrite(command: SimDestination.rewritten(command, udids: udids), unchecked: unchecked, slimmed: slimmed)
     }
 
     /// After a failed run (#1030): one `simctl list`; a simulator whose runtime isn't available is marked, so the next run
@@ -67,6 +79,26 @@ enum SimIsolation {
         guard !missing.isEmpty, (try? sims.markRuntimeMissing(udids: missing)) != nil else { return }
         for simulator in simulators where missing.contains(simulator.udid) {
             BoundedStderr(wall: 3).write(WaitMessage.simRuntimeMissing(udid: simulator.udid, privateName: simulator.name))
+        }
+    }
+
+    /// The slimming's context: this store, `simctl` hooks, the prefix; no runtime support (nothing is created).
+    static func servicesContext(_ environment: [String: String]) -> SimAPI.Context {
+        SimAPI.Context(
+            store: SlotStore(root: SlotStore.defaultRoot(environment: environment)), xcrun: SimCommand.xcrun(environment),
+            simctlTimeout: seconds("XCSLOT_SIMCTL_TIMEOUT", environment) ?? defaultSimctlTimeout,
+            defaultPrefix: SimDestination.prefix(environment: environment),
+            servicePaths: SimServices.Paths(environment: environment))
+    }
+
+    /// After a run (#1321): each slimmed simulator it booted is asked which of its off services launchd runs anyway
+    /// (a file CoreSimulator dropped); one note per such simulator, bounded like a hang's.
+    static func checkAfterBoot(_ slimmed: [SimAPI.PreparedServices], environment: [String: String]) {
+        guard !slimmed.isEmpty else { return }
+        let context = servicesContext(environment)
+        for prepared in slimmed where SimServices.deviceState(udid: prepared.udid, paths: context.servicePaths) == .booted {
+            guard let labels = SimAPI.notApplied(udid: prepared.udid, off: prepared.off, context: context), !labels.isEmpty else { continue }
+            BoundedStderr(wall: 3).write(WaitMessage.simNotSlimmed(privateName: prepared.name, udid: prepared.udid, labels: labels))
         }
     }
 

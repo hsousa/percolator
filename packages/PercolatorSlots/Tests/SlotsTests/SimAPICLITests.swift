@@ -7,7 +7,8 @@ import Testing
 /// `xcslot sim list|ensure|delete|expire|import --json` (ADR 0030, #1060) end to end over a fake `xcrun`. Like
 /// `SimEnsureCLITests`' fake: one fixed temp path (Gatekeeper), behaviour from `FAKE_SIM_DIR`: `simctl list …` prints
 /// `list.json` (fails while `list-fails` exists); `create` prints `new-udid`; `delete <u>` fails with the text of
-/// `delete-fails-<u>` when it exists (exit 3); `shutdown <u>` fails when `shutdown-fails` exists; every call is logged.
+/// `delete-fails-<u>` when it exists (exit 3); `shutdown <u>` fails when `shutdown-fails` exists; `spawn …` prints
+/// `print-disabled`; every call is logged. Slimming reads and writes only the sandbox's `devices/` and `launchd/`.
 @Suite(.timeLimit(.minutes(1))) struct SimAPICLITests {
     static let fakeXcrun: String = {
         let script = """
@@ -24,6 +25,7 @@ import Testing
               shutdown)
                 if [ -e "$FAKE_SIM_DIR/shutdown-fails" ]; then echo "shutdown exploded" >&2; exit 4; fi
                 exit 0 ;;
+              spawn) cat "$FAKE_SIM_DIR/print-disabled" ;;
               *) exit 1 ;;
             esac
 
@@ -96,7 +98,11 @@ import Testing
         func run(_ args: [String], env: [String: String] = [:]) async throws -> (status: Int32?, job: CLIJob) {
             try await box.run(
                 ["sim"] + args,
-                env: ["XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, "FAKE_SIM_DIR": sims.path, "XCSLOT_SIM_PREFIX": "ptr-"].merging(env) { $1 })
+                env: [
+                    "XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, "FAKE_SIM_DIR": sims.path, "XCSLOT_SIM_PREFIX": "ptr-",
+                    SimServices.devicesRootVariable: box.dir.appending(path: "devices").path,
+                    SimServices.launchdRootVariable: box.dir.appending(path: "launchd").path,
+                ].merging(env) { $1 })
         }
 
         func decode<T: Decodable & Sendable & Equatable>(_ job: CLIJob, _ kind: String, as: T.Type = T.self) -> SlotsSimReply<T> {

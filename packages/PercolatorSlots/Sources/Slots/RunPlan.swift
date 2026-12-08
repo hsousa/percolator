@@ -91,6 +91,9 @@ public enum CLICommand: Sendable, Equatable {
     case simExpire(SimAPI.ExpireRequest, api: Int?)
     /// `sim import --json [--api N] --from STORE --inside P…`: another store's registry entries for these checkouts.
     case simImport(from: String, inside: [String], api: Int?)
+    /// `sim services <udid> --json [--api N] [--off IDS] [--keep IDS] [--defaults] [--check]` (ADR 0045): a registered
+    /// simulator's slimmed services; IDS = comma-separated `SlotsSimServices` ids.
+    case simServices(SimAPI.ServicesRequest, api: Int?)
     /// `derived-data delete --json [--api N] (--inside P | --gone)` (#1221).
     case derivedDataDelete(DerivedDataAPI.Target, api: Int?)
     case version
@@ -145,6 +148,7 @@ public enum CLIParse {
                xcslot sim delete --json [--api N] (--udid U… | --inside P | --gone)
                xcslot sim expire --json [--api N] [--prefix P] [--retention-days N] [--delete U… | --delete-expired] [--shutdown U…]
                xcslot sim import --json [--api N] --from STORE --inside P…
+               xcslot sim services UDID --json [--api N] [--off IDS] [--keep IDS] [--defaults] [--check]   slimmed services
                xcslot derived-data delete --json [--api N] (--inside P | --gone)   DerivedData of removed checkouts
                xcslot shims install|uninstall|status [<dir>] [--json [--api N]] | shims path
                xcslot xcode list [--json [--api N]]                   installed Xcodes
@@ -590,7 +594,7 @@ public enum CLIParse {
     }
 
     static func parseSim(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
-        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune|ensure|delete|expire|import") }
+        guard let sub = rest.next() else { throw UsageError("sim: missing register|list|prune|ensure|delete|expire|import|services") }
         switch sub {
         case "register":
             guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim register: missing udid") }
@@ -675,8 +679,36 @@ public enum CLIParse {
             guard let from, !from.isEmpty else { throw UsageError("sim import: missing --from") }
             guard !inside.isEmpty else { throw UsageError("sim import: missing --inside") }
             return .simImport(from: from, inside: inside, api: api)
+        case "services": return try parseSimServices(&rest)
         default: throw UsageError("sim: unknown subcommand '\(sub)'")
         }
+    }
+
+    static func parseSimServices(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {
+        guard let udid = rest.next(), !udid.hasPrefix("-") else { throw UsageError("sim services: missing udid") }
+        var json = false, api: Int?, check = false, defaults = false, overrides: [String: Bool] = [:]
+        func ids(_ flag: String, _ rest: inout ArgumentCursor) throws(UsageError) -> [String] {
+            let list = try rest.value(for: flag).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            if let unknown = list.first(where: { !SlotsSimServices.isKnown($0) }) {
+                throw UsageError("sim services: unknown service id '\(unknown)' (\(SlotsSimServices.ids.joined(separator: ", ")))")
+            }
+            return list
+        }
+        while let arg = rest.next() {
+            switch arg {
+            case "--json": json = true
+            case "--api": api = try apiVersion("sim services", &rest)
+            case "--check": check = true
+            case "--defaults": defaults = true
+            case "--off": for id in try ids(arg, &rest) { overrides[id] = false }
+            case "--keep": for id in try ids(arg, &rest) { overrides[id] = true }
+            default: throw UsageError("sim services: unexpected argument '\(arg)'")
+            }
+        }
+        guard json else { throw UsageError("sim services: needs --json") }
+        guard !defaults || overrides.isEmpty else { throw UsageError("sim services: --defaults excludes --off and --keep") }
+        let change: SimAPI.ServicesRequest.Change = defaults ? .defaults : overrides.isEmpty ? .none : .set(overrides)
+        return .simServices(SimAPI.ServicesRequest(udid: udid, change: change, check: check), api: api)
     }
 
     static func parseDerivedData(_ rest: inout ArgumentCursor) throws(UsageError) -> CLICommand {

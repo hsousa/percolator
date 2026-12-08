@@ -28,6 +28,8 @@ public struct SimCatalog: Sendable, Equatable {
         public var isAvailable: Bool
         /// Device type identifiers.
         public var supportedDeviceTypes: [String]
+        /// Its `runtimeRoot` (the folder its launchd jobs live under); nil when not listed.
+        public var root: String? = nil
     }
 
     public var devices: [Device]
@@ -58,7 +60,8 @@ public struct SimCatalog: Sendable, Equatable {
             return Runtime(
                 identifier: identifier, name: name, version: item["version"] as? String ?? "",
                 platform: item["platform"] as? String ?? String(name.split(separator: " ").first ?? ""),
-                isAvailable: item["isAvailable"] as? Bool ?? false, supportedDeviceTypes: supported)
+                isAvailable: item["isAvailable"] as? Bool ?? false, supportedDeviceTypes: supported,
+                root: (item["runtimeRoot"] as? String).flatMap { $0.isEmpty ? nil : $0 })
         }
         var devices: [Device] = []
         for (runtime, list) in (root["devices"] as? [String: Any] ?? [:]).sorted(by: { $0.key < $1.key }) {

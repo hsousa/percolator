@@ -1,0 +1,341 @@
+import Darwin
+import Foundation
+import Slots
+import SlotsClient
+import Testing
+
+/// Slimming private simulators (ADR 0045, #1321): the service table and its merge rules (`SlotsSimServices`), the
+/// `disabled.plist` writer (`SimServices`, temp launchd and devices roots), drift parsing and the registry field.
+@Suite(.timeLimit(.minutes(1))) struct SimServicesTests {
+    /// CoreSimulator's own entries (paired-watch companion daemons, written `false` at boot): never ours.
+    static let coreSimulatorLabels = [
+        "com.apple.nanonewscd", "com.apple.companionmessagesd", "com.apple.bulletindistributord", "com.apple.security.otpaird",
+        "com.apple.brook.brookcompaniond", "com.apple.NPKCompanionAgent", "com.apple.nanomapscd", "com.apple.pairedsyncd",
+        "com.apple.eventkitsyncd", "com.apple.companionfindlocallyd", "com.apple.appconduitd", "com.apple.schooltimed",
+        "com.apple.nanosystemsettingsd", "com.apple.companionappd", "com.apple.nanoappregistryd", "com.apple.pairedunlockd",
+        "com.apple.addressbooksyncd",
+    ]
+
+    // MARK: table
+
+    @Test func idsAreUniqueAndSubgroupsNameTheirGroup() {
+        let ids = SlotsSimServices.ids
+        #expect(Set(ids).count == ids.count)
+        for group in SlotsSimServices.table {
+            #expect(!group.id.contains("."))
+            for subgroup in group.subgroups { #expect(subgroup.id.hasPrefix(group.id + ".")) }
+        }
+        #expect(SlotsSimServices.isKnown("connectivity.watch") && !SlotsSimServices.isKnown("connectivity.nope"))
+    }
+
+    @Test func theTableNeverListsCoreSimulatorsOwnLabelsOrTheCoreOfTheSystem() {
+        let labels = SlotsSimServices.allLabels
+        #expect(labels.isDisjoint(with: Self.coreSimulatorLabels))
+        for core in ["com.apple.SpringBoard", "com.apple.backboardd", "com.apple.sharingd", "com.apple.mobile.installd", "com.apple.lsd"] {
+            #expect(!labels.contains(core), "\(core) must keep running")
+        }
+    }
+
+    @Test func theDefaultsTurnEveryGroupOffButStoreKitAndSafari() {
+        let off = Set(SlotsSimServices.defaultOff)
+        #expect(!off.contains("storekit") && !off.contains("safari"))
+        for group in SlotsSimServices.table where !group.keptByDefault {
+            #expect(off.contains(group.id))
+            for subgroup in group.subgroups { #expect(off.contains(subgroup.id)) }
+        }
+        #expect(SlotsSimServices.offNames(SlotsSimServices.defaultOff).count == 13)
+    }
+
+    @Test func aGroupOverrideCarriesItsSubgroupsAndASubgroupOverrideWins() {
+        let off = SlotsSimServices.offList(overrides: ["health": true, "health.home": false, "icloud.cloudkit": true, "nope": false])
+        #expect(!off.contains("health") && !off.contains("health.fitness"))
+        #expect(off.contains("health.home"))
+        #expect(off.contains("icloud") && off.contains("icloud.drive") && !off.contains("icloud.cloudkit"))
+        let kept = SlotsSimServices.offList(overrides: ["storekit": false])
+        #expect(kept.contains("storekit"))
+        // Table order, not the overrides' order.
+        #expect(off == SlotsSimServices.ids.filter(off.contains))
+    }
+
+    @Test func aLabelAKeptIdListsStaysEnabled() {
+        let defaults = SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
+        // In icloud and safari (kept): Safari bookmarks sync keeps running; in telemetry and storekit: AMS engagement.
+        #expect(!defaults.contains("com.apple.SafariBookmarksSyncAgent"))
+        #expect(!defaults.contains("com.apple.amsengagementd"))
+        #expect(defaults.contains("com.apple.cloudd") && defaults.contains("com.apple.chronod"))
+        // cloudd is CloudKit's and iCloud Drive's: keeping Drive keeps it.
+        let drive = SlotsSimServices.disabledLabels(off: SlotsSimServices.offList(overrides: ["icloud.drive": true]))
+        #expect(!drive.contains("com.apple.cloudd") && !drive.contains("com.apple.bird"))
+        #expect(drive.contains("com.apple.ckdiscretionaryd"))
+        // A newer writer's id is ignored.
+        #expect(SlotsSimServices.disabledLabels(off: ["future.thing"]).isEmpty)
+        #expect(defaults.isSubset(of: SlotsSimServices.allLabels))
+    }
+
+    @Test func theNoteNamesTheOffGroupsThenLoneSubgroups() throws {
+        let defaults = try #require(SlotsSimServices.note(off: SlotsSimServices.defaultOff))
+        #expect(defaults.hasPrefix("simulator slimmed: 13 groups off (widgets, siri, spotlight, icloud, pim, family,"))
+        #expect(defaults.hasSuffix("); keep one with simulator_services"))
+        #expect(SlotsSimServices.note(off: ["icloud.drive"]) == "simulator slimmed: 1 service group off (icloud.drive); keep one with simulator_services")
+        #expect(SlotsSimServices.note(off: ["pim", "pim.mail", "photos"]) == "simulator slimmed: 2 groups off (pim, photos); keep one with simulator_services")
+        #expect(SlotsSimServices.note(off: []) == nil)
+    }
+
+    // MARK: merge
+
+    @Test func theMergeKeepsEntriesItDoesNotOwn() {
+        let existing: [String: Any] = [
+            "com.apple.companionappd": false, // CoreSimulator's
+            "com.apple.cloudd": false, // someone enabled it: not ours to flip
+            "com.apple.chronod": true, // ours, now kept: removed
+            "com.example.other": true, // not in the table
+            "com.apple.weatherd": "junk", // not a bool: ours to set
+        ]
+        let result = SimServices.merged(existing, disabling: ["com.apple.cloudd", "com.apple.weatherd", "com.apple.bird"])
+        #expect(result["com.apple.companionappd"] as? Bool == false)
+        #expect(result["com.apple.cloudd"] as? Bool == false)
+        #expect(result["com.apple.chronod"] == nil)
+        #expect(result["com.example.other"] as? Bool == true)
+        #expect(result["com.apple.weatherd"] as? Bool == true && result["com.apple.bird"] as? Bool == true)
+    }
+
+    // MARK: writer
+
+    struct Roots {
+        let dir: URL
+        let paths: SimServices.Paths
+        static let udid = "1A2B3C4D-0000-4000-8000-00000000ABCD"
+
+        init() throws {
+            dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-services-\(UUID().uuidString)")
+            paths = SimServices.Paths(launchdRoot: dir.appending(path: "tmp"), devicesRoot: dir.appending(path: "devices"))
+            try FileManager.default.createDirectory(at: paths.launchdRoot, withIntermediateDirectories: true)
+        }
+
+        func setState(_ state: Int, udid: String = Roots.udid) throws {
+            let folder = paths.devicesRoot.appending(path: udid)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(fromPropertyList: ["state": state, "UDID": udid], format: .xml, options: 0)
+            try data.write(to: folder.appending(path: "device.plist"))
+        }
+
+        var file: URL { paths.disabledPlist(udid: Roots.udid) }
+
+        func read() throws -> [String: Any] {
+            try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as? [String: Any])
+        }
+
+        func remove() { try? FileManager.default.removeItem(at: dir) }
+    }
+
+    @Test func aShutDownDeviceGetsItsFileInANewPrivateFolder() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        #expect(SimServices.deviceState(udid: Roots.udid, paths: roots.paths) == .shutdown)
+        #expect(SimServices.write(udid: Roots.udid, off: SlotsSimServices.defaultOff, paths: roots.paths) == .written)
+        let written = try roots.read()
+        #expect(Set(written.keys) == SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff))
+        #expect(written.values.allSatisfy { $0 as? Bool == true })
+        var info = stat()
+        #expect(stat(roots.file.deletingLastPathComponent().path, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        // Again: nothing to change.
+        #expect(SimServices.write(udid: Roots.udid, off: SlotsSimServices.defaultOff, paths: roots.paths) == .unchanged)
+        // Fewer off: our now-kept labels go, nothing else.
+        #expect(SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) == .written)
+        #expect(Set(try roots.read().keys) == ["com.apple.PosterBoard", "com.apple.contacts.postersyncd"])
+        // Nothing off and no file: none is created.
+        roots.remove()
+        try FileManager.default.createDirectory(at: roots.paths.launchdRoot, withIntermediateDirectories: true)
+        try roots.setState(1)
+        #expect(SimServices.write(udid: Roots.udid, off: [], paths: roots.paths) == .unchanged)
+        #expect(!FileManager.default.fileExists(atPath: roots.file.path))
+    }
+
+    @Test func coreSimulatorsEntriesSurviveAWrite() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        try FileManager.default.createDirectory(at: roots.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let theirs = Dictionary(uniqueKeysWithValues: Self.coreSimulatorLabels.map { ($0, false) })
+        try PropertyListSerialization.data(fromPropertyList: theirs, format: .xml, options: 0).write(to: roots.file)
+        #expect(SimServices.write(udid: Roots.udid, off: SlotsSimServices.defaultOff, paths: roots.paths) == .written)
+        let written = try roots.read()
+        for label in Self.coreSimulatorLabels { #expect(written[label] as? Bool == false) }
+        #expect(written["com.apple.chronod"] as? Bool == true)
+    }
+
+    @Test func aBootedOrUnknownDeviceIsNotWritten() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        #expect(SimServices.deviceState(udid: Roots.udid, paths: roots.paths) == .unknown)
+        #expect(SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) == .notShutDown)
+        try roots.setState(3)
+        #expect(SimServices.deviceState(udid: Roots.udid, paths: roots.paths) == .booted)
+        #expect(SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) == .notShutDown)
+        try roots.setState(2)
+        #expect(SimServices.deviceState(udid: Roots.udid, paths: roots.paths) == .unknown)
+        #expect(!FileManager.default.fileExists(atPath: roots.file.path))
+    }
+
+    @Test(arguments: ["not a plist", #"<?xml version="1.0"?><plist version="1.0"><array><string>x</string></array></plist>"#, "big"])
+    func aHostileFileIsRebuilt(_ contents: String) throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        try FileManager.default.createDirectory(at: roots.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = contents == "big" ? Data(repeating: 0x41, count: 300 * 1024) : Data(contents.utf8)
+        try data.write(to: roots.file)
+        #expect(SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) == .written)
+        #expect(Set(try roots.read().keys) == ["com.apple.PosterBoard", "com.apple.contacts.postersyncd"])
+    }
+
+    @Test func aFolderThatIsNotOursOrABadUDIDIsRefused() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        let elsewhere = roots.dir.appending(path: "elsewhere")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: roots.file.deletingLastPathComponent(), withDestinationURL: elsewhere)
+        guard case .failed = SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) else {
+            Issue.record("a symlinked folder was written through")
+            return
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
+        #expect(SimServices.write(udid: "../../etc", off: ["widgets"], paths: roots.paths) == .notShutDown)
+        #expect(SimServices.deviceState(udid: "../../etc", paths: roots.paths) == .unknown)
+    }
+
+    @Test func aMissingLaunchdRootOrAnUnwritableFolderFailsTheWrite() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        let missing = SimServices.Paths(launchdRoot: roots.dir.appending(path: "no/such"), devicesRoot: roots.paths.devicesRoot)
+        guard case .failed(let why) = SimServices.write(udid: Roots.udid, off: ["widgets"], paths: missing) else {
+            Issue.record("wrote under a missing root")
+            return
+        }
+        #expect(why.hasPrefix("mkdir "))
+        let folder = roots.file.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        chmod(folder.path, 0o500)
+        defer { chmod(folder.path, 0o700) }
+        guard case .failed(let reason) = SimServices.write(udid: Roots.udid, off: ["widgets"], paths: roots.paths) else {
+            Issue.record("wrote into a read-only folder")
+            return
+        }
+        #expect(reason.hasPrefix("write "))
+    }
+
+    // MARK: services
+
+    func context(_ roots: Roots) -> SimAPI.Context {
+        SimAPI.Context(store: SlotStore(root: roots.dir.appending(path: "store")), xcrun: "/usr/bin/false", defaultPrefix: "ptr-", servicePaths: roots.paths)
+    }
+
+    @Test func servicesOfAnUnregisteredSimulatorIsAnError() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        guard case .failure(let error) = SimAPI.services(SimAPI.ServicesRequest(udid: Roots.udid), context: context(roots)) else {
+            Issue.record("an unregistered udid answered")
+            return
+        }
+        #expect(error.code == .failed && error.message.contains("is not registered"))
+    }
+
+    @Test func anUnwritableRegistryIsARegistryError() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        // The registry's lock path is a folder: no lock, no write.
+        try FileManager.default.createDirectory(at: roots.dir.appending(path: "store/.sims.lock"), withIntermediateDirectories: true)
+        let request = SimAPI.ServicesRequest(udid: Roots.udid, change: .set(["pim": true]))
+        guard case .failure(let error) = SimAPI.services(request, context: context(roots)) else {
+            Issue.record("set without a registry")
+            return
+        }
+        #expect(error.code == .registry)
+    }
+
+    // MARK: drift
+
+    @Test func printDisabledIsParsedAndComparedWithTheOffList() {
+        let text = """
+            \tdisabled services = {
+            \t\t"com.apple.companionappd" => enabled
+            \t\t"com.apple.PosterBoard" => disabled
+            \t\t"com.apple.chronod" => disabled
+            \t\tgarbage line
+            \t\t"com.apple.odd" => maybe
+            \t}
+            """
+        let reported = SimServices.parsePrintDisabled(text)
+        #expect(reported == ["com.apple.companionappd": false, "com.apple.PosterBoard": true, "com.apple.chronod": true])
+        #expect(SimServices.notApplied(off: ["widgets", "widgets.widgetkit"], reported: reported) == ["com.apple.contacts.postersyncd"])
+        #expect(SimServices.notApplied(off: [], reported: reported).isEmpty)
+    }
+
+    @Test func runtimeLabelsComeFromItsLaunchdJobsUnderEveryRoot() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        func job(_ root: String, _ kind: String, _ label: String) throws {
+            let folder = roots.dir.appending(path: "\(root)/System/Library/\(kind)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["Label": label], format: .xml, options: 0)
+                .write(to: folder.appending(path: "\(label).plist"))
+        }
+        try job("a", "LaunchDaemons", "com.apple.chronod")
+        try job("a", "LaunchAngels", "com.apple.PosterBoard")
+        try job("b", "LaunchAgents", "com.apple.cloudd.sync")
+        try Data("junk".utf8).write(to: roots.dir.appending(path: "a/System/Library/LaunchDaemons/bad.plist"))
+        let labels = try #require(SimServices.runtimeLabels(roots: [roots.dir.appending(path: "a").path, roots.dir.appending(path: "b").path]))
+        #expect(labels == ["com.apple.chronod", "com.apple.PosterBoard", "com.apple.cloudd.sync"])
+        let drift = SimServices.drift(runtimeLabels: labels)
+        #expect(!drift.contains("com.apple.chronod") && drift.contains("com.apple.bird"))
+        #expect(drift == drift.sorted() && drift.count == SlotsSimServices.allLabels.count - 3)
+        #expect(SimServices.runtimeLabels(roots: [roots.dir.appending(path: "missing").path]) == nil)
+    }
+
+    // MARK: registry
+
+    @Test func anOlderEntryWithoutTheFieldReadsAsTheDefaults() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let store = SlotStore(root: roots.dir.appending(path: "store"))
+        try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+        try Data("""
+            [{"udid":"OLD","worktree":"/w","registeredAt":"2026-01-01T00:00:00Z","name":"ptr-a"},
+             {"udid":"NEW","worktree":"/w","registeredAt":"2026-01-01T00:00:00Z","name":"ptr-b","servicesOff":["icloud"]}]
+            """.utf8).write(to: store.root.appending(path: "sims.json"))
+        let entries = try store.sims.entries()
+        #expect(entries.map(\.udid) == ["OLD", "NEW"])
+        #expect(entries[0].servicesOff == nil && SimServices.off(entries[0]) == SlotsSimServices.defaultOff)
+        #expect(entries[1].servicesOff == ["icloud"] && SimServices.off(entries[1]) == ["icloud"])
+    }
+
+    @Test func theOffListIsSetKeptAcrossARegisterAndCleared() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        #expect(try sims.setServices(udid: "U", off: ["pim"]) == false)
+        try sims.register(udid: "U", worktree: "/w", name: "ptr-a")
+        #expect(try sims.setServices(udid: "U", off: ["pim"]))
+        try sims.register(udid: "U", worktree: "/w", name: "ptr-a")
+        #expect(try sims.entries().first?.servicesOff == ["pim"])
+        try sims.setServices(udid: "U", off: nil)
+        #expect(try sims.entries().first?.servicesOff == nil)
+    }
+
+    @Test func driftIsRecordedOncePerRuntime() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let sims = SlotStore(root: roots.dir.appending(path: "store")).sims
+        #expect(sims.serviceDrift().isEmpty)
+        #expect(try sims.recordServiceDrift(runtime: "rt-27", missing: ["com.apple.x"]))
+        #expect(try sims.recordServiceDrift(runtime: "rt-27", missing: ["com.apple.y"]) == false)
+        #expect(try sims.recordServiceDrift(runtime: "rt-28", missing: []))
+        #expect(sims.serviceDrift() == ["rt-27": ["com.apple.x"], "rt-28": []])
+        // A hostile file reads as nothing recorded.
+        try Data("[1,2]".utf8).write(to: roots.dir.appending(path: "store/sim-services.json"))
+        #expect(sims.serviceDrift().isEmpty)
+    }
+}

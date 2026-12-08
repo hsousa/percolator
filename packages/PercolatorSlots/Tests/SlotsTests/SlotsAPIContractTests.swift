@@ -295,6 +295,10 @@ import Testing
         #expect(try SlotsAPI.line(SlotsSimChanges(deleted: ["A"], failed: [.init(udid: "B", message: "m")]))
             == #"{"api":1,"deleted":["A"],"failed":[{"message":"m","udid":"B"}],"kind":"simChanges","shutDown":[],"skipped":[],"touched":[]}"#)
         #expect(try SlotsAPI.line(SlotsSimImported(added: 2)) == #"{"added":2,"api":1,"kind":"simImport"}"#)
+        #expect(try SlotsAPI.line(SlotsSimServicesState(udid: "U", off: ["icloud"], isDefault: false, slimmed: true, written: true, unknownLabels: ["l"]))
+            == #"{"api":1,"isDefault":false,"kind":"simServices","off":["icloud"],"slimmed":true,"udid":"U","unknownLabels":["l"],"written":true}"#)
+        let slimmed = SlotsSimList.Sim(udid: "W", worktree: "/w", registeredAt: Self.at, servicesOff: ["pim"])
+        #expect(try SlotsAPI.line(SlotsSimList(sims: [slimmed], listed: false)).contains(#""servicesOff":["pim"]"#))
         #expect(try SlotsAPI.line(SlotsSimError(code: .ownedElsewhere, message: "m", udid: "U", owner: "/o"))
             == #"{"api":1,"code":"ownedElsewhere","kind":"error","message":"m","owner":"/o","udid":"U"}"#)
         let decoded = SlotsSimReply<SlotsSimList>.decode(Data(try SlotsAPI.line(list).utf8), kind: SlotsSimList.kind)
@@ -315,6 +319,11 @@ import Testing
         for bad in ["", "garbage", #"{"kind":"sims"}"#] { #expect(list(bad) == .malformed, Comment(rawValue: bad)) }
         let changes = SlotsSimReply<SlotsSimChanges>.decode(Data(#"{"api":1,"kind":"simChanges","deleted":["A",7],"failed":[{"udid":"B"},1]}"#.utf8), kind: SlotsSimChanges.kind)
         #expect(changes == .value(SlotsSimChanges(deleted: ["A"], failed: [.init(udid: "B", message: "")])))
+        let services = SlotsSimReply<SlotsSimServicesState>.decode(
+            Data(#"{"api":1,"kind":"simServices","udid":"U","off":["pim",2],"slimmed":"yes","notApplied":[1,"l"]}"#.utf8), kind: SlotsSimServicesState.kind)
+        #expect(services == .value(SlotsSimServicesState(udid: "U", off: ["pim"], isDefault: false, slimmed: false, notApplied: ["l"])))
+        guard case .value(let older) = list(#"{"api":1,"kind":"sims","sims":[{"udid":"U","servicesOff":"x"}]}"#) else { Issue.record("expected a list"); return }
+        #expect(older.sims.first?.servicesOff == nil)
     }
 
     @Test func theSimVerbsParse() throws {
@@ -334,6 +343,10 @@ import Testing
         #expect(try parse(["expire", "--json", "--delete-expired", "--retention-days", "0"])
             == .simExpire(SimAPI.ExpireRequest(retentionDays: 0, delete: .expired), api: nil))
         #expect(try parse(["import", "--json", "--from", "/s/v1", "--inside", "/a", "--inside", "/b"]) == .simImport(from: "/s/v1", inside: ["/a", "/b"], api: nil))
+        #expect(try parse(["services", "U", "--json", "--off", "icloud, pim", "--keep", "pim.mail", "--check"])
+            == .simServices(SimAPI.ServicesRequest(udid: "U", change: .set(["icloud": false, "pim": false, "pim.mail": true]), check: true), api: nil))
+        #expect(try parse(["services", "U", "--json", "--defaults", "--api", "1"]) == .simServices(SimAPI.ServicesRequest(udid: "U", change: .defaults), api: 1))
+        #expect(try parse(["services", "U", "--json"]) == .simServices(SimAPI.ServicesRequest(udid: "U"), api: nil))
         for bad: [String] in [
             ["list", "--api", "1"], ["list", "--retention-days", "-1"], ["list", "--registry"], ["list", "--prefix", "ptr-"],
             ["list", "--retention-days", "3"], ["ensure", "--private"], ["ensure", "--json", "--private", "--name", "n"],
@@ -341,6 +354,8 @@ import Testing
             ["delete", "--udid", "A"], ["delete", "--json"], ["delete", "--json", "--gone", "--udid", "A"], ["delete", "--json", "--inside", ""],
             ["expire", "--delete-expired"], ["expire", "--json", "--delete", "A", "--delete-expired"], ["import", "--json", "--inside", "/a"],
             ["import", "--json", "--from", "/s"], ["import", "--from", "/s", "--inside", "/a"],
+            ["services", "--json"], ["services", "U"], ["services", "U", "--json", "--off", "nope"], ["services", "U", "--json", "--x"],
+            ["services", "U", "--json", "--defaults", "--off", "pim"],
         ] {
             #expect(throws: UsageError.self, Comment(rawValue: bad.joined(separator: " "))) { try parse(bad) }
         }

@@ -54,11 +54,14 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
         public var gone: Bool
         /// Private (name starts with the `--prefix`), shut down or unlisted, untouched past the retention.
         public var expired: Bool
+        /// Private: the off ids of its slimmed services (`SlotsSimServices`, ADR 0045); nil = not private (never
+        /// slimmed) or an older xcslot.
+        public var servicesOff: [String]?
 
         public init(
             udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil,
             runtimeMissing: Bool? = nil, state: String? = nil, directory: String? = nil, leased: Bool? = nil, gone: Bool = false,
-            expired: Bool = false
+            expired: Bool = false, servicesOff: [String]? = nil
         ) {
             self.udid = udid
             self.worktree = worktree
@@ -71,10 +74,11 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
             self.leased = leased
             self.gone = gone
             self.expired = expired
+            self.servicesOff = servicesOff
         }
 
         enum CodingKeys: String, CodingKey {
-            case udid, worktree, registeredAt, name, lastUsed, runtimeMissing, state, directory, leased, gone, expired
+            case udid, worktree, registeredAt, name, lastUsed, runtimeMissing, state, directory, leased, gone, expired, servicesOff
         }
 
         public init(from decoder: any Decoder) throws {
@@ -90,6 +94,7 @@ public struct SlotsSimList: Codable, Sendable, Equatable {
             leased = try? c.decodeIfPresent(Bool.self, forKey: .leased)
             gone = (try? c.decodeIfPresent(Bool.self, forKey: .gone)) ?? false
             expired = (try? c.decodeIfPresent(Bool.self, forKey: .expired)) ?? false
+            servicesOff = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .servicesOff))?.values
         }
     }
 }

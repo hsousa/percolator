@@ -40,6 +40,8 @@ struct TestSplitCommand {
         let status = run(test, pool: PoolConfig.testsPool, weight: "1")
         // A failed run, not a signal (128+n), may mean a reused simulator lost its runtime (#1030).
         if status > 0, status < 128 { SimIsolation.checkAfterFailure(rewrite.unchecked, environment: environment) }
+        // The test step booted what the split slimmed (#1321): its inner run sees an `id=` and checks nothing.
+        SimIsolation.checkAfterBoot(rewrite.slimmed, environment: environment)
         return status
     }
 }

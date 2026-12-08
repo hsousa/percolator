@@ -21,12 +21,12 @@ struct CodexProvider: AgentProvider {
 
     var id: ProviderID { .codex }
 
-    /// A `fileChange` item's `changes[].path`; an `imageView` item's `path`; a percolator `workspace_open kind:file`
-    /// `mcpToolCall`'s `path` (#478) (ADR 0004).
+    /// A `fileChange` item's `changes[].path`; an `imageView` item's `path` and an `imageGeneration` item's saved
+    /// file; a percolator `workspace_open kind:file` `mcpToolCall`'s `path` (#478) (ADR 0004).
     func touchedPaths(in use: ToolUse) -> [String] {
         switch use.name {
         case "fileChange": (use.input["changes"]?.arrayValue ?? []).compactMap { $0["path"]?.stringValue }
-        case "imageView": use.input["path"]?.stringValue.map { [$0] } ?? []
+        case "imageView", "imageGeneration": use.input["path"]?.stringValue.map { [$0] } ?? []
         case "mcpToolCall":
             McpServerLaunch.openedFile(
                 server: use.input["server"]?.stringValue ?? "", tool: use.input["tool"]?.stringValue ?? "", arguments: use.input["arguments"]

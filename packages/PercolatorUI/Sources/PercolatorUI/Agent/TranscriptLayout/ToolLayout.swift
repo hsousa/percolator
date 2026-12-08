@@ -11,8 +11,8 @@ struct PictureSlot: Equatable, Sendable {
     let picture: ToolResultImage
     /// `ToolResultPictures`' cache slot: `<tool call>|<index in the result>`.
     let slot: String
-    /// The call's `file_path` (a Read of an image): the viewer's Open in sidebar.
-    let path: String?
+    /// What the viewer shows (`ToolFile.viewerSource`).
+    let source: ImageViewerItem.Source
     /// `tool-picture-<tool>-<n>`.
     let id: String
 }
@@ -42,7 +42,56 @@ enum ToolLayout {
         if ToolSummary.isSubagent(tool.name) {
             return subagent(tool, version: version, context: context, pieces: pieces, markdown: markdown)
         }
+        if showsGeneratedImage(tool) {
+            return generatedImage(tool, version: version, context: context)
+        }
         return line(tool, version: version, context: context)
+    }
+
+    // MARK: Generated image
+
+    /// A generation under way or with a picture (#1310); one that failed or never finished is a plain line.
+    static func showsGeneratedImage(_ tool: ToolRow) -> Bool {
+        guard tool.kind == .imageGeneration, tool.denial == nil else { return false }
+        return tool.isRunning || tool.result?.images?.isEmpty == false
+    }
+
+    /// The header over the picture, never folded away; while it generates, a bubbling placeholder in its place. The
+    /// prompt folds under the picture, closed.
+    private static func generatedImage(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        let inset = TranscriptRowInsets.compact
+        let header = Header.tool(ToolSummary(tool), tool: tool, context: context)
+        var build = Build(top: inset)
+        build.add(header.piece, at: CGPoint(x: 0, y: inset))
+        let headerRect = CGRect(x: 0, y: inset, width: context.width, height: header.height)
+        var y = headerRect.maxY + Double(Spacing.s)
+        var promptStart: Double?
+        if let result = tool.result {
+            let body = Body(tool: tool, context: context)
+            y = body.addPictures(of: result, from: y, into: &build)
+            if ToolSummary.isExpandable(tool) {
+                promptStart = y
+                y = body.output(result, top: y + Double(Spacing.s), into: &build)
+            }
+        } else {
+            let side = min(context.width, ToolBodyMetrics.maxContentHeight)
+            let mark = ToolBodyMetrics.placeholderMarkSize
+            build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: side, height: side), radius: cornerRadius,
+                                         kind: .fill(.quaternaryHalf)))
+            build.add(PieceLayout(texts: [], quoteBar: nil, height: mark,
+                                  decorations: [.bubbles(CGRect(x: 0, y: 0, width: mark, height: mark))]),
+                      at: CGPoint(x: (side - mark) / 2, y: y + (side - mark) / 2))
+            y += side
+        }
+        if let promptStart {
+            build.folds.insert(Fold(key: tool.id, expandsByDefault: false, start: promptStart, end: y, toggle: headerRect,
+                                    chevron: header.chevron.offsetBy(dx: 0, dy: inset)), at: 0)
+            build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: headerRect, text: header.label,
+                                                  kind: .toggle, key: tool.id), at: 0)
+        } else {
+            build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: headerRect, text: header.label), at: 0)
+        }
+        return build.row(id: tool.id, version: version, context: context, height: y + inset)
     }
 
     // MARK: Tool group
@@ -583,16 +632,9 @@ enum ToolLayout {
                     y += layout.height
                 }
             } else if let result = tool.result {
-                for slot in pictures(of: result, width: context.width) {
+                if !pictures(of: result, width: context.width).isEmpty {
                     next()
-                    let rect = slot.rect.offsetBy(dx: 0, dy: y)
-                    build.add(PieceLayout(texts: [], quoteBar: nil, height: slot.rect.height, decorations: [.picture(slot)]),
-                              at: CGPoint(x: 0, y: y))
-                    build.regions.append(context.linkingFiles
-                        ? AccessibleRegion(id: slot.id, rect: rect, text: String(localized: "Open Picture", bundle: .module),
-                                           kind: .picture(slot))
-                        : AccessibleRegion(id: nil, rect: rect, text: String(localized: "Screenshot", bundle: .module)))
-                    y += slot.rect.height
+                    y = addPictures(of: result, from: y, into: &build)
                 }
                 // A result repeating the denial's detail (#834) shows only above, in the denial.
                 if !tool.resultRepeatsDenial {
@@ -616,8 +658,25 @@ enum ToolLayout {
             build.y = first ? top - Double(Spacing.s) : y
         }
 
+        /// The result's pictures from `top`, `Spacing.s` apart; returns the bottom.
+        func addPictures(of result: ToolResult, from top: Double, into build: inout Build) -> Double {
+            var y = top
+            for (index, slot) in pictures(of: result, width: context.width).enumerated() {
+                if index > 0 { y += Double(Spacing.s) }
+                let rect = slot.rect.offsetBy(dx: 0, dy: y)
+                build.add(PieceLayout(texts: [], quoteBar: nil, height: slot.rect.height, decorations: [.picture(slot)]),
+                          at: CGPoint(x: 0, y: y))
+                build.regions.append(context.linkingFiles
+                    ? AccessibleRegion(id: slot.id, rect: rect, text: String(localized: "Open Picture", bundle: .module),
+                                       kind: .picture(slot))
+                    : AccessibleRegion(id: nil, rect: rect, text: String(localized: "Screenshot", bundle: .module)))
+                y += slot.rect.height
+            }
+            return y
+        }
+
         /// The result's text (clamped) and its "Output truncated" note from `top`; returns the bottom.
-        private func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
+        func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
             let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
             let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width, lineSpacing: 0)
             var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
@@ -648,7 +707,7 @@ enum ToolLayout {
                 let scale = min(width / size.width, ToolBodyMetrics.maxContentHeight / size.height)
                 let fitted = CGSize(width: size.width * scale, height: size.height * scale)
                 slots.append(PictureSlot(rect: CGRect(origin: .zero, size: fitted), picture: picture,
-                                         slot: "\(result.toolUseID)|\(index)", path: ToolFile.path(of: tool),
+                                         slot: "\(result.toolUseID)|\(index)", source: ToolFile.viewerSource(of: tool, data: picture.data),
                                          id: "tool-picture-\(tool.id)-\(slots.count)"))
             }
             return slots
@@ -822,6 +881,12 @@ enum DiffLayout {
 enum ToolFile {
     static func path(of tool: ToolRow) -> String? {
         ToolInput.path(tool.input)
+    }
+
+    /// What a click on a result picture shows: the thumbnail's bytes, but a generated image's saved original (#1310).
+    static func viewerSource(of tool: ToolRow, data: Data) -> ImageViewerItem.Source {
+        if tool.kind == .imageGeneration, let path = path(of: tool) { return .saved(path: path, thumbnail: data) }
+        return .picture(data, path: path(of: tool))
     }
 
     static func fileExtension(of tool: ToolRow) -> String? {

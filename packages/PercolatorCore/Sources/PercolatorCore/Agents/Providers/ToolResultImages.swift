@@ -3,8 +3,8 @@ import Foundation
 import ImageIO
 import PercolatorProtocol
 
-/// Claude `tool_result` image blocks (#318) as `ToolResult.images`: each base64 block (`source.type == "base64"`, ≤
-/// `maxSourceBytes` decoded) becomes a JPEG thumbnail, long edge ≤ `ToolResultImage.maxLongEdge` (never enlarged), kept
+/// Pictures as `ToolResult.images`, for every provider: each of Claude's `tool_result` base64 blocks (#318,
+/// `source.type == "base64"`) and Codex's generated image (#1310), ≤ `maxSourceBytes` decoded, becomes a JPEG thumbnail, long edge ≤ `ToolResultImage.maxLongEdge` (never enlarged), kept
 /// when ≤ `ToolResultImage.maxBytes`; at most `maxCount`. Undecodable, non-image or URL blocks are skipped. Declared size > `maxPixels`/`maxDimension` is skipped undecoded. Pure (ImageIO
 /// only), so live and rebuilt transcripts agree.
 enum ToolResultImages {
@@ -30,8 +30,21 @@ enum ToolResultImages {
 
     /// The thumbnail of one `image` block, nil when it can't be shown (not base64, too big, undecodable).
     static func thumbnail(ofBlock block: JSONValue) -> ToolResultImage? {
-        guard block["source"]?["type"]?.stringValue == "base64", let base64 = block["source"]?["data"]?.stringValue,
-              base64.utf8.count <= maxSourceBytes / 3 * 4 + 4, let data = Data(base64Encoded: base64) else { return nil }
+        guard block["source"]?["type"]?.stringValue == "base64", let base64 = block["source"]?["data"]?.stringValue else { return nil }
+        return thumbnail(base64: base64)
+    }
+
+    static func thumbnail(base64: String) -> ToolResultImage? {
+        guard base64.utf8.count <= maxSourceBytes / 3 * 4 + 4, let data = Data(base64Encoded: base64) else { return nil }
+        return thumbnail(data)
+    }
+
+    /// The picture in the file at `path`: only an absolute path to a regular file (never a link, pipe or device) of at
+    /// most `maxSourceBytes`.
+    static func thumbnail(atPath path: String) -> ToolResultImage? {
+        guard path.hasPrefix("/"), let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              attributes[.type] as? FileAttributeType == .typeRegular, let size = attributes[.size] as? Int, size <= maxSourceBytes,
+              let data = FileManager.default.contents(atPath: path) else { return nil }
         return thumbnail(data)
     }
 

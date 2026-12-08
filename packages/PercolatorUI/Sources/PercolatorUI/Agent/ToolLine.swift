@@ -44,7 +44,21 @@ public struct ToolLine: View {
                     .accessibilityIdentifier("tool-line-\(tool.id)")
             }
             if let job = tool.job { jobLine(job) }
-            if expandable && expanded { ToolBody(tool: tool) }
+            if ToolLayout.showsGeneratedImage(tool) { generatedImage }
+            if expandable && expanded { ToolBody(tool: tool, showsPictures: !ToolLayout.showsGeneratedImage(tool)) }
+        }
+    }
+
+    /// `ToolLayout`'s generated image (#1310), outside the fold: the pictures, or the placeholder while it generates.
+    @ViewBuilder private var generatedImage: some View {
+        if let result = tool.result {
+            ToolPictures(tool: tool, result: result)
+        } else {
+            BubbleMarkView(color: .brand)
+                .frame(width: ToolBodyMetrics.placeholderMarkSize, height: ToolBodyMetrics.placeholderMarkSize)
+                .frame(width: ToolBodyMetrics.maxContentHeight, height: ToolBodyMetrics.maxContentHeight)
+                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: ToolLayout.cornerRadius))
+                .accessibilityHidden(true)
         }
     }
 
@@ -121,12 +135,15 @@ public struct ToolLine: View {
 enum ToolBodyMetrics {
     /// Tallest a result picture or the result text may draw, points.
     static let maxContentHeight = 240.0
+    /// The bubbles in an image's placeholder (#1310).
+    static let placeholderMarkSize = 48.0
 }
 
 /// What a tool shows when expanded.
 struct ToolBody: View {
     let tool: ToolRow
-    @Environment(\.transcriptFiles) private var files
+    /// False where the row already shows them (a generated image).
+    var showsPictures = true
 
     var body: some View {
         if let denial = tool.denial {
@@ -136,10 +153,7 @@ struct ToolBody: View {
         if let diff = EditDiff.lines(for: tool) {
             InlineDiffView(lines: diff, language: Languages.canonical(ToolFile.fileExtension(of: tool)))
         } else if let result = tool.result {
-            let pictures = ToolResultPictures.pictures(of: result)
-            ForEach(pictures.indices, id: \.self) { index in
-                picture(pictures[index].image, data: pictures[index].data, index: index)
-            }
+            if showsPictures { ToolPictures(tool: tool, result: result) }
             if !tool.resultRepeatsDenial {
                 ScrollView(.vertical) {
                     Text(verbatim: result.content).font(TranscriptType.code).textSelection(.enabled)
@@ -154,15 +168,30 @@ struct ToolBody: View {
         }
     }
 
-    /// A result picture; with the host's `transcriptFiles` a click opens the viewer (#477), with the call's `file_path` (a
-    /// Read of an image) for Open in sidebar.
+}
+
+/// A result's pictures.
+struct ToolPictures: View {
+    let tool: ToolRow
+    let result: ToolResult
+    @Environment(\.transcriptFiles) private var files
+
+    var body: some View {
+        let pictures = ToolResultPictures.pictures(of: result)
+        ForEach(pictures.indices, id: \.self) { index in
+            picture(pictures[index].image, data: pictures[index].data, index: index)
+        }
+    }
+
+    /// A result picture; with the host's `transcriptFiles` a click opens the viewer (#477), with the call's file (a Read of
+    /// an image, a generated image) for Open in sidebar.
     @ViewBuilder private func picture(_ image: CGImage, data: Data, index: Int) -> some View {
         let drawn = Image(image, scale: 2, label: Text("Screenshot", bundle: .module))
             .resizable()
             .scaledToFit()
             .frame(maxWidth: .infinity, maxHeight: ToolBodyMetrics.maxContentHeight, alignment: .leading)
         if let files {
-            Button { files.view(.picture(data, path: ToolFile.path(of: tool))) } label: { drawn.contentShape(Rectangle()) }
+            Button { files.view(ToolFile.viewerSource(of: tool, data: data)) } label: { drawn.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .help(Text("Open Picture", bundle: .module))
                 .accessibilityLabel(Text("Open Picture", bundle: .module))

@@ -157,6 +157,8 @@ import Testing
         ]))
         #expect(codex.touchedPaths(in: change) == ["/tmp/a.swift", "/tmp/b.md"])
         #expect(codex.touchedPaths(in: ToolUse(id: "v", name: "imageView", input: .object(["path": .string("/tmp/s.png")]))) == ["/tmp/s.png"])
+        #expect(codex.touchedPaths(in: ToolUse(id: "g", name: "imageGeneration", input: .object(["path": .string("/tmp/g.png")]))) == ["/tmp/g.png"])
+        #expect(codex.touchedPaths(in: ToolUse(id: "n", name: "imageGeneration", input: .object(["revisedPrompt": .string("/tmp/no.png")]))).isEmpty)
         #expect(codex.touchedPaths(in: ToolUse(id: "c", name: "commandExecution", input: .object(["command": .string("ls /tmp")]))).isEmpty)
     }
 

@@ -269,7 +269,7 @@ import UniformTypeIdentifiers
         #expect(slots.map { $0.rect.size } == [CGSize(width: 480, height: 240), CGSize(width: 60, height: 240)])
         #expect(slots.map { $0.slot } == ["u|0", "u|2"])
         #expect(slots.map { $0.id } == ["tool-picture-u-0", "tool-picture-u-1"])
-        #expect(slots.allSatisfy { $0.path == "/s.png" })
+        #expect(slots.allSatisfy { $0.source == .picture($0.picture.data, path: "/s.png") })
         let buttons = row.regions.filter { if case .picture = $0.kind { true } else { false } }
         #expect(buttons.map { $0.id } == ["tool-picture-u-0", "tool-picture-u-1"])
         #expect(buttons.allSatisfy { $0.text == "Open Picture" })

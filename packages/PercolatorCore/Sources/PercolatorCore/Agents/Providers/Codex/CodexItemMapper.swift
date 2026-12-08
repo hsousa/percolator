@@ -6,11 +6,11 @@ import PercolatorProtocol
 ///
 /// Each item is an assistant message of its own, under the item's id: an `agentMessage` is a text block, a `reasoning`
 /// item a thinking block, and every other type a tool row whose tool use and result share that id. Tool rows are named
-/// after the item type (`commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`, `imageView`; `ToolSummary` knows
-/// them); a type this build doesn't know becomes a generic row under its own type name, never a dropped item.
+/// after the item type (`commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`, `imageView`,
+/// `imageGeneration`; `ToolSummary` knows them); a type this build doesn't know becomes a generic row under its own type name, never a dropped item.
 enum CodexItemMapper {
     /// The item types that are tool calls with a known shape.
-    static let toolTypes: Set<String> = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView"]
+    static let toolTypes: Set<String> = ["commandExecution", "fileChange", "mcpToolCall", "webSearch", "imageView", "imageGeneration"]
     /// The item types that are conversation text, not tool rows.
     static let textTypes: Set<String> = ["agentMessage", "reasoning", "userMessage"]
 
@@ -96,6 +96,10 @@ enum CodexItemMapper {
             copy("query", "action")
         case "imageView":
             copy("path")
+        case "imageGeneration":
+            // Never `result` (the picture's base64): it becomes the result's thumbnail.
+            copy("revisedPrompt")
+            if let path = item["savedPath"]?.stringValue { input["path"] = .string(path) }
         default:
             // A type this build doesn't know: everything but the bookkeeping, so the row still says something.
             for (key, value) in item.objectValue ?? [:] where !["id", "type", "status"].contains(key) && value != .null {
@@ -122,6 +126,7 @@ enum CodexItemMapper {
         let failed = status == "failed" || status == "declined"
         var content: String
         var isError = failed
+        var images: [ToolResultImage]?
         switch name {
         case "commandExecution":
             content = item["aggregatedOutput"]?.stringValue ?? ""
@@ -150,10 +155,33 @@ enum CodexItemMapper {
             content = item["query"]?.stringValue ?? ""
         case "imageView":
             content = item["path"]?.stringValue ?? ""
+        case "imageGeneration":
+            if let message = generationFailure(item) {
+                isError = true
+                content = message
+            } else {
+                images = generatedImage(item).map { [$0] }
+                let prompt = item["revisedPrompt"]?.stringValue ?? ""
+                content = [prompt, images == nil ? "[image not shown]" : ""].filter { !$0.isEmpty }.joined(separator: "\n")
+            }
         default:
             content = status ?? ""
         }
-        return ProviderText.toolResult(toolUseID: id, content: content, isError: isError)
+        return ProviderText.toolResult(toolUseID: id, content: content, isError: isError, images: images)
+    }
+
+    /// Why an `imageGeneration` item made no picture; nil when it didn't fail.
+    private static func generationFailure(_ item: JSONValue) -> String? {
+        if let type = item["failure"]?["type"]?.stringValue {
+            return type == "usageLimitExceeded" ? "Image generation usage limit reached" : "Image generation failed (\(type))"
+        }
+        return item["status"]?.stringValue == "failed" ? "Image generation failed" : nil
+    }
+
+    /// An `imageGeneration` item's picture: its inline `result`, else the file at `savedPath`.
+    private static func generatedImage(_ item: JSONValue) -> ToolResultImage? {
+        item["result"]?.stringValue.flatMap(ToolResultImages.thumbnail(base64:))
+            ?? item["savedPath"]?.stringValue.flatMap(ToolResultImages.thumbnail(atPath:))
     }
 
     /// A completed tool item's row: its use (stamped `sentAt`) and its result. nil for a text item.

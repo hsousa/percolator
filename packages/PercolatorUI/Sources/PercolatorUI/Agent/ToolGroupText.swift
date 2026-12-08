@@ -45,6 +45,8 @@ public enum ToolGroupText {
         case .grep?, .glob?, .webSearch?: return .search
         case .webFetch?: return .fetch
         case .imageView?: return .image
+        // Never in a group (`TranscriptBuilder.joinsRun`).
+        case .imageGeneration?: return .other
         case nil: break
         }
         switch tool.name {

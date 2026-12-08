@@ -15,7 +15,7 @@ public struct ToolSummary: Equatable, Sendable {
     /// An edit's line counts when `trailing` is its "+N −M" (drawn green/red); nil otherwise.
     public let changes: ChangeCounts?
     public let status: Status
-    /// The row opens without a click: a denial or a screenshot. Never an edit: its diff opens on demand.
+    /// The row opens without a click: a denial, a screenshot or a generated image. Never an edit: its diff opens on demand.
     public let expandsByDefault: Bool
 
     public struct ChangeCounts: Equatable, Sendable {
@@ -88,6 +88,9 @@ public struct ToolSummary: Equatable, Sendable {
         case .imageView?:
             symbol = "photo"
             title = "View \(Self.fileName(.string(ToolInput.path(input) ?? "")))"
+        case .imageGeneration?:
+            symbol = "photo"
+            (title, trailing) = Self.imageGenerationSummary(tool)
         case .fileChange?:
             (symbol, title, trailing, changeCounts) = Self.fileChangeSummary(tool)
         case nil:
@@ -97,7 +100,7 @@ public struct ToolSummary: Equatable, Sendable {
         self.title = title
         self.lead = Self.lead(of: tool, title: title)
         // An abandoned call may never have acted: no result words from its input either.
-        (self.trailing, expandsByDefault) = (notRun ?? (tool.isAbandoned ? nil : trailing), notRun != nil)
+        (self.trailing, expandsByDefault) = (notRun ?? (tool.isAbandoned ? nil : trailing), Self.opensExpanded(tool))
         self.changes = notRun == nil && !tool.isAbandoned ? changeCounts : nil
     }
 
@@ -172,6 +175,15 @@ public struct ToolSummary: Equatable, Sendable {
         return (symbol, title, trailing, changeCounts)
     }
 
+    /// A generated image's title, and "failed" when there is none (#1310).
+    private static func imageGenerationSummary(_ tool: ToolRow) -> (String, String?) {
+        if tool.isRunning { return (String(localized: "Generating an image", bundle: #bundle), nil) }
+        if tool.result?.isError == false { return (String(localized: "Generated an image", bundle: #bundle), nil) }
+        // Failed, or it never finished.
+        let trailing = tool.result == nil ? nil : String(localized: "failed", bundle: #bundle)
+        return (String(localized: "Image generation", bundle: #bundle), trailing)
+    }
+
     /// An edit's trailing: "failed", else "+N −M" with its counts (drawn green/red).
     private static func counted(added: Int, removed: Int, failed: Bool) -> (String, ChangeCounts?) {
         if failed { return (String(localized: "failed", bundle: #bundle), nil) }
@@ -190,7 +202,7 @@ public struct ToolSummary: Equatable, Sendable {
         case .applyPatch?: ["Edit"]
         case .webSearch?: ["Web search"]
         case .imageView?: ["View"]
-        case .command?, nil: []
+        case .command?, .imageGeneration?, nil: []
         }
         return verbs.first { title.hasPrefix($0 + " ") }
     }
@@ -200,6 +212,8 @@ public struct ToolSummary: Equatable, Sendable {
     /// error shows. A row that can't expand draws no chevron and isn't a button (#857).
     static func isExpandable(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
+        // A generated image shows outside the fold (#1310): only its prompt or error folds.
+        if tool.kind == .imageGeneration { return tool.result?.content.isEmpty == false }
         if TodoState.toolNames.contains(tool.name) { return tool.result?.isError == true }
         if EditDiff.lines(for: tool) != nil || !UnifiedDiff.blocks(for: tool).isEmpty { return true }
         guard let result = tool.result else { return tool.input != .null }
@@ -211,7 +225,8 @@ public struct ToolSummary: Equatable, Sendable {
     /// (`ToolLayout`).
     static func opensExpanded(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
-        return percolatorTool(tool) == .browserScreenshot && tool.result?.images?.isEmpty == false
+        guard tool.result?.images?.isEmpty == false else { return false }
+        return percolatorTool(tool) == .browserScreenshot
     }
 
     /// A model-supplied value as one title line: control characters, line breaks and bidirectional overrides become

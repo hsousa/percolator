@@ -397,7 +397,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                     switch decoration {
                     case .picture(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
                         let frame = contentView.convert(slot.rect.offsetBy(dx: origin.x, dy: origin.y), to: nil)
-                        files.view(.picture(slot.picture.data, path: slot.path), from: frame)
+                        files.view(slot.source, from: frame)
                         return true
                     case .image(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
                         guard let path = slot.path, thumbnails[path]?.isImage == true else { continue }
@@ -615,7 +615,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                 element.accessibilityTraits = .button
                 element.accessibilityLabel = text
                 element.accessibilityValue = nil
-                element.viewerSource = .picture(slot.picture.data, path: slot.path)
+                element.viewerSource = slot.source
             case .image(let slot):
                 guard let image = InlineImageAccessibility(slot: slot, thumbnail: thumbnails[slot.path ?? ""]) else { continue }
                 element.accessibilityIdentifier = image.id

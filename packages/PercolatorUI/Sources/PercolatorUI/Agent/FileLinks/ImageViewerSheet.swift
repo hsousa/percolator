@@ -163,20 +163,14 @@ public struct ImageViewerSheet: View {
     }
 
     private func load() async {
-        switch item.source {
-        case let .picture(data, _):
+        do {
+            let data = try await item.source.data { try await files.read($0) }
+            guard !Task.isCancelled else { return }
             state = .loaded(data, pixels: ImageViewerLayout.pixelSize(of: data))
             await writeShared(data)
-        case .file(let path):
-            do {
-                let data = try await files.read(path)
-                guard !Task.isCancelled else { return }
-                state = .loaded(data, pixels: ImageViewerLayout.pixelSize(of: data))
-                await writeShared(data)
-            } catch {
-                guard !Task.isCancelled else { return }
-                state = .failed(ErrorMessage.text(for: error))
-            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            state = .failed(ErrorMessage.text(for: error))
         }
     }
 }

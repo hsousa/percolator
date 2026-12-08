@@ -79,11 +79,23 @@ import SwiftUI
 
 /// What the viewer sheet shows.
 public struct ImageViewerItem: Identifiable, Equatable {
-    public enum Source: Equatable {
+    public enum Source: Equatable, Sendable {
         /// A file read through the daemon when the sheet opens (an inline image).
         case file(String)
         /// Bytes already here (a tool result's picture), with the file it came from when known.
         case picture(Data, path: String?)
+        /// A file read like `file`, with the row's thumbnail for when it can't be (a generated image's original, #1310).
+        case saved(path: String, thumbnail: Data)
+
+        /// The bytes the viewer shows.
+        nonisolated(nonsending) func data(read: nonisolated(nonsending) (String) async throws -> Data) async throws -> Data {
+            switch self {
+            case .picture(let data, _): return data
+            case .file(let path): return try await read(path)
+            case .saved(let path, let thumbnail):
+                do { return try await read(path) } catch { return thumbnail }
+            }
+        }
     }
 
     public let id = UUID()
@@ -110,6 +122,7 @@ public struct ImageViewerItem: Identifiable, Equatable {
         switch source {
         case .file(let path): path
         case .picture(_, let path): path
+        case .saved(let path, _): path
         }
     }
 

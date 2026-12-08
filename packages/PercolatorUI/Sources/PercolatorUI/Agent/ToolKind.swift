@@ -4,7 +4,7 @@ import PercolatorProtocol
 /// item types (`commandExecution`, `fileChange`). Names match ignoring case, `_` and `-`. One mapping for the summary
 /// row, the spoken row and the groups (#580/#845); a name nobody knows is nil and keeps the generic tile.
 enum ToolKind: Equatable, Sendable {
-    case command, read, edit, multiEdit, write, grep, glob, webSearch, webFetch, applyPatch, fileChange, imageView
+    case command, read, edit, multiEdit, write, grep, glob, webSearch, webFetch, applyPatch, fileChange, imageView, imageGeneration
 
     init?(name: String) {
         let key = String(name.lowercased().filter { $0 != "_" && $0 != "-" })
@@ -21,6 +21,7 @@ enum ToolKind: Equatable, Sendable {
         case "applypatch": self = .applyPatch
         case "filechange": self = .fileChange
         case "imageview": self = .imageView
+        case "imagegeneration": self = .imageGeneration
         default: return nil
         }
     }

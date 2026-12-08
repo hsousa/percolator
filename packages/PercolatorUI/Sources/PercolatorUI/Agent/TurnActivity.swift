@@ -112,7 +112,8 @@ enum TurnActivityRules {
 
     /// From the top-level rows of the turn in flight, which begins after the latest prompt or the latest turn end (a
     /// turn a background task woke has no prompt; a tool an interrupted turn left without a result is not running):
-    /// nil while any of its calls runs (#1100: the call's row says it), else the block it is streaming (lines only
+    /// nil while any of its calls runs (#1100: the call's row says it; an image generation, long and silent, keeps it,
+    /// #1310), else the block it is streaming (lines only
     /// shown, notices, don't end the stream). `streamingEmptyThought`: the streaming block is a thought with no text,
     /// which has no row (#578).
     static func status<Rows: BidirectionalCollection<TranscriptRow>>(
@@ -120,7 +121,7 @@ enum TurnActivityRules {
     ) -> TurnActivity.Status? {
         let turn = inFlight(rows)
         // A group's members (#580) run like the calls they are.
-        if turn.contains(where: { $0.toolRows.contains(where: \.isRunning) }) { return nil }
+        if turn.contains(where: { $0.toolRows.contains { $0.isRunning && $0.kind != .imageGeneration } }) { return nil }
         if streamingEmptyThought { return .thinking }
         let last = turn.last {
             switch $0 {

@@ -297,6 +297,7 @@ import Testing
         "mcpToolCall": [["server"], ["tool"], ["arguments"], ["status"], ["result", "content"], ["error", "message"]],
         "webSearch": [["query"], ["action"]],
         "imageView": [["path"]],
+        "imageGeneration": [["savedPath"], ["revisedPrompt"], ["result"], ["status"], ["failure", "type"]],
     ]
 
     @Test func everyFieldReadIsInTheSchema() throws {

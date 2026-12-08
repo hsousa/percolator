@@ -144,10 +144,11 @@ public enum TranscriptBuilder {
     }
 
     /// A row a run of the agent's work can take in (#1291): any call (edits and subagents too) and a thought. Only an
-    /// answered question keeps its card (by name, so a question's answer landing never moves it in or out of a run).
+    /// answered question keeps its card and a generated image its picture (#1310): by name, so a result landing never
+    /// moves a row in or out of a run.
     static func joinsRun(_ row: TranscriptRow) -> Bool {
         switch row {
-        case .tool(let tool): tool.name != AnsweredQuestions.toolName
+        case .tool(let tool): tool.name != AnsweredQuestions.toolName && tool.kind != .imageGeneration
         case .thinking: true
         default: false
         }

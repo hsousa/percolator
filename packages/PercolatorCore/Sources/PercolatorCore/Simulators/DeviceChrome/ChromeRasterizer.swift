@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import PercolatorProtocol
 import UniformTypeIdentifiers
 
 /// What a device frame image is drawn from (#351). Points, top-left origin; the PNG is `ChromeRasterizer.scale`x.
@@ -24,6 +25,8 @@ struct ChromeLayout: Sendable, Hashable {
     /// the frame over the picture.
     let screen: CGRect
     let screenCornerRadius: Double
+    /// Corners that differ; nil = all `screenCornerRadius`.
+    var screenCornerRadii: SimulatorCornerRadii?
     let buttons: [Button]
 }
 
@@ -69,14 +72,31 @@ struct ChromeRasterizer: ChromeRasterizing {
         return Self.encode(image)
     }
 
-    /// Punches the screen opening (rounded rect) out of the drawn body.
+    /// Punches the screen opening (rounded rect, each corner its own radius) out of the drawn body.
     private static func clearScreen(_ layout: ChromeLayout, in context: CGContext, pixels: (CGRect) -> CGRect) {
         let rect = pixels(layout.screen)
         guard rect.width > 0, rect.height > 0 else { return }
-        let radius = min(max(0, CGFloat(layout.screenCornerRadius) * CGFloat(scale)), rect.width / 2, rect.height / 2)
+        func radius(_ points: Double) -> CGFloat {
+            min(max(0, CGFloat(points) * CGFloat(scale)), rect.width / 2, rect.height / 2)
+        }
+        let uniform = layout.screenCornerRadius
+        let corners = layout.screenCornerRadii
+            ?? SimulatorCornerRadii(topLeft: uniform, topRight: uniform, bottomLeft: uniform, bottomRight: uniform)
+        // Bottom-left origin: the top corners are at `maxY`.
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX, y: rect.midY),
+                    radius: radius(corners.topRight))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.midX, y: rect.minY),
+                    radius: radius(corners.bottomRight))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX, y: rect.midY),
+                    radius: radius(corners.bottomLeft))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.midX, y: rect.maxY),
+                    radius: radius(corners.topLeft))
+        path.closeSubpath()
         context.saveGState()
         context.setBlendMode(.clear)
-        context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.addPath(path)
         context.fillPath()
         context.restoreGState()
     }

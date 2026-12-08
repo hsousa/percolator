@@ -20,6 +20,11 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
     public var activeFrameID: String?
     /// Clockwise degrees (0/90/180/270) the PNG must be drawn turned by to fill `body`.
     public var imageRotation: Int
+    /// `screen`'s corners when they differ, turned like the rects; nil = all `screenCornerRadius`.
+    public var unevenScreenCorners: SimulatorCornerRadii?
+
+    /// `screen`'s four corner radii.
+    var screenCorners: SimulatorCornerRadii { unevenScreenCorners ?? .uniform(Double(screenCornerRadius)) }
 
     public static let zero = SimulatorFrameLayout(
         body: .zero, screen: .zero, screenCornerRadius: 0, bodyCornerRadius: 0, usesImage: false,
@@ -56,15 +61,17 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
         if !showsFrame {
             let screen = fit(picture, in: CGRect(origin: .zero, size: available))
             let radius: CGFloat
+            var corners: SimulatorCornerRadii?
             if let frame {
                 let opening = rotate(rect(frame.screenRect), turns: turns, width: frame.imageWidth, height: frame.imageHeight)
                 radius = CGFloat(max(frame.screenCornerRadius, 0)) * screen.width / opening.width
+                corners = unevenCorners(frame, turns: turns, scale: screen.width / opening.width)
             } else {
                 radius = profile(for: deviceName).screenRadius * min(screen.width, screen.height)
             }
             return SimulatorFrameLayout(
                 body: screen, screen: screen, screenCornerRadius: radius, bodyCornerRadius: radius,
-                usesImage: false, activeFrameID: nil, imageRotation: 0)
+                usesImage: false, activeFrameID: nil, imageRotation: 0, unevenScreenCorners: corners)
         }
         return fallback(profile(for: deviceName), picture: picture, available: available)
     }
@@ -89,7 +96,12 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
         let bodyRadius = min((CGFloat(max(frame.screenCornerRadius, 0)) + bezel) * scale, min(size.width, size.height) / 2)
         return SimulatorFrameLayout(
             body: body, screen: screen, screenCornerRadius: screenRadius, bodyCornerRadius: bodyRadius,
-            usesImage: true, activeFrameID: frame.id, imageRotation: turns * 90)
+            usesImage: true, activeFrameID: frame.id, imageRotation: turns * 90,
+            unevenScreenCorners: unevenCorners(frame, turns: turns, scale: scale))
+    }
+
+    private static func unevenCorners(_ frame: SimulatorFrame, turns: Int, scale: CGFloat) -> SimulatorCornerRadii? {
+        frame.screenCornerRadii?.map { $0.isFinite ? max($0, 0) * Double(scale) : 0 }.turned(turns)
     }
 
     // MARK: Fallback

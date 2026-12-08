@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 /// One screen of a device type, as CoreSimulator's device type bundle describes it (#351).
 struct DeviceTypeScreen: Sendable, Hashable {
@@ -9,6 +10,8 @@ struct DeviceTypeScreen: Sendable, Hashable {
     let scale: Double
     /// The display's own corner radius (points, largest corner) when the bundle lists one.
     let cornerRadius: Double?
+    /// All four, only when the bundle lists them and they differ (iPhone Duo's cover: 8 on the hinge side, 59 outside).
+    var cornerRadii: SimulatorCornerRadii?
 
     var pointWidth: Double { Double(pixelWidth) / scale }
     var pointHeight: Double { Double(pixelHeight) / scale }
@@ -51,8 +54,10 @@ enum DeviceTypeProfiles {
             guard display["displayType"] as? String == "integrated",
                   let chrome = chromeName(display["chromeIdentifier"] as? String) else { return nil }
             let radii = ["cornerRadiusUL", "cornerRadiusUR", "cornerRadiusLL", "cornerRadiusLR"].compactMap { number(display[$0]) }
-            return screen(chrome: chrome, width: display["width"], height: display["height"], scale: display["scale"],
-                          cornerRadius: radii.max())
+            var parsed = screen(chrome: chrome, width: display["width"], height: display["height"], scale: display["scale"],
+                                cornerRadius: radii.max())
+            parsed?.cornerRadii = unevenRadii(radii)
+            return parsed
         }
         if !displays.isEmpty { return displays }
         guard let chrome = chromeName(profile["chromeIdentifier"] as? String) else { return [] }
@@ -80,6 +85,12 @@ enum DeviceTypeProfiles {
               (1...20_000).contains(width), (1...20_000).contains(height), (0.5...8).contains(scale) else { return nil }
         let radius = cornerRadius.flatMap { $0.isFinite && $0 >= 0 && $0 < 10_000 ? $0 : nil }
         return DeviceTypeScreen(chrome: chrome, pixelWidth: Int(width), pixelHeight: Int(height), scale: scale, cornerRadius: radius)
+    }
+
+    /// `radii` in UL, UR, LL, LR order; nil unless all four are sane and not all the same.
+    private static func unevenRadii(_ radii: [Double]) -> SimulatorCornerRadii? {
+        guard radii.count == 4, radii.allSatisfy({ $0 >= 0 && $0 < 10_000 }), Set(radii).count > 1 else { return nil }
+        return SimulatorCornerRadii(topLeft: radii[0], topRight: radii[1], bottomLeft: radii[2], bottomRight: radii[3])
     }
 
     private static func number(_ value: Any?) -> Double? {

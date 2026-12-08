@@ -698,8 +698,11 @@ public struct SimulatorSurface: View {
     @ViewBuilder private func focusRing(scene: SimulatorSurfaceScene, isSettling: Bool) -> some View {
         if keyboardFocused && !isSettling {
             let screen = scene.hitMap.screenRect
-            let radius = scene.group.upright.screenCornerRadius * scene.group.scale * zoom.scale
-            SimulatorKeyboardFocusBorder(cornerRadius: SimulatorKeyboardFocusBorder.cornerRadius(screen: radius))
+            let scale = Double(scene.group.scale * zoom.scale)
+            let corners = scene.group.upright.screenCorners
+                .turned(SimulatorInputMapping.quarterTurns(scene.group.degrees))
+                .map { Double(SimulatorKeyboardFocusBorder.cornerRadius(screen: CGFloat($0 * scale))) }
+            SimulatorKeyboardFocusBorder(corners: corners)
                 .frame(width: screen.width, height: screen.height)
                 .position(x: screen.midX, y: screen.midY)
         }
@@ -799,14 +802,14 @@ struct SimulatorKeyboardFocusBorder: View {
     static let identifier = "simulator-keyboard-focus"
     static let defaultCornerRadius: CGFloat = 8
 
-    /// The picture's own corner radius (its screen's when framed).
-    var cornerRadius: CGFloat = defaultCornerRadius
+    /// The picture's own corners (its screen's when framed).
+    var corners: SimulatorCornerRadii = .uniform(Double(defaultCornerRadius))
 
     /// The ring's radius for a screen of radius `screen`: the screen's, or the default for an unframed (square) picture.
     static func cornerRadius(screen: CGFloat) -> CGFloat { screen > 0 && screen.isFinite ? screen : defaultCornerRadius }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2)
+        SimulatorScreenShape(corners: corners).strokeBorder(Color.accentColor, lineWidth: 2)
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Simulator keyboard focus")

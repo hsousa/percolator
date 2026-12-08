@@ -42,6 +42,21 @@ struct SimulatorFrameLayoutTests {
         #expect(layout.screenCornerRadius == 20)
     }
 
+    /// Corners that differ scale with the fit and turn with the picture, framed or not.
+    @Test func unevenCornersScaleAndTurnWithThePicture() {
+        var uneven = Self.phone
+        uneven.screenCornerRadii = SimulatorCornerRadii(topLeft: 8, topRight: 40, bottomLeft: 4, bottomRight: 20)
+        let upright = Self.make(frames: [uneven], available: CGSize(width: 200, height: 410)) // scale 0.5
+        #expect(upright.unevenScreenCorners
+            == SimulatorCornerRadii(topLeft: 4, topRight: 20, bottomLeft: 2, bottomRight: 10))
+        let turned = Self.make(frames: [uneven], degrees: 90, available: CGSize(width: 820, height: 400))
+        #expect(turned.unevenScreenCorners
+            == SimulatorCornerRadii(topLeft: 4, topRight: 8, bottomLeft: 20, bottomRight: 40))
+        let bare = Self.make(frames: [uneven], available: CGSize(width: 360, height: 780), shows: false)
+        #expect(bare.unevenScreenCorners == uneven.screenCornerRadii)
+        #expect(Self.make().unevenScreenCorners == nil)
+    }
+
     @Test func theBodyIsCentredInTheAvailableSpace() {
         let layout = Self.make(available: CGSize(width: 400, height: 410))
         #expect(layout.body == CGRect(x: 100, y: 0, width: 200, height: 410))

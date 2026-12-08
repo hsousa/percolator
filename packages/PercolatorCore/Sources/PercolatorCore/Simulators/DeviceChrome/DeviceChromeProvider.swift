@@ -27,7 +27,7 @@ struct DeviceChromeProvider: DeviceChromeResolving {
     static let systemChromeRoot = URL(fileURLWithPath: "/Library/Developer/DeviceKit/Chrome", isDirectory: true)
     static let systemDeviceTypesRoot = URL(fileURLWithPath: "/Library/Developer/CoreSimulator/Profiles/DeviceTypes", isDirectory: true)
     /// Bumped when the drawing changes, so cached PNGs of an older drawing miss.
-    static let renderVersion = 2
+    static let renderVersion = 3
     /// Foldable inner screen when the device type lists only one display (`FoldTypes.swift`: screen 3, 2007x2853).
     static let fallbackInner = (chrome: "phone14", width: 2007, height: 2853)
     private static let maxManifestBytes = 1 << 20
@@ -101,7 +101,8 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         }
         let frame = SimulatorFrame(
             id: Self.frameID(png), screen: kind, imageWidth: geometry.layout.canvas.width, imageHeight: geometry.layout.canvas.height,
-            screenRect: geometry.screenRect, screenCornerRadius: geometry.cornerRadius)
+            screenRect: geometry.screenRect, screenCornerRadius: geometry.cornerRadius,
+            screenCornerRadii: screen.cornerRadii)
         return ResolvedFrame(frame: frame, png: png)
     }
 
@@ -144,7 +145,7 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let capY = max(manifest.bodyCornerRadius, sizing.topHeight, sizing.bottomHeight) + 2
         let layout = ChromeLayout(
             composite: composite, canvas: CGSize(width: canvas.width, height: canvas.height), body: body, capX: capX, capY: capY,
-            screen: screenRect, screenCornerRadius: radius, buttons: buttons)
+            screen: screenRect, screenCornerRadius: radius, screenCornerRadii: screen.cornerRadii, buttons: buttons)
         return Geometry(layout: layout, screenRect: rect(screenRect), cornerRadius: radius)
     }
 

@@ -103,6 +103,24 @@ struct RealDeviceChromeTests {
         #expect(frames.first?.id != frames.last?.id)
     }
 
+    /// The cover's hinge-side corners are tighter: reported per corner, and the PNG's opening is cut that way.
+    @Test func aCoverWithUnevenCornersIsCutAndReportedPerCorner() async throws {
+        let fixture = try DeviceChromeFixture()
+        defer { fixture.remove() }
+        let frames = await fixture.provider().frames(deviceType: DeviceChromeFixture.duoType, foldable: true)
+        let cover = try #require(frames.first)
+        #expect(cover.frame.screenCornerRadii
+            == SimulatorCornerRadii(topLeft: 8, topRight: 59, bottomLeft: 8, bottomRight: 59))
+        #expect(frames.last?.frame.screenCornerRadii == nil)
+        // 4 pt in from each screen corner (2x pixels): inside an 8 pt corner's opening, outside a 59 pt one's.
+        let left = (15 + 4) * 2, right = (15 + 466 - 4) * 2
+        let top = (10 + 4) * 2, bottom = (10 + 678 - 4) * 2
+        for y in [top, bottom] {
+            #expect(try Self.alpha(cover.png, x: left, y: y) == 0)
+            #expect(try Self.alpha(cover.png, x: right, y: y) > 0)
+        }
+    }
+
     @Test func aFoldableTypeListingOneDisplayTakesTheInnerFromPhone14() async throws {
         let fixture = try DeviceChromeFixture()
         defer { fixture.remove() }

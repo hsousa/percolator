@@ -165,14 +165,14 @@ struct SimulatorFramedScreen<Screen: View>: View {
             device(layout: layout, drawing: drawing, image: image, value: value) { screen() }
                 .mask(alignment: .topLeading) { Self.maskRect(stationary) }
                 .modifier(SimulatorFoldEffect(bend: fold?.bend ?? 0, target: fold?.bend ?? 0, half: .stationary,
-                                              geometry: fold?.geometry, screenCornerRadius: layout.screenCornerRadius))
+                                              geometry: fold?.geometry, screenCorners: layout.screenCorners))
             if let fold {
                 device(layout: layout, drawing: drawing, image: image, value: value) {
                     if let mirror { mirror } else { Color.black }
                 }
                 .mask(alignment: .topLeading) { Self.maskRect(fold.geometry.movingHalf) }
                 .modifier(SimulatorFoldEffect(bend: fold.bend, target: fold.bend, half: .moving, geometry: fold.geometry,
-                                              screenCornerRadius: layout.screenCornerRadius))
+                                              screenCorners: layout.screenCorners))
                 .accessibilityHidden(true)
             }
         }
@@ -198,7 +198,10 @@ struct SimulatorFramedScreen<Screen: View>: View {
         let fade = AnyTransition.opacity.animation(Motion.toggle(reduceMotion: reduceMotion))
         return ZStack(alignment: .topLeading) {
             if case .bezel(let rect, let radius) = drawing {
-                SimulatorBezel(cornerRadius: radius)
+                // The stand-in for a frame image follows the screen's own corners; the other bezels are even.
+                SimulatorBezel(corners: layout.usesImage
+                    ? layout.screenCorners.map { $0 + Double(layout.screen.minX - rect.minX) }
+                    : .uniform(Double(radius)))
                     .frame(width: rect.width, height: rect.height)
                     .frameAccessibility(value)
                     .position(x: rect.midX, y: rect.midY)
@@ -207,7 +210,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
             if drawing == .image {
                 // Black under the picture, a point wider than the opening (the PNG's bezel covers the overshoot): an
                 // aspect-fit or rounding gap between the picture and the opening shows black, never the window behind.
-                RoundedRectangle(cornerRadius: layout.screenCornerRadius + 1, style: .continuous)
+                SimulatorScreenShape(corners: layout.screenCorners.map { $0 + 1 })
                     .fill(Color.black)
                     .frame(width: layout.screen.width + 2, height: layout.screen.height + 2)
                     .position(x: layout.screen.midX, y: layout.screen.midY)
@@ -219,7 +222,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
                 .blur(radius: pending ? SimulatorFold.maxBlur : 0)
                 .overlay { Color.black.opacity(pending ? 0.45 : 0).allowsHitTesting(false) }
                 .animation(Motion.toggle(reduceMotion: reduceMotion), value: pending)
-                .clipShape(RoundedRectangle(cornerRadius: layout.screenCornerRadius, style: .continuous))
+                .clipShape(SimulatorScreenShape(corners: layout.screenCorners))
                 .position(x: layout.screen.midX, y: layout.screen.midY)
             if drawing == .image, let image {
                 SimulatorFrameImage(image: image, size: layout.body.size)
@@ -273,7 +276,7 @@ struct SimulatorFoldEffect: ViewModifier, Animatable {
     let target: Double
     let half: SimulatorFold.Half
     let geometry: SimulatorFold.Geometry?
-    let screenCornerRadius: CGFloat
+    let screenCorners: SimulatorCornerRadii
 
     nonisolated var animatableData: Double {
         get { bend }
@@ -290,7 +293,7 @@ struct SimulatorFoldEffect: ViewModifier, Animatable {
         content
             .brightness(-shade)
             .overlay(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: screenCornerRadius, style: .continuous)
+                SimulatorScreenShape(corners: screenCorners)
                     .fill(Color.black.opacity(shade))
                     .frame(width: screen.width, height: screen.height)
                     .offset(x: screen.minX, y: screen.minY)
@@ -328,10 +331,10 @@ struct SimulatorFoldTravel: ViewModifier, Animatable {
 /// The fallback body: a dark rounded slab with a thin highlight edge. The Dynamic Island is never drawn (the picture
 /// shows the device's own).
 struct SimulatorBezel: View {
-    let cornerRadius: CGFloat
+    let corners: SimulatorCornerRadii
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = SimulatorScreenShape(corners: corners)
         shape.fill(Color(white: 0.08))
             .overlay { shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1) }
             .allowsHitTesting(false)

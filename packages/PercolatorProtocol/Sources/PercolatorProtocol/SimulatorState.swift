@@ -67,6 +67,17 @@ public struct SimulatorFrameRect: Codable, Hashable, Sendable {
     }
 }
 
+/// A screen's four corner radii in points, as seen with the device upright. Added in 184.
+public struct SimulatorCornerRadii: Codable, Hashable, Sendable {
+    public var topLeft: Double
+    public var topRight: Double
+    public var bottomLeft: Double
+    public var bottomRight: Double
+    public init(topLeft: Double, topRight: Double, bottomLeft: Double, bottomRight: Double) {
+        self.topLeft = topLeft; self.topRight = topRight; self.bottomLeft = bottomLeft; self.bottomRight = bottomRight
+    }
+}
+
 /// A 2D device frame (bezel image metadata); the PNG comes from `simulator.frameImage`. Added in 74 (#351).
 public struct SimulatorFrame: Codable, Hashable, Sendable, Identifiable {
     /// Content hash; a stale-safe cache key.
@@ -77,14 +88,29 @@ public struct SimulatorFrame: Codable, Hashable, Sendable, Identifiable {
     public var imageHeight: Double
     /// Points, image space.
     public var screenRect: SimulatorFrameRect
-    /// Points.
+    /// Points; the largest corner when they differ.
     public var screenCornerRadius: Double
+    /// Set only when the corners differ (a foldable's cover is tighter on the hinge side); nil = all
+    /// `screenCornerRadius`. Malformed reads nil. Added in 184.
+    public var screenCornerRadii: SimulatorCornerRadii?
     public init(
         id: String, screen: SimulatorFrameScreen, imageWidth: Double, imageHeight: Double, screenRect: SimulatorFrameRect,
-        screenCornerRadius: Double
+        screenCornerRadius: Double, screenCornerRadii: SimulatorCornerRadii? = nil
     ) {
         self.id = id; self.screen = screen; self.imageWidth = imageWidth; self.imageHeight = imageHeight
         self.screenRect = screenRect; self.screenCornerRadius = screenCornerRadius
+        self.screenCornerRadii = screenCornerRadii
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        screen = try values.decode(SimulatorFrameScreen.self, forKey: .screen)
+        imageWidth = try values.decode(Double.self, forKey: .imageWidth)
+        imageHeight = try values.decode(Double.self, forKey: .imageHeight)
+        screenRect = try values.decode(SimulatorFrameRect.self, forKey: .screenRect)
+        screenCornerRadius = try values.decode(Double.self, forKey: .screenCornerRadius)
+        screenCornerRadii = try? values.decodeIfPresent(SimulatorCornerRadii.self, forKey: .screenCornerRadii)
     }
 }
 

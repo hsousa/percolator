@@ -73,6 +73,19 @@ import Testing
         #expect(empty.frames == [])
     }
 
+    /// 184: corners that differ round-trip; an older daemon's frame has none; malformed reads nil, the frame kept.
+    @Test func cornerRadiiRoundTripAndDecodeTolerantly() throws {
+        var uneven = Self.frame
+        uneven.screenCornerRadii = SimulatorCornerRadii(topLeft: 8, topRight: 59, bottomLeft: 8, bottomRight: 59)
+        #expect(try roundTrip(uneven) == uneven)
+        let rect = #"{"x":0,"y":0,"width":1,"height":1}"#
+        for extra in ["", #","screenCornerRadii":5"#, #","screenCornerRadii":{"topLeft":1}"#] {
+            let raw = #"{"id":"a","screen":"main","imageWidth":1,"imageHeight":1,"screenRect":\#(rect),"screenCornerRadius":3\#(extra)}"#
+            let frame = try decode(SimulatorFrame.self, raw)
+            #expect(frame.screenCornerRadii == nil && frame.screenCornerRadius == 3)
+        }
+    }
+
     @Test func screenRawValues() {
         #expect(SimulatorFrameScreen.allCases.map(\.rawValue) == ["main", "cover", "inner"])
     }

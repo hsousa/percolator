@@ -127,7 +127,8 @@ extension WireSurfaceTests {
     /// Every field set (75, #351).
     static let simulatorFrame = SimulatorFrame(
         id: "f", screen: .main, imageWidth: 430, imageHeight: 900,
-        screenRect: SimulatorFrameRect(x: 20, y: 20, width: 390, height: 860), screenCornerRadius: 55
+        screenRect: SimulatorFrameRect(x: 20, y: 20, width: 390, height: 860), screenCornerRadius: 55,
+        screenCornerRadii: SimulatorCornerRadii(topLeft: 8, topRight: 55, bottomLeft: 8, bottomRight: 55)
     )
 
     /// Every field set (67, #290).

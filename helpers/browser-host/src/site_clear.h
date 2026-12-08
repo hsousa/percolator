@@ -25,7 +25,7 @@ bool IsValidSite(std::string_view site);
 // args must be exactly {site} and the value valid; else nullopt (invalidRequest).
 std::optional<std::string> SiteArg(const ArgMap& args);
 
-// Origins whose storage is cleared: http/https of the site and of www.<site>.
+// Origins whose storage is cleared: http/https of the site and of www.<site> (no www. for an IPv4 address).
 std::vector<std::string> SiteOrigins(std::string_view site);
 
 // A cookie's domain attribute (leading dot allowed, any case) belongs to `site` (site itself or a subdomain).

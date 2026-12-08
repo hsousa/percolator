@@ -1279,7 +1279,7 @@ void TestLaunchSwitches() {
   const std::vector<std::string> required = {"AsyncDns", "MediaRouter", "DialMediaRouteProvider", "CastMediaRouteProvider",
                                              "OptimizationHints", "NetworkTimeServiceQuerying", "AimEnabled",
                                              "AimServerEligibilityEnabled", "AimServerRequestOnStartupEnabled",
-                                             "AimEligibilityComponentExtension"};
+                                             "AimEligibilityComponentExtension", "PreconnectToSearch"};
   for (const auto& f : required) {
     CHECK_CTX(HasToken(features, f), ("disable-features lacks " + f).c_str());
   }
@@ -2227,6 +2227,13 @@ void TestSiteClear() {
   std::vector<std::string> origins = pbh::SiteOrigins("example.com");
   CHECK(origins == (std::vector<std::string>{"https://example.com", "http://example.com", "https://www.example.com",
                                              "http://www.example.com"}));
+  // A host ending in a number must be an IPv4 address: `www.<it>` is not a URL (Chromium 158 refuses the call).
+  for (const char* numeric : {"127.0.0.1", "192.168.1.20", "10.1", "a.5"}) {
+    std::string s = numeric;
+    CHECK_CTX(pbh::SiteOrigins(s) == (std::vector<std::string>{"https://" + s, "http://" + s}), numeric);
+  }
+  CHECK(pbh::SiteOrigins("1.example").size() == 4);
+  CHECK(pbh::SiteOrigins("a1").size() == 4);
   CHECK(pbh::CookieDomainInSite("example.com", "example.com"));
   CHECK(pbh::CookieDomainInSite(".example.com", "example.com"));
   CHECK(pbh::CookieDomainInSite("www.example.com", "example.com"));

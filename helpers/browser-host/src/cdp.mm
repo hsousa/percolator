@@ -109,7 +109,25 @@ class Observer : public CefDevToolsMessageObserver {
     }
     return mid;
   }
-  if (!browser_->GetHost()->SendDevToolsMessage(d.bytes, d.length)) return 0;
+  // The waiter is registered BEFORE the send: a refused call can be answered from inside it. Such a reply is
+  // handed on next turn, so `then` never runs before this returns.
+  void (^stored)(BOOL, NSData *) = nil;
+  __block BOOL sending = YES;
+  if (then) {
+    stored = ^(BOOL ok, NSData *data) {
+      if (!sending) return then(ok, data);
+      dispatch_async(dispatch_get_main_queue(), ^{
+        then(ok, data);
+      });
+    };
+    pending_[@(mid)] = stored;
+  }
+  BOOL sent = browser_->GetHost()->SendDevToolsMessage(d.bytes, d.length);
+  sending = NO;
+  if (!sent) {
+    [pending_ removeObjectForKey:@(mid)];
+    return 0;
+  }
   if (!sessionId.length) {
     std::string p = "{}";
     if (pbh::DomainOf(m) == "Emulation") {  // kept to restore the host's override when an inspector closes
@@ -119,9 +137,7 @@ class Observer : public CefDevToolsMessageObserver {
     router_.HostSent(m, p);
   }
   if (then) {
-    pending_[@(mid)] = then;
     // No reply in time: the caller gets an error and the slot is freed.
-    id stored = pending_[@(mid)];
     __weak PBHDevTools *weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPBHCallTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(),
                    ^{

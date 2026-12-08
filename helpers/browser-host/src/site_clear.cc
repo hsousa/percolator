@@ -26,7 +26,14 @@ std::optional<std::string> SiteArg(const ArgMap& args) {
 
 std::vector<std::string> SiteOrigins(std::string_view site) {
   std::string s(site);
-  return {"https://" + s, "http://" + s, "https://www." + s, "http://www." + s};
+  std::vector<std::string> origins{"https://" + s, "http://" + s};
+  // A host whose last label is a number is read as IPv4: `www.<it>` is not a URL and Chromium refuses it.
+  std::string_view last = site.substr(site.rfind('.') + 1);
+  if (last.find_first_not_of("0123456789") != std::string_view::npos) {
+    origins.push_back("https://www." + s);
+    origins.push_back("http://www." + s);
+  }
+  return origins;
 }
 
 bool CookieDomainInSite(std::string_view domain, std::string_view site) {

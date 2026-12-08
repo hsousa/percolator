@@ -825,6 +825,11 @@ try:
     check((e is None or e["data"]["reason"] == "scheme") and not file_url and href and href.startswith("http://"),
           "evaluate location=file: never loads (nav.blocked %s, href %s)" % (e and e["data"], href))
     print("MEASURED evaluate location=file: nav.blocked event:", e is not None)
+    # CEF answers a refused call from inside SendDevToolsMessage: the reply must not be lost to the call timeout.
+    t0 = time.time()
+    r, m = cdp("t1", "Input.dispatchMouseEvent")
+    err_ = (m or {}).get("error", {})
+    check(err_.get("code") == -32602 and time.time() - t0 < 3, "refused DevTools call answered at once %s (%.2fs)" % (m or r, time.time() - t0))
     r, m = cdp("t1", "Input.dispatchDragEvent", type="drop", x=1, y=1,
                data={"items": [], "files": ["/etc/passwd"], "dragOperationsMask": 1})
     check(m and m.get("error", {}).get("code") == -32601, "Input.dispatchDragEvent with files refused %s" % m)

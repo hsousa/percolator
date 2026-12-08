@@ -27,11 +27,11 @@ const std::vector<std::string>& DisabledFeatures() {
   // AI Mode eligibility (www.google.com/async/folae), and one component update check that survives
   // --disable-component-update (update.googleapis.com + edgedl.me.gvt1.com download, appid
   // ceofaddefefcbblgcgnibnonglccbfja): its update URL points at port 0, which Chromium refuses before opening a
-  // socket (ERR_UNSAFE_PORT).
+  // socket (ERR_UNSAFE_PORT). CEF 158 added a startup preconnect to the search engine (www.google.com).
   static const std::vector<std::string> features = {
       "AsyncDns", "MediaRouter", "DialMediaRouteProvider", "CastMediaRouteProvider", "OptimizationHints",
       "NetworkTimeServiceQuerying", "AimEnabled", "AimServerEligibilityEnabled", "AimServerRequestOnStartupEnabled",
-      "AimEligibilityComponentExtension"};
+      "AimEligibilityComponentExtension", "PreconnectToSearch"};
   return features;
 }
 

@@ -2278,6 +2278,7 @@ void Tab::OnRenderProcessTerminated(CefRefPtr<CefBrowser>, cef_termination_statu
                   : status == TS_PROCESS_WAS_KILLED ? "killed"
                   : status == TS_PROCESS_CRASHED    ? "crashed"
                   : status == TS_PROCESS_OOM        ? "oom"
+                  : status == TS_EVICTED_FOR_MEMORY ? "oom"
                                                     : "other";
   Emit("tab.crashed", {{"status", s}, {"code", std::to_string(code)}});
   mgr->CloseInspector(this, kInspectorClosedCrashed);  // #415: the inspected page is gone (after tab.crashed)

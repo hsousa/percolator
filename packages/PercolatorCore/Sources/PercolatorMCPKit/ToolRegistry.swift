@@ -103,6 +103,8 @@ public protocol ToolContext: Sendable {
     func simulatorRecover(udid: String) async throws
     /// Releases the hold, shuts the device down unless it already is, then erases it (`simulator.erase`).
     func eraseSimulator(udid: String) async throws
+    /// Pins booted simulators for `minutes` (nil = the default; `udid` nil = every booted one of this session's checkout); the daemon resolves them (`simulator.keep`).
+    func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws

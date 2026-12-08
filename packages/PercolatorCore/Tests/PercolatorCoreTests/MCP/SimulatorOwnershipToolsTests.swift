@@ -291,6 +291,7 @@ import Testing
         await #expect(throws: ToolError("no socket")) { _ = try await context.simulatorRotate(udid: "U", direction: .left, orientation: nil) }
         await #expect(throws: ToolError("no socket")) { try await context.simulatorRecover(udid: "U") }
         await #expect(throws: ToolError("no socket")) { try await context.eraseSimulator(udid: "U") }
+        await #expect(throws: ToolError("no socket")) { _ = try await context.keepSimulator(udid: nil, minutes: nil) }
         await context.setCurrentSimulator("U")
         #expect(await context.currentSimulator() == nil, "nothing to remember without a daemon")
     }

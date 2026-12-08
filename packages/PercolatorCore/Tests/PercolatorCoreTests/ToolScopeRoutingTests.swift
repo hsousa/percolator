@@ -212,13 +212,51 @@ import PercolatorProtocol
         #expect(error.code == .simulatorUnavailable)
     }
 
+    /// A handler built without simulators refuses the person's keep (#1306).
+    @Test func personKeepWithoutSimulatorsIsUnavailable() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        guard case .failure(let error) = await rig.handler.handle(.slotsSimulatorKeep(SlotSimulatorKeepParams(udid: "UDID"))) else {
+            Issue.record("answered without simulators")
+            return
+        }
+        #expect(error.code == .simulatorUnavailable)
+    }
+
+    /// `simulator_keep` (#1306): a tool names a device its checkout owns or its tools used in the last 30 min; another
+    /// session's is refused like `simulator_erase`'s. None named = its own booted ones (the daemon resolves).
+    @Test func aToolKeepsOnlyADeviceItsSessionOwnsOrUsed() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let pins = SimulatorPins()
+        let keeper = SimulatorKeeper(pins: pins, ownedUDIDs: { _ in [] }, bootedUDIDs: { [] }, changed: {})
+        let handler = RequestHandler(
+            manager: rig.f.manager, store: rig.f.store, agents: rig.f.agents, terminals: rig.f.terminals, hostID: ManagerFixture.host,
+            gate: .test, simulatorKeeper: keeper)
+        func keep(_ udid: String?, session: SessionID? = nil) async -> Response {
+            await handler.handle(
+                .simulatorKeep(SimulatorKeepParams(sessionID: session ?? rig.mine.id, udid: udid)), connection: UUID(), isRemote: false,
+                scope: rig.scope)
+        }
+        let device = "AAAAAAAA-0000-4000-8000-00000000000A"
+        expectDenied(await keep(device), "not its own, not used")
+        expectDenied(await keep(nil, session: rig.other.id), "another session")
+        await pins.noteToolUse(session: rig.other.id, udid: device)
+        expectDenied(await keep(device), "another session's tools used it")
+        await pins.noteToolUse(session: rig.mine.id, udid: device.lowercased())
+        for response in [await keep(device), await keep(nil)] {
+            guard case .failure(let error) = response else { continue }
+            #expect(!error.message.contains("not allowed for this tool"))
+        }
+    }
+
     /// The read loop's topic gate keys on `simulatorSessionID`: every `simulator.*` request must name a session, or a new
     /// kind added to `Request` but not to that switch would skip the gate.
     @Test func everySimulatorRequestNamesItsSession() async throws {
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 23)
+        #expect(simulatorSamples.count == 24)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -449,6 +487,7 @@ import PercolatorProtocol
             .slotsTimelines,
             .slotsSimulatorSamples(SlotSimulatorParams(udid: "UDID")),
             .slotsSimulatorShutdown(SlotSimulatorParams(udid: "UDID")),
+            .slotsSimulatorKeep(SlotSimulatorKeepParams(udid: "UDID")),
             .sub(.session(session)),
             .unsub(.session(session)),
             .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
@@ -492,6 +531,7 @@ import PercolatorProtocol
             .simulatorFrameImage(SimulatorFrameImageParams(sessionID: session, udid: "UDID", frameID: "f")),
             .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "UDID", id: "a", offset: 0, length: 1)),
             .simulatorEnsure(SimulatorEnsureParams(sessionID: session, type: "iPhone 17")),
+            .simulatorKeep(SimulatorKeepParams(sessionID: session)),
         ]
     }
 
@@ -500,9 +540,10 @@ import PercolatorProtocol
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
         "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
+        "simulator.keep",
     ]
 
-    static let kindCount = 189
+    static let kindCount = 191
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -703,6 +744,8 @@ import PercolatorProtocol
         case .slotsTimelines: 141
         case .slotsSimulatorSamples: 187
         case .slotsSimulatorShutdown: 188
+        case .simulatorKeep: 189
+        case .slotsSimulatorKeep: 190
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

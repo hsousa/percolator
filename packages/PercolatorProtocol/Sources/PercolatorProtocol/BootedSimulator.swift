@@ -12,7 +12,7 @@ public enum BootedSimulatorReason: String, Codable, Hashable, Sendable, CaseIter
     case agent
     /// Held some other way (an attach under way, another daemon's use, a lease that can't be probed).
     case held
-    /// Pinned (later; nothing sends it yet).
+    /// Pinned (`keptUntil`) and nothing stronger: an automatic pin or `simulator.keep` (182, #1306).
     case kept
     /// Owned and unused.
     case idle

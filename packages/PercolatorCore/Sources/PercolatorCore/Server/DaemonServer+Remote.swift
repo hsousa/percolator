@@ -439,6 +439,24 @@ extension Request {
         case .simulatorEnsure(let params): params.sessionID
         case .simulatorScreenshotRead(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
+        case .simulatorKeep(let params): params.sessionID
+        default: nil
+        }
+    }
+
+    /// The device a `simulator.*` request attaches or acts on while held (#1306: a tool's use the automatic pin counts);
+    /// nil for list, boot, shutdown, erase, ensure, keep and the tab/stream ones.
+    var simulatorHeldUDID: String? {
+        switch self {
+        case .simulatorAttach(let params), .simulatorRecover(let params), .simulatorUITree(let params): params.udid
+        case .simulatorInput(let params): params.udid
+        case .simulatorButton(let params): params.udid
+        case .simulatorRotate(let params): params.udid
+        case .simulatorText(let params): params.udid
+        case .simulatorFold(let params): params.udid
+        case .simulatorControl(let params): params.udid
+        case .simulatorApp(let params): params.udid
+        case .simulatorScreenshot(let params): params.udid
         default: nil
         }
     }

@@ -415,21 +415,22 @@ public final class Daemon: Sendable {
                 changed: { await manager.dropAllDiskUsage() })
         }
         if let vmImages { await slots.onScreenRun { await vmImages.screenRan(at: $0) } }
-        let (booted, eviction, idle) = await Self.makeBootedSimulators(BootedSimulatorParts(
+        let simulatorOwnership = Self.makeSimulatorOwnership(registry: simRegistry, loader: loader)
+        let (booted, eviction, idle, keeper) = await Self.makeBootedSimulators(BootedSimulatorParts(
             simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
-            states: simulatorStates, loader: loader, clock: simulatorIdleClock))
+            states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier))
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
             fullDiskAccess: fullDiskAccess, simulators: simulators,
-            simulatorOwnership: Self.makeSimulatorOwnership(registry: simRegistry, loader: loader), hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
+            simulatorOwnership: simulatorOwnership, hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) },
             pushTest: { [weak pushSender, devices = remote.devices] params in
                 guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
                 return await pushSender.answer(params, devices: devices)
             },
             simulatorSamples: { await booted.samples(udid: $0) },
-            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }
+            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: keeper
         )
         self.hostSettings = hostSettings
         self.vmImages = vmImages
@@ -763,12 +764,13 @@ public final class Daemon: Sendable {
     /// Idle simulator shutdown (#1018): the monitor's store, global `xcslot.simIdleShutdownMinutes`, every session's tabs.
     static func makeSimulatorIdle(
         _ service: SimulatorService, uses: SimulatorUses, store: StateStore,
-        registry: any SimulatorRegistry, loader: ConfigLoader, clock: any Clock<Duration>
+        registry: any SimulatorRegistry, loader: ConfigLoader, clock: any Clock<Duration>, pins: SimulatorPins
     ) -> SimulatorIdleShutdown {
         SimulatorIdleShutdown(
             service: service, registry: registry,
             minutes: { loader.load(repositoryRoot: nil).config.xcslot.simIdleShutdownMinutes },
-            shownUDIDs: { await store.shownSimulatorUDIDs }, uses: uses, clock: clock)
+            shownUDIDs: { await store.shownSimulatorUDIDs }, uses: uses, clock: clock,
+            keptUntil: { await pins.active($0)?.keptUntil })
     }
 
     /// ADR 0030's cut-over: the store `own` names (where this daemon's registry was, `XcslotSimImport.source`) into this

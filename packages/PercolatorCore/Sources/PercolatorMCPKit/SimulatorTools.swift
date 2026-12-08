@@ -9,7 +9,7 @@ import PercolatorProtocol
 /// #1017), never another session's; with the host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
-        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase,
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase, keep,
     ]
 
     static let maxTextLength = 1000
@@ -443,6 +443,32 @@ public enum SimulatorTools {
         }
         try await context.eraseSimulator(udid: udid)
         return ToolResult(text: "Erased \(udid): it is shut down with no apps or data. simulator_open boots it again.")
+    }
+
+    static let keep = ToolDefinition(
+        name: "simulator_keep",
+        description: """
+            Keep a booted simulator running for a while. Percolator caps how many simulators stay booted and shuts down \
+            idle ones, so call this when you leave something on a simulator for the person to look at later (results, a \
+            screen to review). Not needed while the person is watching the simulator tab. A pin only extends how long a \
+            simulator stays booted, never shortens it. Without udid it keeps every booted simulator of this session; pass a \
+            udid (from simulator_list) for one. minutes is 1-120 (default 30; other values are clamped). Returns each \
+            kept simulator's udid and the time it is kept until.
+            """,
+        inputSchema: schema([
+            "udid": .object(["type": .string("string"), "description": .string(
+                "The udid (from simulator_list) of the simulator to keep; omitted = every booted simulator of this session.")]),
+            "minutes": .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(120),
+                                "description": .string("How long to keep it booted, 1-120 minutes (default 30); other values are clamped.")]),
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["udid", "minutes"])
+        let udid = try givenUDID(args)
+        let minutes = try args.integer("minutes", in: Int(Int32.min)...Int(Int32.max)).map { SimulatorKeep.clamped($0) }
+        let kept = try await context.keepSimulator(udid: udid, minutes: minutes)
+        guard !kept.devices.isEmpty else { return ToolResult(text: "No simulator was kept: none of this session's is booted.") }
+        let lines = kept.devices.map { "Kept \($0.udid) booted until \($0.keptUntil.ISO8601Format())." }
+        return ToolResult(text: lines.joined(separator: "\n"))
     }
 
     // MARK: device resolution

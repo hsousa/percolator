@@ -48,7 +48,8 @@ struct McpServerLaunch: Sendable, Hashable {
         screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_settings` changes appearance, \
         text size, accessibility or location, `simulator_fold` folds a foldable (iPhone Duo), `simulator_rotate` turns \
         the device (landscape, portrait), `simulator_recover` restarts a crashed simulator helper, `simulator_erase` \
-        wipes one of this session's simulators, and `simulator_close` shuts the device down.
+        wipes one of this session's simulators, `simulator_keep` keeps booted simulators running when you leave something on one \
+        for the person to look at later, and `simulator_close` shuts the device down.
         """
     /// The built-in hint for the workspace tools (#67). Names them only: the etiquette is the MCP server's
     /// `instructions` (`MCPServer.instructions`), which reach Claude and Codex alike.

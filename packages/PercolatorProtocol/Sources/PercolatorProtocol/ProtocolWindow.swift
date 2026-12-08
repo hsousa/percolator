@@ -53,6 +53,8 @@ public struct ProtocolFeature: Hashable, Sendable {
     public static let all: [ProtocolFeature] = [
         ProtocolFeature(method: "slots.simulatorSamples", since: 180),
         ProtocolFeature(method: "slots.simulatorShutdown", since: 181),
+        ProtocolFeature(method: "simulator.keep", since: 182),
+        ProtocolFeature(method: "slots.simulatorKeep", since: 182),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

@@ -43,6 +43,8 @@ actor HostNotifier: NotificationSubscribing {
     private var settledWaiters: [(seq: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
     /// Told the sessions a subscriber starts viewing (#1126: the push sender clears what it pushed for them).
     private var viewingObserver: (@Sendable (Set<SessionID>) -> Void)?
+    /// Told every notification made, subscribers or not (#1306: the session's simulators get pinned).
+    private var deliveredObserver: (@Sendable (HostNotification) -> Void)?
 
     init(
         hub: EventHub, initialSessions: @escaping Seed, now: @escaping @Sendable () -> Date = Date.init,
@@ -93,6 +95,12 @@ actor HostNotifier: NotificationSubscribing {
     /// notifier's executor, so it must not wait.
     func observeViewing(_ observer: @escaping @Sendable (Set<SessionID>) -> Void) {
         viewingObserver = observer
+    }
+
+    /// Sets the one observer of every notification made (policy or terminal), whoever subscribes; called on the
+    /// notifier's executor, so it must not wait.
+    func observeDelivered(_ observer: @escaping @Sendable (HostNotification) -> Void) {
+        deliveredObserver = observer
     }
 
     private func reportViewing(_ started: Set<SessionID>) {
@@ -168,6 +176,7 @@ actor HostNotifier: NotificationSubscribing {
     }
 
     private func deliver(_ notification: HostNotification) {
+        deliveredObserver?(notification)
         for subscriber in subscribers.values
         where subscriber.kinds.contains(notification.kind) && !subscriber.viewing.contains(notification.sessionID) {
             subscriber.continuation.yield(notification)

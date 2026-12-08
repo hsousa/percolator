@@ -18,6 +18,7 @@ import PercolatorProtocol
         "simulator_list", "simulator_open", "simulator_close", "simulator_screenshot", "simulator_tap", "simulator_swipe",
         "simulator_type", "simulator_button", "simulator_ui_tree", "simulator_settings", "simulator_app",
         "simulator_fold", "simulator_rotate", "simulator_recover", "simulator_erase",
+        "simulator_keep",
     ]
 
     private static func context(_ devices: [SimulatorDevice] = [booted, off]) async -> FakeToolContext {
@@ -664,4 +665,89 @@ import PercolatorProtocol
         #expect(SimulatorFormat.pngSize(Data(repeating: 0, count: 40)) == nil)
         #expect(SimulatorFormat.pngSize(Data()) == nil)
     }
+    // MARK: simulator_keep (#1306)
+
+    private static let until = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func theKeepSchemaHasOptionalUDIDAndMinutesAndAdvisesWhenToCallIt() async throws {
+        let harness = MCPHarness(context: FakeToolContext())
+        let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
+        let keep = try #require(tools.first { $0["name"] == .string("simulator_keep") })
+        #expect(keep["inputSchema"]?["properties"]?["udid"]?["type"] == .string("string"))
+        #expect(keep["inputSchema"]?["properties"]?["minutes"]?["type"] == .string("integer"))
+        #expect(keep["inputSchema"]?["required"] == nil)
+        #expect(keep["inputSchema"]?["additionalProperties"] == .bool(false))
+        let description = try #require(keep["description"]?.stringValue)
+        #expect(description.contains("for the person to look at later"))
+        #expect(description.contains("watching the simulator tab"))
+        #expect(description.contains("never shortens"))
+        #expect(description.contains("1-120") && description.contains("default 30"))
+        await harness.finish()
+    }
+
+    @Test func keepWithoutArgumentsSendsNilsAndNamesEachDeviceAndItsTime() async {
+        let context = FakeToolContext()
+        await context.setKept(SimulatorKept(devices: [
+            .init(udid: "AAAA-1", keptUntil: Self.until), .init(udid: "CCCC-3", keptUntil: Self.until),
+        ]))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_keep")
+        let stamp = Self.until.ISO8601Format()
+        #expect(result.isError == false)
+        #expect(result.text == "Kept AAAA-1 booted until \(stamp).\nKept CCCC-3 booted until \(stamp).")
+        #expect(await context.deviceCalls == [.keep(nil, nil)])
+        await harness.finish()
+    }
+
+    @Test func keepPassesAnyUDIDWithoutCheckingOwnership() async {
+        let context = await Self.context([Self.booted, Self.off])
+        await context.setKept(SimulatorKept(devices: [.init(udid: "BBBB-2", keptUntil: Self.until)]))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_keep", arguments: #"{"udid": "BBBB-2", "minutes": 45}"#)
+        #expect(result.isError == false)
+        #expect(await context.simulatorCalls == [.keep("BBBB-2", 45)])
+        await harness.finish()
+    }
+
+    @Test(arguments: [(0, 1), (-5, 1), (1, 1), (120, 120), (500, 120), (30, 30)])
+    func keepClampsMinutesInsteadOfRefusingThem(given: Int, sent: Int) async {
+        let context = FakeToolContext()
+        await context.setKept(SimulatorKept(devices: [.init(udid: "AAAA-1", keptUntil: Self.until)]))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_keep", arguments: "{\"minutes\": \(given)}")
+        #expect(result.isError == false)
+        #expect(await context.deviceCalls == [.keep(nil, sent)])
+        await harness.finish()
+    }
+
+    @Test func keepTakesNullAsOmitted() async {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        _ = await harness.callTool(id: 1, "simulator_keep", arguments: #"{"udid": null, "minutes": null}"#)
+        #expect(await context.deviceCalls == [.keep(nil, nil)])
+        await harness.finish()
+    }
+
+    @Test(arguments: [
+        #"{"minutes": 1.5}"#, #"{"minutes": "30"}"#, #"{"minutes": true}"#, #"{"minutes": [30]}"#, #"{"udid": 7}"#,
+        #"{"udid": "a b"}"#, #"{"udid": ""}"#, #"{"extra": 1}"#, #"{"minutes": 30, "other": "x"}"#,
+    ])
+    func badKeepArgumentsAreToolErrorsAndNothingIsSent(arguments: String) async {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_keep", arguments: arguments)
+        #expect(result.isError == true, "\(arguments)")
+        #expect(await context.simulatorCalls.isEmpty, "\(arguments)")
+        await harness.finish()
+    }
+
+    @Test func aKeepRefusalIsTheToolsErrorText() async {
+        let context = FakeToolContext()
+        await context.failNextSimulatorCall(ProtocolError(code: .notFound, message: "No simulator of this session is booted."))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_keep")
+        #expect(result.isError == true && result.text == "No simulator of this session is booted.")
+        await harness.finish()
+    }
+
 }

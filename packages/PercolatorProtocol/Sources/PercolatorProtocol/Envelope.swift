@@ -301,6 +301,9 @@ public enum Request: Sendable, Equatable {
     /// `simulator.screenshot.read`: one chunk of a full-resolution capture; answers `.simulatorScreenshotChunk`. Added in 77 (#312).
     case simulatorScreenshotRead(SimulatorScreenshotReadParams)
     case simulatorSetTabDevice(SimulatorTabDeviceParams)
+    /// `simulator.keep`: pin a booted device (or the session's booted owned ones) so nothing shuts it down for `minutes`
+    /// (extends, never shortens); answers `.simulatorKept`. Added in 182 (#1306, ADR 0044).
+    case simulatorKeep(SimulatorKeepParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -323,6 +326,9 @@ public enum Request: Sendable, Equatable {
     /// host-level. An owned device goes through the daemon's own shutdown, an outside one through `simctl shutdown`; a
     /// device that isn't booted is a success no-op; an invalid udid is `invalidRequest`. Added in 181 (#1305).
     case slotsSimulatorShutdown(SlotSimulatorParams)
+    /// `slots.simulatorKeep`: the person pins a booted simulator; answered `.accepted`. Person-only (tools denied),
+    /// host-level; a device that isn't booted is a success no-op; an invalid udid is `invalidRequest`. Added in 182 (#1306).
+    case slotsSimulatorKeep(SlotSimulatorKeepParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -506,6 +512,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorEnsure: "simulator.ensure"
         case .simulatorScreenshotRead: "simulator.screenshot.read"
         case .simulatorSetTabDevice: "simulator.setTabDevice"
+        case .simulatorKeep: "simulator.keep"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -515,6 +522,7 @@ public enum Request: Sendable, Equatable {
         case .slotsTimelines: "slots.timelines"
         case .slotsSimulatorSamples: "slots.simulatorSamples"
         case .slotsSimulatorShutdown: "slots.simulatorShutdown"
+        case .slotsSimulatorKeep: "slots.simulatorKeep"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -655,6 +663,8 @@ public enum Request: Sendable, Equatable {
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
         case .slotsSimulatorSamples(let params), .slotsSimulatorShutdown(let params): try container.encode(params, forKey: key)
+        case .slotsSimulatorKeep(let params): try container.encode(params, forKey: key)
+        case .simulatorKeep(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -876,6 +886,8 @@ public enum Request: Sendable, Equatable {
         case "slots.timelines": .slotsTimelines
         case "slots.simulatorSamples": .slotsSimulatorSamples(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "slots.simulatorShutdown": .slotsSimulatorShutdown(try container.decode(SlotSimulatorParams.self, forKey: key))
+        case "slots.simulatorKeep": .slotsSimulatorKeep(try container.decode(SlotSimulatorKeepParams.self, forKey: key))
+        case "simulator.keep": .simulatorKeep(try container.decode(SimulatorKeepParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)
@@ -941,6 +953,8 @@ public enum Response: Sendable, Equatable {
     case simulatorFrameImage(SimulatorFrameImage)
     /// `simulator.rotate`'s answer when it named a direction or orientation. Added in 178 (#1286).
     case simulatorRotated(SimulatorRotated)
+    /// `simulator.keep`'s answer. Added in 182 (#1306).
+    case simulatorKept(SimulatorKept)
     /// `simulator.screenshot.read`'s answer. Added in 77 (#312).
     case simulatorScreenshotChunk(SimulatorScreenshotChunk)
     /// `simulator.attach`'s answer. Added in 64 (#289).
@@ -1065,6 +1079,7 @@ public enum Response: Sendable, Equatable {
         case .simulatorScreenshot(let value): try put("simulatorScreenshot", value)
         case .simulatorFrameImage(let value): try put("simulatorFrameImage", value)
         case .simulatorRotated(let value): try put("simulatorRotated", value)
+        case .simulatorKept(let value): try put("simulatorKept", value)
         case .simulatorScreenshotChunk(let value): try put("simulatorScreenshotChunk", value)
         case .simulatorAttached(let value): try put("simulatorAttached", value)
         case .simulatorTab(let value): try put("simulatorTab", value)
@@ -1153,6 +1168,7 @@ public enum Response: Sendable, Equatable {
         case "simulatorScreenshot": .simulatorScreenshot(try container.decode(SimulatorScreenshot.self, forKey: key))
         case "simulatorFrameImage": .simulatorFrameImage(try container.decode(SimulatorFrameImage.self, forKey: key))
         case "simulatorRotated": .simulatorRotated(try container.decode(SimulatorRotated.self, forKey: key))
+        case "simulatorKept": .simulatorKept(try container.decode(SimulatorKept.self, forKey: key))
         case "simulatorScreenshotChunk": .simulatorScreenshotChunk(try container.decode(SimulatorScreenshotChunk.self, forKey: key))
         case "simulatorAttached": .simulatorAttached(try container.decode(SimulatorAttached.self, forKey: key))
         case "simulatorTab": .simulatorTab(try container.decode(SimulatorTabID.self, forKey: key))

@@ -386,6 +386,21 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         }
     }
 
+    /// #1306: a handler with simulators but no pins refuses `simulator.keep`.
+    @Test func aHandlerWithoutPinsCannotKeep() async throws {
+        let fixture = try await ManagerFixture.make()
+        defer { fixture.temp.remove() }
+        let service = SimulatorService(
+            simctl: CatalogSimctl(), workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher())
+        let handler = RequestHandler(
+            manager: fixture.manager, store: fixture.store, agents: fixture.agents, terminals: fixture.terminals,
+            hostID: ManagerFixture.host, gate: .test, simulators: service)
+        let session = try await fixture.rootSession(named: "mine")
+        let response = await handler.handle(.simulatorKeep(SimulatorKeepParams(sessionID: session.id)))
+        #expect(response == .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")))
+        await service.shutdownAll()
+    }
+
     @Test func aHandlerWithoutOwnershipCannotEnsure() async throws {
         let fixture = try await ManagerFixture.make()
         defer { fixture.temp.remove() }

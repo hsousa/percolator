@@ -641,6 +641,13 @@ public actor DaemonSession: ToolContext {
         }
     }
 
+    /// Idempotent (a pin only extends): resent after a lost connection.
+    public func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept {
+        let response = try await send(.simulatorKeep(SimulatorKeepParams(sessionID: sessionID, udid: udid, minutes: minutes)), what: "simulator_keep")
+        guard case .simulatorKept(let kept) = response else { throw Self.unexpected(response) }
+        return kept
+    }
+
     public func eraseSimulator(udid: String) async throws {
         try await closeSimulator(udid: udid)
         do {

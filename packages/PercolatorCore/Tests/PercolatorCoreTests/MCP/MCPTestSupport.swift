@@ -402,6 +402,7 @@ actor FakeToolContext: ToolContext {
         case app(String, SimulatorAppAction, String)
         case fold(String, Double)
         case rotate(String, SimulatorRotateDirection?, SimulatorOrientation?), recover(String), erase(String)
+        case keep(String?, Int?)
         case ensure(String?)
     }
 
@@ -529,6 +530,14 @@ actor FakeToolContext: ToolContext {
 
     func simulatorRecover(udid: String) async throws { try record(.recover(udid)) }
     func eraseSimulator(udid: String) async throws { try record(.erase(udid)) }
+
+    /// What `keepSimulator` answers.
+    var kept = SimulatorKept(devices: [])
+    func setKept(_ kept: SimulatorKept) { self.kept = kept }
+    func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept {
+        try record(.keep(udid, minutes))
+        return kept
+    }
 }
 
 /// An `MCPServer` running over in-memory lines: `send` a line, `next()` reads the next line it wrote.

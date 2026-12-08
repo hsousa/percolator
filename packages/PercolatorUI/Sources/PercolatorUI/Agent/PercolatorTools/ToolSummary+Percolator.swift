@@ -16,7 +16,7 @@ extension PercolatorTool {
             .browser
         case .simulatorList, .simulatorOpen, .simulatorClose, .simulatorScreenshot, .simulatorTap, .simulatorSwipe,
              .simulatorType, .simulatorButton, .simulatorUITree, .simulatorSettings, .simulatorApp, .simulatorFold,
-             .simulatorRotate, .simulatorRecover, .simulatorErase:
+             .simulatorRotate, .simulatorRecover, .simulatorErase, .simulatorKeep:
             .simulator
         case .workspaceLayout, .workspaceOpen, .workspaceClose, .workspaceMove, .workspaceReveal, .workspaceRegion:
             .workspace
@@ -183,6 +183,11 @@ extension ToolSummary {
             }
         case .simulatorRecover: return String(localized: "Restarted simulator helper", bundle: #bundle)
         case .simulatorErase: return String(localized: "Erased simulator", bundle: #bundle)
+        case .simulatorKeep:
+            if let minutes = arguments.input["minutes"]?.doubleValue, minutes.isFinite, (1 ... 120).contains(minutes) {
+                return String(localized: "Kept simulator booted for \(Int(minutes.rounded())) min", bundle: #bundle)
+            }
+            return String(localized: "Kept simulator booted", bundle: #bundle)
         default: return tool.rawValue
         }
     }

@@ -82,6 +82,8 @@ private final class Inputs: Sendable {
     /// How often the eviction asked whether xcslot holds a build for memory (each ask may run `xcslot status`).
     let memoryAsks = Mutex(0)
     let deadlines = Mutex<[String: Date]>([:])
+    /// Pinned now (uppercased udids), as the eviction re-checks right before a shutdown.
+    let pinned = Mutex<Set<String>>([])
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
 }
 
@@ -96,6 +98,8 @@ private final class Inputs: Sendable {
         let inputs: Inputs
         let eviction: SimulatorEviction
         let usesRoot: URL
+        /// The eviction's clock: how long a memory hold has lasted.
+        let clock: ManualClock
 
         var now: Date { inputs.date.withLock { $0 } }
         var store: SimUseStore { SimUseStore(root: usesRoot) }
@@ -146,6 +150,7 @@ private final class Inputs: Sendable {
             simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
         await service.setUses(uses)
         let inputs = Inputs()
+        let clock = ManualClock()
         let eviction = SimulatorEviction(
             shutdown: OwnedSimulatorShutdown(service: service, registry: sims, uses: uses),
             inputs: SimulatorEviction.Inputs(
@@ -154,13 +159,14 @@ private final class Inputs: Sendable {
                     inputs.memoryAsks.withLock { $0 += 1 }
                     return inputs.memory.withLock { $0 }
                 },
-                idleDeadlines: { inputs.deadlines.withLock { $0 } }),
-            clock: ManualClock(), now: { inputs.date.withLock { $0 } })
+                idleDeadlines: { inputs.deadlines.withLock { $0 } },
+                isPinned: { udid in inputs.pinned.withLock { $0.contains(udid) } }),
+            clock: clock, now: { inputs.date.withLock { $0 } })
         // Past the start-up grace: the devices' own uses decide.
         inputs.date.withLock { $0 = $0.addingTimeInterval(SimulatorEviction.idleGrace) }
         let rig = Rig(
             temp: temp, simctl: simctl, sims: sims, service: service, uses: uses, peerUses: peerUses, inputs: inputs,
-            eviction: eviction, usesRoot: usesRoot)
+            eviction: eviction, usesRoot: usesRoot, clock: clock)
         do { try await body(rig) } catch {
             await eviction.stop()
             await service.shutdownAll()
@@ -436,6 +442,129 @@ private final class Inputs: Sendable {
             clock.advance(by: SimulatorEviction.interval)
             #expect(await waitFor { rig.simctl.shutdowns == [deviceA] })
             await eviction.stop()
+        }
+    }
+
+    // MARK: Pins (#1306)
+
+    @Test func overTheCapAPinnedOneNeverGoes() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 1 }
+            await rig.look([
+                rig.device(deviceA, minutesAgo: 30), rig.device(deviceB, minutesAgo: 40, reason: .kept), rig.device(deviceC, minutesAgo: 20),
+            ])
+            #expect(rig.simctl.shutdowns == [deviceA, deviceC], "the pinned one stays though least recently used, still over the cap")
+        }
+    }
+
+    @Test func aPinPlacedAfterTheLookKeepsIt() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 1 }
+            rig.inputs.pinned.withLock { $0 = [deviceA] }
+            await rig.look([rig.device(deviceA, minutesAgo: 30), rig.device(deviceB, minutesAgo: 20)])
+            #expect(rig.simctl.shutdowns == [deviceB])
+        }
+    }
+
+    @Test func memoryReclaimTakesAPinnedOneOnlyWhenNothingElseIsLeftAndAfterTenMinutesOfHold() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 4 }
+            rig.inputs.memory.withLock { $0 = true }
+            await rig.look([rig.device(deviceA, minutesAgo: 30, reason: .kept), rig.device(deviceB, minutesAgo: 20)])
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceB], "the unpinned one first, though used more recently")
+            await rig.look([rig.device(deviceA, minutesAgo: 30, reason: .kept)])
+            await rig.eviction.reclaim()
+            rig.clock.advance(by: .seconds(600))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceB], "not before the hold has lasted over 10 minutes")
+            rig.clock.advance(by: .seconds(60))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceB, deviceA])
+        }
+    }
+
+    @Test func pinnedOnesGoLeastRecentlyUsedFirstOnePerCheck() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 4 }
+            rig.inputs.memory.withLock { $0 = true }
+            let kept = [rig.device(deviceA, minutesAgo: 10, reason: .kept), rig.device(deviceB, minutesAgo: 50, reason: .kept)]
+            await rig.look(kept)
+            await rig.eviction.reclaim()
+            rig.clock.advance(by: .seconds(660))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceB])
+            await rig.look([kept[0]])
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceB, deviceA])
+        }
+    }
+
+    @Test func anInterruptedHoldStartsTheTenMinutesOver() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 4 }
+            rig.inputs.memory.withLock { $0 = true }
+            await rig.look([rig.device(deviceA, minutesAgo: 30, reason: .kept)])
+            await rig.eviction.reclaim()
+            rig.clock.advance(by: .seconds(540))
+            rig.inputs.memory.withLock { $0 = false }
+            await rig.eviction.reclaim()
+            rig.inputs.memory.withLock { $0 = true }
+            await rig.eviction.reclaim()
+            rig.clock.advance(by: .seconds(540))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns.isEmpty, "18 minutes held, but not 10 in a row")
+            rig.clock.advance(by: .seconds(120))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns == [deviceA])
+        }
+    }
+
+    @Test func aPinnedOneUnderTwoMinutesUsedOrOutsideNeverGoes() async throws {
+        try await Self.run { rig in
+            rig.inputs.cap.withLock { $0 = 4 }
+            rig.inputs.memory.withLock { $0 = true }
+            await rig.look([rig.device(deviceA, minutesAgo: 1, reason: .kept)])
+            await rig.eviction.reclaim()
+            rig.clock.advance(by: .seconds(1200))
+            await rig.eviction.reclaim()
+            #expect(rig.simctl.shutdowns.isEmpty)
+        }
+    }
+
+    /// Over the cap a pinned one goes as soon as its pin ends (its last use is old): that is its forecast, unless the idle
+    /// shutdown comes first.
+    @Test func overTheCapAPinnedOnesNextShutdownIsThePinsEnd() async throws {
+        try await Self.run(booted: []) { rig in
+            rig.inputs.cap.withLock { $0 = 1 }
+            let until = rig.now.addingTimeInterval(30 * 60)
+            rig.inputs.deadlines.withLock { $0 = [deviceA: rig.now.addingTimeInterval(90 * 60), deviceC: rig.now.addingTimeInterval(60)] }
+            var old = rig.device(deviceA, minutesAgo: 60, reason: .kept)
+            old.keptUntil = until
+            var fresh = rig.device(deviceB, minutesAgo: 0, reason: .kept)
+            fresh.keptUntil = rig.now.addingTimeInterval(60)
+            var soon = rig.device(deviceC, minutesAgo: 60, reason: .kept)
+            soon.keptUntil = until
+            let (list, _) = await rig.eviction.observe([old, fresh, soon])
+            let byID = Dictionary(uniqueKeysWithValues: list.map { ($0.udid, $0.nextShutdownAt) })
+            #expect(byID[deviceA] == until)
+            #expect(byID[deviceB] == rig.now.addingTimeInterval(SimulatorEviction.idleGrace), "its last use is the later")
+            #expect(byID[deviceC] == rig.now.addingTimeInterval(60), "the idle shutdown first")
+            await rig.eviction.settled()
+        }
+    }
+
+    @Test func aPinnedOnesNextShutdownIsTheIdleShutdownsAfterThePin() async throws {
+        try await Self.run(booted: []) { rig in
+            rig.inputs.cap.withLock { $0 = 1 }
+            let after = rig.now.addingTimeInterval(50 * 60)
+            rig.inputs.deadlines.withLock { $0 = [deviceA: after] }
+            let (list, _) = await rig.eviction.observe([
+                rig.device(deviceA, minutesAgo: 30, reason: .kept), rig.device(deviceB, minutesAgo: 30, reason: .kept),
+            ])
+            #expect(list.first { $0.udid == deviceA }?.nextShutdownAt == after, "not in the over-cap line")
+            #expect(list.first { $0.udid == deviceB }?.nextShutdownAt == nil)
+            await rig.eviction.settled()
         }
     }
 

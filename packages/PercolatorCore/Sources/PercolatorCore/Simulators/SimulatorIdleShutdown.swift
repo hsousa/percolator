@@ -20,6 +20,10 @@ actor SimulatorIdleShutdown {
     private let minutes: @Sendable () -> Int
     /// The devices any session's simulator tab shows.
     private let shownUDIDs: @Sendable () async -> Set<String>
+    /// When a pin on the uppercased udid ends (#1306); nil = not pinned. A pinned device is not idle.
+    private let keptUntil: @Sendable (String) async -> Date?
+    /// Per uppercased udid seen unused but pinned at the last check: when the pin ends.
+    private var kept: [String: Date] = [:]
     private let sleep: @Sendable () async throws -> Void
     private let elapsed: @Sendable () -> Duration
     /// Dates the recorded uses.
@@ -34,8 +38,9 @@ actor SimulatorIdleShutdown {
         service: SimulatorService, registry: any SimulatorRegistry,
         minutes: @escaping @Sendable () -> Int, shownUDIDs: @escaping @Sendable () async -> Set<String>,
         uses: SimulatorUses = SimulatorUses(), clock: any Clock<Duration> = ContinuousClock(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() }, keptUntil: @escaping @Sendable (String) async -> Date? = { _ in nil }
     ) {
+        self.keptUntil = keptUntil
         self.uses = uses
         self.now = now
         self.service = service
@@ -75,6 +80,7 @@ actor SimulatorIdleShutdown {
         }
         guard !named.isEmpty, limit > 0 || !stale.isEmpty else {
             idleSince = [:]
+            kept = [:]
             return
         }
         let booted: Set<String>
@@ -88,13 +94,21 @@ actor SimulatorIdleShutdown {
         }
         guard limit > 0 else {
             idleSince = [:]
+            kept = [:]
             return
         }
         let candidates = Set(named.keys).intersection(booted)
         idleSince = idleSince.filter { candidates.contains($0.key) }
+        kept = [:]
         for udid in candidates.sorted() {
             guard let entry = named[udid], await isUnused(entry) else {
                 idleSince[udid] = nil
+                continue
+            }
+            // Pinned: kept, and idle only from the first check after the pin ends.
+            if let until = await keptUntil(udid) {
+                idleSince[udid] = nil
+                kept[udid] = until
                 continue
             }
             let now = elapsed()
@@ -117,14 +131,15 @@ actor SimulatorIdleShutdown {
     }
 
     /// When each device seen unused will be shut down if it stays so (`BootedSimulator.nextShutdownAt`), by uppercased
-    /// udid; empty while off.
+    /// udid; a pinned one's counts from its pin's end. Empty while off.
     func deadlines() -> [String: Date] {
         guard limit > 0 else { return [:] }
         let now = elapsed(), date = self.now()
-        return idleSince.mapValues { since in
+        let idle = idleSince.mapValues { since in
             let left = since + .seconds(limit * 60) - now
             return date.addingTimeInterval(max(0, left / .seconds(1)))
         }
+        return idle.merging(kept.mapValues { $0.addingTimeInterval(TimeInterval(limit * 60)) }) { first, _ in first }
     }
 
     /// A lease that can't be probed counts as held.

@@ -35,6 +35,8 @@ actor BootedSimulators {
         var holds: @Sendable () async -> [String: Holds]
         var usedByAnotherDaemon: @Sendable (String) async -> Bool
         var sessions: @Sendable () async -> (sessions: [Session], projects: [Project])
+        /// The pins in force by uppercased udid (#1306).
+        var pins: @Sendable () async -> [String: SimulatorPins.Pin] = { [:] }
     }
 
     private struct Device: Decodable {
@@ -169,6 +171,7 @@ actor BootedSimulators {
         let registered = Dictionary(entries.map { ($0.udid.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
         let owners = await owners(of: Set(registered.filter { udids.contains($0.key) && $0.value.name != nil }.map(\.value.worktree)))
         let holds = await context.holds()
+        let pins = booted.isEmpty ? [:] : await context.pins()
         if sample { await takeSample(udids) }
         await nameTypes(booted.compactMap(\.device.deviceTypeIdentifier))
 
@@ -177,15 +180,18 @@ actor BootedSimulators {
             let udid = device.udid.uppercased()
             let entry = registered[udid]
             let owned = entry?.name != nil
-            let reason = await reason(udid: udid, holds: holds[udid] ?? Holds(), entry: entry)
+            let pin = pins[udid]
+            let reason = await reason(udid: udid, holds: holds[udid] ?? Holds(), entry: entry, pinned: pin != nil)
             guard var track = tracks[udid] else { continue }
-            if reason != .idle, reason != .outside { track.lastUsedAt = now() }
+            // A pin is not a use: the eviction orders pinned devices by their real last use.
+            if reason != .idle, reason != .outside, reason != .kept { track.lastUsedAt = now() }
             tracks[udid] = track
             list.append(BootedSimulator(
                 udid: device.udid, name: device.name ?? "", deviceType: device.deviceTypeIdentifier.map(typeName),
                 runtime: SimulatorProvider.runtimeName(runtime), sessionID: owned ? entry.flatMap { owners[$0.worktree] } : nil,
                 checkout: owned ? entry.map { URL(fileURLWithPath: $0.worktree).lastPathComponent } : nil, outside: !owned,
-                reason: reason, bootedAt: track.bootedAt, lastUsedAt: track.lastUsedAt,
+                reason: reason, bootedAt: track.bootedAt, lastUsedAt: track.lastUsedAt, keptUntil: pin?.keptUntil,
+                keptBySessionID: pin?.bySessionID,
                 footprintBytes: track.latest?.footprintBytes, processes: track.latest?.processes, cpuPercent: track.latest?.cpuPercent))
         }
         guard !stopped else { return }
@@ -212,12 +218,13 @@ actor BootedSimulators {
     }
 
     /// The first that applies. A registered device whose lease can't be probed counts as held.
-    private func reason(udid: String, holds: Holds, entry: SlotsSimList.Sim?) async -> BootedSimulatorReason {
+    private func reason(udid: String, holds: Holds, entry: SlotsSimList.Sim?, pinned: Bool) async -> BootedSimulatorReason {
         if holds.client { return .live }
         if entry?.leased == true { return .test }
         if holds.tool { return .agent }
         if holds.other || (entry != nil && entry?.leased == nil) { return .held }
         if await context.usedByAnotherDaemon(udid) { return .held }
+        if pinned { return .kept }
         return entry?.name != nil ? .idle : .outside
     }
 

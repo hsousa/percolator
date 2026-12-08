@@ -8,6 +8,7 @@ How `SimulatorTools` (`PercolatorMCPKit`) picks a device and what its answers ad
 - `simulator_open{type}` (#1104): trimmed, one line, <= `maxTypeLength` bytes, never with `udid`; isolation off -> error. Nothing is sent for a bad one. `type` = `simulator.ensure{type}` (xcslot names the private simulator per (label, type), creates and registers it when missing), then open. xcslot's unknown-type refusal names the valid types (`SimEnsure.unknownTypeMessage`): the tool passes it on.
 - `simulator_fold`: exactly one of pose/angle, validated before device lookup.
 - `simulator_rotate` (#1286): exactly one of orientation/direction, validated before device lookup; an orientation is one absolute daemon set. Answers the device orientation, plus the lit screen's picture turn when it differs (foldable).
+- `simulator_keep` (#1306): `udid` optional (nil = the session's booted owned devices, resolved by the daemon; a named one is not checked locally: the daemon admits one its checkout owns or its tools used in the last 30 min), `minutes` clamped 1...120 locally (omitted = nil, daemon default 30); resent after a lost connection (a pin only extends).
 - `simulator_erase` (#1286): udid required, and the list must show it as this session's (the daemon re-checks ownership); closes the device first, so a later refusal says it is now shut down. `simulator_recover`: the hint on every fused-worker error.
 
 ## Which device (#1017, #1256)

@@ -89,6 +89,7 @@ private final class Inputs: Sendable {
     let sessions = Mutex<(sessions: [Session], projects: [Project])>(([], []))
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
     let published = Mutex<[[BootedSimulator]]>([])
+    let pins = Mutex<[String: SimulatorPins.Pin]>([:])
 }
 
 private struct Rig {
@@ -106,7 +107,8 @@ private struct Rig {
             context: BootedSimulators.Context(
                 holds: { inputs.holds.withLock { $0 } },
                 usedByAnotherDaemon: { udid in inputs.elsewhere.withLock { $0.contains(udid) } },
-                sessions: { inputs.sessions.withLock { $0 } }),
+                sessions: { inputs.sessions.withLock { $0 } },
+                pins: { inputs.pins.withLock { $0 } }),
             processes: processes, clock: clock, now: { inputs.date.withLock { $0 } },
             publish: { list in inputs.published.withLock { $0.append(list) } })
     }
@@ -137,6 +139,7 @@ private struct Rig {
         var elsewhere = false
         var name: String? = "ptr-a"
         var registered = true
+        var pinned = false
         var expected: BootedSimulatorReason
     }
 
@@ -152,6 +155,12 @@ private struct Rig {
         Case(testDescription: "leased without a name", leased: true, name: nil, expected: .test),
         Case(testDescription: "unregistered", registered: false, expected: .outside),
         Case(testDescription: "unregistered but streamed", holds: .init(client: true), registered: false, expected: .live),
+        Case(testDescription: "a pin on an unused one", pinned: true, expected: .kept),
+        Case(testDescription: "a pin on an outside one", registered: false, pinned: true, expected: .kept),
+        Case(testDescription: "a client beats a pin", holds: .init(client: true), pinned: true, expected: .live),
+        Case(testDescription: "a lease beats a pin", leased: true, pinned: true, expected: .test),
+        Case(testDescription: "an agent beats a pin", holds: .init(tool: true), pinned: true, expected: .agent),
+        Case(testDescription: "a hold beats a pin", holds: .init(other: true), pinned: true, expected: .held),
     ])
     func reasonPrecedence(_ test: Case) async {
         let rig = Rig()
@@ -159,8 +168,14 @@ private struct Rig {
         if test.registered { rig.register(name: test.name, leased: test.leased) }
         rig.inputs.holds.withLock { $0[mine] = test.holds }
         if test.elsewhere { rig.inputs.elsewhere.withLock { _ = $0.insert(mine) } }
+        let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+        let until = rig.date.addingTimeInterval(1800)
+        if test.pinned { rig.inputs.pins.withLock { $0[mine.uppercased()] = SimulatorPins.Pin(keptUntil: until, bySessionID: session) } }
         await rig.booted.refresh(sample: false)
         #expect(rig.device()?.reason == test.expected)
+        // Filled whenever a pin is in force, whatever the reason.
+        #expect(rig.device()?.keptUntil == (test.pinned ? until : nil))
+        #expect(rig.device()?.keptBySessionID == (test.pinned ? session : nil))
         #expect(rig.device()?.outside == !(test.registered && test.name != nil))
     }
 
@@ -271,6 +286,20 @@ private struct Rig {
         rig.simctl.boot(mine)
         await rig.tick()
         #expect(rig.device()?.lastUsedAt == rig.date)
+    }
+
+    /// A pin is not a use (#1306): the eviction orders pinned devices by their real last use.
+    @Test func aPinDoesNotMoveTheLastUse() async {
+        let rig = Rig()
+        rig.simctl.boot(mine)
+        rig.register()
+        let start = rig.date
+        await rig.booted.refresh(sample: true)
+        rig.inputs.pins.withLock { $0[mine.uppercased()] = SimulatorPins.Pin(keptUntil: start.addingTimeInterval(1800), bySessionID: nil) }
+        await rig.tick()
+        #expect(rig.device()?.reason == .kept)
+        #expect(rig.device()?.keptBySessionID == nil, "the person's")
+        #expect(rig.device()?.lastUsedAt == start)
     }
 
     /// A first look that samples too (every `run`) still dates an unused device's last use from its boot.

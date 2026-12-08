@@ -98,6 +98,9 @@ public struct RequestHandler: RequestHandling {
     /// `slots.simulatorShutdown` (#1305): `Daemon` passes `SimulatorService.personShutdown`; nil (bare test handlers)
     /// refuses it.
     let simulatorShutdown: (@Sendable (String) async throws -> Void)?
+    /// Pins (#1306): `simulator.keep`, `slots.simulatorKeep`, the automatic pin on `session.report`, the tool uses it
+    /// counts. Nil (bare test handlers): the requests are refused, nothing is pinned.
+    let simulatorKeeper: SimulatorKeeper?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -109,9 +112,11 @@ public struct RequestHandler: RequestHandling {
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 },
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
-        simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil
+        simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
+        simulatorKeeper: SimulatorKeeper? = nil
     ) {
         self.simulatorShutdown = simulatorShutdown
+        self.simulatorKeeper = simulatorKeeper
         self.pushTest = pushTest
         self.simulatorSamples = simulatorSamples
         self.drainer = DaemonDrainer(
@@ -211,7 +216,10 @@ public struct RequestHandler: RequestHandling {
             case .sessionRename(let params):
                 return .session(try await manager.renameSession(params))
             case .sessionReport(let params):
-                return .session(try await manager.reportSession(params))
+                let reported = try await manager.reportSession(params)
+                // Its simulators stay up for the person to look at (#1306); never delays the answer.
+                if let simulatorKeeper { Task { await simulatorKeeper.pinAutomatically(session: params.sessionID) } }
+                return .session(reported)
             case .sessionSpawn(let params):
                 // Only a tool's agent spawns (`allows` pins its own session); the person and the apps never send it.
                 guard isTool else { return .failure(ProtocolError(code: .permissionDenied, message: "session.spawn is only for an agent's tool")) }
@@ -282,15 +290,12 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .slotsSimulatorSamples(let params):
                 return .slotSimulatorSamples(await simulatorSamples(params.udid))
-            case .slotsSimulatorShutdown(let params):
-                guard let simulatorShutdown else {
-                    return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available"))
-                }
-                try await simulatorShutdown(params.udid)
-                return .accepted
+            case .slotsSimulatorShutdown, .slotsSimulatorKeep:
+                return try await handleSlotSimulator(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
-                .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure:
+                .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
+                .simulatorKeep:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
@@ -615,7 +620,8 @@ public struct RequestHandler: RequestHandling {
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
     /// rotate, recover, screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), ensure, each naming the scope's session. A screenshot's
     /// `attachTo` agent must be in that session too (tool connections skip the read loop's `simulatorRefusal`).
-    /// Erase only a device the session's checkout owns (#1286: it wipes the device). Subscribe/unsubscribe (server
+    /// Erase only a device the session's checkout owns (#1286: it wipes the device). Keep (#1306): none named passes (the
+    /// session's own devices); a named one only when its checkout owns it or its tools used it in the last 30 min. Subscribe/unsubscribe (server
     /// streams), setTabDevice and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
     /// and the attachment) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
@@ -628,6 +634,12 @@ public struct RequestHandler: RequestHandling {
         case .simulatorErase(let params):
             guard let simulatorOwnership, let checkout = await simulatorCheckout(scope.sessionID) else { return false }
             return await simulatorOwnership.udids(of: checkout.worktree).contains(params.udid)
+        // A device its checkout owns or its tools used in the last 30 min (#1306); none named = its own booted ones.
+        case .simulatorKeep(let params):
+            guard let udid = params.udid?.uppercased() else { return true }
+            if let simulatorKeeper, await simulatorKeeper.pins.recentToolUDIDs(session: scope.sessionID).contains(udid) { return true }
+            guard let simulatorOwnership, let checkout = await simulatorCheckout(scope.sessionID) else { return false }
+            return await simulatorOwnership.udids(of: checkout.worktree).contains { $0.uppercased() == udid }
         case .simulatorScreenshot(let params):
             guard let agent = params.attachTo else { return true }
             return await store.session(containingAgent: agent)?.id == scope.sessionID
@@ -644,8 +656,43 @@ public struct RequestHandler: RequestHandling {
     /// (`startsRing: false`: it never reads frames, so its hold must not keep the worker's frame pump running); remote
     /// UI connections still start it (their encode lane reads it).
     private func handleSimulator(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool) async throws -> Response {
+        let response = try await runSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
+        // A tool's successful attach or held op: the session's automatic pin covers that device for 30 min (#1306).
+        if isTool, !Self.isFailure(response), let simulatorKeeper, let session = request.simulatorSessionID,
+           let udid = request.simulatorHeldUDID {
+            await simulatorKeeper.pins.noteToolUse(session: session, udid: udid)
+        }
+        return response
+    }
+
+    /// The person's build-queue actions on a booted simulator (#1305, #1306); tools never reach them.
+    private func handleSlotSimulator(_ request: Request) async throws -> Response {
+        let unavailable = Response.failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available"))
+        switch request {
+        case .slotsSimulatorShutdown(let params):
+            guard let simulatorShutdown else { return unavailable }
+            try await simulatorShutdown(params.udid)
+        case .slotsSimulatorKeep(let params):
+            guard let simulatorKeeper, let simulators else { return unavailable }
+            try await simulatorKeeper.personKeep(params, validator: simulators.validator)
+        default: return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a build queue simulator request"))
+        }
+        return .accepted
+    }
+
+    private static func isFailure(_ response: Response) -> Bool {
+        if case .failure = response { return true }
+        return false
+    }
+
+    private func runSimulator(_ request: Request, connection: UUID?, isRemote: Bool, isTool: Bool) async throws -> Response {
         guard let simulators else { return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available")) }
         switch request {
+        case .simulatorKeep(let params):
+            guard let simulatorKeeper else {
+                return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available"))
+            }
+            return .simulatorKept(try await simulatorKeeper.keep(params, validator: simulators.validator))
         case .simulatorList(let target): return .simulators(await markingOwned(try await simulators.list(), session: target.sessionID))
         case .simulatorEnsure(let params): return try await ensureSimulator(params, in: simulators)
         case .simulatorBoot(let params): try await simulators.boot(params)

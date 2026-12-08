@@ -64,6 +64,8 @@ private final class IdleSimctl: SimctlRunning, Sendable {
 private final class Inputs: Sendable {
     let minutes = Mutex(20)
     let shown = Mutex<Set<String>>([])
+    /// Pins by uppercased udid (#1306).
+    let kept = Mutex<[String: Date]>([:])
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SimulatorIdleShutdownTests {
@@ -127,7 +129,8 @@ private final class Inputs: Sendable {
         await peer.setUses(peerUses)
         let monitor = SimulatorIdleShutdown(
             service: service, registry: sims, minutes: { inputs.minutes.withLock { $0 } },
-            shownUDIDs: { inputs.shown.withLock { $0 } }, uses: uses, clock: clock)
+            shownUDIDs: { inputs.shown.withLock { $0 } }, uses: uses, clock: clock,
+            keptUntil: { udid in inputs.kept.withLock { $0[udid] } })
         let rig = Rig(
             temp: temp, sims: sims, simctl: simctl, service: service, clock: clock, inputs: inputs, monitor: monitor,
             uses: uses, peer: peer, peerUses: peerUses, usesRoot: usesRoot)
@@ -176,6 +179,17 @@ private final class Inputs: Sendable {
             rig.inputs.minutes.withLock { $0 = 0 }
             await rig.check(after: .seconds(60))
             #expect(await rig.monitor.deadlines().isEmpty, "off")
+        }
+    }
+
+    /// A pin keeps it booted (#1306); its deadline counts from the pin's end, and idle starts over once it ends.
+    @Test func aPinKeepsItBootedAndItsDeadlineFollowsThePin() async throws {
+        let until = Date().addingTimeInterval(45 * 60)
+        try await expectBlocked { _, rig in
+            rig.inputs.kept.withLock { $0 = [Self.mine: until] }
+            await rig.monitor.check()
+            #expect(await rig.monitor.deadlines()[Self.mine] == until.addingTimeInterval(20 * 60))
+            return { rig.inputs.kept.withLock { $0 = [:] } }
         }
     }
 

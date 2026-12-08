@@ -120,12 +120,15 @@ enum StatusRowLayout {
 
     // MARK: Activity
 
-    /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,
-    /// from `TurnActivityRules.elapsedThreshold` on, the turn's time, both drawn by the cell each second in their slot
-    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall, a reply's room above and below.
-    static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        if activity.status == .compacting { return compacting(activity, version: version, context: context) }
-        let top = TranscriptRowInsets.replyTop, bottom = TranscriptRowInsets.replyTop
+    /// The activity line's metrics, shared with the live slot (`ToolLayout.liveSlot`): the bubbles' square, one line of
+    /// body text's height and its baseline.
+    struct ActivityLine {
+        let mark: Double
+        let height: Double
+        let baseline: Double
+    }
+
+    static func activityLine(context: TranscriptLayoutContext) -> ActivityLine {
         let size = context.bodySize
         let mark = TurnActivityMetrics.markSize(bodySize: size)
         let probe = TextLayout(TranscriptText.plain(TurnActivityWords.all[0], font: TranscriptFonts.system(size: size)), x: 0,
@@ -133,6 +136,18 @@ enum StatusRowLayout {
         let line = probe.lines.first
         let height = max(line.map { $0.bottom - $0.top } ?? size, mark)
         let baseline = (height - (line.map { $0.bottom - $0.top } ?? 0)) / 2 + (line.map { $0.origin.y - $0.top } ?? size)
+        return ActivityLine(mark: mark, height: height, baseline: baseline)
+    }
+
+    /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,
+    /// from `TurnActivityRules.elapsedThreshold` on, the turn's time, both drawn by the cell each second in their slot
+    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall, a reply's room above and below.
+    static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        if activity.status == .compacting { return compacting(activity, version: version, context: context) }
+        let top = TranscriptRowInsets.replyTop, bottom = TranscriptRowInsets.replyTop
+        let size = context.bodySize
+        let line = activityLine(context: context)
+        let (mark, height, baseline) = (line.mark, line.height, line.baseline)
         let decorations: [PieceLayout.Decoration] = [
             .bubbles(CGRect(x: 0, y: (height - mark) / 2, width: mark, height: mark)),
             .activityWords(ActivityWordsSlot(x: mark + Double(Spacing.s), height: height, baseline: baseline, fontSize: size,

@@ -92,25 +92,40 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
         }
     }
 
-    /// In order; at least two, one a call, when built.
+    /// The turn's live slot (#1316): the run the working turn's transcript ends in.
+    public struct LiveSlot: Equatable, Sendable {
+        /// The turn's start, the slot's clock; nil shows no time.
+        public let startedAt: Date?
+    }
+
+    /// In order; at least two, one a call, when built; a live run may be one call.
     public let members: [Member]
-    /// Named after the run's first step: stable while the run grows (an older page extending it renames it).
+    /// Set while the run is the live slot (`TranscriptBuilder.liveRow`).
+    public let live: LiveSlot?
+    /// Named after the run's first step: stable while the run grows (an older page extending it renames it). A live
+    /// lone call keeps the call's own id, so it is the same row once it settles.
     public let id: String
     /// What `id` starts with.
     static let idPrefix = "group-"
 
-    public init(members: [Member]) {
+    public init(members: [Member], live: LiveSlot? = nil) {
         self.members = members
-        id = Self.idPrefix + (members.first?.id ?? "")
+        self.live = live
+        let first = members.first?.id ?? ""
+        id = live != nil && members.count == 1 ? first : Self.idPrefix + first
     }
 
     public init(tools: [ToolRow]) { self.init(members: tools.map(Member.tool)) }
+
+    /// What opens it: `id`, but for a live lone call too (whose `id` is the call's own, its body's key), so what was
+    /// opened stays open when a second call joins.
+    var foldKey: String { Self.idPrefix + (members.first?.id ?? "") }
 
     /// The calls, in order.
     public var tools: [ToolRow] { members.compactMap(\.tool) }
     /// The same group with each call `transform`ed.
     func mappingTools(_ transform: (ToolRow) -> ToolRow) -> ToolGroup {
-        ToolGroup(members: members.map { member in member.tool.map { .tool(transform($0)) } ?? member })
+        ToolGroup(members: members.map { member in member.tool.map { .tool(transform($0)) } ?? member }, live: live)
     }
     /// Members that ended badly (an error result or a denial).
     public var failedCount: Int { tools.count(where: \.isFailed) }
@@ -128,6 +143,8 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
     /// Still working: a call runs. Its header then says what the agent does now (`latestThought`) instead of what it
     /// did.
     public var isWorking: Bool { runningTool != nil }
+    /// The call the live slot names (#1316): the running one carrying the job, else the newest running, else the newest.
+    var liveCall: ToolRow? { ToolJobRules.liveMember(of: self) ?? tools.last }
 }
 
 /// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.

@@ -108,6 +108,16 @@ import Testing
         #expect(viewport.highlighted == [group.id])
     }
 
+    /// #1316: a lone call shown as the live slot opens it too.
+    @Test func aCallThatIsTheLiveSlotOpensIt() {
+        let (core, viewport) = Core.make()
+        let slot = ToolGroup(members: [.tool(Self.tool("t1"))], live: .init(startedAt: nil))
+        Self.update(core, Self.rows + [.toolGroup(slot)], reveal: TranscriptReveal(rowID: "t1"))
+        viewport.drain()
+        #expect(core.rowState.isExpanded("group-t1", default: false))
+        #expect(viewport.highlighted == ["t1"])
+    }
+
     /// #1291: a thought inside a group is revealed like a call: the group opens and its line is where it scrolls.
     @Test func aThoughtInACollapsedGroupExpandsTheGroupToIt() throws {
         let (core, viewport) = Core.make()

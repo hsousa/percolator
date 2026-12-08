@@ -177,7 +177,7 @@ import Testing
         #expect(TranscriptBuilder.subagentRows(from: conversation, toolUseID: "task").map(\.id) == ["s1#0", "r1", "r2"])
     }
 
-    /// What looks rows up by tool sees inside a group: nested rows, row-state ids, the live row's running tools.
+    /// What looks rows up by tool sees inside a group: nested rows, row-state ids.
     @MainActor @Test func lookupsSeeTheCallsInsideAGroup() {
         let conversation = Conversation(items: [
             Self.assistant("m", [Self.tool("a"), Self.tool("b", "Read")]),
@@ -187,8 +187,6 @@ import Testing
         #expect(rows.map(\.id) == ["group-a"])
         #expect(TranscriptBuilder.children(of: "b", in: rows)?.map(\.id) == ["n#0"])
         #expect(TranscriptRowState.ids(in: rows) == ["group-a", "a", "b", "n#0"])
-        // The group's running members: no activity line (#1100).
-        #expect(TurnActivityRules.status(for: rows) == nil)
         // Prewarm takes finished replies only: the idle build's.
         #expect(MarkdownPrewarm.texts(in: Self.grouped(conversation)[0]) == ["nested"])
     }

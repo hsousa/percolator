@@ -14,6 +14,7 @@ public enum TranscriptBuilder {
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
     /// the agent surface passes true.
+    /// With both, the run the working turn ends in is the live slot (`liveRow`) and takes the activity row's place.
     /// `groupingToolCalls` turns each run of the agent's work (2+ steps, one a call) into one `.toolGroup` row (#580,
     /// #1291, `grouping(_:)`), at every level; the agent surface and Tasks detail pass true (both apps).
     public static func rows(
@@ -49,13 +50,36 @@ public enum TranscriptBuilder {
         var rows = build(top, context, visited: &visited)
         if groupingToolCalls { rows = grouping(rows) }
         if markingForkPoints { rows = Self.markingForkPoints(rows, isTurnActive: activity.isTurnActive) }
+        if showingActivity, groupingToolCalls, let live = liveRow(rows.last, of: conversation, activity: activity) {
+            rows[rows.count - 1] = live
+        }
         rows.append(contentsOf: tail(
             of: conversation, activity: activity, after: rows, showingActivity: showingActivity, sending: sending))
         return rows
     }
 
-    /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579) and no call
-    /// runs (#1100), queued
+    /// `last`, the conversation's last row, as the turn's live slot (#1316): a run of calls, or a lone one, while the
+    /// agent works and doesn't compact; nil when it isn't one. It keeps its id.
+    static func liveRow(_ last: TranscriptRow?, of conversation: Conversation, activity: AgentActivity) -> TranscriptRow? {
+        guard TurnActivityRules.shows(activity: activity, conversation: conversation), conversation.compaction?.active != true,
+              let last
+        else { return nil }
+        let members: [ToolGroup.Member]
+        switch last {
+        case .toolGroup(let group): members = group.members
+        case .tool(let tool) where joinsRun(last): members = [.tool(tool)]
+        default: return nil
+        }
+        // A call an earlier turn left without a result is no part of this one, nor is a run an ended turn closed
+        // (a short turn has no footer row to say so).
+        guard members.contains(where: { $0.tool.map { !$0.isAbandoned } ?? false }),
+              !turnEnded(after: members, in: conversation.items)
+        else { return nil }
+        return .toolGroup(ToolGroup(members: members, live: .init(startedAt: activity.turnStartedAt)))
+    }
+
+    /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579) and `body`
+    /// doesn't end in the live slot (#1316), queued
     /// prompts, the prompt being sent, then the daemon's exit row (not while one is being sent). Reads only `body`'s last turn, so a streamed chunk costs a turn, not the
     /// transcript.
     static func tail(
@@ -63,12 +87,14 @@ public enum TranscriptBuilder {
         showingActivity: Bool, sending: UserMessage? = nil
     ) -> [TranscriptRow] {
         var rows: [TranscriptRow] = []
-        if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body) {
+        if showingActivity, TurnActivityRules.shows(activity: activity, conversation: conversation), !TurnActivityRules.endsFinished(body),
+           !isLiveSlot(body.last) {
             if let compaction = conversation.compaction, compaction.active {
                 // The agent compacts (#910): the card, from the compaction's own start (the turn's when it has none).
                 rows.append(.activity(TurnActivity(status: .compacting, startedAt: compaction.startedAt ?? activity.turnStartedAt)))
-            } else if let status = TurnActivityRules.status(
-                for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity)) {
+            } else {
+                let status = TurnActivityRules.status(
+                    for: body, streamingEmptyThought: streamsEmptyThought(conversation, activity: activity))
                 rows.append(.activity(TurnActivity(status: status, startedAt: activity.turnStartedAt)))
             }
         }
@@ -87,6 +113,22 @@ public enum TranscriptBuilder {
         var message = message
         message.text = message.text.trimmingBlankLines
         return message
+    }
+
+    /// Whether a turn ended after the newest of `members`' calls; reads back only as far as that call.
+    private static func turnEnded(after members: [ToolGroup.Member], in items: [ConversationItem]) -> Bool {
+        let ids = Set(members.compactMap { $0.tool?.id })
+        let newest = items.reversed().lazy.compactMap { item -> Bool? in
+            switch item {
+            case .turnResult, .processExit: true
+            default: toolIDs(in: item).contains(where: ids.contains) ? false : nil
+            }
+        }
+        return newest.first { _ in true } ?? false
+    }
+
+    private static func isLiveSlot(_ row: TranscriptRow?) -> Bool {
+        if case .toolGroup(let group)? = row { group.live != nil } else { false }
     }
 
     static func isEmptyThought(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }

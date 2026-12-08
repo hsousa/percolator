@@ -1,0 +1,104 @@
+import CoreGraphics
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #1316: the live slot's layout (`ToolLayout.liveSlot`): the activity row's line, naming the run's call, over its
+/// entries behind a fold.
+@Suite(.timeLimit(.minutes(1))) struct LiveSlotLayoutTests {
+    typealias Rows = ToolRowLayoutTests
+    typealias Group = ToolGroupLayoutTests
+
+    static let started = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static func layout(_ row: TranscriptRow) -> RowLayout {
+        TranscriptLayoutBuilder.layout(row, version: 1, context: Rows.context, pieces: TranscriptPieceCache(),
+                                       markdown: MarkdownBlockCache(countLimit: 50))
+    }
+
+    static func slot(_ tools: [ToolRow]) -> RowLayout {
+        layout(.toolGroup(ToolGroup(members: tools.map(ToolGroup.Member.tool), live: .init(startedAt: started))))
+    }
+
+    static func running(_ id: String, _ description: String) -> ToolRow { Group.call(id, description: description, result: nil) }
+    static func done(_ id: String, _ description: String) -> ToolRow { Group.call(id, description: description) }
+
+    static var activityHeight: Double {
+        layout(.activity(TurnActivity(status: .working, startedAt: started))).height([:])
+    }
+
+    /// Swapping the activity row for the slot, a call ending and the next one starting move nothing.
+    @Test func theClosedSlotIsExactlyTheActivityRowsHeight() {
+        let rows = [
+            Self.slot([Self.running("a", "List a")]),
+            Self.slot([Self.done("a", "List a")]),
+            Self.slot([Self.done("a", "List a"), Self.running("b", "List b")]),
+            Self.slot([Self.done("a", "List a"), Group.call("b", description: "List b", error: true)]),
+        ]
+        for row in rows {
+            #expect(row.height(row.expansion { _, byDefault in byDefault }) == Self.activityHeight)
+        }
+    }
+
+    @Test func theSlotNamesTheCallRunningThenRan() {
+        #expect(Rows.texts(Self.slot([Self.running("a", "List a")])).first == "Running List a")
+        #expect(Rows.texts(Self.slot([Self.done("a", "List a")])).first == "Ran List a")
+    }
+
+    @Test func theSlotHasTheBubblesAndTheTurnsClock() {
+        let decorations = Self.slot([Self.running("a", "List a")]).pieces.flatMap(\.layout.decorations)
+        #expect(decorations.contains { if case .bubbles = $0 { true } else { false } })
+        #expect(decorations.contains { if case .elapsed(let slot) = $0 { slot.start == Self.started } else { false } })
+    }
+
+    @Test func aFailureIsCountedOnTheSlot() {
+        let row = Self.slot([Group.call("a", description: "List a", error: true)])
+        #expect(Rows.texts(row).contains("1 failed"))
+    }
+
+    /// The line is the activity row's element (`turn-activity`) and opens the run's entries. Its key is the run's from
+    /// its first call, so what was opened stays open when the next one joins and once the run settles.
+    @Test func theSlotOpensToItsCallsUnderTheRunsKey() throws {
+        let lone = Self.slot([Self.running("a", "List a")])
+        let fold = try Rows.fold(lone, "group-a")
+        #expect(!fold.expandsByDefault)
+        #expect(lone.regions.first == AccessibleRegion(id: TurnActivity.rowID, rect: fold.toggle, text: "Running List a", kind: .toggle,
+                                                       key: "group-a"))
+        #expect(lone.id == "a")
+        #expect(lone.height(["group-a": true]) > lone.height(["group-a": false]))
+        let run = Self.slot([Self.done("a", "List a"), Self.running("b", "List b")])
+        _ = try Rows.fold(run, "group-a")
+        #expect(run.regions.contains { $0.id == "tool-line-a" } && run.regions.contains { $0.id == "tool-line-b" })
+    }
+
+    /// Pruning keeps a lone slot's key as long as its call's row.
+    @MainActor @Test func theLoneSlotsKeyBelongsToItsRow() {
+        let state = TranscriptRowState()
+        state.toggle("group-a", default: false)
+        let row = TranscriptRow.toolGroup(ToolGroup(members: [.tool(Self.running("a", "List a"))], live: .init(startedAt: nil)))
+        state.prune(keeping: TranscriptRowState.ids(in: [row]))
+        #expect(state.isExpanded("group-a", default: false))
+    }
+
+    /// An edit that opens expanded as its own row stays one line in the slot.
+    @Test func anEditStaysClosedInTheSlot() {
+        let edit = ToolRow(id: "e", name: "Edit",
+                           input: .object(["file_path": .string("/a.swift"), "old_string": .string("a"), "new_string": .string("b")]),
+                           result: nil, children: [])
+        let row = Self.slot([edit])
+        #expect(row.height(row.expansion { _, byDefault in byDefault }) == Self.activityHeight)
+    }
+
+    @Test func theJobLineSitsUnderTheSlot() throws {
+        let job = ToolJob(line: "Waiting for a build slot", status: "Queued", isWaiting: true)
+        let row = Self.slot([Self.running("a", "List a").withJob(job)])
+        #expect(row.height(["group-a": false]) > Self.activityHeight)
+        #expect(Rows.texts(row).contains(ToolJobRules.text(job)))
+        #expect(Rows.texts(row).contains("Queued"))
+        // Opened, the call's entry says it: the slot's own copy goes.
+        let line = try #require(row.regions.first { $0.id == "tool-job-live-a" })
+        #expect(row.folds.contains { $0.key == "group-a" && $0.inverted && $0.start <= line.rect.minY && $0.end >= line.rect.maxY })
+        #expect(row.regions.filter { $0.id == "tool-job-a" }.count == 1)
+    }
+}

@@ -355,9 +355,13 @@ extension TranscriptHostCore {
         if index == nil {
             for (offset, item) in items.enumerated() {
                 guard case .row(.toolGroup(let group)) = item, group.members.contains(where: { $0.id == reveal.rowID }) else { continue }
-                (index, groupID) = (offset, group.id)
+                (index, groupID) = (offset, group.foldKey)
                 break
             }
+        } else if let index, case .row(.toolGroup(let group)) = items[index], group.live != nil,
+                  group.members.contains(where: { $0.id == reveal.rowID }) {
+            // A lone call that is the live slot (#1316): its row has its id, closed over the call.
+            groupID = group.foldKey
         }
         index = index ?? items.firstIndex { item in
             guard case .row(.pendingQuestion(let pending)) = item else { return false }

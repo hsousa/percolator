@@ -62,6 +62,8 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         case .toolGroup(let group):
             hasher.combine(11)
             hasher.combine(group.members.count)
+            hasher.combine(group.live != nil)
+            hasher.combine(group.live?.startedAt)
             for member in group.members { combine(member.row, into: &hasher) }
         case .turn(let id, let result, let at):
             hasher.combine(4)

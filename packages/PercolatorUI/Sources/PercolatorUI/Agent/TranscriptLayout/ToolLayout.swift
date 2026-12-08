@@ -105,13 +105,11 @@ enum ToolLayout {
     /// Thoughts (#1291) and subagents are steps too: each laid out as its own row nested (a thought's toggle a fold).
     static func group(_ group: ToolGroup, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                       markdown: MarkdownBlockCache) -> RowLayout {
+        if let live = group.live {
+            return liveSlot(group, live: live, version: version, context: context, pieces: pieces, markdown: markdown)
+        }
         let inset = TranscriptRowInsets.compact
         let key = group.id
-        let indent = Double(Spacing.xl)
-        var nested = context
-        nested.width = max(context.width - indent, 1)
-        nested.nested = true
-        nested.actionStrip = 0
         let header = Header.group(group, context: context)
         var build = Build(top: inset)
         build.add(header.piece, at: CGPoint(x: 0, y: inset))
@@ -131,8 +129,28 @@ enum ToolLayout {
             }
             build.folds.append(Fold(key: key, expandsByDefault: false, start: headerBottom, end: bandStart, toggle: rect, inverted: true))
         }
-        let stackTop = bandStart + Double(Spacing.s)
-        var y = stackTop
+        let stackEnd = addMembers(group, into: &build, top: bandStart + Double(Spacing.s), version: version, context: context,
+                                  pieces: pieces, markdown: markdown)
+        let fold = Fold(key: key, expandsByDefault: false, start: bandStart, end: stackEnd,
+                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+        build.folds.insert(fold, at: 0)
+        build.regions.insert(AccessibleRegion(id: "tool-group-\(group.members.first?.id ?? "")", rect: fold.toggle, text: header.label,
+                                              kind: .toggle, key: key), at: 0)
+        return build.row(id: group.id, version: version, context: context, height: stackEnd + inset)
+    }
+
+    /// A group's steps from `top`, one entry per call (a thought or subagent as its own row), nested `Spacing.xl` in
+    /// behind a 1 pt bar; returns their bottom.
+    static func addMembers(_ group: ToolGroup, into build: inout Build, top: Double, version: Int,
+                           context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
+                           markdown: MarkdownBlockCache) -> Double {
+        let indent = Double(Spacing.xl)
+        var nested = context
+        nested.width = max(context.width - indent, 1)
+        nested.nested = true
+        nested.actionStrip = 0
+        var y = top
         for (index, member) in group.members.enumerated() {
             if index > 0 { y += Double(Spacing.s) }
             let layout: RowLayout
@@ -148,16 +166,8 @@ enum ToolLayout {
             build.embed(layout, at: CGPoint(x: indent, y: y - memberInset))
             y += layout.height - 2 * memberInset
         }
-        let stackEnd = y
-        build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
-                                     kind: .fill(.quaternary)))
-        let fold = Fold(key: key, expandsByDefault: false, start: bandStart, end: stackEnd,
-                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
-                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
-        build.folds.insert(fold, at: 0)
-        build.regions.insert(AccessibleRegion(id: "tool-group-\(group.members.first?.id ?? "")", rect: fold.toggle, text: header.label,
-                                              kind: .toggle, key: key), at: 0)
-        return build.row(id: group.id, version: version, context: context, height: stackEnd + inset)
+        build.backdrops.append(.init(rect: CGRect(x: 0, y: top, width: 1, height: y - top), radius: 0, kind: .fill(.quaternary)))
+        return y
     }
 
     // MARK: Tool line
@@ -198,8 +208,8 @@ enum ToolLayout {
 
     /// `↳ <job line>` (#1100) `ToolJobMetrics.gap` under `top`, `indent` in: metadata, wrapping (never truncated),
     /// secondary while the job runs, the waiting tint while it waits. Returns its bottom.
-    private static func addJobLine(_ job: ToolJob, into build: inout Build, top: Double, indent: Double,
-                                   context: TranscriptLayoutContext, id: String) -> Double {
+    static func addJobLine(_ job: ToolJob, into build: inout Build, top: Double, indent: Double,
+                           context: TranscriptLayoutContext, id: String) -> Double {
         let size = TranscriptType.size(.metadata, bodySize: context.bodySize)
         let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
         let text = ToolJobRules.text(job)

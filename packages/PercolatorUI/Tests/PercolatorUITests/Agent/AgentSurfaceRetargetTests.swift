@@ -104,7 +104,7 @@ import Testing
             state: AgentSurfaceState()))
         let window = window(hosting)
         func note() -> String? {
-            coordinator(in: window)?.core.rows.lazy.compactMap { if case .tool(let tool) = $0 { tool.job?.status } else { nil } }.first
+            coordinator(in: window)?.core.rows.lazy.compactMap { $0.toolRows.first?.job?.status }.first
         }
         #expect(await waitUntil { note() == "Queued \u{B7} 1st" })
         #expect(coordinator(in: window)?.core.rows.contains { $0.id == TurnActivity.rowID } == false)

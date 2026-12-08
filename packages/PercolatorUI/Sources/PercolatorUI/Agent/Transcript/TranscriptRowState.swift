@@ -86,7 +86,10 @@ public final class TranscriptRowState {
         func visit(_ rows: some Sequence<TranscriptRow>) {
             for row in rows {
                 result.insert(row.id)
-                if case .toolGroup(let group) = row { result.formUnion(group.members.map(\.id)) }
+                if case .toolGroup(let group) = row {
+                    result.formUnion(group.members.map(\.id))
+                    result.insert(group.foldKey)
+                }
                 for tool in row.toolRows { visit(tool.children) }
             }
         }

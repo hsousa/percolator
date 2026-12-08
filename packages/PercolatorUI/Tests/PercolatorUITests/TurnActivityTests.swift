@@ -54,21 +54,15 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation, activity: Self.running).map(\.id) == ["u"])
     }
 
-    // MARK: Running calls (#1100)
+    // MARK: Running calls (#1316)
 
     static let bash = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [use("t", "Bash")])])
 
-    /// A running call speaks for itself on its row: no activity line under it, whatever kind it is.
+    /// The line never leaves while the turn works: without grouping (no live slot) it stays under a running call.
     @Test(arguments: ["Bash", "Read", "Task", "mcp__percolator__browser_open"])
-    func noActivityLineWhileACallRuns(name: String) {
+    func theActivityLineStaysWhileACallRuns(name: String) {
         let conversation = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", name)])])
-        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
-    }
-
-    @Test func aPermissionCheckIsTheCallsOwnStatusToo() {
-        var conversation = Self.bash
-        conversation.toolActivity = ["t": ToolActivity(toolUseID: "t", checkingPermission: true)]
-        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
+        #expect(Self.rows(conversation).last?.id == TurnActivity.rowID)
     }
 
     @Test func theLineComesBackOnceTheCallEnds() {
@@ -109,7 +103,7 @@ import Testing
         conversation.compaction = CompactionActivity(active: true, startedAt: Self.started)
         #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: Self.started)))
         conversation.compaction = nil
-        #expect(!Self.rows(conversation).contains { $0.id == TurnActivity.rowID })
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .working, startedAt: Self.started)))
     }
 
     /// A stale state never draws a card: only a running turn shows the row, and the fold clears it at the turn's end.
@@ -144,8 +138,8 @@ import Testing
             return
         }
         #expect(tool.children.map(\.id) == ["c#0"])
-        // The subagent runs: its block speaks, no line (#1100).
-        #expect(rows.map(\.id) == ["u", "task"])
+        // The one line is the top level's, under the running subagent.
+        #expect(rows.map(\.id) == ["u", "task", TurnActivity.rowID])
     }
 
     // MARK: Status
@@ -162,19 +156,19 @@ import Testing
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking(""), .text("par")])]) == .writing)
         let notice = ConversationItem.notice(AgentNotice(level: .info, text: "note"))
         #expect(Self.status([Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), notice]) == .thinking)
-        // A running tool still wins (no line: its row speaks); an empty thought a later item ended no longer streams.
+        // An empty thought streaming after a call; one a later item ended no longer streams.
         let tool = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("t", "Bash")]), Builder.assistant("n", [.thinking("")])]
-        #expect(Self.status(tool) == nil)
+        #expect(Self.status(tool) == .thinking)
         let ended = [Builder.user("u", "go"), Builder.assistant("m", [.thinking("")]), Builder.assistant("n", [Self.use("t", "Bash")])]
         #expect(Self.status(ended, results: ["t": Self.result("t")]) == .working)
     }
 
     @Test func aFinishedToolIsJustWork() {
         let items = [Builder.user("u", "go"), Builder.assistant("m", [.text("first"), Self.use("t", "Bash")])]
-        #expect(Self.status(items) == nil)
+        #expect(Self.status(items) == .working)
         #expect(Self.status(items, results: ["t": Self.result("t")]) == .working)
         let several = [Builder.user("u", "go"), Builder.assistant("m", [Self.use("a", "Read"), Self.use("b", "Grep")])]
-        #expect(Self.status(several, results: ["a": Self.result("a")]) == nil)
+        #expect(Self.status(several, results: ["a": Self.result("a")]) == .working)
         #expect(Self.status(several, results: ["a": Self.result("a"), "b": Self.result("b")]) == .working)
     }
 

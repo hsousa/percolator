@@ -42,6 +42,9 @@ public final class IncrementalTranscript {
     private var endedTurnsOffset = 0
     /// The output's last rows come from `TranscriptBuilder.tail` (activity row, queue, exit row).
     private var tailCount = 0
+    /// The last body row as built, while the output shows it as the live slot (`TranscriptBuilder.liveRow`): put back
+    /// before an update, which replaces and compares rows as built.
+    private var unmarked: TranscriptRow?
     /// The output is `TranscriptBuilder`'s (malformed nesting): every update rebuilds in full.
     private var isFallback = false
 
@@ -146,6 +149,20 @@ public final class IncrementalTranscript {
             of: conversation, activity: activity, after: body, showingActivity: showingActivity, sending: sending)
     }
 
+    private func liveRow(_ row: TranscriptRow?, of conversation: Conversation, activity: AgentActivity) -> TranscriptRow? {
+        guard showingActivity, groupingToolCalls else { return nil }
+        return TranscriptBuilder.liveRow(row, of: conversation, activity: activity)
+    }
+
+    /// Shows the body's last row as the live slot when it is one; whether it did.
+    @discardableResult
+    private func markLiveSlot(in rows: inout TranscriptRows, of conversation: Conversation, activity: AgentActivity) -> Bool {
+        guard let live = liveRow(rows.last, of: conversation, activity: activity) else { return false }
+        unmarked = rows[rows.count - 1]
+        rows[rows.count - 1] = live
+        return true
+    }
+
     // MARK: Full build
 
     private func rebuild(_ conversation: Conversation, activity: AgentActivity, now: Date) {
@@ -167,6 +184,7 @@ public final class IncrementalTranscript {
             break
         }
         registerDirty = []
+        unmarked = nil
         var rows = TranscriptRows()
         if placed {
             isFallback = false
@@ -188,6 +206,7 @@ public final class IncrementalTranscript {
             indexKinds(of: rows, from: 0)
             marked = []
             if markingForkPoints { remarkSegments(in: &rows, from: 0) }
+            markLiveSlot(in: &rows, of: conversation, activity: activity)
             let tail = tail(of: conversation, activity: activity, after: rows, now: now)
             tailCount = tail.count
             rows.append(contentsOf: tail)
@@ -223,13 +242,21 @@ public final class IncrementalTranscript {
         }
         let activityChanged = activity.isTurnActive != isTurnActive
         isTurnActive = activity.isTurnActive
-        if dirty.isEmpty, !activityChanged,
+        let drawn = baseCount > 0 ? output[baseCount - 1] : nil
+        let asBuilt = unmarked ?? drawn
+        if dirty.isEmpty, !activityChanged, (liveRow(asBuilt, of: conversation, activity: activity) ?? asBuilt) == drawn,
            Array(output[baseCount...]) == tail(of: conversation, activity: activity, after: output[..<baseCount], now: now) {
             return true
         }
 
         var rows = output
         rows.truncate(to: baseCount)
+        var changed = IndexSet()
+        if let unmarked {
+            rows[baseCount - 1] = unmarked
+            changed.insert(baseCount - 1)
+            self.unmarked = nil
+        }
         let context = context(for: conversation)
         // Rows rebuilt for entries laid out again, by their first item's `topOffsets` index (indices move as windows
         // change their entry counts; a first item doesn't).
@@ -264,7 +291,6 @@ public final class IncrementalTranscript {
         }
         // Entries below `relayout` kept their indices: `firstNew` too when it is lower.
         let structural = min(relayout, firstNew)
-        var changed = IndexSet()
         for (entry, first, entryRows) in inPlace {
             guard entry < structural else {
                 // Laid out again (and maybe moved): from `built`, by its first item.
@@ -284,6 +310,7 @@ public final class IncrementalTranscript {
             if structural < entryFirst.count { remarkSegments(in: &rows, from: max(0, stablePrefix - 1), changed: &changed) }
             if let last = rows.indices.last { remarkSegment(containing: last, in: &rows, changed: &changed) }
         }
+        if markLiveSlot(in: &rows, of: conversation, activity: activity) { changed.insert(rows.count - 1) }
         let tail = tail(of: conversation, activity: activity, after: rows, now: now)
         tailCount = tail.count
         rows.append(contentsOf: tail)

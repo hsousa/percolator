@@ -2,10 +2,10 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// The live row at the end of the transcript while a turn runs and no call does (#579, #1100): the rising bubbles, a
-/// word that changes as the turn goes on (`TurnActivityWords`, #654) and when the turn began. A running call speaks for
-/// itself on its row (its status, time and slot job: `ToolJob`); thoughts stay in the transcript. Built from the turn's
-/// state and its rows, never from a provider's ids.
+/// The live row at the end of the transcript while a turn runs and there is no call to name (#579, #1316): the rising
+/// bubbles, a word that changes as the turn goes on (`TurnActivityWords`, #654) and when the turn began. While the
+/// transcript ends in a run of calls, that run is the live line instead (`TranscriptBuilder.liveRow`). Built from the
+/// turn's state and its rows, never from a provider's ids.
 public struct TurnActivity: Equatable, Hashable, Sendable {
     public enum Status: Equatable, Hashable, Sendable {
         /// Nothing more specific is known (between a tool's result and the next output, before the first output).
@@ -112,16 +112,12 @@ enum TurnActivityRules {
 
     /// From the top-level rows of the turn in flight, which begins after the latest prompt or the latest turn end (a
     /// turn a background task woke has no prompt; a tool an interrupted turn left without a result is not running):
-    /// nil while any of its calls runs (#1100: the call's row says it; an image generation, long and silent, keeps it,
-    /// #1310), else the block it is streaming (lines only
-    /// shown, notices, don't end the stream). `streamingEmptyThought`: the streaming block is a thought with no text,
+    /// the block it is streaming (lines only shown, notices, don't end the stream). `streamingEmptyThought`: the streaming block is a thought with no text,
     /// which has no row (#578).
     static func status<Rows: BidirectionalCollection<TranscriptRow>>(
         for rows: Rows, streamingEmptyThought: Bool = false
-    ) -> TurnActivity.Status? {
+    ) -> TurnActivity.Status {
         let turn = inFlight(rows)
-        // A group's members (#580) run like the calls they are.
-        if turn.contains(where: { $0.toolRows.contains { $0.isRunning && $0.kind != .imageGeneration } }) { return nil }
         if streamingEmptyThought { return .thinking }
         let last = turn.last {
             switch $0 {

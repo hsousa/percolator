@@ -207,6 +207,8 @@ public struct RequestHandler: RequestHandling {
                 return .projectIconCandidates(try await iconCandidates(params))
             case .projectEmptyWorktreePool(let params):
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
+            case .projectSimulatorServices(let params):
+                return .simulatorServices(try await projectSimulatorServicesState(params))
             case .diskUsage(let params):
                 return .diskUsage(try await manager.diskUsage(params))
             case .diskReclaim(let params):

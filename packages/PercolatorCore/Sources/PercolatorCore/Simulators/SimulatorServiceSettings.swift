@@ -12,6 +12,9 @@ struct SimulatorServiceSettings: Sendable, Equatable {
     var overrides: [String: Bool] = [:]
     /// Per id set by some layer, the last such layer.
     var sources: [String: Source] = [:]
+    /// What the global layer, and the checkout's shared layer, set for each exact id (#1323: Settings shows and resets them).
+    var global: [String: Bool] = [:]
+    var shared: [String: Bool] = [:]
 
     init(overrides: [String: Bool] = [:], sources: [String: Source] = [:]) {
         self.overrides = overrides
@@ -24,7 +27,19 @@ struct SimulatorServiceSettings: Sendable, Equatable {
             for (id, keep) in config?.simulators?.services ?? [:] where SlotsSimServices.isKnown(id) {
                 overrides[id] = keep
                 sources[id] = source
+                if source == .global { global[id] = keep }
+                if source == .shared { shared[id] = keep }
             }
+        }
+    }
+
+    /// The host's defaults (#1323): the built-in table under the global layer only, what a project without its own
+    /// setting gets (`HostSettings.simulatorServices`).
+    init(global services: [String: Bool]) {
+        for (id, keep) in services where SlotsSimServices.isKnown(id) {
+            overrides[id] = keep
+            sources[id] = .global
+            global[id] = keep
         }
     }
 
@@ -42,7 +57,7 @@ struct SimulatorServiceSettings: Sendable, Equatable {
                 let gone = missing.map { missing in labels.filter(missing.contains) }
                 return SimulatorServicesState.Service(
                     id: id, name: name, effect: effect, memoryMB: memoryMB, running: !off.contains(id), source: source,
-                    notInRuntime: gone?.isEmpty == false ? gone : nil)
+                    notInRuntime: gone?.isEmpty == false ? gone : nil, global: global[id], shared: shared[id])
             }
             return [service(id: group.id, name: group.name, effect: group.effect, memoryMB: group.memoryMB, labels: group.labels, parent: nil)]
                 + group.subgroups.map {

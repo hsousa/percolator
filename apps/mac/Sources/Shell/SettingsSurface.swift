@@ -182,6 +182,7 @@ private struct ProjectSettingsSection: View {
             DefaultWorkspaceSection(project: project, scene: scene, host: host)
             CompactionSection(project: project, scene: scene, host: host)
             WorktreePoolSection(project: project, scene: scene, host: host)
+            ProjectSimulatorServicesSection(project: project, scene: scene, host: host)
             DiskSection(project: project, scene: scene, host: host)
         }
         CommandsSection(project: project, scene: scene, host: host)

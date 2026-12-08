@@ -221,4 +221,67 @@ private struct BootedB2Simctl: SimctlRunning {
             #expect(device.servicesOff == rig.b2?.servicesOff)
         }
     }
+
+    /// `project.simulatorServices` (#1323, Settings): the project root's checkout, overrides in its shared file, each row's
+    /// global and shared values beside the one in force; reset removes the key.
+    @Test func settingsOverrideTheProjectRootsSharedFileOverTheHostDefault() async throws {
+        try await run { rig in
+            let project = try #require(await rig.daemon.manager.store.session(rig.session)?.projectID)
+            let global = await rig.daemon.manager.configs.loader.paths.configFile
+            try #"{"simulators": {"services": {"icloud": false}}}"#.write(to: global, atomically: true, encoding: .utf8)
+            let request = { (set: [String: Bool]?, unset: [String]?) async throws -> SimulatorServicesState in
+                let params = ProjectSimulatorServicesParams(projectID: project, set: set, unset: unset)
+                guard case .simulatorServices(let state) = try await rig.client.request(.projectSimulatorServices(params)) else {
+                    throw ProtocolError(code: .internalError, message: "no services")
+                }
+                return state
+            }
+            let read = try await request(nil, nil)
+            let inherited = try #require(read.services.first { $0.id == "icloud" })
+            #expect(!inherited.running && inherited.source == .global && inherited.global == false && inherited.shared == nil)
+            #expect(read.written == nil)
+
+            let kept = try await request(["icloud": true], nil)
+            let file = rig.repo.appending(path: ".percolator.json")
+            #expect(try String(contentsOf: file, encoding: .utf8).contains(#""icloud": true"#))
+            let icloud = try #require(kept.services.first { $0.id == "icloud" })
+            #expect(icloud.running && icloud.source == .shared && icloud.global == false && icloud.shared == true)
+            #expect(kept.devices.map(\.udid) == ["B2"])
+            #expect(rig.b2?.servicesOff?.contains("icloud") == false)
+
+            let reset = try await request(nil, ["icloud"])
+            let back = try #require(reset.services.first { $0.id == "icloud" })
+            #expect(!back.running && back.source == .global && back.shared == nil)
+            #expect(try !String(contentsOf: file, encoding: .utf8).contains("icloud"))
+        }
+    }
+
+    @Test func projectServicesRefuseAnUnknownProjectBadIdsAndTools() async throws {
+        try await run { rig in
+            let project = try #require(await rig.daemon.manager.store.session(rig.session)?.projectID)
+            let missing = ProjectID(host: project.host, local: "missing")
+            guard case .failure(let notFound) = try await rig.client.request(
+                .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: missing))) else {
+                Issue.record("answered an unknown project")
+                return
+            }
+            #expect(notFound.code == .notFound)
+            guard case .failure(let bad) = try await rig.client.request(
+                .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["nope": true]))) else {
+                Issue.record("accepted an unknown id")
+                return
+            }
+            #expect(bad.code == .invalidRequest)
+            let token = await rig.daemon.toolTokens.mint(scope: ToolScope(sessionID: rig.session, agentID: rig.agent))
+            let tool = try await DaemonClient.connect(socketPath: rig.socket, clientKind: .tool, token: token).0
+            let answer = try await tool.request(.projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["icloud": true])))
+            await tool.close()
+            guard case .failure(let denied) = answer else {
+                Issue.record("a tool wrote project settings")
+                return
+            }
+            #expect(denied.message.contains("not allowed for this tool"), "\(denied.message)")
+            #expect(!FileManager.default.fileExists(atPath: rig.repo.appending(path: ".percolator.json").path))
+        }
+    }
 }

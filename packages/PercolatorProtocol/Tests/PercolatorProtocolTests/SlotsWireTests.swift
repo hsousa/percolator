@@ -1477,28 +1477,9 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
-        184: [
-            "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
-            "SlotJob": [
-                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
-                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
-            ],
-            "SlotFolderWait": ["folder", "holderID"],
-            "SlotSnapshot": ["jobs", "pools", "revision", "simulatorCap", "simulators"],
-            "SlotPrioritizeParams": ["minutes", "sessionID"],
-            "SlotCancelParams": ["jobID"],
-        ],
-        185: [
-            "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
-            "SlotJob": [
-                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
-                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
-            ],
-            "SlotFolderWait": ["folder", "holderID"],
-            "SlotSnapshot": ["jobs", "pools", "revision", "simulatorCap", "simulators"],
-            "SlotPrioritizeParams": ["minutes", "sessionID"],
-            "SlotCancelParams": ["jobID"],
-        ],
+        184: SlotsWireTests.fields184,
+        185: SlotsWireTests.fields184,
+        186: SlotsWireTests.fields184,
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1530,4 +1511,19 @@ import Testing
         #expect(SlotSnapshot.empty.pools.isEmpty)
         #expect(SlotSnapshot.empty.jobs.isEmpty)
     }
+}
+
+/// 184's slot field pins, unchanged since (kept out of the struct body: length limit).
+extension SlotsWireTests {
+    static let fields184: [String: [String]] = [
+        "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
+        "SlotJob": [
+            "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
+            "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+        ],
+        "SlotFolderWait": ["folder", "holderID"],
+        "SlotSnapshot": ["jobs", "pools", "revision", "simulatorCap", "simulators"],
+        "SlotPrioritizeParams": ["minutes", "sessionID"],
+        "SlotCancelParams": ["jobID"],
+    ]
 }

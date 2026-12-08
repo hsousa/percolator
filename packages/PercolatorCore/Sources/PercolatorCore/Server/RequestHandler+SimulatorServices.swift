@@ -5,16 +5,27 @@ import SlotsClient
 /// `simulator.services` (#1322, ADR 0045): the session's checkout's slimmed services; `set`/`unset` first write
 /// `simulators.services` in that checkout's `.percolator.json` (`ConfigFileEditor`, no prompt: not trust-gated), then its
 /// private simulators follow (`SimulatorServicesSync`). Only the session's own checkout: the daemon gate checks the session.
+/// `project.simulatorServices` (#1323, Settings): the same for the project's root checkout; person only (tools denied).
 extension RequestHandler {
     func simulatorServicesState(_ params: SimulatorServicesParams) async throws -> SimulatorServicesState {
-        guard let simulatorServices else { throw ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available") }
         guard let session = await store.session(params.sessionID), session.status != .archived,
               let project = await store.project(session.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such session")
         }
-        let set = params.set ?? [:], unset = params.unset ?? []
-        try Self.validateServiceChange(set: set, unset: unset)
         let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
+        return try await simulatorServicesState(worktree: worktree, project: project, set: params.set ?? [:], unset: params.unset ?? [])
+    }
+
+    func projectSimulatorServicesState(_ params: ProjectSimulatorServicesParams) async throws -> SimulatorServicesState {
+        guard let project = await store.project(params.projectID) else { throw ProtocolError(code: .notFound, message: "No such project") }
+        return try await simulatorServicesState(worktree: project.path, project: project, set: params.set ?? [:], unset: params.unset ?? [])
+    }
+
+    private func simulatorServicesState(
+        worktree: String, project: Project, set: [String: Bool], unset: [String]
+    ) async throws -> SimulatorServicesState {
+        guard let simulatorServices else { throw ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available") }
+        try Self.validateServiceChange(set: set, unset: unset)
         let root = URL(fileURLWithPath: worktree, isDirectory: true)
         let loader = manager.configs.loader
         let layersRoot = project.isGitRepository ? root : nil

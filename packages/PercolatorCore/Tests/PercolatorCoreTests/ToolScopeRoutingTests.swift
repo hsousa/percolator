@@ -367,6 +367,7 @@ import PercolatorProtocol
             .projectImportIcon(ImportProjectIconParams(projectID: project, data: Data(), ext: "png")),
             .projectIconCandidates(ProjectIconCandidatesParams(projectID: project)),
             .projectEmptyWorktreePool(ProjectTarget(projectID: project)),
+            .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["icloud": true])),
             .diskUsage(DiskUsageParams(projectID: project)),
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
@@ -556,7 +557,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 193
+    static let kindCount = 194
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -761,6 +762,7 @@ import PercolatorProtocol
         case .slotsSimulatorKeep: 190
         case .slotsSimulatorScreenshot: 191
         case .simulatorServices: 192
+        case .projectSimulatorServices: 193
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

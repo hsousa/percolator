@@ -62,3 +62,55 @@ import Testing
         #expect(try PercolatorJSON.decoder().decode(SimulatorDevice.self, from: Data(plainText.utf8)).servicesOff == nil)
     }
 }
+
+/// Pins (#1323): `project.simulatorServices`, `Service.global|shared`, `HostSettings.simulatorServices`, the
+/// `simulators.services.<id>` host setting key. Added in 186.
+@Suite(.timeLimit(.minutes(1))) struct ProjectSimulatorServicesWireTests {
+    private let project = ProjectID(host: HostID(rawValue: "h"), local: "p")
+
+    private func json(_ value: some Encodable) throws -> String {
+        String(decoding: try PercolatorJSON.encoder().encode(value), as: UTF8.self)
+    }
+
+    @Test func projectRequestGolden() throws {
+        let request = Request.projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["siri": true], unset: ["maps"]))
+        #expect(request.method == "project.simulatorServices")
+        let envelope = Envelope.request(id: 3, request)
+        #expect(try json(envelope)
+            == #"{"id":3,"method":"project.simulatorServices","params":{"projectID":"h:p","set":{"siri":true},"unset":["maps"]},"type":"req"}"#)
+        #expect(try PercolatorJSON.decoder().decode(Envelope.self, from: PercolatorJSON.encoder().encode(envelope)) == envelope)
+        let bare = Envelope.request(id: 4, .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project)))
+        #expect(try json(bare) == #"{"id":4,"method":"project.simulatorServices","params":{"projectID":"h:p"},"type":"req"}"#)
+        #expect(!ProtocolFeature.isSupported(method: "project.simulatorServices", byPeer: 185))
+        #expect(ProtocolFeature.isSupported(method: "project.simulatorServices", byPeer: 186))
+    }
+
+    @Test func serviceLayerValuesGoldenAndTolerant() throws {
+        let service = SimulatorServicesState.Service(
+            id: "siri", name: "Siri", effect: "e", running: true, source: .shared, global: false, shared: true)
+        #expect(try json(service) == #"{"effect":"e","global":false,"id":"siri","name":"Siri","running":true,"shared":true,"source":"shared"}"#)
+        let plain = SimulatorServicesState.Service(id: "siri", name: "Siri", effect: "e", running: true, source: .builtIn)
+        #expect(try json(plain) == #"{"effect":"e","id":"siri","name":"Siri","running":true,"source":"builtIn"}"#)
+        // A malformed layer value reads nil, the rest of the row stays.
+        let raw = #"{"effect":"e","global":"yes","id":"siri","name":"Siri","running":true,"shared":1,"source":"global"}"#
+        let decoded = try PercolatorJSON.decoder().decode(SimulatorServicesState.Service.self, from: Data(raw.utf8))
+        #expect(decoded.global == nil && decoded.shared == nil && decoded.source == .global)
+    }
+
+    @Test func hostSettingsCarryTheTableTolerantly() throws {
+        let service = SimulatorServicesState.Service(id: "siri", name: "Siri", effect: "e", memoryMB: 40, running: false, source: .global, global: false)
+        let settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, simulatorServices: [service])
+        let data = try PercolatorJSON.encoder().encode(settings)
+        #expect(try PercolatorJSON.decoder().decode(HostSettings.self, from: data).simulatorServices == [service])
+        #expect(!(try json(HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true))).contains("simulatorServices"))
+        let malformed = #"{"autoName":{"enabled":true,"model":[]},"xcslotShims":true,"simulatorServices":{"siri":true}}"#
+        #expect(try PercolatorJSON.decoder().decode(HostSettings.self, from: Data(malformed.utf8)).simulatorServices == nil)
+    }
+
+    @Test func hostSettingKeyNamesAServiceID() {
+        #expect(HostSettingKey.simulatorService("health.home") == "simulators.services.health.home")
+        #expect(HostSettingKey.simulatorService(fromKey: "simulators.services.health.home") == "health.home")
+        #expect(HostSettingKey.simulatorService(fromKey: "simulators.services.") == nil)
+        #expect(HostSettingKey.simulatorService(fromKey: "simulators.service.siri") == nil)
+    }
+}

@@ -28,3 +28,17 @@ extension DaemonStore {
         }
     }
 }
+
+extension DaemonStore {
+    /// `project.simulatorServices` (#1323): the project root checkout's slimmed simulator services, after writing
+    /// `set`/`unset` into the project's shared `.percolator.json` (nil/empty: a read). Throws `unsupported` before 186.
+    public func projectSimulatorServices(
+        _ id: ProjectID, set: [String: Bool]? = nil, unset: [String]? = nil
+    ) async throws -> SimulatorServicesState {
+        let params = ProjectSimulatorServicesParams(projectID: id, set: set, unset: unset)
+        guard case .simulatorServices(let state) = try await send(.projectSimulatorServices(params)) else {
+            throw ClientError.unexpectedResponse
+        }
+        return state
+    }
+}

@@ -1,6 +1,7 @@
 import Foundation
 
 // A checkout's slimmed simulator services (ADR 0045, #1322): `simulator.services` -> `simulatorServices`. Added in 185.
+// `project.simulatorServices` (the project root's checkout, Settings) and `Service.global|shared`: added in 186 (#1323).
 
 /// `simulator.services`: the session's checkout's services; with `set`/`unset`, first writes `simulators.services` in the
 /// checkout's shared `.percolator.json` (`true` keep running, `false` turn off; `unset` = back to the layers below).
@@ -17,7 +18,22 @@ public struct SimulatorServicesParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `simulator.services`' answer.
+/// `project.simulatorServices` (#1323): `simulator.services` for the project's root checkout, from Settings (person
+/// only, tools denied); `set`/`unset` write `simulators.services` in the project's shared `.percolator.json` (git projects
+/// only). Added in 186.
+public struct ProjectSimulatorServicesParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID
+    public var set: [String: Bool]?
+    public var unset: [String]?
+
+    public init(projectID: ProjectID, set: [String: Bool]? = nil, unset: [String]? = nil) {
+        self.projectID = projectID
+        self.set = set
+        self.unset = unset
+    }
+}
+
+/// `simulator.services`' (and `project.simulatorServices`') answer.
 public struct SimulatorServicesState: Codable, Hashable, Sendable {
     /// Which layer decided a service's state.
     public enum Source: String, Codable, Hashable, Sendable, CaseIterable {
@@ -43,9 +59,14 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
         public var source: Source
         /// Its launchd labels the checkout's simulators' runtime has no job for; nil = not checked.
         public var notInRuntime: [String]?
+        /// What the global `config.json` sets for exactly this id; nil = unset (or an older daemon). Added in 186 (#1323).
+        public var global: Bool?
+        /// What the checkout's `.percolator.json` sets for exactly this id; nil = unset (or an older daemon). Added in 186.
+        public var shared: Bool?
 
         public init(
-            id: String, name: String, effect: String, memoryMB: Int? = nil, running: Bool, source: Source, notInRuntime: [String]? = nil
+            id: String, name: String, effect: String, memoryMB: Int? = nil, running: Bool, source: Source, notInRuntime: [String]? = nil,
+            global: Bool? = nil, shared: Bool? = nil
         ) {
             self.id = id
             self.name = name
@@ -54,9 +75,11 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
             self.running = running
             self.source = source
             self.notInRuntime = notInRuntime
+            self.global = global
+            self.shared = shared
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, effect, memoryMB, running, source, notInRuntime }
+        private enum CodingKeys: String, CodingKey { case id, name, effect, memoryMB, running, source, notInRuntime, global, shared }
 
         /// A source a newer daemon names reads as `builtIn`.
         public init(from decoder: any Decoder) throws {
@@ -68,6 +91,8 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
             running = try container.decode(Bool.self, forKey: .running)
             source = (try? container.decode(Source.self, forKey: .source)) ?? .builtIn
             notInRuntime = (try? container.decodeIfPresent([String].self, forKey: .notInRuntime)) ?? nil
+            global = (try? container.decodeIfPresent(Bool.self, forKey: .global)) ?? nil
+            shared = (try? container.decodeIfPresent(Bool.self, forKey: .shared)) ?? nil
         }
     }
 

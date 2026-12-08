@@ -124,7 +124,8 @@ actor HostSettingsService {
             xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes,
             pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway,
             xcslotSimBootCap: config.xcslot.simBootCap,
-            xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+            xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory),
+            simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil)
         )
     }
 
@@ -321,6 +322,17 @@ actor HostSettingsService {
         let key = params.key
         if let target = HostSettingKey.agentDefault(fromKey: key) {
             return try agentDefaultEdit(target, params.value, key: key, providers: providers)
+        }
+        if let id = HostSettingKey.simulatorService(fromKey: key) {
+            // #1323: the global layer of `simulators.services`; unset = back to the built-in default.
+            guard SlotsSimServices.isKnown(id) else {
+                throw invalid("\(id) isn't a simulator service id (\(SlotsSimServices.ids.joined(separator: ", ")))")
+            }
+            switch params.value {
+            case .bool(let keep): return .config(["simulators", "services", id], .bool(keep))
+            case .unset: return .config(["simulators", "services", id], nil)
+            default: throw invalid("\(key) doesn't take \(describe(params.value))")
+            }
         }
         switch (key, params.value) {
         case (HostSettingKey.autoNameEnabled, .bool(let value)):

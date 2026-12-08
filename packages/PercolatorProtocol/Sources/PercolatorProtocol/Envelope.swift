@@ -307,6 +307,9 @@ public enum Request: Sendable, Equatable {
     /// `simulator.services`: the session checkout's slimmed simulator services, after writing `set`/`unset` into its
     /// `.percolator.json`; answers `.simulatorServices`. Added in 185 (#1322, ADR 0045).
     case simulatorServices(SimulatorServicesParams)
+    /// `project.simulatorServices`: the project root checkout's slimmed simulator services, after writing `set`/`unset`
+    /// into the project's `.percolator.json`; answers `.simulatorServices`. Person only. Added in 186 (#1323).
+    case projectSimulatorServices(ProjectSimulatorServicesParams)
     /// `slots.subscribe`: follow the machine-wide build/test queue; answered with `.slotSnapshot`, then `slots` envelopes. Added in 46 (#192).
     case slotsSubscribe
     /// `slots.unsubscribe`: stop following the queue. Added in 46 (#192).
@@ -520,6 +523,7 @@ public enum Request: Sendable, Equatable {
         case .simulatorSetTabDevice: "simulator.setTabDevice"
         case .simulatorKeep: "simulator.keep"
         case .simulatorServices: "simulator.services"
+        case .projectSimulatorServices: "project.simulatorServices"
         case .slotsSubscribe: "slots.subscribe"
         case .slotsUnsubscribe: "slots.unsubscribe"
         case .slotsPrioritize: "slots.prioritize"
@@ -675,6 +679,7 @@ public enum Request: Sendable, Equatable {
         case .slotsSimulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorServices(let params): try container.encode(params, forKey: key)
+        case .projectSimulatorServices(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -900,6 +905,7 @@ public enum Request: Sendable, Equatable {
         case "slots.simulatorScreenshot": .slotsSimulatorScreenshot(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "simulator.keep": .simulatorKeep(try container.decode(SimulatorKeepParams.self, forKey: key))
         case "simulator.services": .simulatorServices(try container.decode(SimulatorServicesParams.self, forKey: key))
+        case "project.simulatorServices": .projectSimulatorServices(try container.decode(ProjectSimulatorServicesParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)

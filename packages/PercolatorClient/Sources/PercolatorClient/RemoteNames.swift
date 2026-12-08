@@ -42,6 +42,7 @@ enum RemoteNames {
         case .devices(let devices): .devices(devices.map(clean))
         case .pairing(let info): .pairing(clean(info))
         case .remoteStatus(let status): .remoteStatus(clean(status))
+        case .simulatorServices(let state): .simulatorServices(clean(state))
         default: response
         }
     }
@@ -68,7 +69,33 @@ enum RemoteNames {
     static func clean(_ settings: HostSettings) -> HostSettings {
         var settings = settings
         settings.name = settings.name.map(DeviceName.cleaned)
+        settings.simulatorServices = settings.simulatorServices?.map(clean)
         return settings
+    }
+
+    /// #1323: the remote table's names and effects, its devices' names, the remote repo's entitlement paths.
+    static func clean(_ state: SimulatorServicesState) -> SimulatorServicesState {
+        var state = state
+        state.services = state.services.map(clean)
+        state.devices = state.devices.map { device in
+            var device = device
+            device.name = DeviceName.cleaned(device.name)
+            return device
+        }
+        state.suggestions = state.suggestions.map { suggestion in
+            var suggestion = suggestion
+            suggestion.entitlement = DeviceName.cleaned(suggestion.entitlement)
+            suggestion.file = DeviceName.cleaned(suggestion.file)
+            return suggestion
+        }
+        return state
+    }
+
+    static func clean(_ service: SimulatorServicesState.Service) -> SimulatorServicesState.Service {
+        var service = service
+        service.name = DeviceName.cleaned(service.name)
+        service.effect = DeviceName.cleaned(service.effect)
+        return service
     }
 
     static func clean(_ state: VMImageState) -> VMImageState {

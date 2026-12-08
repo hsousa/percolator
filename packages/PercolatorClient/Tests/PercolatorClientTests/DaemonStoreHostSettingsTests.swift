@@ -67,6 +67,25 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    /// `project.simulatorServices` (#1323): sends the change, returns the answer; any other answer is `unexpectedResponse`.
+    @Test(.timeLimit(.minutes(1)))
+    func projectSimulatorServicesSendsTheChangeAndReturnsTheAnswer() async throws {
+        let state = SimulatorServicesState(
+            services: [.init(id: "siri", name: "Siri", effect: "e", running: true, source: .shared, shared: true)], changed: ["siri"])
+        let (store, link) = await connected(try Self.welcome(Self.settings)) { request in
+            if case .projectSimulatorServices(let params) = request, params.set == ["siri": true] { return .simulatorServices(state) }
+            return .accepted
+        }
+        let project = ProjectID(host: Fixtures.host, local: "p")
+        #expect(try await store.projectSimulatorServices(project, set: ["siri": true]) == state)
+        #expect(link.intents.contains { request in
+            guard case .projectSimulatorServices(let params) = request else { return false }
+            return params == ProjectSimulatorServicesParams(projectID: project, set: ["siri": true])
+        })
+        await #expect(throws: ClientError.self) { try await store.projectSimulatorServices(project, unset: ["siri"]) }
+        await store.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aRefusedSetThrowsTheDaemonsError() async throws {
         let (store, _) = await connected(try Self.welcome(Self.settings)) { _ in

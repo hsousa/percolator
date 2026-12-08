@@ -97,6 +97,10 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `push.lockCountsAsAway` as resolved (default on): a locked Mac is away at once for needs-you
     /// kinds. Nil from an older daemon or when malformed. Added in 161 (#1127).
     public var pushLockCountsAsAway: Bool?
+    /// The host's simulator service defaults (#1323, ADR 0045): every group and subgroup in table order over the built-in
+    /// and global layers only (`source` `builtIn` or `global`, `global` = the exact value `config.json` sets), what a
+    /// project without its own setting gets. Nil from an older daemon or when malformed. Added in 186.
+    public var simulatorServices: [SimulatorServicesState.Service]?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -106,7 +110,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         planApproval: PlanApproval? = nil, maxLiveChildren: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
         name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil,
         pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil,
-        xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil
+        xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil,
+        simulatorServices: [SimulatorServicesState.Service]? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -130,12 +135,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.pushLockCountsAsAway = pushLockCountsAsAway
         self.xcslotSimBootCap = xcslotSimBootCap
         self.xcslotSimBootCapAuto = xcslotSimBootCapAuto
+        self.simulatorServices = simulatorServices
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
-        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto
+        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices
     }
 
     public init(from decoder: any Decoder) throws {
@@ -162,6 +168,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         pushLockCountsAsAway = (try? container.decodeIfPresent(Bool.self, forKey: .pushLockCountsAsAway)) ?? nil
         xcslotSimBootCap = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCap)) ?? nil
         xcslotSimBootCapAuto = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCapAuto)) ?? nil
+        simulatorServices = (try? container.decodeIfPresent([SimulatorServicesState.Service].self, forKey: .simulatorServices)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -188,6 +195,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(pushLockCountsAsAway, forKey: .pushLockCountsAsAway)
         try container.encodeIfPresent(xcslotSimBootCap, forKey: .xcslotSimBootCap)
         try container.encodeIfPresent(xcslotSimBootCapAuto, forKey: .xcslotSimBootCapAuto)
+        try container.encodeIfPresent(simulatorServices, forKey: .simulatorServices)
     }
 }
 
@@ -321,6 +329,15 @@ public enum HostSettingKey {
     public static let xcslotCoresPerBuild = "xcslot.coresPerBuild"
     /// Int `0...64` (0 = off) or unset (Auto: `max(2, physical GB / 16)`): the cap on booted simulators (ADR 0044). Added in 181 (#1305).
     public static let xcslotSimBootCap = "xcslot.simBootCap"
+    /// `simulators.services.<id>` (#1323, ADR 0045): a bool (keep running / off) or unset (the built-in default), for a
+    /// known service id (the daemon checks). Added in 186.
+    public static func simulatorService(_ id: String) -> String { "\(simulatorServicesPrefix)\(id)" }
+    /// The service id a `simulators.services.<id>` key names (unvalidated), else nil.
+    public static func simulatorService(fromKey key: String) -> String? {
+        guard key.hasPrefix(simulatorServicesPrefix), key.count > simulatorServicesPrefix.count else { return nil }
+        return String(key.dropFirst(simulatorServicesPrefix.count))
+    }
+    private static let simulatorServicesPrefix = "simulators.services."
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

@@ -33,6 +33,8 @@ actor SimulatorService {
     private var holders: [String: Set<HoldKey>] = [:] {
         didSet { publishUses() }
     }
+    /// The connections that attached as agent tools (`startsRing` false), for `holdKinds`; dropped with the connection.
+    private var toolConnections: Set<UUID> = []
     /// The device rotation (degrees) a rotate turned each udid to (reply `deviceDegrees`, else `degrees`): survives detach
     /// (the device keeps it), re-applied to every NEW worker (which assumes portrait); dropped by erase. Never a
     /// foldable's lit-screen picture turn (`folds`): replaying that would rotate the real device.
@@ -256,6 +258,24 @@ actor SimulatorService {
         return holders.keys.contains { $0.uppercased() == wanted } || attaching.keys.contains { $0.uppercased() == wanted }
     }
 
+    /// Who holds or is attaching each device, by uppercased udid (the booted inventory, #1304).
+    func holdKinds() -> [String: BootedSimulators.Holds] {
+        var kinds: [String: BootedSimulators.Holds] = [:]
+        for (udid, holds) in holders {
+            for hold in holds {
+                if hold.connection == Self.noConnection {
+                    kinds[udid.uppercased(), default: .init()].other = true
+                } else if toolConnections.contains(hold.connection) {
+                    kinds[udid.uppercased(), default: .init()].tool = true
+                } else {
+                    kinds[udid.uppercased(), default: .init()].client = true
+                }
+            }
+        }
+        for udid in attaching.keys where kinds[udid.uppercased()] == nil { kinds[udid.uppercased()] = .init(other: true) }
+        return kinds
+    }
+
     /// `shutdown` unless `isInUse` or the service is closed (#1018). Nothing suspends between the check and the
     /// teardown; an attach arriving during the teardown keeps the device booted. False = not shut down.
     /// `powerOff` replaces `simctl shutdown` (the idle monitor's: xcslot's, under its name lock, #1060).
@@ -296,6 +316,8 @@ actor SimulatorService {
                 startsRing: Bool = true, streamID: UInt32 = SimulatorWire.streamFlag | 1) async throws -> SimulatorAttached {
         let udid = params.udid
         let hold = HoldKey(connection: holder, session: params.sessionID)
+        // Before the hold: it is never seen as a client's.
+        if !startsRing, holder != Self.noConnection { toolConnections.insert(holder) }
         let isNew = holders[udid, default: []].insert(hold).inserted
         // A new hold is a new client tab whose input numbering restarts at 1 (a tab reopened after its release, while
         // other holders kept the worker); a re-attach of an existing hold keeps counting.
@@ -967,6 +989,7 @@ actor SimulatorService {
     /// Connection gone: its input seq keys (a new connection starts at 1) AND its holds under every session (each udid
     /// left without one is detached).
     func connectionEnded(_ connection: UUID) async {
+        defer { toolConnections.remove(connection) }
         lastInputSeq = lastInputSeq.filter { $0.key.connection != connection }
         var detached = false
         for udid in holders.filter({ $0.value.contains { $0.connection == connection } }).keys.sorted() {

@@ -198,6 +198,16 @@ import Testing
         #expect(try Self.carried(DaemonServer.fitted(oneOver, as: envelope))?.jobs == fitted.jobs)
     }
 
+    /// Jobs are what is cut: the booted simulators still go out when no job fits.
+    @Test func cuttingEveryJobKeepsTheSimulators() throws {
+        let job = Self.job(1, .running, label: String(repeating: "r", count: 20 * 1024 * 1024))
+        let simulators = [BootedSimulator(udid: "U", name: "n", outside: true, reason: .outside)]
+        let big = SlotSnapshot(revision: 1, pools: [], jobs: [job], simulators: simulators)
+        let fitted = try #require(try Self.carried(DaemonServer.fitted(big, as: Envelope.slots)))
+        #expect(fitted.jobs.isEmpty)
+        #expect(fitted.simulators == simulators)
+    }
+
     @Test func runningJobsAreCutOnlyWhenNoWaitingJobFits() throws {
         let label = String(repeating: "r", count: 8_000)
         let jobs = (1...2_500).map { Self.job($0, .running, label: label) } + [Self.job(9_999, .waiting, label: label)]

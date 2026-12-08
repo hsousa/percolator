@@ -289,6 +289,8 @@ final class TestDaemon: @unchecked Sendable {
             "PERCOLATOR_SYSTEM_STATUS": systemStatus ? "1" : "0",
             // Nor the per-session git summary (watchers + git), unless the suite shows it (`gitStatus`).
             "PERCOLATOR_GIT_STATUS": gitStatus ? "1" : "0",
+            // Nor the booted simulator inventory, unless on the fake `simctl`: never this Mac's devices.
+            "PERCOLATOR_BOOTED_SIMULATORS": fakeSimulator == nil ? "0" : "1",
             // Full Disk Access reads this file's permissions, never the real TCC database.
             "PERCOLATOR_FULL_DISK_ACCESS_PROBE": fullDiskAccessProbe.path,
             // The throwaway home too: the first terminal's login-shell capture then reads no dotfiles of the real user.

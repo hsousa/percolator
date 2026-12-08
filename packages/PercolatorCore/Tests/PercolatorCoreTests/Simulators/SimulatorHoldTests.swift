@@ -36,6 +36,17 @@ import Testing
         #expect(await workers.all[0].stopped)
     }
 
+    /// The booted inventory's reasons (#1304): a ring-less attach marks its connection as an agent's tool until it ends.
+    @Test func holdKindsTellClientsToolsAndTheRestApart() async throws {
+        let service = make(WorkerBox())
+        _ = try await service.attach(params, holder: a, wantsRing: true)
+        _ = try await service.attach(params, holder: b, wantsRing: false, startsRing: false)
+        _ = try await service.attach(params, wantsRing: false)
+        #expect(await service.holdKinds() == ["A1": .init(client: true, tool: true, other: true)])
+        await service.connectionEnded(b)
+        #expect(await service.holdKinds() == ["A1": .init(client: true, other: true)])
+    }
+
     @Test func attachIsIdempotentPerHolderAndOneReleaseDropsIt() async throws {
         let service = make(WorkerBox())
         _ = try await service.attach(params, holder: a, wantsRing: true)

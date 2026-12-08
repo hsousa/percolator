@@ -143,11 +143,23 @@ public struct SlotSnapshot: Codable, Hashable, Sendable {
     public var revision: UInt64
     public var pools: [SlotPool]
     public var jobs: [SlotJob]
+    /// Every booted simulator on the host (ADR 0044), bad entries dropped; nil from a daemon that doesn't track them,
+    /// an older one or when malformed. Added in 180 (#1304).
+    public var simulators: [BootedSimulator]?
 
-    public init(revision: UInt64, pools: [SlotPool], jobs: [SlotJob]) {
+    public init(revision: UInt64, pools: [SlotPool], jobs: [SlotJob], simulators: [BootedSimulator]? = nil) {
         self.revision = revision
         self.pools = pools
         self.jobs = jobs
+        self.simulators = simulators
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        revision = try container.decode(UInt64.self, forKey: .revision)
+        pools = try container.decode([SlotPool].self, forKey: .pools)
+        jobs = try container.decode([SlotJob].self, forKey: .jobs)
+        simulators = container.decodeLossyList(BootedSimulator.self, forKey: .simulators)
     }
 
     public static let empty = SlotSnapshot(revision: 0, pools: [], jobs: [])

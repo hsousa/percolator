@@ -70,6 +70,8 @@ final class SimUseLock: Sendable {
 
     deinit { release() }
 
+    var isHeld: Bool { descriptor.withLock { $0 != nil } }
+
     func release() {
         descriptor.withLock { held in
             if let descriptor = held {

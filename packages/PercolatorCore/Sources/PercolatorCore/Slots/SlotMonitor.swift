@@ -48,6 +48,8 @@ actor SlotMonitor: SlotSubscribing {
     let timelineFollows = TimelineFollows()
     private var subscribers: [UUID: AsyncStream<SlotSnapshot>.Continuation] = [:]
     private var latest = SlotSnapshot.empty
+    /// The booted inventory's last list (#1304), part of every snapshot; nil until it reports.
+    private var simulators: [BootedSimulator]?
     private var screenRunSink: (@Sendable (Date) async -> Void)?
     private let watch: any SlotStatusWatching
     /// Respawn delays after a watch ends; the last repeats. Reset once a watch lives through a re-map tick with a line.
@@ -402,9 +404,16 @@ actor SlotMonitor: SlotSubscribing {
 
     /// New content gets the next revision and goes to every subscriber; the same content again goes nowhere.
     private func publish(_ snapshot: SlotSnapshot) {
-        guard snapshot.pools != latest.pools || snapshot.jobs != latest.jobs else { return }
-        latest = SlotSnapshot(revision: latest.revision + 1, pools: snapshot.pools, jobs: snapshot.jobs)
+        guard snapshot.pools != latest.pools || snapshot.jobs != latest.jobs || simulators != latest.simulators else { return }
+        latest = SlotSnapshot(revision: latest.revision + 1, pools: snapshot.pools, jobs: snapshot.jobs, simulators: simulators)
         for continuation in subscribers.values { continuation.yield(latest) }
+    }
+
+    /// The booted simulators as of now: a change is a new snapshot like a pool's.
+    func setSimulators(_ list: [BootedSimulator]) {
+        simulators = list
+        guard !shuttingDown else { return }
+        publish(latest)
     }
 
     func onIO<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

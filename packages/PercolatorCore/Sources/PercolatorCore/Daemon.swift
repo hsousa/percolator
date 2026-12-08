@@ -120,6 +120,10 @@ public final class Daemon: Sendable {
     private let importSimulators: @Sendable () async -> Void
     private let simulatorImport = Mutex<Task<Void, Never>?>(nil)
     private let simulatorIdleMonitor = Mutex<Task<Void, Never>?>(nil)
+    /// Every booted simulator on the host (#1304), looked at from `start` to `stop` when `trackBootedSimulators`.
+    let bootedSimulators: BootedSimulators
+    private let trackBootedSimulators: Bool
+    private let bootedSimulatorsMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     /// Keeps `Session.git` current for live sessions.
@@ -207,19 +211,22 @@ public final class Daemon: Sendable {
     ///   - lowSpaceMonitor: Whether the low-space monitor (#803) watches the real disk: its periodic task and the check
     ///     after each archive. Off unless asked for (#1149; the executable passes true), so a test daemon on a disk below
     ///     the threshold never publishes `disk.lowSpaceState` or trashes its slots.
+    ///   - trackBootedSimulators: Whether the booted simulator inventory (#1304) runs `simctl` every few seconds. Off
+    ///     unless asked for, so a test daemon never looks at the real devices.
     public convenience init(
         paths: PercolatorPaths, version: String, environment: (@Sendable () async -> [String: String])? = nil,
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
         gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false
+        simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
             catalogProbe: catalogProbe, autoName: autoName, protocolVersion: protocolVersion,
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus, remoteAnyPort: remoteAnyPort,
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
-            deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor
+            deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor,
+            trackBootedSimulators: trackBootedSimulators
         )
     }
 
@@ -257,7 +264,7 @@ public final class Daemon: Sendable {
         simulatorRegistry: (any SimulatorRegistry)? = nil,
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
         browserApp: () -> URL? = { BrowserHostLocation.locate() },
-        lowSpaceMonitor: Bool = false
+        lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -316,12 +323,7 @@ public final class Daemon: Sendable {
             XcslotHome.applying(to: await ownEnvironment(), home: xcslotHome)
         }
         let slots = Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents)
-        let scriptedSimctl = simctl != nil
-        let registryEnvironment: @Sendable () async -> [String: String] = {
-            XcslotHome.simRegistry(environment: await storeEnvironment(), scriptedSimctl: scriptedSimctl)
-        }
-        let simRegistry: any SimulatorRegistry = simulatorRegistry
-            ?? XcslotSimRegistry(binary: xcslotBinary, environment: registryEnvironment)
+        let simRegistry = simulatorRegistry ?? Self.makeSimRegistry(binary: xcslotBinary, environment: storeEnvironment, scripted: simctl != nil)
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes,
             userShimsControl: {
@@ -410,6 +412,9 @@ public final class Daemon: Sendable {
                 changed: { await manager.dropAllDiskUsage() })
         }
         if let vmImages { await slots.onScreenRun { await vmImages.screenRan(at: $0) } }
+        let booted = await Self.makeBootedSimulators(BootedSimulatorParts(
+            simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
+            states: simulatorStates))
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -419,7 +424,8 @@ public final class Daemon: Sendable {
             pushTest: { [weak pushSender, devices = remote.devices] params in
                 guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
                 return await pushSender.answer(params, devices: devices)
-            }
+            },
+            simulatorSamples: { await booted.samples(udid: $0) }
         )
         self.hostSettings = hostSettings
         self.vmImages = vmImages
@@ -428,6 +434,8 @@ public final class Daemon: Sendable {
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
         self.simulatorUses = simulatorUses
+        self.bootedSimulators = booted
+        self.trackBootedSimulators = trackBootedSimulators
         importSimulators = Self.makeSimulatorImport(
             from: ownEnvironment, registry: simRegistry, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
             store: store, home: paths.root)
@@ -565,11 +573,6 @@ public final class Daemon: Sendable {
             guard let simulators else { return (nil, []) }
             return (try? await simulators.list(), await simulators.deviceStates())
         }, interval: pollInterval)
-        // After a change the hub re-reads and pushes; off the caller (a boot or control answer never waits on `simctl list`).
-        await simulators.setOnChange { [weak hub] in
-            guard let hub else { return }
-            Task { await hub.nudge() }
-        }
         return (simulators, lanes, hub)
     }
 
@@ -1010,6 +1013,7 @@ public final class Daemon: Sendable {
             try unlessStopped { startWorktreePoolSweep() }
             if lowSpaceMonitorEnabled { try unlessStopped { startLowSpaceMonitor() } }
             try unlessStopped { startSimulatorIdleMonitor() }
+            if trackBootedSimulators { try unlessStopped { startBootedSimulators() } }
             try unlessStopped { startSimulatorImport() }
             // Before serving: a `notifications.subscribe` finds the baseline following the hub. A stop that stopped the
             // notifier before this started it is caught by the check below, whose catch stops it again.
@@ -1110,6 +1114,12 @@ public final class Daemon: Sendable {
         simulatorIdleMonitor.withLock { $0?.cancel(); $0 = task }
     }
 
+    private func startBootedSimulators() {
+        let booted = bootedSimulators
+        let task = Task(priority: .utility) { await booted.run() }
+        bootedSimulatorsMonitor.withLock { $0?.cancel(); $0 = task }
+    }
+
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
     private func startAttachmentSweep() {
         let store = attachmentStore
@@ -1174,6 +1184,8 @@ public final class Daemon: Sendable {
         // Simulator state streams end (polling stops) before the workers do.
         await simulatorStates.stop()
         simulatorIdleMonitor.withLock { $0?.cancel(); $0 = nil }
+        bootedSimulatorsMonitor.withLock { $0?.cancel(); $0 = nil }
+        await bootedSimulators.stop()
         // Never writes after the home's lock goes.
         let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }
         await importing?.value

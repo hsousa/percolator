@@ -12,8 +12,14 @@ final class SimulatorUses: Sendable {
         var store: SimUseStore?
         var wanted: [Source: Set<String>] = [:]
         var held: [String: SimUseLock] = [:]
+        /// This daemon's own claims, while their taker keeps them.
+        var claims: [String: WeakLock] = [:]
         var closed = false
         var logged: Set<String> = []
+    }
+
+    private struct WeakLock {
+        weak var lock: SimUseLock?
     }
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "simulators")
@@ -43,10 +49,24 @@ final class SimulatorUses: Sendable {
         await onQueue { $0.store?.isUsed(udid: udid) != false }
     }
 
+    /// Whether another daemon holds a lock on `udid`. While this one holds or claims it that can't be told (flocks don't
+    /// say whose they are) and reads false; unknown otherwise counts as used.
+    func isUsedByAnother(udid: String) async -> Bool {
+        await onQueue { state in
+            guard state.held[udid.uppercased()] == nil, state.claims[udid.uppercased()]?.lock?.isHeld != true,
+                  let store = state.store else { return false }
+            return store.isUsed(udid: udid) != false
+        }
+    }
+
     /// `udid` to this caller alone (to shut it down); nil while any daemon uses it or when that can't be told.
     func claim(udid: String) async -> SimUseLock? {
         await onQueue { state in
-            do { return try state.store?.claim(udid: udid) } catch {
+            do {
+                let lock = try state.store?.claim(udid: udid)
+                if let lock { state.claims[udid.uppercased()] = WeakLock(lock: lock) }
+                return lock
+            } catch {
                 Self.log("could not claim simulator \(udid): \(error)", once: &state.logged)
                 return nil
             }

@@ -26,7 +26,7 @@ struct PercolatorDaemonMain {
                 protocolVersion: ProtocolVersionOverride.protocolVersion(), testProviders: TestProviderSwitch.ids(),
                 systemAccountStatus: SystemStatusSwitch.isEnabled(), gitStatus: GitStatusSwitch.isEnabled(),
                 remoteAnyPort: RemoteAnyPortSwitch.isEnabled(), fullDiskAccess: .system(), simulators: SimulatorOverride.current(),
-                lowSpaceMonitor: true
+                lowSpaceMonitor: true, trackBootedSimulators: BootedSimulatorsSwitch.isEnabled()
             )
         } catch {
             fail(error)

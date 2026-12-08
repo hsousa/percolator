@@ -192,6 +192,14 @@ import PercolatorProtocol
         #expect(await rig.f.store.snapshot == before)
     }
 
+    /// A handler built without the booted inventory has no samples (#1304).
+    @Test func samplesWithoutAnInventoryAreEmpty() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let request = Request.slotsSimulatorSamples(SlotSimulatorParams(udid: "UDID"))
+        #expect(await rig.handler.handle(request) == .slotSimulatorSamples([]))
+    }
+
     /// The read loop's topic gate keys on `simulatorSessionID`: every `simulator.*` request must name a session, or a new
     /// kind added to `Request` but not to that switch would skip the gate.
     @Test func everySimulatorRequestNamesItsSession() async throws {
@@ -427,6 +435,7 @@ import PercolatorProtocol
             .slotsFollow(SlotFollowParams(jobID: "build:1")),
             .slotsUnfollow(SlotFollowParams(jobID: "build:1")),
             .slotsTimelines,
+            .slotsSimulatorSamples(SlotSimulatorParams(udid: "UDID")),
             .sub(.session(session)),
             .unsub(.session(session)),
             .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
@@ -480,7 +489,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 187
+    static let kindCount = 188
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -679,6 +688,7 @@ import PercolatorProtocol
         case .slotsFollow: 139
         case .slotsUnfollow: 140
         case .slotsTimelines: 141
+        case .slotsSimulatorSamples: 187
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

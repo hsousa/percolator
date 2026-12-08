@@ -23,6 +23,25 @@ struct ProcessTree: Sendable {
         return chain
     }
 
+    /// Each parent's children (pid order).
+    func children() -> [Int32: [Int32]] {
+        Dictionary(grouping: parent.keys.sorted()) { parent[$0] ?? 0 }
+    }
+
+    /// Every process below `pid` in `children`, `pid` excluded; a cycle ends there.
+    static func descendants(of pid: Int32, in children: [Int32: [Int32]]) -> [Int32] {
+        var found: [Int32] = []
+        var visited: Set<Int32> = [pid]
+        var pending = [pid]
+        while let next = pending.popLast() {
+            for child in children[next] ?? [] where visited.insert(child).inserted {
+                found.append(child)
+                pending.append(child)
+            }
+        }
+        return found
+    }
+
     /// All live processes, read with libproc (`proc_listpids` + `PROC_PIDTBSDINFO`) and `getsid`.
     static func live() -> ProcessTree {
         var tree = ProcessTree(parent: [:])

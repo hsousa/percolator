@@ -316,6 +316,9 @@ public enum Request: Sendable, Equatable {
     case slotsUnfollow(SlotFollowParams)
     /// `slots.timelines`: the retained timelines, newest first; answered with `.slotTimelines`. Added in 99 (#706).
     case slotsTimelines
+    /// `slots.simulatorSamples`: a booted simulator's last 15 minutes of samples, answered with `.slotSimulatorSamples`
+    /// (empty for an unknown or shut-down udid). Tools denied. Added in 180 (#1304).
+    case slotsSimulatorSamples(SlotSimulatorParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -506,6 +509,7 @@ public enum Request: Sendable, Equatable {
         case .slotsFollow: "slots.follow"
         case .slotsUnfollow: "slots.unfollow"
         case .slotsTimelines: "slots.timelines"
+        case .slotsSimulatorSamples: "slots.simulatorSamples"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -645,6 +649,7 @@ public enum Request: Sendable, Equatable {
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
+        case .slotsSimulatorSamples(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -864,6 +869,7 @@ public enum Request: Sendable, Equatable {
         case "slots.follow": .slotsFollow(try container.decode(SlotFollowParams.self, forKey: key))
         case "slots.unfollow": .slotsUnfollow(try container.decode(SlotFollowParams.self, forKey: key))
         case "slots.timelines": .slotsTimelines
+        case "slots.simulatorSamples": .slotsSimulatorSamples(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)
@@ -1011,6 +1017,8 @@ public enum Response: Sendable, Equatable {
     case slotTimeline(SlotTimelineSnapshot)
     /// `slots.timelines`' answer, newest first. Added in 99 (#706).
     case slotTimelines([SlotTimelineSummary])
+    /// `slots.simulatorSamples`' answer, oldest first. Added in 180 (#1304).
+    case slotSimulatorSamples([SlotTimelineSample])
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -1100,6 +1108,7 @@ public enum Response: Sendable, Equatable {
         case .slotSnapshot(let value): try put("slotSnapshot", value)
         case .slotTimeline(let value): try put("slotTimeline", value)
         case .slotTimelines(let value): try put("slotTimelines", value)
+        case .slotSimulatorSamples(let value): try put("slotSimulatorSamples", value)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -1186,6 +1195,7 @@ public enum Response: Sendable, Equatable {
         case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
         case "slotTimeline": .slotTimeline(try container.decode(SlotTimelineSnapshot.self, forKey: key))
         case "slotTimelines": .slotTimelines(try container.decode([SlotTimelineSummary].self, forKey: key))
+        case "slotSimulatorSamples": .slotSimulatorSamples(try container.decode([LossyElement<SlotTimelineSample>].self, forKey: key).compactMap(\.value))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }
     }

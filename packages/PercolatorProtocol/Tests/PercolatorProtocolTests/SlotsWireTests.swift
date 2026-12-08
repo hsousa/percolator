@@ -1407,6 +1407,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        180: [
+            "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
+                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision", "simulators"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1425,7 +1436,9 @@ import Testing
         #expect(try keys(SlotPool(name: "xcode", budget: 3, used: 0, coresPerBuild: "fair", cores: 18)) == pinned["SlotPool"])
         #expect(try keys(SlotFolderWait(folder: "/f", holderID: "xcode:1")) == pinned["SlotFolderWait"])
         #expect(try keys(job) == pinned["SlotJob"])
-        #expect(try keys(Self.snapshot) == pinned["SlotSnapshot"])
+        var snapshot = Self.snapshot
+        snapshot.simulators = []
+        #expect(try keys(snapshot) == pinned["SlotSnapshot"])
         #expect(try keys(SlotPrioritizeParams(sessionID: Self.session, minutes: 5)) == pinned["SlotPrioritizeParams"])
         #expect(try keys(SlotCancelParams(jobID: "x")) == pinned["SlotCancelParams"])
     }

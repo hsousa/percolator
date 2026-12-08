@@ -90,7 +90,7 @@ struct BuildQueuePane: View {
                 userShimsRow(model, editable: editable)
             }
             VMImageSection(host: host, editor: editor)
-            if model.simIsolation != nil || model.simIdleMinutes != nil {
+            if model.simIsolation != nil || model.simIdleMinutes != nil || model.simBootCap != nil {
                 simulators(model, editable: editable)
             }
             if !model.rows.isEmpty {
@@ -175,6 +175,7 @@ struct BuildQueuePane: View {
                 .accessibilityIdentifier("build-queue-sim-isolation")
                 .settingDetail("Test runs that name a simulator use a private copy for that checkout, so sessions never boot, install on or wipe each other's.")
             }
+            if let cap = model.simBootCap { simBootCapPicker(cap, editable: editable) }
             if let minutes = model.simIdleMinutes {
                 let idle = Binding(get: { idleEdit.shown(host: minutes) },
                                    set: { setIdle($0, host: minutes, readOnly: !editable) })
@@ -198,7 +199,35 @@ struct BuildQueuePane: View {
             }
         } header: {
             Text("Simulators")
+        } footer: {
+            if model.simBootCap != nil { Text(verbatim: BuildQueuePaneModel.simulatorsFooter) }
         }
+    }
+
+    private func simBootCapPicker(_ cap: BuildQueuePaneModel.SimBootCap, editable: Bool) -> some View {
+        LabeledContent {
+            HStack(spacing: Spacing.s) {
+                Picker(selection: Binding(
+                    get: { cap.selection },
+                    set: { value in
+                        guard let write = BuildQueuePaneModel.simBootCapValue(value) else { return }
+                        set(BuildQueuePaneModel.simBootCapKey, write, readOnly: !editable)
+                    }
+                )) {
+                    ForEach(cap.options) { Text(verbatim: $0.label).tag($0.value) }
+                } label: {
+                    Text(verbatim: BuildQueuePaneModel.simBootCapTitle)
+                }
+                .labelsHidden()
+                .fixedSize()
+                .accessibilityIdentifier("build-queue-sim-boot-cap")
+                Text("booted")
+            }
+        } label: {
+            Text(verbatim: BuildQueuePaneModel.simBootCapTitle)
+        }
+        .disabled(!editable)
+        .settingDetail { Text(verbatim: BuildQueuePaneModel.simBootCapDetail) }
     }
 
     private func setIdle(_ minutes: Int, host: Int, readOnly: Bool) {

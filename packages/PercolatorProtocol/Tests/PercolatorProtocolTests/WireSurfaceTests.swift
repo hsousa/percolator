@@ -208,6 +208,7 @@ import Testing
         case .slotsUnfollow: "slots.unfollow"
         case .slotsTimelines: "slots.timelines"
         case .slotsSimulatorSamples: "slots.simulatorSamples"
+        case .slotsSimulatorShutdown: "slots.simulatorShutdown"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -574,6 +575,7 @@ import Testing
         178: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         179: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         180: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        181: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -712,6 +714,7 @@ import Testing
         178: ["mac", "ios", "cli", "test", "tool"],
         179: ["mac", "ios", "cli", "test", "tool"],
         180: ["mac", "ios", "cli", "test", "tool"],
+        181: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -847,6 +850,7 @@ import Testing
         178: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         179: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         180: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        181: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -998,7 +1002,7 @@ import Testing
             .slotsPrioritize(SlotPrioritizeParams(sessionID: SlotsWireTests.session, minutes: 30)),
             .slotsCancel(SlotCancelParams(jobID: "build:1")),
             .slotsFollow(SlotFollowParams(jobID: "build:1")), .slotsUnfollow(SlotFollowParams(jobID: "build:1")), .slotsTimelines,
-            .slotsSimulatorSamples(SlotSimulatorParams(udid: "U")),
+            .slotsSimulatorSamples(SlotSimulatorParams(udid: "U")), .slotsSimulatorShutdown(SlotSimulatorParams(udid: "U")),
             .sub(.session(session.id)),
             .unsub(.session(session.id)),
             .simulatorList(SessionTarget(sessionID: session.id)),
@@ -1407,6 +1411,7 @@ import Testing
         178: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         179: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         180: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        181: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1613,5 +1618,6 @@ extension WireSurfaceTests {
         178: [64, 96, 96],
         179: [64, 96, 96],
         180: [64, 96, 96],
+        181: [64, 96, 96],
     ]
 }

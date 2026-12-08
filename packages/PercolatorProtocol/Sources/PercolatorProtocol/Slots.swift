@@ -146,12 +146,15 @@ public struct SlotSnapshot: Codable, Hashable, Sendable {
     /// Every booted simulator on the host (ADR 0044), bad entries dropped; nil from a daemon that doesn't track them,
     /// an older one or when malformed. Added in 180 (#1304).
     public var simulators: [BootedSimulator]?
+    /// The resolved booted-simulator cap (`xcslot.simBootCap`); nil = off (0) or an older daemon. Added in 181 (#1305).
+    public var simulatorCap: Int?
 
-    public init(revision: UInt64, pools: [SlotPool], jobs: [SlotJob], simulators: [BootedSimulator]? = nil) {
+    public init(revision: UInt64, pools: [SlotPool], jobs: [SlotJob], simulators: [BootedSimulator]? = nil, simulatorCap: Int? = nil) {
         self.revision = revision
         self.pools = pools
         self.jobs = jobs
         self.simulators = simulators
+        self.simulatorCap = simulatorCap
     }
 
     public init(from decoder: any Decoder) throws {
@@ -160,6 +163,7 @@ public struct SlotSnapshot: Codable, Hashable, Sendable {
         pools = try container.decode([SlotPool].self, forKey: .pools)
         jobs = try container.decode([SlotJob].self, forKey: .jobs)
         simulators = container.decodeLossyList(BootedSimulator.self, forKey: .simulators)
+        simulatorCap = (try? container.decodeIfPresent(Int.self, forKey: .simulatorCap)) ?? nil
     }
 
     public static let empty = SlotSnapshot(revision: 0, pools: [], jobs: [])

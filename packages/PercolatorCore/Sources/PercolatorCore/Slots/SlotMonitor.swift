@@ -50,6 +50,8 @@ actor SlotMonitor: SlotSubscribing {
     private var latest = SlotSnapshot.empty
     /// The booted inventory's last list (#1304), part of every snapshot; nil until it reports.
     private var simulators: [BootedSimulator]?
+    /// The cap the eviction judged the last list against (#1305); nil = off or not reported.
+    private var simulatorCap: Int?
     private var screenRunSink: (@Sendable (Date) async -> Void)?
     private let watch: any SlotStatusWatching
     /// Respawn delays after a watch ends; the last repeats. Reset once a watch lives through a re-map tick with a line.
@@ -200,6 +202,10 @@ actor SlotMonitor: SlotSubscribing {
         }
         return (latest, stream)
     }
+
+    /// Whether xcslot holds a waiting ticket for memory (#685) as of the last snapshot; false without a subscriber (no
+    /// watch runs then, so the last snapshot may be stale).
+    var isHoldingForMemory: Bool { !subscribers.isEmpty && latest.jobs.contains { $0.memoryWait != nil } }
 
     /// Subscribers now (tests).
     func subscriberCount() -> Int { subscribers.count }
@@ -404,14 +410,19 @@ actor SlotMonitor: SlotSubscribing {
 
     /// New content gets the next revision and goes to every subscriber; the same content again goes nowhere.
     private func publish(_ snapshot: SlotSnapshot) {
-        guard snapshot.pools != latest.pools || snapshot.jobs != latest.jobs || simulators != latest.simulators else { return }
-        latest = SlotSnapshot(revision: latest.revision + 1, pools: snapshot.pools, jobs: snapshot.jobs, simulators: simulators)
+        guard snapshot.pools != latest.pools || snapshot.jobs != latest.jobs || simulators != latest.simulators
+            || simulatorCap != latest.simulatorCap else { return }
+        latest = SlotSnapshot(
+            revision: latest.revision + 1, pools: snapshot.pools, jobs: snapshot.jobs, simulators: simulators,
+            simulatorCap: simulatorCap)
         for continuation in subscribers.values { continuation.yield(latest) }
     }
 
     /// The booted simulators as of now: a change is a new snapshot like a pool's.
-    func setSimulators(_ list: [BootedSimulator]) {
+    /// `cap`: the eviction's (#1305), nil = off.
+    func setSimulators(_ list: [BootedSimulator], cap: Int? = nil) {
         simulators = list
+        simulatorCap = cap
         guard !shuttingDown else { return }
         publish(latest)
     }

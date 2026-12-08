@@ -42,6 +42,12 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// booted simulator sits unused before the daemon shuts it down. Nil from an older daemon or when malformed. Added in
     /// 146 (#1018).
     public var xcslotSimIdleShutdownMinutes: Int?
+    /// The global config's `xcslot.simBootCap` as written (clamped `0...64`, 0 = off); nil when unset (Auto), from an older
+    /// daemon or when malformed. Added in 181 (#1305).
+    public var xcslotSimBootCap: Int?
+    /// What Auto resolves to on this host (`max(2, physical GB / 16)`); nil from an older daemon (clients hide the control).
+    /// Added in 181 (#1305).
+    public var xcslotSimBootCapAuto: Int?
     /// Read-only: whether the user-level shims (`xcslot shims install`) are installed on the host; nil = unknown.
     public var userShimsInstalled: Bool?
     /// Read-only: whether the on-device model (`apple`) can answer now (Apple Intelligence on, model downloaded); nil = unknown.
@@ -99,7 +105,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         autoCompactAfter: Int? = nil, idleCompaction: Bool? = nil, autoResumeOnLimit: Bool? = nil,
         planApproval: PlanApproval? = nil, maxLiveChildren: Int? = nil, unavailableModels: [ProviderID: [String]]? = nil, browserPublicSites: BrowserPublicSites? = nil,
         name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil,
-        pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil
+        pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil,
+        xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -121,12 +128,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.xcslotSimIdleShutdownMinutes = xcslotSimIdleShutdownMinutes
         self.pushAwayAfterMinutes = pushAwayAfterMinutes
         self.pushLockCountsAsAway = pushLockCountsAsAway
+        self.xcslotSimBootCap = xcslotSimBootCap
+        self.xcslotSimBootCapAuto = xcslotSimBootCapAuto
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
-        case pushAwayAfterMinutes, pushLockCountsAsAway
+        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto
     }
 
     public init(from decoder: any Decoder) throws {
@@ -151,6 +160,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         name = (try? container.decodeIfPresent(String.self, forKey: .name)) ?? nil
         pushAwayAfterMinutes = (try? container.decodeIfPresent(Int.self, forKey: .pushAwayAfterMinutes)) ?? nil
         pushLockCountsAsAway = (try? container.decodeIfPresent(Bool.self, forKey: .pushLockCountsAsAway)) ?? nil
+        xcslotSimBootCap = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCap)) ?? nil
+        xcslotSimBootCapAuto = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCapAuto)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -175,6 +186,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(name, forKey: .name)
         try container.encodeIfPresent(pushAwayAfterMinutes, forKey: .pushAwayAfterMinutes)
         try container.encodeIfPresent(pushLockCountsAsAway, forKey: .pushLockCountsAsAway)
+        try container.encodeIfPresent(xcslotSimBootCap, forKey: .xcslotSimBootCap)
+        try container.encodeIfPresent(xcslotSimBootCapAuto, forKey: .xcslotSimBootCapAuto)
     }
 }
 
@@ -306,6 +319,8 @@ public enum HostSettingKey {
     /// `xcslot.coresPerBuild`: the string `all` or `fair`, an int in `1...1024`, or unset (twice the fair share). The
     /// value in force comes back as `SlotPool.coresPerBuild`. Added in 179 (#1299).
     public static let xcslotCoresPerBuild = "xcslot.coresPerBuild"
+    /// Int `0...64` (0 = off) or unset (Auto: `max(2, physical GB / 16)`): the cap on booted simulators (ADR 0044). Added in 181 (#1305).
+    public static let xcslotSimBootCap = "xcslot.simBootCap"
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

@@ -93,6 +93,25 @@ import Testing
         #expect(try decode(HostSettings.self, text) == settings)
     }
 
+    @Test func simBootCapGolden() throws {
+        #expect(HostSettingKey.xcslotSimBootCap == "xcslot.simBootCap")
+        let settings = HostSettings(
+            autoName: HostSettings.AutoName(enabled: false, model: []), xcslotShims: true, xcslotSimBootCap: 0, xcslotSimBootCapAuto: 3)
+        let text = String(decoding: try PercolatorJSON.encoder().encode(settings), as: UTF8.self)
+        #expect(text.contains(#""xcslotSimBootCap":0"#))
+        #expect(text.contains(#""xcslotSimBootCapAuto":3"#))
+        #expect(try decode(HostSettings.self, text) == settings)
+        let plain = String(decoding: try PercolatorJSON.encoder().encode(HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)), as: UTF8.self)
+        #expect(!plain.contains("xcslotSimBootCap"))
+    }
+
+    @Test(arguments: [#"{"xcslotShims":true}"#, #"{"xcslotSimBootCap":"4","xcslotSimBootCapAuto":true}"#])
+    func simBootCapMissingOrMalformedIsNil(_ text: String) throws {
+        let settings = try decode(HostSettings.self, text)
+        #expect(settings.xcslotSimBootCap == nil)
+        #expect(settings.xcslotSimBootCapAuto == nil)
+    }
+
     @Test(arguments: [#"{"xcslotShims":true}"#, #"{"xcslotSimIdleShutdownMinutes":"20"}"#])
     func simIdleShutdownMissingOrMalformedIsUnknown(_ text: String) throws {
         #expect(try decode(HostSettings.self, text).xcslotSimIdleShutdownMinutes == nil)

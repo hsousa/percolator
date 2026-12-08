@@ -372,6 +372,16 @@ import Testing
         #expect(config.xcslot.simIdleShutdownMinutes == resolved)
     }
 
+    @Test(arguments: [("{}", nil), ("0", 0), ("6", 6), ("-5", 0), ("1000", 64)] as [(String, Int?)])
+    func xcslotSimBootCapIsClamped(_ written: String, _ resolved: Int?) throws {
+        let f = try Fixture()
+        defer { f.temp.remove() }
+        try f.write(written == "{}" ? "{}" : #"{"xcslot": {"simBootCap": \#(written)}}"#, to: f.global)
+        let (config, issues) = ConfigLoader(paths: f.paths).load(repositoryRoot: nil)
+        #expect(issues.isEmpty)
+        #expect(config.xcslot.simBootCap == resolved)
+    }
+
     @Test(arguments: [("{}", 2, true), (#"{"push": {"awayAfterMinutes": 10, "lockCountsAsAway": false}}"#, 10, false),
                       (#"{"push": {"awayAfterMinutes": 0}}"#, 1, true), (#"{"push": {"awayAfterMinutes": 999}}"#, 60, true),
                       (#"{"push": {"awayAfterMinutes": "5", "lockCountsAsAway": "no"}}"#, 2, true)])

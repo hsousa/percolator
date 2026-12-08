@@ -26,6 +26,8 @@ actor SimulatorIdleShutdown {
     private let now: @Sendable () -> Date
     /// Per uppercased udid: `elapsed()` when it was first seen unused, since last seen otherwise.
     private var idleSince: [String: Duration] = [:]
+    /// The minutes the last check read (`deadlines` reads no config).
+    private var limit = 0
     private var logged: Set<String> = []
 
     init(
@@ -62,6 +64,7 @@ actor SimulatorIdleShutdown {
         // A use lock another daemon's claim refused is taken again now (#1029).
         uses.refresh()
         let limit = minutes()
+        self.limit = limit
         // The registry and leases only: the service lists the booted devices itself (no second `simctl` per check).
         let entries = await registry.list(prefix: SimulatorExpiry.privatePrefix, registryOnly: true)?.sims ?? []
         let named = Dictionary(entries.filter { $0.name != nil }.map { ($0.udid.uppercased(), $0) }, uniquingKeysWith: { first, _ in first })
@@ -100,35 +103,28 @@ actor SimulatorIdleShutdown {
                 continue
             }
             guard now - since >= .seconds(limit * 60), !Task.isCancelled else { continue }
-            // A service failure waits out another full period; xcslot's refusal (after the teardown) tries the next check.
+            // xcslot's refusal (after the teardown) tries the next check.
             idleSince[udid] = nil
-            // Held until the device is down: no other daemon shuts it down or publishes a use unseen.
-            guard let claim = await uses.claim(udid: udid) else { continue }
-            defer {
-                claim.release()
-                uses.refresh()
-            }
-            let registry = registry
-            let registered = entry.udid
-            do {
-                // xcslot shuts it down under its name lock, if still unleased and booted.
-                let down = try await service.shutdownIfUnused(udid: udid) { _ in
-                    let changes = await registry.changes(.expire(prefix: nil, delete: .none, shutdown: [registered]))
-                    guard changes?.shutDown.contains(registered) == true else { throw ShutdownRefused() }
-                }
-                if down { Self.logger.info("shut down idle simulator \(udid, privacy: .public)") }
-            } catch is ShutdownRefused {
+            let shutdown = OwnedSimulatorShutdown(service: service, registry: registry, uses: uses)
+            switch await shutdown(udid: udid, registered: entry.udid) {
+            case .down: Self.logger.info("shut down idle simulator \(udid, privacy: .public)")
+            case .inUse, .claimRefused: break
+            case .refused:
                 idleSince[udid] = since
                 log("xcslot did not shut down idle simulator \(udid); trying again at the next check")
-            } catch {
-                log("could not shut down idle simulator \(udid): \(error)")
             }
         }
     }
 
-    /// xcslot didn't shut it down (leased again, its name locked, a `simctl` failure).
-    struct ShutdownRefused: Error, CustomStringConvertible {
-        var description: String { "xcslot left it running" }
+    /// When each device seen unused will be shut down if it stays so (`BootedSimulator.nextShutdownAt`), by uppercased
+    /// udid; empty while off.
+    func deadlines() -> [String: Date] {
+        guard limit > 0 else { return [:] }
+        let now = elapsed(), date = self.now()
+        return idleSince.mapValues { since in
+            let left = since + .seconds(limit * 60) - now
+            return date.addingTimeInterval(max(0, left / .seconds(1)))
+        }
     }
 
     /// A lease that can't be probed counts as held.

@@ -124,6 +124,9 @@ public final class Daemon: Sendable {
     let bootedSimulators: BootedSimulators
     private let trackBootedSimulators: Bool
     private let bootedSimulatorsMonitor = Mutex<Task<Void, Never>?>(nil)
+    /// Cap and memory reclaim over the booted inventory (#1305), running while it does.
+    let simulatorEviction: SimulatorEviction
+    private let simulatorEvictionMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     /// Keeps `Session.git` current for live sessions.
@@ -412,9 +415,9 @@ public final class Daemon: Sendable {
                 changed: { await manager.dropAllDiskUsage() })
         }
         if let vmImages { await slots.onScreenRun { await vmImages.screenRan(at: $0) } }
-        let booted = await Self.makeBootedSimulators(BootedSimulatorParts(
+        let (booted, eviction, idle) = await Self.makeBootedSimulators(BootedSimulatorParts(
             simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
-            states: simulatorStates))
+            states: simulatorStates, loader: loader, clock: simulatorIdleClock))
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -425,7 +428,8 @@ public final class Daemon: Sendable {
                 guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
                 return await pushSender.answer(params, devices: devices)
             },
-            simulatorSamples: { await booted.samples(udid: $0) }
+            simulatorSamples: { await booted.samples(udid: $0) },
+            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }
         )
         self.hostSettings = hostSettings
         self.vmImages = vmImages
@@ -439,8 +443,7 @@ public final class Daemon: Sendable {
         importSimulators = Self.makeSimulatorImport(
             from: ownEnvironment, registry: simRegistry, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
             store: store, home: paths.root)
-        simulatorIdle = Self.makeSimulatorIdle(
-            simulators, uses: simulatorUses, store: store, registry: simRegistry, loader: loader, clock: simulatorIdleClock)
+        (simulatorIdle, simulatorEviction) = (idle, eviction)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -758,7 +761,7 @@ public final class Daemon: Sendable {
     }
 
     /// Idle simulator shutdown (#1018): the monitor's store, global `xcslot.simIdleShutdownMinutes`, every session's tabs.
-    private static func makeSimulatorIdle(
+    static func makeSimulatorIdle(
         _ service: SimulatorService, uses: SimulatorUses, store: StateStore,
         registry: any SimulatorRegistry, loader: ConfigLoader, clock: any Clock<Duration>
     ) -> SimulatorIdleShutdown {
@@ -1118,6 +1121,9 @@ public final class Daemon: Sendable {
         let booted = bootedSimulators
         let task = Task(priority: .utility) { await booted.run() }
         bootedSimulatorsMonitor.withLock { $0?.cancel(); $0 = task }
+        let eviction = simulatorEviction
+        let reclaim = Task(priority: .utility) { await eviction.run() }
+        simulatorEvictionMonitor.withLock { $0?.cancel(); $0 = reclaim }
     }
 
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
@@ -1186,6 +1192,8 @@ public final class Daemon: Sendable {
         simulatorIdleMonitor.withLock { $0?.cancel(); $0 = nil }
         bootedSimulatorsMonitor.withLock { $0?.cancel(); $0 = nil }
         await bootedSimulators.stop()
+        simulatorEvictionMonitor.withLock { $0?.cancel(); $0 = nil }
+        await simulatorEviction.stop()
         // Never writes after the home's lock goes.
         let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }
         await importing?.value

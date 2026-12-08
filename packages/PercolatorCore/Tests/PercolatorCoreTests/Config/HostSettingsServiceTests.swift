@@ -375,6 +375,28 @@ final class HostSettingsPublished: Sendable {
         #expect(published.last?.xcslotSimIsolation == true)
     }
 
+    @Test func xcslotSimBootCapIsAutoUntilSetAndTakesZeroThrough64() async throws {
+        let auto = ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory)
+        #expect(await service.current().xcslotSimBootCap == nil)
+        #expect(await service.current().xcslotSimBootCapAuto == auto)
+        for cap in [0, 3, 64] {
+            try await set(HostSettingKey.xcslotSimBootCap, .int(cap))
+            #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.xcslot.simBootCap == cap)
+            #expect(published.last?.xcslotSimBootCap == cap)
+            #expect(published.last?.xcslotSimBootCapAuto == auto)
+        }
+        try await set(HostSettingKey.xcslotSimBootCap, .unset)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.xcslot.simBootCap == nil)
+        #expect(published.last?.xcslotSimBootCap == nil)
+    }
+
+    @Test func xcslotSimBootCapRefusesOtherValues() async {
+        await expectInvalid(HostSettingKey.xcslotSimBootCap, .int(-1))
+        await expectInvalid(HostSettingKey.xcslotSimBootCap, .int(65))
+        await expectInvalid(HostSettingKey.xcslotSimBootCap, .string("auto"))
+        #expect(configText() == nil)
+    }
+
     @Test func xcslotSimIdleShutdownRefusesOtherValues() async {
         await expectInvalid(HostSettingKey.xcslotSimIdleShutdownMinutes, .int(-1))
         await expectInvalid(HostSettingKey.xcslotSimIdleShutdownMinutes, .int(1441))

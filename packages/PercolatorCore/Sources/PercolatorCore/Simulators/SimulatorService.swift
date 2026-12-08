@@ -247,9 +247,11 @@ actor SimulatorService {
     func awaitCapabilityRefresh(udid: String) async { await capabilityRefreshes[udid]?.value }
 
     /// Detaches first (worker stopped, input state cleared) so a failing `simctl shutdown` still leaves nothing attached.
-    func shutdown(_ params: SimulatorDeviceParams) async throws {
-        await teardown(params.udid)
-        try await powerOff(params.udid)
+    func shutdown(_ params: SimulatorDeviceParams) async throws { try await shutdown(udid: params.udid) }
+
+    func shutdown(udid: String) async throws {
+        await teardown(udid)
+        try await powerOff(udid)
     }
 
     /// Whether anyone holds `udid` (any connection or session) or an attach of it is under way, in any letter case.

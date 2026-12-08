@@ -330,11 +330,15 @@ func slotExited(_ process: Process) async -> Bool {
         defer { waiter.release() }
         let monitor = SlotMonitor(
             store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"])
-        let (snapshot, _) = await monitor.subscribe()
+        let (snapshot, events) = await monitor.subscribe()
         #expect(snapshot.pools == [SlotPool(
             name: "xcode", budget: 2, used: 1, coresPerBuild: "auto", cores: ProcessInfo.processInfo.activeProcessorCount)])
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, .critical])
+        // The eviction's question (#1305): only while someone follows the queue.
+        #expect(await monitor.isHoldingForMemory)
+        _ = events
         await monitor.shutdown()
+        #expect(await !monitor.isHoldingForMemory)
     }
 
     @Test func onlyADebugDaemonAskedToGetsPidLiveness() {

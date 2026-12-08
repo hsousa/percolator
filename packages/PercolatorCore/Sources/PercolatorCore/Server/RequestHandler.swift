@@ -95,6 +95,9 @@ public struct RequestHandler: RequestHandling {
     let pushTest: (@Sendable (PushTestParams) async -> Response)?
     /// `slots.simulatorSamples` (#1304): `Daemon` passes the booted inventory's; bare test handlers have none.
     let simulatorSamples: @Sendable (String) async -> [SlotTimelineSample]
+    /// `slots.simulatorShutdown` (#1305): `Daemon` passes `SimulatorService.personShutdown`; nil (bare test handlers)
+    /// refuses it.
+    let simulatorShutdown: (@Sendable (String) async throws -> Void)?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -105,8 +108,10 @@ public struct RequestHandler: RequestHandling {
         visibility: SessionVisibility? = nil, vmImages: VMImageSetup? = nil, drainClock: any Clock<Duration> = ContinuousClock(),
         simulatorStreamID: @escaping @Sendable (UUID, String, SessionID) async -> UInt32 = { _, _, _ in SimulatorWire.streamFlag | 1 },
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
-        simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] }
+        simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
+        simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil
     ) {
+        self.simulatorShutdown = simulatorShutdown
         self.pushTest = pushTest
         self.simulatorSamples = simulatorSamples
         self.drainer = DaemonDrainer(
@@ -277,6 +282,12 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .slotsSimulatorSamples(let params):
                 return .slotSimulatorSamples(await simulatorSamples(params.udid))
+            case .slotsSimulatorShutdown(let params):
+                guard let simulatorShutdown else {
+                    return .failure(ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available"))
+                }
+                try await simulatorShutdown(params.udid)
+                return .accepted
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure:

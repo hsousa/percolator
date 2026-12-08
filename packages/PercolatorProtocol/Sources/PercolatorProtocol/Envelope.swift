@@ -319,6 +319,10 @@ public enum Request: Sendable, Equatable {
     /// `slots.simulatorSamples`: a booted simulator's last 15 minutes of samples, answered with `.slotSimulatorSamples`
     /// (empty for an unknown or shut-down udid). Tools denied. Added in 180 (#1304).
     case slotsSimulatorSamples(SlotSimulatorParams)
+    /// `slots.simulatorShutdown`: shut a booted simulator down; answered `.accepted`. Person-only (tools denied),
+    /// host-level. An owned device goes through the daemon's own shutdown, an outside one through `simctl shutdown`; a
+    /// device that isn't booted is a success no-op; an invalid udid is `invalidRequest`. Added in 181 (#1305).
+    case slotsSimulatorShutdown(SlotSimulatorParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -510,6 +514,7 @@ public enum Request: Sendable, Equatable {
         case .slotsUnfollow: "slots.unfollow"
         case .slotsTimelines: "slots.timelines"
         case .slotsSimulatorSamples: "slots.simulatorSamples"
+        case .slotsSimulatorShutdown: "slots.simulatorShutdown"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -649,7 +654,7 @@ public enum Request: Sendable, Equatable {
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
-        case .slotsSimulatorSamples(let params): try container.encode(params, forKey: key)
+        case .slotsSimulatorSamples(let params), .slotsSimulatorShutdown(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
         case .hostSetUserShims(let params): try container.encode(params, forKey: key)
         case .simulatorList(let params): try container.encode(params, forKey: key)
@@ -870,6 +875,7 @@ public enum Request: Sendable, Equatable {
         case "slots.unfollow": .slotsUnfollow(try container.decode(SlotFollowParams.self, forKey: key))
         case "slots.timelines": .slotsTimelines
         case "slots.simulatorSamples": .slotsSimulatorSamples(try container.decode(SlotSimulatorParams.self, forKey: key))
+        case "slots.simulatorShutdown": .slotsSimulatorShutdown(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
         default: throw UnknownRequestMethod(method: method)

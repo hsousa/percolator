@@ -200,6 +200,18 @@ import PercolatorProtocol
         #expect(await rig.handler.handle(request) == .slotSimulatorSamples([]))
     }
 
+    /// A handler built without simulators refuses the person's shutdown (#1305).
+    @Test func shutdownWithoutSimulatorsIsUnavailable() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        let request = Request.slotsSimulatorShutdown(SlotSimulatorParams(udid: "UDID"))
+        guard case .failure(let error) = await rig.handler.handle(request) else {
+            Issue.record("answered without simulators")
+            return
+        }
+        #expect(error.code == .simulatorUnavailable)
+    }
+
     /// The read loop's topic gate keys on `simulatorSessionID`: every `simulator.*` request must name a session, or a new
     /// kind added to `Request` but not to that switch would skip the gate.
     @Test func everySimulatorRequestNamesItsSession() async throws {
@@ -436,6 +448,7 @@ import PercolatorProtocol
             .slotsUnfollow(SlotFollowParams(jobID: "build:1")),
             .slotsTimelines,
             .slotsSimulatorSamples(SlotSimulatorParams(udid: "UDID")),
+            .slotsSimulatorShutdown(SlotSimulatorParams(udid: "UDID")),
             .sub(.session(session)),
             .unsub(.session(session)),
             .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
@@ -489,7 +502,7 @@ import PercolatorProtocol
         "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
     ]
 
-    static let kindCount = 188
+    static let kindCount = 189
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -689,6 +702,7 @@ import PercolatorProtocol
         case .slotsUnfollow: 140
         case .slotsTimelines: 141
         case .slotsSimulatorSamples: 187
+        case .slotsSimulatorShutdown: 188
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

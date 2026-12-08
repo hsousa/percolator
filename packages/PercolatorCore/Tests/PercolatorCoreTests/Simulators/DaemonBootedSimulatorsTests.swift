@@ -81,6 +81,18 @@ private struct OneBootedSimctl: SimctlRunning {
             return
         }
         #expect(denied.message.contains("not allowed for this tool"), "\(denied.message)")
+        // The cap the eviction judged against (#1305): Auto with no setting.
+        let (snapshot, _) = await daemon.slots.subscribe()
+        #expect(snapshot.simulatorCap == ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory))
+        // The person shuts it down from the build queue; a tool may not.
+        let shutdown = Request.slotsSimulatorShutdown(SlotSimulatorParams(udid: "B2"))
+        guard case .failure(let refused) = try await tool.request(shutdown) else {
+            Issue.record("a tool shut a simulator down")
+            await tool.close()
+            return
+        }
+        #expect(refused.message.contains("not allowed for this tool"), "\(refused.message)")
+        #expect(try await client.request(shutdown) == .accepted)
         await tool.close()
     }
 }

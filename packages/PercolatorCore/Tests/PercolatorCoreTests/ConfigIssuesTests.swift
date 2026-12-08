@@ -177,7 +177,7 @@ import Testing
         codex: CodexConfig(binaryPath: "/x", allowUntestedVersion: true, model: "gpt-5", effort: "low", permissionMode: "auto"),
         remote: RemoteConfig(enabled: true, bind: ["127.0.0.1"], port: 7000, invitationOnly: true, networks: ["10.0.0.0/24"]),
         linkPreviews: LinkPreviewsConfig(generic: true, ghBinaryPath: "/gh"),
-        xcslot: XcslotConfig(shims: true, simIsolation: true, simIdleShutdownMinutes: 20),
+        xcslot: XcslotConfig(shims: true, simIsolation: true, simIdleShutdownMinutes: 20, simBootCap: 4),
         attachments: AttachmentsConfig(imageSize: "medium"),
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
         browser: BrowserConfig(),

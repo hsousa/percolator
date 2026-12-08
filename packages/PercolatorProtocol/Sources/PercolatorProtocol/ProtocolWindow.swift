@@ -52,6 +52,7 @@ public struct ProtocolFeature: Hashable, Sendable {
     /// One entry per request method added after the frozen floor (#1166); empty while `current` is still the floor.
     public static let all: [ProtocolFeature] = [
         ProtocolFeature(method: "slots.simulatorSamples", since: 180),
+        ProtocolFeature(method: "slots.simulatorShutdown", since: 181),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

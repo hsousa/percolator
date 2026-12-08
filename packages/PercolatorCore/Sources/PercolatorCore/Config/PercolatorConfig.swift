@@ -304,13 +304,22 @@ public struct LinkPreviewsConfig: Codable, Sendable, Equatable {
 
 /// Global-only: `shims` (default true) lets the daemon install `xcodebuild`/`swift`/`xcrun` shims first on agent and terminal PATH;
 /// `simIsolation` (default true) lets shimmed test runs from a session use its checkout's private simulators (#1016);
-/// `simIdleShutdownMinutes` (default 20, 0 = off, clamped to `0...1440`) is how long one sits booted and unused (#1018).
+/// `simIdleShutdownMinutes` (default 20, 0 = off, clamped to `0...1440`) is how long one sits booted and unused (#1018);
+/// `simBootCap` (unset = Auto, 0 = off, clamped to `0...64`) how many booted simulators the daemon keeps (#1305, ADR 0044).
 public struct XcslotConfig: Codable, Sendable, Equatable {
     public var shims: Bool?
     public var simIsolation: Bool?
     public var simIdleShutdownMinutes: Int?
+    public var simBootCap: Int?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case shims, simIsolation, simIdleShutdownMinutes }
+    public init(shims: Bool? = nil, simIsolation: Bool? = nil, simIdleShutdownMinutes: Int? = nil, simBootCap: Int? = nil) {
+        self.shims = shims
+        self.simIsolation = simIsolation
+        self.simIdleShutdownMinutes = simIdleShutdownMinutes
+        self.simBootCap = simBootCap
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case shims, simIsolation, simIdleShutdownMinutes, simBootCap }
 }
 
 /// `attachments`: how attached images are sent (#271). `imageSize` is an `ImageSizePreset` raw value; clients read it from
@@ -613,7 +622,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             ),
             xcslot: XcslotConfig(
                 shims: overlay.xcslot?.shims ?? xcslot?.shims, simIsolation: overlay.xcslot?.simIsolation ?? xcslot?.simIsolation,
-                simIdleShutdownMinutes: overlay.xcslot?.simIdleShutdownMinutes ?? xcslot?.simIdleShutdownMinutes
+                simIdleShutdownMinutes: overlay.xcslot?.simIdleShutdownMinutes ?? xcslot?.simIdleShutdownMinutes,
+                simBootCap: overlay.xcslot?.simBootCap ?? xcslot?.simBootCap
             ),
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),

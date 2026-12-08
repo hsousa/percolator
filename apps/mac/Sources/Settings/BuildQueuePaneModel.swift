@@ -89,6 +89,44 @@ struct BuildQueuePaneModel: Equatable {
         return Cores(selection: selection, options: options)
     }
 
+    /// "Keep at most N booted" (#1305, ADR 0044): tags `auto`, `0` (off) and counts.
+    struct SimBootCap: Equatable {
+        struct Option: Identifiable, Equatable {
+            let value: String
+            let label: String
+            var id: String { value }
+        }
+        let selection: String
+        let options: [Option]
+    }
+
+    static let simBootCapKey = HostSettingKey.xcslotSimBootCap
+    static let simBootCapTitle = String(localized: "Keep at most")
+    static let simBootCapDetail = String(
+        localized: "Over this many booted, the least recently used idle ones shut down. Simulators outside Percolator count but are never shut down.")
+    static let simulatorsFooter = String(
+        localized: "Auto = one per 16 GB of memory, at least 2. Under memory pressure, idle simulators shut down first so builds can run.")
+    /// The counts the popup lists besides Auto and Off.
+    static let simBootCapCounts = 1...16
+
+    /// What picking `value` writes; nil for one this app doesn't know.
+    static func simBootCapValue(_ value: String) -> HostSettingValue? {
+        if value == "auto" { return .unset }
+        guard let count = Int(value), (0...64).contains(count) else { return nil }
+        return .int(count)
+    }
+
+    private static func simBootCapPicker(configured: Int?, auto: Int) -> SimBootCap {
+        var options = [
+            SimBootCap.Option(value: "auto", label: String(localized: "Auto (\(auto))")),
+            SimBootCap.Option(value: "0", label: String(localized: "Off")),
+        ]
+        var counts = Array(simBootCapCounts)
+        if let configured, configured > 0, !counts.contains(configured) { counts.append(configured) }
+        options += counts.map { SimBootCap.Option(value: "\($0)", label: "\($0)") }
+        return SimBootCap(selection: configured.map { "\($0)" } ?? "auto", options: options)
+    }
+
     static let shimsKey = HostSettingKey.xcslotShims
     static let simIsolationKey = HostSettingKey.xcslotSimIsolation
     static let simIdleKey = HostSettingKey.xcslotSimIdleShutdownMinutes
@@ -131,6 +169,8 @@ struct BuildQueuePaneModel: Equatable {
     /// Minutes (0 = never); nil: hidden.
     let simIdleMinutes: Int?
     var simIdleEditable: Bool { simIsolation != false }
+    /// Nil: the host doesn't report it (older daemon), so its popup is hidden.
+    let simBootCap: SimBootCap?
     let rows: [Row]
     /// Nil: the host doesn't report it (older daemon or xcslot), so the picker is hidden.
     let cores: Cores?
@@ -161,6 +201,7 @@ struct BuildQueuePaneModel: Equatable {
         isLoading = settings == nil
         simIsolation = settings?.xcslotSimIsolation
         simIdleMinutes = settings?.xcslotSimIdleShutdownMinutes
+        simBootCap = settings?.xcslotSimBootCapAuto.map { Self.simBootCapPicker(configured: settings?.xcslotSimBootCap, auto: $0) }
         shimsOn = settings?.xcslotShims ?? false
         switch settings?.userShimsInstalled {
         case true?:

@@ -163,6 +163,22 @@ private final class Inputs: Sendable {
         }
     }
 
+    /// `BootedSimulator.nextShutdownAt`'s idle half (#1305): the time left of each device seen unused.
+    @Test func deadlinesCountDownFromWhenItWasFirstSeenUnused() async throws {
+        try await Self.run { rig in
+            #expect(await rig.monitor.deadlines().isEmpty, "nothing seen yet")
+            await rig.check()
+            await rig.check(after: .seconds(5 * 60))
+            let before = Date()
+            let deadline = try #require(await rig.monitor.deadlines()[Self.mine])
+            let after = Date()
+            #expect(deadline >= before.addingTimeInterval(15 * 60) && deadline <= after.addingTimeInterval(15 * 60))
+            rig.inputs.minutes.withLock { $0 = 0 }
+            await rig.check(after: .seconds(60))
+            #expect(await rig.monitor.deadlines().isEmpty, "off")
+        }
+    }
+
     @Test func anotherDaemonsHoldKeepsItBooted() async throws {
         try await expectPeerBlocks { rig in
             let holder = UUID()

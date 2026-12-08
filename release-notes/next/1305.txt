@@ -1,0 +1,1 @@
+NEW: Settings: keep at most a few simulators booted. Idle ones shut down, least recently used first, and also while builds wait for memory. (#1305)

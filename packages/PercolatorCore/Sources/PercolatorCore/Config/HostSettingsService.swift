@@ -122,7 +122,9 @@ actor HostSettingsService {
             autoResumeOnLimit: config.autoResumeOnLimit, planApproval: config.planApproval, maxLiveChildren: config.maxLiveChildren,
             name: HostName.resolve(configured: config.hostName, computerName: probes.computerName()),
             xcslotSimIsolation: config.xcslot.simIsolation, xcslotSimIdleShutdownMinutes: config.xcslot.simIdleShutdownMinutes,
-            pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway
+            pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway,
+            xcslotSimBootCap: config.xcslot.simBootCap,
+            xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory)
         )
     }
 
@@ -396,6 +398,12 @@ actor HostSettingsService {
             return .config(["xcslot", "simIdleShutdownMinutes"], .int(minutes))
         case (HostSettingKey.xcslotSimIdleShutdownMinutes, .unset):
             return .config(["xcslot", "simIdleShutdownMinutes"], nil)
+        case (HostSettingKey.xcslotSimBootCap, .int(let cap)):
+            let range = ResolvedXcslot.simBootCapRange
+            guard range.contains(cap) else { throw invalid("\(key) is \(range.lowerBound) (off)...\(range.upperBound)") }
+            return .config(["xcslot", "simBootCap"], .int(cap))
+        case (HostSettingKey.xcslotSimBootCap, .unset):
+            return .config(["xcslot", "simBootCap"], nil)
         case (HostSettingKey.pushAwayAfterMinutes, .int(let minutes)):
             let range = PushAwayRules.minutesRange
             guard range.contains(minutes) else { throw invalid("\(key) is \(range.lowerBound)...\(range.upperBound)") }

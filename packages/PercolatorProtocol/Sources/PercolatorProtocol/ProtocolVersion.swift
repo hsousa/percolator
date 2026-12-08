@@ -253,7 +253,9 @@ public enum ProtocolVersion {
 ///      `xcslot.coresPerBuild` (#1299)
 /// 180: `SlotSnapshot.simulators` (`[BootedSimulator]`, optional; `BootedSimulatorReason`), `slots.simulatorSamples`
 ///      (`SlotSimulatorParams`) -> `slotSimulatorSamples` (`[SlotTimelineSample]`) (#1304, ADR 0044)
-    public static let current = 180
+/// 181: `SlotSnapshot.simulatorCap` (optional), `slots.simulatorShutdown` (`SlotSimulatorParams`) -> `accepted`,
+///      `HostSettings.xcslotSimBootCap|xcslotSimBootCapAuto` (optional) + `HostSettingKey.xcslotSimBootCap` (#1305, ADR 0044)
+    public static let current = 181
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

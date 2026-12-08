@@ -43,6 +43,44 @@ import Testing
         #expect(BuildQueuePaneModel.simIdleKey == "xcslot.simIdleShutdownMinutes")
     }
 
+    private func capSettings(cap: Int?, auto: Int?) -> HostSettings {
+        HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, xcslotSimBootCap: cap, xcslotSimBootCapAuto: auto)
+    }
+
+    @Test func bootCapPopupListsAutoOffAndOneToSixteen() throws {
+        let cap = try #require(BuildQueuePaneModel(settings: capSettings(cap: nil, auto: 4), pools: []).simBootCap)
+        #expect(cap.selection == "auto")
+        #expect(cap.options.map(\.value) == ["auto", "0"] + (1...16).map { "\($0)" })
+        #expect(cap.options.first?.label == "Auto (4)")
+        #expect(cap.options[1].label == "Off")
+    }
+
+    @Test func bootCapPopupShowsTheHostsValue() throws {
+        let off = try #require(BuildQueuePaneModel(settings: capSettings(cap: 0, auto: 4), pools: []).simBootCap)
+        #expect(off.selection == "0")
+        let six = try #require(BuildQueuePaneModel(settings: capSettings(cap: 6, auto: 4), pools: []).simBootCap)
+        #expect(six.selection == "6")
+        // Set past the popup's counts (config or another client): still listed, so it shows.
+        let many = try #require(BuildQueuePaneModel(settings: capSettings(cap: 40, auto: 4), pools: []).simBootCap)
+        #expect(many.selection == "40")
+        #expect(many.options.last?.value == "40")
+    }
+
+    @Test func anOlderHostHidesTheBootCap() {
+        #expect(BuildQueuePaneModel(settings: capSettings(cap: nil, auto: nil), pools: []).simBootCap == nil)
+        #expect(BuildQueuePaneModel(settings: nil, pools: []).simBootCap == nil)
+    }
+
+    @Test func bootCapWrites() {
+        #expect(BuildQueuePaneModel.simBootCapKey == "xcslot.simBootCap")
+        #expect(BuildQueuePaneModel.simBootCapValue("auto") == .unset)
+        #expect(BuildQueuePaneModel.simBootCapValue("0") == .int(0))
+        #expect(BuildQueuePaneModel.simBootCapValue("16") == .int(16))
+        #expect(BuildQueuePaneModel.simBootCapValue("64") == .int(64))
+        #expect(BuildQueuePaneModel.simBootCapValue("65") == nil)
+        #expect(BuildQueuePaneModel.simBootCapValue("x") == nil)
+    }
+
     @Test func quickIdleEditsStepFromThePendingValue() {
         var edit = BuildQueuePaneModel.SimIdleEdit()
         #expect(edit.shown(host: 20) == 20)

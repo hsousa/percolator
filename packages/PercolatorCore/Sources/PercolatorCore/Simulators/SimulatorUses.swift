@@ -14,6 +14,8 @@ final class SimulatorUses: Sendable {
         var held: [String: SimUseLock] = [:]
         /// This daemon's own claims, while their taker keeps them.
         var claims: [String: WeakLock] = [:]
+        /// Devices whose own lock is let go for a claim of this daemon's (`claim(udid:droppingOwnUse:)`) until `endClaim`.
+        var suspended: Set<String> = []
         var closed = false
         var logged: Set<String> = []
     }
@@ -60,17 +62,33 @@ final class SimulatorUses: Sendable {
     }
 
     /// `udid` to this caller alone (to shut it down); nil while any daemon uses it or when that can't be told.
-    func claim(udid: String) async -> SimUseLock? {
+    /// `droppingOwnUse` (eviction, ADR 0044: a tab doesn't protect a device): this daemon's own lock for a tab showing it
+    /// is let go first, so only another daemon's use refuses; nil while this daemon holds it (`.holds`). Each such call
+    /// is followed by `endClaim(udid:)`, which takes the tab's lock again.
+    func claim(udid: String, droppingOwnUse: Bool = false) async -> SimUseLock? {
         await onQueue { state in
+            let key = udid.uppercased()
+            if droppingOwnUse {
+                guard state.wanted[.holds]?.contains(key) != true else { return nil }
+                state.suspended.insert(key)
+                // A dropped lock releases itself.
+                state.held[key] = nil
+            }
             do {
                 let lock = try state.store?.claim(udid: udid)
-                if let lock { state.claims[udid.uppercased()] = WeakLock(lock: lock) }
+                if let lock { state.claims[key] = WeakLock(lock: lock) }
                 return lock
             } catch {
                 Self.log("could not claim simulator \(udid): \(error)", once: &state.logged)
                 return nil
             }
         }
+    }
+
+    /// A claim of `udid` is over (released or never taken): its own locks are taken again, with any other refused one.
+    func endClaim(udid: String) {
+        let key = udid.uppercased()
+        change { $0.suspended.remove(key) }
     }
 
     /// Returns once every earlier change is applied (tests).
@@ -101,7 +119,7 @@ final class SimulatorUses: Sendable {
 
     private static func reconcile(_ state: inout State) {
         guard let store = state.store, !state.closed else { return }
-        let wanted = state.wanted.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+        let wanted = state.wanted.values.reduce(into: Set<String>()) { $0.formUnion($1) }.subtracting(state.suspended)
         // A dropped lock releases itself.
         state.held = state.held.filter { wanted.contains($0.key) }
         for udid in wanted where state.held[udid] == nil {

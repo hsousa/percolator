@@ -31,6 +31,7 @@ import Testing
             .slotsPrioritize(SlotPrioritizeParams(sessionID: Self.session, minutes: 10)),
             .slotsPrioritize(SlotPrioritizeParams(sessionID: Self.session)),
             .slotsCancel(SlotCancelParams(jobID: "build:2")),
+            .slotsSimulatorShutdown(SlotSimulatorParams(udid: "U-1")),
         ]
         for request in requests {
             #expect(try roundTrip(.request(id: 1, request)) == .request(id: 1, request))
@@ -152,6 +153,31 @@ import Testing
         #expect(try decode(#","coresPerBuild":"12","cores":18"#) == SlotPool(name: "xcode", budget: 3, used: 1, coresPerBuild: "12", cores: 18))
         #expect(try decode(#","coresPerBuild":12,"cores":"many""#) == SlotPool(name: "xcode", budget: 3, used: 1), "wrong types")
         #expect(HostSettingKey.xcslotCoresPerBuild == "xcslot.coresPerBuild")
+    }
+
+    /// 181 (#1305): optional, tolerant.
+    @Test(arguments: [(#","simulatorCap":4"#, 4 as Int?), ("", nil), (#","simulatorCap":"4""#, nil), (#","simulatorCap":null"#, nil)])
+    func snapshotSimulatorCap(_ extra: String, _ expected: Int?) throws {
+        let json = #"{"revision":1,"pools":[],"jobs":[]\#(extra)}"#
+        #expect(try PercolatorJSON.decoder().decode(SlotSnapshot.self, from: Data(json.utf8)).simulatorCap == expected)
+    }
+
+    @Test func snapshotSimulatorCapRoundTripsAndIsOmittedWhenNil() throws {
+        let capped = SlotSnapshot(revision: 1, pools: [], jobs: [], simulatorCap: 3)
+        #expect(try roundTrip(.slots(capped)) == .slots(capped))
+        let text = String(decoding: try PercolatorJSON.encoder().encode(capped), as: UTF8.self)
+        #expect(text.contains(#""simulatorCap":3"#))
+        let plain = String(decoding: try PercolatorJSON.encoder().encode(SlotSnapshot(revision: 1, pools: [], jobs: [])), as: UTF8.self)
+        #expect(!plain.contains("simulatorCap"))
+    }
+
+    @Test func simulatorShutdownRequestGolden() throws {
+        let request = Request.slotsSimulatorShutdown(SlotSimulatorParams(udid: "U-1"))
+        #expect(request.method == "slots.simulatorShutdown")
+        let text = String(decoding: try PercolatorJSON.encoder().encode(Envelope.request(id: 7, request)), as: UTF8.self)
+        #expect(text == #"{"id":7,"method":"slots.simulatorShutdown","params":{"udid":"U-1"},"type":"req"}"#)
+        #expect(!ProtocolFeature.isSupported(method: "slots.simulatorShutdown", byPeer: 180))
+        #expect(ProtocolFeature.isSupported(method: "slots.simulatorShutdown", byPeer: 181))
     }
 
     @Test func unknownStateDecodesAsWaiting() throws {
@@ -1418,6 +1444,17 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
+        181: [
+            "SlotPool": ["budget", "cores", "coresPerBuild", "name", "used"],
+            "SlotJob": [
+                "admittedAt", "command", "enqueuedAt", "folderWait", "id", "label", "memoryWait", "outsideAgents", "pool", "position",
+                "project", "sessionID", "state", "toolUseID", "weight", "worktree",
+            ],
+            "SlotFolderWait": ["folder", "holderID"],
+            "SlotSnapshot": ["jobs", "pools", "revision", "simulatorCap", "simulators"],
+            "SlotPrioritizeParams": ["minutes", "sessionID"],
+            "SlotCancelParams": ["jobID"],
+        ],
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {
@@ -1438,6 +1475,7 @@ import Testing
         #expect(try keys(job) == pinned["SlotJob"])
         var snapshot = Self.snapshot
         snapshot.simulators = []
+        snapshot.simulatorCap = 4
         #expect(try keys(snapshot) == pinned["SlotSnapshot"])
         #expect(try keys(SlotPrioritizeParams(sessionID: Self.session, minutes: 5)) == pinned["SlotPrioritizeParams"])
         #expect(try keys(SlotCancelParams(jobID: "x")) == pinned["SlotCancelParams"])

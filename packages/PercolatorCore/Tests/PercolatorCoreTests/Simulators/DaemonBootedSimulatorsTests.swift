@@ -5,9 +5,13 @@ import Synchronization
 import Testing
 @testable import PercolatorCore
 
-/// One booted device, whatever else is asked.
+/// One booted device, whatever else is asked; its screen is a 1×1 PNG.
 private struct OneBootedSimctl: SimctlRunning {
     func run(_ arguments: [String]) async throws -> Data {
+        if arguments.first == "io", let target = arguments.last {
+            let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+            try Data(base64Encoded: png)?.write(to: URL(filePath: target))
+        }
         guard arguments == ["list", "devices", "-j"] else { return Data() }
         let entry = #"{"udid":"B2","name":"phone","state":"Booted","isAvailable":true}"#
         return Data(#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[\#(entry)]}}"#.utf8)
@@ -81,6 +85,20 @@ private struct OneBootedSimctl: SimctlRunning {
             return
         }
         #expect(denied.message.contains("not allowed for this tool"), "\(denied.message)")
+        // A still for the person (#1308), the holds unchanged; a tool gets none.
+        let still = Request.slotsSimulatorScreenshot(SlotSimulatorParams(udid: "B2"))
+        guard case .slotSimulatorScreenshot(let shot) = try await client.request(still) else {
+            Issue.record("no still")
+            await tool.close()
+            return
+        }
+        #expect(shot.jpeg.starts(with: [0xFF, 0xD8]))
+        guard case .failure(let noStill) = try await tool.request(still) else {
+            Issue.record("a tool took a still")
+            await tool.close()
+            return
+        }
+        #expect(noStill.message.contains("not allowed for this tool"), "\(noStill.message)")
         // The cap the eviction judged against (#1305): Auto with no setting.
         let (snapshot, _) = await daemon.slots.subscribe()
         #expect(snapshot.simulatorCap == ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory))

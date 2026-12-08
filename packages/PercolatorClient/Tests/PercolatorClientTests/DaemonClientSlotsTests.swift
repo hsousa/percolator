@@ -57,6 +57,36 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func theSimulatorDetailRequestsReadTheirAnswersAndThrowTheDaemonsFailure() async throws {
+        let (clientEnd, serverEnd) = LoopbackTransport.pair()
+        let sample = SlotTimelineSample(at: Date(timeIntervalSince1970: 1), cpuPercent: 3, footprintBytes: 5, processes: 2)
+        let shot = SlotSimulatorScreenshot(jpeg: Data([1]), foregroundBundleID: "a.b")
+        let refusal = ProtocolError(code: .simulatorUnavailable, message: "gone")
+        let server = Task {
+            do {
+                for try await frame in serverEnd.frames {
+                    guard case let .request(id, request)? = try? Envelope(frame: frame) else { continue }
+                    let response: Response = switch request {
+                    case .slotsSimulatorSamples(let params) where params.udid == "U1": .slotSimulatorSamples([sample])
+                    case .slotsSimulatorScreenshot(let params) where params.udid == "U1": .slotSimulatorScreenshot(shot)
+                    case .slotsSimulatorScreenshot(let params) where params.udid == "gone": .failure(refusal)
+                    default: .accepted
+                    }
+                    try await serverEnd.send(Envelope.response(id: id, response).frame())
+                }
+            } catch {}
+        }
+        defer { server.cancel() }
+        let client = await DaemonClient.open(transport: clientEnd)
+        #expect(try await client.slotSimulatorSamples(udid: "U1") == [sample])
+        #expect(try await client.slotSimulatorScreenshot(udid: "U1") == shot)
+        await #expect(throws: refusal) { try await client.slotSimulatorScreenshot(udid: "gone") }
+        await #expect(throws: ClientError.unexpectedResponse) { try await client.slotSimulatorSamples(udid: "x") }
+        await #expect(throws: ClientError.unexpectedResponse) { try await client.slotSimulatorScreenshot(udid: "x") }
+        await client.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func unfollowEndsTheStreamAndRefollowReplaces() async throws {
         let (clientEnd, serverEnd) = LoopbackTransport.pair()
         let server = Self.serve(serverEnd, before: [], answer: Self.snap(1))

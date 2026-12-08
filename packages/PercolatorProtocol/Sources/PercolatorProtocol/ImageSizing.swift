@@ -109,6 +109,33 @@ public enum ImageResizer {
         resize(input, to: preset)
     }
 
+    /// The image as a JPEG with its long edge within `longEdge` (never larger) and at most `maxBytes`: lower quality
+    /// first, then a smaller picture. nil when it can't be read or never fits.
+    public static func jpeg(_ input: ImageInput, longEdge: Int, maxBytes: Int) -> Resized? {
+        guard let opened = open(input), opened.resizable else { return nil }
+        var edge = min(longEdge, max(opened.width, opened.height))
+        while edge > 0 {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: edge, kCGImageSourceShouldCacheImmediately: true,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(opened.source, 0, options as CFDictionary) else { return nil }
+            for quality in [jpegQuality, 0.6, 0.4] {
+                let data = NSMutableData()
+                guard let destination = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else {
+                    return nil
+                }
+                CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+                guard CGImageDestinationFinalize(destination) else { return nil }
+                if data.length <= maxBytes {
+                    return Resized(data: data as Data, mimeType: "image/jpeg", width: image.width, height: image.height)
+                }
+            }
+            edge /= 2
+        }
+        return nil
+    }
+
     /// Each of `presets` that changes the image, decoded once at the largest edge needed. A preset absent from the
     /// result leaves the image as it is.
     public static func resizeAll(_ input: ImageInput, presets: [ImageSizePreset] = ImageSizePreset.allCases) -> [ImageSizePreset: Resized] {

@@ -9,6 +9,8 @@ actor SimulatorPins {
         var keptUntil: Date
         /// nil when the person pinned it.
         var bySessionID: SessionID?
+        /// When the pin ending at `keptUntil` was placed.
+        var keptAt: Date?
     }
 
     /// How far back a session's tool use of a device counts for its automatic pin.
@@ -25,14 +27,15 @@ actor SimulatorPins {
     /// the pin it had and this one; `by` replaces the pinner only when this pin extends it. The pins now, by uppercased udid.
     @discardableResult
     func pin(_ udids: Set<String>, minutes: Int, by session: SessionID?) -> [String: Date] {
-        let until = now().addingTimeInterval(TimeInterval(SimulatorKeep.clamped(minutes) * 60))
+        let placed = now()
+        let until = placed.addingTimeInterval(TimeInterval(SimulatorKeep.clamped(minutes) * 60))
         var result: [String: Date] = [:]
         for udid in udids.map({ $0.uppercased() }) {
             if let existing = active(udid), existing.keptUntil >= until {
                 result[udid] = existing.keptUntil
                 continue
             }
-            pins[udid] = Pin(keptUntil: until, bySessionID: session)
+            pins[udid] = Pin(keptUntil: until, bySessionID: session, keptAt: placed)
             result[udid] = until
         }
         return result

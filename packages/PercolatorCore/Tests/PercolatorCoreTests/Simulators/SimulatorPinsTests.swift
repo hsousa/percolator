@@ -44,9 +44,10 @@ private final class World: Sendable {
         #expect(await pins.pin([deviceA], minutes: 30, by: session) == [deviceA: start.addingTimeInterval(1800)])
         #expect(await pins.pin([deviceA], minutes: 10, by: other) == [deviceA: start.addingTimeInterval(1800)], "never shorter")
         #expect(await pins.active(deviceA)?.bySessionID == session, "a pin that doesn't extend leaves its pinner")
+        #expect(await pins.active(deviceA)?.keptAt == start, "nor when it was placed")
         world.advance(minutes: 10)
         #expect(await pins.pin([deviceA.lowercased()], minutes: 60, by: nil) == [deviceA: world.now.addingTimeInterval(3600)])
-        #expect(await pins.active(deviceA) == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(3600), bySessionID: nil))
+        #expect(await pins.active(deviceA) == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(3600), bySessionID: nil, keptAt: world.now))
     }
 
     @Test func anExpiredPinIsDropped() async {
@@ -88,7 +89,7 @@ private final class World: Sendable {
         await keeper.pinAutomatically(session: session)
         let active = await pins.active()
         #expect(Set(active.keys) == [deviceA, deviceB], "C isn't booted")
-        #expect(active[deviceA] == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(1800), bySessionID: session))
+        #expect(active[deviceA] == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(1800), bySessionID: session, keptAt: world.now))
         #expect(world.changes.withLock { $0 } == 1)
     }
 
@@ -193,7 +194,7 @@ private final class World: Sendable {
         #expect(await pins.active().isEmpty)
         world.booted.withLock { $0 = [deviceA] }
         try await keeper.personKeep(SlotSimulatorKeepParams(udid: deviceA), validator: SimulatorProvider.validateUUID)
-        #expect(await pins.active(deviceA) == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(1800), bySessionID: nil))
+        #expect(await pins.active(deviceA) == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(1800), bySessionID: nil, keptAt: world.now))
         await expectCode(.invalidRequest) {
             try await keeper.personKeep(SlotSimulatorKeepParams(udid: "../x"), validator: SimulatorProvider.validateUUID)
         }

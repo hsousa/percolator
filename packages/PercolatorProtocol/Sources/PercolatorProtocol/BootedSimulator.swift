@@ -47,6 +47,10 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
     public var keptUntil: Date?
     public var keptBySessionID: SessionID?
     public var nextShutdownAt: Date?
+    /// When the pin ending at `keptUntil` was placed (183, #1308).
+    public var keptAt: Date?
+    /// True: `nextShutdownAt` is the over-cap eviction's, false: the idle shutdown's; nil without one (183, #1308).
+    public var nextShutdownOverCap: Bool?
     /// The latest sample of its process tree.
     public var footprintBytes: UInt64?
     public var processes: Int?
@@ -59,7 +63,8 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         udid: String, name: String, deviceType: String? = nil, runtime: String? = nil, sessionID: SessionID? = nil,
         checkout: String? = nil, outside: Bool, reason: BootedSimulatorReason, bootedAt: Date? = nil, lastUsedAt: Date? = nil,
         keptUntil: Date? = nil, keptBySessionID: SessionID? = nil, nextShutdownAt: Date? = nil,
-        footprintBytes: UInt64? = nil, processes: Int? = nil, cpuPercent: Double? = nil
+        footprintBytes: UInt64? = nil, processes: Int? = nil, cpuPercent: Double? = nil, keptAt: Date? = nil,
+        nextShutdownOverCap: Bool? = nil
     ) {
         self.udid = udid
         self.name = name
@@ -77,6 +82,8 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         self.footprintBytes = footprintBytes
         self.processes = processes
         self.cpuPercent = cpuPercent
+        self.keptAt = keptAt
+        self.nextShutdownOverCap = nextShutdownOverCap
     }
 
     public init(from decoder: any Decoder) throws {
@@ -98,12 +105,36 @@ public struct BootedSimulator: Codable, Hashable, Sendable, Identifiable {
         footprintBytes = optional(.footprintBytes)
         processes = optional(.processes)
         cpuPercent = optional(.cpuPercent)
+        keptAt = optional(.keptAt)
+        nextShutdownOverCap = optional(.nextShutdownOverCap)
     }
 }
 
-/// `slots.simulatorSamples`: names a device, not a session (the build queue is host-level).
+/// `slots.simulatorSamples|simulatorShutdown|simulatorScreenshot`: names a device, not a session (the build queue is
+/// host-level).
 public struct SlotSimulatorParams: Codable, Hashable, Sendable {
     public var udid: String
 
     public init(udid: String) { self.udid = udid }
+}
+
+/// `slots.simulatorScreenshot`'s answer (183, #1308): a still of the screen, taken without attaching or holding the device.
+public struct SlotSimulatorScreenshot: Codable, Hashable, Sendable {
+    public static let maxLongEdge = 640
+    public static let maxBytes = 256 * 1024
+
+    public var jpeg: Data
+    /// The app in front; nil when it can't be told.
+    public var foregroundBundleID: String?
+
+    public init(jpeg: Data, foregroundBundleID: String? = nil) {
+        self.jpeg = jpeg
+        self.foregroundBundleID = foregroundBundleID
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        jpeg = try c.decode(Data.self, forKey: .jpeg)
+        foregroundBundleID = (try? c.decodeIfPresent(String.self, forKey: .foregroundBundleID)) ?? nil
+    }
 }

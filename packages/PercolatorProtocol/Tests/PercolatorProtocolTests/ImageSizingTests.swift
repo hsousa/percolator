@@ -119,6 +119,19 @@ import UniformTypeIdentifiers
         #expect(ImageResizer.fileName("a.png", for: "application/x-unknown-thing") == "a.png")
     }
 
+    @Test func aBoundedJPEGFitsTheEdgeAndTheBytesShrinkingWhenItMust() throws {
+        let source = Self.image(1200, 600)
+        let roomy = try #require(ImageResizer.jpeg(.data(source), longEdge: 640, maxBytes: 256 * 1024))
+        #expect(roomy.mimeType == "image/jpeg" && roomy.width == 640 && roomy.height == 320)
+        let small = try #require(ImageResizer.jpeg(.data(Self.image(30, 60)), longEdge: 640, maxBytes: 256 * 1024))
+        #expect(small.width == 30 && small.height == 60, "never enlarged")
+        // Too tight for the full edge at any quality: a smaller picture.
+        let tight = try #require(ImageResizer.jpeg(.data(source), longEdge: 640, maxBytes: 3000))
+        #expect(tight.data.count <= 3000 && tight.width < 640)
+        #expect(ImageResizer.jpeg(.data(source), longEdge: 640, maxBytes: 10) == nil, "never fits")
+        #expect(ImageResizer.jpeg(.data(Data("text".utf8)), longEdge: 640, maxBytes: 1000) == nil)
+    }
+
     @Test func presetWireValuesAndUnknownOnes() throws {
         #expect(String(decoding: try PercolatorJSON.encoder().encode(ImageSizePreset.medium), as: UTF8.self) == #""medium""#)
         #expect(try PercolatorJSON.decoder().decode(ImageSizePreset.self, from: Data(#""huge""#.utf8)) == .original)

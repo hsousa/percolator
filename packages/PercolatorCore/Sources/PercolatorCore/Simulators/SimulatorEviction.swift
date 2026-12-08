@@ -90,12 +90,15 @@ actor SimulatorEviction {
             guard Self.isIdleOwned(device) || Self.isKeptOwned(device) else { return device }
             var times: [Date] = []
             if let deadline = deadlines[device.udid.uppercased()] { times.append(deadline) }
-            if line.contains(device.udid), let used = lastUse(device) { times.append(used.addingTimeInterval(Self.idleGrace)) }
+            var capTimes: [Date] = []
+            if line.contains(device.udid), let used = lastUse(device) { capTimes.append(used.addingTimeInterval(Self.idleGrace)) }
             // Over the cap a pinned one is evictable once its pin ends and it is past the grace.
             if cap > 0, list.count > cap, Self.isKeptOwned(device), let until = device.keptUntil, let used = lastUse(device) {
-                times.append(max(until, used.addingTimeInterval(Self.idleGrace)))
+                capTimes.append(max(until, used.addingTimeInterval(Self.idleGrace)))
             }
-            device.nextShutdownAt = times.min()
+            device.nextShutdownAt = (times + capTimes).min()
+            // A tie reads as the cap's.
+            device.nextShutdownOverCap = device.nextShutdownAt.map { capTimes.min() == $0 }
             return device
         }
         if cap > 0, list.count > cap, pass == nil, !stopped, !evictable(list).isEmpty {

@@ -628,10 +628,12 @@ private final class Inputs: Sendable {
             #expect(byID[deviceB] == rig.now.addingTimeInterval(90))
             #expect(byID[deviceC] == .some(nil), "in use")
             #expect(byID[deviceD] == .some(nil), "never an outside one")
+            #expect(list.map(\.nextShutdownOverCap) == [true, true, nil, nil], "the cap's line, ahead of the idle shutdown")
             rig.inputs.cap.withLock { $0 = 4 }
             let (under, _) = await rig.eviction.observe([rig.device(deviceA, minutesAgo: 1), rig.device(deviceB, minutesAgo: 0.5)])
             #expect(under.first { $0.udid == deviceA }?.nextShutdownAt == idleAt, "under the cap only the idle shutdown")
             #expect(under.first { $0.udid == deviceB }?.nextShutdownAt == nil)
+            #expect(under.map(\.nextShutdownOverCap) == [false, nil], "the idle shutdown's")
             await rig.eviction.settled()
         }
     }

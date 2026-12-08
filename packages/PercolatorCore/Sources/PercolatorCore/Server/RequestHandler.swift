@@ -290,7 +290,7 @@ public struct RequestHandler: RequestHandling {
                 return try await handleSlots(request)
             case .slotsSimulatorSamples(let params):
                 return .slotSimulatorSamples(await simulatorSamples(params.udid))
-            case .slotsSimulatorShutdown, .slotsSimulatorKeep:
+            case .slotsSimulatorShutdown, .slotsSimulatorKeep, .slotsSimulatorScreenshot:
                 return try await handleSlotSimulator(request)
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
@@ -672,6 +672,9 @@ public struct RequestHandler: RequestHandling {
         case .slotsSimulatorShutdown(let params):
             guard let simulatorShutdown else { return unavailable }
             try await simulatorShutdown(params.udid)
+        case .slotsSimulatorScreenshot(let params):
+            guard let simulators else { return unavailable }
+            return .slotSimulatorScreenshot(try await simulators.queueScreenshot(udid: params.udid))
         case .slotsSimulatorKeep(let params):
             guard let simulatorKeeper, let simulators else { return unavailable }
             try await simulatorKeeper.personKeep(params, validator: simulators.validator)

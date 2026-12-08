@@ -45,7 +45,12 @@ import Testing
         queue.apply(Self.snapshot(2, Self.sim(.live, footprint: 2_340_000_000, used: 5, cpu: 9)))
         #expect(queue.shown == first)
         #expect(queue.snapshot.revision == 2)
-        queue.apply(Self.snapshot(3, Self.sim(.live, footprint: 2_900_000_000)))
+        var detailOnly = Self.sim(.live)
+        detailOnly.keptAt = Date(timeIntervalSince1970: 1)
+        detailOnly.nextShutdownOverCap = true
+        queue.apply(Self.snapshot(3, detailOnly))
+        #expect(queue.shown == first)
+        queue.apply(Self.snapshot(4, Self.sim(.live, footprint: 2_900_000_000)))
         #expect(queue.shown.simulators?.first?.footprintBytes == 2_900_000_000)
     }
 

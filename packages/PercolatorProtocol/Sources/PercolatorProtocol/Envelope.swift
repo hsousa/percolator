@@ -329,6 +329,9 @@ public enum Request: Sendable, Equatable {
     /// `slots.simulatorKeep`: the person pins a booted simulator; answered `.accepted`. Person-only (tools denied),
     /// host-level; a device that isn't booted is a success no-op; an invalid udid is `invalidRequest`. Added in 182 (#1306).
     case slotsSimulatorKeep(SlotSimulatorKeepParams)
+    /// `slots.simulatorScreenshot`: a still of a booted simulator's screen (no attach, no hold), answered with
+    /// `.slotSimulatorScreenshot`. Person-only (tools denied). Added in 183 (#1308).
+    case slotsSimulatorScreenshot(SlotSimulatorParams)
     case sub(Topic)
     case unsub(Topic)
 
@@ -523,6 +526,7 @@ public enum Request: Sendable, Equatable {
         case .slotsSimulatorSamples: "slots.simulatorSamples"
         case .slotsSimulatorShutdown: "slots.simulatorShutdown"
         case .slotsSimulatorKeep: "slots.simulatorKeep"
+        case .slotsSimulatorScreenshot: "slots.simulatorScreenshot"
         case .sub: "sub"
         case .unsub: "unsub"
         }
@@ -662,7 +666,8 @@ public enum Request: Sendable, Equatable {
         case .slotsPrioritize(let params): try container.encode(params, forKey: key)
         case .slotsCancel(let params): try container.encode(params, forKey: key)
         case .slotsFollow(let params), .slotsUnfollow(let params): try container.encode(params, forKey: key)
-        case .slotsSimulatorSamples(let params), .slotsSimulatorShutdown(let params): try container.encode(params, forKey: key)
+        case .slotsSimulatorSamples(let params), .slotsSimulatorShutdown(let params), .slotsSimulatorScreenshot(let params):
+            try container.encode(params, forKey: key)
         case .slotsSimulatorKeep(let params): try container.encode(params, forKey: key)
         case .simulatorKeep(let params): try container.encode(params, forKey: key)
         case .hostSetSetting(let params): try container.encode(params, forKey: key)
@@ -887,6 +892,7 @@ public enum Request: Sendable, Equatable {
         case "slots.simulatorSamples": .slotsSimulatorSamples(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "slots.simulatorShutdown": .slotsSimulatorShutdown(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "slots.simulatorKeep": .slotsSimulatorKeep(try container.decode(SlotSimulatorKeepParams.self, forKey: key))
+        case "slots.simulatorScreenshot": .slotsSimulatorScreenshot(try container.decode(SlotSimulatorParams.self, forKey: key))
         case "simulator.keep": .simulatorKeep(try container.decode(SimulatorKeepParams.self, forKey: key))
         case "sub": .sub(try container.decode(Topic.self, forKey: key))
         case "unsub": .unsub(try container.decode(Topic.self, forKey: key))
@@ -1039,6 +1045,8 @@ public enum Response: Sendable, Equatable {
     case slotTimelines([SlotTimelineSummary])
     /// `slots.simulatorSamples`' answer, oldest first. Added in 180 (#1304).
     case slotSimulatorSamples([SlotTimelineSample])
+    /// `slots.simulatorScreenshot`'s answer. Added in 183 (#1308).
+    case slotSimulatorScreenshot(SlotSimulatorScreenshot)
     case failure(ProtocolError)
 
     func encodeSuccess<K: CodingKey>(into container: inout KeyedEncodingContainer<K>, kindKey: K, valueKey: K) throws {
@@ -1130,6 +1138,7 @@ public enum Response: Sendable, Equatable {
         case .slotTimeline(let value): try put("slotTimeline", value)
         case .slotTimelines(let value): try put("slotTimelines", value)
         case .slotSimulatorSamples(let value): try put("slotSimulatorSamples", value)
+        case .slotSimulatorScreenshot(let value): try put("slotSimulatorScreenshot", value)
         case .failure:
             preconditionFailure("failures are encoded as errors, not results")
         }
@@ -1217,6 +1226,7 @@ public enum Response: Sendable, Equatable {
         case "slotSnapshot": .slotSnapshot(try container.decode(SlotSnapshot.self, forKey: key))
         case "slotTimeline": .slotTimeline(try container.decode(SlotTimelineSnapshot.self, forKey: key))
         case "slotTimelines": .slotTimelines(try container.decode([SlotTimelineSummary].self, forKey: key))
+        case "slotSimulatorScreenshot": .slotSimulatorScreenshot(try container.decode(SlotSimulatorScreenshot.self, forKey: key))
         case "slotSimulatorSamples": .slotSimulatorSamples(try container.decode([LossyElement<SlotTimelineSample>].self, forKey: key).compactMap(\.value))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown result kind \(kind)")
         }

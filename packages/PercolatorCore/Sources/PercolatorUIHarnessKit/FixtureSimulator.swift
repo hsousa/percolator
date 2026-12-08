@@ -107,6 +107,7 @@ enum FixtureSimulator {
             if (( $# >= 4 )); then print -r -- "$4" > "$dir/$2.$3"; else value "$2" "$3" "$default"; fi
             ;;
           location) ;;
+          spawn) print -r -- $'40001\\t0\\tUIKitApplication:com.example.game[ab12][rb-legacy]' ;;
           io)
             if [[ "$3" != screenshot ]]; then print -u2 -r -- "unsupported"; exit 1; fi
             if [[ -e "$dir/$2.largeshot" && -r "$dir/large.png" ]]; then /bin/cp "$dir/large.png" "${@[-1]}"

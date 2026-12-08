@@ -1,0 +1,1 @@
+INTERNAL: Clicking a booted simulator in the build queue shows its screen, charts and next shutdown. (#1308)

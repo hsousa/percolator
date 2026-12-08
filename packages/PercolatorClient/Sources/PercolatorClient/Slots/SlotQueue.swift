@@ -113,6 +113,8 @@ public final class SlotQueue {
             device.cpuPercent = nil
             device.processes = nil
             device.nextShutdownAt = nil
+            device.nextShutdownOverCap = nil
+            device.keptAt = nil
             if device.reason != .idle { device.lastUsedAt = nil }
             device.footprintBytes = device.footprintBytes.map(printed)
             return device

@@ -24,12 +24,39 @@ extension SimulatorService {
         }
     }
 
-    /// The capture in `directory` (removed by the caller, on `BlockingIO`, whatever happens).
-    private func screenshot(
-        _ params: SimulatorScreenshotParams, display: String, into directory: URL, keepsFullCapture: Bool
-    ) async throws -> SimulatorScreenshot {
-        let target = directory.appending(path: "screenshot.png")
-        let arguments = ["io", params.udid, "screenshot", "--type=png", "--display=\(display)", target.path]
+    /// `slots.simulatorScreenshot` (#1308, ADR 0044): a small still of any booted device for the build queue's detail,
+    /// owned or outside, and the app in front. No attach and no hold (the device's reason never turns `live`), nothing
+    /// kept or attached.
+    func queueScreenshot(udid: String) async throws -> SlotSimulatorScreenshot {
+        try validator(udid)
+        let display = folds[udid]?.screenshotDisplay ?? "primary"
+        let degrees = orientation(udid: udid)
+        let directory = try await Self.makePrivateDirectory()
+        let jpeg: Data
+        do {
+            let file = directory.appending(path: "screenshot.png")
+            let png = try await capture(udid: udid, display: display, to: file)
+            let shown = await Self.turnedAsShown(png, degrees: degrees, file: file)
+            let small = try await BlockingIO.run {
+                ImageResizer.jpeg(.data(shown), longEdge: SlotSimulatorScreenshot.maxLongEdge, maxBytes: SlotSimulatorScreenshot.maxBytes)
+            }
+            guard let small else { throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't read the screenshot") }
+            jpeg = small.data
+            await Self.removeDirectory(directory)
+        } catch {
+            await Self.removeDirectory(directory)
+            throw error
+        }
+        // Unknown is fine: the picture goes without it.
+        let listing = try? await simctl.run(["spawn", udid, "launchctl", "list"])
+        try Task.checkCancellation()
+        return SlotSimulatorScreenshot(
+            jpeg: jpeg, foregroundBundleID: listing.flatMap { SimulatorForegroundApp.bundleID(inLaunchctlList: $0) })
+    }
+
+    /// `simctl io <udid> screenshot` into `file`, read back as a PNG.
+    private func capture(udid: String, display: String, to file: URL) async throws -> Data {
+        let arguments = ["io", udid, "screenshot", "--type=png", "--display=\(display)", file.path]
         do { _ = try await simctl.run(arguments) } catch is CancellationError {
             throw CancellationError()
         } catch SimctlError.outputTooLarge {
@@ -37,10 +64,19 @@ extension SimulatorService {
         } catch {
             throw ProtocolError(code: .simulatorUnavailable, message: "Couldn't capture the simulator screen")
         }
-        var png = try await Self.readCapture(target)
+        let png = try await Self.readCapture(file)
         guard png.starts(with: Self.pngSignature) else {
             throw ProtocolError(code: .simulatorUnavailable, message: "The simulator didn't return a PNG image")
         }
+        return png
+    }
+
+    /// The capture in `directory` (removed by the caller, on `BlockingIO`, whatever happens).
+    private func screenshot(
+        _ params: SimulatorScreenshotParams, display: String, into directory: URL, keepsFullCapture: Bool
+    ) async throws -> SimulatorScreenshot {
+        let target = directory.appending(path: "screenshot.png")
+        var png = try await capture(udid: params.udid, display: display, to: target)
         png = await Self.turnedAsShown(png, degrees: orientation(udid: params.udid), file: target)
         var info: AttachmentInfo?
         var source: AttachmentInfo?

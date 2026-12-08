@@ -29,6 +29,7 @@ public struct SlotQueueList<Detail: View>: View {
     private let maxListHeight: CGFloat?
     private var simulatorSection: SlotSimulatorSection?
     @State private var openJob: String?
+    @State private var openSimulator: String?
     @State private var jobsHeight: CGFloat = 0
     @State private var simulatorsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -74,6 +75,9 @@ public struct SlotQueueList<Detail: View>: View {
         .onChange(of: entries.map(\.id)) { _, ids in
             if let openJob, !ids.contains(openJob) { self.openJob = nil }
         }
+        .onChange(of: simulatorSection?.simulators.map(\.udid)) { _, udids in
+            if let openSimulator, udids?.contains(openSimulator) != true { self.openSimulator = nil }
+        }
     }
 
     private func content(now: Date) -> some View {
@@ -101,7 +105,7 @@ public struct SlotQueueList<Detail: View>: View {
             if let booted {
                 header(Text("Simulators · \(booted.simulators.count)", bundle: #bundle))
                 section(height: heights.simulators, measured: $simulatorsHeight) {
-                    ForEach(booted.simulators) { SlotSimulatorRow($0, in: booted).transition(.opacity) }
+                    ForEach(booted.simulators) { simulatorRow($0, in: booted).transition(.opacity) }
                 }
                 // The rows' hover highlight reaches `Spacing.xs` past the jobs' edges.
                 .padding(.horizontal, Self.highlightOutset)
@@ -146,6 +150,25 @@ public struct SlotQueueList<Detail: View>: View {
         )
         .popover(isPresented: presented(entry.id), opening: .trailing) {
             if let detail { detail(entry.job) }
+        }
+    }
+
+    @ViewBuilder private func simulatorRow(_ simulator: BootedSimulator, in section: SlotSimulatorSection) -> some View {
+        let udid = simulator.udid
+        if let detail = section.detail {
+            SlotSimulatorRow(simulator, in: section, isOpen: openSimulator == udid) { openSimulator = udid }
+                .popover(
+                    isPresented: Binding(
+                        get: { openSimulator == udid },
+                        set: { shown in
+                            if shown { openSimulator = udid } else if openSimulator == udid { openSimulator = nil }
+                        }),
+                    opening: .trailing
+                ) {
+                    detail(simulator) { openSimulator = nil }
+                }
+        } else {
+            SlotSimulatorRow(simulator, in: section)
         }
     }
 

@@ -51,7 +51,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - Toast Save…: `NSSavePanel` as a sheet on the clicked window.
 - `NotificationController` = the ONE `notificationEvents` consumer.
 - Agent reveal: `SceneSideEffects` → `SceneModel.reveal`; never raise/activate a window or switch its session.
-- No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot`: use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
+- No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot` (but the open simulator popover): use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
 - Palette panel: one per window; dismissed by Esc/⌘K/outside click, NEVER on losing key; keys via `PaletteKeys`, never `onKeyPress`. New Session = palette only (`PaletteLauncher.newSessionPage`), never a second palette.
 - Project page: project settings live only there; no project home.
 - Session naming pane: edits only via `SessionNamingPaneModel.write(for:)`; built-ins `apple`/`cheapest` toggled, never removed.

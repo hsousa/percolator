@@ -15,6 +15,11 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(found, .completed, "\(element.identifier) is \"\(element.label)\", not \"\(text)\"")
     }
 
+    private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<4 where !element.waitForExistence(timeout: 3) || !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     private func outputLine(_ app: XCUIApplication, _ text: String) -> XCUIElement {
         element(app, "slot-job-output").staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
     }
@@ -54,7 +59,8 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         // Back: Recent runs lists the run and opens the same timeline.
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let run = element(app, "build-queue-run-\(jobID)")
-        XCTAssertTrue(run.waitForExistence(timeout: 15), app.debugDescription)
+        // Below the fixture's booted simulators: the list builds the row only once scrolled to.
+        scrollTo(run, in: app)
         run.tap()
         waitFor(element(app, "slot-job-title"), containing: "build")
         // Pushed as the first one popped (#1280): still following once the push settled (a stray disappear, #1194, would
@@ -69,5 +75,35 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         let detail = element(app, "session.detail")
         XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(detail.label, "demo")
+    }
+
+    /// A booted simulator's page (#1308) over the fixture's fake devices (outside Percolator): its still and Shut Down,
+    /// and Done closes the sheet.
+    func testTappingASimulatorPushesItsPage() async throws {
+        let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"]))
+        let app = launchApp(pairedWith: fixture)
+        XCTAssertTrue(element(app, "session-row-demo").waitForExistence(timeout: 30))
+        let button = element(app, "shell.buildQueue")
+        XCTAssertTrue(button.waitForExistence(timeout: 20), app.debugDescription)
+        button.tap()
+
+        let row = element(app, "build-queue-sim-6F1D2B3A-0000-4000-8000-0000000000B1")
+        XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+        row.tap()
+        waitFor(element(app, "slot-simulator-title"), containing: "iPhone 17 Pro")
+        XCTAssertTrue(element(app, "slot-simulator-picture").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(element(app, "slot-simulator-open-session").exists, "an outside device has nothing to open")
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "simulator-page"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        scrollTo(element(app, "slot-simulator-shutdown"), in: app)
+        element(app, "slot-simulator-shutdown").tap()
+        XCTAssertTrue(element(app, "sim-shutdown-confirm").waitForExistence(timeout: 5), "shutting down didn't ask first")
+        // Confirmed: the device leaves the inventory and its page closes.
+        element(app, "sim-shutdown-confirm").tap()
+        XCTAssertTrue(element(app, "slot-simulator-title").waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(element(app, "build-queue-sheet").exists)
     }
 }

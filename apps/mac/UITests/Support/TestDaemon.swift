@@ -206,6 +206,12 @@ final class TestDaemon: @unchecked Sendable {
         return try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Powers `udid` off behind the daemon's back, as Xcode would.
+    func shutDownFakeSimulator(_ udid: String) throws {
+        let url = FakeSimulator.stateDirectory(in: home).appending(path: "\(udid).state")
+        try Data("Shutdown\n".utf8).write(to: url)
+    }
+
     /// Makes the fake worker for `udid` advertise `framebuffer` (and answer `ringStart` with a nonexistent ring), so the
     /// simulator surface mounts its input layer. Call before the device attaches.
     func enableFakeFramebuffer(_ udid: String) throws {

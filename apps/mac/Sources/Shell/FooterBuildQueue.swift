@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The footer's build queue: `BuildQueueCard` over the host's queue (rows from `HostScope.slotLinger`), each row's
 /// popover a `SlotJobPopover` on the host's timelines, with the stop confirmation for a running job; booted simulators
-/// below the jobs, with the shut down confirmation (ADR 0044). Reads `slots.shown`, never `snapshot`.
+/// below the jobs, each opening a `SlotSimulatorPopover`, with the shut down confirmation (ADR 0044). Reads `slots.shown`,
+/// never `snapshot` (the open popover does).
 struct FooterBuildQueue: View {
     @State private var model: SlotQueueActions
     private let scene: SceneModel
@@ -78,7 +79,7 @@ struct FooterBuildQueue: View {
         let owner: @MainActor (BootedSimulator) -> SlotSimulatorOwner? = {
             SlotSimulatorOwner.resolve($0, store: store, imageData: { icons.image(for: $0, token: $1) })
         }
-        return SlotSimulatorSection(
+        let section = SlotSimulatorSection(
             snapshot: model.slots.shown, total: model.slots.simulatorFootprint, owner: owner,
             support: SlotSimulatorSupport(peerVersion: store.link?.welcome.protocolVersion),
             onShowSession: { [scene] device in
@@ -91,6 +92,16 @@ struct FooterBuildQueue: View {
                 Task { await model.requestShutDown(device, usedBy: user) }
             },
             onKeep: { [model] device in Task { await model.keep(device) } })
+        // The popover acts through the same closures as the rows.
+        guard let section else { return nil }
+        var opening = section
+        let source: @MainActor () -> (any SlotSimulatorDetailSource)? = { [weak store] in store?.client }
+        opening.detail = { [slots = model.slots] device, dismiss in
+            AnyView(SlotSimulatorPopover(
+                udid: device.udid, slots: slots, section: section, sessionName: { [store] in store.session($0)?.name },
+                source: source, dismiss: dismiss))
+        }
+        return opening
     }
 
     private func popover(_ job: SlotJob) -> some View {

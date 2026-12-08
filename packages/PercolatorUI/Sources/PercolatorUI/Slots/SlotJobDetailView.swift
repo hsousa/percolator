@@ -1,4 +1,3 @@
-import Charts
 import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
@@ -259,20 +258,9 @@ private struct SlotJobMetrics: View {
         VStack(alignment: .leading, spacing: Spacing.m) {
             if !tests.isEmpty { testLine }
             if let summary = SlotSampleSummary(samples: samples) {
-                Text("CPU \(summary.cpu) · Memory \(summary.memory) (peak \(summary.peakMemory)) · \(summary.processes) processes", bundle: #bundle)
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                HStack(spacing: Spacing.l) {
-                    Chart(samples, id: \.at) { LineMark(x: .value("Time", $0.at), y: .value("CPU %", $0.cpuPercent)) }
-                    Chart(samples, id: \.at) {
-                        LineMark(x: .value("Time", $0.at), y: .value("GB", Double($0.footprintBytes) / 1_000_000_000))
-                            .foregroundStyle(.orange)
-                    }
-                }
-                .chartXAxis(.hidden)
-                .frame(height: 80)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("CPU \(summary.cpu), memory \(summary.memory)", bundle: #bundle))
-                .accessibilityIdentifier("slot-job-chart")
+                Text(verbatim: summary.line).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                SlotSampleCharts(samples: samples, summary: summary)
+                    .accessibilityIdentifier("slot-job-chart")
             }
         }
     }

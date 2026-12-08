@@ -192,7 +192,7 @@ actor BootedSimulators {
                 checkout: owned ? entry.map { URL(fileURLWithPath: $0.worktree).lastPathComponent } : nil, outside: !owned,
                 reason: reason, bootedAt: track.bootedAt, lastUsedAt: track.lastUsedAt, keptUntil: pin?.keptUntil,
                 keptBySessionID: pin?.bySessionID,
-                footprintBytes: track.latest?.footprintBytes, processes: track.latest?.processes, cpuPercent: track.latest?.cpuPercent))
+                footprintBytes: track.latest?.footprintBytes, processes: track.latest?.processes, cpuPercent: track.latest?.cpuPercent, keptAt: pin?.keptAt))
         }
         guard !stopped else { return }
         await publish(list.sorted { $0.udid < $1.udid })

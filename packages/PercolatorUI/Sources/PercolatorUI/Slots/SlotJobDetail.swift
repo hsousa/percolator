@@ -304,6 +304,11 @@ public struct SlotSampleSummary: Equatable, Sendable {
         processes = last.processes
     }
 
+    /// `CPU 3% · Memory 2.9 GB (peak 3.4 GB) · 214 processes`.
+    public var line: String {
+        String(localized: "CPU \(cpu) · Memory \(memory) (peak \(peakMemory)) · \(processes) processes", bundle: #bundle)
+    }
+
     /// `512 MB`, `3.1 GB` (decimal units, like Activity Monitor).
     public static func bytes(_ value: UInt64) -> String {
         if value >= 1_000_000_000 { return String(format: "%.1f GB", Double(value) / 1_000_000_000) }

@@ -74,6 +74,24 @@ extension DaemonClient {
         try await expectAccepted(.slotsSimulatorKeep(SlotSimulatorKeepParams(udid: udid, minutes: minutes)))
     }
 
+    /// A booted simulator's last 15 minutes of samples, oldest first (empty for one that isn't booted).
+    public func slotSimulatorSamples(udid: String) async throws -> [SlotTimelineSample] {
+        switch try await request(.slotsSimulatorSamples(SlotSimulatorParams(udid: udid))) {
+        case .slotSimulatorSamples(let samples): return samples
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// A still of a booted simulator's screen; takes no hold of the device.
+    public func slotSimulatorScreenshot(udid: String) async throws -> SlotSimulatorScreenshot {
+        switch try await request(.slotsSimulatorScreenshot(SlotSimulatorParams(udid: udid))) {
+        case .slotSimulatorScreenshot(let screenshot): return screenshot
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     func dropSlots(_ continuation: AsyncStream<SlotSnapshot>.Continuation) {
         continuation.finish()
         if let current = slotStream, current.continuation == continuation { slotStream = nil }

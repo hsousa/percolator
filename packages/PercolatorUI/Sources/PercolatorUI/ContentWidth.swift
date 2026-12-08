@@ -32,6 +32,8 @@ public enum ContentWidth {
     public static let saveCopySheet: CGFloat = 460
     /// A queue row's job popover (`SlotJobPopover`, #746): the job window's layout at a little over its minimum width.
     public static let slotJobPopover: CGFloat = 600
+    /// A queue row's simulator popover (`SlotSimulatorPopover`, #1308).
+    public static let slotSimulatorPopover: CGFloat = 360
     /// The command palette panel (⌘K), at most; narrower over a narrow window.
     public static let palette: CGFloat = 640
     /// A job window's events column (`SlotJobDetailView`).

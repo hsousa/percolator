@@ -9,7 +9,7 @@ import Foundation
 /// `increase_contrast`, `erased` marker, the worker's `fold`): `list devices -j` lists the three devices below on
 /// "iOS 27.0" with their `deviceTypeIdentifier` (device frames: `writeChrome`),`boot`/`shutdown` write the state, `erase` touches `<udid>.erased`, `ui <udid> <key> [value]` reads
 /// (defaults light / large / disabled) or writes, `location …` succeeds, `io … screenshot … <file>` writes a 1×1 PNG to
-/// the last argument, anything else exits 1 "unsupported".
+/// the last argument, `spawn …` prints one running app (`com.example.game`), anything else exits 1 "unsupported".
 ///
 /// With `<home>/fake-sim/<udid>.largeshot` (`TestDaemon.enableLargeScreenshot`) the screenshot is the pre-written noise PNG
 /// `<home>/fake-sim/large.png` (> 8 MiB: the daemon downscales it and offers the full capture, #312).
@@ -93,6 +93,7 @@ enum FakeSimulator {
             if (( $# >= 4 )); then print -r -- "$4" > "$dir/$2.$3"; else value "$2" "$3" "$default"; fi
             ;;
           location) ;;
+          spawn) print -r -- $'40001\\t0\\tUIKitApplication:com.example.game[ab12][rb-legacy]' ;;
           io)
             if [[ "$3" != screenshot ]]; then print -u2 -r -- "unsupported"; exit 1; fi
             if [[ -e "$dir/$2.largeshot" && -r "$dir/large.png" ]]; then /bin/cp "$dir/large.png" "${@[-1]}"

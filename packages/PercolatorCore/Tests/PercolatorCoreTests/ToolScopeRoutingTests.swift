@@ -212,6 +212,17 @@ import PercolatorProtocol
         #expect(error.code == .simulatorUnavailable)
     }
 
+    /// A handler built without simulators refuses the build queue's still (#1308).
+    @Test func queueScreenshotWithoutSimulatorsIsUnavailable() async throws {
+        let rig = try await Self.rig()
+        defer { rig.f.temp.remove() }
+        guard case .failure(let error) = await rig.handler.handle(.slotsSimulatorScreenshot(SlotSimulatorParams(udid: "UDID"))) else {
+            Issue.record("answered without simulators")
+            return
+        }
+        #expect(error.code == .simulatorUnavailable)
+    }
+
     /// A handler built without simulators refuses the person's keep (#1306).
     @Test func personKeepWithoutSimulatorsIsUnavailable() async throws {
         let rig = try await Self.rig()
@@ -488,6 +499,7 @@ import PercolatorProtocol
             .slotsSimulatorSamples(SlotSimulatorParams(udid: "UDID")),
             .slotsSimulatorShutdown(SlotSimulatorParams(udid: "UDID")),
             .slotsSimulatorKeep(SlotSimulatorKeepParams(udid: "UDID")),
+            .slotsSimulatorScreenshot(SlotSimulatorParams(udid: "UDID")),
             .sub(.session(session)),
             .unsub(.session(session)),
             .attachmentBegin(AttachmentBeginParams(agentID: agent, name: "a", mimeType: "text/plain", size: 0)),
@@ -543,7 +555,7 @@ import PercolatorProtocol
         "simulator.keep",
     ]
 
-    static let kindCount = 191
+    static let kindCount = 192
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -746,6 +758,7 @@ import PercolatorProtocol
         case .slotsSimulatorShutdown: 188
         case .simulatorKeep: 189
         case .slotsSimulatorKeep: 190
+        case .slotsSimulatorScreenshot: 191
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

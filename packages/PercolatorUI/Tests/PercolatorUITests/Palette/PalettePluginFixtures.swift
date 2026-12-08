@@ -36,6 +36,7 @@ enum PaletteFixtures {
     var projects: [HostRef: [Project]] = [:]
     var defaults: [HostRef: [PaletteAgentDefaults]] = [:]
     var files: [String]? = []
+    var agents: [AgentID: PaletteAgent] = [:]
     private(set) var searched: [String] = []
 
     var hits: [HostRef: [HistorySearchHit]] = [:]
@@ -48,6 +49,7 @@ enum PaletteFixtures {
 
     func sessions(on host: HostRef) -> [Session] { sessions[host] ?? [] }
     func projects(on host: HostRef) -> [Project] { projects[host] ?? [] }
+    func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? { agents[agent] }
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] { defaults[host] ?? [] }
 
     func searchFiles(_ query: String, in session: SessionID, on host: HostRef) async -> [String]? {
@@ -85,6 +87,11 @@ enum PaletteFixtures {
     func stopSession(_ session: SessionID, on host: HostRef) { log.append("stop \(session) \(host.rawValue)") }
     func removeProject(_ project: ProjectID, on host: HostRef) { log.append("remove-project \(project) \(host.rawValue)") }
     func revokeSpawnPlan(session: SessionID, on host: HostRef) { log.append("revokeSpawnPlan \(session)") }
+    var commands: [PaletteAgentCommand] = []
+    func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef) {
+        commands.append(command)
+        log.append("agent \(agent) \(host.rawValue)")
+    }
     func copy(_ text: String) { log.append("copy \(text)") }
     func revealInFinder(_ path: String) { log.append("finder \(path)") }
     func openSettings(pane: String) { log.append("settings \(pane)") }

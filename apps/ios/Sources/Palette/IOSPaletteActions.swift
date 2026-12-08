@@ -118,15 +118,25 @@ import UIKit
 /// The built-in plugins' reads (#1082) from this device's host stores.
 @MainActor final class IOSPaletteSource: PaletteSource {
     private let hosts: HostsStore
+    private let scope: @MainActor (HostRef) -> HostScope?
 
-    init(hosts: HostsStore) {
+    init(hosts: HostsStore, scope: @escaping @MainActor (HostRef) -> HostScope?) {
         self.hosts = hosts
+        self.scope = scope
     }
 
     private func store(_ host: HostRef) -> DaemonStore? { hosts.hosts.first { $0.ref == host }?.store }
 
     func sessions(on host: HostRef) -> [Session] { store(host)?.sidebarSessions ?? [] }
     func projects(on host: HostRef) -> [Project] { store(host)?.projects ?? [] }
+
+    /// The live commands are a warm conversation's (one the scene showed).
+    func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? {
+        guard let store = store(host) else { return nil }
+        return PaletteAgent(
+            agentID: agent, session: session, store: store,
+            liveCommands: scope(host)?.agentSessions.existing(agent)?.slashCommands ?? [])
+    }
 
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] {
         guard let store = store(host), case .connected = store.connection else { return [] }
@@ -346,6 +356,12 @@ import UIKit
         }
     }
 
+    /// On the scene's own session only (#1318); a refusal shows in the agent surface's toast.
+    func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store else { return }
+        shell.memory.surfaces.state(for: agent).run(command, agent: agent, store: store)
+    }
+
     func copy(_ text: String) { UIPasteboard.general.string = text }
 
     /// Never offered (`capabilities`).
@@ -435,10 +451,15 @@ enum NewSceneRequest {
         let hosts = connected.map { PaletteHost(ref: $0.ref, name: $0.name) }
         let windowHost = shell.shownHost?.ref ?? .local
         let name = shell.shownHost?.name ?? ""
+        let session = shell.scene.selectedSession
+        // The agent tab last focused in the shown session (#1318: which agent the agent rows act on).
+        let focus = session.flatMap { shell.connection(windowHost)?.store.session($0) }.flatMap { shell.scene.focus(in: $0) }
+        var agent: AgentID?
+        if case .agent(let id)? = focus { agent = id }
         let context = PaletteContext(
             windowHost: windowHost,
             hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: name)] + hosts,
-            session: shell.scene.selectedSession)
+            session: session, agent: agent)
         let testing = shell.isUITesting
         var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
         let model = PaletteModel(
@@ -452,7 +473,7 @@ enum NewSceneRequest {
 
     /// All of the Mac's built-in plugins, Files included (#1082).
     private static func plugins(shell: PaletteShell, target: IOSCommandTarget) -> [any PalettePlugin] {
-        let source = IOSPaletteSource(hosts: shell.hosts)
+        let source = IOSPaletteSource(hosts: shell.hosts, scope: shell.scope)
         let actions = IOSPaletteActions(shell: shell)
         return [
             CurrentSessionPalettePlugin(source: source, actions: actions),

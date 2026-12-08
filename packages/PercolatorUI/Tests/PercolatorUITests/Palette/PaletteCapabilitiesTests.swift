@@ -81,6 +81,7 @@ import Testing
         func stopSession(_ session: SessionID, on host: HostRef) {}
         func removeProject(_ project: ProjectID, on host: HostRef) {}
         func revokeSpawnPlan(session: SessionID, on host: HostRef) {}
+        func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef) {}
         func copy(_ text: String) {}
         func revealInFinder(_ path: String) {}
         func openSettings(pane: String) {}

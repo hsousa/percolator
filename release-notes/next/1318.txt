@@ -1,0 +1,1 @@
+NEW: ⌘K changes the agent's model, effort and mode, compacts and clears. (#1318)

@@ -17,6 +17,14 @@ import SwiftUI
     func sessions(on host: HostRef) -> [Session] { store(host)?.sessions ?? [] }
     func projects(on host: HostRef) -> [Project] { store(host)?.projects ?? [] }
 
+    /// The live commands are a warm conversation's (the window's own agent always is).
+    func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent? {
+        guard let scope = app.scope(for: host) else { return nil }
+        return PaletteAgent(
+            agentID: agent, session: session, store: scope.store,
+            liveCommands: scope.agentSessions.existing(agent)?.slashCommands ?? [])
+    }
+
     /// The providers the Agents pane offers host defaults for, only while the host is connected (else nothing to set).
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults] {
         guard let store = store(host), case .connected = store.connection else { return [] }
@@ -173,6 +181,12 @@ import SwiftUI
                 workspace(on: host)?.0.errorMessage = ErrorMessage.text(for: error)
             }
         }
+    }
+
+    /// On the window's own session only (#1318): no host switch; a refusal shows in the agent surface's toast.
+    func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef) {
+        guard let scene, let store = app.scope(for: host)?.store else { return }
+        scene.surfaceState(for: agent).run(command, agent: agent, store: store)
     }
 
     func copy(_ text: String) {

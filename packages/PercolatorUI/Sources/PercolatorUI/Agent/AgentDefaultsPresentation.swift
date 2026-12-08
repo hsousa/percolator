@@ -167,10 +167,19 @@ public enum AgentDefaultsPresentation {
 extension AgentSettings {
     /// One field by its host setting name.
     public subscript(field: HostSettingKey.AgentDefaultField) -> String? {
-        switch field {
-        case .model: model
-        case .effort: effort
-        case .permissionMode: permissionMode
+        get {
+            switch field {
+            case .model: model
+            case .effort: effort
+            case .permissionMode: permissionMode
+            }
+        }
+        set {
+            switch field {
+            case .model: model = newValue
+            case .effort: effort = newValue
+            case .permissionMode: permissionMode = newValue
+            }
         }
     }
 }

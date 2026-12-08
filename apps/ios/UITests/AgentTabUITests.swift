@@ -239,6 +239,29 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(chip.label.contains("Plan"), chip.label)
     }
 
+    /// ⌘K inside a session (#1318): Change Permission Mode… lists the modes, and a pick reaches the agent.
+    func testThePaletteChangesThePermissionMode() async throws {
+        let app = try await openAgent(.text)
+        XCTAssertTrue(transcriptText(app, containing: "Hello from Claude").waitForExistence(timeout: 30), app.debugDescription)
+        let chip = element(app, "composer-settings")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(chip.label.contains("Plan"), chip.label)
+        app.typeKey("k", modifierFlags: .command)
+        let field = element(app, "palette-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10), app.debugDescription)
+        field.tap()
+        field.typeText("permission")
+        let row = element(app, "palette-row-this-session:agent-mode")
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.tap()
+        let plan = element(app, "palette-row-this-session:agent-mode:plan")
+        XCTAssertTrue(plan.waitForExistence(timeout: 10), app.debugDescription)
+        plan.tap()
+        XCTAssertTrue(element(app, "palette").waitForNonExistence(timeout: 10), app.debugDescription)
+        let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Plan"), object: chip)
+        XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 30), .completed, app.debugDescription)
+    }
+
     /// The `+` menu's Files (#1076; the picker stood in by the launch seam) puts a tile in the strip and its token in the
     /// field; a tap on the tile opens Quick Look; Send sends the prompt with it and the transcript shows its tile.
     func testTheComposerSendsAPromptWithAnAttachment() async throws {

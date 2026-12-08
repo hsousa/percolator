@@ -1330,6 +1330,13 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         return agent
     }
 
+    /// A prompt the app sends itself (the palette's Compact, #1318), without an `AgentSession`. A running turn takes it
+    /// queued behind the turn. A refusal throws.
+    public func promptAgent(_ agentID: AgentID, text: String) async throws {
+        guard case .accepted = try await sendChecked(.agentPrompt(AgentPromptParams(agentID: agentID, text: text)))
+        else { throw ClientError.unexpectedResponse }
+    }
+
     /// Puts `agent` in its session (nothing happens for one the mirror doesn't know).
     func replace(_ agent: Agent) {
         for var session in sessionStore.values {

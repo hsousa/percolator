@@ -43,6 +43,8 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     /// The host's sessions (any status: plugins pick).
     func sessions(on host: HostRef) -> [Session]
     func projects(on host: HostRef) -> [Project]
+    /// `agent` of `session` (#1318); nil while the host isn't connected or the agent is gone.
+    func agent(_ agent: AgentID, in session: Session, on host: HostRef) -> PaletteAgent?
     /// The providers whose host defaults can be set, in the host's order.
     func agentDefaults(on host: HostRef) -> [PaletteAgentDefaults]
     /// `files.search` in `session` on `host`: workspace-relative paths; nil when it failed (nothing to show).
@@ -98,6 +100,8 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func removeProject(_ project: ProjectID, on host: HostRef)
     /// Ends the session's spawn plan (#1069): its agent asks the person again before starting another session.
     func revokeSpawnPlan(session: SessionID, on host: HostRef)
+    /// A model, effort or mode pick, Compact or Clear for the window session's agent (#1318).
+    func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef)
     func copy(_ text: String)
     /// A path on This Mac.
     func revealInFinder(_ path: String)

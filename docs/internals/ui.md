@@ -256,6 +256,7 @@ New action: declare ONLY in `MessageActions.actions(for:context:)` per `MessageK
 
 ## Palette (`Palette/`)
 - Logic pure (`PaletteModel`, plugins, forms); renderer shared (#1081, `Palette/View/`: `PaletteResultsView`, `PaletteRowView`, `PaletteFormView`, `PaletteKeycaps`): hosts own field, footer, keys and presentation. Sizes only from `\.paletteGeometry` (`.mac` default, `.touch`), never a host-differing literal. Ids `palette-*` set in the views. Host gaps (#1082): `PaletteActions.capabilities` (no no-op rows); `CommandContext.unsupported` via `AppCommand.isAvailable(in:)`.
+- Agent rows (#1318, `CurrentSessionPalettePlugin`): the window session's focused agent, else its only one, else none. Availability comes from `PaletteAgent` (`StatusBarModel` + `ContextMenuModel`), never rules of their own. Commands run through `AgentSurfaceState.run`; refusals show in the surface's toast. No interrupt row: Stop Session is it (keyword "interrupt").
 
 ## Files tab (`Files/`)
 - Diff tab (#1152): views take `any DiffSource`, never `DiffSession`; `docs/internals/ui.md` Diff tab.

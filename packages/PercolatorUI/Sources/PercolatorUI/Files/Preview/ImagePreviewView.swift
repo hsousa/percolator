@@ -97,7 +97,8 @@ struct ImagePreviewView: View {
                 zoom = zoom.zoomedIn(content: content, area: area)
             }
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
+        .font(BarSymbol.font)
         .padding(Spacing.xs)
         .background(.regularMaterial, in: Capsule())
         .padding(Spacing.m)
@@ -105,7 +106,7 @@ struct ImagePreviewView: View {
 
     private func zoomButton(_ title: LocalizedStringKey, symbol: String, id: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button { animate(action) } label: {
-            Label { Text(title, bundle: .module) } icon: { Image(systemName: symbol) }
+            Label { Text(title, bundle: .module) } icon: { Image(systemName: symbol).frame(width: 28, height: 28).contentShape(.rect) }
         }
         .labelStyle(.iconOnly)
         .help(Text(title, bundle: .module))

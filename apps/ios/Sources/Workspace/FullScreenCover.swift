@@ -97,7 +97,7 @@ struct FullScreenCover<Content: View, Controls: View>: View {
         HStack(spacing: Spacing.s) {
             controls
             Button(action: exit) { PaneBarIcon(systemImage: "arrow.down.right.and.arrow.up.left") }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .capsule)
                 .help(Text("Exit Full Screen"))
                 .accessibilityLabel(Text("Exit Full Screen"))

@@ -1,0 +1,1 @@
+FIXED: Toolbar-style buttons no longer look faint. (#1314)

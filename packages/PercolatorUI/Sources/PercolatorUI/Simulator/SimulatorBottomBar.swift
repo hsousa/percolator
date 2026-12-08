@@ -151,7 +151,7 @@ extension SimulatorBottomBarModel.Control {
 }
 
 /// An icon-only glass-bar button (top and bottom bars): `.help` (defaults to the title), accessibility label and id,
-/// disabled unless `enabled`.
+/// disabled unless `enabled`. Drawn as `BarSymbol`.
 struct SimulatorIconButton: View {
     let systemImage: String
     let title: Text
@@ -174,9 +174,9 @@ struct SimulatorIconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.body).frame(width: width, height: 28).contentShape(.rect)
+            Image(systemName: systemImage).font(BarSymbol.font).frame(width: width, height: 28).contentShape(.rect)
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .disabled(!enabled)
         .help(help ?? title)
         .accessibilityLabel(title)

@@ -9,6 +9,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - Shared view embedding a macOS-only host guards in place (iOS `EmptyView()` naming the twin). macOS-only SwiftUI API goes through `Platform.swift` helpers (add one; never `Color(nsColor:)`/`.buttonStyle(.link)` in a shared view). `PercolatorHome.root()`/`socket()`, `SocketConnector` macOS-only.
 - Rules/presentation types pure (no AppKit/UIKit); view code only draws.
 - `AgentSurfaceView` kept across agents (ADR 0016): state in `AgentSurfaceState`, `@State` if same for all, or a guard leaf's `.id(session.agentID)`.
+- Icon-only buttons in a bar or glass capsule: `BarSymbol.font` + `.buttonStyle(.plain)`.
 - Icon-only buttons: `.help` + `.accessibilityLabel`. Ids set inside the view, never by the host. Never `.accessibilityIdentifier` on an NSViewRepresentable wrapping a scroll view.
 - Provider names: `ProviderDisplay.name(for:)`/`home(for:)`, never a literal. Counts: explicit `count == 1` branches.
 

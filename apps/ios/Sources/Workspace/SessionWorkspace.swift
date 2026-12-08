@@ -307,7 +307,7 @@ struct SessionWorkspace: View {
                     Button { actions.setSplit(presentation.splitToggled()) } label: {
                         PaneBarIcon(systemImage: "rectangle.split.2x1")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
                     .glassEffect(in: .capsule)
                     .help("Hide Split")
                     .accessibilityLabel("Hide Split")

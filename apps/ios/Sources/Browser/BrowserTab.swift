@@ -241,7 +241,7 @@ private struct BrowserTabCapsule: View {
     private func capsuleButton(_ title: LocalizedStringKey, systemImage: String, id: String,
                                action: @escaping @MainActor () -> Void) -> some View {
         Button(action: action) { PaneBarIcon(systemImage: systemImage) }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(Text(title))
             .accessibilityLabel(Text(title))
             .accessibilityIdentifier(id)
@@ -436,7 +436,7 @@ private struct BrowserFullScreenControls: View {
             Button { perform { [tabID] store in try await store.browserBack(tabID) } } label: {
                 PaneBarIcon(systemImage: "chevron.backward")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(!BrowserHistoryStep.back.isPossible(in: tab))
             .help(Text("Back"))
             .accessibilityLabel(Text("Back"))
@@ -447,7 +447,7 @@ private struct BrowserFullScreenControls: View {
             } label: {
                 PaneBarIcon(systemImage: "arrow.clockwise")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(Text("Reload"))
             .accessibilityLabel(Text("Reload"))
             .accessibilityIdentifier("browser-fullscreen-reload")

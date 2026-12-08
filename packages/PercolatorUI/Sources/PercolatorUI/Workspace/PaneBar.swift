@@ -111,7 +111,7 @@ struct PaneBarButton: View {
 
     var body: some View {
         Button(action: action) { PaneBarIcon(systemImage: systemImage) }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(!enabled)
             .help(title)
             .accessibilityLabel(title)
@@ -129,7 +129,7 @@ public struct PaneBarIcon: View {
 
     public var body: some View {
         Image(systemName: systemImage)
-            .font(.body)
+            .font(BarSymbol.font)
             .frame(width: PaneBarMetrics.control, height: PaneBarMetrics.control)
             .contentShape(.rect)
     }

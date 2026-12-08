@@ -506,9 +506,12 @@ private struct PreviewPaneBar: View {
     @ViewBuilder private func primary(_ item: FilePreviewPresentation.PaneBar.Primary) -> some View {
         switch item {
         case .source:
-            Toggle(isOn: source) { PaneBarIcon(systemImage: "chevron.left.forwardslash.chevron.right") }
-                .toggleStyle(.button)
-                .buttonStyle(.borderless)
+            Button { source.wrappedValue.toggle() } label: {
+                PaneBarIcon(systemImage: "chevron.left.forwardslash.chevron.right")
+                    .background(Circle().fill(Color.accentColor.opacity(source.wrappedValue ? 0.2 : 0)).padding(Spacing.xs))
+            }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(source.wrappedValue ? .isSelected : [])
                 .help(Text("Show Source", bundle: .module))
                 .accessibilityLabel(Text("Show Source", bundle: .module))
                 .accessibilityIdentifier("preview-source-toggle")

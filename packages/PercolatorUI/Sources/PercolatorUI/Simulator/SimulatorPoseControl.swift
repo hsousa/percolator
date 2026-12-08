@@ -95,17 +95,18 @@ struct SimulatorPoseGroup: View {
                             .labelStyle(.titleAndIcon)
                             .padding(.horizontal, Spacing.s)
                             .frame(height: 28)
+                            .font(.body.weight(.medium))
                     } else {
                         // Tooltip only when icon-only: a labelled button already shows its title.
-                        Image(systemName: item.pose.systemImage).frame(width: iconWidth, height: 28)
+                        Image(systemName: item.pose.systemImage).font(BarSymbol.font)
+                            .frame(width: iconWidth, height: 28)
                             .help(item.pose.title)
                     }
                 }
-                .font(.body)
                 .background(Capsule().fill(Color.accentColor.opacity(item.active ? 0.2 : 0)))
                 .contentShape(.capsule)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(!item.enabled)
             .accessibilityLabel(item.pose.title)
             .accessibilityAddTraits(item.active ? .isSelected : [])

@@ -169,11 +169,14 @@ struct BrowserHostToolbar: View {
             Button("Back", systemImage: "chevron.backward") { Self.step(.back, tabID, host: host, scene: scene) }
                 .disabled(tab?.canGoBack != true)
                 .accessibilityIdentifier("browser-back")
+                .font(BarSymbol.font)
             Button("Forward", systemImage: "chevron.forward") { Self.step(.forward, tabID, host: host, scene: scene) }
                 .disabled(tab?.canGoForward != true)
                 .accessibilityIdentifier("browser-forward")
+                .font(BarSymbol.font)
             Button("Reload", systemImage: "arrow.clockwise") { Self.reload(tabID, host: host, scene: scene) }
                 .accessibilityIdentifier("browser-reload")
+                .font(BarSymbol.font)
             if let label = BrowserHostChip.label(ref: host.ref, name: host.connection.name) {
                 // Whose page this is (#259 / #317): a remote host's tab, its connection's current name.
                 Text(label)
@@ -199,6 +202,7 @@ struct BrowserHostToolbar: View {
                 .onSubmit { submitAddress() }
                 .accessibilityIdentifier("browser-url-field")
             Button("Dev Servers", systemImage: "server.rack") { showsServers = true }
+                .font(BarSymbol.font)
                 .help("Dev servers")
                 .accessibilityIdentifier("browser-servers-button")
                 .popover(isPresented: $showsServers, arrowEdge: .bottom) {
@@ -210,6 +214,7 @@ struct BrowserHostToolbar: View {
             Button("Open in Default Browser", systemImage: "arrow.up.forward.square") { openExternally() }
                 .disabled(externalURL == nil)
                 .accessibilityIdentifier("browser-open-external")
+                .font(BarSymbol.font)
             Menu("More", systemImage: "ellipsis") {
                 Button("Copy URL") { copyURL() }
                     .disabled(pageURL == nil)
@@ -248,12 +253,14 @@ struct BrowserHostToolbar: View {
                 }
                 .accessibilityIdentifier("browser-menu-close")
             }
+            .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityIdentifier("browser-menu")
+            .font(BarSymbol.font)
         }
         .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.xs)
     }

@@ -85,10 +85,10 @@ struct SimulatorZoomGroup: View {
                 Button(action: zoom.fit) { Self.fitTitle }.disabled(!zoom.buttons.fit)
                 Button(action: zoom.actualSize) { Self.actualTitle }.disabled(!zoom.buttons.actualSize)
             } label: {
-                Image(systemName: "plus.magnifyingglass").font(.body).frame(width: 28, height: 28)
+                Image(systemName: "plus.magnifyingglass").font(BarSymbol.font).frame(width: 24, height: 28)
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(!zoom.buttons.actualSize)

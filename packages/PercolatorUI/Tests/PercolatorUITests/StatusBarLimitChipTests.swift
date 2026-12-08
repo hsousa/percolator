@@ -5,7 +5,7 @@ import Testing
 @testable import PercolatorUI
 
 /// The plan-limit chip (#936): a window behind its pace or used up (#1050), or a limit in force. Every window here is
-/// half way through: the 5-hour one warns above 62.5% and is critical from 80%, a weekly one above 55% and from 75%.
+/// half way through: the 5-hour one warns above 62.5% and is critical from 80%, a weekly one above 50.5% and from 55%.
 @Suite(.timeLimit(.minutes(1))) struct StatusBarLimitChipTests {
     static let now = StatusBarModelTests.now
     static let later = now.addingTimeInterval(3600)
@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func absentOnPace() {
-        #expect(Self.chip(fiveHour: 0.62, sevenDay: 0.55, models: [("Opus", 0.1)]) == nil)
+        #expect(Self.chip(fiveHour: 0.62, sevenDay: 0.5, models: [("Opus", 0.1)]) == nil)
         #expect(Self.chip() == nil)
     }
 

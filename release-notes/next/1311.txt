@@ -1,0 +1,1 @@
+FIXED: Weekly usage warns when you're set to run out before the reset. (#1311)

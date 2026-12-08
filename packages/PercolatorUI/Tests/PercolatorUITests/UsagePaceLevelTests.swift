@@ -23,13 +23,15 @@ import Testing
     @Test(arguments: [
         (0.90, 0.80, StatusBarModel.Level.critical),
         (0.90, 0.95, .normal),
-        (0.56, 0.50, .warning),
-        (0.55, 0.50, .normal),  // headroom exactly 0.90
-        (0.95, 0.924, .warning),
-        (0.40, 0.10, .warning),
+        (0.50, 0.456, .warning),  // runs out 15 hr early
+        (0.51, 0.50, .warning),
+        (0.505, 0.50, .normal),  // headroom exactly 0.99
+        (0.55, 0.50, .critical),  // headroom exactly 0.90
+        (0.95, 0.947, .warning),
+        (0.40, 0.10, .critical),
         (0.60, 0.10, .critical),
         (0.19, 0.0, .normal),  // under the floor
-        (0.20, 0.01, .warning),
+        (0.20, 0.01, .critical),
         (0.99, 0.999, .normal),
         (1.0, 0.999, .critical),
     ])
@@ -60,7 +62,7 @@ import Testing
 
     @Test func aDayLongWindowUsesTheShortRules() {
         #expect(Self.model(fiveHour: Self.window(0.45, elapsed: 0.3, minutes: 1440)).fiveHour?.level == .normal)
-        #expect(Self.model(fiveHour: Self.window(0.45, elapsed: 0.3, minutes: 1441)).fiveHour?.level == .warning)
+        #expect(Self.model(fiveHour: Self.window(0.45, elapsed: 0.3, minutes: 1441)).fiveHour?.level == .critical)
     }
 
     @Test func unknownPaceIsNeutralUnlessUsedUp() {
@@ -83,7 +85,7 @@ import Testing
         // A fuller window on pace never speaks.
         #expect(Self.model(sevenDay: Self.window(0.97, elapsed: 0.99, minutes: 10_080)).limitChip == nil)
         // Red beats orange however full the orange one is.
-        let both = Self.model(fiveHour: Self.window(0.80, elapsed: 0.40, minutes: 300), sevenDay: Self.window(0.95, elapsed: 0.924, minutes: 10_080))
+        let both = Self.model(fiveHour: Self.window(0.80, elapsed: 0.40, minutes: 300), sevenDay: Self.window(0.95, elapsed: 0.947, minutes: 10_080))
         #expect(both.limitChip?.text.hasPrefix("5-hour 80%") == true)
     }
 

@@ -38,7 +38,7 @@ import Testing
         #expect(pace.headline == UsagePace.Headline(
             kind: .atRisk,
             text: "At this pace you'll hit the weekly limit around Tue 12:50\(Self.nnbsp)PM, 2 days before it resets.",
-            level: .warning))
+            level: .critical))
         #expect(pace.sevenDay?.isAtRisk == true)
     }
 
@@ -101,11 +101,11 @@ import Testing
     }
 
     @Test func theProjectionRunsFromWhenTheFigureWasRecorded() {
-        // 48% two hours before now (70 hr in) is behind pace and runs out at 145.8 hr; read as of now (72 hr) it
+        // 43% two hours before now (70 hr in) is behind pace and runs out at 162.8 hr; read as of now (72 hr) it
         // would be on pace.
-        let pace = Self.pace(sevenDay: Self.weekly(0.48), updatedAt: Self.now.addingTimeInterval(-2 * 3600))
+        let pace = Self.pace(sevenDay: Self.weekly(0.43), updatedAt: Self.now.addingTimeInterval(-2 * 3600))
         #expect(pace.headline?.kind == .atRisk)
-        #expect(pace.headline?.text.hasSuffix(", 22 hr before it resets.") == true)
+        #expect(pace.headline?.text.hasSuffix(", 5 hr before it resets.") == true)
     }
 
     @Test func aWindowPastItsResetOrWithoutOneSaysNothing() {
@@ -118,9 +118,9 @@ import Testing
     }
 
     @Test func aCriticalWindowOutranksAnEarlierWarning() {
-        // Sonnet runs out sooner but only slightly behind; Opus (a day in, 60%) is far behind.
-        let late = Self.weekly(0.9, resetsAt: Self.now.addingTimeInterval(Self.day))
-        let early = Self.weekly(0.6, resetsAt: Self.now.addingTimeInterval(6 * Self.day))
+        // Sonnet runs out sooner but only slightly behind; Opus (a day in, 30%) is further behind.
+        let late = Self.weekly(0.865, resetsAt: Self.now.addingTimeInterval(Self.day))
+        let early = Self.weekly(0.3, resetsAt: Self.now.addingTimeInterval(6 * Self.day))
         let pace = Self.pace(models: [ModelUsageWindow(name: "Sonnet", window: late), ModelUsageWindow(name: "Opus", window: early)])
         #expect(pace.headline?.level == .critical)
         #expect(pace.headline?.text.contains("Opus") == true)
@@ -134,9 +134,9 @@ import Testing
     }
 
     @Test func modelWindowsProjectFromTheirOwnRecordTime() {
-        // Opus 48% recorded two hours before the weekly windows (70 hr in) is behind pace; read as of the newer
+        // Opus 43% recorded two hours before the weekly windows (70 hr in) is behind pace; read as of the newer
         // `updatedAt` (72 hr) it would be on pace.
-        let opus = ModelUsageWindow(name: "Opus", window: Self.weekly(0.48))
+        let opus = ModelUsageWindow(name: "Opus", window: Self.weekly(0.43))
         let usage = AccountUsage(
             sevenDay: Self.weekly(0.3), updatedAt: Self.now, modelWeekly: [opus],
             modelWeeklyUpdatedAt: Self.now.addingTimeInterval(-2 * 3600))

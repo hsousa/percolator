@@ -30,7 +30,7 @@ public struct UsagePace: Equatable, Sendable {
         var critical: Double
 
         static let short = Rules(floor: 0.5, warning: 0.75, critical: 0.4)
-        static let long = Rules(floor: 0.2, warning: 0.9, critical: 0.5)
+        static let long = Rules(floor: 0.2, warning: 0.99, critical: 0.9)
         static let longestShortWindow: TimeInterval = 86400
         /// Absorbs float error, so a figure exactly on a threshold reads as written.
         static let epsilon = 1e-9

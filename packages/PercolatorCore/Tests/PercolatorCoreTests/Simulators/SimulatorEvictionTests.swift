@@ -79,6 +79,8 @@ private final class GatedRegistry: SimulatorRegistry {
 private final class Inputs: Sendable {
     let cap = Mutex(2)
     let memory = Mutex(false)
+    /// How often the eviction asked whether xcslot holds a build for memory (each ask may run `xcslot status`).
+    let memoryAsks = Mutex(0)
     let deadlines = Mutex<[String: Date]>([:])
     let date = Mutex(Date(timeIntervalSince1970: 1_800_000_000))
 }
@@ -147,7 +149,11 @@ private final class Inputs: Sendable {
         let eviction = SimulatorEviction(
             shutdown: OwnedSimulatorShutdown(service: service, registry: sims, uses: uses),
             inputs: SimulatorEviction.Inputs(
-                cap: { inputs.cap.withLock { $0 } }, memoryHeld: { inputs.memory.withLock { $0 } },
+                cap: { inputs.cap.withLock { $0 } },
+                memoryHeld: {
+                    inputs.memoryAsks.withLock { $0 += 1 }
+                    return inputs.memory.withLock { $0 }
+                },
                 idleDeadlines: { inputs.deadlines.withLock { $0 } }),
             clock: ManualClock(), now: { inputs.date.withLock { $0 } })
         // Past the start-up grace: the devices' own uses decide.
@@ -401,6 +407,8 @@ private final class Inputs: Sendable {
             await rig.look([rig.device(deviceA, minutesAgo: 30, reason: .live), rig.device(deviceB, minutesAgo: 30, outside: true)])
             await rig.eviction.reclaim()
             #expect(rig.sims.requests.isEmpty)
+            // Nothing to free: xcslot isn't asked (no `xcslot status` a minute for nothing).
+            #expect(rig.inputs.memoryAsks.withLock { $0 } == 0)
             rig.inputs.cap.withLock { $0 = 0 }
             await rig.look([rig.device(deviceA, minutesAgo: 30)])
             await rig.eviction.reclaim()

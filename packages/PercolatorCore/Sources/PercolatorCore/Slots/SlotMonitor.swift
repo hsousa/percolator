@@ -203,9 +203,15 @@ actor SlotMonitor: SlotSubscribing {
         return (latest, stream)
     }
 
-    /// Whether xcslot holds a waiting ticket for memory (#685) as of the last snapshot; false without a subscriber (no
-    /// watch runs then, so the last snapshot may be stale).
-    var isHoldingForMemory: Bool { !subscribers.isEmpty && latest.jobs.contains { $0.memoryWait != nil } }
+    /// Whether xcslot holds a waiting ticket for memory (#685) now: the followed snapshot while a client subscribes (the
+    /// watch keeps it current), else a fresh `xcslot status` (the last snapshot may be stale then); false when that can't
+    /// be read, and after `shutdown`.
+    func isHoldingForMemory() async -> Bool {
+        guard !shuttingDown else { return false }
+        if !subscribers.isEmpty { return latest.jobs.contains { $0.memoryWait != nil } }
+        guard let status = await queueStatus(), !shuttingDown else { return false }
+        return status.pools.contains { pool in pool.waiting.contains { $0.hold?.kind == SlotsStatus.Hold.memoryKind } }
+    }
 
     /// Subscribers now (tests).
     func subscriberCount() -> Int { subscribers.count }

@@ -334,11 +334,33 @@ func slotExited(_ process: Process) async -> Bool {
         #expect(snapshot.pools == [SlotPool(
             name: "xcode", budget: 2, used: 1, coresPerBuild: "auto", cores: ProcessInfo.processInfo.activeProcessorCount)])
         #expect(snapshot.jobs.map(\.memoryWait) == [nil, .critical])
-        // The eviction's question (#1305): only while someone follows the queue.
-        #expect(await monitor.isHoldingForMemory)
+        // The eviction's question (#1305): the followed snapshot while someone follows the queue.
+        #expect(await monitor.isHoldingForMemory())
         _ = events
         await monitor.shutdown()
-        #expect(await !monitor.isHoldingForMemory)
+        #expect(await !monitor.isHoldingForMemory())
+    }
+
+    /// #1305: with nobody following the queue, the eviction still gets a fresh reading (`xcslot status`), never the last
+    /// snapshot.
+    @Test(.timeLimit(.minutes(1)))
+    func memoryHoldIsReadFreshWithoutASubscriber() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let holder = try rig.enqueue(in: rig.projectPath, label: "holder", admitted: true)
+        defer { holder.release() }
+        let calm = SlotMonitor(store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "2"])
+        let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
+        defer { waiter.release() }
+        #expect(await !calm.isHoldingForMemory())
+        await calm.shutdown()
+        let pressed = SlotMonitor(
+            store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "2", "XCSLOT_MEMORY_PRESSURE": "critical"])
+        #expect(await pressed.subscriberCount() == 0)
+        #expect(await pressed.isHoldingForMemory())
+        #expect(await !pressed.isWatching)
+        await pressed.shutdown()
+        #expect(await !pressed.isHoldingForMemory())
     }
 
     @Test func onlyADebugDaemonAskedToGetsPidLiveness() {

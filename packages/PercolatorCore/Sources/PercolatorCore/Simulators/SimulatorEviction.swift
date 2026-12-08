@@ -85,9 +85,9 @@ actor SimulatorEviction {
     }
 
     /// One memory check: while xcslot holds a build for memory, one evictable device goes, least recently used first,
-    /// even below the cap.
+    /// even below the cap. xcslot is asked only when something could go (each ask may run `xcslot status`).
     func reclaim() async {
-        guard !stopped, await inputs.cap() > 0, await inputs.memoryHeld() else { return }
+        guard !stopped, await inputs.cap() > 0, !evictable(latest).isEmpty, await inputs.memoryHeld() else { return }
         while let running = pass { await running.value }
         guard !stopped, !evictable(latest).isEmpty else { return }
         let task = Task { await self.evict(reason: "memory") { downed in downed == 0 } }

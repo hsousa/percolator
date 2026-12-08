@@ -30,7 +30,7 @@ extension Daemon {
             inputs: SimulatorEviction.Inputs(
                 // Off the cooperative pool: a config read per look.
                 cap: { await BlockingIO.runToCompletion { loader.load(repositoryRoot: nil).config.xcslot.resolvedSimBootCap() } },
-                memoryHeld: { await slots.isHoldingForMemory }, idleDeadlines: { await idle.deadlines() }),
+                memoryHeld: { await slots.isHoldingForMemory() }, idleDeadlines: { await idle.deadlines() }),
             clock: parts.clock)
         let booted = BootedSimulators(
             simctl: parts.simctl, registry: parts.registry,

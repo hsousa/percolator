@@ -3,7 +3,7 @@
 export const siteName = 'Percolator';
 export const tagline = 'Let it brew.';
 export const description =
-  'A native Mac app for Claude Code and Codex. Every task gets its own session with a terminal, diff, browser and simulator beside it. Open source, MIT licensed. iPhone app coming soon.';
+  'A native Mac app for Claude Code and Codex. Every task gets its own session with a terminal, diff, browser and simulator beside it. Open source, MIT licensed. iPhone app in public beta.';
 export const supportEmail = 'hugo@butitworks.com';
 /** The privacy page's "Last updated" date: change it with any change to what the policy says. */
 export const privacyUpdated = { iso: '2026-12-02', label: 'December 2, 2026' };
@@ -13,6 +13,8 @@ export const buildFromSourceURL = `${repoURL}#build-and-run`;
 export const contributingURL = `${repoURL}/blob/main/CONTRIBUTING.md`;
 export const issuesURL = `${repoURL}/issues`;
 export const downloadURL = 'https://percolator.updates.butitworks.com/Percolator.dmg';
+/** The iPhone app's public TestFlight link: the external group `Public` (docs/releasing.md iOS). */
+export const testFlightURL = 'https://testflight.apple.com/join/vuqE7yh1';
 
 // Cloudflare Web Analytics site token (public, cookieless). Empty = no beacon (docs/internals/website.md Analytics).
 export const analyticsToken = '';

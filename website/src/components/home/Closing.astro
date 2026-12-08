@@ -1,5 +1,5 @@
 ---
-import { downloadURL, repoURL, url } from '../../site';
+import { downloadURL, repoURL, testFlightURL, url } from '../../site';
 
 // Closing call to action (#1201): the same two actions as the Hero, no new claims. A roast panel in both appearances
 // (#1209), the app icon on top: the page ends on the product, not on another white section. #1231: the maker's line
@@ -15,6 +15,7 @@ import { downloadURL, repoURL, url } from '../../site';
       <a class="button" href={downloadURL}>Download for Mac</a>
       <a class="button secondary" href={repoURL}>Source on GitHub</a>
     </div>
+    <p class="beta">On the go? <a href={testFlightURL}>Join the iPhone beta on TestFlight</a>.</p>
     <p class="by">Made by <a href="https://butitworks.com/">Hugo Sousa</a>, who also makes <a href="https://snout.care">Snout</a>.</p>
   </div>
 </section>
@@ -55,11 +56,16 @@ import { downloadURL, repoURL, url } from '../../site';
     color: var(--teal-400);
   }
 
+  .beta {
+    font-size: 1rem;
+  }
+
   .by {
     margin-top: 40px;
     font-size: 0.875rem;
   }
 
+  .beta a,
   .by a {
     color: var(--teal-200);
   }

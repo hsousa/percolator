@@ -30,10 +30,7 @@ const total = detailGroups.reduce((n, g) => n + g.items.length, 0);
                   <span class="tile">
                     <Icon name={item.icon} />
                   </span>
-                  <h4>
-                    {item.title}
-                    {item.soon && <span class="soon">{item.soon}, coming soon</span>}
-                  </h4>
+                  <h4>{item.title}</h4>
                   <p>{item.text}</p>
                 </li>
               ))}
@@ -139,15 +136,6 @@ const total = detailGroups.reduce((n, g) => n + g.items.length, 0);
     line-height: 1.42;
     color: var(--text-secondary);
     text-wrap: pretty;
-  }
-
-  .soon {
-    display: inline-block;
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: var(--accent-text);
-    margin-left: 6px;
-    white-space: nowrap;
   }
 
   /* The symbol tile: on hover it fills from the bottom like a cup, and one bubble rises out of it. */

@@ -2,7 +2,8 @@
 # Render the GitHub social preview (#1189): resources/brand/Percolator-social.png, 1280x640, committed output. The icon,
 # name and pitch on the left over the icon background's deep end (as website/public/og.png), the dark Mac window capture
 # on the right, bleeding off the edge. Light by default (the website's default appearance: white, ink text, teal-700
-# tagline); `dark` = the roast background and the dark capture. Rerun after the icon, pitch or captures change, then upload it in the repo's
+# tagline); `dark` = the roast background and the dark capture, written to Percolator-social-dark.png. Both are the
+# README banner. Rerun after the icon, pitch or captures change, then upload it in the repo's
 # Settings > General > Social preview (GitHub has no API for it). Needs ImageMagick 7 (`magick`) and the SF Pro fonts
 # (developer.apple.com/fonts).
 #
@@ -21,6 +22,8 @@ case "$appearance" in
 esac
 capture="$root/website/src/assets/captures/mac-window-$appearance.webp"
 out="$here/Percolator-social.png"
+# The README banner's dark-mode twin; the social preview upload is always the light file.
+[[ "$appearance" == dark ]] && out="$here/Percolator-social-dark.png"
 bold=/Library/Fonts/SF-Pro-Display-Bold.otf
 regular=/Library/Fonts/SF-Pro-Display-Regular.otf
 

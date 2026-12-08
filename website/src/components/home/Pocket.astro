@@ -1,6 +1,7 @@
 ---
 import Capture from '../Capture.astro';
 import IPhoneFrame from '../IPhoneFrame.astro';
+import { testFlightURL } from '../../site';
 
 // iPhone showcase (#1210): one framed iPhone, three stories picked from the list beside it. Each story is one real
 // full-screen capture (#1185), so what the phone shows and where is iOS's own (#1214): Approve = a real push to the demo
@@ -45,10 +46,11 @@ const stories: Story[] = [
   <div class="showcase" data-pocket>
     <div class="copy">
       <div data-reveal>
-        <p class="eyebrow">iPhone · coming soon</p>
+        <p class="eyebrow">iPhone · public beta</p>
         <h2 class="section-title" id="iphone-title">Step away.<br />Answer from your pocket.</h2>
         <p class="section-sub">
-          When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted.
+          When you're away from your Macs, approvals and questions come to your phone, end-to-end encrypted.{' '}
+          <a href={testFlightURL}>Join the TestFlight beta</a>.
         </p>
       </div>
       <fieldset class="stories" data-reveal style="--reveal-delay:0.1s">
@@ -101,7 +103,7 @@ const stories: Story[] = [
     align-items: center;
   }
 
-  /* Story picker: a list under hairlines; the chosen one reads full strength with its text, the rest are titles. */
+  /* Story picker:a list under hairlines; the chosen one reads full strength with its text, the rest are titles. */
   .stories {
     border: 0;
     margin: 44px 0 0;

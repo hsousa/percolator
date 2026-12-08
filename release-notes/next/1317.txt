@@ -1,0 +1,1 @@
+INTERNAL mac,ios: Website and README link the TestFlight beta. (#1317)

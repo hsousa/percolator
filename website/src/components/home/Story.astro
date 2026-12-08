@@ -16,7 +16,6 @@ interface Chapter {
   time: string;
   title: string;
   body: string;
-  soon?: string;
   coda?: string;
 }
 
@@ -40,9 +39,7 @@ const chapters: Chapter[] = [
     short: 'Needs you',
     time: '10:12',
     title: 'One of them needs you.',
-    body: '<b>Shame the Snooze Button</b> wants to run <code>git push</code>. Allow it from the sidebar or the transcript, or from your iPhone while you\'re out, <b>encrypted end to end</b>.',
-    soon: 'iPhone app: coming soon',
-  },
+    body: '<b>Shame the Snooze Button</b> wants to run <code>git push</code>. Allow it from the sidebar or the transcript, or from your iPhone while you\'re out, <b>encrypted end to end</b>.',  },
   {
     id: 'queue',
     short: 'Builds queue',
@@ -123,9 +120,7 @@ const checks = [
           <div class="ov phone" data-on="2">
             <IPhoneFrame>
               <Capture name="iphone-notification" alt="" width={180} />
-            </IPhoneFrame>
-            <span class="pill">iPhone app: coming soon</span>
-          </div>
+            </IPhoneFrame>          </div>
 
           <div class="ov queue" data-on="3">
             <Capture name="mac-queue" alt="" width={252} sizes="min(252px, 20vw)" />
@@ -189,9 +184,7 @@ const checks = [
                   <h2>{c.title}</h2>
                 </div>
                 <div class="cap-body">
-                  <p set:html={c.body} />
-                  {c.soon && <span class="soon"><Icon name="phone" />{c.soon}</span>}
-                  {c.coda && <p class="coda">{c.coda}</p>}
+                  <p set:html={c.body} />                  {c.coda && <p class="coda">{c.coda}</p>}
                 </div>
               </div>
             ))
@@ -239,9 +232,7 @@ const checks = [
                 {c.time}
               </span>
               <h2>{c.title}</h2>
-              <p set:html={c.body} />
-              {c.soon && <span class="soon"><Icon name="phone" />{c.soon}</span>}
-            </div>
+              <p set:html={c.body} />            </div>
           </li>
         ))
       }
@@ -536,24 +527,6 @@ const checks = [
     color: var(--text);
   }
 
-  .soon {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 12px;
-    padding: 4px 11px 4px 9px;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-
-  .soon :global(.icon) {
-    width: 15px;
-    height: 15px;
-  }
-
   .cap .coda {
     margin-top: 8px;
     font: italic 500 1.3rem / 1.2 var(--font-serif);
@@ -819,20 +792,6 @@ const checks = [
     display: block;
     width: 100%;
     height: auto;
-  }
-
-  .pill {
-    position: absolute;
-    left: 50%;
-    bottom: -3.4cqw;
-    transform: translateX(-50%);
-    white-space: nowrap;
-    padding: 0.4cqw 1cqw;
-    border-radius: 99px;
-    background: var(--accent-soft);
-    color: var(--accent-text);
-    font-size: 1.1cqw;
-    font-weight: 600;
   }
 
   /* 3: the queue card rises, its Xcode slot bar shimmers */

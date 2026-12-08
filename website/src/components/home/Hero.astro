@@ -1,5 +1,5 @@
 ---
-import { downloadURL, repoURL, url } from '../../site';
+import { downloadURL, repoURL, testFlightURL, url } from '../../site';
 import { latestVersion } from '../../../scripts/release-notes.mjs';
 
 // The newest compiled Mac version at build time (#1181); the link stays the stable Percolator.dmg.
@@ -36,7 +36,7 @@ const version = latestVersion('mac');
     </div>
     <p class="caption">
       Free and open source (MIT) · {version && <a href={`${url('release-notes')}#${version}`}>v{version}</a>}{version && ' · '}macOS 27
-      or later · iPhone app coming soon
+      or later · <a href={testFlightURL}>iPhone beta on TestFlight</a>
     </p>
   </div>
 </section>

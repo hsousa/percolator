@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { supportEmail, url } from '../site';
+import { supportEmail, testFlightURL, url } from '../site';
 ---
 
 <Base title="Support" description="Get help with Percolator: getting started, common questions and how to reach us.">
@@ -23,7 +23,7 @@ import { supportEmail, url } from '../site';
       <h2 id="requirements">Requirements</h2>
       <ul>
         <li>A Mac with Apple silicon running macOS 27 or later.</li>
-        <li>For the iPhone app: iOS 27 or later.</li>
+        <li>For the iPhone app: iOS 26 or later.</li>
         <li>
           At least one coding agent installed and signed in on your Mac, such as Claude Code (<code>claude</code>) or
           Codex (<code>codex</code>).
@@ -41,7 +41,7 @@ import { supportEmail, url } from '../site';
           that folder, or in its own git worktree so several can work side by side.
         </li>
         <li>
-          <strong>Pair your iPhone.</strong> On the Mac, open Settings › Remote and choose Pair a Device…. In the
+          <strong>Pair your iPhone.</strong> Get the app from the <a href={testFlightURL}>TestFlight beta</a>. On the Mac, open Settings › Remote and choose Pair a Device…. In the
           iPhone app, scan the code it shows. The phone then reaches that Mac whenever both are on a network you
           allowed.
         </li>

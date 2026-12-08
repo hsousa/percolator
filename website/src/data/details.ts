@@ -1,11 +1,10 @@
 // "The fine grind." (#1231): every detail here ships today. `refs` = the issues that shipped it, for review (not shown);
-// a detail that only ships with the iPhone app carries `soon`. Copy = shipped behaviour only (website/AGENTS.md).
+// Copy = shipped behaviour only (website/AGENTS.md).
 export interface Detail {
   icon: string;
   title: string;
   text: string;
   refs: number[];
-  soon?: string;
 }
 
 export interface DetailGroup {
@@ -69,7 +68,7 @@ export const detailGroups: DetailGroup[] = [
     items: [
       { icon: 'lock-net', title: 'Noise-encrypted links', text: 'Devices pair by code or invite link; every frame is encrypted end to end.', refs: [154, 176] },
       { icon: 'macs', title: 'Finds its way home', text: 'Tailscale and .local routes, redialled on wake or a network change.', refs: [966, 968, 842] },
-      { icon: 'bell', title: 'Push only when away', text: "Pushes are encrypted on your Mac and only sent when you're not at one.", refs: [1126, 1127], soon: 'iPhone' },
+      { icon: 'bell', title: 'Push only when away', text: "Pushes are encrypted on your Mac and only sent when you're not at one.", refs: [1126, 1127] },
       { icon: 'menubar', title: 'Menu bar helper', text: 'Counts the sessions waiting on you and warns when disk runs low.', refs: [1133, 806] },
       { icon: 'eyeoff', title: 'No telemetry', text: 'No analytics in the apps. The privacy page lists what leaves your Mac.', refs: [] },
       { icon: 'update', title: 'Small updates', text: 'Sparkle delta updates from the last three releases.', refs: [1145] },

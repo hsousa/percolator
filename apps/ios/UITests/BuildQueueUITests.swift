@@ -20,10 +20,6 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element.waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    private func outputLine(_ app: XCUIApplication, _ text: String) -> XCUIElement {
-        element(app, "slot-job-output").staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
-    }
-
     func testTheQueueOpensAJobsTimelineFromItsRowAndFromRecentRuns() async throws {
         let fixture = try await startFixture(FixtureSpec(
             project: "demo", sessions: ["main"], slotJob: .init(label: "build", lines: ["Compiling Feature.swift"])))
@@ -45,7 +41,8 @@ final class BuildQueueUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "slot-job-window").waitForExistence(timeout: 10), app.debugDescription)
         waitFor(element(app, "slot-job-title"), containing: "build")
         waitFor(element(app, "slot-job-status"), containing: "Running")
-        XCTAssertTrue(outputLine(app, "Compiling Feature.swift").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(element(app, "slot-job-output").waitForExistence(timeout: 10), app.debugDescription)
+        waitFor(element(app, "slot-job-output"), containing: "Compiling Feature.swift")
         // A running job in a live queue: Stop and its session.
         XCTAssertTrue(element(app, "slot-job-stop").exists)
         XCTAssertTrue(element(app, "slot-job-show-session").exists)

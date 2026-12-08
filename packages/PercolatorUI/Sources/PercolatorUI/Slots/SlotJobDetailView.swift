@@ -282,45 +282,19 @@ private struct SlotJobMetrics: View {
     }
 }
 
-/// The output tail: follows the end while scrolled there (`SlotOutputFollow`), stays put once scrolled up.
+/// The output tail (`SlotOutputTextView`), or why there is none.
 private struct SlotJobOutput: View {
     let lines: [String]
-    /// `lines[0]`'s number: rows keep their identity as older lines drop (a scrolled-up reader's line stays put).
     let firstLineNumber: Int
     let status: SlotJobDetail.Status
     let notCaptured: Bool
-    @State private var position = ScrollPosition(edge: .bottom)
-    @State private var following = true
 
     var body: some View {
         if lines.isEmpty {
             SlotJobPlaceholder(symbol: notCaptured ? "terminal" : "text.alignleft", title: placeholderTitle, detail: nil)
                 .accessibilityIdentifier("slot-job-output-empty")
         } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(firstLineNumber..<(firstLineNumber + lines.count), id: \.self) { number in
-                        Text(verbatim: lines[number - firstLineNumber]).font(.system(.caption, design: .monospaced)).lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .textSelection(.enabled)
-                .padding(Spacing.m)
-            }
-            .scrollPosition($position)
-            .defaultScrollAnchor(.bottom)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                SlotOutputFollow.isAtBottom(
-                    offsetY: geometry.contentOffset.y, visibleHeight: geometry.containerSize.height, contentHeight: geometry.contentSize.height)
-            } action: { _, atBottom in
-                following = atBottom
-            }
-            // The end line's number: still moves once the count stays at the cap.
-            .onChange(of: firstLineNumber + lines.count) {
-                if following { position.scrollTo(edge: .bottom) }
-            }
-            .background(Color.platformTextBackground)
-            .accessibilityIdentifier("slot-job-output")
+            SlotOutputTextView(lines: lines, firstLineNumber: firstLineNumber)
         }
     }
 

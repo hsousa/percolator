@@ -17,8 +17,11 @@ final class SlotJobWindowUITests: PercolatorUITestCase {
         XCTAssertEqual(found, .completed, "\(element.identifier) is \"\(element.label)\", not \"\(substring)\"")
     }
 
-    private func outputLine(_ text: String) -> XCUIElement {
-        element("slot-job-output").staticTexts.matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
+    /// The output is one text view: a line is part of its value.
+    private func waitForOutput(_ line: String) {
+        let output = element("slot-job-output")
+        XCTAssertTrue(output.waitForExistence(timeout: 10), "no output view")
+        waitFor(output, label: line, timeout: 10)
     }
 
     /// A queue row opens the job's details in a popover (#746) that follows its output live; when the job ends its row
@@ -41,12 +44,12 @@ final class SlotJobWindowUITests: PercolatorUITestCase {
         // Selectable text: the title is the element's value.
         waitFor(element("slot-job-title"), label: "build")
         waitFor(element("slot-job-status"), label: "Running")
-        XCTAssertTrue(outputLine("Compiling Feature.swift").waitForExistence(timeout: 10), "the snapshot's output isn't shown")
+        waitForOutput("Compiling Feature.swift")
         XCTAssertTrue(element("slot-job-show-session").exists, "a session's job has no Show Session")
 
         // Live: a new line arrives as a delta.
         try timeline.append(lines: ["Linking Feature"])
-        XCTAssertTrue(outputLine("Linking Feature").waitForExistence(timeout: 10), "a new output line didn't arrive")
+        waitForOutput("Linking Feature")
 
         // The exit, then the job leaves the queue: the popover freezes on the final state and stays open, its row lingers
         // with the result.

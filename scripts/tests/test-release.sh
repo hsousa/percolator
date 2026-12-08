@@ -1948,6 +1948,11 @@ commit=$(git_ rev-parse HEAD)
   "$(origin_tag mac/26.4-beta.1)" == "$commit" && "$(origin_tag ios/26.3-beta.1)" == "$commit" ]] &&
   git_ cat-file -e HEAD:release-notes/next/a.txt
 check "all --beta: one release commit tagged with both betas, fragments kept" $?
+make_repo
+both_fragments
+run -- all --beta --version mac=26.4-beta.1 --version ios=26.4-beta.1; run -- all --beta --version mac=26.4-beta.1 --version ios=26.4-beta.1 --notes-approved
+((status == 0)) && [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 beta 1 for Mac and iOS" ]]
+check "all: one version for both apps is named once in the commit subject" $?
 
 # Promotion (#1274): a final ships the newest beta's build: tag on the beta's commit, the beta's verified zip/dmg (local
 # or downloaded, digest-checked), a stable appcast item, notes from the lines present at the beta, no rebuild
@@ -2050,6 +2055,12 @@ run -- all --promote --version mac=26.4 --version ios=26.3 --notes-approved
   [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac and 26.3 for iOS" && "$(git_ rev-parse HEAD^)" == "$beta_commit" ]] &&
   ! mac_archived && ! ios_archived
 check "all --promote: one notes commit for both, each tag on the betas' commit, nothing rebuilt" $?
+make_repo
+both_fragments
+run -- all --beta --version mac=26.4-beta.1 --version ios=26.4-beta.1; run -- all --beta --version mac=26.4-beta.1 --version ios=26.4-beta.1 --notes-approved
+run -- all --promote --version mac=26.4 --version ios=26.4; run -- all --promote --version mac=26.4 --version ios=26.4 --notes-approved
+((status == 0)) && [[ "$(git_ log -1 --format=%s)" == "chore: release Percolator 26.4 for Mac and iOS" ]]
+check "all --promote: one version for both apps is named once in the commit subject" $?
 make_repo
 both_fragments
 run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1; run -- all --beta --version mac=26.4-beta.1 --version ios=26.3-beta.1 --notes-approved

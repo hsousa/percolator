@@ -1359,7 +1359,10 @@ if ((promoting)); then
     committed=("$notes_rel")
     if [[ -d "$next_dir" || -n "$(g ls-files -- release-notes/next)" ]]; then committed+=(release-notes/next); fi
     subject="chore: release Percolator $version for $app_name"
-    if [[ -n "$with_version" ]]; then committed+=("$with_notes_rel"); subject+=" and $with_version for $other_name"; fi
+    if [[ -n "$with_version" ]]; then
+      committed+=("$with_notes_rel")
+      if [[ "$with_version" == "$version" ]]; then subject+=" and $other_name"; else subject+=" and $with_version for $other_name"; fi
+    fi
     g add -A -- "${committed[@]}"
     g commit -q -m "$subject" -m "Promoted: $newest_beta_tag's build" || die "can't make the release notes commit"
   fi
@@ -1381,7 +1384,9 @@ else
       die "$other_config_rel needs exactly one MARKETING_VERSION line, unconditional"
     set_version "$other_config" "${with_version%%-beta.*}"
     committed+=("$other_config_rel" "$with_notes_rel")
-    subject+=" and $(display_of "$with_version") for $other_name"
+    if [[ "$with_version" == "$version" ]]; then subject+=" and $other_name"; else
+      subject+=" and $(display_of "$with_version") for $other_name"
+    fi
   fi
   g add -A -- "${committed[@]}"
   g commit -q -m "$subject" ${ci_waiver:+-m "$ci_waiver"} || die "can't make the release commit"

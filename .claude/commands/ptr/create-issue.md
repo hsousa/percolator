@@ -1,6 +1,6 @@
 ---
 argument-hint: "[title or description of the issue]"
-description: Create a GitHub issue in hsousa/percolator with type, priority, status, milestone, parent, and dependencies.
+description: Create a GitHub issue in hsousa/percolator with type, priority, status, parent, and dependencies.
 ---
 
 # Create GitHub Issue
@@ -20,7 +20,6 @@ Infer from the description (ask only if a required field can't be inferred). Ids
 - **Status** (required) — `Todo` (scoped, ready to work on) or `Backlog` (needs scoping, design or breakdown first).
 - **`agent` label** (always): every issue this command files is opened by an agent (CONTRIBUTING.md).
 - **Area labels** (optional, any) — `area:protocol`, `area:daemon`, `area:client`, `area:mac`, `area:ios`, `area:agent`, `area:terminal`.
-- **Milestone** — `v1` if it belongs to the v1 scope (the `v1` milestone's open issues and their parents define it); otherwise none.
 - **Parent** (optional) — an open Feature with sub-issues.
 - **Blocked by** (optional) — issue numbers.
 
@@ -33,7 +32,7 @@ gh issue create -R hsousa/percolator \
 <BODY>
 EOF
 )" \
-  --type <TYPE> --label agent [--label "area:<x>"] [--milestone v1] [--parent <PARENT>] [--blocked-by <N>,<M>]
+  --type <TYPE> --label agent [--label "area:<x>"] [--parent <PARENT>] [--blocked-by <N>,<M>]
 ```
 
 ## 3. Priority and status
@@ -53,7 +52,6 @@ Created #<NUMBER>: <TITLE>
   Type/priority: <type>, <priority>
   Status:        <Todo or Backlog>
   Areas:         <areas or "—">
-  Milestone:     <v1 or "—">
   Parent:        #<parent or "—">
   Blocked by:    #<deps or "—">
 ```

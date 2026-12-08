@@ -432,10 +432,10 @@ struct ShellView: View {
         }
         ToolbarItem(placement: .bottomBar) { settingsButton }
         // #708: beside Settings while the shown host's queue has pools to meter (`BuildQueueCard.isVisible`).
-        if let scope = shownScope, BuildQueueCard.isVisible(scope.slots.snapshot) {
+        if let scope = shownScope, BuildQueueCard.isVisible(scope.slots.shown) {
             ToolbarItem(placement: .bottomBar) {
                 Button("Build Queue", systemImage: "hammer") { sheet = .buildQueue(scope.ref) }
-                    .badge(SlotQueueSummary(snapshot: scope.slots.snapshot).badgeCount)
+                    .badge(SlotQueueSummary(snapshot: scope.slots.shown).badgeCount)
                     .accessibilityIdentifier("shell.buildQueue")
             }
         }
@@ -465,6 +465,10 @@ struct ShellView: View {
                 // The scene switched hosts under the sheet: never select another host's session (#267).
                 guard shown?.ref == ref else { return }
                 pickingScene.wrappedValue.selectedSession = session
+            } showSimulator: { session, udid in
+                sheet = nil
+                guard shown?.ref == ref else { return }
+                paletteShell.openSimulator(udid, in: session, on: ref)
             }
             .presentationDetents([.medium, .large])
         } else {

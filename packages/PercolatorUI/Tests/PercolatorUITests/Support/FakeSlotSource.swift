@@ -11,6 +11,8 @@ final class FakeSlotSource: SlotSource, Sendable {
         var follows = 0
         var prioritized: [SessionID] = []
         var cancelled: [String] = []
+        var shutDown: [String] = []
+        var kept: [String] = []
         var failure: ProtocolError?
     }
 
@@ -22,6 +24,9 @@ final class FakeSlotSource: SlotSource, Sendable {
     var follows: Int { state.withLock { $0.follows } }
     var prioritized: [SessionID] { state.withLock { $0.prioritized } }
     var cancelled: [String] { state.withLock { $0.cancelled } }
+    var shutDown: [String] { state.withLock { $0.shutDown } }
+    /// `<udid> <minutes, or "default">`.
+    var kept: [String] { state.withLock { $0.kept } }
 
     func fail(with error: ProtocolError) { state.withLock { $0.failure = error } }
 
@@ -54,6 +59,22 @@ final class FakeSlotSource: SlotSource, Sendable {
     func cancelSlot(job: String) async throws {
         let failure = state.withLock { state -> ProtocolError? in
             state.cancelled.append(job)
+            return state.failure
+        }
+        if let failure { throw failure }
+    }
+
+    func shutdownSlotSimulator(udid: String) async throws {
+        let failure = state.withLock { state -> ProtocolError? in
+            state.shutDown.append(udid)
+            return state.failure
+        }
+        if let failure { throw failure }
+    }
+
+    func keepSlotSimulator(udid: String, minutes: Int?) async throws {
+        let failure = state.withLock { state -> ProtocolError? in
+            state.kept.append("\(udid) \(minutes.map(String.init) ?? "default")")
             return state.failure
         }
         if let failure { throw failure }

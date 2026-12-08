@@ -64,6 +64,16 @@ extension DaemonClient {
         try await expectAccepted(.slotsCancel(SlotCancelParams(jobID: job)))
     }
 
+    /// Shuts a booted simulator down (ADR 0044). The daemon never asks: the caller confirms first.
+    public func shutdownSlotSimulator(udid: String) async throws {
+        try await expectAccepted(.slotsSimulatorShutdown(SlotSimulatorParams(udid: udid)))
+    }
+
+    /// Pins a booted simulator for the person (the daemon's default window when `minutes` is nil).
+    public func keepSlotSimulator(udid: String, minutes: Int?) async throws {
+        try await expectAccepted(.slotsSimulatorKeep(SlotSimulatorKeepParams(udid: udid, minutes: minutes)))
+    }
+
     func dropSlots(_ continuation: AsyncStream<SlotSnapshot>.Continuation) {
         continuation.finish()
         if let current = slotStream, current.continuation == continuation { slotStream = nil }

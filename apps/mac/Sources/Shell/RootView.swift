@@ -536,8 +536,12 @@ private struct SceneSideEffects: View {
     }
 
     private func consumePendingSelection() {
+        let simulator = app.routes.simulator
         guard appearsActive, let target = app.takePendingSelection() else { return }
         scene.show(target)
+        if let simulator, let store = app.scope(for: target.host)?.store {
+            scene.showSimulatorTab(on: simulator, session: target.session, in: store)
+        }
     }
 
     /// A person approval notification's host (#492): the active window shows it, then presents its approval.

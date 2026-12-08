@@ -28,7 +28,7 @@ struct BuildQueuePane: View {
     }
 
     var body: some View {
-        let model = BuildQueuePaneModel(settings: host.store.hostSettings, pools: host.slots.snapshot.pools)
+        let model = BuildQueuePaneModel(settings: host.store.hostSettings, pools: host.slots.shown.pools)
         HostSettingsPaneShell(
             paneID: "build-queue-pane", loadingID: "build-queue-loading", isLoading: model.isLoading, editor: editor
         ) {
@@ -39,7 +39,7 @@ struct BuildQueuePane: View {
         .onChange(of: model.simIdleMinutes) { _, minutes in idleEdit.hostChanged(minutes, writing: editor.isWriting) }
         // A refused edit: the controls go back to the host's value.
         .onChange(of: editor.refreshToken) { idleEdit.reset() }
-        .onChange(of: host.slots.snapshot.jobs.map(\.id)) { Task { await recent.load() } }
+        .onChange(of: host.slots.shown.jobs.map(\.id)) { Task { await recent.load() } }
     }
 
     /// Retained runs, newest first; each opens its job window.

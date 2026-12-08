@@ -87,6 +87,13 @@ import UIKit
         Task { await actions.openPreview(path: path) }
     }
 
+    /// Shows `session` with its simulator tab on `udid` (the build queue's Show in Session).
+    func openSimulator(_ udid: String, in session: SessionID, on host: HostRef) {
+        guard let (connection, target) = show(session, on: host) else { return }
+        let actions = workspace(target, on: connection)
+        Task { await actions.openSimulator(udid: udid) }
+    }
+
     /// Opens (or shows, when open) `agent`'s Tasks tab in `session` after showing it (#926: Show Tasks).
     func openTasks(agent: AgentID, in session: SessionID, on host: HostRef) {
         guard let (connection, target) = show(session, on: host) else { return }

@@ -14,5 +14,7 @@ extension AppURLRoute {
 
     static func sessionURL(_ id: SessionID) -> URL { sessionURL(id, scheme: scheme) }
 
+    static func simulatorURL(_ id: SessionID, udid: String) -> URL { simulatorURL(id, udid: udid, scheme: scheme) }
+
     static func parse(_ url: URL, localHost: HostID?) -> AppURLRoute { parse(url, localHost: localHost, scheme: scheme) }
 }

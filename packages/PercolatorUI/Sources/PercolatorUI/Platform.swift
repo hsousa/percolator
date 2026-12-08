@@ -88,6 +88,16 @@ typealias UnitRGB = (red: Double, green: Double, blue: Double)
         #endif
     }
 
+    /// Puts `text` on the general pasteboard.
+    static func copyText(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+
     /// The key window's size (a sheet is fitted to it); nil when there is none to ask.
     static var keyWindowSize: CGSize? {
         #if os(macOS)

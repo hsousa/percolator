@@ -42,7 +42,7 @@ struct SidebarFooter: View {
         let rows = SidebarFooterModel.rows(
             accounts: host.store.accounts, usage: host.store.usage, providers: host.store.providers, now: Date()
         )
-        let scrolls = cards && SidebarFooterModel.showsScroll(rows: rows, snapshot: host.slots.snapshot)
+        let scrolls = cards && SidebarFooterModel.showsScroll(rows: rows, snapshot: host.slots.shown)
         let height = scrolls ? SidebarFooterMetrics.height(content: contentHeight, sidebar: sidebarHeight) : 0
         VStack(spacing: 0) {
             Divider()

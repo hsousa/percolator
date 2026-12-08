@@ -26,6 +26,11 @@ struct AppOpener {
         open(AppURLRoute.sessionURL(session))
     }
 
+    /// `session`, showing its simulator tab on `udid` (which must exist already).
+    func open(session: SessionID, simulator udid: String) {
+        open(AppURLRoute.simulatorURL(session, udid: udid))
+    }
+
     /// This Mac's job window (`<scheme>://slot-job?id=<pool:seq>`, #707).
     func open(slotJob: String) {
         open(AppURLRoute.slotJobURL(slotJob, scheme: AppURLRoute.scheme))

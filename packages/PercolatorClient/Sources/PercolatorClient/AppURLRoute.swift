@@ -10,6 +10,9 @@ public enum AppURLRoute: Equatable, Sendable {
     case session(SessionID)
     /// This Mac's xcslot job `<pool>:<seq>` (`<scheme>://slot-job?id=<pool>:<seq>`, the helper's queue rows, #707).
     case slotJob(String)
+    /// A local session and one of its simulator tabs, by device (`<scheme>://session?id=…&simulator=<udid>`, the
+    /// helper's Show in Session). Only ever selects a tab the session already has.
+    case simulator(SessionID, udid: String)
     case addHost(String)
     case ignored
 
@@ -22,6 +25,12 @@ public enum AppURLRoute: Equatable, Sendable {
         components.host = "session"
         components.queryItems = [URLQueryItem(name: "id", value: id.description)]
         // Every part is set and plain: a URL always results.
+        return components.url!
+    }
+
+    public static func simulatorURL(_ id: SessionID, udid: String, scheme: String) -> URL {
+        var components = URLComponents(url: sessionURL(id, scheme: scheme), resolvingAgainstBaseURL: false)!
+        components.queryItems?.append(URLQueryItem(name: "simulator", value: udid))
         return components.url!
     }
 
@@ -44,11 +53,13 @@ public enum AppURLRoute: Equatable, Sendable {
             return .slotJob(value)
         }
         guard components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
-        guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
+        guard components.scheme?.lowercased() == scheme, let items = components.queryItems, (1...2).contains(items.count),
               items[0].name == "id", let value = items[0].value, isPlainID(value),
               let id = SessionID(string: value) else { return .ignored }
         if let localHost, id.host != localHost { return .ignored }
-        return .session(id)
+        guard items.count == 2 else { return .session(id) }
+        guard items[1].name == "simulator", let udid = items[1].value, UUID(uuidString: udid) != nil else { return .ignored }
+        return .simulator(id, udid: udid)
     }
 
     /// `<pool>:<seq>`: a bounded ASCII pool name (letters, digits, `-`, `_`) and a UInt64 seq.

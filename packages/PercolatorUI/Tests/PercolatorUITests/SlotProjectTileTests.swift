@@ -62,17 +62,45 @@ import Testing
 }
 
 @Suite(.timeLimit(.minutes(1))) struct SlotQueueListMetricsTests {
-    @Test func theJobListFitsItsRowsUpToTheCapThenScrolls() {
-        let cap = SlotQueueListMetrics.listMaxHeight
-        #expect(cap >= 240 && cap <= 300)
-        #expect(SlotQueueListMetrics.listHeight(content: 120) == 120)
-        #expect(SlotQueueListMetrics.listHeight(content: cap + 400) == cap)
-        #expect(SlotQueueListMetrics.listHeight(content: 0) == 0)
+    /// `n` uniform rows' natural height.
+    private static func rows(_ n: Int) -> CGFloat { n == 0 ? 0 : CGFloat(n) * 44 - 8 }
+
+    private static func split(_ jobs: Int, _ simulators: Int) -> [CGFloat] {
+        let heights = SlotQueueListMetrics.split(jobs: rows(jobs), simulators: rows(simulators))
+        return [heights.jobs, heights.simulators]
     }
 
-    @Test func moreThanSevenRowsCutTheLastVisibleRowInHalf() {
-        #expect(SlotQueueListMetrics.listHeight(content: 700, rowCount: 7) == 700)
-        #expect(SlotQueueListMetrics.listHeight(content: 800, rowCount: 8) == 650)
-        #expect(SlotQueueListMetrics.listHeight(content: 0, rowCount: 0) == 0)
+    @Test func aLoneSectionFitsItsRowsUpToTheCapThenScrolls() {
+        let cap = SlotQueueListMetrics.listMaxHeight
+        #expect(cap == 260)
+        #expect(Self.split(3, 0) == [Self.rows(3), 0])
+        #expect(Self.split(30, 0) == [cap, 0])
+        #expect(Self.split(0, 30) == [0, cap])
+        #expect(Self.split(0, 0) == [0, 0])
+    }
+
+    @Test func bothSectionsShowThreeRowsAndAShortOneLendsItsSpace() {
+        #expect(Self.split(3, 3) == [Self.rows(3), Self.rows(3)])
+        #expect(Self.split(5, 6) == [130, 130])
+        // 1 job leaves room for 5 simulator rows, and the other way round.
+        #expect(Self.split(1, 8) == [36, 224])
+        #expect(224 >= Self.rows(5))
+        #expect(Self.split(8, 1) == [224, 36])
+        #expect(Self.split(1, 2) == [36, 80])
+    }
+
+    /// The old list switched from its content height to a row-count cap, shrinking (and for one frame jumping) as a row
+    /// was added: the heights now follow the measured rows alone, so they never shrink or step by more than a row.
+    @Test func addingARowNeverShrinksTheListOrStepsMoreThanARow() {
+        for simulators in [0, 1, 4, 12] {
+            for jobs in 0..<20 {
+                let before = Self.split(jobs, simulators)
+                let after = Self.split(jobs + 1, simulators)
+                let step = (after[0] + after[1]) - (before[0] + before[1])
+                #expect(step >= 0 && step <= 44, "\(jobs) jobs, \(simulators) sims: stepped \(step)")
+                #expect(after[0] >= before[0], "\(jobs) jobs, \(simulators) sims")
+                #expect(after[0] + after[1] <= SlotQueueListMetrics.listMaxHeight)
+            }
+        }
     }
 }

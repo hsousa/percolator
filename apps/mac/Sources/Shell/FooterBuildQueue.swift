@@ -4,7 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// The footer's build queue: `BuildQueueCard` over the host's queue (rows from `HostScope.slotLinger`), each row's
-/// popover a `SlotJobPopover` on the host's timelines, with the stop confirmation for a running job.
+/// popover a `SlotJobPopover` on the host's timelines, with the stop confirmation for a running job; booted simulators
+/// below the jobs, with the shut down confirmation (ADR 0044). Reads `slots.shown`, never `snapshot`.
 struct FooterBuildQueue: View {
     @State private var model: SlotQueueActions
     private let scene: SceneModel
@@ -25,7 +26,7 @@ struct FooterBuildQueue: View {
         // The dialog hangs off this always-present container, never off the card (which hides itself without pools).
         VStack(spacing: 0) {
             BuildQueueCard(
-                snapshot: model.slots.snapshot,
+                snapshot: model.slots.shown,
                 entries: host.slotLinger.entries,
                 sessionName: { [store] in store.session($0)?.name },
                 projectTile: { [store, icons = host.projectIcons] job in
@@ -37,9 +38,10 @@ struct FooterBuildQueue: View {
                 onCancel: { job in Task { await model.requestCancel(job) } },
                 detail: { job in AnyView(popover(job)) },
                 onDetailShown: { [linger = host.slotLinger] in linger.retain($0) },
-                onDetailHidden: { [linger = host.slotLinger] in linger.release($0) }
+                onDetailHidden: { [linger = host.slotLinger] in linger.release($0) },
+                simulators: simulators
             )
-            .padding(.top, SidebarFooterModel.showsQueue(model.slots.snapshot) ? topSpacing : 0)
+            .padding(.top, SidebarFooterModel.showsQueue(model.slots.shown) ? topSpacing : 0)
         }
         .confirmationDialog("Stop this running job?", item: $model.stopping) { job in
             Button("Stop Job", role: .destructive) { Task { await model.confirmStop(job) } }
@@ -51,11 +53,45 @@ struct FooterBuildQueue: View {
             let name = SlotJobPresentation.title(job, sessionName: job.sessionID.flatMap { store.session($0)?.name })
             Text("\(name) · \(job.shortLabel). Its build or test run is stopped.")
         }
-        .onChange(of: model.slots.snapshot.revision) { reconcile() }
+        .alert(
+            Text(verbatim: model.shuttingDown?.prompt.title ?? ""), isPresented: shutDownShown, presenting: model.shuttingDown
+        ) { request in
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("sim-shutdown-cancel")
+            Button("Shut Down", role: .destructive) { Task { await model.confirmShutDown(request) } }
+                .accessibilityIdentifier("sim-shutdown-confirm")
+        } message: { request in
+            if let message = request.prompt.message { Text(verbatim: message) }
+        }
+        .onChange(of: model.slots.shown) { reconcile() }
         .onChange(of: model.slots.isLive) { reconcile() }
     }
 
-    private func reconcile() { model.reconcile(snapshot: model.slots.snapshot, isLive: model.slots.isLive) }
+    private var shutDownShown: Binding<Bool> {
+        Binding(get: { model.shuttingDown != nil }, set: { if !$0 { model.shuttingDown = nil } })
+    }
+
+    private func reconcile() { model.reconcile(snapshot: model.slots.shown, isLive: model.slots.isLive) }
+
+    private var simulators: SlotSimulatorSection? {
+        let store = host.store, icons = host.projectIcons
+        let owner: @MainActor (BootedSimulator) -> SlotSimulatorOwner? = {
+            SlotSimulatorOwner.resolve($0, store: store, imageData: { icons.image(for: $0, token: $1) })
+        }
+        return SlotSimulatorSection(
+            snapshot: model.slots.shown, total: model.slots.simulatorFootprint, owner: owner,
+            support: SlotSimulatorSupport(peerVersion: store.link?.welcome.protocolVersion),
+            onShowSession: { [scene] device in
+                guard let session = device.sessionID.flatMap({ store.session($0) }) else { return }
+                scene.selectedSessionID = session.id
+                Task { await WorkspaceActions(store: store, scene: scene).openSimulator(udid: device.udid, in: session) }
+            },
+            onShutDown: { [model] device in
+                let user = owner(device)?.session
+                Task { await model.requestShutDown(device, usedBy: user) }
+            },
+            onKeep: { [model] device in Task { await model.keep(device) } })
+    }
 
     private func popover(_ job: SlotJob) -> some View {
         let ref = host.ref, store = host.store
@@ -71,6 +107,6 @@ struct FooterBuildQueue: View {
             },
             onOpenJob: { [app] id in app.openSlotJob(SlotJobWindowID(host: ref, jobID: id)) },
             onOpenReport: ref == .local && !app.options.isUITesting ? { SlotJobWindow.reveal($0) } : nil,
-            waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.snapshot) })
+            waitReason: { [slots = model.slots] in SlotWaitReason.of(jobID: job.id, in: slots.shown) })
     }
 }

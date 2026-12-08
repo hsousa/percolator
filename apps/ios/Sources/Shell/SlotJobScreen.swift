@@ -21,7 +21,7 @@ struct SlotJobScreen: View {
             if let timeline = model?.timeline {
                 SlotJobDetailView(
                     timeline: timeline, children: model?.children ?? [], onOpenJob: openJob, onOpenReport: nil,
-                    waitReason: { [slots = scope.slots, jobID] in SlotWaitReason.of(jobID: jobID, in: slots.snapshot) })
+                    waitReason: { [slots = scope.slots, jobID] in SlotWaitReason.of(jobID: jobID, in: slots.shown) })
             } else {
                 Color.clear
             }
@@ -46,7 +46,7 @@ struct SlotJobScreen: View {
     }
 
     private var jobActions: (job: SlotJob?, actions: SlotJobActions) {
-        let job = scope.slots.snapshot.jobs.first { $0.id == jobID }
+        let job = scope.slots.shown.jobs.first { $0.id == jobID }
         let known = job.flatMap { SlotQueueActions.shownSession($0, isKnown: isKnown) } != nil
         return (job, SlotJobActions(job: job, isLive: scope.slots.isLive, sessionKnown: known))
     }

@@ -157,6 +157,18 @@ struct WorkspaceActions {
         }
     }
 
+    /// Opens the simulator tab on `udid`, or shows the session's tab already on it (the build queue's Show in Session),
+    /// where the daemon puts it; selected and focused.
+    func openSimulator(udid: String) async {
+        let before = layout
+        do {
+            let surface = Surface.simulator(try await store.openSimulatorTab(session: session.id, udid: udid, region: nil))
+            remember(surface, in: before.region(of: surface) ?? before.openingRegion(for: surface))
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+        }
+    }
+
     /// A new blank browser tab (#444, `browser.open` with no URL, in `region`); its address field takes the focus.
     private func openBrowser(in region: LayoutRegion) async {
         await openNewTab(in: region) {

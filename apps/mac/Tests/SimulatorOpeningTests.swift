@@ -30,11 +30,11 @@ private enum SimulatorOpeningFixture {
         private let sent = Mutex<[Request]>([])
         var requests: [Request] { sent.withLock { $0 } }
 
-        init(refusal: ProtocolError? = nil) {
+        init(refusal: ProtocolError? = nil, session: Session = SimulatorOpeningFixture.session) {
             self.refusal = refusal
             welcome = Welcome(
                 protocolVersion: ProtocolVersion.current, daemonVersion: "test", hostID: SimulatorOpeningFixture.host,
-                snapshot: Snapshot(projects: [SimulatorOpeningFixture.project], sessions: [SimulatorOpeningFixture.session]), seq: 0
+                snapshot: Snapshot(projects: [SimulatorOpeningFixture.project], sessions: [session]), seq: 0
             )
         }
 
@@ -119,6 +119,22 @@ private enum SimulatorOpeningFixture {
         #expect(SceneActions(scene: scene, store: store).hasSession)
         SceneActions(scene: scene, store: store).newSimulatorTab()
         #expect(await HostScopeFixtures.eventually { link.requests.count == 1 })
+        await store.stop()
+    }
+
+    /// The helper's Show in Session may arrive before the app is connected.
+    @Test func aLinkedSimulatorTabIsSelectedOnceTheStoreHasIt() async {
+        var session = Self.session
+        session.layout = SessionLayout(main: [], side: [.simulator(Self.tab)], sideCollapsed: false)
+        session.simulatorTabs = [PercolatorProtocol.SimulatorTab(id: Self.tab, udid: "ABC")]
+        let store = DaemonStore(connector: SingleLinkConnector(SimulatorLink(session: session)))
+        let scene = SceneModel()
+        scene.selectedSessionID = session.id
+        scene.showSimulatorTab(on: "abc", session: session.id, in: store)
+        #expect(scene.state.focus(in: session) != .simulator(Self.tab))
+        store.start()
+        #expect(await HostScopeFixtures.eventually { scene.state.focus(in: session) == .simulator(Self.tab) })
+        #expect(scene.state.selection(in: session).side == .simulator(Self.tab))
         await store.stop()
     }
 

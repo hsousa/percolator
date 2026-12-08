@@ -71,6 +71,8 @@ import PercolatorProtocol
         #expect(await secondIterator.next() == nil)
         try await client.prioritizeSlot(session: SessionID(host: HostID(rawValue: "h"), local: "s"), minutes: 5)
         try await client.cancelSlot(job: "xcode:1")
+        try await client.shutdownSlotSimulator(udid: "U1")
+        try await client.keepSlotSimulator(udid: "U1", minutes: 30)
         await client.close()
         await #expect(throws: ClientError.connectionClosed) { try await client.followSlots() }
     }

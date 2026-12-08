@@ -7,10 +7,14 @@ import SwiftUI
 /// rows (`SlotQueueList` over `HostScope.slotLinger`), then Recent runs (`slots.timelines`; `build-queue-run-<job>`,
 /// `build-queue-recent-empty|failure|refresh`). A row or run pushes its `SlotJobScreen`; parent/child links push theirs.
 /// Cancel on a running job asks first (`slots-stop-confirm`); a refusal shows in the sheet's alert.
+/// Booted simulators (ADR 0044): the meter with the pool meters, then their own section (`SlotSimulatorRow`, swipe Keep
+/// and Shut Down); an in-use or outside one asks first (`sim-shutdown-confirm`). Tapping one does nothing.
 struct BuildQueueSheet: View {
     let scope: HostScope
     /// Closes the sheet on the job's session (the shell selects it).
     let showSession: (SessionID) -> Void
+    /// Closes the sheet on the session's simulator tab for the device.
+    let showSimulator: (SessionID, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
@@ -23,9 +27,12 @@ struct BuildQueueSheet: View {
         var message: String?
     }
 
-    init(scope: HostScope, showSession: @escaping (SessionID) -> Void) {
+    init(
+        scope: HostScope, showSession: @escaping (SessionID) -> Void, showSimulator: @escaping (SessionID, String) -> Void
+    ) {
         self.scope = scope
         self.showSession = showSession
+        self.showSimulator = showSimulator
         let alert = QueueAlert()
         _alert = State(initialValue: alert)
         _actions = State(initialValue: SlotQueueActions(slots: scope.slots, onError: { alert.message = $0 }))
@@ -69,7 +76,8 @@ struct BuildQueueSheet: View {
             Text(alert.message ?? "")
         }
         .task(id: scope.slots.isLive) { await recent.load() }
-        .onChange(of: scope.slots.snapshot.jobs.map(\.id)) {
+        .onChange(of: scope.slots.shown.simulators?.map(\.udid)) { reconcile() }
+        .onChange(of: scope.slots.shown.jobs.map(\.id)) {
             reconcile()
             Task { await recent.load() }
         }
@@ -82,10 +90,64 @@ struct BuildQueueSheet: View {
         Binding(get: { actions.stopping != nil }, set: { if !$0 { actions.stopping = nil } })
     }
 
-    private func reconcile() { actions.reconcile(snapshot: scope.slots.snapshot, isLive: scope.slots.isLive) }
+    private var shutDownShown: Binding<Bool> {
+        Binding(get: { actions.shuttingDown != nil }, set: { if !$0 { actions.shuttingDown = nil } })
+    }
+
+    private func reconcile() { actions.reconcile(snapshot: scope.slots.shown, isLive: scope.slots.isLive) }
+
+    private var simulators: SlotSimulatorSection? {
+        let store = scope.store, icons = scope.projectIcons
+        let owner: @MainActor (BootedSimulator) -> SlotSimulatorOwner? = {
+            SlotSimulatorOwner.resolve($0, store: store, imageData: { icons.image(for: $0, token: $1) })
+        }
+        var section = SlotSimulatorSection(
+            snapshot: scope.slots.shown, total: scope.slots.simulatorFootprint, owner: owner,
+            support: SlotSimulatorSupport(peerVersion: store.link?.welcome.protocolVersion),
+            onShowSession: { [showSimulator] device in
+                if let session = device.sessionID { showSimulator(session, device.udid) }
+            },
+            onShutDown: { [actions] device in
+                let user = owner(device)?.session
+                Task { await actions.requestShutDown(device, usedBy: user) }
+            },
+            onKeep: { [actions] device in Task { await actions.keep(device) } })
+        section?.showsRows = false
+        return section
+    }
+
+    @ViewBuilder private var simulatorRows: some View {
+        if let section = simulators {
+            Section {
+                // Each row ticks itself: a TimelineView around the ForEach would be ONE List cell holding every row.
+                ForEach(section.simulators) { device in
+                    SlotSimulatorRow(device, in: section)
+                        // No destructive role: it would pull the row out before the question is answered.
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            if section.support.shutDown {
+                                Button("Shut Down") {
+                                    let user = section.sessionName(of: device)
+                                    Task { await actions.requestShutDown(device, usedBy: user) }
+                                }
+                                .tint(.red)
+                            }
+                            if section.support.keep {
+                                Button("Keep") { Task { await actions.keep(device) } }
+                                    .tint(.purple)
+                            }
+                        }
+                }
+            } header: {
+                Text(verbatim: SlotSimulatorList.sectionTitle(count: section.simulators.count, cap: section.cap))
+                    .monospacedDigit()
+            } footer: {
+                if let footer = SlotSimulatorList.footer(cap: section.cap) { Text(verbatim: footer) }
+            }
+        }
+    }
 
     private var list: some View {
-        let snapshot = scope.slots.snapshot
+        let snapshot = scope.slots.shown
         let store = scope.store
         return List {
             Section {
@@ -99,14 +161,28 @@ struct BuildQueueSheet: View {
                     onRunNext: { job in Task { await actions.runNext(job) } },
                     onCancel: { job in Task { await actions.requestCancel(job) } },
                     onOpen: { path.append($0.id) })
+                    .simulators(simulators)
             } header: {
                 Text(verbatim: BuildQueueCard.summaryText(for: snapshot, entries: scope.slotLinger.entries))
                     .monospacedDigit()
                     .accessibilityIdentifier("build-queue-summary")
             }
+            simulatorRows
             recentRuns
         }
         .listStyle(.insetGrouped)
+        // On the list, apart from the stop question's dialog on the stack.
+        .confirmationDialog(
+            Text(verbatim: actions.shuttingDown?.prompt.title ?? ""), isPresented: shutDownShown, titleVisibility: .visible,
+            presenting: actions.shuttingDown
+        ) { request in
+            Button("Shut Down", role: .destructive) { Task { await actions.confirmShutDown(request) } }
+                .accessibilityIdentifier("sim-shutdown-confirm")
+            Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("sim-shutdown-cancel")
+        } message: { request in
+            if let message = request.prompt.message { Text(verbatim: message) }
+        }
     }
 
     private var recentRuns: some View {

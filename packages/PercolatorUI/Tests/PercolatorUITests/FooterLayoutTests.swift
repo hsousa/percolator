@@ -168,6 +168,67 @@ import Testing
         #expect(await height(waiting: 30, capped: false) > SlotQueueListMetrics.listMaxHeight + 400, "the uncapped list stopped listing every job")
     }
 
+    private static func booted(_ count: Int) -> SlotSnapshot {
+        let reasons = BootedSimulatorReason.allCases
+        let devices = (0..<count).map { index in
+            BootedSimulator(
+                udid: "U\(index)", name: "iPad Pro 13-inch", checkout: "ptr-03", outside: reasons[index % reasons.count] == .outside,
+                reason: reasons[index % reasons.count], footprintBytes: 10_200_000_000)
+        }
+        return SlotSnapshot(
+            revision: 1, pools: [SlotPool(name: "xcode", budget: 4, used: 1)], jobs: [], simulators: devices, simulatorCap: 4)
+    }
+
+    /// Simulator rows (ADR 0044) share the cap with the jobs, however many of either there are.
+    @Test func jobsAndSimulatorsShareTheCap() async {
+        func height(jobs: Int, simulators: Int, capped: Bool = true) async -> CGFloat {
+            let snapshot = Self.booted(simulators)
+            let section = SlotSimulatorSection(
+                snapshot: snapshot,
+                owner: { device in
+                    device.reason == .live
+                        ? SlotSimulatorOwner(project: "game", session: "Editor", tile: Self.tile(SlotPresentationTests.job("t", state: .running)))
+                        : nil
+                },
+                onShowSession: { _ in }, onShutDown: { _ in }, onKeep: { _ in })
+            let list = SlotQueueList(
+                pools: snapshot.pools,
+                entries: SlotQueueEntry.live((0..<jobs).map { SlotPresentationTests.job("xcode:\($0)", state: .waiting, position: $0 + 1) }),
+                sessionName: { _ in "snt-1" }, projectTile: Self.tile, onRunNext: nil, onCancel: nil,
+                maxListHeight: capped ? SlotQueueListMetrics.listMaxHeight : nil
+            ).simulators(section)
+            let controller = NSHostingController(rootView: list)
+            controller.view.frame = CGRect(x: 0, y: 0, width: 260, height: 2000)
+            let window = NSWindow(contentRect: controller.view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentViewController = controller
+            controller.view.layoutSubtreeIfNeeded()
+            await runMainLoop(for: 0.5)
+            controller.view.layoutSubtreeIfNeeded()
+            return controller.sizeThatFits(in: CGSize(width: 260, height: 2000)).height
+        }
+        // Meters and two headers on top of the rows.
+        let chrome: CGFloat = 130
+        let few = await height(jobs: 1, simulators: 2)
+        let many = await height(jobs: 12, simulators: 12)
+        #expect(few > 80 && many > few, "few \(few) many \(many)")
+        #expect(many <= SlotQueueListMetrics.listMaxHeight + chrome, "the capped sections grew to \(many)")
+        #expect(await height(jobs: 0, simulators: 12) <= SlotQueueListMetrics.listMaxHeight + chrome)
+        #expect(await height(jobs: 12, simulators: 12, capped: false) > SlotQueueListMetrics.listMaxHeight + 400)
+    }
+
+    @Test func theSimulatorMeterSharesThePoolMetersColumns() throws {
+        let snapshot = Self.booted(6)
+        let section = SlotSimulatorSection(snapshot: snapshot, owner: { _ in nil })
+        let list = SlotQueueList(pools: snapshot.pools, entries: [], sessionName: { _ in nil }, projectTile: Self.tile, onRunNext: nil, onCancel: nil)
+            .simulators(section)
+        let f = try frames(list, width: 300)
+        let pool = try #require(f[FooterLayoutSlot(row: "slots-pool-xcode", part: .bar)])
+        let simulators = try #require(f[FooterLayoutSlot(row: "build-queue-sim-meter", part: .bar)])
+        #expect(abs(pool.minX - simulators.minX) < 0.5 && abs(pool.width - simulators.width) < 0.5)
+        #expect(simulators.width > 40 && simulators.minY > pool.minY)
+    }
+
     @Test func poolMetersShareBarXAndWidthAcrossPoolsAndOnlyGatingPoolsHaveOne() throws {
         let pools = [SlotPool(name: "vm", budget: 2, used: 1), SlotPool(name: "tests", budget: 64, used: 3), SlotPool(name: "xcode", budget: 12, used: 10)]
         let f = try frames(SlotQueueList(pools: pools, entries: [], sessionName: { _ in nil }, projectTile: Self.tile, onRunNext: nil, onCancel: nil),

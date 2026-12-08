@@ -16,6 +16,11 @@ final class FakeSlotSource: SlotSource, @unchecked Sendable {
     private var _unfollows = 0
     private var _prioritized: [SessionID] = []
     private var _cancelled: [String] = []
+    private var _shutDown: [String] = []
+    private var _kept: [String] = []
+    var simulatorError: (any Error)?
+    var shutDown: [String] { lock.withLock { _shutDown } }
+    var kept: [String] { lock.withLock { _kept } }
     var prioritizeError: (any Error)?
     var cancelError: (any Error)?
 
@@ -47,5 +52,15 @@ final class FakeSlotSource: SlotSource, @unchecked Sendable {
     func cancelSlot(job: String) async throws {
         if let cancelError { throw cancelError }
         lock.withLock { _cancelled.append(job) }
+    }
+
+    func shutdownSlotSimulator(udid: String) async throws {
+        if let simulatorError { throw simulatorError }
+        lock.withLock { _shutDown.append(udid) }
+    }
+
+    func keepSlotSimulator(udid: String, minutes: Int?) async throws {
+        if let simulatorError { throw simulatorError }
+        lock.withLock { _kept.append("\(udid) \(minutes.map(String.init) ?? "default")") }
     }
 }

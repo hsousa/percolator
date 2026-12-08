@@ -11,6 +11,8 @@ public final class SlotQueueActions {
     public let slots: SlotQueue
     /// A running job whose Cancel was tapped, awaiting the confirmation.
     public var stopping: SlotJob?
+    /// A simulator whose Shut Down needs the confirmation.
+    public var shuttingDown: SlotSimulatorShutdownRequest?
     @ObservationIgnored private let onError: @MainActor (String) -> Void
 
     public init(slots: SlotQueue, onError: @escaping @MainActor (String) -> Void) {
@@ -37,8 +39,34 @@ public final class SlotQueueActions {
         stopping = job
     }
 
+    /// An idle simulator of Percolator's goes down at once; an in-use or outside one sets `shuttingDown` so the view asks
+    /// first (the daemon never does). `usedBy`: its session's name.
+    public func requestShutDown(_ simulator: BootedSimulator, usedBy: String?) async {
+        guard let prompt = SlotSimulatorShutdownPrompt(simulator, usedBy: usedBy) else { return await shutDown(simulator.udid) }
+        shuttingDown = SlotSimulatorShutdownRequest(udid: simulator.udid, prompt: prompt)
+    }
+
+    /// `request` = the one the dialog was shown for (see `confirmStop`).
+    public func confirmShutDown(_ request: SlotSimulatorShutdownRequest) async {
+        shuttingDown = nil
+        await shutDown(request.udid)
+    }
+
+    public func keep(_ simulator: BootedSimulator) async {
+        do {
+            try await slots.keepSimulator(simulator.udid, minutes: SimulatorKeep.defaultMinutes)
+        } catch { onError(ErrorMessage.text(for: error)) }
+    }
+
+    private func shutDown(_ udid: String) async {
+        do { try await slots.shutDownSimulator(udid) } catch { onError(ErrorMessage.text(for: error)) }
+    }
+
     /// Drops a stale prompt: the job left the queue (finished or cancelled elsewhere), or the queue isn't live.
     public func reconcile(snapshot: SlotSnapshot, isLive: Bool) {
+        if let request = shuttingDown, !isLive || snapshot.simulators?.contains(where: { $0.udid == request.udid }) != true {
+            shuttingDown = nil
+        }
         guard let job = stopping else { return }
         if !isLive || !snapshot.jobs.contains(where: { $0.id == job.id }) { stopping = nil }
     }
@@ -52,6 +80,19 @@ public final class SlotQueueActions {
 
     private func cancel(_ job: SlotJob) async {
         do { try await slots.cancel(job) } catch { onError(ErrorMessage.text(for: error)) }
+    }
+}
+
+/// A Shut Down waiting for its confirmation.
+public struct SlotSimulatorShutdownRequest: Equatable, Sendable, Identifiable {
+    public let udid: String
+    public let prompt: SlotSimulatorShutdownPrompt
+
+    public var id: String { udid }
+
+    public init(udid: String, prompt: SlotSimulatorShutdownPrompt) {
+        self.udid = udid
+        self.prompt = prompt
     }
 }
 

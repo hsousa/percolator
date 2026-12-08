@@ -25,6 +25,10 @@ final class MenuBarHelperModel {
         var retract: @MainActor ([String]) -> Void = { _ in }
         /// Records a version mismatch at error level (persisted): one line per mismatch streak.
         var logMismatch: @MainActor (String) -> Void = { _ in }
+        /// Asks before shutting down an in-use or outside simulator; true = go on.
+        var confirmShutDown: @MainActor (SlotSimulatorShutdownPrompt) -> Bool = { _ in false }
+        /// A refused simulator request.
+        var showSimulatorFailure: @MainActor (String) -> Void = { _ in }
     }
 
     static let startupTimeout: Duration = .seconds(10)
@@ -73,10 +77,43 @@ final class MenuBarHelperModel {
     var lowSpaceLine: String? { isConnected ? LowSpacePresentation.menuLine(for: store.lowSpaceVolumes) : nil }
     var lowSpaceLabel: String { LowSpacePresentation.accessibilityLabel(for: store.lowSpaceVolumes) }
 
-    /// `2 running · 3 waiting`; nil while nothing is queued (or the queue isn't live).
-    var queueLine: String? { Self.queueLine(for: slots.snapshot) }
+    /// `2 running · 3 waiting`, then `· N sims` while any simulator is booted; nil while nothing is queued or booted (or
+    /// the queue isn't live).
+    var queueLine: String? { Self.queueLine(for: slots.shown) }
 
-    static func queueLine(for snapshot: SlotSnapshot) -> String? { SlotQueueSummary(snapshot: snapshot).line }
+    static func queueLine(for snapshot: SlotSnapshot) -> String? {
+        guard snapshot.simulators?.isEmpty == false else { return SlotQueueSummary(snapshot: snapshot).line }
+        return BuildQueueCard.summaryText(for: snapshot)
+    }
+
+    /// Asks first for an in-use or outside one (the daemon never does). `usedBy`: its session's name.
+    func shutDown(_ simulator: BootedSimulator, usedBy: String?) async {
+        if let prompt = SlotSimulatorShutdownPrompt(simulator, usedBy: usedBy), !effects.confirmShutDown(prompt) { return }
+        do {
+            try await slots.shutDownSimulator(simulator.udid)
+        } catch {
+            effects.showSimulatorFailure(ErrorMessage.text(for: error))
+        }
+    }
+
+    func keep(_ simulator: BootedSimulator) async {
+        do {
+            try await slots.keepSimulator(simulator.udid, minutes: SimulatorKeep.defaultMinutes)
+        } catch {
+            effects.showSimulatorFailure(ErrorMessage.text(for: error))
+        }
+    }
+
+    /// Opens (or reuses) the session's tab on the device, then `open`s the session showing it.
+    func showInSession(_ simulator: BootedSimulator, open: @MainActor (SessionID, String) -> Void) async {
+        guard let session = simulator.sessionID else { return }
+        do {
+            _ = try await store.openSimulatorTab(session: session, udid: simulator.udid, region: nil)
+            open(session, simulator.udid)
+        } catch {
+            effects.showSimulatorFailure(ErrorMessage.text(for: error))
+        }
+    }
 
     /// Runs the job's session's waiting jobs next; a refusal is shown (`showFailure`).
     func runNext(_ job: SlotJob) async {

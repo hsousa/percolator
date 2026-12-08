@@ -39,7 +39,9 @@ final class MenuBarHelperDelegate: NSObject, NSApplicationDelegate {
             sleep: { try await Task.sleep(for: $0) },
             notify: { MenuBarHelperDelegate.notifications.post($0) },
             retract: { MenuBarHelperDelegate.notifications.retract($0) },
-            logMismatch: { MenuBarHelperDelegate.logger.error("daemon version mismatch: \($0, privacy: .public)") }
+            logMismatch: { MenuBarHelperDelegate.logger.error("daemon version mismatch: \($0, privacy: .public)") },
+            confirmShutDown: DaemonActionAlert.confirmShutDown,
+            showSimulatorFailure: DaemonActionAlert.showSimulatorFailure
         )
     )
 

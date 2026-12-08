@@ -485,6 +485,9 @@ final class AppModel {
         case .session(let id):
             requestSelection(host: .local, session: id)
             bringAppForward()
+        case .simulator(let id, let udid):
+            requestSelection(host: .local, session: id, simulator: udid)
+            bringAppForward()
         case .slotJob(let job):
             openSlotJob(SlotJobWindowID(host: .local, jobID: job))
         case .addHost(let text):
@@ -840,8 +843,8 @@ final class AppModel {
     /// A host and session a notification or a session link asked to show; the active window takes it.
     var pendingSelection: HostSession? { routes.selection }
 
-    func requestSelection(host: HostRef, session: SessionID) {
-        routes.requestSelection(HostSession(host: host, session: session))
+    func requestSelection(host: HostRef, session: SessionID, simulator: String? = nil) {
+        routes.requestSelection(HostSession(host: host, session: session), simulator: simulator)
     }
 
     /// One-shot: the first window to take it wins. A host that isn't known (any more) has nothing to show: dropped.

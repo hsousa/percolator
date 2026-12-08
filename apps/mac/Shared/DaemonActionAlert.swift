@@ -42,6 +42,32 @@ enum DaemonActionAlert {
         return choices.indices.contains(index) ? choices[index] : .cancel
     }
 
+    /// Cancel is the default (Return); Shut Down is the destructive one.
+    static func confirmShutDown(_ prompt: SlotSimulatorShutdownPrompt) -> Bool {
+        guard !isShowing else { return false }
+        isShowing = true
+        defer { isShowing = false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.message ?? ""
+        alert.addButton(withTitle: String(localized: "Cancel")).setAccessibilityIdentifier("sim-shutdown-cancel")
+        let confirm = alert.addButton(withTitle: String(localized: "Shut Down"))
+        confirm.hasDestructiveAction = true
+        confirm.setAccessibilityIdentifier("sim-shutdown-confirm")
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    static func showSimulatorFailure(_ text: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "The simulator request failed.")
+        alert.informativeText = text
+        NSApp.activate()
+        alert.runModal()
+    }
+
     /// A failed request (the daemon refused it, or the connection dropped).
     static func showFailure(_ text: String) {
         let alert = NSAlert()

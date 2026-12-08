@@ -5,7 +5,8 @@ import SwiftUI
 /// The sidebar footer's build queue card: a summary line ("Build queue" … "1 running · 2 waiting") that expands in
 /// place to the `SlotQueueList`: gating pools' meters, then every row (`entries`, a just-finished job lingering) in one
 /// list that scrolls past `SlotQueueListMetrics.listMaxHeight`. A row's click opens `detail` in a popover anchored to it
-/// (#746). Draws nothing while the daemon reports no pools.
+/// (#746). Booted simulators (`simulators`, ADR 0044) list under the jobs. Draws nothing while the daemon reports no
+/// pools and no booted simulator.
 public struct BuildQueueCard: View {
     private let snapshot: SlotSnapshot
     private let entries: [SlotQueueEntry]
@@ -16,6 +17,7 @@ public struct BuildQueueCard: View {
     private let detail: ((SlotJob) -> AnyView)?
     private let onDetailShown: (String) -> Void
     private let onDetailHidden: (String) -> Void
+    private let simulators: SlotSimulatorSection?
     @State private var expanded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -24,7 +26,8 @@ public struct BuildQueueCard: View {
         snapshot: SlotSnapshot, entries: [SlotQueueEntry], sessionName: @escaping (SessionID) -> String?,
         projectTile: @escaping (SlotJob) -> SlotProjectTile, onRunNext: @escaping (SlotJob) -> Void,
         onCancel: @escaping (SlotJob) -> Void, detail: ((SlotJob) -> AnyView)? = nil,
-        onDetailShown: @escaping (String) -> Void = { _ in }, onDetailHidden: @escaping (String) -> Void = { _ in }
+        onDetailShown: @escaping (String) -> Void = { _ in }, onDetailHidden: @escaping (String) -> Void = { _ in },
+        simulators: SlotSimulatorSection? = nil
     ) {
         self.snapshot = snapshot
         self.entries = entries
@@ -35,14 +38,26 @@ public struct BuildQueueCard: View {
         self.detail = detail
         self.onDetailShown = onDetailShown
         self.onDetailHidden = onDetailHidden
+        self.simulators = simulators
     }
 
-    /// The card shows once there is a pool to meter.
-    public nonisolated static func isVisible(_ snapshot: SlotSnapshot) -> Bool { !snapshot.pools.isEmpty }
+    /// Past this the card's rows scroll (the menu bar popover uses it too).
+    public nonisolated static var listMaxHeight: CGFloat { SlotQueueListMetrics.listMaxHeight }
+
+    /// The card shows once there is a pool to meter or a simulator is booted.
+    public nonisolated static func isVisible(_ snapshot: SlotSnapshot) -> Bool {
+        !snapshot.pools.isEmpty || snapshot.simulators?.isEmpty == false
+    }
 
     /// The summary's right-hand text: the queue's counts, else how many just-finished jobs failed (a collapsed card
-    /// still tells), else Idle. Also the iOS Build Queue sheet's header (#708).
+    /// still tells), else Idle; then `· N sims` while any is booted. Also the iOS Build Queue sheet's header (#708).
     public static func summaryText(for snapshot: SlotSnapshot, entries: [SlotQueueEntry] = []) -> String {
+        let queue = queueText(for: snapshot, entries: entries)
+        guard let booted = snapshot.simulators?.count, booted > 0 else { return queue }
+        return "\(queue) · \(SlotSimulatorList.countText(booted))"
+    }
+
+    private static func queueText(for snapshot: SlotSnapshot, entries: [SlotQueueEntry]) -> String {
         if let line = SlotQueueSummary(snapshot: snapshot).line { return line }
         let failed = entries.count { if case .exit(let code?) = $0.finish { code != 0 } else { false } }
         return failed > 0 ? String(localized: "\(failed) failed", bundle: #bundle) : String(localized: "Idle", bundle: #bundle)
@@ -89,5 +104,6 @@ public struct BuildQueueCard: View {
             pools: snapshot.pools, entries: entries, sessionName: sessionName, projectTile: projectTile, onRunNext: onRunNext,
             onCancel: onCancel, maxListHeight: SlotQueueListMetrics.listMaxHeight, onDetailShown: onDetailShown,
             onDetailHidden: onDetailHidden, detail: detail)
+            .simulators(simulators)
     }
 }

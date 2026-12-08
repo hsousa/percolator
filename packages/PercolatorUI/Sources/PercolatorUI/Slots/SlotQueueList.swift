@@ -8,7 +8,10 @@ import SwiftUI
 /// (`slots-run-next-<id>`, waiting jobs only, enabled for a known session) and Cancel (`slots-cancel-<id>`), present in
 /// the accessibility tree only while revealed (hover/focus); a finished row has neither. A nil action hides its buttons
 /// (the menu bar helper has no Cancel). Asking before stopping a running job is the host's (`onCancel` gets every job).
-/// Re-reads the clock every 30 s for the ages. With `maxListHeight` the rows scroll past it (the meters stay).
+/// With booted simulators (`simulators(_:)`, ADR 0044) a `build-queue-sim-meter` follows the pool meters and, when the
+/// section shows its rows, "Jobs · n" and "Simulators · n" each head their rows.
+/// Re-reads the clock every 30 s for the ages. With `maxListHeight` the rows scroll past it (the meters stay), jobs and
+/// simulators each on their own (`SlotQueueListMetrics.split`).
 /// Clicking a row (or its Show Details action) opens `detail` in a popover anchored to it (the footer card), else calls
 /// `onOpen` (the menu bar helper opens the job's window); `onDetailShown`/`onDetailHidden` report the job whose popover
 /// shows (hidden also when the list goes away with one open).
@@ -24,9 +27,10 @@ public struct SlotQueueList<Detail: View>: View {
     private let onDetailShown: (String) -> Void
     private let onDetailHidden: (String) -> Void
     private let maxListHeight: CGFloat?
+    private var simulatorSection: SlotSimulatorSection?
     @State private var openJob: String?
-    @State private var rowsHeight: CGFloat = 0
-    @State private var moreBelow = false
+    @State private var jobsHeight: CGFloat = 0
+    @State private var simulatorsHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `sessionName` titles each row by its session (nil: unknown, the row falls back to the folder name);
@@ -50,6 +54,13 @@ public struct SlotQueueList<Detail: View>: View {
         onOpen = nil
     }
 
+    /// The host's booted simulators; nil draws none.
+    public func simulators(_ section: SlotSimulatorSection?) -> Self {
+        var list = self
+        list.simulatorSection = section
+        return list
+    }
+
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             content(now: context.date)
@@ -67,41 +78,59 @@ public struct SlotQueueList<Detail: View>: View {
 
     private func content(now: Date) -> some View {
         let meters = SlotPoolPresentation.metered(pools)
+        let hasMeters = !meters.isEmpty || simulatorSection != nil
+        let booted = simulatorSection.flatMap { $0.showsRows ? $0 : nil }
+        let heights = SlotQueueListMetrics.split(
+            jobs: entries.isEmpty ? 0 : jobsHeight, simulators: booted == nil ? 0 : simulatorsHeight,
+            budget: maxListHeight ?? .infinity)
         return VStack(alignment: .leading, spacing: Spacing.m) {
-            if !meters.isEmpty {
+            if hasMeters {
                 Grid(alignment: .leading, horizontalSpacing: Spacing.m, verticalSpacing: Spacing.m) {
                     ForEach(meters) { meter($0) }
+                    if let simulatorSection { simulatorMeter(simulatorSection.meter) }
                 }
             }
-            if !meters.isEmpty, !entries.isEmpty { Divider() }
-            if !entries.isEmpty { list(now: now) }
+            // The section headers separate where there are simulator rows.
+            if hasMeters, !entries.isEmpty, booted == nil { Divider() }
+            if !entries.isEmpty {
+                if booted != nil { header(Text("Jobs · \(entries.count)", bundle: #bundle)) }
+                section(height: heights.jobs, measured: $jobsHeight) {
+                    ForEach(entries) { row($0, now: now).transition(.opacity) }
+                }
+            }
+            if let booted {
+                header(Text("Simulators · \(booted.simulators.count)", bundle: #bundle))
+                section(height: heights.simulators, measured: $simulatorsHeight) {
+                    ForEach(booted.simulators) { SlotSimulatorRow($0, in: booted).transition(.opacity) }
+                }
+                // The rows' hover highlight reaches `Spacing.xs` past the jobs' edges.
+                .padding(.horizontal, Self.highlightOutset)
+            }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: entries.map(\.id))
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: meters.map(\.id))
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: simulatorSection?.simulators.map(\.udid))
     }
 
-    @ViewBuilder private func list(now: Date) -> some View {
-        let rows = VStack(alignment: .leading, spacing: Spacing.m) {
-            ForEach(entries) { row($0, now: now).transition(.opacity) }
-        }
+    private static var highlightOutset: CGFloat {
+        #if os(macOS)
+        -Spacing.xs
+        #else
+        0
+        #endif
+    }
+
+    private func header(_ text: Text) -> some View {
+        text.font(.caption2.weight(.semibold)).textCase(.uppercase).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+    }
+
+    /// One run of rows: with `maxListHeight` they scroll within `height`, else they just stack.
+    @ViewBuilder private func section(
+        height: CGFloat, measured: Binding<CGFloat>, @ViewBuilder rows content: () -> some View
+    ) -> some View {
+        let rows = VStack(alignment: .leading, spacing: Spacing.m) { content() }
         if maxListHeight != nil {
-            ScrollView {
-                rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height < $0.contentSize.height - 1 } action: { _, new in
-                moreBelow = new
-            }
-            // A cut-off last row plus a fade says there is more below.
-            .mask {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: moreBelow ? SlotQueueListMetrics.fadeHeight : 0)
-                }
-            }
-            .animation(Motion.toggle(reduceMotion: reduceMotion), value: moreBelow)
-            .frame(height: SlotQueueListMetrics.listHeight(content: rowsHeight, rowCount: entries.count))
+            SlotCappedRows(height: height, measured: measured) { rows }
         } else {
             rows
         }
@@ -146,6 +175,60 @@ public struct SlotQueueList<Detail: View>: View {
         .accessibilityLabel(Text(verbatim: pool.accessibilityLabel))
         .accessibilityIdentifier("slots-pool-\(pool.title)")
     }
+
+    private func simulatorMeter(_ meter: SlotSimulatorMeter) -> some View {
+        GridRow {
+            Text("Simulators", bundle: #bundle).font(.caption.weight(.semibold)).lineLimit(1)
+                .footerAnchor("build-queue-sim-meter", .label)
+            SlotSimulatorMeterBar(meter: meter)
+                .gridColumnAlignment(.leading)
+                .footerAnchor("build-queue-sim-meter", .bar)
+            Text(verbatim: meter.text).font(.caption).monospacedDigit()
+                .foregroundStyle(meter.isOverCap ? AnyShapeStyle(Color.statusWaitingText) : AnyShapeStyle(.secondary))
+                .lineLimit(1)
+                .gridColumnAlignment(.trailing)
+                .footerAnchor("build-queue-sim-meter", .percent)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: meter.accessibilityLabel))
+        .accessibilityIdentifier("build-queue-sim-meter")
+    }
+}
+
+/// Rows scrolling within `height`; reports their natural height in `measured`. A cut-off last row plus a fade says
+/// there is more below.
+private struct SlotCappedRows<Rows: View>: View {
+    let height: CGFloat
+    @Binding var measured: CGFloat
+    @ViewBuilder let rows: Rows
+    @State private var moreBelow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ScrollView {
+            rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { new in
+                // The first measure sets the height at once; later ones move to it.
+                if measured > 0 {
+                    withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { measured = new }
+                } else {
+                    measured = new
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height < $0.contentSize.height - 1 } action: { _, new in
+            moreBelow = new
+        }
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: moreBelow ? SlotQueueListMetrics.fadeHeight : 0)
+            }
+        }
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: moreBelow)
+        .frame(height: height)
+    }
 }
 
 extension SlotQueueList where Detail == EmptyView {
@@ -169,21 +252,20 @@ extension SlotQueueList where Detail == EmptyView {
     }
 }
 
-/// The job list's height. Pure.
+/// The scrolling heights of the jobs and the booted simulators. Pure.
 enum SlotQueueListMetrics {
-    /// Past this the rows scroll, so the session list keeps the sidebar.
+    /// Past this the rows scroll (jobs and simulators together), so the session list keeps the sidebar.
     static let listMaxHeight: CGFloat = 260
-    /// Up to this many rows show whole; more cut the last visible one in half and scroll.
-    static let fullRows = 7
     static let fadeHeight: CGFloat = 24
-    /// All rows up to `fullRows`, else `fullRows - 0.5` rows' height (rows are uniform).
-    static func listHeight(content: CGFloat, rowCount: Int) -> CGFloat {
-        guard rowCount > fullRows else { return max(content, 0) }
-        return max(content, 0) / CGFloat(rowCount) * (CGFloat(fullRows) - 0.5)
-    }
-    /// Fits the rows up to `maxHeight`, then scrolls.
-    static func listHeight(content: CGFloat, maxHeight: CGFloat = listMaxHeight) -> CGFloat {
-        min(max(content, 0), maxHeight)
+
+    /// Each takes its rows' height up to half of `budget` (3 rows of 6), plus whatever the other leaves unused. Takes
+    /// only measured heights, so the result moves continuously with them and never shrinks as rows are added.
+    static func split(
+        jobs: CGFloat, simulators: CGFloat, budget: CGFloat = listMaxHeight
+    ) -> (jobs: CGFloat, simulators: CGFloat) {
+        let jobs = max(jobs, 0), simulators = max(simulators, 0)
+        let half = budget / 2
+        return (min(jobs, max(half, budget - simulators)), min(simulators, max(half, budget - jobs)))
     }
 }
 

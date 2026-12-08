@@ -8,6 +8,11 @@ import PercolatorProtocol
 @MainActor @Observable
 public final class SlotQueue {
     public private(set) var snapshot: SlotSnapshot = .empty
+    /// `snapshot` as the queue draws it (`shownSnapshot`), changing only when what is drawn does: views read this, since
+    /// a booted simulator's samples change `snapshot` every 5 s (ADR 0044).
+    public private(set) var shown: SlotSnapshot = .empty
+    /// The booted simulators' memory together, summed before rounding to 0.1 GB (`shown`'s rows are rounded one by one).
+    public private(set) var simulatorFootprint: UInt64 = 0
     /// True from the first answer of a follow until the stream ends, fails, or `stop()`.
     public private(set) var isLive = false
 
@@ -88,15 +93,58 @@ public final class SlotQueue {
         try await source.cancelSlot(job: job.id)
     }
 
+    public func shutDownSimulator(_ udid: String) async throws {
+        guard let source = provider() else { throw ClientError.connectionClosed }
+        try await source.shutdownSlotSimulator(udid: udid)
+    }
+
+    public func keepSimulator(_ udid: String, minutes: Int? = nil) async throws {
+        guard let source = provider() else { throw ClientError.connectionClosed }
+        try await source.keepSlotSimulator(udid: udid, minutes: minutes)
+    }
+
+    /// Without the revision and what no queue row shows: a simulator's CPU, process count and next shutdown, the last use
+    /// of one in use (it moves with every look), and memory finer than the rows print.
+    static func shownSnapshot(_ snapshot: SlotSnapshot) -> SlotSnapshot {
+        var shown = snapshot
+        shown.revision = 0
+        shown.simulators = snapshot.simulators?.map { device in
+            var device = device
+            device.cpuPercent = nil
+            device.processes = nil
+            device.nextShutdownAt = nil
+            if device.reason != .idle { device.lastUsedAt = nil }
+            device.footprintBytes = device.footprintBytes.map(printed)
+            return device
+        }
+        return shown
+    }
+
+    /// `bytes` at the precision they print in: 0.1 GB from 1 GB, whole MB below.
+    private static func printed(_ bytes: UInt64) -> UInt64 {
+        let step: UInt64 = bytes >= 1_000_000_000 ? 100_000_000 : 1_000_000
+        return (bytes + step / 2) / step * step
+    }
+
+    private func setFootprint(_ snapshot: SlotSnapshot) {
+        let total = Self.printed(snapshot.simulators?.reduce(UInt64(0)) { $0 &+ ($1.footprintBytes ?? 0) } ?? 0)
+        if simulatorFootprint != total { simulatorFootprint = total }
+    }
+
     /// Internal for tests.
     func apply(_ next: SlotSnapshot) {
         if snapshot != next { snapshot = next }
+        let drawn = Self.shownSnapshot(next)
+        if shown != drawn { shown = drawn }
+        setFootprint(next)
         updateStatuses()
         if !isLive { isLive = true }
     }
 
     private func reset() {
         if snapshot != .empty { snapshot = .empty }
+        if shown != .empty { shown = .empty }
+        setFootprint(.empty)
         updateStatuses()
         if isLive { isLive = false }
     }

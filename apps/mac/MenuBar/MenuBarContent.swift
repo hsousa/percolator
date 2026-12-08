@@ -24,8 +24,6 @@ struct MenuBarContent: View {
     let model: MenuBarHelperModel
     let opener: AppOpener
     @State private var showsQueue = false
-    /// The queue list's natural height: a ScrollView has no ideal height, so the popover would not grow for it.
-    @State private var queueListHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -109,28 +107,42 @@ struct MenuBarContent: View {
             .accessibilityValue(showsQueue ? "expanded" : "collapsed")
             .transition(.opacity)
             if showsQueue {
-                ScrollView {
-                    SlotQueueList(
-                        pools: model.slots.snapshot.pools,
-                        entries: SlotQueueEntry.live(model.slots.snapshot.jobs),
-                        sessionName: { model.store.session($0)?.name },
-                        projectTile: { [store = model.store] job in
-                            SlotProjectTile.resolve(
-                                job: job, sessionProject: job.sessionID.flatMap { store.session($0)?.projectID }, projects: store.projects)
-                        },
-                        onRunNext: { job in Task { await model.runNext(job) } },
-                        onCancel: nil,
-                        onOpen: { job in opener.open(slotJob: job.id) }
-                    )
-                    .menuInset()
-                    .padding(.vertical, Spacing.s)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { queueListHeight = $0 })
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: min(queueListHeight, 240))
+                // Jobs and simulators each scroll on their own within the list's cap.
+                SlotQueueList(
+                    pools: model.slots.shown.pools,
+                    entries: SlotQueueEntry.live(model.slots.shown.jobs),
+                    sessionName: { model.store.session($0)?.name },
+                    projectTile: { [store = model.store] job in
+                        SlotProjectTile.resolve(
+                            job: job, sessionProject: job.sessionID.flatMap { store.session($0)?.projectID }, projects: store.projects)
+                    },
+                    onRunNext: { job in Task { await model.runNext(job) } },
+                    onCancel: nil,
+                    onOpen: { job in opener.open(slotJob: job.id) },
+                    maxListHeight: BuildQueueCard.listMaxHeight
+                )
+                .simulators(simulators)
+                .menuInset()
+                .padding(.vertical, Spacing.s)
                 .transition(.opacity)
             }
         }
+    }
+
+    private var simulators: SlotSimulatorSection? {
+        let model = model, opener = opener
+        let owner: @MainActor (BootedSimulator) -> SlotSimulatorOwner? = { SlotSimulatorOwner.resolve($0, store: model.store) }
+        return SlotSimulatorSection(
+            snapshot: model.slots.shown, total: model.slots.simulatorFootprint, owner: owner,
+            support: SlotSimulatorSupport(peerVersion: model.store.link?.welcome.protocolVersion),
+            onShowSession: { device in
+                Task { await model.showInSession(device) { opener.open(session: $0, simulator: $1) } }
+            },
+            onShutDown: { device in
+                let user = owner(device)?.session
+                Task { await model.shutDown(device, usedBy: user) }
+            },
+            onKeep: { device in Task { await model.keep(device) } })
     }
 
     private func entries(in summary: SidebarModel, badge: SidebarModel.Badge) -> [Entry] {

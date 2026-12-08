@@ -182,6 +182,7 @@ final class MismatchThenConnects: DaemonConnecting, Sendable {
         var failures: [String] = []
         var logged: [String] = []
         var terminated = 0
+        var shutDownAnswer = false
         var parent: pid_t = 501
         var answer: DaemonActionPrompt.Choice = .whenIdle
     }
@@ -496,6 +497,57 @@ final class MismatchThenConnects: DaemonConnecting, Sendable {
         await model(slots: source, recorder: recorder).runNext(slotJob(session: nil))
         #expect(source.prioritized.isEmpty)
         #expect(recorder.failures.isEmpty)
+    }
+
+    @Test func theQueueLineCountsBootedSimulatorsAlsoWithoutJobs() {
+        let snapshot = SlotSnapshot(
+            revision: 1, pools: [], jobs: [], simulators: [BootedSimulator(udid: "u", name: "iPhone", outside: false, reason: .idle)])
+        #expect(MenuBarHelperModel.queueLine(for: snapshot) == "Idle · 1 sim")
+    }
+
+    @Test func shutDownAsksOnlyForOneInUseAndKeepPinsAndRefusalsShow() async {
+        let source = FakeSlotSource()
+        let recorder = Recorder()
+        var asked: [String] = [], failures: [String] = []
+        recorder.shutDownAnswer = false
+        let model = MenuBarHelperModel(
+            store: DaemonStore(connector: ShutdownConnector(link: ShutdownLink())),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in .cancel }, showFailure: { _ in }, terminate: {}, parentPID: { 501 }, sleep: ManualSleep().sleeper,
+                confirmShutDown: { asked.append($0.title); return recorder.shutDownAnswer }, showSimulatorFailure: { failures.append($0) }),
+            slots: SlotQueue(source: { source }))
+        let idle = BootedSimulator(udid: "idle", name: "iPhone", outside: false, reason: .idle)
+        let live = BootedSimulator(udid: "live", name: "iPad", outside: false, reason: .live)
+        await model.shutDown(idle, usedBy: nil)
+        await model.shutDown(live, usedBy: "main")
+        #expect(source.shutDown == ["idle"])
+        #expect(asked == ["iPad is in use by main. Shut it down anyway?"])
+        recorder.shutDownAnswer = true
+        await model.shutDown(live, usedBy: "main")
+        #expect(source.shutDown == ["idle", "live"])
+        await model.keep(idle)
+        #expect(source.kept == ["idle 30"])
+        source.fail(with: ProtocolError(code: .notFound, message: "gone"))
+        await model.shutDown(idle, usedBy: nil)
+        await model.keep(idle)
+        #expect(failures.count == 2)
+    }
+
+    @Test func showInSessionOpensNothingWhenTheTabCannotBeOpened() async {
+        var failures: [String] = [], opened = 0
+        let model = MenuBarHelperModel(
+            store: DaemonStore(connector: ShutdownConnector(link: ShutdownLink())),
+            effects: MenuBarHelperModel.Effects(
+                confirm: { _ in .cancel }, showFailure: { _ in }, terminate: {}, parentPID: { 501 }, sleep: ManualSleep().sleeper,
+                showSimulatorFailure: { failures.append($0) }),
+            slots: SlotQueue(source: { FakeSlotSource() }))
+        let outside = BootedSimulator(udid: "u", name: "iPhone", outside: true, reason: .outside)
+        await model.showInSession(outside) { _, _ in opened += 1 }
+        #expect(opened == 0 && failures.isEmpty)
+        let owned = BootedSimulator(
+            udid: "u", name: "iPhone", sessionID: SessionID(host: HostID(rawValue: "mac"), local: "s"), outside: false, reason: .idle)
+        await model.showInSession(owned) { _, _ in opened += 1 }
+        #expect(opened == 0 && failures.count == 1)
     }
 
     @Test func theMismatchTextFallsBackWhenTheStoreHasNone() {

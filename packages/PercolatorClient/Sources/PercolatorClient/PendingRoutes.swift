@@ -8,6 +8,8 @@ import PercolatorProtocol
 @MainActor @Observable
 public final class PendingRoutes {
     public private(set) var selection: HostSession?
+    /// The simulator tab (by device) to show in `selection`'s session; goes with it.
+    public private(set) var simulator: String?
     public private(set) var invitation: String?
     public let invitationLifetime: Duration
     private let clock: any Clock<Duration>
@@ -28,8 +30,9 @@ public final class PendingRoutes {
 
     /// A later request replaces an earlier one not yet taken (and restarts the lifetime): one never taken is dropped
     /// after `selectionLifetime`, so it can't hold up a later tap.
-    public func requestSelection(_ selection: HostSession) {
+    public func requestSelection(_ selection: HostSession, simulator: String? = nil) {
         self.selection = selection
+        self.simulator = simulator
         selectionExpiry?.cancel()
         let lifetime = selectionLifetime
         let clock = clock
@@ -37,6 +40,7 @@ public final class PendingRoutes {
             do { try await clock.sleep(for: lifetime) } catch { return }
             guard let self, self.selection == selection else { return }
             self.selection = nil
+            self.simulator = nil
         }
     }
 
@@ -65,6 +69,7 @@ public final class PendingRoutes {
 
     private func clearSelection() {
         selection = nil
+        simulator = nil
         selectionExpiry?.cancel()
         selectionExpiry = nil
     }

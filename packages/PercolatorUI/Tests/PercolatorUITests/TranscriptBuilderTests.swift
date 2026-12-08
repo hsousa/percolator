@@ -52,6 +52,16 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation).map(\.id) == ["u1", "u4"])
     }
 
+    @Test func blankLinesAroundPromptsAndThoughtsAreNotShown() {
+        let conversation = Conversation(items: [
+            Self.user("u", "\n  go\n\n"), Self.assistant("m", [.thinking("\n\nhmm\n\n\n")]),
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation)
+        guard case .prompt(let prompt) = rows[0] else { Issue.record("no prompt row"); return }
+        #expect(prompt.text == "  go")
+        #expect(rows[1] == .thinking(id: "m#0", text: "hmm", isStreaming: false))
+    }
+
     @Test func anEmptyThoughtHasNoRow() {
         let conversation = Conversation(items: [
             Self.user("u", "go"),

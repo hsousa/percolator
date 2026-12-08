@@ -678,7 +678,7 @@ enum ToolLayout {
         /// The result's text (clamped) and its "Output truncated" note from `top`; returns the bottom.
         func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
             let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
-            let text = TextLayout(TranscriptText.plain(result.content, font: font), x: 0, width: context.width, lineSpacing: 0)
+            let text = TextLayout(TranscriptText.plain(result.content.trimmingBlankLines, font: font), x: 0, width: context.width, lineSpacing: 0)
             var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
             guard result.showsTruncationNote else { return y }
             y += Double(Spacing.s)

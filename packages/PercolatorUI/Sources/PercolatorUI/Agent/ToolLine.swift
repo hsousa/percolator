@@ -156,7 +156,7 @@ struct ToolBody: View {
             if showsPictures { ToolPictures(tool: tool, result: result) }
             if !tool.resultRepeatsDenial {
                 ScrollView(.vertical) {
-                    Text(verbatim: result.content).font(TranscriptType.code).textSelection(.enabled)
+                    Text(verbatim: result.content.trimmingBlankLines).font(TranscriptType.code).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ToolBodyMetrics.maxContentHeight)

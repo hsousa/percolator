@@ -22,7 +22,7 @@ struct QueuedPromptView: View {
     var body: some View {
         let caption = Self.caption(paused: paused)
         VStack(alignment: .trailing, spacing: Spacing.xs) {
-            PromptBlock(message: UserMessage(id: prompt.id, text: prompt.text, parentToolUseID: nil, attachments: prompt.attachments))
+            PromptBlock(message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments))
                 .opacity(Self.opacity)
             // A plain `Text`: on macOS its string is the static text's accessibility value (an `.accessibilityLabel`
             // equal to it changes nothing, the label stays empty), so UI tests read `value`.

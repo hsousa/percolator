@@ -213,12 +213,12 @@ public struct ToolSummary: Equatable, Sendable {
     static func isExpandable(_ tool: ToolRow) -> Bool {
         if tool.denial != nil { return true }
         // A generated image shows outside the fold (#1310): only its prompt or error folds.
-        if tool.kind == .imageGeneration { return tool.result?.content.isEmpty == false }
+        if tool.kind == .imageGeneration { return tool.result?.content.trimmingBlankLines.isEmpty == false }
         if TodoState.toolNames.contains(tool.name) { return tool.result?.isError == true }
         if EditDiff.lines(for: tool) != nil || !UnifiedDiff.blocks(for: tool).isEmpty { return true }
         guard let result = tool.result else { return tool.input != .null }
         if result.images?.isEmpty == false { return true }
-        return !result.content.isEmpty
+        return !result.content.trimmingBlankLines.isEmpty
     }
 
     /// `expandsByDefault` alone, without the rest of the summary (never diffs an edit, #456): a tool row's fold default

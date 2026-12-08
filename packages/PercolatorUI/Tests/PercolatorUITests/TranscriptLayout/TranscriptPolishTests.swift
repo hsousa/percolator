@@ -53,7 +53,7 @@ import Testing
     // MARK: Wrapped output
 
     @Test func longToolOutputLinesWrapInsteadOfScrollingSideways() throws {
-        let line = String(repeating: "word ", count: 400)
+        let line = String(repeating: "word ", count: 400) + "end"
         let row = try #require(ToolRowLayoutTests.layout(ToolRowLayoutTests.tool(result: ToolRowLayoutTests.result(line))))
         let piece = try #require(row.pieces.first { $0.layout.texts.first?.layout.string.string == line })
         let text = try #require(piece.layout.texts.first?.layout)

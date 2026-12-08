@@ -75,12 +75,18 @@ public enum TranscriptBuilder {
         if let queue = conversation.queue {
             rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
         }
-        if let sending { rows.append(.sending(sending)) }
+        if let sending { rows.append(.sending(trimmed(sending))) }
         if !activity.isTurnActive, sending == nil, let exit = activity.lastExit {
             // A crash already ends the transcript with its process exit row; don't show it twice.
             if let last = conversation.lastRecognizedItem, case .processExit = last.item {} else { rows.append(.agentExit(exit)) }
         }
         return rows
+    }
+
+    private static func trimmed(_ message: UserMessage) -> UserMessage {
+        var message = message
+        message.text = message.text.trimmingBlankLines
+        return message
     }
 
     static func isEmptyThought(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
@@ -294,7 +300,7 @@ public enum TranscriptBuilder {
             switch context.items[offset] {
             case .user(let message):
                 if message.parentToolUseID == nil, message.isInterruptMarker { continue }
-                rows.append(.prompt(message))
+                rows.append(.prompt(trimmed(message)))
             case .assistant(let message):
                 let hidden = hidesLimitReply(at: offset, in: context.items) ? message.blocks.count - 1 : nil
                 for (index, block) in message.blocks.enumerated() where index != hidden {
@@ -305,7 +311,7 @@ public enum TranscriptBuilder {
                     case .thinking(let text):
                         // A thought with no text (a signature only, #578) gets no row; the activity row says it's thinking.
                         if isEmptyThought(text) { continue }
-                        rows.append(.thinking(id: id, text: text, isStreaming: streaming))
+                        rows.append(.thinking(id: id, text: text.trimmingBlankLines, isStreaming: streaming))
                     case .toolUse(let use):
                         let result = context.results[use.id]
                         let isAbandoned = result == nil

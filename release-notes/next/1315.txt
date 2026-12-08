@@ -1,0 +1,1 @@
+FIXED: Thoughts, prompts and tool output no longer show empty lines. (#1315)

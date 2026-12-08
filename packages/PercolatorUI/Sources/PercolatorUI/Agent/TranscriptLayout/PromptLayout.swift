@@ -64,7 +64,7 @@ enum PromptLayout {
     static func queued(_ prompt: QueuedPrompt, paused: Bool, rowID: String, version: Int,
                        context: TranscriptLayoutContext) -> RowLayout {
         make(id: rowID,
-             message: UserMessage(id: prompt.id, text: prompt.text, parentToolUseID: nil, attachments: prompt.attachments),
+             message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments),
              queued: .init(rowID: rowID, paused: paused), version: version, context: context)
     }
 

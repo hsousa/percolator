@@ -105,6 +105,9 @@ public protocol ToolContext: Sendable {
     func eraseSimulator(udid: String) async throws
     /// Pins booted simulators for `minutes` (nil = the default; `udid` nil = every booted one of this session's checkout); the daemon resolves them (`simulator.keep`).
     func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept
+    /// This session's checkout's slimmed simulator services, after writing `set`/`unset` into its `.percolator.json`
+    /// (`simulator.services`).
+    func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws

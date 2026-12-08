@@ -20,14 +20,21 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
     /// True when the device is registered to the checkout of the session that sent `simulator.list` (or `simulator.ensure`);
     /// omitted otherwise. Added in 145 (#1017).
     public var ownedBySession: Bool?
+    /// A private (slimmed) simulator's off service ids (`simulator.services`), set on the session's own devices; nil = not
+    /// slimmed or not known. Added in 185 (#1322, ADR 0045).
+    public var servicesOff: [String]?
     public var id: String { udid }
 
-    public init(udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool, ownedBySession: Bool? = nil) {
+    public init(
+        udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool, ownedBySession: Bool? = nil,
+        servicesOff: [String]? = nil
+    ) {
         self.udid = udid; self.name = name; self.runtime = runtime; self.state = state; self.isAvailable = isAvailable
         self.ownedBySession = ownedBySession
+        self.servicesOff = servicesOff
     }
 
-    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession }
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession, servicesOff }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -37,6 +44,7 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         state = try container.decode(SimulatorBootState.self, forKey: .state)
         isAvailable = try container.decode(Bool.self, forKey: .isAvailable)
         ownedBySession = (try? container.decodeIfPresent(Bool.self, forKey: .ownedBySession)) ?? nil
+        servicesOff = (try? container.decodeIfPresent([String].self, forKey: .servicesOff)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -47,6 +55,7 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         try container.encode(state, forKey: .state)
         try container.encode(isAvailable, forKey: .isAvailable)
         if ownedBySession == true { try container.encode(true, forKey: .ownedBySession) }
+        try container.encodeIfPresent(servicesOff, forKey: .servicesOff)
     }
 }
 

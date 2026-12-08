@@ -19,15 +19,25 @@ extension Daemon {
         var ownership: SimulatorOwnership
         /// Each notification it makes pins the session's devices (#1306).
         var notifier: HostNotifier
+        /// Its project config changes move the checkouts' simulator services (#1322).
+        var manager: SessionManager
     }
 
     /// The booted inventory (#1304): feeds the build queue snapshot, and looks again after every change the simulator
     /// service reports (boot, shutdown, ensure, holds), which the state hub still hears. Each look goes through the
     /// eviction (#1305) before it is published: it fills `nextShutdownAt` and trims over the cap. Pins (#1306): the
     /// inventory shows them, the eviction and the idle shutdown respect them, the keeper places them.
-    static func makeBootedSimulators(
-        _ parts: BootedSimulatorParts
-    ) async -> (BootedSimulators, SimulatorEviction, SimulatorIdleShutdown, SimulatorKeeper) {
+    /// What `makeBootedSimulators` builds.
+    struct BootedSimulatorPieces {
+        var booted: BootedSimulators
+        var eviction: SimulatorEviction
+        var idle: SimulatorIdleShutdown
+        var keeper: SimulatorKeeper
+        /// Slimmed services (#1322): the registry push; its reboots follow the inventory.
+        var services: SimulatorServicesSync
+    }
+
+    static func makeBootedSimulators(_ parts: BootedSimulatorParts) async -> BootedSimulatorPieces {
         let (service, uses, store, slots, loader) = (parts.service, parts.uses, parts.store, parts.slots, parts.loader)
         let pins = SimulatorPins()
         let idle = makeSimulatorIdle(
@@ -40,6 +50,16 @@ extension Daemon {
                 memoryHeld: { await slots.isHoldingForMemory() }, idleDeadlines: { await idle.deadlines() },
                 isPinned: { await pins.active($0) != nil }),
             clock: parts.clock)
+        let reboots = SimulatorServicesReboot(
+            shutdown: OwnedSimulatorShutdown(service: service, registry: parts.registry, uses: uses), registry: parts.registry,
+            boot: { [weak service] udid in try await service?.boot(udid: udid) })
+        let services = SimulatorServicesSync(
+            registry: parts.registry, reboots: reboots, clock: parts.clock,
+            settings: serviceSettings(store: store, loader: loader))
+        // A project's config files changed: its checkouts' simulators follow (#1322).
+        await parts.manager.setSimulatorServicesChanged { id in
+            for worktree in await checkouts(of: id, store: store) { await services.sync(worktree: worktree) }
+        }
         let booted = BootedSimulators(
             simctl: parts.simctl, registry: parts.registry,
             context: BootedSimulators.Context(
@@ -54,6 +74,7 @@ extension Daemon {
                 // A device that went down loses its pin: booted again later, it starts unpinned.
                 await pins.retain(booted: Set(list.map { $0.udid.uppercased() }))
                 let (list, cap) = await eviction.observe(list)
+                await reboots.observe(list)
                 await slots.setSimulators(list, cap: cap > 0 ? cap : nil)
             })
         let states = parts.states
@@ -67,7 +88,28 @@ extension Daemon {
         await parts.notifier.observeDelivered { notification in
             Task { await keeper.pinAutomatically(session: notification.sessionID) }
         }
-        return (booted, eviction, idle, keeper)
+        return BootedSimulatorPieces(booted: booted, eviction: eviction, idle: idle, keeper: keeper, services: services)
+    }
+
+    /// A checkout's `simulators.services` (#1322): read from its own files when it is a git project's root or one of its
+    /// unarchived sessions' checkouts; the global config alone for a non-git project's; nil (left alone) otherwise.
+    static func serviceSettings(store: StateStore, loader: ConfigLoader) -> @Sendable (String) async -> SimulatorServiceSettings? {
+        { worktree in
+            let snapshot = await store.snapshot
+            let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Off the cooperative pool: canonical paths and file reads.
+            return await BlockingIO.runToCompletion {
+                let owner: Project? = snapshot.projects.first { URL(fileURLWithPath: $0.path, isDirectory: true).canonicalized.path == worktree }
+                    ?? snapshot.sessions.lazy.filter { $0.status != .archived }.compactMap { session -> Project? in
+                        guard let project = projects[session.projectID],
+                              CheckoutEnvironment.checkout(session: session, project: project).worktree == worktree else { return nil }
+                        return project
+                    }.first
+                guard let owner else { return nil }
+                let root = owner.isGitRepository ? URL(fileURLWithPath: worktree, isDirectory: true) : nil
+                return SimulatorServiceSettings(layers: loader.readLayers(repositoryRoot: root))
+            }
+        }
     }
 
     /// Who a pin covers (#1306): a session's checkout's devices through the registry, booted ones through `simctl`; a

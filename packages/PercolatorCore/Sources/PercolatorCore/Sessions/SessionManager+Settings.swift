@@ -155,6 +155,12 @@ extension SessionManager {
         await adoptGitIfNeeded(id)
         let sessions = await store.sessions(in: id)
         let result = await projectSettings.refreshReportingPrevious(id)
+        // Not in `Project.settings`: compared on its own (#1322). Off this path: it runs xcslot per private simulator, and
+        // agents mustn't wait for it (`SimulatorServicesSync.stop` refuses it once the daemon stops).
+        if let previous = result.previous, let hook = simulatorServicesChanged, !shuttingDown,
+           await previous.simulatorServices != projectSettings.lastConfig(id)?.simulatorServices {
+            Task { await hook(id) }
+        }
         guard result.changed, let previous = result.previous else { return }
         await afterConfigRefresh?()
         // Shutdown may have begun while the refresh ran.

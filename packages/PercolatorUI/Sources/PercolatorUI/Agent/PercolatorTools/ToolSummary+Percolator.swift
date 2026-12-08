@@ -16,7 +16,7 @@ extension PercolatorTool {
             .browser
         case .simulatorList, .simulatorOpen, .simulatorClose, .simulatorScreenshot, .simulatorTap, .simulatorSwipe,
              .simulatorType, .simulatorButton, .simulatorUITree, .simulatorSettings, .simulatorApp, .simulatorFold,
-             .simulatorRotate, .simulatorRecover, .simulatorErase, .simulatorKeep:
+             .simulatorRotate, .simulatorRecover, .simulatorErase, .simulatorKeep, .simulatorServices:
             .simulator
         case .workspaceLayout, .workspaceOpen, .workspaceClose, .workspaceMove, .workspaceReveal, .workspaceRegion:
             .workspace
@@ -188,6 +188,10 @@ extension ToolSummary {
                 return String(localized: "Kept simulator booted for \(Int(minutes.rounded())) min", bundle: #bundle)
             }
             return String(localized: "Kept simulator booted", bundle: #bundle)
+        case .simulatorServices:
+            let changes = ["keep", "off", "default"].contains { arguments.input[$0]?.arrayValue?.isEmpty == false }
+            return changes
+                ? String(localized: "Changed simulator services", bundle: #bundle) : String(localized: "Listed simulator services", bundle: #bundle)
         default: return tool.rawValue
         }
     }

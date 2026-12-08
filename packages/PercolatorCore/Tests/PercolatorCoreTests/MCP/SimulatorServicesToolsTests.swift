@@ -1,0 +1,139 @@
+import Foundation
+import PercolatorProtocol
+import Testing
+@testable import PercolatorMCPKit
+@testable import PercolatorCore
+
+/// `simulator_services` (#1322, ADR 0045) and `simulator_list`'s slimmed marker.
+@Suite(.timeLimit(.minutes(1))) struct SimulatorServicesToolsTests {
+    private static let state = SimulatorServicesState(
+        services: [
+            .init(id: "icloud", name: "iCloud", effect: "iCloud doesn't sync.", memoryMB: 3000, running: true, source: .shared),
+            .init(id: "icloud.cloudkit", name: "CloudKit", effect: "CloudKit fails.", running: true, source: .shared,
+                  notInRuntime: ["com.apple.cloudd"]),
+            .init(id: "siri", name: "Siri", effect: "Siri doesn't answer.", running: false, source: .builtIn),
+            .init(id: "health", name: "Health", effect: "HealthKit fails.", running: false, source: .local),
+            .init(id: "safari", name: "Safari", effect: "Safari history doesn't run.", running: true, source: .global),
+        ],
+        suggestions: [.init(id: "health", entitlement: "com.apple.developer.healthkit", file: "App/App.entitlements")],
+        devices: [
+            .init(udid: "AAAA-1", name: "ptr-p-a", booted: true, rebootPending: true),
+            .init(udid: "BBBB-2", name: "ptr-p-b", booted: false, rebootPending: false),
+            .init(udid: "CCCC-3", name: "ptr-p-c", booted: true, rebootPending: false),
+        ],
+        changed: ["icloud", "icloud.cloudkit"], written: "/w/.percolator.json")
+
+    @Test func theSchemaTakesThreeListsOfIdsAndTheDescriptionSaysWhatItIs() async throws {
+        let harness = MCPHarness(context: FakeToolContext())
+        let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
+        let tool = try #require(tools.first { $0["name"] == .string("simulator_services") })
+        for name in ["keep", "off", "default"] {
+            #expect(tool["inputSchema"]?["properties"]?[name]?["type"] == .string("array"))
+        }
+        #expect(tool["inputSchema"]?["required"] == nil)
+        #expect(tool["inputSchema"]?["additionalProperties"] == .bool(false))
+        let description = try #require(tool["description"]?.stringValue)
+        #expect(description.contains("slimmed"))
+        #expect(description.contains(".percolator.json"))
+        #expect(description.contains("as soon as nothing uses it"))
+        await harness.finish()
+    }
+
+    @Test func withoutArgumentsItReadsAndListsEveryServiceAndDevice() async {
+        let context = FakeToolContext()
+        var read = Self.state
+        read.written = nil
+        read.changed = []
+        await context.setServicesState(read)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_services")
+        #expect(result.isError == false)
+        #expect(await context.simulatorCalls == [.services([:], [])])
+        #expect(result.text == """
+            Simulator services of this session's own simulators (off = not running on its private simulators):
+            icloud on (.percolator.json) iCloud: iCloud doesn't sync. Off saves about 3000 MB.
+            icloud.cloudkit on (.percolator.json) CloudKit: CloudKit fails. Not in this runtime: com.apple.cloudd.
+            siri off (default) Siri: Siri doesn't answer.
+            health off (.percolator.local.json) Health: HealthKit fails.
+            safari on (global config) Safari: Safari history doesn't run.
+            The checkout's entitlements suggest keeping (suggestions only; pass them to keep):
+              health: com.apple.developer.healthkit in App/App.entitlements
+            AAAA-1 ptr-p-a: booted with the old set: reboots to apply as soon as nothing uses it (no test, hold or stream)
+            BBBB-2 ptr-p-b: shut down: applies at its next boot
+            CCCC-3 ptr-p-c: booted with this set
+            """)
+        await harness.finish()
+    }
+
+    @Test func keepOffAndDefaultBecomeOneChangeAndTheAnswerSaysWhatChanged() async {
+        let context = FakeToolContext()
+        await context.setServicesState(Self.state)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(
+            id: 1, "simulator_services", arguments: #"{"keep": ["icloud"], "off": ["safari", "siri.models"], "default": ["health"]}"#)
+        #expect(result.isError == false)
+        #expect(await context.simulatorCalls == [.services(["icloud": true, "safari": false, "siri.models": false], ["health"])])
+        #expect((result.text ?? "").contains("Wrote simulators.services in /w/.percolator.json (commit it to share it)."))
+        #expect((result.text ?? "").contains("Changed: icloud on, icloud.cloudkit on."))
+        await harness.finish()
+    }
+
+    @Test func noDeviceSaysTheNextOneGetsIt() async {
+        let context = FakeToolContext()
+        await context.setServicesState(SimulatorServicesState(services: [], changed: [], written: "/w/.percolator.json"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_services", arguments: #"{"off": ["icloud"]}"#)
+        #expect((result.text ?? "").contains("No service changed state."))
+        #expect((result.text ?? "").contains("This session has no private simulator yet"))
+        await harness.finish()
+    }
+
+    @Test(arguments: [
+        #"{"keep": "icloud"}"#, #"{"keep": [1]}"#, #"{"keep": ["iCloud"]}"#, #"{"keep": [""]}"#, #"{"off": ["a b"]}"#,
+        #"{"keep": ["icloud"], "off": ["icloud"]}"#, #"{"default": ["siri", "siri"]}"#, #"{"other": []}"#,
+        #"{"keep": ["icloud\n"]}"#,
+    ])
+    func badArgumentsAreToolErrorsAndNothingIsSent(arguments: String) async {
+        let context = FakeToolContext()
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_services", arguments: arguments)
+        #expect(result.isError == true, "\(arguments)")
+        #expect(await context.simulatorCalls.isEmpty, "\(arguments)")
+        await harness.finish()
+    }
+
+    @Test func aRefusalIsTheToolsErrorText() async {
+        let context = FakeToolContext()
+        await context.failNextSimulatorCall(ProtocolError(code: .invalidRequest, message: "icloud.x isn't a simulator service id"))
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_services", arguments: #"{"keep": ["icloud.x"]}"#)
+        #expect(result.isError == true && result.text == "icloud.x isn't a simulator service id")
+        await harness.finish()
+    }
+
+    // MARK: simulator_list marker
+
+    @Test func aSlimmedDeviceSaysHowManyGroupsAreOff() async {
+        var slimmed = SimulatorToolsTests.booted
+        // Two groups off, and a subgroup of a group left on; the group's own subgroups don't count again.
+        slimmed.servicesOff = ["widgets", "widgets.widgetkit", "siri", "icloud.drive"]
+        var oneOff = SimulatorToolsTests.alsoBooted
+        oneOff.servicesOff = ["siri"]
+        var none = SimulatorToolsTests.off
+        none.servicesOff = []
+        let context = FakeToolContext()
+        await context.setDevices([slimmed, oneOff, none])
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_list")
+        let lines = (result.text ?? "").split(separator: "\n").map(String.init)
+        #expect(lines[0].hasSuffix("(this session) slimmed (3 groups off)"))
+        #expect(lines[1].hasSuffix("(this session) slimmed (1 group off)"))
+        #expect(!lines[2].contains("slimmed"))
+        await harness.finish()
+    }
+
+    @Test func offNamesMatchXcslotsNote() {
+        let off = ["widgets", "widgets.widgetkit", "siri", "icloud.drive", "icloud.keychain"]
+        #expect(SimulatorFormat.offNames(off) == ["widgets", "siri", "icloud.drive", "icloud.keychain"])
+    }
+}

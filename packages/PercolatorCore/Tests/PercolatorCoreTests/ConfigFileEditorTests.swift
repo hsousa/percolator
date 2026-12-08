@@ -19,6 +19,25 @@ import Testing
         return current
     }
 
+    /// Writers on many threads at once (`project.updateSetting`, `simulator.services`): every edit survives.
+    @Test func concurrentWritersNeverLoseAnEdit() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let file = temp.url.appending(path: ".percolator.json")
+        try "{}".write(to: file, atomically: true, encoding: .utf8)
+        await withTaskGroup { group in
+            for index in 0..<24 {
+                group.addTask {
+                    await BlockingIO.runToCompletion {
+                        try? Editor.apply(file: file, keyPath: ["simulators", "services", "k\(index)"], value: .bool(true))
+                    }
+                }
+            }
+        }
+        let text = try String(contentsOf: file, encoding: .utf8)
+        for index in 0..<24 { #expect(Self.value(text, ["simulators", "services", "k\(index)"]) as? Bool == true, "k\(index)") }
+    }
+
     // MARK: set
 
     @Test func setReplacesOnlyTheValuePreservingCommentsAndOrder() throws {

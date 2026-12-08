@@ -1038,5 +1038,12 @@ extension WireSurfaceTests {
              "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "conversationUnavailable", "attachmentTooLarge", "attachmentNotFound",
              "simulatorUnavailable", "workerFuse", "simulatorNotAttached", "browserUnavailable", "browserTaken", "siteDenied", "approvalRequired", "conversationStarted", "fileTooLarge", "personRequired", "personDenied", "pairingPaused",
              "branchUnmerged", "workRunning", "pushRelayNotAllowed", "reportUnconfirmed", "unsupported", "fileExists", "hasChildren", "childrenWouldLoseWork"],
+        185: ["invalidRequest", "notFound", "gitFailed", "workspaceDirty", "versionMismatch", "internalError", "sessionBusy",
+             "launchFailed", "notAGitRepo", "turnActive", "invalidTint", "accountLocked", "accountUnavailable",
+             "accountExists", "accountInUse",
+             "pairingBusy", "notPaired", "invitationInvalid", "invitationExpired", "invitationUsed", "remoteUnavailable", "invalidBranchName", "branchExists", "branchCheckedOut",
+             "providerUnavailable", "worktreeMissing", "permissionDenied", "previewUnavailable", "outsideWorkspace", "notSubscribed", "configFileInvalid", "forkPointNotFound", "conversationUnavailable", "attachmentTooLarge", "attachmentNotFound",
+             "simulatorUnavailable", "workerFuse", "simulatorNotAttached", "browserUnavailable", "browserTaken", "siteDenied", "approvalRequired", "conversationStarted", "fileTooLarge", "personRequired", "personDenied", "pairingPaused",
+             "branchUnmerged", "workRunning", "pushRelayNotAllowed", "reportUnconfirmed", "unsupported", "fileExists", "hasChildren", "childrenWouldLoseWork"],
     ]
 }

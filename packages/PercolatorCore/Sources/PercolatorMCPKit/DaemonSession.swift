@@ -648,6 +648,15 @@ public actor DaemonSession: ToolContext {
         return kept
     }
 
+    /// A read resends; a change doesn't (it writes a file): a lost answer says so.
+    public func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState {
+        let changes = !set.isEmpty || !unset.isEmpty
+        let params = SimulatorServicesParams(sessionID: sessionID, set: set.isEmpty ? nil : set, unset: unset.isEmpty ? nil : unset)
+        let response = try await send(.simulatorServices(params), resend: !changes, what: "simulator_services")
+        guard case .simulatorServices(let state) = response else { throw Self.unexpected(response) }
+        return state
+    }
+
     public func eraseSimulator(udid: String) async throws {
         try await closeSimulator(udid: udid)
         do {

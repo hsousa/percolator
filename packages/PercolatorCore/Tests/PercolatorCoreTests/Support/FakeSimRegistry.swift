@@ -35,6 +35,10 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
         var onShutdown: (@Sendable (String) -> Bool)?
         /// `derived-data delete --gone`'s answer (#1221).
         var derivedDataReply = SlotsDerivedDataChanges()
+        /// `sim services`' `unknownLabels` by udid (#1322).
+        var serviceDrift: [String: [String]] = [:]
+        /// udids whose `sim services` answers an error.
+        var servicesFailing: Set<String> = []
     }
 
     let state = Mutex(State())
@@ -48,11 +52,27 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
     /// A registry entry; `expired` and `leased` as xcslot would judge them.
     static func sim(
         _ udid: String, worktree: String = "/w", name: String? = "ptr-a", state: String? = "Shutdown", leased: Bool? = false,
-        expired: Bool = false, gone: Bool = false, lastUsed: Date? = nil, registeredAt: Date = Date(timeIntervalSince1970: 1_800_000_000)
+        expired: Bool = false, gone: Bool = false, lastUsed: Date? = nil, registeredAt: Date = Date(timeIntervalSince1970: 1_800_000_000),
+        servicesOff: [String]? = nil
     ) -> SlotsSimList.Sim {
         SlotsSimList.Sim(
             udid: udid, worktree: worktree, registeredAt: registeredAt, name: name, lastUsed: lastUsed, state: state,
-            directory: state == nil ? nil : "/devices/\(udid)", leased: leased, gone: gone, expired: expired)
+            directory: state == nil ? nil : "/devices/\(udid)", leased: leased, gone: gone, expired: expired, servicesOff: servicesOff)
+    }
+
+    /// `sim services`, as xcslot answers it: a private entry (`servicesOff` set) takes `overrides` (`[:]` = the defaults).
+    private static func services(udid: String, overrides: [String: Bool]?, state: inout State) -> String? {
+        guard let index = state.sims.firstIndex(where: { $0.udid == udid }), !state.servicesFailing.contains(udid) else {
+            return try? SlotsAPI.line(SlotsSimError(code: .failed, message: "simulator \(udid) is not registered"))
+        }
+        let slimmed = state.sims[index].servicesOff != nil
+        if slimmed, let overrides { state.sims[index].servicesOff = SlotsSimServices.offList(overrides: overrides) }
+        let sim = state.sims[index]
+        // xcslot writes `disabled.plist` only into a device that is shut down.
+        let live = state.liveState.map { $0(udid) } ?? sim.state
+        return try? SlotsAPI.line(SlotsSimServicesState(
+            udid: udid, off: sim.servicesOff ?? [], isDefault: overrides?.isEmpty ?? false, slimmed: slimmed,
+            written: slimmed && live == "Shutdown", unknownLabels: state.serviceDrift[udid]))
     }
 
     func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data? {
@@ -158,6 +178,7 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
                 case .failure(let error): line = try? SlotsAPI.line(error)
                 }
             case .deleteGoneDerivedData: line = try? SlotsAPI.line(state.derivedDataReply)
+            case .services(let udid, let overrides): line = Self.services(udid: udid, overrides: overrides, state: &state)
             }
             return line.map { Data(($0 + "\n").utf8) }
         }

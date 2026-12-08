@@ -172,9 +172,13 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var disposable: [DisposableRule]
     /// `disk.lowSpace` from the global config (#803), GB; nil = the default threshold, `0` = off (`LowSpaceThreshold`).
     public var lowSpaceGB: Double?
+    /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
+    /// checkout's private simulators run with (`SimulatorServiceSettings`).
+    public var simulatorServices: [String: Bool]
 
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
+        simulatorServices = config.simulators?.services ?? [:]
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(

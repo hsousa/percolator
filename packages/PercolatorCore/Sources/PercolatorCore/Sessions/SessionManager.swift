@@ -16,6 +16,10 @@ public actor SessionManager {
     var configWatcher: ProjectConfigWatcher?
     /// Test seam: runs between a config-change refresh and its agent reconcile.
     var afterConfigRefresh: (@Sendable () async -> Void)?
+    /// A project's config files changed its settings: its checkouts' slimmed simulator services follow (#1322).
+    var simulatorServicesChanged: (@Sendable (ProjectID) async -> Void)?
+
+    func setSimulatorServicesChanged(_ hook: (@Sendable (ProjectID) async -> Void)?) { simulatorServicesChanged = hook }
     /// Test seam: runs before `flushToLocalFile` writes a key (a throw fails that write).
     var beforeLocalWrite: (@Sendable (ProjectSettingKey) throws -> Void)?
     let agents: AgentSupervisor

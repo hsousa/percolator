@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import PercolatorProtocol
+import SlotsClient
 
 public struct ConfigIssue: Sendable, Equatable {
     public var file: String
@@ -290,6 +291,31 @@ public struct ConfigLoader: Sendable {
     /// The global config names a port `remote.configure` would refuse (#780); the default port is used.
     static let remotePortOutOfRange = #""remote.port" isn't a port (1-65535); ignored"#
 
+    /// What `SimulatorsConfig` drops from a raw `simulators.services` value: one issue per unknown id or non-bool value, or
+    /// one for a value that isn't a map at all (#1322, ADR 0045).
+    static func simulatorServicesIssues(_ services: Any, file: String) -> [ConfigIssue] {
+        guard let map = services as? [String: Any] else {
+            return services is NSNull
+                ? [] : [ConfigIssue(file: file, message: #""simulators.services" isn't a map of service ids to true or false; ignored"#)]
+        }
+        var issues: [ConfigIssue] = []
+        for (id, value) in map.sorted(by: { $0.key < $1.key }) {
+            if !SlotsSimServices.isKnown(id) {
+                let known = SlotsSimServices.ids.joined(separator: ", ")
+                issues.append(ConfigIssue(file: file, message: #""simulators.services.\#(id)" isn't a service id (\#(known)); ignored"#))
+            } else if !isJSONBool(value) {
+                issues.append(ConfigIssue(file: file, message: #""simulators.services.\#(id)" isn't true or false; ignored"#))
+            }
+        }
+        return issues
+    }
+
+    /// `JSONSerialization` reads a bool as an `NSNumber` backed by `CFBoolean`.
+    private static func isJSONBool(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number) == CFBooleanGetTypeID()
+    }
+
     /// `disk.lowSpace` isn't a number >= 0 (#803); the default threshold applies.
     static let lowSpaceInvalid = #""disk.lowSpace" isn't a number of GB >= 0; ignored"#
 
@@ -356,6 +382,10 @@ public struct ConfigLoader: Sendable {
                 }
                 if isGlobal, let access = config.agent?.historyAccess, access.value == nil {
                     issues.append(ConfigIssue(file: url.path, message: Self.historyAccessInvalid))
+                }
+                // `SimulatorsConfig` drops an unknown service id or a value that isn't a bool (#1322); say so.
+                if let services = (object["simulators"] as? [String: Any])?["services"] {
+                    issues += Self.simulatorServicesIssues(services, file: url.path)
                 }
                 // `DiskConfig` reads a `lowSpace` that isn't a number >= 0 as none (#803); say so.
                 let rawLowSpace = (object["disk"] as? [String: Any])?["lowSpace"]

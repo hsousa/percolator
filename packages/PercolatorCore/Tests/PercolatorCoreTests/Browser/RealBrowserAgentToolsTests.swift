@@ -65,6 +65,7 @@ actor HostToolContext: ToolContext {
     func simulatorRecover(udid: String) async throws { throw Self.unused }
     func eraseSimulator(udid: String) async throws { throw Self.unused }
     func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept { throw Self.unused }
+    func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState { throw Self.unused }
     func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw Self.unused }
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw Self.unused }
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw Self.unused }

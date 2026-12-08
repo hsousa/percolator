@@ -208,8 +208,13 @@ actor SimulatorService {
 
     /// Boots, then re-reads an attached worker's capabilities (in the background: `rederiveCapabilities`).
     func boot(_ params: SimulatorDeviceParams) async throws {
-        try await provider.boot(udid: params.udid)
-        rederiveCapabilities(udid: params.udid)
+        try await boot(udid: params.udid)
+    }
+
+    /// `boot(_:)` for the daemon's own boots (a services reboot, #1322).
+    func boot(udid: String) async throws {
+        try await provider.boot(udid: udid)
+        rederiveCapabilities(udid: udid)
         await changed()
     }
 

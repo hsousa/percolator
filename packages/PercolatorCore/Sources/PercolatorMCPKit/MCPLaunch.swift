@@ -87,6 +87,7 @@ struct UnavailableContext: ToolContext {
     func simulatorRecover(udid: String) async throws { throw ToolError(message) }
     func eraseSimulator(udid: String) async throws { throw ToolError(message) }
     func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept { throw ToolError(message) }
+    func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState { throw ToolError(message) }
     func simulatorUITree(udid: String) async throws -> SimulatorUITree { throw ToolError(message) }
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws { throw ToolError(message) }
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws { throw ToolError(message) }

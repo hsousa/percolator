@@ -440,6 +440,7 @@ extension Request {
         case .simulatorScreenshotRead(let params): params.sessionID
         case .simulatorSetTabDevice(let params): params.sessionID
         case .simulatorKeep(let params): params.sessionID
+        case .simulatorServices(let params): params.sessionID
         default: nil
         }
     }

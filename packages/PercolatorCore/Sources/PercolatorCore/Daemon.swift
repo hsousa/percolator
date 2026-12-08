@@ -127,6 +127,9 @@ public final class Daemon: Sendable {
     /// Cap and memory reclaim over the booted inventory (#1305), running while it does.
     let simulatorEviction: SimulatorEviction
     private let simulatorEvictionMonitor = Mutex<Task<Void, Never>?>(nil)
+    /// Slimmed services (#1322): the registry push, looked at with the inventory.
+    let simulatorServices: SimulatorServicesSync
+    private let simulatorServicesMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
     /// Keeps `Session.git` current for live sessions.
@@ -416,9 +419,9 @@ public final class Daemon: Sendable {
         }
         if let vmImages { await slots.onScreenRun { await vmImages.screenRan(at: $0) } }
         let simulatorOwnership = Self.makeSimulatorOwnership(registry: simRegistry, loader: loader)
-        let (booted, eviction, idle, keeper) = await Self.makeBootedSimulators(BootedSimulatorParts(
+        let pieces = await Self.makeBootedSimulators(BootedSimulatorParts(
             simctl: simulators.simctl, registry: simRegistry, service: simulators, uses: simulatorUses, store: store, slots: slots,
-            states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier))
+            states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier, manager: manager))
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
             accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
@@ -429,8 +432,8 @@ public final class Daemon: Sendable {
                 guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
                 return await pushSender.answer(params, devices: devices)
             },
-            simulatorSamples: { await booted.samples(udid: $0) },
-            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: keeper
+            simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
+            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper, simulatorServices: pieces.services
         )
         self.hostSettings = hostSettings
         self.vmImages = vmImages
@@ -439,12 +442,12 @@ public final class Daemon: Sendable {
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
         self.simulatorUses = simulatorUses
-        self.bootedSimulators = booted
+        self.bootedSimulators = pieces.booted
         self.trackBootedSimulators = trackBootedSimulators
         importSimulators = Self.makeSimulatorImport(
             from: ownEnvironment, registry: simRegistry, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
             store: store, home: paths.root)
-        (simulatorIdle, simulatorEviction) = (idle, eviction)
+        (simulatorIdle, simulatorEviction, simulatorServices) = (pieces.idle, pieces.eviction, pieces.services)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -1126,6 +1129,20 @@ public final class Daemon: Sendable {
         let eviction = simulatorEviction
         let reclaim = Task(priority: .utility) { await eviction.run() }
         simulatorEvictionMonitor.withLock { $0?.cancel(); $0 = reclaim }
+        let services = simulatorServices
+        let look = Task(priority: .utility) { await services.run() }
+        simulatorServicesMonitor.withLock { $0?.cancel(); $0 = look }
+    }
+
+    /// The checkouts of `project`: its root and its unarchived sessions' (canonical).
+    static func checkouts(of id: ProjectID, store: StateStore) async -> [String] {
+        guard let project = await store.project(id) else { return [] }
+        let sessions = await store.sessions(in: id).filter { $0.status != .archived }
+        return await BlockingIO.runToCompletion {
+            let root = URL(fileURLWithPath: project.path, isDirectory: true).canonicalized.path
+            let own = sessions.map { CheckoutEnvironment.checkout(session: $0, project: project).worktree }
+            return Array(Set([root] + own)).sorted()
+        }
     }
 
     /// Sweeps expired attachments every `AttachmentStore.sweepInterval` (the startup sweep runs in `start`).
@@ -1196,6 +1213,8 @@ public final class Daemon: Sendable {
         await bootedSimulators.stop()
         simulatorEvictionMonitor.withLock { $0?.cancel(); $0 = nil }
         await simulatorEviction.stop()
+        simulatorServicesMonitor.withLock { $0?.cancel(); $0 = nil }
+        await simulatorServices.stop()
         // Never writes after the home's lock goes.
         let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }
         await importing?.value

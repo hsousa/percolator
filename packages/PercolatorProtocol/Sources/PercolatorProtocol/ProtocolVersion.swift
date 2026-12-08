@@ -261,7 +261,9 @@ public enum ProtocolVersion {
 /// 183: `slots.simulatorScreenshot` (`SlotSimulatorParams`) -> `slotSimulatorScreenshot` (`SlotSimulatorScreenshot`);
 ///      `BootedSimulator.keptAt|nextShutdownOverCap` (optional) (#1308, ADR 0044)
 /// 184: `SimulatorFrame.screenCornerRadii` (`SimulatorCornerRadii`, optional): corners that differ (#1312)
-    public static let current = 184
+/// 185: `simulator.services` (`SimulatorServicesParams`) -> `simulatorServices` (`SimulatorServicesState`);
+///      `SimulatorDevice.servicesOff` (optional) (#1322, ADR 0045)
+    public static let current = 185
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

@@ -18,7 +18,7 @@ import PercolatorProtocol
         "simulator_list", "simulator_open", "simulator_close", "simulator_screenshot", "simulator_tap", "simulator_swipe",
         "simulator_type", "simulator_button", "simulator_ui_tree", "simulator_settings", "simulator_app",
         "simulator_fold", "simulator_rotate", "simulator_recover", "simulator_erase",
-        "simulator_keep",
+        "simulator_keep", "simulator_services",
     ]
 
     private static func context(_ devices: [SimulatorDevice] = [booted, off]) async -> FakeToolContext {
@@ -47,7 +47,8 @@ import PercolatorProtocol
             let properties = try #require(schema["properties"]?.objectValue, "\(name)")
             let required = schema["required"]?.arrayValue?.compactMap(\.stringValue) ?? []
             #expect(Set(required).isSubset(of: properties.keys), "\(name)")
-            if name.hasPrefix("simulator_"), name != "simulator_list" { #expect(properties["udid"] != nil, "\(name)") }
+            // Every simulator tool but the list and the checkout's services acts on one device.
+            if name.hasPrefix("simulator_"), name != "simulator_list", name != "simulator_services" { #expect(properties["udid"] != nil, "\(name)") }
         }
         func tool(_ name: String) throws -> JSONValue { try #require(tools.first { $0["name"] == .string(name) }) }
         #expect(try tool("simulator_settings")["inputSchema"]?["properties"]?["setting"]?["enum"]

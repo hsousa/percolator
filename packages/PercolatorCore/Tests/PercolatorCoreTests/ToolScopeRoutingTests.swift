@@ -267,7 +267,7 @@ import PercolatorProtocol
         let rig = try await Self.rig()
         defer { rig.f.temp.remove() }
         let simulatorSamples = Self.simulatorSamples(rig.mine.id, agent: nil)
-        #expect(simulatorSamples.count == 24)
+        #expect(simulatorSamples.count == 25)
         // Every simulator kind of `samples` is among them (none missed).
         let kinds = Set(Self.samples(rig).filter { $0.method.hasPrefix("simulator.") }.map(Self.kind(of:)))
         #expect(kinds == Set(simulatorSamples.map(Self.kind(of:))))
@@ -544,6 +544,7 @@ import PercolatorProtocol
             .simulatorScreenshotRead(SimulatorScreenshotReadParams(sessionID: session, udid: "UDID", id: "a", offset: 0, length: 1)),
             .simulatorEnsure(SimulatorEnsureParams(sessionID: session, type: "iPhone 17")),
             .simulatorKeep(SimulatorKeepParams(sessionID: session)),
+            .simulatorServices(SimulatorServicesParams(sessionID: session, set: ["icloud": true])),
         ]
     }
 
@@ -552,10 +553,10 @@ import PercolatorProtocol
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
         "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
-        "simulator.keep",
+        "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 192
+    static let kindCount = 193
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -759,6 +760,7 @@ import PercolatorProtocol
         case .simulatorKeep: 189
         case .slotsSimulatorKeep: 190
         case .slotsSimulatorScreenshot: 191
+        case .simulatorServices: 192
         case .sessionVisible: 142
         case .projectEmptyWorktreePool: 143
         case .diskUsage: 144

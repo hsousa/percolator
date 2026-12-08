@@ -77,6 +77,7 @@ extension PercolatorConfig: ConfigTable {
         case .host: HostConfig.schema
         case .push: PushConfig.schema
         case .uiTests: UITestsConfig.schema
+        case .simulators: SimulatorsConfig.schema
         }
     }
 }
@@ -110,6 +111,15 @@ extension PushConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         case .relays, .awayAfterMinutes, .lockCountsAsAway: .value
+        }
+    }
+}
+
+extension SimulatorsConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        // Service ids, checked by `ConfigLoader` (an unknown one is reported as such, not as an unknown key).
+        case .services: .userKeyed
         }
     }
 }

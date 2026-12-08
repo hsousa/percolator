@@ -1,0 +1,1 @@
+NEW: Simulators that agents create run slimmed by default: background services such as iCloud, Siri and HealthKit stay off to save memory. A project can keep one on with simulators.services in .percolator.json, or ask an agent to use simulator_services. (#1322)

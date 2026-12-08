@@ -32,6 +32,13 @@ struct SimulatorOwnership: Sendable {
         return Set((list?.sims ?? []).filter { $0.worktree == worktree }.map(\.udid))
     }
 
+    /// The entries registered to `worktree` exactly, by udid; empty when the registry can't be read.
+    func entries(of worktree: String) async -> [String: SlotsSimList.Sim] {
+        let list = await registry.list(inside: worktree, registryOnly: true)
+        let own = (list?.sims ?? []).filter { $0.worktree == worktree }
+        return Dictionary(own.map { ($0.udid, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The UDID of `checkout`'s private simulator of device type `type` (nil = the default), found or created and
     /// registered by `xcslot sim ensure --private` under its name locks. Failures are `simulatorUnavailable`. xcslot
     /// registers what it creates itself, so a cancelled caller never leaves an unregistered simulator.

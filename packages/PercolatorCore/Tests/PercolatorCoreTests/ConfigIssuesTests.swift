@@ -183,7 +183,8 @@ import Testing
         browser: BrowserConfig(),
         host: HostConfig(name: "Studio"),
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
-        uiTests: UITestsConfig(vm: false, screen: false)
+        uiTests: UITestsConfig(vm: false, screen: false),
+        simulators: SimulatorsConfig(services: ["icloud": true])
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

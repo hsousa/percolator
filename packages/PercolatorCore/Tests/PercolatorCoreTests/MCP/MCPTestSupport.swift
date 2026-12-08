@@ -403,6 +403,7 @@ actor FakeToolContext: ToolContext {
         case fold(String, Double)
         case rotate(String, SimulatorRotateDirection?, SimulatorOrientation?), recover(String), erase(String)
         case keep(String?, Int?)
+        case services([String: Bool], [String])
         case ensure(String?)
     }
 
@@ -537,6 +538,14 @@ actor FakeToolContext: ToolContext {
     func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept {
         try record(.keep(udid, minutes))
         return kept
+    }
+
+    /// What `simulatorServices` answers.
+    var servicesState = SimulatorServicesState(services: [])
+    func setServicesState(_ state: SimulatorServicesState) { servicesState = state }
+    func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState {
+        try record(.services(set, unset))
+        return servicesState
     }
 }
 

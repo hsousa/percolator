@@ -29,6 +29,9 @@ enum SimRegistryRequest: Sendable, Equatable {
     case importing(from: String, inside: [String])
     /// `xcslot derived-data delete --gone` (#1221): the DerivedData xcslot recorded for checkouts that are gone.
     case deleteGoneDerivedData
+    /// `sim services` (#1322, ADR 0045): a registered simulator's off-list; `overrides` set it first (`[:]` = the built-in
+    /// defaults), nil only reads it (a shut-down private one's `disabled.plist` is written either way).
+    case services(udid: String, overrides: [String: Bool]?)
 
     /// The whole argv after the binary.
     var command: [String] {
@@ -54,6 +57,14 @@ enum SimRegistryRequest: Sendable, Equatable {
             return arguments + shutdown.flatMap { ["--shutdown", $0] }
         case .importing(let from, let inside): return ["import"] + api + ["--from", from] + inside.flatMap { ["--inside", $0] }
         case .deleteGoneDerivedData: return []
+        case .services(let udid, let overrides):
+            var arguments = ["services", udid] + api
+            guard let overrides else { return arguments }
+            guard !overrides.isEmpty else { return arguments + ["--defaults"] }
+            let off = overrides.filter { !$0.value }.keys.sorted(), keep = overrides.filter(\.value).keys.sorted()
+            if !off.isEmpty { arguments += ["--off", off.joined(separator: ",")] }
+            if !keep.isEmpty { arguments += ["--keep", keep.joined(separator: ",")] }
+            return arguments
         }
     }
 
@@ -65,6 +76,7 @@ enum SimRegistryRequest: Sendable, Equatable {
         case .delete, .expire: SlotsSimChanges.kind
         case .importing: SlotsSimImported.kind
         case .deleteGoneDerivedData: SlotsDerivedDataChanges.kind
+        case .services: SlotsSimServicesState.kind
         }
     }
 }

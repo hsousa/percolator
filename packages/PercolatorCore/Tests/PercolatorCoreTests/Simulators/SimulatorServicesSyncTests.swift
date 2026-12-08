@@ -1,0 +1,316 @@
+import Foundation
+import PercolatorProtocol
+import SlotsClient
+import Synchronization
+import Testing
+@testable import PercolatorCore
+
+private let deviceA = "AAAAAAAA-0000-4000-8000-00000000000A"
+private let deviceB = "BBBBBBBB-0000-4000-8000-00000000000B"
+
+/// Booted devices that follow `boot`/`shutdown` (the service's) and xcslot's power-off (`FakeSimRegistry.onShutdown`).
+private final class BootSimctl: SimctlRunning, Sendable {
+    private let state: Mutex<(booted: Set<String>, commands: [[String]])>
+
+    init(booted: Set<String>) { state = Mutex((booted, [])) }
+
+    var commands: [[String]] { state.withLock { $0.commands } }
+    var boots: [String] { commands.filter { $0.first == "boot" }.map { $0[1] } }
+    func isBooted(_ udid: String) -> Bool { state.withLock { $0.booted.contains(udid) } }
+    func shutDown(_ udid: String) { _ = state.withLock { $0.booted.remove(udid) } }
+
+    func run(_ arguments: [String]) async throws -> Data {
+        state.withLock { $0.commands.append(arguments) }
+        switch arguments.first {
+        case "boot":
+            state.withLock { _ = $0.booted.insert(arguments[1]) }
+            return Data()
+        case "shutdown":
+            shutDown(arguments[1])
+            return Data()
+        case "bootstatus":
+            return Data()
+        default:
+            let entries = state.withLock { state in
+                [deviceA, deviceB].map { #"{"udid":"\#($0)","name":"n","state":"\#(state.booted.contains($0) ? "Booted" : "Shutdown")","isAvailable":true}"# }
+            }
+            return Data(#"{"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-27-0":[\#(entries.joined(separator: ","))]}}"#.utf8)
+        }
+    }
+}
+
+/// Each checkout's settings, as the daemon would read them.
+private final class Checkouts: Sendable {
+    let value: Mutex<[String: SimulatorServiceSettings]>
+
+    init(_ initial: [String: SimulatorServiceSettings]) { value = Mutex(initial) }
+
+    func withLock<T>(_ body: (inout [String: SimulatorServiceSettings]) -> T) -> T { value.withLock { body(&$0) } }
+}
+
+/// The registry push (#1322, ADR 0045): a checkout's resolved services reach its private simulators' registry entries; a
+/// booted one whose set changed reboots only once nothing uses it.
+@Suite(.timeLimit(.minutes(1))) struct SimulatorServicesSyncTests {
+    private struct Rig {
+        let temp: TempDir
+        let simctl: BootSimctl
+        let sims: FakeSimRegistry
+        let service: SimulatorService
+        let reboots: SimulatorServicesReboot
+        let sync: SimulatorServicesSync
+        let settings: Checkouts
+        let clock: ManualClock
+        var worktree: String { temp.url.path }
+
+        func set(_ overrides: [String: Bool], for worktree: String? = nil) {
+            settings.withLock { $0[worktree ?? self.worktree] = SimulatorServiceSettings(overrides: overrides) }
+        }
+
+        func entry(_ udid: String) -> SlotsSimList.Sim? { sims.sims.first { $0.udid == udid } }
+
+        /// The `sim services` calls that set a list.
+        var sets: [(String, [String: Bool])] {
+            sims.requests.compactMap { request in
+                if case .services(let udid, let overrides?) = request { return (udid, overrides) }
+                return nil
+            }
+        }
+
+        func device(_ udid: String, reason: BootedSimulatorReason) -> BootedSimulator {
+            BootedSimulator(udid: udid, name: "n", outside: false, reason: reason)
+        }
+
+        func look(_ list: [BootedSimulator]) async {
+            await reboots.observe(list)
+            await reboots.settled()
+        }
+    }
+
+    private static func run(booted: Set<String> = [], _ body: (Rig) async throws -> Void) async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let simctl = BootSimctl(booted: booted)
+        let worktree = temp.url.path
+        let sims = FakeSimRegistry([
+            FakeSimRegistry.sim(deviceA, worktree: worktree, name: "ptr-p-a", servicesOff: SlotsSimServices.defaultOff),
+            // Not private: never slimmed (xcslot lists no off-list for it).
+            FakeSimRegistry.sim(deviceB, worktree: worktree, name: "mine"),
+        ])
+        sims.update { state in
+            state.liveState = { simctl.isBooted($0) ? "Booted" : "Shutdown" }
+            state.onShutdown = { udid in
+                simctl.shutDown(udid)
+                return true
+            }
+        }
+        let usesRoot = temp.url.appending(path: "simulators", directoryHint: .isDirectory)
+        let uses = SimulatorUses()
+        uses.use(root: usesRoot)
+        let service = SimulatorService(simctl: simctl, workerFactory: { _ in StubWorker() }, attachments: RecordingAttacher(), warmGrace: .zero)
+        await service.setUses(uses)
+        let reboots = SimulatorServicesReboot(
+            shutdown: OwnedSimulatorShutdown(service: service, registry: sims, uses: uses), registry: sims,
+            boot: { try await service.boot(udid: $0) })
+        let settings = Checkouts([worktree: SimulatorServiceSettings()])
+        let clock = ManualClock()
+        let sync = SimulatorServicesSync(registry: sims, reboots: reboots, clock: clock) { worktree in
+            settings.withLock { $0[worktree] }
+        }
+        let rig = Rig(
+            temp: temp, simctl: simctl, sims: sims, service: service, reboots: reboots, sync: sync, settings: settings, clock: clock)
+        do { try await body(rig) } catch {
+            await reboots.stop()
+            await service.shutdownAll()
+            throw error
+        }
+        await reboots.stop()
+        await service.shutdownAll()
+    }
+
+    // MARK: Push
+
+    @Test func aKeptServiceReachesThePrivateEntryAndRemovingItTurnsItOffAgain() async throws {
+        try await Self.run { rig in
+            rig.set(["icloud": true])
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(rig.sets.map(\.0) == [deviceA])
+            #expect(rig.sets.first?.1 == ["icloud": true])
+            let off = try #require(rig.entry(deviceA)?.servicesOff)
+            #expect(!off.contains("icloud") && !off.contains("icloud.cloudkit"))
+            #expect(devices.map(\.udid) == [deviceA])
+            // Shut down: its next boot applies it, no reboot.
+            #expect(devices.first?.booted == false)
+            #expect(devices.first?.rebootPending == false)
+            #expect(await !rig.reboots.isPending(deviceA))
+            // The non-private one is never set.
+            #expect(rig.entry(deviceB)?.servicesOff == nil)
+
+            rig.set([:])
+            await rig.sync.sync(worktree: rig.worktree)
+            #expect(rig.sets.last?.1 == [:])
+            #expect(rig.entry(deviceA)?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
+    @Test func anEntryAlreadyRightIsOnlyRead() async throws {
+        try await Self.run { rig in
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(rig.sets.isEmpty)
+            #expect(rig.sims.requests.contains(.services(udid: deviceA, overrides: nil)))
+            #expect(devices.first?.off == SlotsSimServices.defaultOff)
+        }
+    }
+
+    @Test func driftComesBackFromXcslot() async throws {
+        try await Self.run { rig in
+            rig.sims.update { $0.serviceDrift = [deviceA: ["com.apple.chronod"]] }
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(devices.first?.unknownLabels == ["com.apple.chronod"])
+        }
+    }
+
+    @Test func aFailedSetIsKeptOutOfTheRebootsAndTheOthersGoOn() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.sims.update { $0.servicesFailing = [deviceA] }
+            rig.set(["icloud": true])
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(devices.first?.rebootPending == false)
+            #expect(rig.entry(deviceA)?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
+    @Test func anUnknownCheckoutIsLeftAlone() async throws {
+        try await Self.run { rig in
+            rig.settings.withLock { $0 = [:] }
+            #expect(await rig.sync.sync(worktree: rig.worktree).isEmpty)
+            await rig.sync.syncAll()
+            #expect(!rig.sims.requests.contains { if case .services = $0 { true } else { false } })
+        }
+    }
+
+    /// A device a run created (`sim ensure --private`) gets the checkout's set at the next look.
+    @Test func theNextLookSetsADeviceCreatedSince() async throws {
+        try await Self.run { rig in
+            rig.set(["siri": true])
+            let loop = Task { await rig.sync.run() }
+            defer { loop.cancel() }
+            #expect(await waitFor { rig.entry(deviceA)?.servicesOff?.contains("siri") == false })
+            await rig.clock.waitForSleepers()
+            let created = "CCCCCCCC-0000-4000-8000-00000000000C"
+            rig.sims.update { $0.sims.append(FakeSimRegistry.sim(created, worktree: rig.worktree, name: "ptr-p-c", servicesOff: SlotsSimServices.defaultOff)) }
+            #expect(await staysFalse(for: .milliseconds(100)) { rig.entry(created)?.servicesOff?.contains("siri") == false })
+            rig.clock.advance(by: SimulatorServicesSync.interval)
+            #expect(await waitFor { rig.entry(created)?.servicesOff?.contains("siri") == false })
+        }
+    }
+
+    @Test func aLookPushesOnlyStaleCheckouts() async throws {
+        try await Self.run { rig in
+            await rig.sync.syncAll()
+            #expect(!rig.sims.requests.contains { if case .services = $0 { true } else { false } })
+            rig.set(["icloud": true])
+            await rig.sync.syncAll()
+            #expect(rig.sets.map(\.0) == [deviceA])
+        }
+    }
+
+    // MARK: Reboot when free
+
+    @Test func aBootedDeviceRebootsOnlyOnceNothingUsesIt() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud": true])
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(devices.first?.booted == true)
+            #expect(devices.first?.rebootPending == true)
+            // Leased by a test run, held by an agent, streamed, pinned: never.
+            for reason in [BootedSimulatorReason.test, .agent, .live, .held, .kept] {
+                await rig.look([rig.device(deviceA, reason: reason)])
+                #expect(rig.simctl.isBooted(deviceA))
+            }
+            #expect(!rig.sims.requests.contains { if case .expire = $0 { true } else { false } })
+            #expect(await rig.reboots.isPending(deviceA))
+            // Released: shut down through xcslot, its file written, booted again.
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.sims.requests.contains(.expire(prefix: nil, delete: .none, shutdown: [deviceA])))
+            #expect(rig.simctl.boots == [deviceA])
+            #expect(rig.simctl.isBooted(deviceA))
+            #expect(await !rig.reboots.isPending(deviceA))
+            let requests = rig.sims.requests
+            let powerOff = try #require(requests.firstIndex(of: .expire(prefix: nil, delete: .none, shutdown: [deviceA])))
+            #expect(requests[powerOff...].contains(.services(udid: deviceA, overrides: nil)))
+            // Once only.
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// A device still booting (or whose state xcslot couldn't read) gets no file from xcslot: it waits for a reboot too.
+    @Test(arguments: ["Booting", nil] as [String?])
+    func aDeviceNotShutDownIsMarked(state: String?) async throws {
+        try await Self.run { rig in
+            rig.sims.update { $0.liveState = { _ in state } }
+            rig.set(["icloud": true])
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            #expect(devices.first?.rebootPending == true)
+            #expect(await rig.reboots.isPending(deviceA))
+        }
+    }
+
+    @Test func nothingReachesXcslotAfterStop() async throws {
+        try await Self.run { rig in
+            rig.set(["icloud": true])
+            await rig.sync.stop()
+            let before = rig.sims.requests.count
+            await rig.sync.syncAll()
+            #expect(await rig.sync.sync(worktree: rig.worktree).isEmpty)
+            #expect(rig.sims.requests.count == before)
+            #expect(rig.entry(deviceA)?.servicesOff == SlotsSimServices.defaultOff)
+        }
+    }
+
+    /// xcslot failing to write the file after the power-off still boots the device again (never left down).
+    @Test func aFailedWriteAfterThePowerOffStillBootsItAgain() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud": true])
+            _ = await rig.sync.sync(worktree: rig.worktree)
+            rig.sims.update { $0.servicesFailing = [deviceA] }
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots == [deviceA])
+            #expect(rig.simctl.isBooted(deviceA))
+            #expect(await !rig.reboots.isPending(deviceA))
+        }
+    }
+
+    @Test func anOutsideDeviceIsNeverRebooted() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            await rig.reboots.mark(deviceA)
+            await rig.look([BootedSimulator(udid: deviceA, name: "n", outside: true, reason: .outside)])
+            #expect(rig.simctl.boots.isEmpty)
+            #expect(rig.simctl.isBooted(deviceA))
+        }
+    }
+
+    @Test func aDeviceThatWentDownNeedsNoReboot() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud": true])
+            await rig.sync.sync(worktree: rig.worktree)
+            #expect(await rig.reboots.isPending(deviceA))
+            // Not in the inventory's list: shut down meanwhile; its next boot applies the set.
+            await rig.look([])
+            #expect(await !rig.reboots.isPending(deviceA))
+            #expect(rig.simctl.boots.isEmpty)
+        }
+    }
+
+    @Test func aHoldTakenSinceTheLookKeepsItUp() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            await rig.reboots.mark(deviceA)
+            let params = SimulatorDeviceParams(sessionID: SessionID(host: HostID(rawValue: "h"), local: "s"), udid: deviceA)
+            _ = try await rig.service.attach(params, holder: UUID(), wantsRing: false, startsRing: false)
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.isBooted(deviceA))
+            #expect(rig.simctl.boots.isEmpty)
+            #expect(await rig.reboots.isPending(deviceA))
+        }
+    }
+}

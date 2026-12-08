@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Targeted text edits of a JSON5 config file (`.percolator.json`, `.percolator.local.json`): set, insert or remove one
 /// key path, keeping comments, key order, indentation and every byte it doesn't touch. A file that doesn't parse is
@@ -86,6 +87,16 @@ struct ConfigFileEditor: Sendable {
     /// that depends on what the file holds (#750: `worktrees.reuse` as a bool) sees the text it edits.
     static func apply(
         file: URL, newFileMode: Int? = nil, plan: (String) -> [(keyPath: [String], value: JSONValue?)]
+    ) throws(EditError) {
+        // One read-edit-rename at a time in this process: two writers of one file (`project.updateSetting`,
+        // `simulator.services`) never lose each other's edit.
+        try writes.withLock { _ throws(EditError) in try unlockedApply(file: file, newFileMode: newFileMode, plan: plan) }
+    }
+
+    private static let writes = Mutex(())
+
+    private static func unlockedApply(
+        file: URL, newFileMode: Int?, plan: (String) -> [(keyPath: [String], value: JSONValue?)]
     ) throws(EditError) {
         let name = file.lastPathComponent
         let target = file

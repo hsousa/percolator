@@ -21,7 +21,71 @@ enum SimulatorFormat {
         let name = sanitized(device.name, max: maxLabelLength)
         let runtime = sanitized(device.runtime, max: maxRoleLength)
         let owned = device.ownedBySession == true ? (current ? " (this session, current)" : " (this session)") : ""
-        return "\(sanitized(device.udid, max: maxRoleLength * 2)) \(name) (\(runtime)) \(device.state.rawValue)\(owned)"
+        return "\(sanitized(device.udid, max: maxRoleLength * 2)) \(name) (\(runtime)) \(device.state.rawValue)\(owned)\(slimmed(device))"
+    }
+
+    /// What xcslot's note names (`SlotsSimServices.offNames`, from the ids alone): the off groups, then the off subgroups
+    /// (`<group>.<name>`) of groups left on, in the given order.
+    static func offNames(_ off: [String]) -> [String] {
+        let groups = Set(off.filter { !$0.contains(".") })
+        return off.filter { id in
+            guard let dot = id.firstIndex(of: ".") else { return true }
+            return !groups.contains(String(id[..<dot]))
+        }
+    }
+
+    /// ` slimmed (n groups off)` on a private simulator with services off (ADR 0045, #1322).
+    static func slimmed(_ device: SimulatorDevice) -> String {
+        guard let off = device.servicesOff else { return "" }
+        let count = offNames(off).count
+        guard count > 0 else { return "" }
+        return " slimmed (\(count) group\(count == 1 ? "" : "s") off)"
+    }
+
+    /// `simulator_services`' answer: one line per service (`<id> on|off (<layer>) <name>: <effect>`), then suggestions,
+    /// what changed and when it applies.
+    static func services(_ state: SimulatorServicesState) -> String {
+        var lines = ["Simulator services of this session's own simulators (off = not running on its private simulators):"]
+        for service in state.services {
+            var line = "\(service.id) \(service.running ? "on" : "off") (\(sourceName(service.source))) \(service.name): \(service.effect)"
+            if let memory = service.memoryMB { line += " Off saves about \(memory) MB." }
+            if let missing = service.notInRuntime, !missing.isEmpty {
+                line += " Not in this runtime: \(missing.prefix(5).joined(separator: ", "))\(missing.count > 5 ? ", …" : "")."
+            }
+            lines.append(line)
+        }
+        if !state.suggestions.isEmpty {
+            lines.append("The checkout's entitlements suggest keeping (suggestions only; pass them to keep):")
+            for suggestion in state.suggestions {
+                lines.append("  \(suggestion.id): \(suggestion.entitlement) in \(sanitized(suggestion.file, max: 200))")
+            }
+        }
+        if let written = state.written {
+            lines.append("Wrote simulators.services in \(sanitized(written, max: 400)) (commit it to share it).")
+            let changed = Set(state.changed)
+            let now = state.services.filter { changed.contains($0.id) }.map { "\($0.id) \($0.running ? "on" : "off")" }
+            lines.append(now.isEmpty ? "No service changed state." : "Changed: \(now.joined(separator: ", ")).")
+        }
+        if state.devices.isEmpty {
+            lines.append("This session has no private simulator yet: simulator_open creates one with these services.")
+        } else {
+            for device in state.devices {
+                let when = device.rebootPending
+                    ? "booted with the old set: reboots to apply as soon as nothing uses it (no test, hold or stream)"
+                    : device.booted ? "booted with this set" : "shut down: applies at its next boot"
+                lines.append("\(sanitized(device.udid, max: maxRoleLength * 2)) \(sanitized(device.name, max: maxLabelLength)): \(when)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func sourceName(_ source: SimulatorServicesState.Source) -> String {
+        switch source {
+        case .builtIn: "default"
+        case .global: "global config"
+        case .shared: ".percolator.json"
+        case .local: ".percolator.local.json"
+        }
     }
 
     /// Header (screen size, element count), a coordinate hint, an untrusted-text line, then `role "label" value="…" tap=(x,y) frame=(x,y,w,h)` per

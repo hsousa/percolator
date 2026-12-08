@@ -1,6 +1,6 @@
 import Foundation
 import PercolatorProtocol
-
+import SlotsClient
 
 /// A pattern in the prompt that names an outside thing (a ticket, a PR). `pattern` needs an `(?<id>…)` group. `resolve`
 /// is an argv run by the daemon to fetch the thing's text; from a repo layer it is trust-gated like a terminal command.
@@ -447,6 +447,33 @@ public struct UITestsConfig: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey, CaseIterable { case vm, screen }
 }
 
+/// `simulators` (ADR 0045, #1322): `services` maps a service group or subgroup id (`SlotsSimServices`) to `true` (keep
+/// running) or `false` (turn off) on the checkout's private simulators; unset = the built-in default. Merged per id over
+/// every layer; not trust-gated. An unknown id or a value that isn't a bool is dropped (`ConfigLoader` reports it).
+public struct SimulatorsConfig: Codable, Sendable, Equatable {
+    public var services: [String: Bool]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case services }
+
+    public init(services: [String: Bool]? = nil) { self.services = services }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        guard let entries = try? container?.decodeIfPresent([String: LenientBool].self, forKey: .services) else {
+            services = nil
+            return
+        }
+        services = entries.compactMapValues(\.value).filter { SlotsSimServices.isKnown($0.key) }
+    }
+
+    /// A map value that may not be a bool (nil then).
+    struct LenientBool: Decodable {
+        var value: Bool?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Bool.self) }
+    }
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -468,10 +495,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var push: PushConfig?
     /// Read by xcslot's shims, not the daemon (#1043, #1011): known here so it is no "Unknown key".
     public var uiTests: UITestsConfig?
+    public var simulators: SimulatorsConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
-            push, uiTests
+            push, uiTests, simulators
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -633,7 +661,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 relays: overlay.push?.relays ?? push?.relays,
                 awayAfterMinutes: overlay.push?.awayAfterMinutes ?? push?.awayAfterMinutes,
                 lockCountsAsAway: overlay.push?.lockCountsAsAway ?? push?.lockCountsAsAway
-            )
+            ),
+            simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
+                services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new })
         )
     }
 }

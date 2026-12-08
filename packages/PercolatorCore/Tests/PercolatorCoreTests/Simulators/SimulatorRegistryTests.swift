@@ -69,6 +69,24 @@ import Testing
         #expect((try? missing.get()) == nil)
     }
 
+    /// `sim services` (#1322): a read, an override set and `--defaults` are argv the bundled xcslot parses and stores.
+    @Test func theBundledXcslotStoresAndResetsAPrivateSimulatorsServices() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let registry = try fakeRegistry(temp)
+        let worktree = temp.url.appending(path: "wt", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        _ = try await registry.call(.ensurePrivate(type: "iPhone 17", label: "app", worktree: worktree.path), as: SlotsSimEnsured.self).get()
+
+        let read = try await registry.call(.services(udid: "NEW-UDID", overrides: nil), as: SlotsSimServicesState.self).get()
+        #expect(read.isDefault && read.slimmed && read.off == SlotsSimServices.defaultOff)
+        let overrides = ["icloud": true, "safari": false, "siri": true]
+        let set = try await registry.call(.services(udid: "NEW-UDID", overrides: overrides), as: SlotsSimServicesState.self).get()
+        #expect(!set.isDefault && set.off == SlotsSimServices.offList(overrides: overrides))
+        let reset = try await registry.call(.services(udid: "NEW-UDID", overrides: [:]), as: SlotsSimServicesState.self).get()
+        #expect(reset.isDefault && reset.off == SlotsSimServices.defaultOff)
+    }
+
     @Test func withoutAnXcslotNothingIsKnown() async {
         let registry = XcslotSimRegistry(binary: nil, environment: { [:] })
         #expect(await registry.run(.delete(.gone), environment: [:]) == nil)

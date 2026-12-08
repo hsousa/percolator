@@ -33,6 +33,11 @@ A udid the agent names is looked up AFTER the call succeeded (one `simulator.lis
 - Screenshot, ui tree, taps and swipes share one coordinate space (#1255, see AGENTS.md). Refusal exactly "no frontmost app" -> `noFrontmostApp` advice (a fresh device answers it ~15 s after Booted).
 - `SimulatorGesture.perform` sends a best-effort `[up]` on any error/cancel.
 
+## simulator_services (#1322)
+
+- `keep`/`off`/`default`: arrays of ids (`[a-z.]`, <= 64 B, each id once across the three), checked locally; the daemon refuses unknown ids (`invalidRequest`, nothing written). No device argument: the session's checkout. A change writes the checkout's `.percolator.json` and is never resent (a lost answer = check with a plain `simulator_services`); a read resends.
+- Answer: one line per service (`<id> on|off (<layer>) <name>: <effect>`, memory, drift), entitlement suggestions, what changed, then per private device when it applies.
+
 ## DaemonSession
 
 - `openSimulator`: boot unless Booted/Booting, poll every `bootPoll` 500 ms <= `bootWait` 45 s (under Codex's 60 s tool timeout, which ignores cancellation; an ensure before it spends from the same budget, `bootBudget`); `shutdownPolls` 2 consecutive Shutdown -> error; then hold + `simulator.openTab`.

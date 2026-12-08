@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorProtocol
+import SlotsClient
 
 /// Maps one request to one response without throwing. `DaemonServer` depends on this, not the concrete handler.
 public protocol RequestHandling: Sendable {
@@ -78,6 +79,8 @@ public struct RequestHandler: RequestHandling {
     /// Nil: simulators aren't available (tests that build a bare handler).
     let simulators: SimulatorService?
     let simulatorOwnership: SimulatorOwnership?
+    /// Slimmed simulator services (#1322): `simulator.services`, the push at `simulator.ensure` and after host settings.
+    let simulatorServices: SimulatorServicesSync?
     /// Video lane stream id for a `simulator.attach` from (connection, udid, session): `Daemon` passes
     /// `SimulatorLanes.allocateStreamID`; the default (bare test handlers) is a fixed video stream id.
     let simulatorStreamID: @Sendable (UUID, String, SessionID) async -> UInt32
@@ -113,7 +116,7 @@ public struct RequestHandler: RequestHandling {
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
-        simulatorKeeper: SimulatorKeeper? = nil
+        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil
     ) {
         self.simulatorShutdown = simulatorShutdown
         self.simulatorKeeper = simulatorKeeper
@@ -139,6 +142,7 @@ public struct RequestHandler: RequestHandling {
         self.fullDiskAccess = fullDiskAccess
         self.simulators = simulators
         self.simulatorOwnership = simulatorOwnership
+        self.simulatorServices = simulatorServices
         self.simulatorStreamID = simulatorStreamID
         self.hostSettings = hostSettings
         self.browser = browser
@@ -295,7 +299,7 @@ public struct RequestHandler: RequestHandling {
             case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorControl,
                 .simulatorInput, .simulatorScreenshot, .simulatorScreenshotRead, .simulatorRecover, .simulatorButton, .simulatorRotate,
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
-                .simulatorKeep:
+                .simulatorKeep, .simulatorServices:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
             case .simulatorOpenTab, .simulatorSetTabDevice:
                 return try await handleSimulatorTab(request)
@@ -372,7 +376,10 @@ public struct RequestHandler: RequestHandling {
                 await agents.recordSlashCommandUse(params.name, provider: params.provider)
                 return .accepted
             case .hostSetSetting(let params):
-                return try await setHostSetting(params)
+                let answer = try await setHostSetting(params)
+                // The global layer may have moved simulators' services (#1322); never waited on.
+                if let simulatorServices { Task { await simulatorServices.syncAll() } }
+                return answer
             case .hostSetUserShims(let params):
                 guard let hostSettings else { return .failure(ProtocolError(code: .invalidRequest, message: "Host settings aren't available")) }
                 try await hostSettings.setUserShims(installed: params.installed)
@@ -629,7 +636,7 @@ public struct RequestHandler: RequestHandling {
         switch request {
         case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
              .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorRotate, .simulatorRecover,
-             .simulatorOpenTab, .simulatorFrameImage, .simulatorEnsure:
+             .simulatorOpenTab, .simulatorFrameImage, .simulatorEnsure, .simulatorServices:
             return true
         case .simulatorErase(let params):
             guard let simulatorOwnership, let checkout = await simulatorCheckout(scope.sessionID) else { return false }
@@ -698,6 +705,7 @@ public struct RequestHandler: RequestHandling {
             return .simulatorKept(try await simulatorKeeper.keep(params, validator: simulators.validator))
         case .simulatorList(let target): return .simulators(await markingOwned(try await simulators.list(), session: target.sessionID))
         case .simulatorEnsure(let params): return try await ensureSimulator(params, in: simulators)
+        case .simulatorServices(let params): return .simulatorServices(try await simulatorServicesState(params))
         case .simulatorBoot(let params): try await simulators.boot(params)
         case .simulatorShutdown(let params): try await simulators.shutdown(params)
         case .simulatorAttach(let params):
@@ -739,13 +747,16 @@ public struct RequestHandler: RequestHandling {
         return .accepted
     }
 
-    /// `devices` with `ownedBySession` set on those registered to `session`'s checkout.
+    /// `devices` with `ownedBySession` set on those registered to `session`'s checkout, and a private one's `servicesOff`.
     private func markingOwned(_ devices: [SimulatorDevice], session: SessionID) async -> [SimulatorDevice] {
         guard let simulatorOwnership, let checkout = await simulatorCheckout(session) else { return devices }
-        let owned = await simulatorOwnership.udids(of: checkout.worktree)
+        let owned = await simulatorOwnership.entries(of: checkout.worktree)
         return devices.map { device in
             var device = device
-            if owned.contains(device.udid) { device.ownedBySession = true }
+            if let entry = owned[device.udid] {
+                device.ownedBySession = true
+                device.servicesOff = entry.servicesOff
+            }
             return device
         }
     }
@@ -763,11 +774,17 @@ public struct RequestHandler: RequestHandling {
         }
         var checkout = CheckoutEnvironment.checkout(session: session, project: project)
         checkout.developerDir = await manager.developerDir(session: session, project: project)
-        return .simulatorDevice(try await simulators.ensure(type: params.type, checkout: checkout, ownership: simulatorOwnership))
+        var device = try await simulators.ensure(type: params.type, checkout: checkout, ownership: simulatorOwnership)
+        // Before anything boots it: the checkout's services in its registry entry, so xcslot writes them first (#1322).
+        if let simulatorServices {
+            let synced = await simulatorServices.sync(worktree: checkout.worktree)
+            device.servicesOff = synced.first { $0.udid == device.udid }?.off
+        }
+        return .simulatorDevice(device)
     }
 
     /// nil for an unknown or archived session.
-    private func simulatorCheckout(_ id: SessionID) async -> SimulatorOwnership.Checkout? {
+    func simulatorCheckout(_ id: SessionID) async -> SimulatorOwnership.Checkout? {
         guard let session = await store.session(id), session.status != .archived,
               let project = await store.project(session.projectID) else { return nil }
         return CheckoutEnvironment.checkout(session: session, project: project)

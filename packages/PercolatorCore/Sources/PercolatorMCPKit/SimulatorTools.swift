@@ -9,7 +9,7 @@ import PercolatorProtocol
 /// #1017), never another session's; with the host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
-        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase, keep,
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase, keep, services,
     ]
 
     static let maxTextLength = 1000
@@ -469,6 +469,50 @@ public enum SimulatorTools {
         guard !kept.devices.isEmpty else { return ToolResult(text: "No simulator was kept: none of this session's is booted.") }
         let lines = kept.devices.map { "Kept \($0.udid) booted until \($0.keptUntil.ISO8601Format())." }
         return ToolResult(text: lines.joined(separator: "\n"))
+    }
+
+    static let services = ToolDefinition(
+        name: "simulator_services",
+        description: """
+            List or change which iOS background services this session's own simulators run without. Percolator's private \
+            simulators run slimmed: groups of services (iCloud, Siri, HealthKit, widgets, ...) are off by default to save \
+            memory, so a test of a feature that needs one fails until the project keeps it on. Without arguments it lists \
+            every group and subgroup (<group>.<name>) with on/off, the config layer that decided it, what stops working \
+            while it is off, and services the project's entitlements suggest keeping. keep / off / default take service \
+            ids: keep = keep running, off = turn off, default = back to the built-in default; they are written to the \
+            checkout's shared .percolator.json (simulators.services; commit it to share it). The answer says what changed \
+            and when it applies: a shut-down simulator at its next boot, a booted one by a reboot as soon as nothing uses it.
+            """,
+        inputSchema: schema([
+            "keep": serviceIDsProperty("Service ids to keep running (such as icloud or icloud.cloudkit)."),
+            "off": serviceIDsProperty("Service ids to turn off."),
+            "default": serviceIDsProperty("Service ids to set back to the built-in default (removed from .percolator.json)."),
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["keep", "off", "default"])
+        var seen: Set<String> = []
+        func ids(_ name: String) throws -> [String] {
+            let list = try args.optionalStrings(name) ?? []
+            for id in list {
+                guard !id.isEmpty, id.utf8.count <= maxServiceIDLength,
+                      id.utf8.allSatisfy({ (0x61...0x7A).contains($0) || $0 == UInt8(ascii: ".") }) else {
+                    throw ToolError("\(name) must list service ids from simulator_services, such as icloud or icloud.cloudkit")
+                }
+                guard seen.insert(id).inserted else { throw ToolError("\(id) is named twice: pass each service id once") }
+            }
+            return list
+        }
+        var set: [String: Bool] = [:]
+        for id in try ids("keep") { set[id] = true }
+        for id in try ids("off") { set[id] = false }
+        let unset = try ids("default")
+        return ToolResult(text: SimulatorFormat.services(try await context.simulatorServices(set: set, unset: unset)))
+    }
+
+    static let maxServiceIDLength = 64
+
+    static func serviceIDsProperty(_ description: String) -> JSONValue {
+        .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string(description)])
     }
 
     // MARK: device resolution

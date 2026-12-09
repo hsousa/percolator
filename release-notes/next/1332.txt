@@ -1,0 +1,2 @@
+FIXED ios: Long-pressing a message lifts only the message, not its whole row. (#1332)
+INTERNAL mac: Shared transcript placement gains the long-press lift geometry. (#1332)

@@ -40,6 +40,29 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         }
     }
 
+    // MARK: Long-press lift
+
+    /// A queued prompt lifts its bubble alone: not the row, nor its caption.
+    @Test func aPromptLiftsOnlyItsBubble() throws {
+        let queued = PromptLayout.queued(QueuedPrompt(id: "q", text: "later", queuedAt: .distantPast), paused: false, rowID: "queued-q",
+                                         version: 1, context: Self.context)
+        let bubble = try #require(Self.bubbles(queued).first)
+        let x = TranscriptRowPainter.contentX(width: 748)
+        let lifts = TranscriptCellPlacement.lift(queued, expansion: [:], width: 748)
+        #expect(lifts == [.init(rect: bubble.offsetBy(dx: x, dy: 0), radius: Metrics.cornerRadius)])
+    }
+
+    /// A row without a bubble lifts its content with a margin, never its insets or action strip.
+    @Test func aReplyLiftsItsContentWithoutTheActionStrip() throws {
+        var context = Self.context
+        context.nested = true
+        let row = try Self.layout(Self.prompt("plain"), context: context)
+        let lift = try #require(TranscriptCellPlacement.lift(row, expansion: [:], width: 748).first)
+        let margin = Double(Spacing.s)
+        #expect(near(lift.rect.minY, TranscriptRowInsets.standard - margin))
+        #expect(near(lift.rect.maxY, row.height - 30 - TranscriptRowInsets.standard + margin))
+    }
+
     // MARK: Bubble
 
     /// A short prompt's bubble hugs its text against the trailing edge, the text inside its padding, between the row's

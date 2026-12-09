@@ -81,6 +81,38 @@ struct TranscriptCellPlacement: Equatable {
         return placement
     }
 
+    /// One rounded part of what a long-press lifts.
+    struct Lift: Equatable {
+        var rect: CGRect
+        var radius: Double
+    }
+
+    /// What a long-press lifts off a row (iOS' context menu preview), in cell coordinates: a prompt's bubble and
+    /// attachment row, never the row around them (nor a queued one's caption); any other row's content with a margin,
+    /// without its insets and action strip. Empty: the row shows nothing.
+    static func lift(_ layout: RowLayout, expansion: Expansion, width: Double) -> [Lift] {
+        let x = TranscriptRowPainter.contentX(width: width)
+        let prompt = shownDecorations(layout, expansion: expansion).compactMap { shown, origin -> Lift? in
+            switch shown.decoration {
+            case .bubble(let rect):
+                Lift(rect: rect.offsetBy(dx: x + origin.x, dy: origin.y), radius: PromptBubbleMetrics.cornerRadius)
+            case .attachments(let slot):
+                Lift(rect: slot.rect.offsetBy(dx: x + origin.x, dy: origin.y), radius: Double(Spacing.s))
+            default: nil
+            }
+        }
+        if !prompt.isEmpty { return prompt }
+        let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        let spans = layout.pieces
+            .filter { TranscriptRowPainter.isShown($0, in: layout, expansion: expansion) }
+            .map { (top: geometry.y($0.origin.y), bottom: geometry.y($0.origin.y + ($0.clipHeight ?? $0.layout.height))) }
+            .filter { $0.bottom > $0.top }
+        guard let top = spans.map(\.top).min(), let bottom = spans.map(\.bottom).max() else { return [] }
+        let margin = Double(Spacing.s)
+        let rect = CGRect(x: x, y: top, width: layout.context.width, height: bottom - top).insetBy(dx: -margin, dy: -margin)
+        return [Lift(rect: rect, radius: PromptBubbleMetrics.cornerRadius)]
+    }
+
     /// A shown piece's decoration with its piece's opacity.
     struct Shown {
         var decoration: PieceLayout.Decoration

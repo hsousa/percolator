@@ -323,7 +323,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
 
     /// A long-press on a row (#985, `TranscriptRowMenu` as the Mac's right-click): over a link Open Link and Copy Link
     /// (titled with where it goes), then a message row's actions (#1084: Fork from Here on a finished turn's reply); no
-    /// menu without either. The preview is the system's, of the cell.
+    /// menu without either. The preview is the message's part of the cell (`liftPreview`).
     func collectionView(
         _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
     ) -> UIContextMenuConfiguration? {
@@ -348,6 +348,35 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(title: menu.title ?? "", children: sections)
         }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        highlightPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftPreview(collectionView, indexPath)
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfiguration configuration: UIContextMenuConfiguration,
+        dismissalPreviewForItemAt indexPath: IndexPath
+    ) -> UITargetedPreview? {
+        liftPreview(collectionView, indexPath)
+    }
+
+    /// The drawn cell cut to `TranscriptCellPlacement.lift`, over the page's colour (a bubble's fill is translucent);
+    /// nil (the system's, of the whole cell) for a cell not shown.
+    private func liftPreview(_ collectionView: UICollectionView, _ indexPath: IndexPath) -> UITargetedPreview? {
+        guard let cell = collectionView.cellForItem(at: indexPath) as? TranscriptDrawnUICell, cell.window != nil,
+              let layout = cell.rowLayout else { return nil }
+        let lifts = TranscriptCellPlacement.lift(layout, expansion: cell.shownExpansion, width: Double(cell.bounds.width))
+        guard !lifts.isEmpty else { return nil }
+        let path = UIBezierPath()
+        for lift in lifts { path.append(UIBezierPath(roundedRect: lift.rect, cornerRadius: lift.radius)) }
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = path
+        parameters.backgroundColor = .systemBackground
+        return UITargetedPreview(view: cell, parameters: parameters)
     }
 
     // MARK: Data source

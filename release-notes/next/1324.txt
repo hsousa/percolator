@@ -1,0 +1,2 @@
+NEW ios: A host's settings list the simulator services private simulators run without; turn one on or off for every project, or override it in a project's settings. (#1324)
+INTERNAL mac: Simulator service rows read their facts line and subgroup title from the shared presentation; the Mac draws as before. (#1324)

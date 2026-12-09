@@ -87,6 +87,18 @@ import Testing
         #expect(photos.row.inherited == "On · built-in default")
     }
 
+    @Test func factsJoinMemoryOriginAndInheritedValue() throws {
+        let host = try #require(SimulatorServicesPresentation.hostGroups([
+            Self.service("siri", running: false, source: .global, memoryMB: 40, global: false),
+            Self.service("icloud", running: true),
+        ]))
+        #expect(host.map(\.row.facts) == ["Saves about 40 MB when off · Set on this host", "Built-in default"])
+        let state = SimulatorServicesState(services: [Self.service("siri", running: true, source: .shared, memoryMB: 40, shared: true)])
+        let project = SimulatorServicesPresentation.projectGroups(state, host: [Self.service("siri", running: false, source: .global, global: false)])
+        #expect(project.map(\.row.facts) == ["Saves about 40 MB when off · This project · Inherited: Off · host default"])
+        #expect(project.first?.partsTitle == "Parts of Siri")
+    }
+
     @Test func withoutTheHostTableOnlyInheritingRowsKnowTheirInheritedValue() {
         let state = SimulatorServicesState(services: [
             Self.service("siri", running: false, source: .global, global: false),

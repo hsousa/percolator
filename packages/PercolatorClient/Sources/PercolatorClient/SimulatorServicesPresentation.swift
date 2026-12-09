@@ -31,6 +31,11 @@ public enum SimulatorServicesPresentation {
 
         /// `sim-service-<id>` (`.` kept): the toggle; `-reset`, `-origin` suffixes for the rest.
         public var accessibilityID: String { "sim-service-\(id)" }
+
+        /// The line under the effect: "Saves about 40 MB when off · This project · Inherited: Off · host default".
+        public var facts: String {
+            [memory, origin, inherited.map { String(localized: "Inherited: \($0)") }].compactMap(\.self).joined(separator: " · ")
+        }
     }
 
     /// A group with its subgroups (shown when expanded).
@@ -38,6 +43,8 @@ public enum SimulatorServicesPresentation {
         public let row: Row
         public let subgroups: [Row]
         public var id: String { row.id }
+        /// The disclosure holding its subgroups.
+        public var partsTitle: String { String(localized: "Parts of \(row.name)") }
     }
 
     public static let hostTitle = String(localized: "Simulator services")

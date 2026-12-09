@@ -24,7 +24,7 @@ struct SimulatorServiceToggles: View {
                 )) {
                     ForEach(group.subgroups) { row($0) }
                 } label: {
-                    Text(verbatim: String(localized: "Parts of \(group.row.name)"))
+                    Text(verbatim: group.partsTitle)
                 }
                 .accessibilityIdentifier("\(group.row.accessibilityID)-subgroups")
             }
@@ -40,9 +40,9 @@ struct SimulatorServiceToggles: View {
         .settingDetail {
             Text(verbatim: row.effect)
             // Keyed by its text: a grouped Form's accessibility copy would otherwise keep the first value.
-            Text(verbatim: Self.facts(row))
+            Text(verbatim: row.facts)
                 .accessibilityIdentifier("\(row.accessibilityID)-origin")
-                .id(Self.facts(row))
+                .id(row.facts)
             ForEach(row.suggestions, id: \.self) { suggestion in
                 Label(String(localized: "Suggested by \(suggestion)"), systemImage: "lightbulb")
             }
@@ -54,10 +54,5 @@ struct SimulatorServiceToggles: View {
                     .accessibilityIdentifier("\(row.accessibilityID)-reset")
             }
         }
-    }
-
-    /// "Saves about 40 MB when off · This project · Inherited: Off · host default".
-    private static func facts(_ row: SimulatorServicesPresentation.Row) -> String {
-        [row.memory, row.origin, row.inherited.map { String(localized: "Inherited: \($0)") }].compactMap(\.self).joined(separator: " · ")
     }
 }

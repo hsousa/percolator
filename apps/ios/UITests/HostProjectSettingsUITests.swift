@@ -12,6 +12,11 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
     }
 
+    /// Unpair sits below the feature sections (#1324): a lazy form has it only once scrolled to.
+    private func scrollTo(_ app: XCUIApplication, _ target: XCUIElement) {
+        for _ in 0 ..< 12 where !(target.exists && target.isHittable) { app.swipeUp() }
+    }
+
     private func launch() async throws -> XCUIApplication {
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"]))
         let app = launchApp(pairedWith: fixture)
@@ -30,7 +35,9 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(element(app, "host-settings").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(element(app, "host-settings-status").label, "Connected")
         XCTAssertTrue(element(app, "host-settings-route").exists)
+        scrollTo(app, element(app, "host-settings-unpair"))
         XCTAssertTrue(element(app, "host-settings-unpair").exists)
+        for _ in 0 ..< 12 where !element(app, "host-settings-project-demo").isHittable { app.swipeDown() }
 
         element(app, "host-settings-project-demo").tap()
         XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
@@ -65,7 +72,9 @@ final class HostProjectSettingsUITests: PercolatorCompanionUITestCase {
         let row = prefixed(app, "settings.host-")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.tap()
+        XCTAssertTrue(element(app, "host-settings").waitForExistence(timeout: 5))
         let unpair = element(app, "host-settings-unpair")
+        scrollTo(app, unpair)
         XCTAssertTrue(unpair.waitForExistence(timeout: 5))
         unpair.tap()
         let confirm = app.alerts.buttons["Unpair"]

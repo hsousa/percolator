@@ -49,6 +49,7 @@ struct HostSettingsPage: View {
                 }
                 // Feature sections (#808 disk, #1068 Xcode, VM images) go here, each its own `Section`: shown only while
                 // connected, no route of their own.
+                HostSimulatorServicesSection(host: host)
             }
             if page.canUnpair {
                 Section {

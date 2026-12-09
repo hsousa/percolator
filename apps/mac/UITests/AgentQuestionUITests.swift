@@ -17,11 +17,15 @@ final class AgentQuestionUITests: PercolatorUITestCase {
     }
 
     private func send(_ text: String) {
+        typeInComposer(text)
+        element("composer-send").click()
+    }
+
+    private func typeInComposer(_ text: String) {
         let field = element("composer-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText(text)
-        element("composer-send").click()
     }
 
     /// A drawn transcript region (#742: the answered card) reads its text as its value, a SwiftUI one as its label. A drawn
@@ -36,6 +40,19 @@ final class AgentQuestionUITests: PercolatorUITestCase {
     private func waitForLabel(_ element: XCUIElement, containing text: String, timeout: TimeInterval = 10) {
         let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
         XCTAssertEqual(XCTWaiter().wait(for: [match], timeout: timeout), .completed, "\(element.identifier) label is \"\(element.label)\"")
+    }
+
+    /// A digit acts only after a quiet second since the card appeared or saw a key (#848), so an early press is dropped:
+    /// press again, each wait outlasting the quiet. Submit enabling is the proof of a pick (the pane also shows an option
+    /// the pointer merely crossed).
+    private func pressOneUntilPicked() {
+        let submit = element("question-submit")
+        for _ in 0..<5 {
+            app.typeKey("1", modifierFlags: [])
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: submit)
+            if XCTWaiter().wait(for: [enabled], timeout: 2) == .completed { return }
+        }
+        XCTFail("1 picked nothing; the composer reads \(String(describing: element("composer-field").value))")
     }
 
     /// The pick shows as the chosen option's preview in the pane (an added `.isSelected` trait may not reach XCUITest on a
@@ -79,7 +96,11 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         launchApp()
         selectRootAgent(timeout: 20)
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
-        send("ask me")
+        // A card arriving within a second of typing leaves the keys in the composer (#848), and the fake asks at once:
+        // let that second pass before sending. Not a wait for anything observable.
+        typeInComposer("ask me")
+        try await Task.sleep(for: .seconds(1.5))
+        element("composer-send").click()
 
         // The card is a transcript row now, not pinned over the composer.
         let stacked = inTranscript("question-option-0-0")
@@ -95,7 +116,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         // A digit picks with no click (the composer let go of the keys); with the pointer off the options the pane shows
         // the chosen option's preview.
         element("question-text-0").hover()
-        app.typeKey("1", modifierFlags: [])
+        pressOneUntilPicked()
         assertPicked(pane: pane)
 
         // The note hides behind Add note; ↩ in it submits.

@@ -498,7 +498,7 @@ import PercolatorProtocol
             ("workspace_layout", "{}"), ("workspace_open", #"{"kind": "terminal"}"#), ("workspace_open", #"{"kind": "diff"}"#),
             ("workspace_close", #"{"tab": "diff"}"#), ("workspace_move", #"{"tab": "diff", "region": "side"}"#),
             ("workspace_reveal", #"{"tab": "diff"}"#), ("workspace_region", #"{"region": "side", "collapsed": true}"#),
-            ("session_rename", #"{"title": "Queue Rows"}"#), ("session_compact", "{}"),
+            ("session_rename", #"{"title": "Queue Rows"}"#), ("session_compact", #"{"next": ""}"#),
             ("session_report", #"{"state": "done", "summary": "ok"}"#), ("session_create", #"{"prompt": "do it"}"#),
             ("session_list", "{}"), ("session_send", #"{"session": "h:s", "text": "x"}"#),
             ("session_stop", #"{"session": "h:s"}"#), ("session_archive", #"{"session": "h:s"}"#),

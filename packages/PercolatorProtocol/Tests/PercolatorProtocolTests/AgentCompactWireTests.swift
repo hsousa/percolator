@@ -22,6 +22,25 @@ import Testing
         #expect(try decode(Envelope.self, text) == envelope)
     }
 
+    @Test func nextIsPinnedByGoldenJSONAndMalformedReadsNil() throws {
+        let envelope = Envelope.request(id: 4, .agentCompact(AgentCompactParams(agentID: agent, next: "run the tests")))
+        let text = try json(envelope)
+        #expect(text == #"{"id":4,"method":"agent.compact","params":{"agentID":"h:a","next":"run the tests"},"type":"req"}"#)
+        #expect(try decode(Envelope.self, text) == envelope)
+        #expect(try decode(AgentCompactParams.self, #"{"agentID":"h:a","next":7}"#) == AgentCompactParams(agentID: agent))
+    }
+
+    @Test func aQueuedPromptsOriginIsPinnedAndUnknownOrMalformedReadsNil() throws {
+        let at = Date(timeIntervalSince1970: 0)
+        let prompt = QueuedPrompt(id: "q", text: "/compact", queuedAt: at, origin: .agentCompaction, next: "run the tests")
+        let text = try json(prompt)
+        #expect(text == #"{"id":"q","next":"run the tests","origin":"agentCompaction","queuedAt":"1970-01-01T00:00:00.000Z","text":"/compact"}"#)
+        #expect(try decode(QueuedPrompt.self, text) == prompt)
+        let plain = try decode(QueuedPrompt.self, #"{"id":"q","text":"hi","queuedAt":"1970-01-01T00:00:00.000Z","origin":"later","next":3}"#)
+        #expect(plain == QueuedPrompt(id: "q", text: "hi", queuedAt: at))
+        #expect(try json(plain) == #"{"id":"q","queuedAt":"1970-01-01T00:00:00.000Z","text":"hi"}"#)
+    }
+
     @Test func theBareRequestOmitsTheOptionalFields() throws {
         let envelope = Envelope.request(id: 4, .agentCompact(AgentCompactParams(agentID: agent)))
         let text = try json(envelope)

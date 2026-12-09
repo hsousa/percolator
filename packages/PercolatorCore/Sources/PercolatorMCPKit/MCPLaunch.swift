@@ -55,7 +55,7 @@ struct UnavailableContext: ToolContext {
     func sendSession(to: String, text: String) async throws -> SessionSent { throw ToolError(message) }
     func stopSession(_ id: String) async throws { throw ToolError(message) }
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw ToolError(message) }
-    func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult { throw ToolError(message) }
+    func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw ToolError(message) }
     func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw ToolError(message) }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw ToolError(message) }

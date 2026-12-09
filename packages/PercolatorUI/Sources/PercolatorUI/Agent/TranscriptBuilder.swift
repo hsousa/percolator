@@ -99,7 +99,8 @@ public enum TranscriptBuilder {
             }
         }
         if let queue = conversation.queue {
-            rows.append(contentsOf: queue.items.map { .queued($0, paused: queue.paused) })
+            // An agent's own compaction prompts (#1333) are no one's message: the compaction notice is their only row.
+            rows.append(contentsOf: queue.items.filter { $0.origin == nil }.map { .queued($0, paused: queue.paused) })
         }
         if let sending { rows.append(.sending(trimmed(sending))) }
         if !activity.isTurnActive, sending == nil, let exit = activity.lastExit {

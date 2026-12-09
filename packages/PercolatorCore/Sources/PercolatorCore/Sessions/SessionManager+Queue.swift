@@ -47,14 +47,14 @@ extension SessionManager {
     /// this text leaves the queue again, so the composer that keeps it never sends it twice. `declining` (#930): see
     /// `declineAndSendNext`.
     func deliver(
-        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, agent agentID: AgentID, in session: Session,
-        project: Project
+        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, origin: PromptOrigin? = nil, next: String? = nil,
+        agent agentID: AgentID, in session: Session, project: Project
     ) async throws {
         let queue = await agents.queue(of: agentID, in: session)
         let inTurn = await agents.isInTurn(agentID)
         if draining {
             // Held for after the restart (or a cancelled drain): queued, the queue running, nothing started.
-            let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
+            let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, agent: agentID, in: session)
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
             if let declining { await declineAndSendNext(declining, sending: queuedID, agent: agentID, in: session) }
             return
@@ -62,13 +62,13 @@ extension SessionManager {
         guard inTurn || !queue.isEmpty else {
             // A request can wait with no turn running (a background task's): denied before the message starts one.
             if let declining { _ = await agents.decline(declining, of: agentID) }
-            try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project)
+            try await agents.startTurn(text, attachments: attachments, agent: agentID, in: session, project: project, origin: origin, next: next)
             return
         }
         queueOperations.insert(session.id)
         defer { queueOperations.remove(session.id) }
         if inTurn { await afterTurnCheck?() }
-        let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, agent: agentID, in: session)
+        let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, agent: agentID, in: session)
         if inTurn {
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
         }
@@ -141,7 +141,8 @@ extension SessionManager {
     /// Removes queued prompt `target.id`; `notFound` if it isn't queued (dispatched or removed meanwhile).
     public func queueCancel(_ target: QueuedPromptTarget) async throws {
         let session = try await sessionForQueue(target.agentID)
-        _ = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
+        let removed = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
+        if removed.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
     }
 
     /// Takes queued prompt `target.id` out of the queue and answers its text, for the composer to edit; `notFound` if it
@@ -149,6 +150,7 @@ extension SessionManager {
     public func queueTake(_ target: QueuedPromptTarget) async throws -> QueueTaken {
         let session = try await sessionForQueue(target.agentID)
         let taken = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
+        if taken.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
         return QueueTaken(text: taken.text, attachments: taken.attachments)
     }
 
@@ -270,7 +272,8 @@ extension SessionManager {
         guard let head = await agents.popQueueHead(agent: agentID, in: session) else { return }
         do {
             try await agents.startTurn(
-                head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project, queued: head.id
+                head.text, attachments: head.attachments ?? [], agent: agentID, in: session, project: project, queued: head.id, origin: head.origin,
+                next: head.next
             )
             await agents.finishDispatch(agent: agentID, in: session)
         } catch {

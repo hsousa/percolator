@@ -1,0 +1,1 @@
+FIXED: An agent's compaction no longer adds extra message bubbles to the transcript. (#1333)

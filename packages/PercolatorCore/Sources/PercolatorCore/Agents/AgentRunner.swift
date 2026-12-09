@@ -322,6 +322,12 @@ actor AgentRunner {
     private var silentTurn = false
     /// The compaction notice the housekeeping turn published (logged at its end).
     private var silentNotice: AgentNotice?
+    /// Set while an agent-requested compaction (#1333) runs: its boundary notice gets "by agent" and the agent's `next`.
+    private var agentCompaction: AgentCompactionAnnotation?
+    /// The `origin` the current (or last) turn's prompt was queued with.
+    private var turnOrigin: PromptOrigin?
+    /// An agent-requested compaction (#1333) is the running turn: a resent `session_compact` finds nothing queued by then.
+    var isAgentCompacting: Bool { inTurn && turnOrigin == .agentCompaction }
     /// The cache TTL the turn's replies reported last (`ProviderOutput.cacheTTL`), stamped on its result (`stamped`).
     private var turnCacheTTL: Int?
     private var expectingExit = false
@@ -472,8 +478,8 @@ actor AgentRunner {
     @discardableResult
     func startTurn(
         _ text: String, attachments: [ResolvedAttachment] = [], idleTimeout: Duration, checksAccount: Bool = false, kind: TurnKind = .prompt,
-        queued: String? = nil, preamble: String? = nil, onRefused: (@Sendable () async -> Void)? = nil,
-        launchWithSettings launch: SettingsLauncher
+        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil, preamble: String? = nil,
+        onRefused: (@Sendable () async -> Void)? = nil, launchWithSettings launch: SettingsLauncher
     ) async throws -> Bool {
         let generation = stopGeneration
         // A turn the agent woke for on its own can begin after the caller saw it idle (#484): this prompt goes once that
@@ -510,6 +516,8 @@ actor AgentRunner {
         changedInTurn = AgentSettings()
         cancelInterruptGrace()
         answeredPrompts = []
+        agentCompaction = origin == .agentCompaction ? AgentCompactionAnnotation(next: next) : nil
+        turnOrigin = origin
         if kind == .idleCompaction {
             // First, so the owner knows before anything this turn reports (a launch failure too).
             silentTurn = true
@@ -546,14 +554,14 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Interrupted before \(name) got the prompt")
         }
         // Queued, and delivered, before writing, so nothing the provider says in reply can be reported ahead of it.
-        // A housekeeping turn has no prompt row.
+        // A housekeeping turn has no prompt row; nor has an agent-requested compaction's prompt (its notice says it all).
         if case let .continuation(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if case let .childEvent(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
         } else if case let .sessionMessage(notice) = kind {
             hub.publish(.notice(AgentNotice(level: .info, text: notice, sentAt: now())), for: agentID)
-        } else if !silentTurn {
+        } else if !silentTurn, origin == nil {
             let placed = PromptSegments.placed(text, attachments: attachments)
             hub.publish(.userMessage(UserMessage(
                 id: UUID().uuidString.lowercased(), text: PromptSegments.displayText(text, attachments: attachments), parentToolUseID: nil, sentAt: now(),
@@ -1196,7 +1204,13 @@ actor AgentRunner {
             answeredPrompts = []
             cancelInterruptGrace()
             Self.logger.log("\(self.name, privacy: .public) ran a task notification ahead of the prompt for \(self.agentID.local, privacy: .public); the turn goes on")
-        case .event(let event):
+        case .event(var event):
+            if let annotation = agentCompaction, case .notice(var notice) = event, notice.level == .info, notice.id != nil,
+               AgentCompactionAnnotation.isCompactionNotice(notice.text) {
+                notice.text = annotation.annotated(notice.text)
+                event = .notice(notice)
+                agentCompaction = nil
+            }
             // A housekeeping turn shows no result row; its compaction notice (the first notice with an id) is logged at its end.
             if silentTurn, case .turnCompleted = event {} else { hub.publish(stamped(event), for: agentID) }
             if silentTurn, silentNotice == nil, case let .notice(notice) = event, notice.id != nil { silentNotice = notice }

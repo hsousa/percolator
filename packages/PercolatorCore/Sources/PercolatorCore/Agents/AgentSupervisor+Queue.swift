@@ -105,8 +105,11 @@ extension AgentSupervisor {
     /// `PromptQueue.maxItems`, or when `text` would take it past `PromptQueue.maxTotalTextBytes` (the queue is unchanged, so
     /// the composer keeps the text).
     @discardableResult
-    func enqueuePrompt(_ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session) throws -> String {
-        let item = QueuedPrompt(id: UUID().uuidString.lowercased(), text: text, queuedAt: now(), attachments: attachments.isEmpty ? nil : attachments)
+    func enqueuePrompt(
+        _ text: String, attachments: [PromptAttachment] = [], origin: PromptOrigin? = nil, next: String? = nil, agent agentID: AgentID, in session: Session
+    ) throws -> String {
+        let item = QueuedPrompt(
+            id: UUID().uuidString.lowercased(), text: text, queuedAt: now(), attachments: attachments.isEmpty ? nil : attachments, origin: origin, next: next)
         try mutateQueue(agentID, in: session) { queue in
             guard queue.items.count < PromptQueue.maxItems else {
                 throw ProtocolError(code: .invalidRequest, message: "The queue is full (\(PromptQueue.maxItems) messages)")
@@ -121,6 +124,16 @@ extension AgentSupervisor {
         code: .invalidRequest,
         message: "Too long to queue: queued messages hold at most 1 MB of text in all. Send it once the agent is idle, or cancel a queued message."
     )
+
+    /// Drops the queued follow-ups of an agent-requested compaction (#1333): without their compaction they would tell the
+    /// agent a conversation was compacted that wasn't.
+    func removeAgentFollowUps(agent agentID: AgentID, in session: Session) {
+        guard queue(of: agentID, in: session).items.contains(where: { $0.origin == .agentFollowUp }) else { return }
+        mutateQueue(agentID, in: session) { queue in
+            queue.items.removeAll { $0.origin == .agentFollowUp }
+            if queue.isEmpty { queue.paused = false }
+        }
+    }
 
     /// Whether the agent's queue holds `id`.
     func hasQueued(_ id: String, agent agentID: AgentID, in session: Session) -> Bool {

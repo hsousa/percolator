@@ -1,5 +1,14 @@
 import Foundation
 
+/// Why the daemon sent a prompt on the agent's behalf (an agent's `session_compact`, #1333). Daemon-set only: a prompt from
+/// a person or a tool request never carries one. Unknown values decode as nil (an ordinary prompt). Added in 187.
+public enum PromptOrigin: String, Codable, Hashable, Sendable {
+    /// The `/compact` prompt of a compaction the agent asked for: no user row, its notice says the agent asked.
+    case agentCompaction
+    /// The prompt after that compaction, carrying the agent's `next`: no user row, the compaction notice shows `next`.
+    case agentFollowUp
+}
+
 /// A prompt the person sent while the agent was busy; the daemon holds it until the turn ends. Added in 33.
 public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var id: String
@@ -7,15 +16,23 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var queuedAt: Date
     /// Added in 53 (#130); `info` filled by the daemon. Decode drops malformed entries and keeps ≤ `maxPerPrompt`.
     public var attachments: [PromptAttachment]?
+    /// Added in 187 (#1333): set by the daemon for an agent-requested compaction's prompts; nil for every other prompt.
+    public var origin: PromptOrigin?
+    /// Added in 187: on an `agentCompaction` prompt, the agent's `next` (what the compaction notice shows); else nil.
+    public var next: String?
 
-    public init(id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil) {
+    public init(
+        id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil, origin: PromptOrigin? = nil, next: String? = nil
+    ) {
         self.id = id
         self.text = text
         self.queuedAt = queuedAt
         self.attachments = attachments
+        self.origin = origin
+        self.next = next
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments }
+    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments, origin, next }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -23,6 +40,8 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
         text = try container.decode(String.self, forKey: .text)
         queuedAt = try container.decode(Date.self, forKey: .queuedAt)
         attachments = container.decodeLossyAttachments(forKey: .attachments)
+        origin = (try? container.decodeIfPresent(PromptOrigin.self, forKey: .origin)) ?? nil
+        next = (try? container.decodeIfPresent(String.self, forKey: .next)) ?? nil
     }
 }
 

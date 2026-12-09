@@ -5,8 +5,13 @@ import PercolatorProtocol
 private let compactLogger = Logger(subsystem: "dev.percolator.daemon", category: "compact")
 
 extension SessionManager {
-    /// The prompt that follows a requested compaction, so the agent carries on from its summary (#905).
+    /// The prompt that follows a threshold compaction (`autoCompactIfLarge`), so the agent carries on from its summary (#905).
     static let compactContinuePrompt = "The conversation was just compacted. Continue the work from the summary."
+
+    /// The prompt that follows an agent-requested compaction that named what comes `next` (#1333).
+    static func compactFollowUpPrompt(next: String) -> String {
+        "The conversation was just compacted. Next: \(next)"
+    }
 
     /// What `agent.autoResumeOnLimit` sends when a usage limit resets (#912).
     static let limitResumePrompt = "The usage limit has reset. Continue where you left off."
@@ -52,7 +57,7 @@ extension SessionManager {
         }
         autoCompactedAt[agentID] = now()
         // A refusal (a provider that can't compact) is the same as nothing queued: the next turn tries again after the cooldown.
-        let queued = (try? await compactAgent(AgentCompactParams(agentID: agentID)))?.queued ?? false
+        let queued = (try? await compactAgent(AgentCompactParams(agentID: agentID), automatic: true))?.queued ?? false
         compactLogger.log("auto-compaction of \(agentID.local, privacy: .public) at \(used) tokens: \(queued ? "queued" : "not queued", privacy: .public)")
     }
 
@@ -95,9 +100,14 @@ extension SessionManager {
 
     /// `agent.compact` (#905): queues the agent's compaction, a visible `/compact <focus>` turn, then the continue prompt,
     /// through the prompt queue: a running turn finishes first (never mid-turn), a failed or interrupted compaction pauses
-    /// the queue before the continue prompt, and an idle agent starts at once. Nothing is queued when the context is below
+    /// the queue before the follow-up (`next`, #1333; threshold compactions: the continue prompt), and an idle agent starts at
+    /// once. Nothing is queued when the context is below
     /// `minTokens` or a compaction already waits; the answer says what the context holds either way.
-    func compactAgent(_ params: AgentCompactParams) async throws -> AgentCompactResult {
+    func compactAgent(_ params: AgentCompactParams, automatic: Bool = false) async throws -> AgentCompactResult {
+        let trimmedNext = params.next?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedNext, trimmedNext.count > AgentCompactParams.maxNextLength {
+            throw ProtocolError(code: .invalidRequest, message: "next is longer than \(AgentCompactParams.maxNextLength) characters")
+        }
         if let focus = params.focus, focus.count > AgentCompactParams.maxFocusLength {
             throw ProtocolError(code: .invalidRequest, message: "The focus is longer than \(AgentCompactParams.maxFocusLength) characters")
         }
@@ -118,12 +128,28 @@ extension SessionManager {
         }
         let queued = await agents.queue(of: params.agentID, in: session).items
         // The continue prompt waiting also means a compaction is under way (its own prompt already started as the turn).
-        if queued.contains(where: { $0.text == bare || $0.text.hasPrefix(bare + " ") || $0.text == Self.compactContinuePrompt }) {
+        // Without `next` nothing waits behind the compaction, so a resend after it started finds the queue empty: the
+        // running turn says it is under way.
+        if await agents.isAgentCompacting(params.agentID) || queued.contains(where: {
+            $0.origin != nil || $0.text == bare || $0.text.hasPrefix(bare + " ") || $0.text == Self.compactContinuePrompt
+        }) {
             return AgentCompactResult(queued: false, contextTokens: tokens, skipped: .alreadyQueued)
         }
-        try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt))
-        // The compaction is in; if the continue prompt can't be queued (queue full) the agent just isn't told to go on.
-        try? await self.prompt(AgentPromptParams(agentID: params.agentID, text: Self.compactContinuePrompt))
+        if automatic {
+            try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt))
+            // The compaction is in; if the continue prompt can't be queued (queue full) the agent just isn't told to go on.
+            try? await self.prompt(AgentPromptParams(agentID: params.agentID, text: Self.compactContinuePrompt))
+            return AgentCompactResult(queued: true, contextTokens: tokens)
+        }
+        // The agent asked (#1333): neither prompt is a user row; the compaction's notice says so and shows `next`. Without
+        // `next` nothing follows and the agent goes idle.
+        let next = trimmedNext?.isEmpty == false ? trimmedNext : nil
+        try await self.prompt(AgentPromptParams(agentID: params.agentID, text: prompt), origin: .agentCompaction, next: next)
+        if let next {
+            // As above: a full queue just means the agent isn't told to go on.
+            try? await self.prompt(
+                AgentPromptParams(agentID: params.agentID, text: Self.compactFollowUpPrompt(next: next)), origin: .agentFollowUp, next: nil)
+        }
         return AgentCompactResult(queued: true, contextTokens: tokens)
     }
 }

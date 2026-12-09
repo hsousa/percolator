@@ -231,7 +231,8 @@ struct PercolatorApproval {
         case .sessionRename: [Field("title", String(localized: "Title", bundle: #bundle))]
         case .sessionCompact:
             [number("min_tokens", String(localized: "Minimum tokens", bundle: #bundle)),
-             Field("focus", String(localized: "Keep", bundle: #bundle), .text)]
+             Field("focus", String(localized: "Keep", bundle: #bundle), .text),
+             Field("next", String(localized: "Then", bundle: #bundle), .text)]
         case .sessionReport:
             [Field("state", String(localized: "State", bundle: #bundle)),
              Field("summary", String(localized: "Summary", bundle: #bundle), .text),

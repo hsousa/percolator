@@ -129,6 +129,16 @@ import Testing
         #expect(rows[3] == .queued(second, paused: false))
     }
 
+    @Test func anAgentsCompactionPromptsAreNotQueuedRows() {
+        let mine = Self.queued("a", "later")
+        let compaction = QueuedPrompt(id: "c", text: "/compact", queuedAt: .now, origin: .agentCompaction, next: "go on")
+        let followUp = QueuedPrompt(id: "f", text: "Next: go on", queuedAt: .now, origin: .agentFollowUp)
+        var conversation = Conversation(items: [Self.user("u", "go"), Self.assistant("m", [.text("par")])])
+        conversation.queue = PromptQueue(items: [compaction, followUp, mine], paused: false)
+        let rows = TranscriptBuilder.rows(from: conversation, activity: AgentActivity(isTurnActive: true))
+        #expect(rows.map(\.id) == ["u", "m#0", "queued-a"])
+    }
+
     @Test func queuedPromptsKeepTheirAttachments() {
         let id = AttachmentID(hashing: Data([1]))
         let info = AttachmentInfo(id: id, name: "a.png", kind: .image, mimeType: "image/png", size: 1)

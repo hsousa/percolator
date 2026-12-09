@@ -266,7 +266,8 @@ public enum ProtocolVersion {
 /// 186: `project.simulatorServices` (`ProjectSimulatorServicesParams`) -> `simulatorServices`;
 ///      `SimulatorServicesState.Service.global|shared`, `HostSettings.simulatorServices` (optional); host setting key
 ///      `simulators.services.<id>` (#1323)
-    public static let current = 186
+/// 187: `AgentCompactParams.next` (optional), `QueuedPrompt.origin` (`PromptOrigin`) and `.next` (optional) (#1333)
+    public static let current = 187
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

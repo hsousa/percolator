@@ -197,9 +197,9 @@ public actor DaemonSession: ToolContext {
     }
 
     /// `agent.compact` of the agent this server was launched for (#905); no agent id (launch without one) = a tool error.
-    public func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
+    public func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult {
         guard let agentID else { throw ToolError("this server wasn't launched for an agent (no PERCOLATOR_MCP_AGENT), so it can't compact one") }
-        let response = try await send(.agentCompact(AgentCompactParams(agentID: agentID, focus: focus, minTokens: minTokens)))
+        let response = try await send(.agentCompact(AgentCompactParams(agentID: agentID, focus: focus, minTokens: minTokens, next: next)))
         guard case .agentCompact(let result) = response else { throw Self.unexpected(response) }
         return result
     }

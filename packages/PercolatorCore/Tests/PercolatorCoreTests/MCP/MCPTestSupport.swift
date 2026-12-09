@@ -54,7 +54,7 @@ actor FakeToolContext: ToolContext {
         case send(to: String, text: String)
         case stop(String)
         case archive(String)
-        case compact(focus: String?, minTokens: Int?)
+        case compact(focus: String?, minTokens: Int?, next: String?)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -253,8 +253,8 @@ actor FakeToolContext: ToolContext {
 
     func setCompactAnswer(_ answer: AgentCompactResult) { compactAnswer = answer }
 
-    func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult {
-        workspaceCalls.append(.compact(focus: focus, minTokens: minTokens))
+    func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult {
+        workspaceCalls.append(.compact(focus: focus, minTokens: minTokens, next: next))
         if let failure { throw failure }
         return compactAnswer
     }

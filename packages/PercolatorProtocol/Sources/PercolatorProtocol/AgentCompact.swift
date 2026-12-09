@@ -1,29 +1,35 @@
 import Foundation
 
-/// `agent.compact` (119, #905): compact the agent's conversation, as a visible turn queued behind the one running (never
-/// mid-turn), followed by a short "continue" prompt. `focus` is what the summary should keep (<= `maxFocusLength`);
-/// `minTokens`: compact only when the context is at least that big (the answer says what the context holds either way).
+/// `agent.compact` (119, #905): compact the agent's conversation, as a turn queued behind the one running (never mid-turn).
+/// `focus` is what the summary should keep (<= `maxFocusLength`); `minTokens`: compact only when the context is at least that
+/// big (the answer says what the context holds either way). `next` (187, #1333, <= `maxNextLength`): what the agent does once
+/// compacted; with it a follow-up prompt carries the agent on, without it nothing follows and the agent goes idle.
 public struct AgentCompactParams: Codable, Hashable, Sendable {
     /// Longest `focus` the daemon accepts, in characters.
     public static let maxFocusLength = 2000
+    /// Longest `next` the daemon accepts, in characters.
+    public static let maxNextLength = 1000
 
     public var agentID: AgentID
     public var focus: String?
     public var minTokens: Int?
+    public var next: String?
 
-    public init(agentID: AgentID, focus: String? = nil, minTokens: Int? = nil) {
+    public init(agentID: AgentID, focus: String? = nil, minTokens: Int? = nil, next: String? = nil) {
         self.agentID = agentID
         self.focus = focus
         self.minTokens = minTokens
+        self.next = next
     }
 
-    private enum CodingKeys: String, CodingKey { case agentID, focus, minTokens }
+    private enum CodingKeys: String, CodingKey { case agentID, focus, minTokens, next }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         agentID = try container.decode(AgentID.self, forKey: .agentID)
         focus = try? container.decodeIfPresent(String.self, forKey: .focus)
         minTokens = try? container.decodeIfPresent(Int.self, forKey: .minTokens)
+        next = (try? container.decodeIfPresent(String.self, forKey: .next)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -31,6 +37,7 @@ public struct AgentCompactParams: Codable, Hashable, Sendable {
         try container.encode(agentID, forKey: .agentID)
         try container.encodeIfPresent(focus, forKey: .focus)
         try container.encodeIfPresent(minTokens, forKey: .minTokens)
+        try container.encodeIfPresent(next, forKey: .next)
     }
 }
 

@@ -535,9 +535,13 @@ public enum WorkspaceTools {
         description: """
             Compact your own conversation at a natural boundary (a plan is agreed, tests pass, a phase is done) when the \
             context is large, so every later turn re-reads less. The compaction runs when your current turn ends, never \
-            mid-turn, then you are told to continue from the summary: end your turn after calling it. Pass `focus` \
-            (what the summary must keep: the plan, the failing test, the files touched) and `min_tokens` (compact only \
-            when the context holds at least that many tokens; the answer always says how many it holds).
+            mid-turn: end your turn after calling it. Finish small remaining work (a quick answer, a short command) in this turn \
+            first: that is cheaper than a turn of its own. Substantial work, or work that should run on the smaller \
+            context, goes in `next`, which is required: you are prompted with it right after the compaction. Pass an \
+            empty string when nothing is left or you are waiting for the person (a finished job, a question): nothing \
+            follows and you stay idle. Pass `focus` (what \
+            the summary must keep: the plan, the failing test, the files touched) and `min_tokens` (compact only when \
+            the context holds at least that many tokens; the answer always says how many it holds).
             """,
         inputSchema: SimulatorTools.schema([
             "focus": .object(["type": .string("string"), "description": .string("What the summary must keep.")]),
@@ -545,19 +549,29 @@ public enum WorkspaceTools {
                 "type": .string("integer"), "minimum": .number(0),
                 "description": .string("Compact only when the context holds at least this many tokens."),
             ]),
-        ], required: [])
+            "next": .object([
+                "type": .string("string"),
+                "description": .string("What you will do once compacted; you are prompted with it. Empty when nothing is left to do."),
+            ]),
+        ], required: ["next"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["focus", "min_tokens"])
+        let args = try Arguments(arguments, allowed: ["focus", "min_tokens", "next"])
+        let next = try args.string("next").trimmingCharacters(in: .whitespacesAndNewlines)
+        if next.count > AgentCompactParams.maxNextLength {
+            throw ToolError("next must be at most \(AgentCompactParams.maxNextLength) characters")
+        }
         let focus = try args.optionalString("focus")?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let focus, focus.count > maxCompactFocusLength {
             throw ToolError("focus must be at most \(maxCompactFocusLength) characters")
         }
         let minTokens = try args.integer("min_tokens", in: 0...100_000_000)
-        let result = try await context.compactSession(focus: focus?.isEmpty == true ? nil : focus, minTokens: minTokens)
+        let result = try await context.compactSession(
+            focus: focus?.isEmpty == true ? nil : focus, minTokens: minTokens, next: next.isEmpty ? nil : next)
         let size = result.contextTokens.map { "about \(TokenCountText.compact($0)) tokens" } ?? "an unknown number of tokens"
         switch (result.queued, result.skipped) {
         case (true, _):
-            return ToolResult(text: "Compaction queued; it runs when this turn ends, then you continue from the summary. The context holds \(size).")
+            let after = !next.isEmpty ? "then you are prompted with your `next`" : "then you stay idle: nothing more is prompted"
+            return ToolResult(text: "Compaction queued; it runs when this turn ends, \(after). The context holds \(size).")
         case (false, .small?):
             return ToolResult(text: "Not compacted: the context holds \(size), below min_tokens.")
         case (false, _):

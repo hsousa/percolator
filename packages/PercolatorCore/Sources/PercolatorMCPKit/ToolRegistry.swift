@@ -51,7 +51,7 @@ public protocol ToolContext: Sendable {
     func archiveSession(_ id: String) async throws -> ArchivedSession
     /// `agent.compact` (#905) of the agent this server was launched for: queues its compaction behind the running turn.
     /// Resent after a lost connection (a compaction already queued answers `alreadyQueued`).
-    func compactSession(focus: String?, minTokens: Int?) async throws -> AgentCompactResult
+    func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult
 
     // Disk tools (#810, ADR 0018): this session's checkout only (the daemon refuses anything else).
     /// `disk.usage` scoped to this session: scanned now.

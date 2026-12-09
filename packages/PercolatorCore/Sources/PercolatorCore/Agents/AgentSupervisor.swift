@@ -175,10 +175,11 @@ actor AgentSupervisor {
 
     /// Sends `text` to `agentID`, launching its provider's CLI if needed. Returns once the prompt is written.
     /// `SessionManager.prompt` calls this under the session's operation guard.
-    /// `queued`: the prompt is that queued one (`popQueueHead`), dequeued as its row is written.
+    /// `queued`: the prompt is that queued one (`popQueueHead`), dequeued as its row is written. `origin` (#1333): an
+    /// agent-requested compaction's prompt, which gets no user row; `next` is the agent's, shown in the compaction notice.
     func startTurn(
         _ text: String, attachments: [PromptAttachment] = [], agent agentID: AgentID, in session: Session, project: Project, kind: TurnKind = .prompt,
-        queued: String? = nil
+        queued: String? = nil, origin: PromptOrigin? = nil, next: String? = nil
     ) async throws {
         try ensureRunning()
         guard let agent = session.agents.first(where: { $0.id == agentID }) else {
@@ -286,7 +287,7 @@ actor AgentSupervisor {
             do {
                 sent = try await runner(for: agentID, in: session, provider: provider).startTurn(
                     text, attachments: resolved, idleTimeout: .seconds(config.idleTimeoutSeconds), checksAccount: checksAccount, kind: kind,
-                    queued: queued, preamble: move.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
+                    queued: queued, origin: origin, next: next, preamble: move.map(AgentNoteLog.preamble(for:)), onRefused: onRefused, launchWithSettings: launch
                 )
             } catch {
                 if let move { restoreNote(move, of: agentID, in: session) }
@@ -534,6 +535,9 @@ actor AgentSupervisor {
 
     /// Whether the agent's runner is in a turn (claimed by a `startTurn`, not yet ended).
     func isInTurn(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isInTurn ?? false }
+
+    /// Whether the agent's running turn is an agent-requested compaction (#1333).
+    func isAgentCompacting(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isAgentCompacting ?? false }
 
     /// Whether any of these agents is in a turn or waiting on a permission request.
     func isBusy(_ agentIDs: [AgentID]) async -> Bool {

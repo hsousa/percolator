@@ -914,6 +914,12 @@ public actor SessionManager {
     /// Starts a turn on `params.agentID`, or queues the prompt while a turn runs or others are queued (`deliver`). Returns once
     /// Claude has the prompt, or once it is queued; progress arrives as events.
     public func prompt(_ params: AgentPromptParams) async throws {
+        try await prompt(params, origin: nil, next: nil)
+    }
+
+    /// `prompt` with the daemon's own `origin` (#1333: an agent-requested compaction's prompts, which get no user row).
+    /// Never reachable from the wire: `AgentPromptParams` has no origin.
+    func prompt(_ params: AgentPromptParams, origin: PromptOrigin?, next: String?) async throws {
         let attachments = params.attachments ?? []
         try Self.validateAttachmentList(attachments)
         guard !attachments.isEmpty || !params.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -938,7 +944,8 @@ public actor SessionManager {
         }
         let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
         try await deliver(
-            params.text, attachments: checked, declining: params.declining, agent: params.agentID, in: current, project: project)
+            params.text, attachments: checked, declining: params.declining, origin: origin, next: next, agent: params.agentID, in: current,
+            project: project)
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

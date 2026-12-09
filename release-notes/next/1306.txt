@@ -1,1 +1,1 @@
-NEW: A simulator an agent leaves for you stays booted for 30 minutes after it reports or notifies you; agents can keep one longer with simulator_keep. (#1306)
+NEW: A simulator an agent leaves for you stays booted for 30 minutes after it reports or notifies you; agents can keep one longer with simulator_keep. Archiving the session or removing its project shuts it down. (#1306, #1330)

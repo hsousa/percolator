@@ -35,6 +35,8 @@ extension Daemon {
         var keeper: SimulatorKeeper
         /// Slimmed services (#1322): the registry push; its reboots follow the inventory.
         var services: SimulatorServicesSync
+        /// What an archive or a project removal lets go of (#1330).
+        var abandoned: SimulatorAbandonment
     }
 
     static func makeBootedSimulators(_ parts: BootedSimulatorParts) async -> BootedSimulatorPieces {
@@ -88,7 +90,14 @@ extension Daemon {
         await parts.notifier.observeDelivered { notification in
             Task { await keeper.pinAutomatically(session: notification.sessionID) }
         }
-        return BootedSimulatorPieces(booted: booted, eviction: eviction, idle: idle, keeper: keeper, services: services)
+        let abandoned = SimulatorAbandonment(
+            parts: SimulatorAbandonment.Parts(
+                pins: pins, service: service, ownership: parts.ownership, store: store,
+                shutdown: OwnedSimulatorShutdown(service: service, registry: parts.registry, uses: uses),
+                reboots: reboots, changed: { await booted.nudge() }))
+        await parts.manager.setSimulatorsAbandonedHook { await abandoned.abandon($0) }
+        return BootedSimulatorPieces(
+            booted: booted, eviction: eviction, idle: idle, keeper: keeper, services: services, abandoned: abandoned)
     }
 
     /// A checkout's `simulators.services` (#1322): read from its own files when it is a git project's root or one of its
@@ -125,7 +134,11 @@ extension Daemon {
                 return await ownership.udids(of: CheckoutEnvironment.checkout(session: session, project: project).worktree)
             },
             bootedUDIDs: { try await service.bootedUDIDs() },
-            changed: { await booted.nudge() })
+            changed: { await booted.nudge() },
+            isLive: { id in
+                guard let session = await store.session(id) else { return false }
+                return session.status != .archived
+            })
     }
 
     /// `xcslot sim` through the bundled binary; with a scripted `simctl` xcslot never reaches a real device

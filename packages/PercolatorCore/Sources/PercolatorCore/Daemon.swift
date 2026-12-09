@@ -114,6 +114,7 @@ public final class Daemon: Sendable {
     /// Shuts unused per-checkout simulators down (#1018), checking from `start` to `stop`.
     private let simulatorIdle: SimulatorIdleShutdown
     private let simulatorUses: SimulatorUses
+    let simulatorAbandonment: SimulatorAbandonment
     /// The one-time `sims.json` import from the old shared store (ADR 0030), started by `start` in the background: start
     /// never waits on an injected environment (tests stand one in for a slow login shell); an ensure meanwhile adopts a
     /// device by name anyway.
@@ -447,7 +448,7 @@ public final class Daemon: Sendable {
         importSimulators = Self.makeSimulatorImport(
             from: ownEnvironment, registry: simRegistry, marker: xcslotHome.appending(path: XcslotSimImport.markerName),
             store: store, home: paths.root)
-        (simulatorIdle, simulatorEviction, simulatorServices) = (pieces.idle, pieces.eviction, pieces.services)
+        (simulatorIdle, simulatorEviction, simulatorServices, simulatorAbandonment) = (pieces.idle, pieces.eviction, pieces.services, pieces.abandoned)
         self.shutdownRequests = shutdownRequests
         self.drainer = handler.drainer
         self.toolTokens = toolTokens
@@ -1215,6 +1216,7 @@ public final class Daemon: Sendable {
         await simulatorEviction.stop()
         simulatorServicesMonitor.withLock { $0?.cancel(); $0 = nil }
         await simulatorServices.stop()
+        await simulatorAbandonment.stop()
         // Never writes after the home's lock goes.
         let importing = simulatorImport.withLock { task in defer { task = nil }; task?.cancel(); return task }
         await importing?.value

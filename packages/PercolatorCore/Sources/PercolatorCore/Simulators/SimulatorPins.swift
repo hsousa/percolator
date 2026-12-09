@@ -1,8 +1,9 @@
 import Foundation
 import PercolatorProtocol
 
-/// Pins that keep booted simulators up (ADR 0044, #1306): per uppercased udid, until when and by whom (nil = the person).
-/// In memory only: a restarted daemon has none. A pin extends, never shortens; an expired one is dropped on the next read.
+/// Pins that keep booted simulators up (ADR 0044, #1306): per uppercased udid and pinner (nil = the person), until when.
+/// A device's pin is the one ending last. In memory only: a restarted daemon has none. A pinner's pin extends, never
+/// shortens; an expired one is dropped on the next read. A session's pins go with its archive or project removal (#1330).
 /// Also remembers which devices each session's tool connections used, for the automatic pin.
 actor SimulatorPins {
     struct Pin: Sendable, Equatable {
@@ -17,46 +18,61 @@ actor SimulatorPins {
     static let toolUseWindow: TimeInterval = 30 * 60
 
     private let now: @Sendable () -> Date
-    private var pins: [String: Pin] = [:]
+    private var pins: [String: [SessionID?: Pin]] = [:]
     /// Per session, when its tool connections last held or attached each uppercased udid.
     private var toolUses: [SessionID: [String: Date]] = [:]
 
     init(now: @escaping @Sendable () -> Date = { Date() }) { self.now = now }
 
-    /// Pins each of `udids` for `minutes` (clamped to `SimulatorKeep.minutes`) from now: `keptUntil` becomes the later of
-    /// the pin it had and this one; `by` replaces the pinner only when this pin extends it. The pins now, by uppercased udid.
+    /// Pins each of `udids` for `minutes` (clamped to `SimulatorKeep.minutes`) from now, as `by`'s pin: it becomes the
+    /// later of the one `by` had and this one. Each device's pin now (anyone's), by uppercased udid.
     @discardableResult
     func pin(_ udids: Set<String>, minutes: Int, by session: SessionID?) -> [String: Date] {
         let placed = now()
         let until = placed.addingTimeInterval(TimeInterval(SimulatorKeep.clamped(minutes) * 60))
         var result: [String: Date] = [:]
         for udid in udids.map({ $0.uppercased() }) {
-            if let existing = active(udid), existing.keptUntil >= until {
-                result[udid] = existing.keptUntil
-                continue
+            if (pins[udid]?[session]?.keptUntil ?? .distantPast) < until {
+                pins[udid, default: [:]][session] = Pin(keptUntil: until, bySessionID: session, keptAt: placed)
             }
-            pins[udid] = Pin(keptUntil: until, bySessionID: session, keptAt: placed)
-            result[udid] = until
+            result[udid] = active(udid)?.keptUntil
         }
         return result
     }
 
     /// Every pin in force, by uppercased udid.
     func active() -> [String: Pin] {
-        let date = now()
-        pins = pins.filter { $0.value.keptUntil > date }
-        return pins
+        var result: [String: Pin] = [:]
+        for udid in Array(pins.keys) { result[udid] = active(udid) }
+        return result
     }
 
-    /// `udid`'s pin in force, if any.
+    /// `udid`'s pin in force, if any: the one ending last (of two ending together, the one placed first).
     func active(_ udid: String) -> Pin? {
         let key = udid.uppercased()
-        guard let pin = pins[key] else { return nil }
-        guard pin.keptUntil > now() else {
-            pins[key] = nil
-            return nil
+        let date = now()
+        let live = pins[key]?.filter { $0.value.keptUntil > date } ?? [:]
+        pins[key] = live.isEmpty ? nil : live
+        return live.values.max {
+            ($0.keptUntil, $1.keptAt ?? .distantPast) < ($1.keptUntil, $0.keptAt ?? .distantPast)
         }
-        return pin
+    }
+
+    /// Whether anyone but `sessions` (the person counts) keeps `udid` up now.
+    func isPinned(_ udid: String, ignoring sessions: Set<SessionID>) -> Bool {
+        let date = now()
+        return pins[udid.uppercased()]?.contains { pinner, pin in
+            pin.keptUntil > date && pinner.map { !sessions.contains($0) } != false
+        } == true
+    }
+
+    /// Drops `session`'s own pins and recorded tool uses; the person's and other sessions' stay.
+    func release(session: SessionID) {
+        for udid in Array(pins.keys) {
+            pins[udid]?[session] = nil
+            if pins[udid]?.isEmpty == true { pins[udid] = nil }
+        }
+        toolUses[session] = nil
     }
 
     /// A tool connection of `session` held or attached `udid` now. Drops every session's uses past `toolUseWindow`.
@@ -97,6 +113,19 @@ struct SimulatorKeeper: Sendable {
     let bootedUDIDs: @Sendable () async throws -> Set<String>
     /// A pin changed: the inventory looks again (shows `kept`).
     let changed: @Sendable () async -> Void
+    /// False for an unknown or archived session: a pin it placed while being archived is taken back.
+    var isLive: @Sendable (SessionID) async -> Bool = { _ in true }
+
+    /// nil when the session is no longer live: nothing stays pinned.
+    private func place(_ devices: Set<String>, minutes: Int, by session: SessionID) async -> [String: Date]? {
+        let kept = await pins.pin(devices, minutes: minutes, by: session)
+        // Asked after the pin: an archive committed before it either released it or is seen here.
+        guard await isLive(session) else {
+            await pins.release(session: session)
+            return nil
+        }
+        return kept
+    }
 
     /// 30 minutes on the session's booted owned devices and the booted ones its tools used in the last 30 min. None
     /// booted, the device list can't be read, or the session is unknown or archived -> nothing.
@@ -105,7 +134,7 @@ struct SimulatorKeeper: Sendable {
         guard !candidates.isEmpty, let booted = try? await bootedUDIDs() else { return }
         let devices = candidates.intersection(booted)
         guard !devices.isEmpty else { return }
-        await pins.pin(devices, minutes: SimulatorKeep.defaultMinutes, by: session)
+        _ = await place(devices, minutes: SimulatorKeep.defaultMinutes, by: session)
         await changed()
     }
 
@@ -129,8 +158,9 @@ struct SimulatorKeeper: Sendable {
                 throw ProtocolError(code: .notFound, message: "This session has no booted simulator to keep")
             }
         }
-        let kept = await pins.pin(devices, minutes: SimulatorKeep.clamped(params.minutes), by: params.sessionID)
+        let placed = await place(devices, minutes: SimulatorKeep.clamped(params.minutes), by: params.sessionID)
         await changed()
+        guard let kept = placed else { throw ProtocolError(code: .notFound, message: "The session is archived") }
         return SimulatorKept(devices: kept.sorted { $0.key < $1.key }.map { SimulatorKept.Device(udid: $0.key, keptUntil: $0.value) })
     }
 

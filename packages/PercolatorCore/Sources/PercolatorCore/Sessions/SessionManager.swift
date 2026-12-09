@@ -104,6 +104,8 @@ public actor SessionManager {
     /// Runs with every session id of a removed project once the removal is committed (the Daemon ends their diff streams
     /// and git watches).
     var sessionsRemoved: (@Sendable ([SessionID]) async -> Void)?
+    /// Sessions gone for good (a committed archive, a removed project): their simulators are let go (#1330); neither waits.
+    var simulatorsAbandoned: (@Sendable (AbandonedSimulators) async -> Void)?
     /// Test seam: runs in `removeProject` with every guard held and the work stopped, right before the store commit.
     var beforeProjectCommit: (@Sendable () async -> Void)?
     /// Test seam: runs in `removeProject` after the entry is remembered, right before the store commit.
@@ -621,6 +623,9 @@ public actor SessionManager {
             dropChildEvents(of: archived.id)
             await detachChildren(of: archived.id)
             dropMessages(of: archived.id)
+            if committed.value, let project = await store.project(archived.projectID) {
+                await simulatorsAbandoned?(AbandonedSimulators(project: project, sessions: [archived], projectRemoved: false))
+            }
             if tellsParent, committed.value, let parent = archived.parentID { await noteChildArchived(archived.id, from: parent) }
         }
         return archived

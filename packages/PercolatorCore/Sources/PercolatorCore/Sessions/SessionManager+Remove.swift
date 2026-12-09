@@ -7,6 +7,7 @@ import os
 /// touched; its host settings are remembered and restored by a re-add (#250).
 extension SessionManager {
     func setSessionsRemovedHook(_ hook: (@Sendable ([SessionID]) async -> Void)?) { sessionsRemoved = hook }
+    func setSimulatorsAbandonedHook(_ hook: (@Sendable (AbandonedSimulators) async -> Void)?) { simulatorsAbandoned = hook }
     func setAfterProjectRememberedForTesting(_ hook: (@Sendable () async -> Void)?) { afterProjectRemembered = hook }
     func setCaseInsensitiveOverrideForTesting(_ value: Bool?) { caseInsensitiveOverride = value }
     func setAfterRestoreAccountCheckForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreAccountCheck = hook }
@@ -110,6 +111,7 @@ extension SessionManager {
         await projectSettings.forget(id)
         IconThumbnailCache(root: paths.iconCacheRoot).removeProject(id)
         await sessionsRemoved?(sessions.map(\.id))
+        await simulatorsAbandoned?(AbandonedSimulators(project: current, sessions: sessions, projectRemoved: true))
         return ProjectRemoval(projectID: id, keptWorktrees: kept)
     }
 

@@ -61,6 +61,45 @@ private final class World: Sendable {
         #expect(await pins.active().isEmpty)
     }
 
+    /// An archive (#1330): the person's shorter pin and another session's stay.
+    @Test func releasingASessionLeavesEveryoneElsesPins() async {
+        let (world, pins, _) = make()
+        await pins.pin([deviceA], minutes: 10, by: nil)
+        await pins.pin([deviceA, deviceB], minutes: 60, by: session)
+        await pins.pin([deviceC], minutes: 5, by: other)
+        await pins.noteToolUse(session: session, udid: deviceB)
+        await pins.release(session: session)
+        #expect(await pins.active(deviceA) == SimulatorPins.Pin(keptUntil: world.now.addingTimeInterval(600), bySessionID: nil, keptAt: world.now))
+        #expect(Set(await pins.active().keys) == [deviceA, deviceC])
+        #expect(await pins.recentToolUDIDs(session: session).isEmpty)
+    }
+
+    /// A late pin of the session being abandoned (about to be taken back) doesn't keep its device.
+    @Test func onlyOthersPinsHoldAnAbandonedDevice() async {
+        let (world, pins, _) = make()
+        await pins.pin([deviceA], minutes: 10, by: session)
+        #expect(await !pins.isPinned(deviceA.lowercased(), ignoring: [session]))
+        #expect(await pins.isPinned(deviceA, ignoring: [other]))
+        await pins.pin([deviceA], minutes: 5, by: nil)
+        #expect(await pins.isPinned(deviceA, ignoring: [session]), "the person's, shorter")
+        world.advance(minutes: 5)
+        #expect(await !pins.isPinned(deviceA, ignoring: [session]), "expired")
+    }
+
+    /// The session was archived while its devices were being listed: the pin doesn't outlive the release.
+    @Test func aPinPlacedForASessionNoLongerLiveIsTakenBack() async {
+        var (world, pins, keeper) = make()
+        keeper.isLive = { _ in false }
+        world.owned.withLock { $0[session] = [deviceA] }
+        world.booted.withLock { $0 = [deviceA] }
+        await keeper.pinAutomatically(session: session)
+        #expect(await pins.active().isEmpty)
+        await expectCode(.notFound) {
+            _ = try await keeper.keep(SimulatorKeepParams(sessionID: session, udid: deviceA), validator: SimulatorProvider.validateUUID)
+        }
+        #expect(await pins.active().isEmpty)
+    }
+
     @Test(arguments: [(0, 1), (500, 120), (45, 45)])
     func minutesAreClamped(_ minutes: Int, _ expected: Int) async {
         let (world, pins, _) = make()

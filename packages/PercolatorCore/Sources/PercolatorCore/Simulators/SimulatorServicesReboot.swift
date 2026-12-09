@@ -16,6 +16,10 @@ actor SimulatorServicesReboot {
     private let boot: @Sendable (String) async throws -> Void
     /// Uppercased udids waiting for a reboot.
     private var pending: Set<String> = []
+    /// Uppercased udids not to reboot for now (abandoned, being shut down, #1330): how many callers hold each off.
+    private var suspended: [String: Int] = [:]
+    /// The uppercased udid `pass` reboots.
+    private var rebooting: String?
     private var pass: Task<Void, Never>?
     private var stopped = false
 
@@ -30,14 +34,32 @@ actor SimulatorServicesReboot {
 
     func isPending(_ udid: String) -> Bool { pending.contains(udid.uppercased()) }
 
+    /// No reboot of `udids` starts until as many `resume`s; returns once one already under way is over (booted again,
+    /// so the caller's shutdown comes after).
+    func suspend(_ udids: Set<String>) async {
+        let keys = Set(udids.map { $0.uppercased() })
+        for key in keys { suspended[key, default: 0] += 1 }
+        while let rebooting, keys.contains(rebooting), let pass { await pass.value }
+    }
+
+    func resume(_ udids: Set<String>) {
+        for key in Set(udids.map { $0.uppercased() }) {
+            suspended[key] = suspended[key].flatMap { $0 > 1 ? $0 - 1 : nil }
+        }
+    }
+
     /// The inventory looked: pending devices no longer booted are dropped; the first free one is rebooted (the next look
     /// takes the next).
     func observe(_ list: [BootedSimulator]) {
         guard !pending.isEmpty else { return }
         pending.formIntersection(list.map { $0.udid.uppercased() })
         guard pass == nil, !stopped,
-              let device = list.first(where: { pending.contains($0.udid.uppercased()) && !$0.outside && $0.reason == .idle })
+              let device = list.first(where: {
+                  let key = $0.udid.uppercased()
+                  return pending.contains(key) && suspended[key] == nil && !$0.outside && $0.reason == .idle
+              })
         else { return }
+        rebooting = device.udid.uppercased()
         pass = Task { await self.reboot(device.udid) }
     }
 
@@ -52,7 +74,7 @@ actor SimulatorServicesReboot {
     }
 
     private func reboot(_ udid: String) async {
-        defer { pass = nil }
+        defer { (pass, rebooting) = (nil, nil) }
         let key = udid.uppercased()
         switch await shutdown(udid: key, registered: udid, droppingOwnUse: true) {
         case .down: break

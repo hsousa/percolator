@@ -86,7 +86,7 @@ private final class Checkouts: Sendable {
         }
     }
 
-    private static func run(booted: Set<String> = [], _ body: (Rig) async throws -> Void) async throws {
+    private static func run(booted: Set<String> = [], bootGate: Gate? = nil, _ body: (Rig) async throws -> Void) async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let simctl = BootSimctl(booted: booted)
@@ -110,7 +110,10 @@ private final class Checkouts: Sendable {
         await service.setUses(uses)
         let reboots = SimulatorServicesReboot(
             shutdown: OwnedSimulatorShutdown(service: service, registry: sims, uses: uses), registry: sims,
-            boot: { try await service.boot(udid: $0) })
+            boot: {
+                await bootGate?.wait()
+                try await service.boot(udid: $0)
+            })
         let settings = Checkouts([worktree: SimulatorServiceSettings()])
         let clock = ManualClock()
         let sync = SimulatorServicesSync(registry: sims, reboots: reboots, clock: clock) { worktree in
@@ -299,6 +302,54 @@ private final class Checkouts: Sendable {
             await rig.look([])
             #expect(await !rig.reboots.isPending(deviceA))
             #expect(rig.simctl.boots.isEmpty)
+        }
+    }
+
+    /// An archive shutting the device down (#1330): it isn't booted again under it.
+    @Test func aSuspendedDeviceIsNotRebootedUntilResumed() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            await rig.reboots.mark(deviceA)
+            await rig.reboots.suspend([deviceA.lowercased()])
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots.isEmpty)
+            #expect(await rig.reboots.isPending(deviceA))
+            await rig.reboots.resume([deviceA])
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// Two archives of one checkout: the first to finish doesn't free the device for the other.
+    @Test func suspensionsAreCounted() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            await rig.reboots.mark(deviceA)
+            await rig.reboots.suspend([deviceA])
+            await rig.reboots.suspend([deviceA])
+            await rig.reboots.resume([deviceA])
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots.isEmpty)
+            await rig.reboots.resume([deviceA])
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// The caller shuts the device down next: a boot still to come would undo that.
+    @Test func suspendingWaitsForTheRebootUnderWay() async throws {
+        let gate = Gate()
+        try await Self.run(booted: [deviceA], bootGate: gate) { rig in
+            await rig.reboots.mark(deviceA)
+            await rig.reboots.observe([rig.device(deviceA, reason: .idle)])
+            #expect(await waitFor { gate.entered == 1 })
+            let returned = Mutex(false)
+            let suspending = Task {
+                await rig.reboots.suspend([deviceA])
+                returned.withLock { $0 = true }
+            }
+            #expect(await staysFalse(for: .milliseconds(100)) { returned.withLock { $0 } })
+            gate.open()
+            await suspending.value
+            #expect(rig.simctl.boots == [deviceA])
         }
     }
 

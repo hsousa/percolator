@@ -390,6 +390,15 @@ actor SimulatorService {
         await changed()
     }
 
+    /// Drops every hold taken for `session`, whoever's connection, as its `detach` would (an archived session, #1330).
+    func releaseHolds(session: SessionID) async {
+        let held = holders.flatMap { udid, holds in holds.filter { $0.session == session }.map { (udid, $0.connection) } }
+        for (udid, connection) in held {
+            // Never throws: a hold gone meanwhile is a no-op.
+            try? await release(SimulatorDeviceParams(sessionID: session, udid: udid), holder: connection)
+        }
+    }
+
     /// Whether `connection` holds `udid` under any session.
     private func isHeld(_ udid: String, by connection: UUID) -> Bool {
         holders[udid]?.contains { $0.connection == connection } == true

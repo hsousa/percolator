@@ -13,7 +13,7 @@ struct CatalogProbeResult: Equatable, Sendable {
     /// false: the plan couldn't be read, so a stored one stays.
     var planRead = true
     /// What the CLI applies with no model, effort or mode flag (#668: Claude's `get_settings` `applied` and `initialize`
-    /// mode); nil = not read. Each field checked (`AgentSettings.validationError`), else nil.
+    /// mode; Codex's `config/read`); nil = not read. Each field checked (`AgentSettings.validationError`), else nil.
     var cliDefaults: AgentSettings?
 }
 

@@ -6,18 +6,15 @@ extension AgentSettings {
     /// `agent.permissionMode`: global → Shared → User), then the agent's provider's host default (`claude.model`, …;
     /// #668); a field all leave nil is the CLI's own default (no flag). A config field `provider` refuses
     /// (`keepingValid(for:)`; nil = Claude's lists) is dropped on its own, so a Claude-only value in a Codex project's
-    /// files falls back to the next layer instead of failing the launch; a host default mode that runs unattended
-    /// (`isDangerous`) is dropped too. The agent's pick was validated when it was stored.
+    /// files falls back to the next layer instead of failing the launch. The agent's pick was validated when it was stored.
     static func resolved(agent: AgentSettings?, config: ResolvedConfig, provider: ProviderInfo?) -> AgentSettings {
         let layered = AgentSettings(model: config.agentModel, effort: config.agentEffort, permissionMode: config.permissionMode)
         return (agent ?? AgentSettings()).over(layered.keepingValid(for: provider)).over(hostDefault(in: config, provider: provider))
     }
 
-    /// `provider`'s host default (nil = Claude) its provider accepts, an unattended mode left out.
+    /// `provider`'s host default (nil = Claude) its provider accepts.
     static func hostDefault(in config: ResolvedConfig, provider: ProviderInfo?) -> AgentSettings {
-        var host = (config.hostAgentDefaults[provider?.id ?? .claude] ?? AgentSettings()).keepingValid(for: provider)
-        if let mode = host.permissionMode, isDangerous(mode: mode, for: provider) { host.permissionMode = nil }
-        return host
+        (config.hostAgentDefaults[provider?.id ?? .claude] ?? AgentSettings()).keepingValid(for: provider)
     }
 
     /// What moving a running Claude from `old` to `new` (both resolved) takes.

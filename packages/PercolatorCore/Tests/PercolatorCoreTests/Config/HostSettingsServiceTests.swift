@@ -713,13 +713,10 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("effort") == false)
     }
 
-    /// Effort and mode are checked against the provider's own lists; bypass (any mode the provider flags dangerous) is
-    /// never a host default; a bad model as for any pick. Nothing is written.
+    /// Effort and mode are checked against the provider's own lists; a bad model as for any pick. Nothing is written.
     @Test func agentDefaultsTheProviderRefusesAreRejected() async {
         await expectInvalid(HostSettingKey.agentDefault(.claude, .effort), .string("ultra"))
         await expectInvalid(HostSettingKey.agentDefault(.codex, .permissionMode), .string("plan"))
-        await expectInvalid(HostSettingKey.agentDefault(.claude, .permissionMode), .string("bypassPermissions"))
-        await expectInvalid(HostSettingKey.agentDefault(.codex, .permissionMode), .string("full-access"))
         await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string("-opus"))
         await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string("op\u{7}us"))
         await expectInvalid(HostSettingKey.agentDefault(.claude, .model), .string(String(repeating: "m", count: AgentSettings.maxModelLength + 1)))
@@ -737,7 +734,8 @@ final class HostSettingsPublished: Sendable {
         #expect(throws: ProtocolError.self) { try edit(HostSettingKey.agentDefault(.codex, .effort), "high", []) }
         #expect(try edit(HostSettingKey.agentDefault(.codex, .model), "gpt-5", []) == .config(["codex", "model"], .string("gpt-5")))
         #expect(try edit(HostSettingKey.agentDefault(.claude, .effort), "max", []) == .config(["claude", "effort"], .string("max")))
-        #expect(throws: ProtocolError.self) { try edit(HostSettingKey.agentDefault(.claude, .permissionMode), "bypassPermissions", []) }
+        #expect(try edit(HostSettingKey.agentDefault(.claude, .permissionMode), "bypassPermissions", [])
+            == .config(["claude", "permissionMode"], .string("bypassPermissions")))
         let unavailable = ProviderInfo(id: .claude, displayName: "Claude", available: false)
         #expect(try edit(HostSettingKey.agentDefault(.claude, .permissionMode), "plan", [unavailable]) == .config(["claude", "permissionMode"], .string("plan")))
     }
@@ -862,12 +860,6 @@ final class HostSettingsPublished: Sendable {
             if case .hostSettingsUpdated(let settings) = sequenced.event { pushed = settings; break }
         }
         #expect(pushed?.agentDefaults == [.claude: AgentSettings(model: "opus")])
-        let bypass = HostSettingParams(key: HostSettingKey.agentDefault(.claude, .permissionMode), value: .string("bypassPermissions"))
-        guard case .failure(let error) = try await client.request(.hostSetSetting(bypass)) else {
-            Issue.record("bypass was accepted")
-            return
-        }
-        #expect(error.code == .invalidRequest)
         await client.close()
         await daemon.stop()
     }

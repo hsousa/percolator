@@ -47,18 +47,24 @@ enum CodexHistory {
         return listed.filter(\.isDefault).map(\.info) + listed.filter { !$0.isDefault }.map(\.info)
     }
 
-    /// The whole catalog, page by page; nil when the first page can't be read.
-    static func catalog(server: CodexAppServer) async -> [ModelInfo]? {
+    /// The whole catalog, page by page, and each model's default reasoning effort by id; nil when the first page can't
+    /// be read.
+    static func catalog(server: CodexAppServer) async -> (models: [ModelInfo], defaultEfforts: [String: String])? {
         var models: [ModelInfo] = []
+        var defaultEfforts: [String: String] = [:]
         var cursor: String?
         for page in 0 ..< maxModelPages {
             guard let answer = await server.request(CodexWire.modelList, params: modelListParams(cursor: cursor)) else {
-                return page == 0 ? nil : models
+                return page == 0 ? nil : (models, defaultEfforts)
             }
             for model in Self.models(from: answer) where !models.contains(where: { $0.value == model.value }) { models.append(model) }
+            for model in answer["data"]?.arrayValue ?? [] {
+                guard let id = model["id"]?.stringValue, let effort = model["defaultReasoningEffort"]?.stringValue else { continue }
+                defaultEfforts[id] = effort
+            }
             guard let next = nextCursor(of: answer, after: cursor) else { break }
             cursor = next
         }
-        return models
+        return (models, defaultEfforts)
     }
 }

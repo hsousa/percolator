@@ -78,14 +78,12 @@ import PercolatorProtocol
         #expect(AgentSettings.resolved(agent: nil, config: claudeOnly, provider: Self.codex) == AgentSettings())
     }
 
-    /// A hand-edited host default the provider refuses, or one that would run unattended, is dropped alone (#668).
-    @Test func invalidOrDangerousHostDefaultsAreDropped() throws {
+    /// A hand-edited host default the provider refuses is dropped alone (#668); an unattended mode applies.
+    @Test func invalidHostDefaultsAreDropped() throws {
         let hostile = try config(#"{"claude": {"model": "opus\u0007", "effort": "ultra", "permissionMode": "bypassPermissions"}, "codex": {"effort": "high", "permissionMode": "full-access"}}"#)
-        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: nil) == AgentSettings())
-        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: Self.codex) == AgentSettings(effort: "high"))
-        // The person's own bypass pick still applies.
-        #expect(AgentSettings.resolved(agent: AgentSettings(permissionMode: "bypassPermissions"), config: hostile, provider: nil)
-            == AgentSettings(permissionMode: "bypassPermissions"))
+        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: nil) == AgentSettings(permissionMode: "bypassPermissions"))
+        #expect(AgentSettings.resolved(agent: nil, config: hostile, provider: Self.codex)
+            == AgentSettings(effort: "high", permissionMode: "full-access"))
     }
 
     /// A config model the protocol refuses for any provider (over `maxModelLength` bytes, or with a control character)

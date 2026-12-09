@@ -20,6 +20,8 @@ enum CodexWire {
     /// without one, from any process.
     static let threadRead = "thread/read"
     static let modelList = "model/list"
+    /// The effective `config.toml`, for the CLI defaults (#668).
+    static let configRead = "config/read"
     /// Accounts and sign-in (`CodexAccountClient`), through a short-lived app-server under the account's `CODEX_HOME`.
     static let accountRead = "account/read"
     static let accountLoginStart = "account/login/start"
@@ -43,7 +45,7 @@ enum CodexWire {
 
     /// The requests the daemon sends (`ClientRequest` in the schema).
     static let sentRequests: Set<String> = [
-        initialize, threadStart, threadResume, turnStart, turnInterrupt, threadRead, modelList,
+        initialize, threadStart, threadResume, turnStart, turnInterrupt, threadRead, modelList, configRead,
         accountRead, accountLoginStart, accountLoginCancel, accountRateLimitsRead,
     ]
 

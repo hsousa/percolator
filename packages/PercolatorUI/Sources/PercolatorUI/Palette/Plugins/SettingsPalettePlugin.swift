@@ -4,7 +4,7 @@ import PercolatorProtocol
 
 /// The palette's Settings section (#865): a row per Settings window pane (the app's list), and per host in scope and
 /// provider with host defaults, "Default Model" and "Default Permission Mode" as list steps (the Agents pane's choices,
-/// `AgentDefaultsPresentation.Choices`: Default = the CLI's, unattended modes never offered).
+/// `AgentDefaultsPresentation.Choices`: Default = the CLI's).
 @MainActor public final class SettingsPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "settings", title: paletteText("Settings"), order: 40)
 

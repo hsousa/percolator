@@ -117,7 +117,14 @@ struct FakeCodex {
           print -r -- "$line" ;;
       esac
     done
-    while IFS= read -r input; do print -r -- "$input" >> "$dir/stdin.log"; done
+    # Past the script's end: the probe's last read (`config/read`) is refused when no scenario answers it, never left to time out.
+    while IFS= read -r input; do
+      print -r -- "$input" >> "$dir/stdin.log"
+      toplevel "$input" method
+      [[ $REPLY == '"config/read"' ]] || continue
+      toplevel "$input" id
+      print -r -- "{\"id\":$REPLY,\"error\":{\"code\":-32601,\"message\":\"unscripted\"}}"
+    done
     """#
 
     static func make(in parent: URL) throws -> FakeCodex {

@@ -54,13 +54,15 @@ public enum AgentDefaultsPresentation {
         return info.id == .claude && !info.available ? nil : info
     }
 
-    /// The fields of a written host default that apply (the daemon's `hostDefault`): what the provider accepts, never a
-    /// mode that runs unattended.
+    /// The fields of a written host default that apply (the daemon's `hostDefault`): what the provider accepts.
     public static func applying(_ written: AgentSettings, providerInfo: ProviderInfo?) -> AgentSettings {
-        let info = checkingInfo(providerInfo)
-        var applied = written.keepingValid(for: info)
-        if let mode = applied.permissionMode, AgentSettings.isDangerous(mode: mode, for: info) { applied.permissionMode = nil }
-        return applied
+        written.keepingValid(for: checkingInfo(providerInfo))
+    }
+
+    /// The warning under a host default mode that runs unattended: it reaches every new agent.
+    public static func unattendedNote(_ mode: String?, providerInfo: ProviderInfo?) -> String? {
+        guard let mode, AgentSettings.isDangerous(mode: mode, for: checkingInfo(providerInfo)) else { return nil }
+        return String(localized: "New agents run commands without asking you first", bundle: #bundle)
     }
 
     /// The note under a written host default field that doesn't apply (hand-edited, or the provider's lists changed).
@@ -130,8 +132,7 @@ public enum AgentDefaultsPresentation {
     }
 
     /// What one provider's host default pickers offer: its catalog (Claude: built-in aliases while unknown) without the
-    /// `default` alias (the Default entry is the CLI's), its efforts, its default modes minus any that run unattended
-    /// (never a host default); each list keeps the current value when it doesn't name it.
+    /// `default` alias (the Default entry is the CLI's), its efforts, its default modes; each list keeps the current value when it doesn't name it.
     public struct Choices: Equatable, Sendable {
         public let models: [ModelInfo]
         public let efforts: [String]
@@ -143,8 +144,7 @@ public enum AgentDefaultsPresentation {
             let offered = base.models(catalog: catalog).filter { $0.value != StatusBarModel.defaultModelValue }
             models = SettingsModel.modelChoices(offered, current: current.model)
             efforts = SettingsModel.choices(base.efforts, current: current.effort)
-            let safe = base.defaultModes.filter { !AgentSettings.isDangerous(mode: $0, for: provider) }
-            modes = SettingsModel.choices(safe, current: current.permissionMode)
+            modes = SettingsModel.choices(base.defaultModes, current: current.permissionMode)
         }
 
         /// A value as its picker names it: the model's display name, the effort's or mode's label.

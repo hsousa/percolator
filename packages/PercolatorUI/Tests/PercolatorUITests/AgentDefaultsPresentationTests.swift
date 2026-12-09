@@ -37,7 +37,7 @@ import Testing
         #expect(AgentDefaultsPresentation.cliDefault(.claude, hostSettings: nil, catalog: []) == AgentSettings())
     }
 
-    /// Codex lists its default model first; nothing else is known about its CLI defaults.
+    /// Codex lists its default model first: what stands in until its probe answers.
     @Test func anotherProvidersCLIDefaultIsItsCatalogsFirstModel() {
         #expect(AgentDefaultsPresentation.cliDefault(.codex, hostSettings: nil, catalog: Self.codexCatalog) == AgentSettings(model: "gpt-6"))
         #expect(AgentDefaultsPresentation.cliDefault(.codex, hostSettings: nil, catalog: []) == AgentSettings())
@@ -45,13 +45,13 @@ import Testing
 
     // MARK: Pickers
 
-    @Test func hostDefaultChoicesLeaveOutUnattendedModesAndTheDefaultAlias() {
+    @Test func hostDefaultChoicesOfferEveryModeAndLeaveOutTheDefaultAlias() {
         let codex = AgentDefaultsPresentation.Choices(provider: Self.codex, catalog: Self.codexCatalog, current: AgentSettings())
-        #expect(codex.modes == ["read-only", "auto"])
+        #expect(codex.modes == ["read-only", "auto", "full-access"])
         #expect(codex.efforts == ["low", "ultra"])
         #expect(codex.models.map(\.value) == ["gpt-6", "gpt-6-luna"])
         let claude = AgentDefaultsPresentation.Choices(provider: nil, catalog: Self.catalog, current: AgentSettings())
-        #expect(!claude.modes.contains("bypassPermissions"))
+        #expect(claude.modes.contains("bypassPermissions"))
         #expect(claude.modes.contains("plan"))
         #expect(claude.models.map(\.value) == ["opus", "sonnet"])
     }
@@ -98,10 +98,9 @@ import Testing
 
     // MARK: Written but not applied
 
-    /// The daemon publishes host defaults as written; one the provider refuses (or an unattended mode, hand-edited)
-    /// isn't used, and its picker says so.
+    /// The daemon publishes host defaults as written; one the provider refuses isn't used, and its picker says so.
     @Test func aWrittenValueTheProviderRefusesIsNotApplied() {
-        let written = AgentSettings(model: "gpt-6", effort: "max", permissionMode: "full-access")
+        let written = AgentSettings(model: "gpt-6", effort: "max", permissionMode: "plan")
         #expect(AgentDefaultsPresentation.applying(written, providerInfo: Self.codex) == AgentSettings(model: "gpt-6"))
         #expect(AgentDefaultsPresentation.notAppliedNote(.effort, written, providerInfo: Self.codex) == "Codex doesn't take this value, so new agents don't use it")
         #expect(AgentDefaultsPresentation.notAppliedNote(.permissionMode, written, providerInfo: Self.codex) != nil)
@@ -109,7 +108,14 @@ import Testing
         // Claude not reported (or unavailable): its built-in lists, as the daemon checks.
         let unavailable = ProviderInfo(id: .claude, displayName: "Claude", available: false)
         #expect(AgentDefaultsPresentation.applying(AgentSettings(effort: "high", permissionMode: "bypassPermissions"), providerInfo: unavailable)
-            == AgentSettings(effort: "high"))
+            == AgentSettings(effort: "high", permissionMode: "bypassPermissions"))
+    }
+
+    @Test func anUnattendedDefaultIsWarnedAbout() {
+        #expect(AgentDefaultsPresentation.unattendedNote("full-access", providerInfo: Self.codex) != nil)
+        #expect(AgentDefaultsPresentation.unattendedNote("bypassPermissions", providerInfo: nil) != nil)
+        #expect(AgentDefaultsPresentation.unattendedNote("auto", providerInfo: Self.codex) == nil)
+        #expect(AgentDefaultsPresentation.unattendedNote(nil, providerInfo: Self.codex) == nil)
     }
 
     /// The model Percolator passes (the project's pick, or an inherited global or host default) is the one checked

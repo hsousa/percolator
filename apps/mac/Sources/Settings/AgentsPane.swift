@@ -127,6 +127,11 @@ struct AgentsPane: View {
         defaultPicker(
             "Default Permission Mode", field: .permissionMode, row: row, value: defaults.permissionMode, values: choices.modes, choices: choices,
             cli: cli)
+        if let warning = AgentDefaultsPresentation.unattendedNote(defaults.permissionMode, providerInfo: info) {
+            Label(warning, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Color.statusWaitingText)
+                .accessibilityIdentifier("agents-default-mode-unattended-\(row.id.rawValue)")
+        }
     }
 
     @ViewBuilder

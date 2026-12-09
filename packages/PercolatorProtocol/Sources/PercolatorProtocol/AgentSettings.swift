@@ -49,7 +49,7 @@ public struct AgentSettings: Codable, Hashable, Sendable {
     }
 
     /// Whether `mode` lets `provider`'s agent act unattended: a mode its info flags `dangerous`, and Claude's
-    /// `bypassPermissions` (nil = Claude) whatever its info says. Never a host default (#668).
+    /// `bypassPermissions` (nil = Claude) whatever its info says.
     public static func isDangerous(mode: String, for provider: ProviderInfo?) -> Bool {
         if provider?.permissionModes.contains(where: { $0.value == mode && $0.dangerous }) == true { return true }
         return (provider == nil || provider?.id == .claude) && mode == "bypassPermissions"

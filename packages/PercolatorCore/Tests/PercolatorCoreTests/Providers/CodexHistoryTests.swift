@@ -204,7 +204,8 @@ enum CodexRecorded {
         defer { rig.temp.remove() }
         try rig.fake.enqueue(fixture: "catalog")
         let result = try #require(await probe(rig))
-        #expect(rig.fake.sentMethods() == ["initialize", "initialized", "model/list", "account/read", "account/rateLimits/read"])
+        #expect(rig.fake.sentMethods() == ["initialize", "initialized", "model/list", "account/read", "account/rateLimits/read", "config/read"])
+        #expect(result.cliDefaults == AgentSettings(permissionMode: "auto"), "an unread config leaves model and effort unknown")
         #expect(result.plan == "plus")
         #expect(result.planRead)
         #expect(result.usage == ProbedUsage(
@@ -221,6 +222,30 @@ enum CodexRecorded {
         #expect(result.models.first { $0.value == "gpt-6-luna" }?.effortLevels == ["low", "medium", "high", "xhigh", "max"])
         #expect(rig.fake.launchDirectories().map(CodexDaemonTests.resolved) == [CodexDaemonTests.resolved(rig.temp.url.path)])
         rig.expectEveryLaunchGone()
+    }
+
+    /// #668: `config.toml`'s model and effort, else the default model and its default effort; the mode is what Percolator passes.
+    @Test(.timeLimit(.minutes(1)))
+    func theProbeReadsTheCLIDefaults() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let model = Recorded.with(Self.visibleModel, ["defaultReasoningEffort": .string("medium")])
+        func script(config: String) throws -> [String] {
+            try Recorded.preamble() + ["#request model/list", Recorded.answer("model/list", Recorded.page([model]))]
+                + Self.accountReads()
+                + ["#request config/read", Recorded.answer("config/read", try CodexAccountClientTests.object(config))]
+        }
+        try rig.fake.enqueue(try script(config: #"{"config":{"model":null,"model_reasoning_effort":null,"approval_policy":"never"}}"#))
+        #expect(await probe(rig)?.cliDefaults == AgentSettings(model: "gpt-x", effort: "medium", permissionMode: "auto"))
+        try rig.fake.enqueue(try script(config: #"{"config":{"model":"gpt-y","model_reasoning_effort":"high"}}"#))
+        #expect(await probe(rig)?.cliDefaults == AgentSettings(model: "gpt-y", effort: "high", permissionMode: "auto"))
+        rig.expectEveryLaunchGone()
+    }
+
+    @Test func theCLIDefaultsFileFollowsCodexHome() {
+        let provider = CodexProvider()
+        #expect(provider.cliDefaultsFiles(environment: ["HOME": "/h"]).map(\.path) == ["/h/.codex/config.toml"])
+        #expect(provider.cliDefaultsFiles(environment: ["HOME": "/h", "CODEX_HOME": "/c"]).map(\.path) == ["/c/config.toml"])
     }
 
     @Test(.timeLimit(.minutes(1)))

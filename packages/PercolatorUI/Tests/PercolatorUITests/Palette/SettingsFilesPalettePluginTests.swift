@@ -49,10 +49,10 @@ import Testing
         #expect(actions.log == ["default claude.model=nil local", "default claude.model=\(choices.models[0].value) local"])
     }
 
-    @Test func unattendedModesAreNeverOffered() throws {
+    @Test func unattendedModesAreOffered() throws {
         let mode = try #require(plugin.items(in: F.context()).first { $0.id == "agent-default:local:claude:permissionMode" })
         let titles = try #require(mode.pushed("choose")).items.map(\.id)
-        #expect(!titles.contains { $0.hasSuffix(":bypassPermissions") })
+        #expect(titles.contains { $0.hasSuffix(":bypassPermissions") })
     }
 
     @Test func allHostsListsEachHostsDefaultsLabelled() {

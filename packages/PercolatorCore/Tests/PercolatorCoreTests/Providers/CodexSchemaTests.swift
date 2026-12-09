@@ -155,6 +155,7 @@ import Testing
         messages += [
             CodexWire.request(id: "h-1", method: CodexWire.threadRead, params: CodexHistory.readParams(threadID: thread)),
             CodexWire.request(id: "h-6", method: CodexWire.modelList, params: CodexHistory.modelListParams(cursor: "c")),
+            CodexWire.request(id: "h-7", method: CodexWire.configRead, params: [:]),
             // The account app-server's requests (`CodexAccountClient`).
             CodexWire.request(id: "a-1", method: CodexWire.accountRead, params: CodexAccountClient.readParams(refreshToken: true)),
             CodexWire.request(id: "a-2", method: CodexWire.accountRateLimitsRead, params: [:]),

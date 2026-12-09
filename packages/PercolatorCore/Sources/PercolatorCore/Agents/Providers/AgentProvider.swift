@@ -199,7 +199,7 @@ extension AgentProvider {
     /// None: only a provider that compacts (Claude) has a use for it.
     func judgeFinished(_ request: NameRequest, timeout: Duration, registry: ProcessGroupRegistry) async -> Bool? { nil }
 
-    /// None (Codex: clients take its catalog's first model, the CLI's default).
+    /// None.
     func cliDefaultsFiles(environment: [String: String]) -> [URL] { [] }
 
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] { attachments }

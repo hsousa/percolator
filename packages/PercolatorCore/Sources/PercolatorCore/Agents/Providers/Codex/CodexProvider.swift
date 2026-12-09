@@ -282,25 +282,49 @@ struct CodexProvider: AgentProvider {
     }
 
     /// `initialize`, `model/list` (every page, hidden models skipped), `account/read` (the plan: a ChatGPT account's
-    /// `planType`; another account type has none; signed out leaves the stored one), `account/rateLimits/read` (the usage windows), then the
-    /// process ends (the recorded order). Codex offers no slash commands. Each part stands alone: a refused read leaves its part out (an
+    /// `planType`; another account type has none; signed out leaves the stored one), `account/rateLimits/read` (the usage windows),
+    /// `config/read` (the CLI defaults), then the process ends. Codex offers no slash commands. Each part stands alone: a refused read leaves its part out (an
     /// unread plan is `planRead` false, not "no plan"; no visible model is an empty catalog, which records nothing). nil
     /// when the server doesn't start or answer `initialize` within `timeout`, or nothing at all could be read.
     func probe(_ configuration: ProcessConfiguration, timeout: Duration, registry: ProcessGroupRegistry) async -> CatalogProbeResult? {
         await CodexAppServer.run(configuration, timeout: timeout, registry: registry) { server in
-            let models = await CodexHistory.catalog(server: server) ?? []
+            let catalog = await CodexHistory.catalog(server: server)
+            let models = catalog?.models ?? []
             let client = CodexAccountClient(server: server)
             let info = try? await client.read()
             let limits = try? await client.rateLimits()
             let usage = limits.flatMap { $0.fiveHour == nil && $0.sevenDay == nil ? nil : ProbedUsage(fiveHour: $0.fiveHour, sevenDay: $0.sevenDay) }
             guard info != nil || usage != nil || !models.isEmpty else { return nil }
+            let config = await server.request(CodexWire.configRead, params: [:])?["config"]
+            let cliDefaults = Self.cliDefaults(config: config, models: models, defaultEfforts: catalog?.defaultEfforts ?? [:])
             // Signed out says nothing about the plan the account had: it is left as stored (the account's identity
             // refresh or turn flags the sign-in).
             guard case .signedIn(_, let plan) = info else {
-                return CatalogProbeResult(models: models, plan: nil, commands: [], usage: usage, planRead: false)
+                return CatalogProbeResult(models: models, plan: nil, commands: [], usage: usage, planRead: false, cliDefaults: cliDefaults)
             }
-            return CatalogProbeResult(models: models, plan: plan, commands: [], usage: usage)
+            return CatalogProbeResult(models: models, plan: plan, commands: [], usage: usage, cliDefaults: cliDefaults)
         }
+    }
+
+    // MARK: CLI defaults (#668)
+
+    /// What an agent with nothing picked runs on: `config.toml`'s model and effort, else the catalog's default model (listed
+    /// first) and that model's default effort. The mode is always `auto`, which Percolator passes whatever the file says
+    /// (`CodexPermissions.resolve`). An unread `config` leaves model and effort unknown.
+    static func cliDefaults(config: JSONValue?, models: [ModelInfo], defaultEfforts: [String: String]) -> AgentSettings {
+        let mode = CodexPermissions.resolve(nil).mode
+        guard let config, config.objectValue != nil else { return AgentSettings(permissionMode: mode) }
+        let model = config["model"]?.stringValue ?? models.first?.value
+        let effort = config["model_reasoning_effort"]?.stringValue ?? model.flatMap { defaultEfforts[$0] }
+        return AgentSettings(
+            model: model.flatMap { AgentSettings(model: $0).validationError() == nil ? $0 : nil },
+            effort: effort.flatMap { efforts.contains($0) ? $0 : nil }, permissionMode: mode)
+    }
+
+    func cliDefaultsFiles(environment: [String: String]) -> [URL] {
+        let home = environment[Self.homeVariable].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true).appending(path: ".codex", directoryHint: .isDirectory) }
+        return home.map { [$0.appending(path: "config.toml")] } ?? []
     }
 
     // MARK: Naming

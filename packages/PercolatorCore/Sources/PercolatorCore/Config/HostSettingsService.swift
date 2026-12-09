@@ -451,7 +451,7 @@ actor HostSettingsService {
         }
     }
 
-    /// `<provider>.<field>` (#668): a string (trimmed; blank removes) the provider accepts, never an unattended mode, or
+    /// `<provider>.<field>` (#668): a string (trimmed; blank removes) the provider accepts, or
     /// unset.
     private static func agentDefaultEdit(
         _ target: HostSettingKey.AgentDefault, _ value: HostSettingValue, key: String, providers: [ProviderInfo]
@@ -475,9 +475,6 @@ actor HostSettingsService {
             guard info != nil || target.provider == .claude else { throw invalid("\(name) hasn't been checked on this host yet") }
             let settings = target.field == .effort ? AgentSettings(effort: text) : AgentSettings(permissionMode: text)
             if let problem = settings.validationError(for: info) { throw invalid("\(name): \(problem)") }
-            if target.field == .permissionMode, AgentSettings.isDangerous(mode: text, for: info) {
-                throw invalid("A mode that skips permission prompts can't be a host default; pick it per agent instead")
-            }
             return .config(path, .string(text))
         }
     }

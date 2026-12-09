@@ -43,12 +43,11 @@ public final class ProjectSimulatorServicesModel {
         }
     }
 
-    /// A toggle (`running`) or Use Host Default (`nil`). Throws the daemon's refusal (the window's alert shows it).
-    public func write(_ id: String, running: Bool?) async throws {
+    /// A change from `SimulatorServicesPresentation.projectChange`. Throws the daemon's refusal (the window's alert shows it).
+    public func write(_ change: SimulatorServicesPresentation.ProjectChange) async throws {
         generation += 1
         let mine = generation
-        let change = SimulatorServicesPresentation.projectWrite(id, running: running)
-        let answer = try await request(change.set, change.unset)
+        let answer = try await request(change.set.isEmpty ? nil : change.set, change.unset.isEmpty ? nil : change.unset)
         guard mine == generation else { return }
         state = answer
         failure = nil

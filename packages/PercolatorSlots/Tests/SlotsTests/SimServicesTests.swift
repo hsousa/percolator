@@ -36,6 +36,20 @@ import Testing
         }
     }
 
+    /// #1309: with it off, `simctl install` on an iPhone simulator hangs (a test run never starts).
+    @Test func theWatchRegistryStaysRunningSoInstallsFinish() {
+        #expect(!SlotsSimServices.allLabels.contains("com.apple.nanoregistryd"))
+    }
+
+    /// A device written by an earlier table keeps a label off until a write removes it.
+    @Test func aRetiredLabelWeDisabledEarlierRunsAgain() {
+        let result = SimServices.merged(
+            ["com.apple.nanoregistryd": true, "com.apple.wcd": true, "other.label": true], disabling: ["com.apple.wcd"])
+        #expect(result["com.apple.nanoregistryd"] == nil && result["com.apple.wcd"] as? Bool == true)
+        #expect(result["other.label"] as? Bool == true)
+        #expect(SimServices.merged(["com.apple.nanoregistryd": false], disabling: [])["com.apple.nanoregistryd"] as? Bool == false)
+    }
+
     @Test func theDefaultsTurnEveryGroupOffButStoreKitAndSafari() {
         let off = Set(SlotsSimServices.defaultOff)
         #expect(!off.contains("storekit") && !off.contains("safari"))

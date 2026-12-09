@@ -1,0 +1,2 @@
+NEW: Settings has a Simulators pane (isolation, boot cap, idle shutdown, Simulator services), and Mac Settings gets Back and Forward like System Settings. (#1309)
+FIXED: Private simulators with slimming on no longer hang app installs on iPhone simulators. (#1309)

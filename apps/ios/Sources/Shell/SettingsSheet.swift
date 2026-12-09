@@ -65,6 +65,8 @@ struct SettingsSheet: View {
             switch route {
             case .host: HostSettingsPage(host: host, hosts: hosts)
             case .project(_, let project): ProjectSettingsPage(host: host, project: project)
+            case .hostSimulatorServices: HostSimulatorServicesPage(host: host)
+            case .projectSimulatorServices(_, let project): ProjectSimulatorServicesPage(host: host, project: project)
             }
         } else {
             ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text("This host is no longer paired."))

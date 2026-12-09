@@ -1,1 +1,1 @@
-NEW: Settings › Build Queue lists the simulator services private simulators run without, with what each costs and does; turn one on or off for every project, or override it in a project's settings. (#1323)
+NEW: Settings › Simulators › Simulator services lists the simulator services private simulators run without, with what each costs and does; turn one on or off for every project, or override it in a project's settings. (#1323)

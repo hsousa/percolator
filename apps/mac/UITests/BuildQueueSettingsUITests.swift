@@ -52,7 +52,8 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         }
         waitForOn("build-queue-shims", false)
 
-        // The per-session simulator settings (#1021): the minutes field writes, and isolation off disables it.
+        // The per-session simulator settings (#1021), on their own pane: the minutes field writes, and isolation off disables it.
+        openSettings(tab: "Simulators", pane: "simulators-pane")
         let idle = element("build-queue-sim-idle")
         XCTAssertTrue(idle.waitForExistence(timeout: 10))
         XCTAssertEqual(idle.value as? String, "20")
@@ -71,6 +72,7 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         waitForEnabled(element("build-queue-sim-idle"), false, "the minutes field takes edits with isolation off")
 
         // The Xcode pool's budget changes in the slot home's config.json.
+        openSettings(tab: "Build queue", pane: "build-queue-pane")
         let picker = budgetPicker()
         XCTAssertTrue(picker.waitForExistence(timeout: 10))
         picker.click()
@@ -85,6 +87,8 @@ final class BuildQueueSettingsUITests: PercolatorUITestCase {
         // Cores per build (#1299) writes beside the budgets.
         let cores = app.popUpButtons.matching(identifier: "build-queue-cores").firstMatch
         XCTAssertTrue(cores.waitForExistence(timeout: 10))
+        // Below the fold: a click on its covered frame would land on the window edge.
+        element("build-queue-pane").scroll(byDeltaX: 0, deltaY: -300)
         cores.click()
         let share = app.menuItems["Even share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 5), "no Even share option")

@@ -62,7 +62,7 @@ public enum SimServices {
     public static func off(_ entry: SimRegistry.Entry) -> [String] { entry.servicesOff ?? SlotsSimServices.defaultOff }
 
     /// `existing` with the table's labels set for `disabled`: each table label in it set `true` (unless an entry already
-    /// says `false`: not ours, kept), each other table label we set `true` earlier removed; labels outside the table
+    /// says `false`: not ours, kept), each other table label we set `true` earlier removed; a retired label we set `true` removed; labels outside the table
     /// untouched.
     public static func merged(_ existing: [String: Any], disabling disabled: Set<String>) -> [String: Any] {
         var result = existing
@@ -74,6 +74,7 @@ public enum SimServices {
                 result[label] = nil
             }
         }
+        for label in SlotsSimServices.retiredLabels where existing[label] as? Bool == true { result[label] = nil }
         return result
     }
 

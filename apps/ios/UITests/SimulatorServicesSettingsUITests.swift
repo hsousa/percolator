@@ -70,13 +70,29 @@ final class SimulatorServicesSettingsUITests: PercolatorCompanionUITestCase {
         hostRow.tap()
         XCTAssertTrue(element(app, "host-settings").waitForExistence(timeout: 5), app.debugDescription)
 
+        let servicesRow = element(app, "host-settings-sim-services")
+        reveal(app, servicesRow)
+        servicesRow.tap()
+        XCTAssertTrue(element(app, "host-sim-services").waitForExistence(timeout: 5), app.debugDescription)
+
         // Widgets: the host default flips and says it's set on the host.
         let widgets = app.switches["sim-service-widgets"].firstMatch
         XCTAssertTrue(widgets.waitForExistence(timeout: 10), "no simulator services list: \(app.debugDescription)")
         let builtIn = isOn(widgets)
         tapSwitch(app, "sim-service-widgets")
         waitForOn(app, "sim-service-widgets", !builtIn)
-        waitForLabel(app, "sim-service-widgets-origin", containing: "Set on this host")
+        waitForLabel(app, "sim-service-widgets-origin", containing: "Changed on this host")
+
+        // Turning the group off and on again turns on a part switched off before.
+        let part = "sim-service-widgets.liveactivities"
+        tapSwitch(app, part)
+        waitForOn(app, part, false)
+        for _ in 0 ..< 4 where !app.switches["sim-service-widgets"].firstMatch.isHittable { app.swipeDown() }
+        tapSwitch(app, "sim-service-widgets")
+        waitForOn(app, "sim-service-widgets", false)
+        tapSwitch(app, "sim-service-widgets")
+        waitForOn(app, part, true)
+        for _ in 0 ..< 4 where !app.switches["sim-service-widgets"].firstMatch.isHittable { app.swipeDown() }
 
         // Reset: the built-in default again, and no Reset.
         let reset = element(app, "sim-service-widgets-reset")
@@ -84,27 +100,30 @@ final class SimulatorServicesSettingsUITests: PercolatorCompanionUITestCase {
         reveal(app, reset)
         reset.tap()
         waitForOn(app, "sim-service-widgets", builtIn)
-        waitForLabel(app, "sim-service-widgets-origin", containing: "Built-in default")
         XCTAssertTrue(element(app, "sim-service-widgets-reset").waitForNonExistence(timeout: 10), "Reset stays after resetting")
 
         // The project's own value lands in its shared file and shows over the inherited one.
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         let projectRow = element(app, "host-settings-project-demo")
         for _ in 0 ..< 12 where !(projectRow.exists && projectRow.isHittable) { app.swipeDown() }
         projectRow.tap()
         XCTAssertTrue(element(app, "project-settings").waitForExistence(timeout: 5), app.debugDescription)
+        let projectServices = element(app, "project-settings-sim-services")
+        reveal(app, projectServices)
+        projectServices.tap()
         let projectWidgets = app.switches["sim-service-widgets"].firstMatch
         XCTAssertTrue(projectWidgets.waitForExistence(timeout: 15), "no project simulator services: \(app.debugDescription)")
-        waitForLabel(app, "sim-service-widgets-origin", containing: "Inherited")
         tapSwitch(app, "sim-service-widgets")
         try await pollShared(fixture, !builtIn)
         waitForOn(app, "sim-service-widgets", !builtIn)
-        waitForLabel(app, "sim-service-widgets-origin", containing: "This project")
+        waitForLabel(app, "sim-service-widgets-origin", containing: "Set by this project")
         let useHost = element(app, "sim-service-widgets-reset")
         reveal(app, useHost)
         useHost.tap()
         try await pollShared(fixture, nil)
         waitForOn(app, "sim-service-widgets", builtIn)
-        // Each change says when it applies, below the rows: a lazy form only has it once scrolled to.
-        reveal(app, element(app, "project-sim-services-applies"))
+        // Each change says when it applies, above the rows: a lazy form only has it once scrolled to.
+        for _ in 0 ..< 12 where !element(app, "project-sim-services-applies").exists { app.swipeDown() }
+        XCTAssertTrue(element(app, "project-sim-services-applies").exists, "no note on when it applies")
     }
 }

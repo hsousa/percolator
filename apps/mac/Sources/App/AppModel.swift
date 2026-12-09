@@ -914,5 +914,5 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable, CaseIterable {
-    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, sessionNaming
+    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, simulators, sessionNaming
 }

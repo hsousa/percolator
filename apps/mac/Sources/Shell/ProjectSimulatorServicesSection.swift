@@ -3,19 +3,38 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Project settings > Simulator services (#1323, ADR 0045): the project root checkout's services, each with the value the
-/// host gives it and the project's own (shared `.percolator.json`), entitlement suggestions and runtime drift.
-/// `ProjectSimulatorServicesModel` reads on appear and again when the host's defaults change; an edit shows its answer and
-/// when it applies (`settings-sim-services-applies`). Hidden before protocol 186; git projects only. `ProjectPage` keys
-/// the page by project id, so the model is the shown project's.
+/// Project settings > Simulator services (#1323, ADR 0045): the one row (`settings-sim-services-link`) pushing the
+/// project's overrides. Hidden before protocol 186; git projects only.
 struct ProjectSimulatorServicesSection: View {
     let project: Project
     let scene: SceneModel
     let host: HostScope
+
+    var body: some View {
+        if host.store.supports(method: "project.simulatorServices") {
+            Section {
+                NavigationLink {
+                    ProjectSimulatorServicesPage(project: project, scene: scene, host: host)
+                } label: {
+                    Text(verbatim: SimulatorServicesPresentation.hostTitle)
+                }
+                .accessibilityIdentifier("settings-sim-services-link")
+            }
+        }
+    }
+}
+
+/// The project root checkout's services (`settings-sim-services-page`), each with the value the host gives it and the
+/// project's own (shared `.percolator.json`), entitlement suggestions and runtime drift. `ProjectSimulatorServicesModel`
+/// reads on appear and again when the host's defaults change; an edit shows its answer and when it applies
+/// (`settings-sim-services-applies`).
+private struct ProjectSimulatorServicesPage: View {
+    let scene: SceneModel
+    let host: HostScope
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model: ProjectSimulatorServicesModel
 
     init(project: Project, scene: SceneModel, host: HostScope) {
-        self.project = project
         self.scene = scene
         self.host = host
         _model = State(initialValue: ProjectSimulatorServicesModel(store: host.store, project: project.id))
@@ -23,19 +42,19 @@ struct ProjectSimulatorServicesSection: View {
 
     var body: some View {
         let store = host.store
-        if store.supports(method: "project.simulatorServices") {
+        let groups = model.state.map {
+            SimulatorServicesPresentation.projectGroups($0, host: store.hostSettings?.simulatorServices)
+        }
+        Form {
             Section {
-                if let state = model.state {
-                    SimulatorServiceToggles(
-                        groups: SimulatorServicesPresentation.projectGroups(state, host: store.hostSettings?.simulatorServices),
-                        editable: true, resetTitle: SimulatorServicesPresentation.resetToHost,
-                        set: { id, running in write(id, running: running) },
-                        reset: { id in write(id, running: nil) })
-                } else if let failure = model.failure {
-                    Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings-sim-services-failure")
-                } else {
-                    Text("Loading…").foregroundStyle(.secondary)
+                Text(verbatim: SimulatorServicesPresentation.projectFooter).foregroundStyle(.secondary)
+                if groups == nil {
+                    if let failure = model.failure {
+                        Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings-sim-services-failure")
+                    } else {
+                        Text("Loading…").foregroundStyle(.secondary)
+                    }
                 }
                 if let applies = model.applies {
                     Label(applies, systemImage: "arrow.clockwise")
@@ -43,18 +62,24 @@ struct ProjectSimulatorServicesSection: View {
                         .accessibilityIdentifier("settings-sim-services-applies")
                         .id(applies)
                 }
-            } header: {
-                Text(verbatim: SimulatorServicesPresentation.hostTitle)
-            } footer: {
-                Text(verbatim: SimulatorServicesPresentation.projectFooter)
             }
-            // Again when the host's defaults change: the inherited values move with them.
-            .task(id: store.hostSettings?.simulatorServices) { await model.load() }
+            SimulatorServiceSections(
+                groups: groups ?? [], editable: true, resetTitle: SimulatorServicesPresentation.resetToHost,
+                set: { id, running in
+                    write(SimulatorServicesPresentation.projectChange(id, running: running, in: groups ?? []))
+                },
+                reset: { id in write(SimulatorServicesPresentation.projectChange(id, running: nil, in: groups ?? [])) })
         }
+        .formStyle(.grouped)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: groups?.map(\.showsParts))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-sim-services-page")
+        .navigationTitle(SimulatorServicesPresentation.hostTitle)
+        // Again when the host's defaults change: the inherited values move with them.
+        .task(id: store.hostSettings?.simulatorServices) { await model.load() }
     }
 
-    /// `running` nil = Use Host Default (the key leaves the shared file).
-    private func write(_ id: String, running: Bool?) {
-        perform(scene) { [model] in try await model.write(id, running: running) }
+    private func write(_ change: SimulatorServicesPresentation.ProjectChange) {
+        perform(scene) { [model] in try await model.write(change) }
     }
 }

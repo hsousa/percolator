@@ -1,8 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// Settings for the services private simulators run without (#1323, ADR 0045): the host's defaults (Settings > Build
-/// Queue, `simulators.services.<id>` through `host.setSetting`) and a project's overrides (project settings,
+/// Settings for the services private simulators run without (#1323, ADR 0045): the host's defaults (Settings > Simulators >
+/// Simulator services, `simulators.services.<id>` through `host.setSetting`) and a project's overrides (project settings,
 /// `project.simulatorServices`, the shared `.percolator.json`). Rows, where each value comes from, and what a change does;
 /// the apps only lay them out.
 public enum SimulatorServicesPresentation {
@@ -16,14 +16,16 @@ public enum SimulatorServicesPresentation {
         public let running: Bool
         /// "Saves about 40 MB when off"; nil = unmeasured.
         public let memory: String?
-        /// Where the value in force comes from ("Built-in default", "This project", "Follows Siri…").
-        public let origin: String
+        /// Only a value somebody changed says where it comes from ("Changed on this host", "Set by this project"); nil = the default.
+        public let origin: String?
         /// The level being edited sets this exact id, so Reset removes it.
         public let canReset: Bool
-        /// Project rows: what the project gets without its own value ("On · host default"); nil on host rows or unknown.
+        /// Project rows with their own value: what the host sets instead ("Host: Off"); nil = the host leaves the default.
         public let inherited: String?
         /// Project rows: the checkout's `.percolator.local.json` decides, so the shared value isn't the one in force.
         public let localWins: Bool
+        /// Project rows: what the host's config.json sets for this exact id; nil = unset or a host row.
+        public let hostValue: Bool?
         /// Project rows: entitlements that suggest keeping it ("healthkit in App/App.entitlements").
         public let suggestions: [String]
         /// Project rows: its launchd jobs this simulator runtime doesn't have; nil = none, or not checked.
@@ -32,19 +34,17 @@ public enum SimulatorServicesPresentation {
         /// `sim-service-<id>` (`.` kept): the toggle; `-reset`, `-origin` suffixes for the rest.
         public var accessibilityID: String { "sim-service-\(id)" }
 
-        /// The line under the effect: "Saves about 40 MB when off · This project · Inherited: Off · host default".
-        public var facts: String {
-            [memory, origin, inherited.map { String(localized: "Inherited: \($0)") }].compactMap(\.self).joined(separator: " · ")
-        }
+        /// The line under the effect: "Saves about 40 MB when off · Set by this project · Host: Off"; empty = nothing to say.
+        public var facts: String { [memory, origin, inherited].compactMap(\.self).joined(separator: " · ") }
     }
 
-    /// A group with its subgroups (shown when expanded).
+    /// A group with its subgroups.
     public struct Group: Identifiable, Equatable, Sendable {
         public let row: Row
         public let subgroups: [Row]
         public var id: String { row.id }
-        /// The disclosure holding its subgroups.
-        public var partsTitle: String { String(localized: "Parts of \(row.name)") }
+        /// Its subgroups show while any of it runs (a config file or agent can keep one part of an off group).
+        public var showsParts: Bool { row.running || subgroups.contains(where: \.running) }
     }
 
     public static let hostTitle = String(localized: "Simulator services")
@@ -58,8 +58,19 @@ public enum SimulatorServicesPresentation {
         Saved in .percolator.json in the project folder, for its simulators. Commit it so other checkouts and everyone \
         working on the project get the same set. A booted simulator restarts with a change once nothing uses it.
         """)
-    public static let resetToBuiltIn = String(localized: "Reset to Built-in Default")
+    public static let resetToBuiltIn = String(localized: "Reset to Default")
     public static let resetToHost = String(localized: "Use Host Default")
+
+    /// What a project's change sends (`set` keeps values in the shared file, `unset` removes them).
+    public struct ProjectChange: Equatable, Sendable {
+        public var set: [String: Bool]
+        public var unset: [String]
+
+        public init(set: [String: Bool] = [:], unset: [String] = []) {
+            self.set = set
+            self.unset = unset
+        }
+    }
 
     // MARK: Host defaults
 
@@ -68,23 +79,27 @@ public enum SimulatorServicesPresentation {
         guard let services, !services.isEmpty else { return nil }
         return grouped(services) { service, group in
             row(service, group: group, origin: hostOrigin(service, group: group), canReset: service.global != nil,
-                inherited: nil, localWins: false, suggestions: [], drift: nil)
+                inherited: nil, hostValue: nil, suggestions: [], drift: nil)
         }
     }
 
-    /// The `host.setSetting` a host toggle sends.
-    public static func hostWrite(_ id: String, running: Bool) -> (key: String, value: HostSettingValue) {
-        (HostSettingKey.simulatorService(id), .bool(running))
+    /// The `host.setSetting`s a host toggle sends, in order. A group's toggle covers all of it: its parts' own values go,
+    /// so they follow it.
+    public static func hostWrites(_ id: String, running: Bool, in groups: [Group]) -> [(key: String, value: HostSettingValue)] {
+        [(HostSettingKey.simulatorService(id), .bool(running))] + hostResets(parts(of: id, in: groups))
     }
 
-    /// Reset: the id leaves `config.json`, back to the built-in default.
-    public static func hostReset(_ id: String) -> (key: String, value: HostSettingValue) {
-        (HostSettingKey.simulatorService(id), .unset)
+    /// Reset: the id, and for a group its parts, leave `config.json`, back to the built-in default.
+    public static func hostReset(_ id: String, in groups: [Group]) -> [(key: String, value: HostSettingValue)] {
+        [(HostSettingKey.simulatorService(id), .unset)] + hostResets(parts(of: id, in: groups))
     }
 
-    private static func hostOrigin(_ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?) -> String {
-        if service.global != nil { return String(localized: "Set on this host") }
-        return group.map(follows) ?? String(localized: "Built-in default")
+    private static func hostResets(_ rows: [Row]) -> [(key: String, value: HostSettingValue)] {
+        rows.filter(\.canReset).map { (HostSettingKey.simulatorService($0.id), .unset) }
+    }
+
+    private static func hostOrigin(_ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?) -> String? {
+        service.global != nil ? String(localized: "Changed on this host") : nil
     }
 
     // MARK: Project overrides
@@ -98,16 +113,26 @@ public enum SimulatorServicesPresentation {
         return grouped(state.services) { service, group in
             row(
                 service, group: group, origin: projectOrigin(service, group: group), canReset: service.shared != nil,
-                inherited: inherited(service, host: hostByID[service.id]), localWins: service.source == .local,
+                inherited: inherited(service, host: hostByID[service.id]),
+                hostValue: hostByID[service.id]?.global ?? service.global,
                 suggestions: (suggestions[service.id] ?? []).map { String(localized: "\($0.entitlement) in \($0.file)") },
                 drift: drift(service.notInRuntime))
         }
     }
 
-    /// What a project toggle or Reset sends (`set` keeps the value in the shared file, `unset` removes it).
-    public static func projectWrite(_ id: String, running: Bool?) -> (set: [String: Bool]?, unset: [String]?) {
-        guard let running else { return (nil, [id]) }
-        return ([id: running], nil)
+    /// A project toggle (`running`) or Use Host Default (`nil`). A group's covers all of it: its parts' shared values
+    /// go; a part the host sets differently gets the group's value, else the host's would win over the group.
+    public static func projectChange(_ id: String, running: Bool?, in groups: [Group]) -> ProjectChange {
+        var change = ProjectChange()
+        if let running { change.set[id] = running } else { change.unset = [id] }
+        for part in parts(of: id, in: groups) {
+            if let running, let host = part.hostValue, host != running {
+                change.set[part.id] = running
+            } else if part.canReset {
+                change.unset.append(part.id)
+            }
+        }
+        return change
     }
 
     /// After a change: which booted simulators restart once free, or when it applies.
@@ -121,27 +146,21 @@ public enum SimulatorServicesPresentation {
             : String(localized: "\(names) restart with the change once nothing uses them.")
     }
 
-    private static func projectOrigin(_ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?) -> String {
+    /// Only a value somebody set says so; a part following its group, or the default, says nothing.
+    private static func projectOrigin(_ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?) -> String? {
         switch service.source {
-        case .local: return String(localized: "This checkout's .percolator.local.json")
-        case .shared: return service.shared != nil || group == nil ? String(localized: "This project") : follows(group)
-        case .global: return service.global != nil || group == nil ? String(localized: "Host default") : follows(group)
-        case .builtIn: return group.map(follows) ?? String(localized: "Built-in default")
+        case .local: return String(localized: "Set by this checkout's .percolator.local.json")
+        case .shared: return service.shared != nil || group == nil ? String(localized: "Set by this project") : nil
+        case .global: return service.global != nil || group == nil ? String(localized: "Set on this host") : nil
+        case .builtIn: return nil
         }
     }
 
-    /// The value without the project's own layers: the host's row, else this row when it inherits.
+    /// For a row the project (or checkout) sets itself: what the host sets instead, when it sets anything.
     private static func inherited(_ service: SimulatorServicesState.Service, host: SimulatorServicesState.Service?) -> String? {
-        let source: SimulatorServicesState.Source, running: Bool
-        if let host {
-            (source, running) = (host.source, host.running)
-        } else if service.source == .builtIn || service.source == .global {
-            (source, running) = (service.source, service.running)
-        } else {
-            return nil
-        }
-        let state = running ? String(localized: "On") : String(localized: "Off")
-        return source == .global ? String(localized: "\(state) · host default") : String(localized: "\(state) · built-in default")
+        guard service.shared != nil || service.source == .local else { return nil }
+        guard let host, host.source == .global else { return nil }
+        return host.running ? String(localized: "Host: On") : String(localized: "Host: Off")
     }
 
     private static func drift(_ labels: [String]?) -> String? {
@@ -153,18 +172,26 @@ public enum SimulatorServicesPresentation {
 
     // MARK: Shared
 
-    private static func follows(_ group: SimulatorServicesState.Service?) -> String {
-        String(localized: "Follows \(group?.name ?? "")")
+    private static func parts(of id: String, in groups: [Group]) -> [Row] {
+        groups.first { $0.id == id }?.subgroups ?? []
     }
 
     private static func row(
-        _ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?, origin: String, canReset: Bool,
-        inherited: String?, localWins: Bool, suggestions: [String], drift: String?
+        _ service: SimulatorServicesState.Service, group: SimulatorServicesState.Service?, origin: String?, canReset: Bool,
+        inherited: String?, hostValue: Bool?, suggestions: [String], drift: String?
     ) -> Row {
         Row(
             id: service.id, name: service.name, effect: service.effect, isSubgroup: group != nil, running: service.running,
-            memory: service.memoryMB.map { String(localized: "Saves about \($0) MB when off") }, origin: origin,
-            canReset: canReset, inherited: inherited, localWins: localWins, suggestions: suggestions, drift: drift)
+            memory: service.memoryMB.map(savings), origin: origin,
+            canReset: canReset, inherited: inherited, localWins: service.source == .local, hostValue: hostValue,
+            suggestions: suggestions, drift: drift)
+    }
+
+    /// "Saves about 500 MB when off", in GB from 1024 MB.
+    static func savings(_ megabytes: Int) -> String {
+        if megabytes < 1024 { return String(localized: "Saves about \(megabytes) MB when off") }
+        let gigabytes = (Double(megabytes) / 1024).formatted(.number.precision(.fractionLength(0...1)))
+        return String(localized: "Saves about \(gigabytes) GB when off")
     }
 
     /// Table order kept: a subgroup (`<group>.<name>`) goes under the group before it; one without its group stands alone.

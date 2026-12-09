@@ -19,6 +19,12 @@ import Testing
         #expect(IOSSettingsRoute.project(Self.studio, Self.site).path == [.host(Self.studio), .project(Self.studio, Self.site)])
     }
 
+    @Test func simulatorServicesSitOnTheirSettingsPage() {
+        #expect(IOSSettingsRoute.hostSimulatorServices(Self.studio).path == [.host(Self.studio), .hostSimulatorServices(Self.studio)])
+        #expect(IOSSettingsRoute.projectSimulatorServices(Self.studio, Self.site).path
+            == [.host(Self.studio), .project(Self.studio, Self.site), .projectSimulatorServices(Self.studio, Self.site)])
+    }
+
     /// Unpaired (or gone): its pages and everything pushed above them leave the stack.
     @Test func anUnpairedHostsPagesLeaveTheStack() {
         let path = IOSSettingsRoute.project(Self.studio, Self.site).path

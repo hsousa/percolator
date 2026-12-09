@@ -3,38 +3,40 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A host's simulator service defaults (#1324, ADR 0045; the Mac's Settings > Build Queue twin): one toggle per group
-/// writing `simulators.services.<id>` through `host.setSetting`, Reset removing it. Hidden while the host doesn't report
-/// them (older daemon). The new value arrives by the `host.settings` event, so the rows show what the host holds.
-struct HostSimulatorServicesSection: View {
+/// A host's simulator service defaults (#1324, ADR 0045; the Mac's `SimulatorServicesPage` twin): one section per group
+/// writing `simulators.services.<id>` through `host.setSetting`, Reset removing it. The new values arrive by the
+/// `host.settings` event, so the rows show what the host holds.
+struct HostSimulatorServicesPage: View {
     let host: HostConnection
     @State private var errorMessage: String?
     @State private var writes = 0
 
     var body: some View {
-        if let groups = SimulatorServicesPresentation.hostGroups(host.store.hostSettings?.simulatorServices) {
+        let groups = SimulatorServicesPresentation.hostGroups(host.store.hostSettings?.simulatorServices) ?? []
+        Form {
             Section {
-                SimulatorServiceRows(
-                    groups: groups, resetTitle: SimulatorServicesPresentation.resetToBuiltIn,
-                    set: { id, running in write(SimulatorServicesPresentation.hostWrite(id, running: running)) },
-                    reset: { id in write(SimulatorServicesPresentation.hostReset(id)) })
+                Text(verbatim: SimulatorServicesPresentation.hostFooter).foregroundStyle(.secondary)
                 SimulatorServicesError(message: errorMessage)
-            } header: {
-                Text(verbatim: SimulatorServicesPresentation.hostTitle)
-            } footer: {
-                Text(verbatim: SimulatorServicesPresentation.hostFooter)
             }
+            SimulatorServiceGroups(
+                groups: groups, resetTitle: SimulatorServicesPresentation.resetToBuiltIn,
+                set: { id, running in write(SimulatorServicesPresentation.hostWrites(id, running: running, in: groups)) },
+                reset: { id in write(SimulatorServicesPresentation.hostReset(id, in: groups)) })
         }
+        .animation(.default, value: groups.map(\.showsParts))
+        .navigationTitle(SimulatorServicesPresentation.hostTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("host-sim-services")
     }
 
-    private func write(_ change: (key: String, value: HostSettingValue)) {
+    private func write(_ changes: [(key: String, value: HostSettingValue)]) {
         let store = host.store
         writes += 1
         let mine = writes
         Task {
             let refusal: String?
             do {
-                try await store.setHostSetting(change.key, change.value)
+                for change in changes { try await store.setHostSetting(change.key, change.value) }
                 refusal = nil
             } catch {
                 refusal = ErrorMessage.text(for: error)
@@ -45,15 +47,19 @@ struct HostSimulatorServicesSection: View {
     }
 }
 
-/// A project's simulator services (#1324; the Mac's project settings twin): each group's value in force beside what the
-/// host gives it, written to the project's shared `.percolator.json` (`ProjectSimulatorServicesModel`), and when a change
-/// applies (`project-sim-services-applies`). `ProjectSettingsPage` owns the model and reads it (`shows`, `loadKey`): a
-/// `.task` on a `Section` in a `Form` would ride on its lazy rows and run again as they scroll back.
-struct ProjectSimulatorServicesSection: View {
+/// A project's simulator services (#1324; the Mac's project page twin): each group's value in force beside what the host
+/// gives it, written to the project's shared `.percolator.json` (`ProjectSimulatorServicesModel`), and when a change
+/// applies (`project-sim-services-applies`).
+struct ProjectSimulatorServicesPage: View {
     let host: HostConnection
-    let model: ProjectSimulatorServicesModel
+    @State private var model: ProjectSimulatorServicesModel
     @State private var errorMessage: String?
     @State private var writes = 0
+
+    init(host: HostConnection, project: ProjectID) {
+        self.host = host
+        _model = State(initialValue: ProjectSimulatorServicesModel(store: host.store, project: project))
+    }
 
     /// Protocol 186+, a git project, the host connected and not the demo.
     @MainActor static func shows(_ host: HostConnection, project: Project) -> Bool {
@@ -61,48 +67,52 @@ struct ProjectSimulatorServicesSection: View {
             && host.store.supports(method: "project.simulatorServices")
     }
 
-    /// The page reloads when this changes: the inherited values move with the host's defaults.
-    @MainActor static func loadKey(_ host: HostConnection) -> [SimulatorServicesState.Service]? {
-        host.store.hostSettings?.simulatorServices
-    }
-
     var body: some View {
         let store = host.store
-        Section {
-            if let state = model.state {
-                SimulatorServiceRows(
-                    groups: SimulatorServicesPresentation.projectGroups(state, host: store.hostSettings?.simulatorServices),
-                    resetTitle: SimulatorServicesPresentation.resetToHost,
-                    set: { id, running in write(id, running: running) },
-                    reset: { id in write(id, running: nil) })
-            } else if let failure = model.failure {
-                Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("project-sim-services-failure")
-            } else {
-                Text("Loading…").foregroundStyle(.secondary)
-            }
-            if let applies = model.applies {
-                Label(applies, systemImage: "arrow.clockwise")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("project-sim-services-applies")
-            }
-            SimulatorServicesError(message: errorMessage)
-        } header: {
-            Text(verbatim: SimulatorServicesPresentation.hostTitle)
-        } footer: {
-            Text(verbatim: SimulatorServicesPresentation.projectFooter)
+        let groups = model.state.map {
+            SimulatorServicesPresentation.projectGroups($0, host: store.hostSettings?.simulatorServices)
         }
+        Form {
+            Section {
+                Text(verbatim: SimulatorServicesPresentation.projectFooter).foregroundStyle(.secondary)
+                if groups == nil {
+                    if let failure = model.failure {
+                        Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("project-sim-services-failure")
+                    } else {
+                        Text("Loading…").foregroundStyle(.secondary)
+                    }
+                }
+                if let applies = model.applies {
+                    Label(applies, systemImage: "arrow.clockwise")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("project-sim-services-applies")
+                }
+                SimulatorServicesError(message: errorMessage)
+            }
+            SimulatorServiceGroups(
+                groups: groups ?? [], resetTitle: SimulatorServicesPresentation.resetToHost,
+                set: { id, running in
+                    write(SimulatorServicesPresentation.projectChange(id, running: running, in: groups ?? []))
+                },
+                reset: { id in write(SimulatorServicesPresentation.projectChange(id, running: nil, in: groups ?? [])) })
+        }
+        .animation(.default, value: groups?.map(\.showsParts))
+        // Again when the host's defaults change: the inherited values move with them.
+        .task(id: store.hostSettings?.simulatorServices) { [model] in await model.load() }
+        .navigationTitle(SimulatorServicesPresentation.hostTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("project-sim-services")
     }
 
-    /// `running` nil = Use Host Default (the key leaves the shared file).
-    private func write(_ id: String, running: Bool?) {
+    private func write(_ change: SimulatorServicesPresentation.ProjectChange) {
         writes += 1
         let mine = writes
         Task { [model] in
             let refusal: String?
             do {
-                try await model.write(id, running: running)
+                try await model.write(change)
                 refusal = nil
             } catch {
                 refusal = ErrorMessage.text(for: error)
@@ -112,9 +122,9 @@ struct ProjectSimulatorServicesSection: View {
     }
 }
 
-/// The rows both sections show: a toggle per group (`sim-service-<id>`), its effect and facts (`-origin`), suggestions,
-/// drift and Reset (`-reset`); subgroups behind a disclosure (`-subgroups`).
-private struct SimulatorServiceRows: View {
+/// The rows both pages show, a section per group: its toggle (`sim-service-<id>`) then, while any of it runs, its parts;
+/// each with effect and facts (`-origin`), suggestions, drift and Reset (`-reset`).
+private struct SimulatorServiceGroups: View {
     let groups: [SimulatorServicesPresentation.Group]
     let resetTitle: String
     let set: (String, Bool) -> Void
@@ -122,14 +132,13 @@ private struct SimulatorServiceRows: View {
 
     var body: some View {
         ForEach(groups) { group in
-            row(group.row)
-            if !group.subgroups.isEmpty {
-                DisclosureGroup {
-                    ForEach(group.subgroups) { row($0) }
-                } label: {
-                    Text(verbatim: group.partsTitle)
+            Section {
+                row(group.row)
+                if group.showsParts {
+                    ForEach(group.subgroups) { part in
+                        row(part).padding(.leading, Spacing.l)
+                    }
                 }
-                .accessibilityIdentifier("\(group.row.accessibilityID)-subgroups")
             }
         }
     }
@@ -142,8 +151,10 @@ private struct SimulatorServiceRows: View {
             .accessibilityIdentifier(row.accessibilityID)
             Group {
                 Text(verbatim: row.effect)
-                Text(verbatim: row.facts)
-                    .accessibilityIdentifier("\(row.accessibilityID)-origin")
+                if !row.facts.isEmpty {
+                    Text(verbatim: row.facts)
+                        .accessibilityIdentifier("\(row.accessibilityID)-origin")
+                }
                 ForEach(row.suggestions, id: \.self) { suggestion in
                     Label(String(localized: "Suggested by \(suggestion)"), systemImage: "lightbulb")
                 }

@@ -35,24 +35,50 @@ import Testing
         #expect(groups.map(\.id) == ["siri", "icloud", "orphan.sub"])
         let siri = try #require(groups.first)
         #expect(siri.subgroups.map(\.id) == ["siri.models", "siri.intelligence"])
-        #expect(siri.row.origin == "Set on this host" && siri.row.canReset && !siri.row.running && !siri.row.isSubgroup)
+        #expect(siri.row.origin == "Changed on this host" && siri.row.canReset && !siri.row.running && !siri.row.isSubgroup)
         #expect(siri.row.memory == "Saves about 40 MB when off")
         #expect(siri.row.inherited == nil && siri.row.suggestions.isEmpty && siri.row.drift == nil)
-        // A subgroup nobody set follows its group; one set has its own Reset.
-        #expect(siri.subgroups[0].origin == "Follows Siri" && !siri.subgroups[0].canReset && siri.subgroups[0].isSubgroup)
-        #expect(siri.subgroups[1].origin == "Set on this host" && siri.subgroups[1].canReset)
-        #expect(groups[1].row.origin == "Built-in default" && !groups[1].row.canReset && groups[1].row.memory == nil)
-        #expect(groups[1].subgroups.map(\.origin) == ["Follows Icloud"])
+        // Only a changed value says so: a subgroup nobody set and the defaults say nothing; one set has its own Reset.
+        #expect(siri.subgroups[0].origin == nil && !siri.subgroups[0].canReset && siri.subgroups[0].isSubgroup)
+        #expect(siri.subgroups[1].origin == "Changed on this host" && siri.subgroups[1].canReset)
+        #expect(groups[1].row.origin == nil && !groups[1].row.canReset && groups[1].row.memory == nil)
+        #expect(groups[1].row.facts.isEmpty && groups[1].subgroups.map(\.origin) == [nil])
         // A subgroup whose group isn't listed stands alone.
         #expect(groups[2].row.isSubgroup == false && groups[2].subgroups.isEmpty)
         #expect(siri.row.accessibilityID == "sim-service-siri")
     }
 
-    @Test func hostWritesNameTheServiceKey() {
-        let on = SimulatorServicesPresentation.hostWrite("health.home", running: true)
-        #expect(on.key == "simulators.services.health.home" && on.value == .bool(true))
-        let reset = SimulatorServicesPresentation.hostReset("siri")
-        #expect(reset.key == "simulators.services.siri" && reset.value == .unset)
+    @Test func aHostGroupToggleCoversItsParts() throws {
+        let groups = try #require(SimulatorServicesPresentation.hostGroups([
+            Self.service("siri", running: false, source: .global, global: false),
+            Self.service("siri.models", running: false, source: .global, global: false),
+            Self.service("siri.intelligence", running: false, source: .global),
+        ]))
+        let on = SimulatorServicesPresentation.hostWrites("siri", running: true, in: groups)
+        #expect(on.map(\.key) == ["simulators.services.siri", "simulators.services.siri.models"])
+        #expect(on.map(\.value) == [.bool(true), .unset])
+        let part = SimulatorServicesPresentation.hostWrites("siri.models", running: true, in: groups)
+        #expect(part.map(\.key) == ["simulators.services.siri.models"] && part.map(\.value) == [.bool(true)])
+        let reset = SimulatorServicesPresentation.hostReset("siri", in: groups)
+        #expect(reset.map(\.key) == ["simulators.services.siri", "simulators.services.siri.models"])
+        #expect(reset.allSatisfy { $0.value == .unset })
+    }
+
+    @Test func savingsSwitchToGigabytesFrom1024MB() {
+        #expect(SimulatorServicesPresentation.savings(40) == "Saves about 40 MB when off")
+        #expect(SimulatorServicesPresentation.savings(500) == "Saves about 500 MB when off")
+        let tenths = (2.5).formatted(.number.precision(.fractionLength(0...1)))
+        #expect(SimulatorServicesPresentation.savings(2600) == "Saves about \(tenths) GB when off")
+        #expect(SimulatorServicesPresentation.savings(3072) == "Saves about 3 GB when off")
+    }
+
+    @Test func partsShowWhileAnyOfTheGroupRuns() throws {
+        let groups = try #require(SimulatorServicesPresentation.hostGroups([
+            Self.service("siri", running: false), Self.service("siri.models", running: false),
+            Self.service("health", running: false), Self.service("health.home", running: true),
+            Self.service("icloud", running: true), Self.service("icloud.drive", running: false),
+        ]))
+        #expect(groups.map(\.showsParts) == [false, true, true])
     }
 
     // MARK: Project
@@ -74,17 +100,16 @@ import Testing
             suggestions: [SimulatorServicesState.Suggestion(id: "icloud", entitlement: "com.apple.developer.icloud-services", file: "App/App.entitlements")])
         let groups = SimulatorServicesPresentation.projectGroups(state, host: host)
         let siri = try #require(groups.first { $0.id == "siri" })
-        #expect(siri.row.running && siri.row.origin == "This project" && siri.row.canReset)
-        #expect(siri.row.inherited == "Off · host default")
-        #expect(siri.subgroups[0].origin == "Follows Siri" && !siri.subgroups[0].canReset)
-        #expect(siri.subgroups[0].inherited == "Off · host default")
+        #expect(siri.row.running && siri.row.origin == "Set by this project" && siri.row.canReset)
+        #expect(siri.row.inherited == "Host: Off")
+        #expect(siri.subgroups[0].origin == nil && !siri.subgroups[0].canReset && siri.subgroups[0].inherited == nil)
         let icloud = try #require(groups.first { $0.id == "icloud" })
-        #expect(icloud.row.origin == "Built-in default" && !icloud.row.canReset && icloud.row.inherited == "Off · built-in default")
+        #expect(icloud.row.origin == nil && !icloud.row.canReset && icloud.row.inherited == nil)
         #expect(icloud.row.suggestions == ["com.apple.developer.icloud-services in App/App.entitlements"])
         #expect(icloud.row.drift == "2 of its jobs aren't in this simulator runtime")
         let photos = try #require(groups.first { $0.id == "photos" })
-        #expect(photos.row.localWins && photos.row.origin == "This checkout's .percolator.local.json" && !photos.row.canReset)
-        #expect(photos.row.inherited == "On · built-in default")
+        #expect(photos.row.localWins && photos.row.origin == "Set by this checkout's .percolator.local.json" && !photos.row.canReset)
+        #expect(photos.row.inherited == nil)
     }
 
     @Test func factsJoinMemoryOriginAndInheritedValue() throws {
@@ -92,11 +117,10 @@ import Testing
             Self.service("siri", running: false, source: .global, memoryMB: 40, global: false),
             Self.service("icloud", running: true),
         ]))
-        #expect(host.map(\.row.facts) == ["Saves about 40 MB when off · Set on this host", "Built-in default"])
+        #expect(host.map(\.row.facts) == ["Saves about 40 MB when off · Changed on this host", ""])
         let state = SimulatorServicesState(services: [Self.service("siri", running: true, source: .shared, memoryMB: 40, shared: true)])
         let project = SimulatorServicesPresentation.projectGroups(state, host: [Self.service("siri", running: false, source: .global, global: false)])
-        #expect(project.map(\.row.facts) == ["Saves about 40 MB when off · This project · Inherited: Off · host default"])
-        #expect(project.first?.partsTitle == "Parts of Siri")
+        #expect(project.map(\.row.facts) == ["Saves about 40 MB when off · Set by this project · Host: Off"])
     }
 
     @Test func withoutTheHostTableOnlyInheritingRowsKnowTheirInheritedValue() {
@@ -106,16 +130,26 @@ import Testing
             Self.service("maps", running: true, notInRuntime: ["one"]),
         ])
         let rows = SimulatorServicesPresentation.projectGroups(state, host: nil).map(\.row)
-        #expect(rows.map(\.inherited) == ["Off · host default", nil, "On · built-in default"])
-        #expect(rows[0].origin == "Host default")
+        #expect(rows.map(\.inherited) == [nil, nil, nil])
+        #expect(rows.map(\.origin) == ["Set on this host", "Set by this project", nil])
         #expect(rows[2].drift == "1 of its jobs isn't in this simulator runtime")
     }
 
-    @Test func projectWritesSetOrRemoveTheSharedKey() {
-        let keep = SimulatorServicesPresentation.projectWrite("siri", running: true)
-        #expect(keep.set == ["siri": true] && keep.unset == nil)
-        let reset = SimulatorServicesPresentation.projectWrite("siri", running: nil)
-        #expect(reset.set == nil && reset.unset == ["siri"])
+    @Test func aProjectGroupToggleOutranksPartsSetBelowIt() {
+        let state = SimulatorServicesState(services: [
+            Self.service("siri", running: false),
+            Self.service("siri.models", running: false, source: .global, global: false),
+            Self.service("siri.intelligence", running: false, source: .shared, shared: false),
+        ])
+        let groups = SimulatorServicesPresentation.projectGroups(state, host: nil)
+        let on = SimulatorServicesPresentation.projectChange("siri", running: true, in: groups)
+        #expect(on == .init(set: ["siri": true, "siri.models": true], unset: ["siri.intelligence"]))
+        let off = SimulatorServicesPresentation.projectChange("siri", running: false, in: groups)
+        #expect(off == .init(set: ["siri": false], unset: ["siri.intelligence"]))
+        let reset = SimulatorServicesPresentation.projectChange("siri", running: nil, in: groups)
+        #expect(reset == .init(unset: ["siri", "siri.intelligence"]))
+        let part = SimulatorServicesPresentation.projectChange("siri.models", running: true, in: groups)
+        #expect(part == .init(set: ["siri.models": true]))
     }
 
     @Test func appliesSaysWhichBootedSimulatorsRestart() {

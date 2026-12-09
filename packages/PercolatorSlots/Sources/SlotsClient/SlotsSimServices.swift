@@ -49,6 +49,10 @@ public enum SlotsSimServices {
         return off
     }
 
+    /// Labels an earlier table disabled that must now run: a device written then keeps them off until a write removes them
+    /// (`SimServices.merged`). A label leaves the table only by moving here.
+    public static let retiredLabels: Set<String> = ["com.apple.nanoregistryd"]
+
     /// Every label the table knows.
     public static var allLabels: Set<String> { Set(table.flatMap { $0.labels + $0.subgroups.flatMap(\.labels) }) }
 
@@ -237,8 +241,10 @@ public enum SlotsSimServices {
             subgroups: [
                 Subgroup(
                     id: "connectivity.watch", name: "Apple Watch", effect: "Watch pairing and WatchConnectivity sessions fail.",
+                    // Never "com.apple.nanoregistryd": with it off, installing an app on an iPhone simulator hangs (the install
+                    // waits for the watch registry; found in #1309, iPads don't ask it).
                     labels: [
-                        "com.apple.nanoregistryd", "com.apple.nanoregistrylaunchd", "com.apple.nanoprefsyncd.2", "com.apple.nanobackupd",
+                        "com.apple.nanoregistrylaunchd", "com.apple.nanoprefsyncd.2", "com.apple.nanobackupd",
                         "com.apple.nanotimekitcompaniond", "com.apple.wcd",
                     ]),
                 Subgroup(

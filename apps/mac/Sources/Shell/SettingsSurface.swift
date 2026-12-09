@@ -33,12 +33,14 @@ struct ProjectSettingsForm: View {
 
     var body: some View {
         let trust = host.trust.status(for: project.id)?.state
-        // A grouped `Form` scrolls by itself on macOS.
-        Form {
-            ProjectSettingsSection(project: project, scene: scene, host: host)
+        // A grouped `Form` scrolls by itself on macOS. The stack is for the pushed pages (simulator services).
+        NavigationStack {
+            Form {
+                ProjectSettingsSection(project: project, scene: scene, host: host)
+            }
+            .formStyle(.grouped)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
         }
-        .formStyle(.grouped)
-        .animation(Motion.toggle(reduceMotion: reduceMotion), value: trust)
         .task(id: project.id) { await host.trust.refresh(project.id) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings-surface")

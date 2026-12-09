@@ -31,7 +31,7 @@ import Testing
         let model = ProjectSimulatorServicesModel { try await pending.request($0, $1) }
         let read = Task { await model.load() }
         await waitUntil { pending.calls.count == 1 }
-        let write = Task { try await model.write("siri", running: true) }
+        let write = Task { try await model.write(.init(set: ["siri": true])) }
         await waitUntil { pending.calls.count == 2 }
         #expect(pending.calls[1].set == ["siri": true] && pending.calls[1].unset == nil)
         // The write answers first, then the read sent before it.
@@ -46,7 +46,7 @@ import Testing
     @Test func aReloadWithNothingPendingClearsTheAppliesLine() async throws {
         let pending = Pending()
         let model = ProjectSimulatorServicesModel { try await pending.request($0, $1) }
-        let write = Task { try await model.write("siri", running: nil) }
+        let write = Task { try await model.write(.init(unset: ["siri"])) }
         await waitUntil { pending.calls.count == 1 }
         #expect(pending.calls[0].set == nil && pending.calls[0].unset == ["siri"])
         pending.calls[0].reply.resume(returning: Self.state(false, pending: true, changed: ["siri"]))
@@ -89,7 +89,7 @@ import Testing
         #expect(model.failure == nil && model.state == Self.state(true))
 
         // A refused write throws for the alert and leaves what is shown.
-        let write = Task { try await model.write("siri", running: false) }
+        let write = Task { try await model.write(.init(set: ["siri": false])) }
         await waitUntil { pending.calls.count == 4 }
         pending.calls[3].reply.resume(throwing: refusal)
         await #expect(throws: ProtocolError.self) { try await write.value }

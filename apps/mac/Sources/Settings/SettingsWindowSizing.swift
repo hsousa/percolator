@@ -22,6 +22,9 @@ struct SettingsWindowSizing: NSViewRepresentable {
         if !window.styleMask.contains(.resizable) { window.styleMask.insert(.resizable) }
         if window.contentMinSize != minSize { window.contentMinSize = minSize }
         if window.contentMaxSize != maxSize { window.contentMaxSize = maxSize }
+        // The Settings scene's `.preference` style centers the title over a second row for toolbar items: a pushed page's
+        // back button then sits under its title. Unified = the back button beside the title, as in any split view.
+        if window.toolbarStyle != .unified { window.toolbarStyle = .unified }
         if !window.frameAutosaveName.isEmpty { window.setFrameAutosaveName("") }
         if resetSize { window.setContentSize(idealSize) }
     }

@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-/// Simulator services in Settings (#1323, ADR 0045): Build Queue's host defaults write `simulators.services.<id>` to the
+/// Simulator services in Settings (#1323, ADR 0045): the host defaults (Settings > Simulators) write `simulators.services.<id>` to the
 /// host's `config.json` (Reset removes it); a project's override lands in its shared `.percolator.json` and shows as such.
 final class SimulatorServicesSettingsUITests: PercolatorUITestCase {
     private func services(in file: URL) -> [String: Any]? {
@@ -22,45 +22,58 @@ final class SimulatorServicesSettingsUITests: PercolatorUITestCase {
         let global = daemon.home.appending(path: "config.json")
         launchApp()
         XCTAssertTrue(projectHeader().waitForExistence(timeout: 20))
-        openSettings(tab: "Build queue", pane: "build-queue-pane")
+        openSettings(tab: "Simulators", pane: "simulators-pane")
+        element("simulator-services-link").click()
+        XCTAssertTrue(element("simulator-services-page").waitForExistence(timeout: 10), "no services page")
 
-        // Widgets: kept by default; switching it off writes the global layer.
+        // Widgets: off by default, its parts hidden; switching it on writes the global layer and shows them.
         let widgets = element("sim-service-widgets")
         XCTAssertTrue(widgets.waitForExistence(timeout: 10), "no simulator services list")
         let builtIn = Self.isOn(widgets)
-        clickScrolling("sim-service-widgets", in: "build-queue-pane", deltaY: -300)
+        XCTAssertFalse(builtIn, "the test expects widgets off by default")
+        XCTAssertFalse(element("sim-service-widgets.liveactivities").exists, "parts of an off group show")
+        clickScrolling("sim-service-widgets", in: "simulator-services-page", deltaY: -300)
         _ = try await daemon.poll("widgets in config.json", timeout: .seconds(10)) {
-            self.services(in: global)?["widgets"] as? Bool == !builtIn ? true : nil
+            self.services(in: global)?["widgets"] as? Bool == true ? true : nil
         }
-        waitForOn("sim-service-widgets", !builtIn)
-        waitForLabel("sim-service-widgets-origin", containing: "Set on this host")
+        waitForOn("sim-service-widgets", true)
+        waitForLabel("sim-service-widgets-origin", containing: "Changed on this host")
+
+        // Turning the group off and on again turns on a part switched off before.
+        XCTAssertTrue(element("sim-service-widgets.liveactivities").waitForExistence(timeout: 10), "no parts for an on group")
+        clickScrolling("sim-service-widgets.liveactivities", in: "simulator-services-page", deltaY: -300)
+        waitForOn("sim-service-widgets.liveactivities", false)
+        clickScrolling("sim-service-widgets", in: "simulator-services-page", deltaY: 300)
+        waitForOn("sim-service-widgets", false)
+        clickScrolling("sim-service-widgets", in: "simulator-services-page", deltaY: 300)
+        waitForOn("sim-service-widgets", true)
+        waitForOn("sim-service-widgets.liveactivities", true)
 
         // Reset removes the key: the built-in default again.
         let reset = element("sim-service-widgets-reset")
         XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset for a host default")
-        clickScrolling("sim-service-widgets-reset", in: "build-queue-pane", deltaY: -300)
+        clickScrolling("sim-service-widgets-reset", in: "simulator-services-page", deltaY: -300)
         _ = try await daemon.poll("widgets gone from config.json", timeout: .seconds(10)) {
             self.services(in: global)?["widgets"] == nil ? true : nil
         }
         waitForOn("sim-service-widgets", builtIn)
-        waitForLabel("sim-service-widgets-origin", containing: "Built-in default")
         XCTAssertFalse(element("sim-service-widgets-reset").exists, "Reset stays after resetting")
         app.typeKey("w", modifierFlags: .command)
 
         // The project's own value lands in its shared file and shows over the inherited one.
         openProjectSettings()
+        clickScrolling("settings-sim-services-link", in: "settings-surface", deltaY: -300)
         let projectWidgets = element("sim-service-widgets")
         XCTAssertTrue(projectWidgets.waitForExistence(timeout: 15), "no project simulator services")
-        waitForLabel("sim-service-widgets-origin", containing: "Inherited")
-        clickScrolling("sim-service-widgets", in: "settings-surface", deltaY: -300)
+        clickScrolling("sim-service-widgets", in: "settings-sim-services-page", deltaY: -300)
         let shared = seed.repo.appending(path: ".percolator.json")
         _ = try await daemon.poll("widgets in .percolator.json", timeout: .seconds(10)) {
             self.services(in: shared)?["widgets"] as? Bool == !builtIn ? true : nil
         }
         waitForOn("sim-service-widgets", !builtIn)
-        waitForLabel("sim-service-widgets-origin", containing: "This project")
+        waitForLabel("sim-service-widgets-origin", containing: "Set by this project")
         XCTAssertTrue(element("settings-sim-services-applies").waitForExistence(timeout: 10), "no note on when it applies")
-        clickScrolling("sim-service-widgets-reset", in: "settings-surface", deltaY: -300)
+        clickScrolling("sim-service-widgets-reset", in: "settings-sim-services-page", deltaY: -300)
         _ = try await daemon.poll("widgets gone from .percolator.json", timeout: .seconds(10)) {
             self.services(in: shared)?["widgets"] == nil ? true : nil
         }

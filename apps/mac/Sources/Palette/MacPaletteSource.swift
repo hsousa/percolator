@@ -260,6 +260,8 @@ extension SettingsTab {
             id: "remote-access", title: String(localized: "Remote"), symbol: "antenna.radiowaves.left.and.right",
             keywords: ["remote access", "devices", "pair", "iphone", "tailscale", "network"])),
         (.buildQueue, PaletteSettingsPane(id: "build-queue", title: String(localized: "Build queue"), symbol: "hammer", keywords: ["slots", "xcode"])),
+        (.simulators, PaletteSettingsPane(
+            id: "simulators", title: String(localized: "Simulators"), symbol: "iphone", keywords: ["simulator services", "memory"])),
         (.sessionNaming, PaletteSettingsPane(id: "session-naming", title: String(localized: "Session naming"), symbol: "textformat", keywords: ["rename"])),
     ]
 }

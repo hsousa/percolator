@@ -11,8 +11,9 @@ import Testing
         .frame(seq: seq, keyframe: key, ptsUs: UInt64(seq), payload: Data([1]), refresh: refresh)
     }
 
+    /// A clock nobody advances by default: on a real one a loaded machine expires a hole's `maxGap` mid-test.
     private func lane(_ sink: any SimulatorFrameSink, _ sent: SentMessages, epoch: UInt32 = 1,
-                      clock: any Clock<Duration> = ContinuousClock()) -> BrowserMediaLane {
+                      clock: any Clock<Duration> = ManualClock()) -> BrowserMediaLane {
         BrowserMediaLane(streamID: 0x4000_0001, epoch: epoch, sink: sink, clock: clock, receiptClock: { 0 },
                          send: { await sent.add($0) })
     }
@@ -47,7 +48,7 @@ import Testing
 
     @Test func outOfOrderFramesDecodeInOrder() async throws {
         let sink = RecordingFrameSink()
-        let lane = BrowserMediaLane(streamID: 1, epoch: 1, sink: sink, receiptClock: { 0 }, send: { _ in })
+        let lane = lane(sink, SentMessages())
         await lane.start()
         lane.enqueue(config)
         lane.enqueue(frame(0, key: true))
@@ -106,13 +107,14 @@ import Testing
     @Test func bufferCapDropsAndAsksAKeyframe() async throws {
         let sink = RecordingFrameSink()
         let sent = SentMessages()
-        let lane = BrowserMediaLane(streamID: 1, epoch: 1, sink: sink, receiptClock: { 0 }, send: { await sent.add($0) })
+        let lane = lane(sink, sent)
         await lane.start()
         lane.enqueue(config)
         lane.enqueue(frame(0, key: true))
+        // Frame 0's decode runs on its own task: a drop before it starts retires it, and it never reaches the sink.
+        await sink.waitFor(decodes: 1)
         for seq in 2...UInt32(BrowserMediaLane.maxBuffered + 2) { lane.enqueue(frame(seq)) }
         await sent.waitFor { $0.contains(.keyframeRequest) }
-        await sink.waitFor(decodes: 1)                // frame 0's decode runs on its own task
         #expect(await sink.decodes.map(\.seq) == [0])
         #expect(await lane.bufferedCount == 0)
         lane.end(.detached)

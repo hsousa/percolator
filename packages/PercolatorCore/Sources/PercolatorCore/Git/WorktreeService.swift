@@ -35,9 +35,25 @@ public struct WorktreeService: Sendable {
         return URL(fileURLWithPath: output.trimmingCharacters(in: .whitespacesAndNewlines), isDirectory: true)
     }
 
+    static let listAttempts = 5
+
     /// `-z` (git ≥ 2.36): NUL-terminated fields, so a path or lock reason holding a newline can't split a record.
+    /// Retried when an entry went away under git (#1335): a failed list reads as "can't tell what is in use".
     public func list(repository: URL) async throws -> [WorktreeInfo] {
-        Self.parsePorcelain(try await read(["worktree", "list", "--porcelain", "-z"], in: repository))
+        var attempt = 1
+        while true {
+            do {
+                return Self.parsePorcelain(try await read(["worktree", "list", "--porcelain", "-z"], in: repository))
+            } catch let error as GitError where attempt < Self.listAttempts && Self.isEntryReadFailure(error) {
+                attempt += 1
+            }
+        }
+    }
+
+    /// True when git died reading `.git/worktrees` or a file under it: a concurrent `worktree prune` or remove (ours or
+    /// an agent's) deletes entries while `worktree list` walks them.
+    private static func isEntryReadFailure(_ error: GitError) -> Bool {
+        error.status == 128 && (error.stderr.contains("worktrees/") || error.stderr.contains("worktrees'"))
     }
 
     /// Throws `GitError` unless `name` is a plain, valid branch name (not an option, `@{-1}` shorthand, etc.).

@@ -1,0 +1,1 @@
+FIXED: Freeing disk space no longer skips items while worktrees are removed. (#1335)

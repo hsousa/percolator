@@ -42,7 +42,7 @@
 set -euo pipefail
 
 # A test that reads a file outside its own package adds that path's row below (or its suite here, when in Protocol).
-guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|TestWindowReleaseGuardTests|TestWindowGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests|PackageResolvedGuardTests'
+guards_filter='AgentsDocSizeGuardTests|LayeringGuardTests|SuiteTimeLimitGuardTests|CancellableWaitGuardTests|WallClockWaitGuardTests|IndexAfterExpectGuardTests|SpawnInheritanceGuardTests|BlockingIOGuardTests|TestWindowReleaseGuardTests|TestWindowGuardTests|ManualClockSyncTests|BrowserRemoteInputTests|LoopbackSourceTests|PackageResolvedGuardTests|EmptyStateFillGuardTests|PaletteCheckmarkGuardTests'
 mode=default base="" range=""
 while [[ $# -gt 0 ]]; do
   case "$1" in

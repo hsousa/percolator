@@ -132,8 +132,9 @@ public struct PaletteItem: Identifiable, Sendable {
     public let shortcut: String?
     public let actions: [PaletteAction]
     public let snippet: PaletteSnippet?
-    /// A provider's mark leading the row, and whether it is the current pick; both drawn in the ⌘K list's steps.
+    /// A provider's mark leading the row in the ⌘K list's steps.
     public let providerIcon: ProviderIcon?
+    /// The current pick of its list: a checkmark at the row's end, never a symbol (#1327).
     public let isChecked: Bool
     /// Choosing the row counts for `PaletteRecents`; false for one-off results.
     public let recordsUse: Bool

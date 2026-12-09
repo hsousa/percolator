@@ -353,7 +353,8 @@ import Testing
         ])
         #expect(items.map(\.actions.isEmpty) == [false, false, false, false, true, false])
         #expect(items[4].subtitle == "Checked out in the project folder")
-        #expect(items[0].symbol == "checkmark")
+        #expect(items.map(\.isChecked) == [true, false, false, false, false, false])
+        #expect(items.allSatisfy { $0.symbol != nil && $0.symbol != "checkmark" })
         // Choosing a row applies it to the draft.
         guard case .apply(let apply) = items[3].actions[0].effect else { Issue.record("not an apply"); return }
         apply()
@@ -375,7 +376,8 @@ import Testing
         let draft = draft()
         guard case .list(let items) = draft.projectPage.content else { Issue.record("not a list"); return }
         #expect(items.map(\.title) == ["App", "Site"])
-        #expect(items.map(\.symbol) == ["checkmark", "folder"])
+        #expect(items.map(\.isChecked) == [true, false])
+        #expect(items.map(\.symbol) == ["folder", "folder"])
         guard case .apply(let apply) = items[1].actions[0].effect else { Issue.record("not an apply"); return }
         apply()
         #expect(draft.projectID == site.id)
@@ -410,10 +412,13 @@ import Testing
         }
         apply(page("model").first { $0.id == "new-session-model-opus" })
         #expect(draft.picks.model == "opus")
-        #expect(page("model").first { $0.symbol == "checkmark" }?.id == "new-session-model-opus")
+        #expect(page("model").filter(\.isChecked).map(\.id) == ["new-session-model-opus"])
         apply(page("effort").first { $0.id == "new-session-effort-low" })
         apply(page("mode").first { $0.id == "new-session-mode-plan" })
         #expect(draft.picks == AgentSettings(model: "opus", effort: "low", permissionMode: "plan"))
+        #expect(page("effort").filter(\.isChecked).map(\.id) == ["new-session-effort-low"])
+        #expect(page("mode").filter(\.isChecked).map(\.id) == ["new-session-mode-plan"])
+        #expect((page("model") + page("effort") + page("mode")).allSatisfy { $0.symbol == nil })
         #expect(page("workspace").map(\.title).contains("Project folder"))
 
         // Rows are named after their provider; a provider with only its System account needs no second line.

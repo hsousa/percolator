@@ -88,13 +88,16 @@ import Testing
         #expect(try row("Change Model…").subtitle == "Sonnet")
         let models = try page("Change Model…").items
         #expect(models.map(\.title) == ["Default", "Opus", "Sonnet", "Haiku", "Fable"])
-        #expect(models.filter { $0.symbol == "checkmark" }.map(\.title) == ["Sonnet"])
+        #expect(models.filter(\.isChecked).map(\.title) == ["Sonnet"])
+        #expect(models.allSatisfy { $0.symbol == nil })
         try #require(models.first { $0.title == "Opus" }).run("set")
         #expect(actions.commands == [.pick(.model, "opus")])
     }
 
     @Test func theEffortAndModeStepsPickTheirOwnField() throws {
-        source.agents[agent] = Self.facts(agent)
+        source.agents[agent] = Self.facts(agent, settings: AgentSettings(effort: "high", permissionMode: "plan"))
+        #expect(try page("Change Effort…").items.filter(\.isChecked).map(\.title) == ["High"])
+        #expect(try page("Change Permission Mode…").items.filter(\.isChecked).map(\.title) == ["Plan"])
         try #require(try page("Change Effort…").items.first { $0.title == "Max" }).run("set")
         try #require(try page("Change Permission Mode…").items.first { $0.title == "Plan" }).run("set")
         #expect(actions.commands == [.pick(.effort, "max"), .pick(.permissionMode, "plan")])

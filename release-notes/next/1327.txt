@@ -1,0 +1,1 @@
+FIXED: Command palette: the current choice no longer shifts or loses its icon. (#1327)

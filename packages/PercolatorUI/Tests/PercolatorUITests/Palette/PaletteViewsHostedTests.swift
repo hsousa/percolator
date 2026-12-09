@@ -81,6 +81,30 @@ import Testing
         }
     }
 
+    @Test func aCheckedRowSaysItIsTheCurrentOneBeforeItsShortcut() {
+        func value(checked: Bool, shortcut: String?) -> String {
+            PaletteRowText.accessibilityValue(
+                PaletteItem(id: "r", title: "Opus", section: "s", shortcut: shortcut, actions: [], isChecked: checked))
+        }
+        #expect(value(checked: true, shortcut: nil) == "Current")
+        #expect(value(checked: true, shortcut: "⌘N") == "Current, ⌘N")
+        #expect(value(checked: false, shortcut: "⌘N") == "⌘N")
+        #expect(value(checked: false, shortcut: nil).isEmpty)
+    }
+
+    /// The row draws `isChecked` (#1327).
+    @Test(arguments: [PaletteGeometry.mac, .touch])
+    func aCheckedRowDrawsItsCheck(geometry: PaletteGeometry) {
+        func width(checked: Bool) -> CGFloat {
+            let item = PaletteItem(id: "r", title: "Opus", section: "s", actions: [], isChecked: checked)
+            let view = PaletteRowView(row: PaletteRow(item: item, match: PaletteMatch(tier: .all, offsets: [])),
+                                      selected: false, showsHost: false, hostName: nil)
+                .environment(\.paletteGeometry, geometry)
+            return NSHostingView(rootView: view).fittingSize.width
+        }
+        #expect(width(checked: true) > width(checked: false))
+    }
+
     @Test func anEmptyListSaysWhetherToTypeOrThatNothingMatched() {
         let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []))
         for query in ["", "zzz"] {

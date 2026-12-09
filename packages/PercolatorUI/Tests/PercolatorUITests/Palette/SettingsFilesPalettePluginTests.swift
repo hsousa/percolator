@@ -34,7 +34,8 @@ import Testing
         let page = try #require(mode.pushed("choose"))
         let choices = AgentDefaultsPresentation.Choices(provider: nil, catalog: [], current: AgentSettings(permissionMode: "plan"))
         #expect(page.items.map(\.title) == ["Default (the CLI’s)"] + choices.modes.map { choices.label(.permissionMode, $0) })
-        #expect(page.items.first { $0.symbol == "checkmark" }?.title == choices.label(.permissionMode, "plan"))
+        #expect(page.items.filter(\.isChecked).map(\.title) == [choices.label(.permissionMode, "plan")])
+        #expect(page.items.allSatisfy { $0.symbol == nil })
         #expect(mode.subtitle == choices.label(.permissionMode, "plan"))
     }
 

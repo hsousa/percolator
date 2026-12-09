@@ -2,7 +2,8 @@ import PercolatorClient
 import SwiftUI
 
 /// One row: symbol, title with the matched characters emphasised (or a transcript hit's line over who said it), subtitle,
-/// its host when the palette spans hosts, its command's shortcut and, on touch, a chevron when it opens a page.
+/// its host when the palette spans hosts, the current pick's check, its command's shortcut and, on touch, a chevron when it
+/// opens a page.
 public struct PaletteRowView: View {
     let row: PaletteRow
     let selected: Bool
@@ -41,6 +42,9 @@ public struct PaletteRowView: View {
             if showsHost, let hostName {
                 Text(hostName).font(.caption).foregroundStyle(.secondary)
             }
+            if row.item.isChecked {
+                Image(systemName: "checkmark").accessibilityHidden(true)  // the row's value carries it
+            }
             if let shortcut = row.item.shortcut {
                 PaletteKeycaps(keys: shortcut).accessibilityHidden(true)  // the row's value carries it
             }
@@ -59,7 +63,7 @@ public struct PaletteRowView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel([row.item.title, row.item.subtitle, showsHost ? hostName : nil].compactMap(\.self).joined(separator: ", "))
-        .accessibilityValue(row.item.shortcut ?? "")
+        .accessibilityValue(PaletteRowText.accessibilityValue(row.item))
         .accessibilityIdentifier("palette-row-\(row.id)")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -67,6 +71,13 @@ public struct PaletteRowView: View {
 
 /// A row's text with what the query matched emphasised.
 enum PaletteRowText {
+    /// What VoiceOver says after a row's label: that it is the current pick (the selected trait is the keyboard
+    /// highlight), then its shortcut.
+    static func accessibilityValue(_ item: PaletteItem) -> String {
+        [item.isChecked ? String(localized: "Current", bundle: #bundle) : nil, item.shortcut]
+            .compactMap(\.self).joined(separator: ", ")
+    }
+
     /// A transcript hit's line: matches bold on an accent wash.
     static func emphasised(_ snippet: PaletteSnippet) -> AttributedString {
         snippet.runs.reduce(into: AttributedString()) { result, run in

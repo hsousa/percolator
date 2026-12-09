@@ -230,7 +230,8 @@ check "no origin/main (no merge-base) exits 2" $([[ $? -eq 2 ]]; echo $?)
 # The guards lane's filter: printed by the script, run by test.sh --guards.
 filter=$("$script" --guards-filter)
 for suite in AgentsDocSizeGuardTests LayeringGuardTests SuiteTimeLimitGuardTests CancellableWaitGuardTests WallClockWaitGuardTests IndexAfterExpectGuardTests \
-  SpawnInheritanceGuardTests BlockingIOGuardTests TestWindowReleaseGuardTests TestWindowGuardTests ManualClockSyncTests BrowserRemoteInputTests LoopbackSourceTests PackageResolvedGuardTests; do
+  SpawnInheritanceGuardTests BlockingIOGuardTests TestWindowReleaseGuardTests TestWindowGuardTests ManualClockSyncTests BrowserRemoteInputTests LoopbackSourceTests PackageResolvedGuardTests \
+  EmptyStateFillGuardTests PaletteCheckmarkGuardTests; do
   [[ "|$filter|" == *"|$suite|"* ]]; check "guards filter runs $suite" $?
 done
 # The skills run the lane via test.sh --guards (which reads --guards-filter), never a copied filter.

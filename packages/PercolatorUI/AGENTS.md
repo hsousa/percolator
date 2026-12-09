@@ -63,7 +63,7 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - Organize rules shared = `Sidebar/Organize/` (hosts keep only gestures); read `ui.md` Sidebar organize / Sidebar geometry before changing.
 
 ## Palette
-- Logic pure; renderer shared (`Palette/View/`); sizes only from `\.paletteGeometry`, never a host-differing literal; ids `palette-*` in views; host gaps via `PaletteActions.capabilities`.
+- Logic pure; renderer shared (`Palette/View/`); sizes only from `\.paletteGeometry`, never a host-differing literal; ids `palette-*` in views; host gaps via `PaletteActions.capabilities`. A list's current pick = `isChecked` (trailing check), never a "checkmark" symbol.
 
 ## Files / Diff
 - Diff views take `any DiffSource`, never `DiffSession`. Presentation pure (`FilePresentation`, `FilePreviewPresentation`); row ids `files-row-<path>`. One `EditorDocument` per view over `EditorSession`. Read `ui.md` Files preview / Editor / Diff tab before changing.

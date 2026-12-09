@@ -109,11 +109,10 @@ extension CurrentSessionPalettePlugin {
         let pageID = "this-session:agent-\(id)"
         let values = options.map { option in
             PaletteItem(
-                id: "\(pageID):\(option.value)", title: option.label, symbol: option.value == checked ? "checkmark" : nil,
-                section: pageID, keywords: [option.value],
+                id: "\(pageID):\(option.value)", title: option.label, section: pageID, keywords: [option.value],
                 actions: [PaletteAction(id: "set", title: paletteText("Set")) {
                     actions.run(.pick(field, option.value), agent: agent, on: host)
-                }], recordsUse: false)
+                }], recordsUse: false, isChecked: option.value == checked)
         }
         let page = PalettePage(id: pageID, title: title, content: .list(values))
         return PaletteItem(

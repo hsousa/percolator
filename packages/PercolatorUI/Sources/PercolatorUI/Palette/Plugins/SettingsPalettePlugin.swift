@@ -74,10 +74,10 @@ import PercolatorProtocol
         let actions = actions, provider = entry.provider
         let row = { (value: String?, title: String) in
             PaletteItem(
-                id: "\(pageID):\(value ?? "")", title: title, symbol: value == current ? "checkmark" : nil, section: pageID,
+                id: "\(pageID):\(value ?? "")", title: title, section: pageID,
                 actions: [PaletteAction(id: "set", title: paletteText("Set")) {
                     actions.setAgentDefault(field, value, provider: provider, on: host)
-                }])
+                }], isChecked: value == current)
         }
         return [row(nil, paletteText("Default (the CLI’s)"))] + values.map { row($0, choices.label(field, $0)) }
     }

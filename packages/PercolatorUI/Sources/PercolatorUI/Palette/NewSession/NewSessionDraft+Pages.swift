@@ -17,10 +17,11 @@ public extension NewSessionDraft {
         let items = source.projects.map { project in
             PaletteItem(
                 id: "new-session-project-\(project.id)", title: project.name, subtitle: project.path,
-                symbol: project.id == projectID ? "checkmark" : "folder", section: "new-session-projects",
+                symbol: "folder", section: "new-session-projects",
                 actions: [PaletteAction(id: "choose", title: String(localized: "Choose", bundle: #bundle), effect: .apply { [weak self] in
                     self?.setProject(project.id)
-                })])
+                })],
+                isChecked: project.id == projectID)
         }
         return PalettePage(id: "new-session-projects", title: String(localized: "Project", bundle: #bundle), content: .list(items))
     }
@@ -45,13 +46,14 @@ public extension NewSessionDraft {
                 id: "new-session-workspace-\(Self.workspaceKey(workspace))",
                 title: NewSessionRules.title(
                     workspace, defaultWorkspace: project?.settings?.defaultWorkspace, isGitRepository: isGitRepository),
-                subtitle: subtitle, symbol: workspace == self.workspace ? "checkmark" : Self.symbol(workspace),
+                subtitle: subtitle, symbol: Self.symbol(workspace),
                 section: "new-session-workspaces",
                 actions: selectable
                     ? [PaletteAction(id: "choose", title: String(localized: "Choose", bundle: #bundle), effect: .apply { [weak self] in
                         self?.setWorkspace(workspace)
                     })]
-                    : [])
+                    : [],
+                isChecked: workspace == self.workspace)
         }
         if let error = branches.error {
             items.append(PaletteItem(
@@ -118,8 +120,8 @@ public extension NewSessionDraft {
         let items = model.models.map { entry in
             PaletteItem(
                 id: "new-session-model-\(entry.value)", title: entry.displayName, subtitle: entry.description,
-                symbol: model.checkedModel == entry.value ? "checkmark" : nil, section: "new-session-models",
-                actions: [choose { [weak self] in self?.pick(model.pickModel(entry.value)) }])
+                section: "new-session-models",
+                actions: [choose { [weak self] in self?.pick(model.pickModel(entry.value)) }], isChecked: model.checkedModel == entry.value)
         }
         return PalettePage(id: "new-session-models", title: String(localized: "Model", bundle: #bundle), content: .list(items))
     }
@@ -128,8 +130,8 @@ public extension NewSessionDraft {
         let items = model.effortLevels.map { level in
             PaletteItem(
                 id: "new-session-effort-\(level)", title: StatusBarModel.effortLabel(level),
-                symbol: model.checkedEffort == level ? "checkmark" : nil, section: "new-session-efforts",
-                actions: [choose { [weak self] in self?.pick(model.pickEffort(level)) }])
+                section: "new-session-efforts",
+                actions: [choose { [weak self] in self?.pick(model.pickEffort(level)) }], isChecked: model.checkedEffort == level)
         }
         return PalettePage(id: "new-session-efforts", title: String(localized: "Effort", bundle: #bundle), content: .list(items))
     }
@@ -138,8 +140,8 @@ public extension NewSessionDraft {
         let items = model.modes.map { mode in
             PaletteItem(
                 id: "new-session-mode-\(mode)", title: model.label(forMode: mode),
-                symbol: model.checkedMode == mode ? "checkmark" : nil, section: "new-session-modes",
-                actions: [choose { [weak self] in self?.pick(model.pickMode(mode)) }])
+                section: "new-session-modes",
+                actions: [choose { [weak self] in self?.pick(model.pickMode(mode)) }], isChecked: model.checkedMode == mode)
         }
         return PalettePage(id: "new-session-modes", title: String(localized: "Mode", bundle: #bundle), content: .list(items))
     }

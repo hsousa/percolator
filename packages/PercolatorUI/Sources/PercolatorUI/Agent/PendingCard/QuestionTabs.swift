@@ -18,6 +18,9 @@ struct QuestionTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing = 6.0
+    /// How far the strip's clip reaches below the tabs, so the current tab's fill covers the band's hairline in full
+    /// instead of leaving a sliver of it at a fractional edge.
+    static let overhang = 2.0
 
     var body: some View {
         let tabWidths = questions.indices.map { widths[$0] ?? 0 }
@@ -30,12 +33,14 @@ struct QuestionTabs: View {
                         .onGeometryChange(for: Double.self) { $0.size.width } action: { widths[index] = $0 }
                 }
             }
+            .padding(.bottom, Self.overhang)
         }
         .scrollIndicators(.never)
         .scrollPosition($position)
         .onScrollGeometryChange(for: Double.self) { $0.contentOffset.x } action: { _, new in offset = new }
         .onGeometryChange(for: Double.self) { $0.size.width } action: { viewport = $0 }
         .mask(fadeMask(fades))
+        .padding(.bottom, -Self.overhang)
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .background(alignment: .bottom) {
@@ -67,7 +72,7 @@ struct QuestionTabs: View {
             .padding(.bottom, 7)
             .background {
                 if selected {
-                    OpenBottomTab().fill(.background)
+                    OpenBottomTab(overhang: Self.overhang).fill(.background)
                     OpenBottomTab().stroke(PendingCardStyle.hairline)
                 }
             }
@@ -105,16 +110,21 @@ struct QuestionTabs: View {
 }
 
 /// The current tab's outline: rounded top, open bottom, so it opens into the header below.
+/// `overhang` runs the sides below the tab (the fill covers the band's hairline; the stroke uses 0 so no sticks show).
 private struct OpenBottomTab: Shape {
-    func path(in rect: CGRect) -> Path {
+    var overhang = 0.0
+
+    func path(in bounds: CGRect) -> Path {
+        // A stroke straddles its path: inset half the hairline so the scroll view's clip doesn't eat the top edge.
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
         let radius = min(8, rect.height / 2, rect.width / 2)
         var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY + 1))
+        path.move(to: CGPoint(x: rect.minX, y: bounds.maxY + overhang))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY), tangent2End: CGPoint(x: rect.minX + radius, y: rect.minY), radius: radius)
         path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
         path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY), tangent2End: CGPoint(x: rect.maxX, y: rect.minY + radius), radius: radius)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY + 1))
+        path.addLine(to: CGPoint(x: rect.maxX, y: bounds.maxY + overhang))
         return path
     }
 }

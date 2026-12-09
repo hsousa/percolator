@@ -1,0 +1,1 @@
+FIXED: The selected question tab no longer loses part of its outline. (#1336)

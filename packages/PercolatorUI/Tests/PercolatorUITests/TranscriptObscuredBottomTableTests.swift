@@ -14,7 +14,7 @@ import Testing
         let driver = Table.conversation(exchanges: 2)
         coordinator.update(Table.input(driver.build(IncrementalTranscript())))
         let tableView = try #require(coordinator.tableView)
-        #expect(Double(tableView.rect(ofRow: tableView.numberOfRows - 1).height) == TranscriptTableCoordinator.edgeInset + 120)
+        #expect(Double(tableView.rect(ofRow: tableView.numberOfRows - 1).height) == TranscriptHostCore.endSpacer + 120)
         #expect(coordinator.scrollView?.scrollerInsets.bottom == 120)
     }
 

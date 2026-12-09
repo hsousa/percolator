@@ -410,8 +410,9 @@ extension TranscriptHostCore {
         viewport?.removeHighlight()
     }
 
+    /// The row's gap above it stays in view (#1338: the row's top is its content's), with the flash's edge.
     private func scrollToRevealed(_ index: Int) {
-        scroll(to: min(top(ofItem: index) + revealedCallOffset(inItem: index), bottomOffset))
+        scroll(to: min(max(top(ofItem: index) - gap(aboveItem: index) + revealedCallOffset(inItem: index), 0), bottomOffset))
     }
 
     /// How far into its group row the revealed call starts; 0 without one, or until the row is laid out.

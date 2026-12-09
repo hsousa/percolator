@@ -27,8 +27,10 @@ import Testing
         return diff
     }
 
+    /// Where a reveal scrolls row `id` to: its top, the gap above it kept in view (#1338).
     func top(_ core: TranscriptHostCore, _ id: String) throws -> Double {
-        core.top(ofItem: try #require(core.indexByID[id]))
+        let index = try #require(core.indexByID[id])
+        return core.top(ofItem: index) - core.gap(aboveItem: index)
     }
 
     @Test func aRevealUnpinsScrollsToTheRowAndFlashesIt() throws {

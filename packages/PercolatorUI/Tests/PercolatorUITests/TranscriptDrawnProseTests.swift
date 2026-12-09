@@ -24,10 +24,12 @@ import Testing
         return (probe, store)
     }
 
+    /// Row `id`'s height in the table under its gap (#1338): what its cell draws.
     static func rowHeight(_ probe: Probe, _ id: String) throws -> Double {
         let coordinator = try #require(probe.coordinator)
         let table = try #require(probe.table)
-        return Double(table.rect(ofRow: try #require(coordinator.tableRow(forID: id))).height)
+        let row = try #require(coordinator.tableRow(forID: id))
+        return Double(table.rect(ofRow: row).height) - coordinator.gap(ofTableRow: row)
     }
 
     // MARK: Thinking

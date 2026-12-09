@@ -246,9 +246,11 @@ import Testing
         #expect(TranscriptScroller.landingsSlide(lastRow: Self.streaming(1)))
     }
 
+    /// The newest reply's top with the gap above it (#1338: the row above carries it), as its own top inset held it.
     static func replyTop(_ probe: Probe) -> Double {
-        guard let table = probe.table else { return .nan }
-        return Double(table.rect(ofRow: table.numberOfRows - 2).minY)
+        guard let table = probe.table, let coordinator = probe.coordinator else { return .nan }
+        let row = table.numberOfRows - 2
+        return Double(table.rect(ofRow: row).minY) - coordinator.gap(ofTableRow: row - 1)
     }
 
     @Test func aReplyTallerThanTheViewportStopsAtItsFirstLineAndUnpins() async throws {

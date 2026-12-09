@@ -67,8 +67,9 @@ extension TranscriptTableCoordinator {
                 continue
             }
             guard let cell = view, isHosted || cell is TranscriptDrawnCell else { continue }
-            if laidOut, !Self.same(cell.frame.minY, 0) || !Self.same(cell.frame.height, rowView.bounds.height) {
-                found.append("\(id) cell: at \(Self.text(cell.frame)) in \(Self.text(rowView.bounds))")
+            let expected = (rowView as? TranscriptTableRowView)?.frame(for: cell) ?? rowView.bounds
+            if laidOut, !Self.same(cell.frame.minY, expected.minY) || !Self.same(cell.frame.height, expected.height) {
+                found.append("\(id) cell: at \(Self.text(cell.frame)) for \(Self.text(expected))")
             }
             guard let cell = cell as? TranscriptDrawnCell else { continue }
             guard let layout = cell.rowLayout else {
@@ -76,7 +77,7 @@ extension TranscriptTableCoordinator {
                 continue
             }
             if layout.id != id { found.append("\(id) other row: draws \(layout.id)") }
-            let drawn = layout.height(cell.expansion)
+            let drawn = core.gap(belowItem: row - 1) + layout.height(cell.expansion)
             if !Self.same(drawn, rect.height) {
                 found.append("\(id) height: draws \(Self.text(drawn)) in a row of \(Self.text(Double(rect.height)))")
             }

@@ -7,8 +7,7 @@ import Testing
 
 /// #735: turn footers, exits, notices and the activity line on the layout core (ADR 0014).
 @Suite(.timeLimit(.minutes(1))) struct StatusRowLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false, actionStrip: 30)
-    static let inset = TranscriptRowInsets.standard
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
         TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
@@ -37,7 +36,7 @@ import Testing
         #expect(Self.symbols(row).isEmpty)
         #expect(Self.roles(row) == [.secondary])
         let text = try #require(row.pieces.first?.layout.texts.first)
-        #expect(near(row.height, 2 * Self.inset + text.layout.height))
+        #expect(near(row.height, text.layout.height))
         #expect(row.regions.map(\.text) == ["Worked for 4m 12s · $0.13"])
     }
 
@@ -144,13 +143,12 @@ import Testing
         let row = try Self.layout(.agentNotice(id: "n", AgentNotice(level: .info, text: String(repeating: "word ", count: 200))))
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(text.layout.lines.count > 1)
-        #expect(near(row.height, 2 * Self.inset + text.layout.height))
+        #expect(near(row.height, text.layout.height))
     }
 
     // MARK: Activity
 
-    /// The activity line (#654): the bubbles centred on one body line, the words slot after them on its baseline; a
-    /// reply's room above and below.
+    /// The activity line (#654): the bubbles centred on one body line, the words slot after them on its baseline;
     @Test func theActivityLineHasBubblesAndAWordsSlot() throws {
         let start = Date(timeIntervalSince1970: 100)
         let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: start)))
@@ -166,7 +164,7 @@ import Testing
         #expect(near(words.x, mark + Double(Spacing.s)))
         #expect(words.baseline > 0 && words.baseline < piece.layout.height)
         #expect(!decorations.contains { if case .spinner = $0 { true } else { false } })
-        #expect(near(row.height, 2 * TranscriptRowInsets.replyTop + piece.layout.height))
+        #expect(near(row.height, piece.layout.height))
         #expect(row.regions.map(\.id) == [TurnActivity.rowID])
     }
 
@@ -207,5 +205,29 @@ import Testing
     @Test func theActivityVersionIgnoresTheClock() {
         let activity = TurnActivity(status: .writing, startedAt: Date(timeIntervalSince1970: 100))
         #expect(TranscriptItem.row(.activity(activity)).contentVersion == TranscriptItem.row(.activity(activity)).contentVersion)
+    }
+}
+
+/// #1338: status rows carry no vertical insets: the host spaces them (`TranscriptGap`).
+extension StatusRowLayoutTests {
+    @Test func statusRowsStartAtZeroAndEndAtTheirContent() throws {
+        let notice = try Self.layout(.agentNotice(id: "n", AgentNotice(level: .info, text: "hello")))
+        let noticePiece = try #require(notice.pieces.first)
+        #expect(noticePiece.origin.y == 0 && notice.regions.first?.rect.minY == 0)
+        #expect(near(notice.height, noticePiece.layout.height))
+
+        let exit = try Self.layout(.exit(id: "e", ProcessExit(status: 1, signaled: false, message: "boom")))
+        let exitPiece = try #require(exit.pieces.first)
+        #expect(exitPiece.origin.y == 0 && exit.regions.first?.rect.minY == 0)
+        #expect(near(exit.height, exitPiece.layout.height))
+
+        let activity = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: nil)))
+        let activityPiece = try #require(activity.pieces.first)
+        #expect(activityPiece.origin.y == 0 && activity.regions.first?.rect.minY == 0)
+        #expect(near(activity.height, activityPiece.layout.height))
+
+        let compacting = try Self.layout(.activity(TurnActivity(status: .compacting, startedAt: nil)))
+        let card = try #require(compacting.backdrops.first)
+        #expect(card.rect.minY == 0 && near(card.rect.maxY, compacting.height))
     }
 }

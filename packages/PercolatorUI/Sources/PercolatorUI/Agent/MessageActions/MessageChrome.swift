@@ -13,11 +13,11 @@ enum MessageStripPlacement {
     static func alignment(for kind: MessageKind) -> Alignment { kind == .reply ? .leading : .trailing }
 
     /// A drawn row's strip in the table: across its content column (`contentX` from the row's leading edge,
-    /// `columnWidth` wide), `height` tall, its row's bottom inset (`TranscriptRowInsets.standard`) below it, as the
-    /// hosted cell's strip sits under its content inside the cell's vertical padding.
-    static func rect(rowFrame: CGRect, contentX: Double, columnWidth: Double, height: Double) -> CGRect {
-        CGRect(x: rowFrame.minX + contentX, y: rowFrame.maxY - TranscriptRowInsets.standard - height,
-               width: columnWidth, height: height)
+    /// `columnWidth` wide), `MessageActions.stripHeight` tall, right under the row's content: at the top of the row's
+    /// gap below it (`gapBelow`, #1338; `TranscriptGap` keeps it at least that tall), as the hosted row's strip sits
+    /// under its content.
+    static func rect(rowFrame: CGRect, gapBelow: Double, contentX: Double, columnWidth: Double) -> CGRect {
+        CGRect(x: rowFrame.minX + contentX, y: rowFrame.maxY - gapBelow, width: columnWidth, height: MessageActions.stripHeight)
     }
 }
 

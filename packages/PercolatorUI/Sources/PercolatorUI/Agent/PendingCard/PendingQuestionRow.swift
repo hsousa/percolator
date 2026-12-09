@@ -84,7 +84,6 @@ struct PendingQuestionRow: View {
                 Task { await session.respond(to: request.id, decision: decision) }
             }
             .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-            .padding(.vertical, TranscriptRowInsets.standard)
             // A fresh card per request: hover, focus and the measured width never carry over.
             .id(request.id)
         case .request(let request): PendingToolApprovalRow(request: request, host: host)

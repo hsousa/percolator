@@ -34,7 +34,7 @@ import AppKit
         #expect(rule.layout.height == 1)
         #expect(Double(rule.origin.y) == Self.bottom(row.pieces[0]) + Double(Spacing.m))
         #expect(Double(row.pieces[2].origin.y) == Self.bottom(rule) + Double(Spacing.m))
-        #expect(row.height == Self.bottom(row.pieces[2]) + TranscriptRowInsets.standard)
+        #expect(row.height == Self.bottom(row.pieces[2]))
     }
 
     // MARK: File images
@@ -84,7 +84,7 @@ import AppKit
         layout(.thinking(id: "t", text: text, isStreaming: streaming))
     }
 
-    /// A thought lays out both states: collapsed is its label line between compact insets, expanded adds the thought
+    /// A thought lays out both states: collapsed is its label line alone, expanded adds the thought
     /// under it. The label and chevron are the toggle.
     @Test func aThoughtLaysOutCollapsedAndExpanded() throws {
         let row = try #require(Self.thinking("I should read the file first.\n\nThen edit it."))
@@ -93,8 +93,8 @@ import AppKit
         let labelText = try #require(label.layout.texts.first)
         #expect(labelText.layout.string.string == "Thought")
         #expect(!label.expandedOnly)
-        #expect(Double(label.origin.y) == TranscriptRowInsets.compact)
-        #expect(collapsed == TranscriptRowInsets.compact * 2 + label.layout.height)
+        #expect(Double(label.origin.y) == 0, "no vertical inset")
+        #expect(collapsed == label.layout.height)
         #expect(row.height(expanded: false) == collapsed)
 
         let body = try #require(row.pieces.last)
@@ -105,7 +105,7 @@ import AppKit
         #expect(Double(thought.origin.x) == Double(Spacing.l), "the thought sits Spacing.l in, every line")
         #expect(thought.layout.lines.allSatisfy { $0.origin.x == 0 })
         #expect(body.layout.decorations == [.thoughtBar(CGRect(x: 0, y: 0, width: 2, height: body.layout.height))])
-        #expect(row.height == Self.bottom(body) + TranscriptRowInsets.compact)
+        #expect(row.height == Self.bottom(body))
         #expect(row.height(expanded: true) == row.height)
 
         let toggle = try #require(row.toggle)
@@ -141,7 +141,7 @@ import AppKit
         #expect(empty.collapsedHeight == nil && empty.toggle == nil)
         #expect(empty.pieces[0].layout.decorations.isEmpty)
         #expect(empty.height(expanded: true) == empty.height)
-        #expect(empty.height == TranscriptRowInsets.compact * 2 + empty.pieces[0].layout.height)
+        #expect(empty.height == empty.pieces[0].layout.height)
     }
 
     /// #1291: a brief thought (one short paragraph: Claude's summaries) is its words, Markdown drawn, in the label's
@@ -169,7 +169,7 @@ import AppKit
         #expect(row.pieces[0].layout.texts.first?.layout.string.string == "Refining head silhouette · Scaling upper portrait")
         #expect(row.pieces[0].layout.decorations.isEmpty)
         #expect(row.collapsedHeight == nil && row.toggle == nil)
-        #expect(row.height == TranscriptRowInsets.compact * 2 + row.pieces[0].layout.height)
+        #expect(row.height == row.pieces[0].layout.height)
         #expect(row.regions.map(\.text) == ["Refining head silhouette · Scaling upper portrait"])
     }
 
@@ -197,14 +197,6 @@ import AppKit
         #expect(row.regions.last?.text == "Planning\n\nRead the file first.")
     }
 
-    /// A thought has no message action strip, whatever the context reserves for replies.
-    @Test func aThoughtLeavesNoRoomForAnActionStrip() throws {
-        var context = Self.context
-        context.actionStrip = TranscriptColumn.messageStrip
-        let row = try #require(Self.layout(.thinking(id: "t", text: "", isStreaming: false), context: context))
-        #expect(row.height == TranscriptRowInsets.compact * 2 + row.pieces[0].layout.height)
-    }
-
     #if os(macOS)
     /// Fonts as `ThinkingLine` draws them: the label at `.callout`, the thought at `TranscriptType.thinking` (`.body`).
     @Test func thinkingFontsMatchTheirTextStyles() throws {
@@ -222,4 +214,15 @@ import AppKit
         #expect(roles == [.secondary])
     }
     #endif
+}
+
+/// #1338: no vertical insets.
+extension ProseBlockLayoutTests {
+    @Test func aThoughtsToggleAndRegionsStartAtZero() throws {
+        let row = try #require(Self.thinking("I should read the file first.\n\nThen edit it."))
+        let toggle = try #require(row.toggle)
+        #expect(toggle.minY == 0)
+        #expect(row.regions.first?.rect.minY == 0)
+        #expect(row.collapsedHeight == row.pieces[0].layout.height)
+    }
 }

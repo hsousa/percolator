@@ -13,6 +13,8 @@ extension TranscriptTableCoordinator {
         guard !all.isEmpty else { return }
         reshow(all, in: tableView)
         tableView.noteHeightOfRows(withIndexesChanged: all)
+        // A kept row view's gap can move with its height unchanged (#1338): its cell is placed again.
+        tableView.enumerateAvailableRowViews { rowView, _ in rowView.needsLayout = true }
     }
 
     /// The shown views of `tableRows` take their (new) items: a drawn cell its row, Load earlier its state; a view of

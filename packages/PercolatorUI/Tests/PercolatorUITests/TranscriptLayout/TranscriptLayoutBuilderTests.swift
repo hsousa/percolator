@@ -13,12 +13,12 @@ import Testing
                                        pieces: TranscriptPieceCache())
     }
 
-    @Test func aProseReplyLaysOutWithItsRowInsets() throws {
+    @Test func aProseReplyStartsAtZeroAndEndsAtItsContent() throws {
         let row = try #require(Self.layout("Hello there"))
         let piece = try #require(row.pieces.first)
         #expect(row.pieces.count == 1)
-        #expect(Double(piece.origin.y) == TranscriptRowInsets.replyTop)
-        #expect(row.height == TranscriptRowInsets.replyTop + TranscriptRowInsets.standard + piece.layout.height, "height == what is drawn")
+        #expect(Double(piece.origin.y) == 0)
+        #expect(row.height == piece.layout.height, "height == what is drawn, no insets")
         #expect(row.id == "r" && row.version == 1 && row.context == Self.context)
     }
 
@@ -100,15 +100,6 @@ import Testing
         _ = TranscriptLayoutBuilder.layout(.text(id: "s", text: "done", isStreaming: false), version: 1, context: Self.context,
                                            pieces: pieces, markdown: cache)
         #expect(cache.parses == 1)
-    }
-
-    /// The row's height includes its message action strip (macOS top-level).
-    @Test func aReplyLeavesRoomForItsActionStrip() throws {
-        var context = Self.context
-        let bare = try #require(Self.layout("Hello", context: context))
-        context.actionStrip = TranscriptColumn.messageStrip + 20
-        let withStrip = try #require(Self.layout("Hello", context: context))
-        #expect(withStrip.height == bare.height + context.actionStrip)
     }
 
     /// A streaming reply's open end is closed as the streaming render closes it: no literal `**` before the closer arrives.

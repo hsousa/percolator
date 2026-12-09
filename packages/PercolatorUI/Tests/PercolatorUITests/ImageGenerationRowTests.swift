@@ -51,7 +51,7 @@ import Testing
         let tile = try #require(row.backdrops.first)
         let side = CGFloat(ToolBodyMetrics.maxContentHeight)
         #expect(tile.rect.size == CGSize(width: side, height: side))
-        #expect(row.height > tile.rect.maxY)
+        #expect(abs(row.height - Double(tile.rect.maxY)) < 0.001, "no inset under it: the host spaces rows (#1338)")
         #expect(row.folds.isEmpty)
     }
 

@@ -59,11 +59,10 @@ enum ToolLayout {
     /// The header over the picture, never folded away; while it generates, a bubbling placeholder in its place. The
     /// prompt folds under the picture, closed.
     private static func generatedImage(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.compact
         let header = Header.tool(ToolSummary(tool), tool: tool, context: context)
-        var build = Build(top: inset)
-        build.add(header.piece, at: CGPoint(x: 0, y: inset))
-        let headerRect = CGRect(x: 0, y: inset, width: context.width, height: header.height)
+        var build = Build(top: 0)
+        build.add(header.piece, at: CGPoint(x: 0, y: 0))
+        let headerRect = CGRect(x: 0, y: 0, width: context.width, height: header.height)
         var y = headerRect.maxY + Double(Spacing.s)
         var promptStart: Double?
         if let result = tool.result {
@@ -85,13 +84,13 @@ enum ToolLayout {
         }
         if let promptStart {
             build.folds.insert(Fold(key: tool.id, expandsByDefault: false, start: promptStart, end: y, toggle: headerRect,
-                                    chevron: header.chevron.offsetBy(dx: 0, dy: inset)), at: 0)
+                                    chevron: header.chevron), at: 0)
             build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: headerRect, text: header.label,
                                                   kind: .toggle, key: tool.id), at: 0)
         } else {
             build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: headerRect, text: header.label), at: 0)
         }
-        return build.row(id: tool.id, version: version, context: context, height: y + inset)
+        return build.row(id: tool.id, version: version, context: context, height: y)
     }
 
     // MARK: Tool group
@@ -108,12 +107,11 @@ enum ToolLayout {
         if let live = group.live {
             return liveSlot(group, live: live, version: version, context: context, pieces: pieces, markdown: markdown)
         }
-        let inset = TranscriptRowInsets.compact
         let key = group.id
         let header = Header.group(group, context: context)
-        var build = Build(top: inset)
-        build.add(header.piece, at: CGPoint(x: 0, y: inset))
-        let headerBottom = inset + header.height
+        var build = Build(top: 0)
+        build.add(header.piece, at: CGPoint(x: 0, y: 0))
+        let headerBottom = header.height
         var bandStart = headerBottom
         if let running = ToolJobRules.liveMember(of: group) {
             let live = Header.entry(running, context: context, indent: ToolLine.tileSize + Double(Spacing.m))
@@ -132,12 +130,12 @@ enum ToolLayout {
         let stackEnd = addMembers(group, into: &build, top: bandStart + Double(Spacing.s), version: version, context: context,
                                   pieces: pieces, markdown: markdown)
         let fold = Fold(key: key, expandsByDefault: false, start: bandStart, end: stackEnd,
-                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
-                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+                        toggle: CGRect(x: 0, y: 0, width: context.width, height: header.height),
+                        chevron: header.chevron)
         build.folds.insert(fold, at: 0)
         build.regions.insert(AccessibleRegion(id: "tool-group-\(group.members.first?.id ?? "")", rect: fold.toggle, text: header.label,
                                               kind: .toggle, key: key), at: 0)
-        return build.row(id: group.id, version: version, context: context, height: stackEnd + inset)
+        return build.row(id: group.id, version: version, context: context, height: stackEnd)
     }
 
     /// A group's steps from `top`, one entry per call (a thought or subagent as its own row), nested `Spacing.xl` in
@@ -149,10 +147,9 @@ enum ToolLayout {
         var nested = context
         nested.width = max(context.width - indent, 1)
         nested.nested = true
-        nested.actionStrip = 0
         var y = top
         for (index, member) in group.members.enumerated() {
-            if index > 0 { y += Double(Spacing.s) }
+            if index > 0 { y += TranscriptGap.work }
             let layout: RowLayout
             switch member {
             case .tool(let tool) where !ToolSummary.isSubagent(tool.name):
@@ -162,9 +159,8 @@ enum ToolLayout {
                                                          markdown: markdown)
                 layout = row.foldable() ?? row.settledCollapsed()
             }
-            let memberInset = TranscriptRowInsets.vertical(for: .row(member.row))
-            build.embed(layout, at: CGPoint(x: indent, y: y - memberInset))
-            y += layout.height - 2 * memberInset
+            build.embed(layout, at: CGPoint(x: indent, y: y))
+            y += layout.height
         }
         build.backdrops.append(.init(rect: CGRect(x: 0, y: top, width: 1, height: y - top), radius: 0, kind: .fill(.quaternary)))
         return y
@@ -174,11 +170,10 @@ enum ToolLayout {
 
     /// `entry`: a group's entry line (`Header.entry`, no preview band), nested in the group.
     private static func line(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, entry: Bool = false) -> RowLayout {
-        let inset = TranscriptRowInsets.compact
         let header = entry ? Header.entry(tool, context: context) : Header.tool(ToolSummary(tool), tool: tool, context: context)
-        var build = Build(top: inset)
-        build.add(header.piece, at: CGPoint(x: 0, y: inset))
-        var headerBottom = inset + header.height
+        var build = Build(top: 0)
+        build.add(header.piece, at: CGPoint(x: 0, y: 0))
+        var headerBottom = header.height
         // The session's slot job (#1100), under the title, outside the fold: shown open or closed.
         if let job = tool.job {
             headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: entry ? 0 : ToolLine.tileSize + Double(Spacing.m),
@@ -188,20 +183,20 @@ enum ToolLayout {
         // Nothing to expand (#857): the bare header, no chevron, no toggle.
         guard ToolSummary.isExpandable(tool) else {
             build.regions.append(AccessibleRegion(id: "tool-line-\(tool.id)",
-                                                  rect: CGRect(x: 0, y: inset, width: context.width, height: header.height),
+                                                  rect: CGRect(x: 0, y: 0, width: context.width, height: header.height),
                                                   text: header.label))
-            return build.row(id: tool.id, version: version, context: context, height: headerBottom + inset)
+            return build.row(id: tool.id, version: version, context: context, height: headerBottom)
         }
         let body = Body(tool: tool, context: context)
         body.lay(into: &build, from: headerBottom + Double(Spacing.s))
         let bodyEnd = build.y
         let fold = Fold(key: tool.id, expandsByDefault: ToolSummary.opensExpanded(tool), start: headerBottom, end: bodyEnd,
-                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
-                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+                        toggle: CGRect(x: 0, y: 0, width: context.width, height: header.height),
+                        chevron: header.chevron)
         build.folds.insert(fold, at: 0)
         build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
                                               key: tool.id), at: 0)
-        return build.row(id: tool.id, version: version, context: context, height: bodyEnd + inset)
+        return build.row(id: tool.id, version: version, context: context, height: bodyEnd)
     }
 
     // MARK: Job line
@@ -225,26 +220,24 @@ enum ToolLayout {
 
     // MARK: Subagent
 
-    /// `◇ Subagent name · 3 tools · done` over its rows (`SubagentBlock`): Open in Tasks, then each nested row without
-    /// its insets, `Spacing.m` apart, `Spacing.xl` in behind a 1 pt bar.
+    /// `◇ Subagent name · 3 tools · done` over its rows (`SubagentBlock`): Open in Tasks, then each nested row
+    /// `TranscriptGap.work` apart, `Spacing.xl` in behind a 1 pt bar.
     private static func subagent(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                                  markdown: MarkdownBlockCache) -> RowLayout {
-        let inset = TranscriptRowInsets.compact
         let key = tool.id + TranscriptRowState.subagentSuffix
         let indent = Double(Spacing.xl)
         var nested = context
         nested.width = max(context.width - indent, 1)
         nested.nested = true
-        nested.actionStrip = 0
         // A nested row's own toggle becomes a fold; one that can't (a clamped queued prompt) is placed collapsed.
         let children = tool.children.map { child in
             let layout = TranscriptLayoutBuilder.layout(child, version: version, context: nested, pieces: pieces, markdown: markdown)
             return (child, layout.foldable() ?? layout.settledCollapsed())
         }
         let header = Header.subagent(tool, context: context)
-        var build = Build(top: inset)
-        build.add(header.piece, at: CGPoint(x: 0, y: inset))
-        let headerBottom = inset + header.height
+        var build = Build(top: 0)
+        build.add(header.piece, at: CGPoint(x: 0, y: 0))
+        let headerBottom = header.height
         let stackTop = headerBottom + Double(Spacing.s)
         var y = stackTop
         // Open in Tasks (caption, borderless): reserved whether or not the surface offers it for this call.
@@ -257,22 +250,21 @@ enum ToolLayout {
                               decorations: [.openInTasks(CGRect(origin: .zero, size: openRect.size), toolID: tool.id)]),
                   at: openRect.origin)
         y += open.height
-        for (child, layout) in children {
-            y += Double(Spacing.m)
-            let childInset = TranscriptRowInsets.vertical(for: .row(child))
-            build.embed(layout, at: CGPoint(x: indent, y: y - childInset))
-            y += layout.height - 2 * childInset
+        for (index, (_, layout)) in children.enumerated() {
+            y += index == 0 ? Double(Spacing.m) : TranscriptGap.work
+            build.embed(layout, at: CGPoint(x: indent, y: y))
+            y += layout.height
         }
         let stackEnd = y
         build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
                                      kind: .fill(.quaternary)))
         let fold = Fold(key: key, expandsByDefault: false, start: headerBottom, end: stackEnd,
-                        toggle: CGRect(x: 0, y: inset, width: context.width, height: header.height),
-                        chevron: header.chevron.offsetBy(dx: 0, dy: inset))
+                        toggle: CGRect(x: 0, y: 0, width: context.width, height: header.height),
+                        chevron: header.chevron)
         build.folds.insert(fold, at: 0)
         build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
                                               key: key), at: 0)
-        return build.row(id: tool.id, version: version, context: context, height: stackEnd + inset)
+        return build.row(id: tool.id, version: version, context: context, height: stackEnd)
     }
 
     // MARK: Building

@@ -110,8 +110,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     typealias RowKind = TranscriptHostCore.RowKind
     typealias LayoutState = TranscriptHostCore.LayoutState
 
-    static var edgeInset: Double { TranscriptHostCore.edgeInset }
-
     /// The shared state and decisions (#983).
     let core: TranscriptHostCore
 
@@ -318,9 +316,12 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if row == 0 { return core.topInset }
-        guard row <= items.count else { return Self.edgeInset }
+        guard row <= items.count else { return TranscriptHostCore.endSpacer }
         return height(ofItem: row - 1)
     }
+
+    /// Table row `row`'s gap under its content (`TranscriptHostCore.gap(belowItem:)`), inside its row and cell.
+    func gap(ofTableRow row: Int) -> Double { row > 0 ? core.gap(belowItem: row - 1) : 0 }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard row > 0, row <= items.count else { return nil }

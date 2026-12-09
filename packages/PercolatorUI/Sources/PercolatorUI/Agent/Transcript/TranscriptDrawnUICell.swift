@@ -667,7 +667,8 @@ final class TranscriptPlaceholderUICell: UICollectionViewCell {
 /// The Load earlier row (#984, `TranscriptLoadEarlierCell`'s twin): a button, a spinner while a page loads.
 final class TranscriptLoadEarlierUICell: UICollectionViewCell {
     static let reuseIdentifier = "transcript-load-earlier-cell"
-    static let height = 2 * TranscriptRowInsets.standard + 32
+    /// A button centred with `TranscriptGap.related` above and below, as the Mac's.
+    static let height = 32 + 2 * TranscriptGap.related
 
     var onPress: (() -> Void)?
     var isLoading = false {

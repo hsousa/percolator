@@ -41,8 +41,7 @@ extension TranscriptHostCore {
     var layoutContext: TranscriptLayoutContext {
         TranscriptLayoutContext(
             width: TranscriptColumn.contentWidth(forColumn: width > 0 ? width : Double(ContentWidth.conversation)),
-            bodySize: bodySize, linkingFiles: linksFiles, actionStrip: actionStrip,
-            showsCost: ProviderInfo.showsCost(providerInfo), diffRoot: diffRoot
+            bodySize: bodySize, linkingFiles: linksFiles, showsCost: ProviderInfo.showsCost(providerInfo), diffRoot: diffRoot
         )
     }
 
@@ -60,13 +59,21 @@ extension TranscriptHostCore {
         return .waiting(layouts.drawn[id])
     }
 
-    /// Item `index`'s height: its kind's (a drawn row its layout's in its expansion), the spacers' and Load earlier's.
+    /// Item `index`'s height: a row's own (a drawn row its layout's in its expansion) + its gap below it
+    /// (`gap(belowItem:)`), the spacers' and Load earlier's.
     func height(ofItem index: Int) -> Double {
         switch items[index] {
-        case .bottom: return Self.edgeInset + obscuredBottom + bottomPadding.height
+        // The last row carries the edge (`TranscriptGap.bottom`); the spacer is never 0 (`NSTableView` throws on a 0 pt
+        // row), by a constant so a change of the inset moves the end by exactly that.
+        case .bottom: return Self.endSpacer + obscuredBottom + bottomPadding.height
         case .loadEarlier: return viewport?.loadEarlierHeight ?? 0
         case .row: break
         }
+        return contentHeight(ofItem: index) + gap(belowItem: index)
+    }
+
+    /// Row `index`'s own height, over its gap.
+    private func contentHeight(ofItem index: Int) -> Double {
         switch kind(ofItem: index) {
         case .hosted(let pending): return viewport?.hostedHeight(pending) ?? 1
         case .drawn(let layout), .waiting(.some(let layout)): return layout.height(expansion(of: layout))
@@ -74,8 +81,28 @@ extension TranscriptHostCore {
         }
     }
 
+    /// The space at the bottom of row `index`, under its content (#1338): `TranscriptGap` between it and the row below;
+    /// the last row's is `TranscriptGap.bottom`. A row owns the gap under it: its message strip, its hover and its
+    /// accessibility elements stay inside its own cell. Other items have none.
+    func gap(belowItem index: Int) -> Double { Self.gap(belowItem: index, in: items) }
+
+    /// `gap(belowItem:)` in `items` (the items before a change too).
+    static func gap(belowItem index: Int, in items: [TranscriptItem]) -> Double {
+        guard items.indices.contains(index), case .row(let row) = items[index] else { return 0 }
+        guard index + 1 < items.count, case .row(let below) = items[index + 1] else { return TranscriptGap.bottom }
+        return TranscriptGap.between(row, below)
+    }
+
+    /// The space above row `index`'s content: the row above's gap below it; Load earlier's `TranscriptGap.related`;
+    /// the top spacer's for the first. Where a row is scrolled to (a jump, a held follow) keeps that much above it.
+    func gap(aboveItem index: Int) -> Double {
+        guard index > 0, items.indices.contains(index) else { return 0 }
+        if case .loadEarlier = items[index - 1] { return TranscriptGap.related }
+        return gap(belowItem: index - 1)
+    }
+
     /// The view's top inset: the top spacer, under a top bar too (#886).
-    var topInset: Double { Self.edgeInset + obscuredTop }
+    var topInset: Double { TranscriptGap.top + obscuredTop }
 
     /// Asks the store for the layouts of `indices` (nil: every row, and the rows are then all asked in this context and
     /// store), newest first.

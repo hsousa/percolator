@@ -27,14 +27,14 @@ import Testing
 
     // MARK: Collapsed and expanded
 
-    /// Collapsed, a group is its header line (tile, summary, chevron) between compact insets: the whole line toggles the
+    /// Collapsed, a group is its header line (tile, summary, chevron): the whole line toggles the
     /// group's key (its row id, default collapsed) and reads as `tool-group-<first call>`.
     @Test func aCollapsedGroupIsItsHeaderLine() throws {
         let row = Self.layout(Self.two)
         let fold = try Rows.fold(row, "group-a")
         #expect(!fold.expandsByDefault && fold.inverted == false)
-        #expect(row.height(["group-a": false]) == 2 * TranscriptRowInsets.compact + fold.toggle.height)
-        #expect(fold.toggle == CGRect(x: 0, y: TranscriptRowInsets.compact, width: Rows.width, height: fold.toggle.height))
+        #expect(abs(row.height(["group-a": false]) - fold.toggle.height) < 0.001)
+        #expect(fold.toggle == CGRect(x: 0, y: 0, width: Rows.width, height: fold.toggle.height))
         let chevron = try #require(fold.chevron)
         #expect(abs(chevron.maxX - Rows.width) < 0.5 && chevron.midY == fold.toggle.midY)
         #expect(Rows.texts(row).first == "Ran 2 commands")
@@ -99,9 +99,9 @@ import Testing
         #expect(!ended.folds.contains { $0.inverted }, "no live line once the run ends")
         let closed = row.height(["group-a": false]), opened = row.height(["group-a": true, "a": false, "b": false])
         let header = try Rows.fold(row, "group-a").toggle.height
-        #expect(closed > 2 * TranscriptRowInsets.compact + header, "the live line adds a row while closed")
+        #expect(closed > header, "the live line adds a row while closed")
         let entries = try Rows.fold(row, "group-a").height - Rows.fold(row, "a").height - Rows.fold(row, "b").height
-        #expect(abs(opened - (2 * TranscriptRowInsets.compact + header + entries)) < 0.001, "open: the entries replace it")
+        #expect(abs(opened - (header + entries)) < 0.001, "open: the entries replace it")
         #expect(row.pieces.contains { $0.layout.decorations.contains { if case .spinner = $0 { true } else { false } } })
         #expect(row.regions.contains { $0.text.contains("List b") && $0.kind != .toggle }, "the live line reads aloud")
     }
@@ -202,4 +202,22 @@ import Testing
         #expect(steps > calls + 20)
     }
     #endif
+}
+
+/// #1338: no vertical insets; inside a group every row counts as work.
+extension ToolGroupLayoutTests {
+    @Test func aGroupStartsAtZeroAndEndsAtItsContent() throws {
+        let row = Self.layout(Self.two)
+        let group = try Rows.fold(row, "group-a")
+        #expect(row.pieces.first?.origin.y == 0)
+        #expect(group.toggle.minY == 0)
+        #expect(abs(row.height(["group-a": false]) - group.toggle.height) < 0.001)
+        #expect(row.height == group.end, "open: the last member's bottom")
+    }
+
+    @Test func aGroupsMembersAreOneWorkGapApart() throws {
+        let row = Self.layout(Self.two)
+        let a = try Rows.fold(row, "a"), b = try Rows.fold(row, "b")
+        #expect(abs(b.toggle.minY - a.end - TranscriptGap.work) < 0.001)
+    }
 }

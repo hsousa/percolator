@@ -76,7 +76,6 @@ struct TurnActivityRow: View {
             }
         }
         .font(TranscriptType.prose)
-        .padding(.vertical, TranscriptRowInsets.replyTop - TranscriptRowInsets.standard)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Plain words: a pun or a time that changes would make VoiceOver repeat the row.
         .accessibilityElement(children: .ignore)

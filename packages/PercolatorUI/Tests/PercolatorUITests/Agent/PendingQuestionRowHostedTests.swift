@@ -64,7 +64,8 @@ import Testing
     private func rowHeight(_ window: NSWindow) -> Double? {
         guard let coordinator = coordinator(in: window), let table = coordinator.tableView,
               let row = coordinator.tableRow(forID: PendingQuestion.idPrefix + "q") else { return nil }
-        return Double(table.rect(ofRow: row).height)
+        // Under its gap (#1338): the card's own height.
+        return Double(table.rect(ofRow: row).height) - coordinator.gap(ofTableRow: row)
     }
 
     @Test func theCardIsTheLastRowAtItsCardsHeight() async throws {

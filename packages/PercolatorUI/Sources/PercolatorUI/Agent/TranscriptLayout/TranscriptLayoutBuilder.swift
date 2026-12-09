@@ -142,8 +142,7 @@ enum TranscriptLayoutBuilder {
         }
     }
 
-    /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`) between the row's insets, plus the room for
-    /// its action strip.
+    /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`), no vertical insets: the host spaces rows (`TranscriptGap`).
     private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
                               pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
         // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its parser (#738)
@@ -159,8 +158,7 @@ enum TranscriptLayoutBuilder {
             blocks = markdown.cached(text, linkingFiles: context.linkingFiles)
                 ?? markdown.parse(text, linkingFiles: context.linkingFiles)
         }
-        let inset = TranscriptRowInsets.standard
-        var y = TranscriptRowInsets.replyTop
+        var y = 0.0
         var placed: [RowLayout.PlacedPiece] = []
         var keys: [TranscriptPieceCache.Key] = []
         // A reply reads as regions in block order (#741): one per prose row (paragraph run, list item, quote, as
@@ -225,7 +223,7 @@ enum TranscriptLayoutBuilder {
             }
         }
         var row = RowLayout(id: id, version: version, context: context, pieces: placed,
-                            height: y + inset + context.actionStrip, pieceKeys: keys, regions: regions)
+                            height: y, pieceKeys: keys, regions: regions)
         row.folds = folds
         if isStreaming { row.streams = [id] }
         row.sweepsIn = true
@@ -238,7 +236,7 @@ enum TranscriptLayoutBuilder {
 
 /// A thought (`ThinkingLine`): its `Thinking…`/`Thought` label and, when it has text, a chevron (together the toggle)
 /// and the thought under them (inline Markdown drawn, `ThoughtText.styled`), `Spacing.l` in behind a 2 pt bar, wrapped
-/// at the row's width. Both states laid out: collapsed is the label between compact insets. A thought of only headlines
+/// at the row's width. Both states laid out: collapsed is the label alone. A thought of only headlines
 /// (#1291) is those, wrapped at the row's width, in the label's place: nothing to expand.
 enum ThinkingLayout {
     static let barWidth = 2.0
@@ -246,7 +244,6 @@ enum ThinkingLayout {
     static func regionID(_ id: String) -> String { "thought-\(id)" }
 
     static func make(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.compact
         let labelSize = TranscriptType.thinkingLabelSize(bodySize: context.bodySize)
         let labelFont = TranscriptFonts.system(size: labelSize)
         // A brief thought (#1291: headlines, Claude's summaries once ended) is its words in the label's place, no toggle.
@@ -257,9 +254,9 @@ enum ThinkingLayout {
             let line = TextLayout(string, x: 0, width: max(context.width, 1), lineSpacing: 0)
             let piece = PieceLayout(texts: [.init(layout: line, origin: .zero, role: .chrome)], quoteBar: nil, height: line.height)
             return RowLayout(id: id, version: version, context: context,
-                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-                             height: inset + line.height + inset,
-                             regions: [AccessibleRegion(id: regionID(id), rect: CGRect(x: 0, y: inset, width: context.width,
+                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+                             height: line.height,
+                             regions: [AccessibleRegion(id: regionID(id), rect: CGRect(x: 0, y: 0, width: context.width,
                                                                                     height: line.height), text: words)])
         }
         let labelString = isStreaming
@@ -270,8 +267,8 @@ enum ThinkingLayout {
         guard !text.isEmpty else {
             let piece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil, height: label.height)
             return RowLayout(id: id, version: version, context: context,
-                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-                             height: inset + label.height + inset)
+                             pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+                             height: label.height)
         }
         let chevronSize = TranscriptType.thinkingChevronSize(bodySize: context.bodySize)
         let chevron = CGRect(x: labelWidth + Double(Spacing.s), y: (label.height - chevronSize) / 2, width: chevronSize,
@@ -286,8 +283,8 @@ enum ThinkingLayout {
         let body = PieceLayout(texts: [.init(layout: thought, origin: CGPoint(x: indent, y: 0), role: .body)], quoteBar: nil,
                                height: thought.height,
                                decorations: [.thoughtBar(CGRect(x: 0, y: 0, width: barWidth, height: thought.height))])
-        let bodyY = inset + label.height + Double(Spacing.s)
-        let toggle = CGRect(x: 0, y: inset, width: chevron.maxX, height: max(label.height, chevron.maxY))
+        let bodyY = label.height + Double(Spacing.s)
+        let toggle = CGRect(x: 0, y: 0, width: chevron.maxX, height: max(label.height, chevron.maxY))
         // As `ThinkingLine`: the label a disclosure button, the thought its own text while expanded.
         let regions = [
             AccessibleRegion(id: nil, rect: toggle, text: labelString, kind: .toggle),
@@ -296,9 +293,9 @@ enum ThinkingLayout {
         ]
         return RowLayout(
             id: id, version: version, context: context,
-            pieces: [.init(layout: labelPiece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0),
+            pieces: [.init(layout: labelPiece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0),
                      .init(layout: body, origin: CGPoint(x: 0, y: bodyY), quoteBarAbove: 0, expandedOnly: true)],
-            height: bodyY + thought.height + inset, collapsedHeight: inset + label.height + inset, toggle: toggle,
+            height: bodyY + thought.height, collapsedHeight: label.height, toggle: toggle,
             regions: regions
         )
     }

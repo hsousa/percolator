@@ -65,13 +65,16 @@ import Testing
 
         let frames = try Self.stripFrames(coordinator)
         for id in ["p", "reply", Self.queued.id] {
-            let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: id)))
+            let tableRow = try #require(coordinator.tableRow(forID: id))
+            let row = table.rect(ofRow: tableRow)
             let layout = try #require(Rows.drawnCells(probe)[id]?.rowLayout)
             let frame = try #require(frames[id])
             #expect(abs(frame.minX - (row.minX + TranscriptDrawnCell.contentX(width: Double(row.width)))) < 0.5, "\(id)")
             #expect(abs(frame.width - layout.context.width) < 0.5, "\(id): across the content column")
             #expect(abs(frame.height - MessageActions.stripHeight) < 0.5, "\(id)")
-            #expect(abs(frame.maxY - (row.maxY - TranscriptRowInsets.standard)) < 0.5, "\(id): above the row's bottom inset")
+            // Under its content, at the top of its own gap, inside its row (#1338).
+            #expect(abs(frame.minY - (row.minY + layout.height(coordinator.expansion(of: layout)))) < 0.5, "\(id): under the content")
+            #expect(frame.maxY <= row.maxY + 0.5, "\(id): inside its row")
         }
         let union = frames.values.reduce(CGRect.null) { $0.union($1) }
         #expect(table.convert(overlay.frame, from: overlay.superview).equalTo(union), "the overlay spans its strips only")
@@ -201,7 +204,7 @@ import Testing
         coordinator.refreshChrome()
         let cell = try #require(Rows.drawnCells(probe)["reply"])
         let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
-        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.maxY - 4), in: table))
         await probe.settle { !Self.itemIDs(Self.strip(cell)).isEmpty }
         let strip = try #require(Self.strip(cell))
         #expect(Self.itemIDs(strip).first == "message-action-copy-reply")
@@ -224,7 +227,7 @@ import Testing
         await probe.settle { coordinator.chrome.reports["reply"]?.items.isEmpty == true }
         #expect(coordinator.chrome.reports["reply"]?.isShown == false)
         // Hovered again, the toolbar is built anew with its buttons.
-        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.maxY - 4), in: table))
         await probe.settle { !Self.itemIDs(Self.strip(cell)).isEmpty }
         #expect(Self.itemIDs(Self.strip(cell)).first == "message-action-copy-reply")
     }
@@ -240,7 +243,7 @@ import Testing
         await probe.settle { coordinator.chrome.reports["timed"] != nil }
         #expect(coordinator.chrome.reports["timed"]?.items.isEmpty == true)
         let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "timed")))
-        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.minY + 4), in: table))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.maxY - 4), in: table))
         await probe.settle { coordinator.chrome.reports["timed"]?.items.contains { $0.id == "message-time-timed" } == true }
         let items = try #require(coordinator.chrome.reports["timed"]?.items)
         #expect(items.last?.id == "message-time-timed" && items.last?.role == .text)
@@ -317,9 +320,10 @@ import Testing
         await probe.settle { !coordinator.chrome.refreshScheduled }
         #expect(!overlay.isHidden)
         let table = try #require(probe.table)
-        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
+        let tableRow = try #require(coordinator.tableRow(forID: "reply"))
+        let row = table.rect(ofRow: tableRow)
         let frame = try #require(try Self.stripFrames(coordinator)["reply"])
-        #expect(abs(frame.maxY - (row.maxY - TranscriptRowInsets.standard)) < 0.5, "back at its row")
+        #expect(abs(frame.minY - (row.maxY - coordinator.gap(ofTableRow: tableRow))) < 0.5, "back under its row's content")
     }
 
     @Test func aContextChangeReachesTheOverlay() async throws {
@@ -350,7 +354,7 @@ import Testing
         #expect(previewer.hover.destination == Links.url.absoluteString)
 
         let promptRow = table.rect(ofRow: try #require(coordinator.tableRow(forID: "p")))
-        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: promptRow.midX, y: promptRow.midY), in: table))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: promptRow.midX, y: promptRow.maxY - 4), in: table))
         #expect(coordinator.chromeModel.hovered == "p")
         #expect(previewer.hover.destination == nil, "off the link: the bubble goes")
 
@@ -366,7 +370,7 @@ import Testing
         let coordinator = try #require(probe.coordinator)
         let table = try #require(probe.table as? TranscriptTableView)
         let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "reply")))
-        let location = Self.windowPoint(CGPoint(x: row.midX, y: row.midY), in: table)
+        let location = Self.windowPoint(CGPoint(x: row.midX, y: row.maxY - 4), in: table)
         let number = probe.window.windowNumber
         let moved = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: 0,
                                                      windowNumber: number, context: nil, eventNumber: 0, clickCount: 0,
@@ -407,7 +411,7 @@ import Testing
         let coordinator = try #require(probe.coordinator)
         let table = try #require(probe.table)
         let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "t")))
-        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.midY), in: table))
+        coordinator.pointerMoved(toWindow: Self.windowPoint(CGPoint(x: row.midX, y: row.maxY - 4), in: table))
         #expect(coordinator.chromeModel.hovered == "t")
         #expect(!coordinator.chromeModel.strips.contains { $0.id == "t" })
     }

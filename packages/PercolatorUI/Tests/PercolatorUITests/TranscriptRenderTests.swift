@@ -229,7 +229,8 @@ import Testing
             #expect(layout.version == coordinator.versions[row - 1] && layout.context == coordinator.layoutContext,
                     "\(when): \(id) draws an old layout", sourceLocation: sourceLocation)
             let natural = layout.height(drawn.expansion)
-            let height = Double(table.rect(ofRow: row).height)
+            // Under its gap (#1338).
+            let height = Double(table.rect(ofRow: row).height) - coordinator.gap(ofTableRow: row)
             #expect(abs(height - natural) < 1, "\(when): \(id) is \(height) high, its content \(natural) (table \(table.bounds.width))", sourceLocation: sourceLocation)
         }
     }

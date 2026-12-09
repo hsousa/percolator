@@ -52,7 +52,15 @@ import Testing
             let layout = try #require(store.layout(for: row, in: context), "\(row.id) not laid out", sourceLocation: sourceLocation)
             let tableRow = try #require(coordinator.tableRow(forID: row.id))
             let height = layout.height(coordinator.expansion(of: layout))
-            #expect(abs(Double(table.rect(ofRow: tableRow).height) - height) < 0.5, "\(row.id)", sourceLocation: sourceLocation)
+            let gap = coordinator.gap(ofTableRow: tableRow)
+            // The row = the layout + its gap below (#1338); a drawn cell fills it, the gap inside (its strip lies there).
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - gap - height) < 0.5, "\(row.id)", sourceLocation: sourceLocation)
+            if let cell = table.view(atColumn: 0, row: tableRow, makeIfNecessary: false) as? TranscriptDrawnCell {
+                let rowView = try #require(table.rowView(atRow: tableRow, makeIfNecessary: false))
+                rowView.layoutSubtreeIfNeeded()
+                #expect(cell.frame == rowView.bounds, "\(row.id) cell fills its row", sourceLocation: sourceLocation)
+                #expect(abs(cell.gapBelow - gap) < 0.5, "\(row.id) cell knows its gap", sourceLocation: sourceLocation)
+            }
         }
     }
 
@@ -117,7 +125,8 @@ import Testing
         let table = try #require(probe.table)
         for row in rows {
             let tableRow = try #require(coordinator.tableRow(forID: row.id))
-            #expect(abs(Double(table.rect(ofRow: tableRow).height) - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")
+            let gap = coordinator.gap(ofTableRow: tableRow)
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - gap - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")
         }
         #expect(coordinator.scroller.pin.isPinned)
         store.holdsBuilds = false

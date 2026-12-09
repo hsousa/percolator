@@ -102,3 +102,13 @@ import Testing
         #expect(row.regions.filter { $0.id == "tool-job-a" }.count == 1)
     }
 }
+
+/// #1338: the slot has no vertical insets: its line is its height.
+extension LiveSlotLayoutTests {
+    @Test func theSlotStartsAtZeroAndTheClosedSlotEndsAtItsLine() throws {
+        let row = Self.slot([Self.running("a", "List a")])
+        let fold = try Rows.fold(row, "group-a")
+        #expect(row.pieces.first?.origin.y == 0 && fold.toggle.minY == 0)
+        #expect(abs(row.height(["group-a": false]) - fold.toggle.height) < 0.001)
+    }
+}

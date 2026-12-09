@@ -72,8 +72,8 @@ extension TranscriptHostCore {
         guard scroller.pin.isPinned, animatesText, !isCatchingUp, viewport?.hasView ?? false else { return false }
         var replyTop: Double?
         if let index = TranscriptScroller.newestReplyIndex(in: items), items[index].id == holdableReply {
-            // Under a top bar (#886) the first line stops below it, not under it.
-            replyTop = top(ofItem: index) - obscuredTop
+            // Under a top bar (#886) the first line stops below it, not under it; with the reply's gap above it (#1338).
+            replyTop = top(ofItem: index) - gap(aboveItem: index) - obscuredTop
         }
         guard case .stop(let offset) = TranscriptScroller.followTarget(bottom: bottomOffset, replyTop: replyTop, visibleTop: visibleTop) else {
             return false

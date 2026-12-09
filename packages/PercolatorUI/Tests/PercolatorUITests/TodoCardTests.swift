@@ -225,7 +225,7 @@ import Testing
 
 /// #363: the card's drawn layout: a toggled header over one line per task in a bordered card.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct TodoCardLayoutTests {
-    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false, actionStrip: 30)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
     typealias L = StatusRowLayoutTests
 
     static func layout(_ card: TodoCard) -> RowLayout {
@@ -332,5 +332,16 @@ import Testing
         #expect(!JumpPillState.counts(card))
         let items = TranscriptItem.items(rows: [TodoCardInsertionTests.reply("r0"), card], showsLoadEarlier: false)
         #expect(TranscriptScroller.newestReplyIndex(in: items) == 0)
+    }
+}
+
+/// #1338: the card has no vertical insets: the host spaces it (`TranscriptGap`).
+extension TodoCardLayoutTests {
+    @Test func theCardStartsAtZeroAndEndsAtItsBottom() throws {
+        let row = Self.layout(TodoCard(items: Self.open, isLive: true))
+        let box = try #require(row.backdrops.first)
+        #expect(box.rect.minY == 0 && abs(box.rect.maxY - row.height) < 0.001)
+        let header = try #require(row.regions.first)
+        #expect(header.rect.minY == 0)
     }
 }

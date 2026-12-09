@@ -288,9 +288,9 @@ import Testing
         #expect(Double(mark.width) == TurnActivityMetrics.markSize(bodySize: context.bodySize))
         #expect(slot.x > mark.maxX)
         #expect(row.regions.first?.text == "Working…")
-        // Above and below it, a reply's room (#654); one fixed height whatever the word.
-        #expect(Double(piece.origin.y) == TranscriptRowInsets.replyTop)
-        #expect(row.height == 2 * TranscriptRowInsets.replyTop + piece.layout.height, "the same room below")
+        // One fixed height whatever the word, no vertical insets (#654, #1338).
+        #expect(Double(piece.origin.y) == 0)
+        #expect(row.height == piece.layout.height)
         let other = TranscriptLayoutBuilder.layout(.activity(TurnActivity(status: .working, startedAt: nil)),
                                                    version: 1, context: context, pieces: TranscriptPieceCache())
         #expect(other.height == row.height)

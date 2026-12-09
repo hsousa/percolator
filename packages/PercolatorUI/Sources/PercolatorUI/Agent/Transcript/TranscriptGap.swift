@@ -1,0 +1,68 @@
+import Foundation
+
+/// The space between transcript rows (#1338): the ONE spacing rule of both apps. Rows carry no vertical insets; the host
+/// gives each row the gap `between(it, the row below)` under its content (the last row `bottom`), the first row `top`
+/// under the top edge. A row owns the gap under it: a message's action strip lies there (never reserved), so every gap
+/// under a prompt or reply, and `bottom`, is at least `MessageActions.stripHeight`. Inside a tool group or a subagent
+/// every row counts as work: `work` apart.
+enum TranscriptGap {
+    /// What a row is to its neighbours.
+    enum Kind: Equatable, Sendable {
+        /// The person's message: a prompt, sending or queued.
+        case prompt
+        /// The agent's reply.
+        case prose
+        /// The agent's work: tool lines, groups, thoughts, the activity row, the live slot.
+        case work
+        /// A card or status: task card, question (pending or answered), notice, exit, compacting.
+        case card
+        /// The turn footer.
+        case footer
+    }
+
+    /// Above and below a prompt or a reply: the strip's height.
+    static let message = Double(Spacing.xxl)
+    /// Between work, cards and the footer.
+    static let related = Double(Spacing.l)
+    /// Between work lines, and between the rows inside a group or subagent.
+    static let work = Double(Spacing.s)
+    /// Above the first row.
+    static let top = Double(Spacing.xl)
+    /// Below the last row: a message's strip fits.
+    static let bottom = Double(Spacing.xxl)
+
+    static func kind(of row: TranscriptRow) -> Kind {
+        switch row {
+        case .prompt, .sending, .queued: .prompt
+        case .text: .prose
+        case .thinking, .toolGroup: .work
+        case .tool(let tool): QuestionRecord.make(for: tool) == nil ? .work : .card
+        case .activity(let activity): activity.status == .compacting ? .card : .work
+        case .turn: .footer
+        case .exit, .agentExit, .notice, .agentNotice, .todos, .pendingQuestion: .card
+        }
+    }
+
+    static func between(_ above: Kind, _ below: Kind) -> Double {
+        switch (above, below) {
+        case (.prompt, _), (.prose, _), (_, .prompt), (_, .prose): message
+        case (.work, .work): work
+        default: related
+        }
+    }
+
+    static func between(_ above: TranscriptRow, _ below: TranscriptRow) -> Double {
+        between(kind(of: above), kind(of: below))
+    }
+
+    /// A row's content in its item's rect (`row`, top-down, its gap at the bottom).
+    static func content(of row: CGRect, gap: Double) -> CGRect {
+        let gap = min(max(gap, 0), Double(row.height))
+        return CGRect(x: row.minX, y: row.minY, width: row.width, height: row.height - gap)
+    }
+
+    /// A jumped-to row's tint (both apps): its content, `work` into the gaps around it (each at least that).
+    static func highlight(of row: CGRect, gap: Double) -> CGRect {
+        content(of: row, gap: gap).insetBy(dx: 0, dy: -work)
+    }
+}

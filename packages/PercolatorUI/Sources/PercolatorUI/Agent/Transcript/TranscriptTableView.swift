@@ -75,9 +75,11 @@ final class TranscriptTableView: NSTableView {
     }
 }
 
-/// The transcript's row view: its cell always fills it (#764). An animated `noteHeightOfRows` resizes the row view but
-/// could leave the cell at its old height: the expanded body drew nothing and its regions lay outside the cell, so
-/// XCUITest found a tool picture's button not hittable.
+/// The transcript's row view: its cell always fills it (#764), the row's gap below its content included (#1338: a
+/// drawn message's strip lies there, inside its own cell: an accessibility element outside its cell is never hittable);
+/// the hosted question card stops above the gap. An animated `noteHeightOfRows` resizes the row view but could leave the
+/// cell at its old height: the expanded body drew nothing and its regions lay outside the cell, so XCUITest found a tool
+/// picture's button not hittable.
 final class TranscriptTableRowView: NSTableRowView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-row")
 
@@ -104,10 +106,25 @@ final class TranscriptTableRowView: NSTableRowView {
         fitCell()
     }
 
-    private func fitCell() {
+    /// The row's gap below its content (`TranscriptHostCore.gap(belowItem:)`), never more than the row.
+    var gap: Double {
+        let table = superview as? TranscriptTableView
+        let row = table?.row(for: self) ?? -1
+        return min(row >= 0 ? table?.coordinator?.gap(ofTableRow: row) ?? 0 : 0, Double(bounds.height))
+    }
+
+    /// `cell`'s frame: the row's bounds; a hosted card's above the gap.
+    func frame(for cell: NSView) -> NSRect {
+        guard cell is TranscriptPendingQuestionCell else { return bounds }
+        let gap = CGFloat(gap)
+        return NSRect(x: 0, y: isFlipped ? 0 : gap, width: bounds.width, height: bounds.height - gap)
+    }
+
+    func fitCell() {
         for cell in subviews where cell is TranscriptDrawnCell || cell is TranscriptPlaceholderCell
             || cell is TranscriptLoadEarlierCell || cell is TranscriptPendingQuestionCell {
-            if cell.frame != bounds { cell.frame = bounds }
+            let frame = frame(for: cell)
+            if cell.frame != frame { cell.frame = frame }
         }
     }
 }

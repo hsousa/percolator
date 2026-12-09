@@ -90,7 +90,7 @@ extension TranscriptDrawnCell {
     // MARK: Accessibility
 
     /// A message row: the table overlay shows its strip, the cell carries the strip's elements.
-    var hasStrip: Bool { messageActions != nil && (rowLayout?.context.actionStrip ?? 0) > 0 }
+    var hasStrip: Bool { messageActions != nil && rowLayout != nil }
 
     /// The regions that read the row: its own, else one text region over its content (above a message row's strip).
     func accessibleRegions(of layout: RowLayout) -> [AccessibleRegion] {
@@ -104,11 +104,12 @@ extension TranscriptDrawnCell {
         return [AXCustomContent(label: String(localized: "Sent", bundle: .module), value: detail)]
     }
 
-    /// The strip's rect in the cell: where the overlay places it over this row (`MessageStripPlacement`).
+    /// The strip's rect in the (flipped) cell: where the overlay places it, under the row's content in the row's gap,
+    /// inside the cell (`MessageStripPlacement`).
     var stripRect: CGRect? {
         guard hasStrip, let layout = rowLayout else { return nil }
-        return MessageStripPlacement.rect(rowFrame: bounds, contentX: Self.contentX(width: Double(bounds.width)),
-                                          columnWidth: layout.context.width, height: layout.context.actionStrip)
+        return MessageStripPlacement.rect(rowFrame: bounds, gapBelow: gapBelow, contentX: Self.contentX(width: Double(bounds.width)),
+                                          columnWidth: layout.context.width)
     }
 
     /// The strip's element at its rect, its items' elements while the toolbar shows (as the SwiftUI strip: a hidden

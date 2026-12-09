@@ -458,7 +458,8 @@ import Testing
         if fromPlaceholders { #expect(Self.placeholderCells(probe) == placeholders, "the placeholders are kept") }
         for row in rowsB {
             let tableRow = try #require(coordinator.tableRow(forID: row.id))
-            #expect(abs(Double(table.rect(ofRow: tableRow).height) - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")
+            let gap = coordinator.gap(ofTableRow: tableRow)
+            #expect(abs(Double(table.rect(ofRow: tableRow).height) - gap - TranscriptColumn.placeholderHeight) < 0.5, "\(row.id)")
         }
         #expect(coordinator.scroller.pin.isPinned)
 

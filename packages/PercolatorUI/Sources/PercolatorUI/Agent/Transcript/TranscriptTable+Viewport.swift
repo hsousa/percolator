@@ -73,6 +73,7 @@ extension TranscriptTableCoordinator: TranscriptViewport {
                     // In place: drawn rows keep their last layout until the new one lands.
                     refreshDrawnCells(Self.tableRows(diff.reloaded))
                     tableView.noteHeightOfRows(withIndexesChanged: Self.tableRows(diff.reloaded))
+                    for row in Self.tableRows(diff.reloaded) { tableView.rowView(atRow: row, makeIfNecessary: false)?.needsLayout = true }
                 }
             }
         }
@@ -83,6 +84,8 @@ extension TranscriptTableCoordinator: TranscriptViewport {
         guard let tableView else { return }
         var rows = Self.tableRows(items)
         if includingTop { rows.insert(0) }
+        // A row's gap can move with its height unchanged (a neighbour of another kind): its cell is placed again.
+        defer { for row in rows { tableView.rowView(atRow: row, makeIfNecessary: false)?.needsLayout = true } }
         guard duration > 0 else {
             withoutAnimation { tableView.noteHeightOfRows(withIndexesChanged: rows) }
             completion?()

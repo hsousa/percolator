@@ -11,8 +11,7 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct TranscriptRowMenuTests {
     static let url = URL(string: "https://example.com/docs")!
     static let width = 760.0
-    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false,
-                                                 actionStrip: TranscriptColumn.messageStrip)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
     static let reply = TranscriptRow.text(id: "m#0", text: "See [the docs](https://example.com/docs) for more.", isStreaming: false)
 
     @MainActor final class Recorder {

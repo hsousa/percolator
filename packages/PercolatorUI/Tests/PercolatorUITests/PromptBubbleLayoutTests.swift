@@ -45,7 +45,8 @@ import Testing
     private let wrapping = String(repeating: "wrap me ", count: 40)
 
     /// What a prompt row adds around its bubble's content: the cell's vertical insets, the bubble's padding, the strip.
-    private var chrome: Double { Spacing.l + 2 * PromptBubbleMetrics.verticalPadding + MessageActions.stripHeight }
+    /// The bubble's padding and the SwiftUI row's strip (no row insets: the host spaces rows, #1338).
+    private var chrome: Double { 2 * PromptBubbleMetrics.verticalPadding + MessageActions.stripHeight }
 
     @Test func aLongPromptClampsWhateverItsLength() throws {
         let clamped = chrome + PromptBubbleMetrics.clampHeight + PromptBubbleMetrics.toggleHeight

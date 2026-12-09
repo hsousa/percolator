@@ -37,7 +37,8 @@ import Testing
             guard let cell = rowView.view(atColumn: 0) as? TranscriptDrawnCell, let layout = cell.rowLayout else { return }
             let drawn = layout.height(coordinator.expansion(of: layout))
             let rowHeight = Double(table.rect(ofRow: row).height)
-            if abs(drawn - rowHeight) >= 0.5 { mismatches.append("\(layout.id): draws \(drawn) in a row of \(rowHeight)") }
+            let gap = coordinator.gap(ofTableRow: row)
+            if abs(gap + drawn - rowHeight) >= 0.5 { mismatches.append("\(layout.id): draws \(drawn) under \(gap) in a row of \(rowHeight)") }
             if abs(rowView.frame.minY - table.rect(ofRow: row).minY) >= 0.5 || abs(Double(rowView.frame.height) - rowHeight) >= 0.5 {
                 mismatches.append("\(layout.id): row view at \(rowView.frame) for \(table.rect(ofRow: row))")
             }

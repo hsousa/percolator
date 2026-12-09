@@ -94,7 +94,8 @@ final class TranscriptCollectionLayout: UICollectionViewLayout {
     private func attributes(_ index: Int) -> UICollectionViewLayoutAttributes {
         let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
         let width = Double(collectionView?.bounds.width ?? 0) + 2 * outset
-        attributes.frame = geometry.rect(ofItem: index, width: width).offsetBy(dx: -outset, dy: 0)
+        // The cell draws over its row's gap below (#1338); the gap is empty space (iOS has no strip).
+        attributes.frame = geometry.contentRect(ofItem: index, width: width).offsetBy(dx: -outset, dy: 0)
         return attributes
     }
 
@@ -556,7 +557,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     /// Every item's height from the core, the top inset its.
     func rebuildGeometry() {
         geometry.topInset = core.topInset
-        geometry.replace(heights: core.items.indices.map(core.height(ofItem:)))
+        geometry.replace(heights: core.items.indices.map(core.height(ofItem:)), gaps: core.items.indices.map(core.gap(belowItem:)))
     }
 
     @objc fileprivate func followFrame(_ link: CADisplayLink) { core.stepFollow() }
@@ -630,9 +631,12 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
         guard let collectionView else { return }
         geometry.topInset = core.topInset
-        var changes: [Int: Double] = [:]
-        for index in items where index < core.items.count { changes[index] = core.height(ofItem: index) }
-        geometry.setHeights(changes)
+        var changes: [Int: Double] = [:], gaps: [Int: Double] = [:]
+        for index in items where index < core.items.count {
+            changes[index] = core.height(ofItem: index)
+            gaps[index] = core.gap(belowItem: index)
+        }
+        geometry.setHeights(changes, gaps: gaps)
         layout.invalidateLayout()
         guard duration > 0 else {
             withoutAnimation { collectionView.layoutIfNeeded() }
@@ -748,7 +752,8 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
         guard let collectionView, let view = highlightView, let rowID = core.highlightedRowID,
               let index = core.indexByID[rowID], index < geometry.count else { return }
         let width = min(Double(collectionView.bounds.width), Double(ContentWidth.conversation))
-        let rect = geometry.rect(ofItem: index, width: Double(collectionView.bounds.width))
+        let rect = TranscriptGap.highlight(of: geometry.rect(ofItem: index, width: Double(collectionView.bounds.width)),
+                                           gap: geometry.gap(ofItem: index))
         view.frame = CGRect(x: (collectionView.bounds.width - width) / 2, y: rect.minY, width: width, height: rect.height)
     }
 }

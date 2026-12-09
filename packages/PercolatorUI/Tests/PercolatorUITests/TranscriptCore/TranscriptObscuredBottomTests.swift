@@ -21,16 +21,16 @@ import Testing
 
     /// The bottom of row "a" on screen, from the viewport's top.
     static func rowBottom(_ core: TranscriptHostCore, _ viewport: Fake) -> Double {
-        viewport.top(ofItem: 0) + viewport.noted[0] - viewport.visibleTop
+        viewport.top(ofItem: 0) + viewport.noted[0] - core.gap(belowItem: 0) - viewport.visibleTop
     }
 
     @Test func theBottomSpacerHoldsTheComposer() {
         let (core, viewport) = Self.pinned()
         #expect(core.setObscuredBottom(120))
-        #expect(core.height(ofItem: 1) == TranscriptHostCore.edgeInset + 120)
-        #expect(viewport.noted[1] == TranscriptHostCore.edgeInset + 120, "the view was told")
+        #expect(core.height(ofItem: 1) == TranscriptHostCore.endSpacer + 120)
+        #expect(viewport.noted[1] == TranscriptHostCore.endSpacer + 120, "the view was told")
         #expect(viewport.visibleTop == core.bottomOffset)
-        #expect(Self.rowBottom(core, viewport) == 300 - 120 - TranscriptHostCore.edgeInset, "the last row rests above the bubble")
+        #expect(Self.rowBottom(core, viewport) == 300 - 120 - TranscriptGap.bottom - TranscriptHostCore.endSpacer, "the last row rests above the bubble")
         #expect(core.scroller.pin.isPinned)
     }
 
@@ -39,7 +39,7 @@ import Testing
         for inset in stride(from: 80.0, through: 200, by: 20) {
             _ = core.setObscuredBottom(inset)
             #expect(viewport.visibleTop == core.bottomOffset, "at \(inset)")
-            #expect(Self.rowBottom(core, viewport) == 300 - inset - TranscriptHostCore.edgeInset)
+            #expect(Self.rowBottom(core, viewport) == 300 - inset - TranscriptGap.bottom - TranscriptHostCore.endSpacer)
         }
         _ = core.setObscuredBottom(60)
         #expect(viewport.visibleTop == core.bottomOffset, "and shrinking")
@@ -89,7 +89,7 @@ import Testing
         #expect(core.setObscuredBottom(150))
         #expect(viewport.heightNotes.isEmpty)
         TranscriptHostCoreTests.update(core, [TranscriptHostCoreTests.text("a")])
-        #expect(viewport.noted.last == TranscriptHostCore.edgeInset + 150)
+        #expect(viewport.noted.last == TranscriptHostCore.endSpacer + 150)
     }
 
     /// Jump to latest (and every "bottom") ends with the last row above the bubble.
@@ -99,7 +99,7 @@ import Testing
         viewport.setOffset(0)
         core.scrolled()
         core.jumpToLatest()
-        #expect(Self.rowBottom(core, viewport) == 300 - 150 - TranscriptHostCore.edgeInset)
+        #expect(Self.rowBottom(core, viewport) == 300 - 150 - TranscriptGap.bottom - TranscriptHostCore.endSpacer)
         #expect(core.scroller.pin.isPinned)
     }
 

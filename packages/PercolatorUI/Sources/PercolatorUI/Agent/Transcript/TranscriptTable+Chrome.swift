@@ -188,11 +188,11 @@ extension TranscriptTableCoordinator {
         for row in shown.lowerBound ..< shown.upperBound where row > 0 && row <= items.count {
             guard case .row(let item) = items[row - 1], let target = MessageTarget(row: item),
                   let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell,
-                  let layout = cell.rowLayout, layout.context.actionStrip > 0 else { continue }
+                  let layout = cell.rowLayout else { continue }
             let frame = tableView.rect(ofRow: row)
             placed.append((target, MessageStripPlacement.rect(
-                rowFrame: frame, contentX: TranscriptDrawnCell.contentX(width: Double(frame.width)),
-                columnWidth: layout.context.width, height: layout.context.actionStrip)))
+                rowFrame: frame, gapBelow: gap(ofTableRow: row), contentX: TranscriptDrawnCell.contentX(width: Double(frame.width)),
+                columnWidth: layout.context.width)))
         }
         updateHover()
         let ids = Set(placed.map(\.0.rowID))
@@ -260,7 +260,8 @@ extension TranscriptTableCoordinator {
             let point = tableView.convert(pointer, from: nil)
             let row = tableView.row(at: point)
             if tableView.visibleRect.contains(point) { inView = pointer }
-            if row > 0, row <= items.count, inView != nil {
+            // A row's gap below it is its own (#1338): its strip lies there.
+            if row > 0, row <= items.count, inView != nil, case .row = items[row - 1] {
                 hovered = items[row - 1].id
                 if let cell = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptDrawnCell {
                     url = cell.link(at: cell.convert(point, from: tableView))

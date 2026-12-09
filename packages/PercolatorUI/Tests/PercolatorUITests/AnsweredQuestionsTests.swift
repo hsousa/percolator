@@ -35,12 +35,11 @@ import Testing
         #expect(QuestionRecord.make(for: Self.row(answers: nil)) == nil)
     }
 
-    /// A record keeps a message's insets; a success without answers is a compact tool line (#660).
-    @Test func theRecordSitsOnTheStandardInsets() {
-        let answered = TranscriptItem.row(.tool(Self.row(answers: [QuestionAnswer(question: "Layout?", answer: "Stacked")])))
-        #expect(TranscriptRowInsets.vertical(for: answered) == TranscriptRowInsets.standard)
-        let open = TranscriptItem.row(.tool(ToolRow(id: "k", name: "AskUserQuestion", input: Self.input, result: nil, children: [])))
-        #expect(TranscriptRowInsets.vertical(for: open) == TranscriptRowInsets.standard)
-        #expect(TranscriptRowInsets.vertical(for: .row(.tool(Self.row(answers: nil)))) == TranscriptRowInsets.compact)
+    /// A record is a card in the transcript's spacing; a success without answers is a work line (#660).
+    @Test func theRecordIsACardAndAnAnswerlessCallIsWork() {
+        #expect(TranscriptGap.kind(of: .tool(Self.row(answers: [QuestionAnswer(question: "Layout?", answer: "Stacked")]))) == .card)
+        let open = ToolRow(id: "k", name: "AskUserQuestion", input: Self.input, result: nil, children: [])
+        #expect(TranscriptGap.kind(of: .tool(open)) == .card)
+        #expect(TranscriptGap.kind(of: .tool(Self.row(answers: nil))) == .work)
     }
 }

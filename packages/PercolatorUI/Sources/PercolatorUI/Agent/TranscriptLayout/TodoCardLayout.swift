@@ -14,7 +14,6 @@ enum TodoCardLayout {
     static let maxWidth = 520.0
 
     static func make(_ card: TodoCard, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         let padding = Double(Spacing.m)
         let gap = Double(Spacing.s)
         let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
@@ -29,7 +28,7 @@ enum TodoCardLayout {
             + words.map { natural(TranscriptText.plain($0, font: font)) }).max() ?? 0
         let width = min(context.width, max(minWidth, min(maxWidth, textX + natural + 2 * padding)))
         let inner = max(width - 2 * padding, 1)
-        var build = ToolLayout.Build(top: inset)
+        var build = ToolLayout.Build(top: 0)
 
         // Header: glyph, count, chevron.
         let title = TextLayout(titleString, x: 0, width: max(inner - textX - chevronSize - gap, 1), lineSpacing: 0, maxLines: 1,
@@ -41,7 +40,7 @@ enum TodoCardLayout {
         let header = PieceLayout(texts: [.init(layout: title, origin: CGPoint(x: glyphBox + gap, y: (headerHeight - title.height) / 2),
                                                role: .chrome)],
                                  quoteBar: nil, height: headerHeight, decorations: [.symbol(headerGlyph)])
-        let headerTop = inset + padding
+        let headerTop = padding
         build.add(header, at: CGPoint(x: padding, y: headerTop))
         let headerBottom = headerTop + headerHeight
 
@@ -68,17 +67,17 @@ enum TodoCardLayout {
         }
         let listEnd = y
         let cardBottom = listEnd + padding
-        let toggle = CGRect(x: 0, y: inset, width: width, height: headerBottom - inset + gap / 2)
+        let toggle = CGRect(x: 0, y: 0, width: width, height: headerBottom + gap / 2)
         build.folds.append(Fold(key: card.expansionKey, expandsByDefault: card.expandsByDefault, start: headerBottom, end: listEnd,
                                 toggle: toggle,
                                 chevron: CGRect(x: width - padding - chevronSize,
                                                 y: headerTop + (headerHeight - chevronSize) / 2, width: chevronSize, height: chevronSize)))
-        let box = CGRect(x: 0, y: inset, width: width, height: cardBottom - inset)
+        let box = CGRect(x: 0, y: 0, width: width, height: cardBottom)
         build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
         build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
         build.regions.append(AccessibleRegion(id: TodoCard.rowID, rect: toggle, text: label, kind: .toggle, key: card.expansionKey))
         build.regions += rowRegions
-        return build.row(id: TodoCard.rowID, version: version, context: context, height: cardBottom + inset)
+        return build.row(id: TodoCard.rowID, version: version, context: context, height: cardBottom)
     }
 
     /// `string` on one line: its width.

@@ -9,7 +9,6 @@ import Testing
 /// (`QuestionRecordBlock`, #939), so no transcript row keeps a SwiftUI cell (the pending question card is hosted).
 @Suite(.timeLimit(.minutes(1))) struct CardRowLayoutTests {
     static let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false)
-    static let inset = TranscriptRowInsets.standard
 
     static func layout(_ row: TranscriptRow) throws -> RowLayout {
         TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache(),
@@ -36,7 +35,7 @@ import Testing
         #expect(roles == [.primary])
         let backdrop = try #require(row.backdrops.first)
         #expect(backdrop.kind == .fill(.quaternaryHalf) && backdrop.radius == ToolLayout.cornerRadius)
-        #expect(backdrop.rect == CGRect(x: 0, y: Self.inset, width: 600, height: row.height - 2 * Self.inset))
+        #expect(backdrop.rect == CGRect(x: 0, y: 0, width: 600, height: row.height))
         let padding = Double(RawJSONTileMetrics.padding)
         #expect(row.pieces.allSatisfy { $0.origin.x == padding })
         #expect(row.folds.isEmpty, "short JSON: no Show more")
@@ -121,7 +120,7 @@ import Testing
         #expect(row.regions.first { $0.id == "answered-notes-k-1" } == nil)
         let check = try #require(Self.symbols(row).first { $0.name == "checkmark.circle.fill" })
         #expect(check.tint == .success)
-        #expect(row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) && $0.rect.minY == Self.inset })
+        #expect(row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) && $0.rect.minY == 0 })
     }
 
     /// The toggle expands the record (the row's own key, collapsed by default) into the full cards read-only: the compact
@@ -206,5 +205,18 @@ import Testing
         let row = try Self.layout(.tool(subagent))
         #expect(row.regions.contains { $0.id == "question-record-k" })
         #expect(Self.texts(row).contains("Unrecognized output"))
+    }
+}
+
+/// #1338: cards have no vertical insets.
+extension CardRowLayoutTests {
+    @Test func cardsStartAtZeroAndEndAtTheirTile() throws {
+        let notice = try Self.layout(.notice(id: "n", .object(["kind": .string("mystery")])))
+        let tile = try #require(notice.backdrops.first)
+        #expect(tile.rect.minY == 0 && tile.rect.maxY == notice.height)
+
+        let record = try Self.layout(.tool(Self.answered))
+        let card = try #require(record.regions.first { $0.id?.hasPrefix("question-record-") == true && $0.kind == .container })
+        #expect(card.rect.minY == 0 && card.rect.maxY == record.height)
     }
 }

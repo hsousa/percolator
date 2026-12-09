@@ -10,7 +10,6 @@ enum SwiftUIRowHeight {
     static func height(_ row: TranscriptRow, width: Double, rowState: TranscriptRowState? = nil) -> Double {
         let view = TranscriptRowView(row: row, retry: nil).id(row.id)
             .padding(.horizontal, Spacing.xxl)
-            .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
             .contentColumn(alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.transcriptRowState, rowState)

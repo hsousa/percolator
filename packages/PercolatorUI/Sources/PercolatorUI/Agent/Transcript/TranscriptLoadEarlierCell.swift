@@ -5,8 +5,9 @@ import AppKit
 /// bordered Load earlier button (`load-earlier`), centred, disabled with a spinner beside it while a page loads.
 final class TranscriptLoadEarlierCell: NSView {
     static let reuseIdentifier = NSUserInterfaceItemIdentifier("transcript-load-earlier")
-    /// The row's height: a small push button between the standard insets.
-    static let height = 2 * TranscriptRowInsets.standard + 24
+    /// The row's height: a small push button centred with `TranscriptGap.related` above and below (#1338: the first row
+    /// under it has no space of its own above).
+    static let height = 24 + 2 * TranscriptGap.related
 
     let button: NSButton
     private let spinner = NSProgressIndicator()

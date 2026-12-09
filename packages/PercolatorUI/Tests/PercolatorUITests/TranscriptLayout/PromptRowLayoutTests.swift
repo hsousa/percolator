@@ -11,7 +11,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
 
 @Suite(.timeLimit(.minutes(1))) struct PromptRowLayoutTests {
     typealias Metrics = PromptBubbleMetrics
-    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false, actionStrip: 30)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.designBodySize, linkingFiles: false)
 
     static func layout(_ row: TranscriptRow, context: TranscriptLayoutContext = context) throws -> RowLayout {
         return TranscriptLayoutBuilder.layout(row, version: 1, context: context, pieces: TranscriptPieceCache())
@@ -52,32 +52,31 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         #expect(lifts == [.init(rect: bubble.offsetBy(dx: x, dy: 0), radius: Metrics.cornerRadius)])
     }
 
-    /// A row without a bubble lifts its content with a margin, never its insets or action strip.
+    /// A row without a bubble lifts its content with a margin, never the row's spacing.
     @Test func aReplyLiftsItsContentWithoutTheActionStrip() throws {
         var context = Self.context
         context.nested = true
         let row = try Self.layout(Self.prompt("plain"), context: context)
         let lift = try #require(TranscriptCellPlacement.lift(row, expansion: [:], width: 748).first)
         let margin = Double(Spacing.s)
-        #expect(near(lift.rect.minY, TranscriptRowInsets.standard - margin))
-        #expect(near(lift.rect.maxY, row.height - 30 - TranscriptRowInsets.standard + margin))
+        #expect(near(lift.rect.minY, -margin))
+        #expect(near(lift.rect.maxY, row.height + margin))
     }
 
     // MARK: Bubble
 
-    /// A short prompt's bubble hugs its text against the trailing edge, the text inside its padding, between the row's
-    /// insets with the action strip's room under it.
+    /// A short prompt's bubble hugs its text against the trailing edge, the text inside its padding, from y = 0.
     @Test func aShortPromptsBubbleHugsItsTextAtTheTrailingEdge() throws {
         let row = try Self.layout(Self.prompt("hi there"))
         let bubble = try #require(Self.bubbles(row).first)
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(abs(bubble.maxX - 700) < 0.5)
-        #expect(near(bubble.minY, TranscriptRowInsets.standard))
+        #expect(near(bubble.minY, 0))
         let ink = PromptLayout.inkWidth(text.layout)
         #expect(abs(bubble.width - (ink + 2 * Metrics.horizontalPadding)) < 0.5)
         #expect(near(bubble.height, text.layout.height + 2 * Metrics.verticalPadding))
         #expect(text.origin == CGPoint(x: Metrics.horizontalPadding, y: Metrics.verticalPadding))
-        #expect(near(row.height, bubble.maxY + TranscriptRowInsets.standard + 30))
+        #expect(near(row.height, bubble.maxY))
         #expect(row.collapsedHeight == nil && row.toggle == nil)
         #expect(text.layout.string.string == "hi there")
     }
@@ -110,14 +109,13 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         let row = try Self.layout(Self.prompt((1 ... 40).map { "line \($0)" }.joined(separator: "\n")))
         let collapsed = try #require(row.collapsedHeight)
         let text = try #require(row.pieces.first { $0.expandedOnly }?.layout.texts.first)
-        let inset = TranscriptRowInsets.standard
         let frame = Metrics.toggleHeight + 2 * Metrics.verticalPadding
         #expect(text.layout.height > Metrics.clampHeight)
         #expect(Self.bubbles(row, expanded: false).map(\.height).count == 1)
         #expect(near(Self.bubbles(row, expanded: false).first.map { Double($0.height) } ?? 0, Metrics.clampHeight + frame))
         #expect(near(Self.bubbles(row, expanded: true).first.map { Double($0.height) } ?? 0, text.layout.height + frame))
-        #expect(near(collapsed, inset + Metrics.clampHeight + frame + inset + 30))
-        #expect(near(row.height, inset + text.layout.height + frame + inset + 30))
+        #expect(near(collapsed, Metrics.clampHeight + frame))
+        #expect(near(row.height, text.layout.height + frame))
         let clamped = try #require(row.pieces.first { $0.clipHeight != nil })
         #expect(clamped.collapsedOnly && clamped.clipHeight == Metrics.clampHeight)
         let fade = try #require(clamped.layout.decorations.first)
@@ -125,8 +123,8 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
                                      width: 700 * Metrics.widthFraction - 2 * Metrics.horizontalPadding,
                                      height: Metrics.fadeHeight)))
         let more = try #require(row.toggle(expanded: false)), less = try #require(row.toggle(expanded: true))
-        #expect(near(more.maxY, inset + Metrics.verticalPadding + Metrics.clampHeight + Metrics.toggleHeight))
-        #expect(near(less.maxY, inset + Metrics.verticalPadding + text.layout.height + Metrics.toggleHeight))
+        #expect(near(more.maxY, Metrics.verticalPadding + Metrics.clampHeight + Metrics.toggleHeight))
+        #expect(near(less.maxY, Metrics.verticalPadding + text.layout.height + Metrics.toggleHeight))
         let toggle = try #require(row.regions.first { $0.kind == .toggle })
         #expect(toggle.id == "prompt-show-more-p")
         #expect(toggle.text(expanded: false) == "Show more" && toggle.text(expanded: true) == "Show less")
@@ -178,7 +176,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
                                            CGRect(x: side + Double(Spacing.s), y: 0, width: Double(AttachmentTile.fileChipWidth), height: side)])
         #expect(slot.rect.maxX == 700 && slot.rect.width == slot.contentWidth && !slot.scrolls)
         #expect(slot.rowID == "p")
-        #expect(near(row.height, placed.origin.y + side + TranscriptRowInsets.standard + 30))
+        #expect(near(row.height, placed.origin.y + side))
     }
 
     /// More tiles than fit: the row is the bubble's widest and scrolls from the first.
@@ -186,7 +184,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         let row = try Self.layout(Self.prompt("", attachments: (1 ... 6).map { Self.attachment($0, kind: .file) }))
         let (placed, slot) = try #require(Self.attachmentRows(row).first)
         #expect(Self.bubbles(row).isEmpty, "no text, no bubble")
-        #expect(Double(placed.origin.y) == TranscriptRowInsets.standard, "no bubble, no spacing")
+        #expect(Double(placed.origin.y) == 0, "no bubble, no spacing")
         #expect(slot.scrolls)
         #expect(abs(slot.rect.width - 700 * Metrics.widthFraction) < 0.5 && slot.rect.maxX == 700)
     }
@@ -220,7 +218,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         #expect(near(caption.origin.y, bubble.maxY + PromptLayout.captionSpacing))
         #expect(abs(Double(caption.origin.x) + (caption.layout.texts.first?.layout.lines.first?.width ?? 0) - 700) < 0.5)
         #expect(row.regions.map(\.id) == ["prompt-bubble-q1", "queued-caption-queued-q1"])
-        #expect(near(row.height, caption.origin.y + caption.layout.height + TranscriptRowInsets.standard + 30))
+        #expect(near(row.height, caption.origin.y + caption.layout.height))
     }
 
     /// Unpaused, the caption says Queued; paused or not is part of the row's version.
@@ -238,12 +236,33 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
     @Test func aSubagentPromptIsPlainText() throws {
         var context = Self.context
         context.nested = true
-        context.actionStrip = 0
         let row = try Self.layout(Self.prompt("do the thing"), context: context)
         #expect(Self.bubbles(row).isEmpty)
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(text.layout.lines.flatMap(\.runs).allSatisfy { $0.role == .secondary })
         #expect(row.regions.map(\.id) == ["subagent-prompt-p"])
-        #expect(near(row.height, 2 * TranscriptRowInsets.standard + text.layout.height))
+        #expect(near(row.height, text.layout.height))
+    }
+}
+
+/// #1338: no vertical insets.
+extension PromptRowLayoutTests {
+    @Test func promptsStartAtZeroAndEndAtTheirContent() throws {
+        let sent = try Self.layout(Self.prompt("hi there"))
+        let bubble = try #require(Self.bubbles(sent).first)
+        #expect(bubble.minY == 0 && near(sent.height, bubble.maxY))
+
+        let sending = try Self.layout(.sending(UserMessage(id: "s", text: "hi", parentToolUseID: nil, attachments: nil)))
+        let dimmed = try #require(Self.bubbles(sending).first)
+        #expect(dimmed.minY == 0 && near(sending.height, dimmed.maxY))
+
+        var nested = Self.context
+        nested.nested = true
+        let plain = try Self.layout(Self.prompt("do the thing"), context: nested)
+        #expect(plain.pieces.first?.origin.y == 0 && plain.regions.first?.rect.minY == 0)
+
+        let tall = try Self.layout(Self.prompt((1 ... 40).map { "line \($0)" }.joined(separator: "\n")))
+        let collapsedBubble = try #require(Self.bubbles(tall, expanded: false).first)
+        #expect(near(try #require(tall.collapsedHeight), collapsedBubble.maxY))
     }
 }

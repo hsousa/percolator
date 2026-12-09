@@ -205,7 +205,7 @@ import Testing
         let mark = try #require(marks.first?.0)
         #expect(mark.minX == CodeBlockMetrics.padding && mark.minY == CodeBlockMetrics.padding)
         #expect(piece.texts.first?.layout.string.string == "Swift")
-        #expect(row.height([:]) == TranscriptRowInsets.replyTop + piece.height + TranscriptRowInsets.standard)
+        #expect(row.height([:]) == piece.height)
     }
 
     /// Without a fence tag: no label, no mark; an unknown tag: as written, with the generic symbol.

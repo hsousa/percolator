@@ -16,8 +16,7 @@ import Testing
     typealias Rows = TranscriptDrawnRowsTests
     typealias Prompts = PromptRowLayoutTests
 
-    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false,
-                                                 actionStrip: TranscriptColumn.messageStrip)
+    static let context = TranscriptLayoutContext(width: 700, bodySize: TranscriptType.defaultBodySize, linkingFiles: false)
     static let width = 760.0
     static let done = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 1200, costUSD: 0.5)
     static let longPrompt = (1 ... 40).map { "line \($0)" }.joined(separator: "\n")
@@ -499,7 +498,7 @@ import Testing
     /// The card grows past its minimum width so the subtitle and the time slot never truncate (a narrow row still caps it).
     @Test func theCompactingCardGrowsToFitItsSubtitleAndTime() throws {
         // A larger text size (the user's setting) is what pushes the subtitle and the time past the 280pt minimum.
-        let context = TranscriptLayoutContext(width: 700, bodySize: 20, linkingFiles: false, actionStrip: TranscriptColumn.messageStrip)
+        let context = TranscriptLayoutContext(width: 700, bodySize: 20, linkingFiles: false)
         let row = TranscriptRow.activity(TurnActivity(status: .compacting, startedAt: Date(timeIntervalSince1970: 1000)))
         let card = TranscriptLayoutBuilder.layout(row, version: TranscriptItem.row(row).contentVersion, context: context,
                                                   pieces: TranscriptPieceCache())
@@ -514,7 +513,7 @@ import Testing
 
     /// A row narrower than the card caps it: the words truncate instead.
     @Test func aNarrowRowCapsTheCompactingCard() throws {
-        let context = TranscriptLayoutContext(width: 250, bodySize: 20, linkingFiles: false, actionStrip: TranscriptColumn.messageStrip)
+        let context = TranscriptLayoutContext(width: 250, bodySize: 20, linkingFiles: false)
         let row = TranscriptRow.activity(TurnActivity(status: .compacting, startedAt: Date(timeIntervalSince1970: 1000)))
         let card = TranscriptLayoutBuilder.layout(row, version: TranscriptItem.row(row).contentVersion, context: context,
                                                   pieces: TranscriptPieceCache())

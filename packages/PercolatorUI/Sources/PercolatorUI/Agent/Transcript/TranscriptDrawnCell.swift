@@ -307,9 +307,13 @@ final class TranscriptDrawnCell: NSView {
 
     /// The state drawn now: the row's, or while a collapse shrinks the row the state before it.
     var shownExpansion: Expansion {
-        guard let collapsingFrom, let rowLayout, Double(bounds.height) > rowLayout.height(expansion) + 0.5 else { return expansion }
+        guard let collapsingFrom, let rowLayout,
+              Double(bounds.height) - gapBelow > rowLayout.height(expansion) + 0.5 else { return expansion }
         return collapsingFrom
     }
+
+    /// The row's gap under the layout (#1338), inside this cell: the row view's.
+    var gapBelow: Double { (superview as? TranscriptTableRowView)?.gap ?? 0 }
 
     /// Where the row's all-open positions draw in the shown state.
     var geometry: FoldGeometry { FoldGeometry(folds: rowLayout?.folds ?? [], expansion: shownExpansion) }

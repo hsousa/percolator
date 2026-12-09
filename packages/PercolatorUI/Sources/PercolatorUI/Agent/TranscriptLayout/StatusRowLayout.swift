@@ -47,11 +47,10 @@ enum StatusRowLayout {
                     region: ("agent-notice", AgentNoticeStyle.accessibilityLabel(for: notice)))
     }
 
-    /// A glyph beside wrapped text on its first line, between the row's insets.
+    /// A glyph beside wrapped text on its first line.
     private static func line(id: String, version: Int, context: TranscriptLayoutContext, symbol: (String, SymbolSlot.Tint)?,
                              symbolSize: Double, spacing: Double, text string: NSAttributedString,
                              region: (id: String?, label: String)) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         var x = 0.0
         var decorations: [PieceLayout.Decoration] = []
         let probe = TextLayout(string, x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
@@ -67,10 +66,10 @@ enum StatusRowLayout {
         let piece = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: x, y: 0), role: .body)], quoteBar: nil,
                                 height: height, decorations: decorations)
         return RowLayout(id: id, version: version, context: context,
-                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-                         height: inset + height + inset,
+                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+                         height: height,
                          regions: [AccessibleRegion(id: region.id,
-                                                    rect: CGRect(x: 0, y: inset, width: context.width, height: height),
+                                                    rect: CGRect(x: 0, y: 0, width: context.width, height: height),
                                                     text: region.label)])
     }
 
@@ -80,7 +79,6 @@ enum StatusRowLayout {
     /// `ExitRowText.messageLineLimit` lines), behind an error glyph; Retry's slot at the trailing edge, centred on the
     /// title's line. The slot is always reserved: whether the surface offers Retry isn't part of the layout.
     static func exit(id: String, title: String, message: String?, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         let glyphSize = TranscriptType.size(.body, bodySize: context.bodySize)
         let titleFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
         let retryTitle = TextLayout(TranscriptText.plain(String(localized: "Retry", bundle: .module),
@@ -112,9 +110,9 @@ enum StatusRowLayout {
                                rect: CGRect(x: 0, y: shift, width: glyphSize * symbolWidthRatio, height: titleLine), tint: .error)
         let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [.symbol(glyph), .retry(retry)])
         return RowLayout(id: id, version: version, context: context,
-                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-                         height: inset + height + inset,
-                         regions: [AccessibleRegion(id: nil, rect: CGRect(x: 0, y: inset, width: retry.minX, height: height),
+                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+                         height: height,
+                         regions: [AccessibleRegion(id: nil, rect: CGRect(x: 0, y: 0, width: retry.minX, height: height),
                                                     text: label)])
     }
 
@@ -141,10 +139,9 @@ enum StatusRowLayout {
 
     /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,
     /// from `TurnActivityRules.elapsedThreshold` on, the turn's time, both drawn by the cell each second in their slot
-    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall, a reply's room above and below.
+    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall.
     static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         if activity.status == .compacting { return compacting(activity, version: version, context: context) }
-        let top = TranscriptRowInsets.replyTop, bottom = TranscriptRowInsets.replyTop
         let size = context.bodySize
         let line = activityLine(context: context)
         let (mark, height, baseline) = (line.mark, line.height, line.baseline)
@@ -155,10 +152,10 @@ enum StatusRowLayout {
         ]
         let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: decorations)
         return RowLayout(id: TurnActivity.rowID, version: version, context: context,
-                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: top), quoteBarAbove: 0)],
-                         height: top + height + bottom,
+                         pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+                         height: height,
                          regions: [AccessibleRegion(id: TurnActivity.rowID,
-                                                    rect: CGRect(x: 0, y: top, width: context.width, height: height),
+                                                    rect: CGRect(x: 0, y: 0, width: context.width, height: height),
                                                     text: TurnActivityRules.text(.working))])
     }
 
@@ -168,7 +165,6 @@ enum StatusRowLayout {
     /// fill and border) with the title (callout), the indeterminate bar (no percentage: Claude gives none) and, under it,
     /// what happens (secondary) with the time from `TurnActivityRules.elapsedThreshold` on, drawn by the cell each second.
     private static func compacting(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         let padding = Double(Spacing.m)
         let gap = Double(Spacing.s)
         let size = TranscriptType.size(.callout, bodySize: context.bodySize)
@@ -191,7 +187,7 @@ enum StatusRowLayout {
         let detail = TextLayout(TranscriptText.plain(detailWords, font: font, role: .secondary), x: 0,
                                 width: max(inner - elapsedReserve, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
         let barHeight = TurnActivityMetrics.barHeight
-        let titleY = inset + padding
+        let titleY = padding
         let barY = titleY + title.height + gap
         let detailY = barY + barHeight + gap
         let bottom = detailY + detail.height + padding
@@ -202,7 +198,7 @@ enum StatusRowLayout {
                                                           fontSize: size, start: start)))
         }
         // One piece placed at the card's content origin: the title and detail text, the bar and the time over them.
-        var build = ToolLayout.Build(top: inset)
+        var build = ToolLayout.Build(top: 0)
         let titlePiece = PieceLayout(texts: [.init(layout: title, origin: .zero, role: .body)], quoteBar: nil, height: title.height)
         build.add(titlePiece, at: CGPoint(x: padding, y: titleY))
         let barPiece = PieceLayout(texts: [], quoteBar: nil, height: barHeight,
@@ -211,10 +207,10 @@ enum StatusRowLayout {
         let detailPiece = PieceLayout(texts: [.init(layout: detail, origin: .zero, role: .body)], quoteBar: nil,
                                       height: detail.height, decorations: detailDecorations)
         build.add(detailPiece, at: CGPoint(x: padding, y: detailY))
-        let box = CGRect(x: 0, y: inset, width: width, height: bottom - inset)
+        let box = CGRect(x: 0, y: 0, width: width, height: bottom)
         build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
         build.backdrops.append(.init(rect: box, radius: ToolLayout.cornerRadius, kind: .border(.quaternary)))
         build.regions.append(AccessibleRegion(id: TurnActivity.rowID, rect: box, text: words))
-        return build.row(id: TurnActivity.rowID, version: version, context: context, height: bottom + inset)
+        return build.row(id: TurnActivity.rowID, version: version, context: context, height: bottom)
     }
 }

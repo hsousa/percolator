@@ -14,7 +14,7 @@ import Testing
         let driver = Table.conversation(exchanges: 2)
         coordinator.update(Table.input(driver.build(IncrementalTranscript())))
         let tableView = try #require(coordinator.tableView)
-        #expect(Double(tableView.rect(ofRow: 0).height) == TranscriptTableCoordinator.edgeInset + 52)
+        #expect(Double(tableView.rect(ofRow: 0).height) == TranscriptGap.top + 52)
         #expect(coordinator.scrollView?.scrollerInsets.top == 52)
     }
 
@@ -27,7 +27,7 @@ import Testing
         let before = coordinator.bottomOffset
         coordinator.setObscuredTop(52)
         let tableView = try #require(coordinator.tableView)
-        #expect(Double(tableView.rect(ofRow: 0).height) == TranscriptTableCoordinator.edgeInset + 52)
+        #expect(Double(tableView.rect(ofRow: 0).height) == TranscriptGap.top + 52)
         #expect(coordinator.bottomOffset == before + 52)
         #expect(coordinator.visibleTop == coordinator.bottomOffset)
     }

@@ -10,9 +10,8 @@ import SwiftUI
 /// Ordering contract: landings and height changes collect and apply on the next run-loop turn (`perform(nextTurn:)`),
 /// together, never inside an update; the landing pass ends in one `changeHeights` (pin or anchor kept).
 @MainActor final class TranscriptHostCore: TranscriptMemoryHolder {
-    /// The top spacer's height and the bottom item's: with a message row's own `TranscriptRowInsets.standard` above and
-    /// below, the content starts and ends `Spacing.xl` from the edges (a tool line or thought at an edge, 3 pt closer).
-    static let edgeInset = Double(Spacing.xl - Spacing.l / 2)
+    /// The bottom spacer's own height, under `obscuredBottom` and the padding: never 0 (a table row can't be).
+    static let endSpacer = 1.0
     /// Jump to latest's duration.
     static let jumpDuration = 0.25
     /// How long an expansion waits for its row's height to change before that change no longer animates.
@@ -58,8 +57,6 @@ import SwiftUI
     /// The prose body size rows lay out at (#984: iOS follows Dynamic Type; a change lays rows out again, the store keeps
     /// the old context's layouts per its LRU).
     var bodySize = TranscriptType.defaultBodySize
-    /// Room under a reply for its action strip: `TranscriptColumn.messageStrip` on every platform.
-    var actionStrip = TranscriptColumn.messageStrip
 
     // MARK: Position
 
@@ -351,6 +348,8 @@ import SwiftUI
         let current = currentAnchor()
         isAdjusting = true
         let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
+        // Copy-on-write: what the change replaces, for the gaps it moves (`noteMovedGaps`).
+        let before = (items: items, index: indexByID)
         let previous = change()
         let anchor = loadEarlierAnchorIfPrepending(diff) ?? resuming ?? current
         noteHoldableReply(diff)
@@ -382,11 +381,30 @@ import SwiftUI
             mode = .incremental
         }
         viewport.apply(diff, mode: mode)
+        if mode == .incremental { noteMovedGaps(diff, before: before.items, beforeIndex: before.index) }
         viewport.fitDocument()
         // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
         isAdjusting = false
         observeGeometry()
+    }
+
+    /// Rows the change left in place whose neighbour below changed (#1338: a row came, went or became another kind; the
+    /// last row's became another's): their gap, so their height, moved; the view takes it (inserted and reloaded rows
+    /// it asks itself). Only the row above each change can move: O(changes), never a walk of every row (a streamed
+    /// chunk commits a reload).
+    private func noteMovedGaps(_ diff: TranscriptItemDiff, before: [TranscriptItem], beforeIndex: [String: Int]) {
+        let changed = diff.inserted.union(diff.reloaded)
+        var candidates = IndexSet(changed.compactMap { $0 > 0 ? $0 - 1 : nil })
+        for removed in diff.removed where removed > 0 && removed - 1 < before.count {
+            if let index = indexByID[before[removed - 1].id] { candidates.insert(index) }
+        }
+        var moved = IndexSet()
+        for index in candidates where !changed.contains(index) && items.indices.contains(index) {
+            guard case .row(let row) = items[index], let old = beforeIndex[row.id] else { continue }
+            if Self.gap(belowItem: old, in: before) != gap(belowItem: index) { moved.insert(index) }
+        }
+        if !moved.isEmpty { viewport?.noteHeights(ofItems: moved, includingTop: false, duration: 0, completion: nil) }
     }
 
     /// The first row in view (not Load earlier, which stays above what a page prepends).

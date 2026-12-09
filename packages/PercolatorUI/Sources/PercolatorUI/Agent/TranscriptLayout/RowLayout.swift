@@ -9,9 +9,6 @@ struct TranscriptLayoutContext: Hashable, Sendable {
     var width: Double
     var bodySize: Double
     var linkingFiles: Bool
-    /// Room under a reply for its message action strip: `TranscriptColumn.messageStrip` for top-level rows,
-    /// 0 where actions are off (a subagent's rows).
-    var actionStrip: Double = 0
     /// The turn footer shows the turn's cost (`ProviderInfo.showsCost`).
     var showsCost = true
     /// A subagent's rows (inside its block): a prompt is plain secondary text, never a bubble (`SubagentPrompt`).
@@ -145,7 +142,7 @@ struct ClipSlot: Equatable, Sendable {
     }
 }
 
-/// One row's finished layout (ADR 0014): pieces stacked top-down with the row's insets; `height` is what the table gives
+/// One row's finished layout (ADR 0014): pieces stacked top-down from y = 0 (no vertical insets: the host spaces rows, `TranscriptGap`); `height` is what the table gives
 /// the row and what the cell draws over (no estimate).
 struct RowLayout: Sendable {
     struct PlacedPiece: Sendable {

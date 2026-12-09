@@ -20,7 +20,6 @@ struct PendingToolApprovalRow: View {
             allow: { Task { await session.respond(to: request.id, decision: .allow) } }
         )
         .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-        .padding(.vertical, TranscriptRowInsets.standard)
         .id(request.id)
     }
 }
@@ -52,7 +51,6 @@ struct PendingSpawnRow: View {
             model.arm()
         }
         .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-        .padding(.vertical, TranscriptRowInsets.standard)
     }
 }
 
@@ -83,7 +81,6 @@ struct PendingHeldRow: View {
             model.arm()
         }
         .simultaneousGesture(TapGesture().onEnded { host.onFocusGained?() })
-        .padding(.vertical, TranscriptRowInsets.standard)
         .id(message.id)
     }
 }

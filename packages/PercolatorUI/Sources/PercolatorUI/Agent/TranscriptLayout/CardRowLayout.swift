@@ -5,7 +5,7 @@ import PercolatorClient
 import PercolatorProtocol
 
 /// The transcript's cards on the layout core (#742): unrecognized output (`RawJSONTile`) and a question
-/// record (`QuestionRecordBlock`, #939), between the standard insets.
+/// record (`QuestionRecordBlock`, #939).
 enum CardRowLayout {
     // MARK: Unrecognized output
 
@@ -25,27 +25,26 @@ enum CardRowLayout {
     /// half-quaternary tile, `RawJSONTileMetrics.padding` in; JSON past `maxBodyHeight` folds under Show more
     /// (`<id>#output`), the tile following the fold. At most `maxNoticeCharacters` of it lays out.
     static func notice(id: String, value: JSONValue, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         let padding = Double(RawJSONTileMetrics.padding)
         let width = max(context.width - 2 * padding, 1)
         let captionSize = TranscriptType.size(.caption, bodySize: context.bodySize)
         let captionString = String(localized: "Unrecognized output", bundle: .module)
         let caption = TextLayout(TranscriptText.plain(captionString, font: TranscriptFonts.system(size: captionSize),
                                                       role: .primary), x: 0, width: width, lineSpacing: 0)
-        var build = ToolLayout.Build(top: inset)
+        var build = ToolLayout.Build(top: 0)
         build.add(PieceLayout(texts: [.init(layout: caption, origin: .zero, role: .chrome)], quoteBar: nil,
-                              height: caption.height), at: CGPoint(x: padding, y: inset + padding))
-        build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: padding, y: inset + padding, width: width,
+                              height: caption.height), at: CGPoint(x: padding, y: padding))
+        build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: padding, y: padding, width: width,
                                                                    height: caption.height), text: captionString))
         let json = TextLayout(TranscriptText.plain(noticeText(value), font: TranscriptFonts.monospaced(size: captionSize),
                                                    role: .primary), x: 0, width: width, lineSpacing: 0)
-        let top = inset + padding + caption.height + Double(RawJSONTileMetrics.spacing)
+        let top = padding + caption.height + Double(RawJSONTileMetrics.spacing)
         let bottom = ToolLayout.clamp(json, x: padding, top: top, cap: RawJSONTileMetrics.maxBodyHeight,
                                       key: id + ToolLayout.outputSuffix, toggleID: "notice-output-\(id)", context: context,
                                       into: &build) + padding
-        build.backdrops.append(.init(rect: CGRect(x: 0, y: inset, width: context.width, height: bottom - inset),
+        build.backdrops.append(.init(rect: CGRect(x: 0, y: 0, width: context.width, height: bottom),
                                      radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
-        return build.row(id: id, version: version, context: context, height: bottom + inset)
+        return build.row(id: id, version: version, context: context, height: bottom)
     }
 
     // MARK: Question records (#939)
@@ -56,7 +55,6 @@ enum CardRowLayout {
     /// note. Expanded (a normal band): each question as its card, read-only (`readOnlyCard`).
     static func record(_ tool: ToolRow, record: QuestionRecord, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         typealias Metrics = QuestionRecordMetrics
-        let inset = TranscriptRowInsets.standard
         let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
         let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
         let prose = context.bodySize
@@ -64,7 +62,7 @@ enum CardRowLayout {
         let inner = max(context.width - 2 * Metrics.paddingH, 1)
         let textX = left + Metrics.textInset
         let textWidth = max(inner - Metrics.textInset, 1)
-        var build = ToolLayout.Build(top: inset)
+        var build = ToolLayout.Build(top: 0)
         func text(_ layout: TextLayout, role: PieceLayout.Role = .body, at origin: CGPoint, opacity: Double = 1,
                   shownWhen: FoldCondition? = nil) {
             build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: role)], quoteBar: nil, height: layout.height),
@@ -72,7 +70,7 @@ enum CardRowLayout {
         }
 
         // Header line: symbol, title, toggle.
-        var y = inset + Metrics.paddingTop
+        var y = Metrics.paddingTop
         let titleString = QuestionRecord.title(record.outcome, count: record.entries.count)
         let title = plain(titleString, size: meta, width: textWidth)
         let show = plain(QuestionRecord.toggleTitle(expanded: false, count: record.entries.count), size: meta, role: .link,
@@ -158,12 +156,12 @@ enum CardRowLayout {
                                 chevron: chevron))
 
         let bottom = y + Metrics.paddingBottom
-        let tile = CGRect(x: 0, y: inset, width: context.width, height: bottom - inset)
+        let tile = CGRect(x: 0, y: 0, width: context.width, height: bottom)
         build.backdrops.append(.init(rect: tile, radius: Metrics.cornerRadius, kind: .fill(.quaternaryHalf)))
         build.backdrops.append(.init(rect: tile, radius: Metrics.cornerRadius, kind: .border(.quaternary)))
         build.regions.insert(AccessibleRegion(id: "question-record-\(tool.id)", rect: tile, text: titleString,
                                               kind: .container, textRect: titleRect), at: 0)
-        return build.row(id: tool.id, version: version, context: context, height: bottom + inset)
+        return build.row(id: tool.id, version: version, context: context, height: bottom)
     }
 
     /// One question as the live card draws it, read-only (`QuestionRecordBlock`'s twin): eyebrow (caption semibold,

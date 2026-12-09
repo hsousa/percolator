@@ -28,7 +28,6 @@ import Testing
             .environment(\.messageActionsEnabled, false)
             .environment(\.transcriptRowState, rowState)
             .padding(.horizontal, Spacing.xxl)
-            .padding(.vertical, TranscriptRowInsets.vertical(for: .row(row)))
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         let controller = NSHostingController(rootView: view)

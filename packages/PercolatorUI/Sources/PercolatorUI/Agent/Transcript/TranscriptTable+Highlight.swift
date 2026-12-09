@@ -24,7 +24,7 @@ extension TranscriptTableCoordinator {
     func placeHighlight() {
         guard let tableView, let rowID = core.highlightedRowID, let view = highlightView,
               let index = core.indexByID[rowID], index + 1 < tableView.numberOfRows else { return }
-        let rect = tableView.rect(ofRow: index + 1)
+        let rect = TranscriptGap.highlight(of: tableView.rect(ofRow: index + 1), gap: core.gap(belowItem: index))
         let width = min(rect.width, Double(ContentWidth.conversation))
         view.frame = NSRect(x: rect.midX - width / 2, y: rect.minY, width: width, height: rect.height)
         if tableView.subviews.last !== view { tableView.addSubview(view, positioned: .above, relativeTo: nil) }

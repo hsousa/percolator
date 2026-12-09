@@ -246,19 +246,10 @@ import Testing
         #expect(core.counters.landings == 1)
     }
 
-    /// Every host (iOS too, where the actions are a context menu) keeps the action strip's room under a message, so
-    /// messages are spaced alike on both apps.
-    @Test func everyHostKeepsTheActionStripRoom() {
-        let (core, _) = Self.make()
-        #expect(core.layoutContext.actionStrip == MessageActions.stripHeight)
-    }
-
-    /// #984: the body size (iOS Dynamic Type) and the action strip are the layout context's: a new size asks every row
-    /// again and the rows take the new size's heights once they land; going back to a size laid out before shows at once.
+    /// #984: the body size (iOS Dynamic Type) is the layout context's: a new size asks every row again and the rows take
+    /// the new size's heights once they land; going back to a size laid out before shows at once.
     @Test func bodySizeIsPartOfTheContext() async {
         let (core, viewport) = Self.make()
-        core.actionStrip = 0
-        #expect(core.layoutContext.actionStrip == 0)
         Self.update(core, [Self.text("a", String(repeating: "Some words that wrap. ", count: 40))])
         #expect(await Self.waitForLandings(core, 1))
         viewport.drain()
@@ -373,7 +364,7 @@ import Testing
     // MARK: Heights
 
     /// Each item kind's height: the spacers', Load earlier's and the hosted row's from the view, a waiting row's
-    /// placeholder, a drawn row its layout's in its expansion.
+    /// placeholder, a drawn row its layout's in its expansion; each row under its gap (#1338).
     @Test func heightsPerKind() async throws {
         let (core, viewport) = Self.make()
         let pending = PendingQuestion(request: PendingQuestionInsertionTests.request("q", tool: "t"))
@@ -382,11 +373,11 @@ import Testing
         let ids = core.items.map(\.id)
         let a = try #require(ids.firstIndex(of: "a")), hosted = try #require(ids.firstIndex(of: pending.id))
         #expect(core.height(ofItem: 0) == viewport.loadEarlierHeight)
-        #expect(core.height(ofItem: a) == TranscriptColumn.placeholderHeight)
-        #expect(core.height(ofItem: hosted) == 120)
-        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.edgeInset)
+        #expect(core.height(ofItem: a) == TranscriptColumn.placeholderHeight + TranscriptGap.message)
+        #expect(core.height(ofItem: hosted) == 120 + TranscriptGap.bottom)
+        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.endSpacer, "never 0: a table row can't be")
         core.bottomPadding.grant(offset: 50, realMax: 0)
-        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.edgeInset + 50)
+        #expect(core.height(ofItem: core.items.count - 1) == TranscriptHostCore.endSpacer + 50)
 
         #expect(await Self.waitForLandings(core, 1))
         viewport.drain()
@@ -394,7 +385,7 @@ import Testing
             Issue.record("not drawn")
             return
         }
-        #expect(core.height(ofItem: a) == layout.height(core.expansion(of: layout)))
+        #expect(core.height(ofItem: a) == layout.height(core.expansion(of: layout)) + TranscriptGap.message)
     }
 
     // MARK: Commits
@@ -584,7 +575,7 @@ import Testing
         let update = TranscriptHostCore.Update(rows: TranscriptRows([.activity(TurnActivity(status: .working, startedAt: nil))]))
         _ = core.begin(update)
         _ = core.applyRows(update.rows, leading: 0, replacing: false, resuming: nil)
-        viewport.noted = [400, TranscriptHostCore.edgeInset]
+        viewport.noted = [400, TranscriptHostCore.endSpacer]
         core.scroller.release()
         core.publishPin()
         #expect(core.publishedPill.isAway)

@@ -8,6 +8,7 @@ import PercolatorProtocol
 /// (`PromptTokenRuns`), its attachment tiles under it outside the clamp. Text taller than `clampHeight` is clamped under a
 /// fade with Show more; both states are laid out (`collapsedHeight`), so the toggle lays nothing out. A queued prompt is
 /// the same block dimmed with its caption under the trailing edge, one being sent the block dimmed alone; a subagent's task prompt plain secondary text.
+/// No vertical insets: the host spaces rows (`TranscriptGap`).
 enum PromptLayout {
     /// What separates the queued block from its caption (`QueuedPromptView`).
     static let captionSpacing = Double(Spacing.xs)
@@ -21,8 +22,7 @@ enum PromptLayout {
     static func make(id: String, message: UserMessage, queued: Queued? = nil, sending: Bool = false, version: Int,
                      context: TranscriptLayoutContext) -> RowLayout {
         if context.nested, queued == nil { return subagent(id: id, message: message, version: version, context: context) }
-        let inset = TranscriptRowInsets.standard
-        var block = Block.make(message: message, context: context, top: inset)
+        var block = Block.make(message: message, context: context, top: 0)
         var regions = block.regions
         var height = block.bottom(expanded: true), collapsedHeight = block.bottom(expanded: false)
         if sending { block.dim(QueuedPromptView.opacity) }
@@ -49,10 +49,9 @@ enum PromptLayout {
             height += captionSpacing + text.height
             collapsedHeight += captionSpacing + text.height
         }
-        let strip = context.actionStrip
         var row = RowLayout(
-            id: id, version: version, context: context, pieces: block.pieces, height: height + inset + strip,
-            collapsedHeight: block.isClamped ? collapsedHeight + inset + strip : nil,
+            id: id, version: version, context: context, pieces: block.pieces, height: height,
+            collapsedHeight: block.isClamped ? collapsedHeight : nil,
             toggle: block.toggle, collapsedToggle: block.collapsedToggle, regions: regions)
         row.fadesIn = queued != nil
         row.springsIn = queued == nil
@@ -209,17 +208,16 @@ enum PromptLayout {
 
     /// A subagent's task prompt (`SubagentPrompt`): plain secondary prose across the row.
     private static func subagent(id: String, message: UserMessage, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let inset = TranscriptRowInsets.standard
         let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
         let text = TextLayout(TranscriptText.plain(message.text, font: fonts.body, role: .secondary), x: 0, width: context.width,
                               lineSpacing: TranscriptType.lineSpacing(bodySize: context.bodySize))
         let piece = PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height)
         return RowLayout(
             id: id, version: version, context: context,
-            pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: inset), quoteBarAbove: 0)],
-            height: inset + text.height + inset + context.actionStrip,
+            pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
+            height: text.height,
             regions: [AccessibleRegion(id: "subagent-prompt-\(message.id)",
-                                       rect: CGRect(x: 0, y: inset, width: context.width, height: text.height),
+                                       rect: CGRect(x: 0, y: 0, width: context.width, height: text.height),
                                        text: message.text)])
     }
 

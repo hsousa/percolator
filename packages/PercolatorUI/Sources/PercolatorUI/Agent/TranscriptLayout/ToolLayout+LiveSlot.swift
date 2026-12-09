@@ -11,14 +11,13 @@ extension ToolLayout {
     /// call's entry says its job: the slot's own copy goes (an inverted band of the same key).
     static func liveSlot(_ group: ToolGroup, live: ToolGroup.LiveSlot, version: Int, context: TranscriptLayoutContext,
                          pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
-        let top = TranscriptRowInsets.replyTop
         let key = group.foldKey
         let line = StatusRowLayout.activityLine(context: context)
         let textX = line.mark + Double(Spacing.s)
         let header = Header.live(group, live: live, line: line, context: context)
-        var build = Build(top: top)
-        build.add(header.piece, at: CGPoint(x: 0, y: top))
-        var headerBottom = top + header.height
+        var build = Build(top: 0)
+        build.add(header.piece, at: .zero)
+        var headerBottom = header.height
         if let call = group.liveCall, let job = call.job {
             let top = headerBottom
             headerBottom = addJobLine(job, into: &build, top: top, indent: textX, context: context,
@@ -28,11 +27,11 @@ extension ToolLayout {
         }
         let stackEnd = addMembers(group, into: &build, top: headerBottom + Double(Spacing.s), version: version, context: context,
                                   pieces: pieces, markdown: markdown)
-        let toggle = CGRect(x: 0, y: top, width: context.width, height: header.height)
+        let toggle = CGRect(x: 0, y: 0, width: context.width, height: header.height)
         build.folds.insert(Fold(key: key, expandsByDefault: false, start: headerBottom, end: stackEnd, toggle: toggle,
-                                chevron: header.chevron.offsetBy(dx: 0, dy: top)), at: 0)
+                                chevron: header.chevron), at: 0)
         build.regions.insert(AccessibleRegion(id: TurnActivity.rowID, rect: toggle, text: header.label, kind: .toggle, key: key), at: 0)
-        return build.row(id: group.id, version: version, context: context, height: stackEnd + top)
+        return build.row(id: group.id, version: version, context: context, height: stackEnd)
     }
 }
 

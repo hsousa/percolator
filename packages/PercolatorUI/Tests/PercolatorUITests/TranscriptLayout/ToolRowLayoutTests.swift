@@ -50,15 +50,15 @@ import UniformTypeIdentifiers
 
     // MARK: Header
 
-    /// Collapsed, a call is its one header line between compact insets: the tile, title and trailing on one line, the
+    /// Collapsed, a call is its one header line: the tile, title and trailing on one line, the
     /// chevron at the trailing edge; the whole line toggles its body (key = the call's id, as `ToolLine`).
     @Test func aCollapsedCallIsItsHeaderLine() throws {
         let row = try #require(Self.layout(Self.tool(result: Self.result("a\nb\nc"))))
         let fold = try Self.fold(row, "u")
         #expect(!fold.expandsByDefault)
         let collapsed = row.height(["u": false])
-        #expect(collapsed == 2 * TranscriptRowInsets.compact + fold.toggle.height)
-        #expect(fold.toggle == CGRect(x: 0, y: TranscriptRowInsets.compact, width: Self.width, height: fold.toggle.height))
+        #expect(abs(collapsed - fold.toggle.height) < 0.001)
+        #expect(fold.toggle == CGRect(x: 0, y: 0, width: Self.width, height: fold.toggle.height))
         #expect(fold.toggle.height >= ToolLine.tileSize)
         let chevron = try #require(fold.chevron)
         #expect(abs(chevron.maxX - Self.width) < 0.5 && chevron.midY == fold.toggle.midY)
@@ -289,15 +289,15 @@ import UniformTypeIdentifiers
         Self.tool("Task", id: "s", input: .object(["description": .string("review")]), result: result, children: children)
     }
 
-    /// A subagent starts collapsed (`<id>#subagent`); expanded, its rows sit `Spacing.xl` in, without their insets,
-    /// `Spacing.m` apart under Open in Tasks, behind a 1 pt bar; each nested call keeps its own fold.
+    /// A subagent starts collapsed (`<id>#subagent`); expanded, its rows sit `Spacing.xl` in,
+    /// `TranscriptGap.work` apart (the first `Spacing.m` under Open in Tasks), behind a 1 pt bar; each nested call keeps its own fold.
     @Test func aSubagentNestsItsRowsWithTheirFolds() throws {
         let inner = Self.tool(id: "c", result: Self.result("x", id: "c"))
         let reply = TranscriptRow.text(id: "r", text: "Found it.", isStreaming: false)
         let row = try #require(Self.layout(Self.subagent([.tool(inner), reply], result: Self.result("done", id: "s"))))
         let fold = try Self.fold(row, "s#subagent")
         #expect(!fold.expandsByDefault)
-        #expect(row.height(["s#subagent": false]) == 2 * TranscriptRowInsets.compact + fold.toggle.height)
+        #expect(abs(row.height(["s#subagent": false]) - fold.toggle.height) < 0.001)
         #expect(row.regions.first?.id == "tool-line-s" && row.regions.first?.key == "s#subagent")
         let nested = try Self.fold(row, "c")
         #expect(nested.start > fold.start && nested.end <= fold.end)
@@ -307,7 +307,7 @@ import UniformTypeIdentifiers
             piece.layout.decorations.contains { if case .openInTasks(_, "s") = $0 { true } else { false } }
         })
         #expect(Double(open.origin.y) == fold.start + Double(Spacing.s))
-        #expect(abs(Double(nested.toggle.minY) - (Double(open.origin.y) + open.layout.height + Double(Spacing.m))) < 0.001, "the inner call's insets dropped")
+        #expect(abs(Double(nested.toggle.minY) - (Double(open.origin.y) + open.layout.height + Double(Spacing.m))) < 0.001)
         let bar = try #require(row.backdrops.first { $0.kind == .fill(.quaternary) })
         #expect(bar.rect.minX == 0 && bar.rect.width == 1 && bar.rect.minY == open.origin.y && bar.rect.maxY == fold.end)
         // The inner call expanding grows the block by its body only, and only while the block is open.
@@ -334,8 +334,8 @@ import UniformTypeIdentifiers
         let foldKeys = Set(row.folds.map(\.key))
         #expect(row.regions.allSatisfy { $0.kind != .toggle || foldKeys.contains($0.key ?? "") })
         let open = row.height(["s#subagent": true]), shut = row.height(["s#subagent": false])
-        #expect(open - shut > collapsed - 2 * TranscriptRowInsets.vertical(for: .row(queued)) - 0.5)
-        #expect(open - shut < standalone.height - 2 * TranscriptRowInsets.vertical(for: .row(queued)))
+        #expect(open - shut > collapsed - 0.5)
+        #expect(open - shut < standalone.height)
     }
 
     @Test func aNestedThoughtFoldsUnderItsLabel() throws {
@@ -391,5 +391,27 @@ import UniformTypeIdentifiers
         state.setExpanded("u#output", true)
         state.prune(keeping: ["u"])
         #expect(state.isExpanded("u#output", default: false))
+    }
+}
+
+/// #1338: no vertical insets; a subagent's rows are `TranscriptGap.work` apart.
+extension ToolRowLayoutTests {
+    @Test func aToolLineStartsAtZeroAndEndsAtItsContent() throws {
+        let row = try #require(Self.layout(Self.tool(result: Self.result("a\nb\nc"))))
+        let fold = try Self.fold(row, "u")
+        #expect(row.pieces.first?.origin.y == 0 && fold.toggle.minY == 0)
+        #expect(row.height == fold.end, "open: the body's bottom")
+        #expect(abs(row.height(["u": false]) - fold.toggle.height) < 0.001)
+    }
+
+    @Test func aSubagentsRowsAreOneWorkGapApart() throws {
+        let first = Self.tool(id: "c1", result: Self.result("x", id: "c1"))
+        let second = Self.tool(id: "c2", result: Self.result("y", id: "c2"))
+        let row = try #require(Self.layout(Self.subagent([.tool(first), .tool(second)])))
+        let fold = try Self.fold(row, "s#subagent")
+        let a = try Self.fold(row, "c1"), b = try Self.fold(row, "c2")
+        #expect(abs(b.toggle.minY - a.end - TranscriptGap.work) < 0.001)
+        #expect(row.pieces.first?.origin.y == 0 && fold.toggle.minY == 0)
+        #expect(row.height == fold.end)
     }
 }

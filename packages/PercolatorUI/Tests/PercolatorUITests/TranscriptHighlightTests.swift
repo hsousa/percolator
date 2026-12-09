@@ -25,7 +25,9 @@ import Testing
         let coordinator = opened.coordinator
         coordinator.core.highlight(rowID: "row-29")
         let tint = try #require(tints(table).first)
-        let row = table.rect(ofRow: try #require(coordinator.tableRow(forID: "row-29")))
+        let tableRow = try #require(coordinator.tableRow(forID: "row-29"))
+        // Its content and a work gap around it (#1338).
+        let row = TranscriptGap.highlight(of: table.rect(ofRow: tableRow), gap: coordinator.gap(ofTableRow: tableRow))
         #expect(tint.frame.minY == row.minY)
         #expect(tint.frame.height == row.height)
         #expect(tint.hitTest(CGPoint(x: tint.frame.midX, y: tint.frame.midY)) == nil)

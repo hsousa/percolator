@@ -21,8 +21,12 @@ shift
 status=0
 # Swift Testing starts every test at once and a test's time limit counts the time it waits for a cooperative thread:
 # whole Core runs (6000+ tests) failed ~1500 on their 60 s limit while CPU-bound fixtures held the pool (#588). Capped,
-# a test starts (and its clock runs) only once one of 64 places is free. The caller's value wins.
-export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-64}
+# a test starts (and its clock runs) only once one of 64 places is free. PercolatorCore boots a daemon (SQLite, watchers,
+# git and child processes) per test, and at 64 a full run stalled whole-process and timed out 1-6 daemon tests in about
+# 3 of 7 runs at ordinary load (#1331): 16 places passed 4 of 4 runs at load 24-60 (32: 3 of 4). The caller's value wins.
+width=64
+[[ $(basename "$dir") == PercolatorCore ]] && width=16
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$width}
 if [[ $build_only -eq 1 ]]; then
   swift build --package-path "$dir" --build-tests "$@" || status=$?
 else

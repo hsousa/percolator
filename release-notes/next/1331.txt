@@ -1,0 +1,1 @@
+INTERNAL: Core test runs use a parallelization width of 16, so full runs stop timing out. (#1331)

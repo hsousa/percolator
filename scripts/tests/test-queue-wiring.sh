@@ -76,6 +76,7 @@ check "a package lane runs plain swift test" $([[ $status -eq 0 ]] && has "swift
 check "the lane gets its temp root and width 64" $(has "swift-root yes" && has "swift-width 64" && echo 0 || echo 1)
 check "the iOS build is plain xcodebuild in the lane's scratch" $(has "-destination generic/platform=iOS -skipPackagePluginValidation -derivedDataPath $root/packages/PercolatorProtocol/.build/ios-derived-data" && echo 0 || echo 1)
 run "$test_sh" PercolatorCore --filter Config
+check "PercolatorCore's lane gets width 16 (#1331)" $(has "swift-width 16" && echo 0 || echo 1)
 check "a scoped run skips the iOS build" $([[ $status -eq 0 ]] && has "swift test --package-path $root/packages/PercolatorCore --filter Config" && lacks "xcodebuild" && echo 0 || echo 1)
 run "$test_sh" PercolatorUI --build
 check "--build builds with tests" $(has "swift build --package-path $root/packages/PercolatorUI --build-tests" && lacks "swift test" && echo 0 || echo 1)

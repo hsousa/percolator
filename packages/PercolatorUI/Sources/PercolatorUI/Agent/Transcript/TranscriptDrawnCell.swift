@@ -786,7 +786,8 @@ final class TranscriptDrawnCell: NSView {
         let font = NSFont.monospacedDigitSystemFont(ofSize: slot.fontSize, weight: .regular)
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
         let line = CTLineCreateWithAttributedString(string)
-        context.textPosition = CGPoint(x: x + piece.origin.x + slot.x, y: piece.origin.y + slot.baseline)
+        let shift = slot.rightAligned ? CTLineGetTypographicBounds(line, nil, nil, nil) : 0
+        context.textPosition = CGPoint(x: x + piece.origin.x + slot.x - shift, y: piece.origin.y + slot.baseline)
         CTLineDraw(line, context)
     }
 }

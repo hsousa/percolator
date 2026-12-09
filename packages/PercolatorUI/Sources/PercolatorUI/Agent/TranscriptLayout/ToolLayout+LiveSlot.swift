@@ -81,7 +81,8 @@ extension ToolLayout.Header {
             .bubbles(CGRect(x: 0, y: (height - line.mark) / 2, width: line.mark, height: line.mark)),
         ]
         if let start = live.startedAt, let first = title.lines.first {
-            decorations.append(.elapsed(ElapsedSlot(x: timeX, baseline: titleY + first.origin.y, fontSize: meta, start: start)))
+            decorations.append(.elapsed(ElapsedSlot(x: timeX + (sample.lines.first?.width ?? 0), baseline: titleY + first.origin.y,
+                                                          fontSize: meta, start: start, rightAligned: true)))
         }
         var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: titleY), role: .body)]
         trailing.place(height: height, texts: &texts, decorations: &decorations)

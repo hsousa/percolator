@@ -368,6 +368,8 @@ struct ElapsedSlot: Equatable, Sendable {
     let baseline: Double
     let fontSize: Double
     let start: Date
+    /// True: `x` is the text's right edge (the reserved slot's), so a short time sits against what follows it.
+    var rightAligned = false
 }
 
 /// Where the activity row's word draws (#654): from `x` to the row's end, `height` tall from the piece's top, on the

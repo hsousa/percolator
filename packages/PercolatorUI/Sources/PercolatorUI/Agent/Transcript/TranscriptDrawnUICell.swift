@@ -563,7 +563,8 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         context.saveGState()
         defer { context.restoreGState() }
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-        context.textPosition = CGPoint(x: x + origin.x + slot.x, y: origin.y + slot.baseline)
+        let shift = slot.rightAligned ? CTLineGetTypographicBounds(line, nil, nil, nil) : 0
+        context.textPosition = CGPoint(x: x + origin.x + slot.x - shift, y: origin.y + slot.baseline)
         CTLineDraw(line, context)
     }
 

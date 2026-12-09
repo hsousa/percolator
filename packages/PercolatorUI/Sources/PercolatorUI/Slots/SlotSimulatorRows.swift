@@ -44,13 +44,16 @@ public struct SlotSimulatorSection {
     @MainActor public func sessionName(of simulator: BootedSimulator) -> String? { owner(simulator)?.session }
 }
 
-/// One booted simulator (`build-queue-sim-<udid>`): tile, the device with its project beside it over the reason chip and
-/// the session, and on the Mac the memory trailing. On the Mac
-/// hovering or focusing shows ✕ (`build-queue-sim-shutdown-<udid>`) in place of the memory. iOS: the memory sits in the
-/// subtitle and the row's swipe actions are the host's. The context menu is the same on both. A click opens the detail
+/// One booted simulator (`build-queue-sim-<udid>`), laid out as a job row: the device glyph leading, then the owner's
+/// project tile and the device with its project beside it, over the reason chip, the session and (Mac) the memory. On
+/// the Mac hovering or focusing shows ✕ (`build-queue-sim-shutdown-<udid>`) in place of the glyph. iOS: the memory sits
+/// in the subtitle and the row's swipe actions are the host's. The context menu is the same on both. A click opens the detail
 /// (`SlotSimulatorSection.detail|onOpen`; iOS shows a chevron). Its own `TimelineView` ticks the chip.
 public struct SlotSimulatorRow: View {
-    static let tileSize: CGFloat = 16
+    /// The project tile's size on line 1 (a job row's).
+    static let tileSize: CGFloat = 14
+    /// The leading glyph's column (a job row's).
+    static let leadingWidth: CGFloat = 16
 
     private let simulator: BootedSimulator
     private let section: SlotSimulatorSection
@@ -94,27 +97,33 @@ public struct SlotSimulatorRow: View {
 
     private func row(_ presentation: SlotSimulatorPresentation) -> some View {
         HStack(spacing: Spacing.m) {
-            tile.frame(width: Self.tileSize)
+            leading(presentation).frame(width: Self.leadingWidth)
             VStack(alignment: .leading, spacing: 1) {
                 // The device keeps its width; only the project gives way.
                 HStack(spacing: Spacing.s) {
+                    tile
                     Text(verbatim: presentation.name).lineLimit(1).truncationMode(.tail).layoutPriority(1)
                     if let project = presentation.project {
                         Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
                         Text(verbatim: project).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
                     }
+                    Spacer(minLength: 0)
                 }
                 // The chip leads the session line so the title line holds only the device and its project.
                 HStack(spacing: Spacing.s) {
                     if let chip = presentation.chip { SlotSimulatorChipView(chip: chip) }
                     Text(verbatim: subtitle(presentation)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .truncationMode(.tail)
+                    #if os(macOS)
+                    Spacer(minLength: Spacing.s)
+                    if let memory = presentation.memory {
+                        Text(verbatim: memory).font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    }
+                    #endif
                 }
             }
+            #if os(iOS)
             Spacer(minLength: 0)
-            #if os(macOS)
-            trailing(presentation)
-            #else
             if onClick != nil {
                 Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
@@ -154,6 +163,7 @@ public struct SlotSimulatorRow: View {
         #endif
     }
 
+    /// The owner's project tile on line 1, as a job row's.
     @ViewBuilder private var tile: some View {
         if let owner = section.owner(simulator), !simulator.outside {
             ProjectTile(icon: owner.tile.icon, tint: owner.tile.tint, image: owner.tile.image)
@@ -164,14 +174,14 @@ public struct SlotSimulatorRow: View {
         }
     }
 
-    #if os(macOS)
-    private func trailing(_ presentation: SlotSimulatorPresentation) -> some View {
-        ZStack(alignment: .trailing) {
-            Text(verbatim: presentation.memory ?? "").font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
-                .fixedSize()
-                .opacity(revealed ? 0 : 1)
-            if let shutDown {
-                Button(String(localized: "Shut Down", bundle: #bundle), systemImage: "xmark.circle.fill") {
+    /// The device glyph; on the Mac, with Shut Down, the ✕ over it while revealed (a job row's Cancel).
+    @ViewBuilder private func leading(_ presentation: SlotSimulatorPresentation) -> some View {
+        let glyph = Image(systemName: presentation.symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+        #if os(macOS)
+        if let shutDown {
+            ZStack {
+                glyph.opacity(revealed ? 0 : 1)
+                Button(String(localized: "Shut Down", bundle: #bundle), systemImage: "xmark.circle") {
                     hovering = false
                     shutDown(simulator)
                 }
@@ -183,9 +193,13 @@ public struct SlotSimulatorRow: View {
                 .help(Text("Shut down this simulator", bundle: #bundle))
                 .accessibilityIdentifier("build-queue-sim-shutdown-\(presentation.id)")
             }
+        } else {
+            glyph
         }
+        #else
+        glyph
+        #endif
     }
-    #endif
 
     @ViewBuilder private var menu: some View {
         if let showSession {

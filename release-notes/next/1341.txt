@@ -1,0 +1,1 @@
+NEW: Simulators in the build queue lead with an icon for their kind of device and read like jobs, with the project's icon beside the name. (#1341)

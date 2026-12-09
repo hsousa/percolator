@@ -169,9 +169,12 @@ public struct SlotSimulatorPresentation: Equatable, Sendable, Identifiable {
     public let memory: String?
     /// Name, owner, reason, memory.
     public let accessibilityLabel: String
+    /// The row's leading glyph: the device kind (`SlotSimulatorDevice.symbol`).
+    public let symbol: String
 
     public init(_ simulator: BootedSimulator, owner: SlotSimulatorOwner?, now: Date) {
         id = simulator.udid
+        symbol = SlotSimulatorDevice.symbol(simulator)
         let fullName = simulator.name.isEmpty ? simulator.deviceType ?? simulator.udid : simulator.name
         name = Self.shortName(fullName, checkout: simulator.outside ? nil : simulator.checkout)
         let outside = String(localized: "outside Percolator", bundle: #bundle)
@@ -194,6 +197,21 @@ extension SlotSimulatorPresentation {
         guard name.hasPrefix("ptr-"), let checkout, !checkout.isEmpty, let range = name.range(of: "-\(checkout)-") else { return name }
         let device = name[range.upperBound...]
         return device.isEmpty ? name : String(device)
+    }
+}
+
+/// The ONE device-kind → SF Symbol rule for a booted simulator (queue row glyph, detail placeholder). The runtime
+/// decides first ("watchOS 12.0"), then the device type's name, then the device's; an unknown kind reads as an iPhone.
+/// A new kind of device (an Android emulator) adds its case here. Pure.
+public enum SlotSimulatorDevice {
+    public static func symbol(_ simulator: BootedSimulator) -> String {
+        let runtime = simulator.runtime ?? ""
+        let type = simulator.deviceType ?? simulator.name
+        if runtime.hasPrefix("watchOS") || type.contains("Watch") { return "applewatch" }
+        if runtime.hasPrefix("tvOS") || type.contains("TV") { return "appletv" }
+        if runtime.hasPrefix("visionOS") || runtime.hasPrefix("xrOS") || type.contains("Vision") { return "visionpro" }
+        if type.contains("iPad") { return "ipad" }
+        return "iphone"
     }
 }
 

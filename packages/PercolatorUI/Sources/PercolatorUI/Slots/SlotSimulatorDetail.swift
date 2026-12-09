@@ -53,7 +53,7 @@ public struct SlotSimulatorDetail: Equatable, Sendable {
             next = String(localized: "Stays booted while in use", bundle: #bundle)
             nextShort = String(localized: "stays booted while in use", bundle: #bundle)
         }
-        symbol = Self.symbol(simulator.deviceType ?? name)
+        symbol = SlotSimulatorDevice.symbol(simulator)
     }
 
     /// `com.example.game (foreground)`.
@@ -77,13 +77,5 @@ public struct SlotSimulatorDetail: Equatable, Sendable {
         let owner = name.hasSuffix("s") ? "\(name)'" : "\(name)'s"
         guard let at = simulator.keptAt.map(time) else { return String(localized: "Kept by \(owner) handoff", bundle: #bundle) }
         return String(localized: "Kept by \(owner) handoff at \(at)", bundle: #bundle)
-    }
-
-    private static func symbol(_ type: String) -> String {
-        if type.contains("iPad") { return "ipad" }
-        if type.contains("Watch") { return "applewatch" }
-        if type.contains("TV") { return "appletv" }
-        if type.contains("Vision") { return "visionpro" }
-        return "iphone"
     }
 }

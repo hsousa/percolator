@@ -21,6 +21,22 @@ import Testing
         project: "game-prototype", session: "Level editor",
         tile: SlotProjectTile(project: nil, name: "game-prototype", icon: .default, tint: nil))
 
+    @Test(arguments: [
+        ("My Phone", "iPhone 17 Pro", "iOS 27.0", "iphone"),
+        ("Tablet", "iPad Pro 13-inch (M5)", "iOS 27.0", "ipad"),
+        ("Wrist", "Apple Watch Ultra 3", nil, "applewatch"),
+        ("Unknown kind", nil, "watchOS 13.0", "applewatch"),
+        ("Living room", "Apple TV 4K", "tvOS 27.0", "appletv"),
+        ("Headset", nil, "visionOS 27.0", "visionpro"),
+        ("iPad Air", nil, nil, "ipad"),
+        ("Mystery", nil, nil, "iphone"),
+    ] as [(String, String?, String?, String)])
+    func theRowGlyphIsTheDeviceKind(_ name: String, _ type: String?, _ runtime: String?, _ symbol: String) {
+        let simulator = BootedSimulator(udid: "u", name: name, deviceType: type, runtime: runtime, outside: false, reason: .idle)
+        #expect(SlotSimulatorPresentation(simulator, owner: nil, now: Self.now).symbol == symbol)
+        #expect(SlotSimulatorDevice.symbol(simulator) == symbol)
+    }
+
     @Test func ordersInUseThenKeptThenIdleByLastUseThenOutside() {
         let sims = [
             Self.sim("out", .outside, outside: true), Self.sim("idle-old", .idle, usedAgo: 900), Self.sim("kept", .kept),

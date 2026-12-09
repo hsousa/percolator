@@ -44,7 +44,8 @@ public struct SlotSimulatorSection {
     @MainActor public func sessionName(of simulator: BootedSimulator) -> String? { owner(simulator)?.session }
 }
 
-/// One booted simulator (`build-queue-sim-<udid>`): tile, name over its owner, the reason chip and its memory. On the Mac
+/// One booted simulator (`build-queue-sim-<udid>`): tile, the device with its project beside it over the reason chip and
+/// the session, and on the Mac the memory trailing. On the Mac
 /// hovering or focusing shows ✕ (`build-queue-sim-shutdown-<udid>`) in place of the memory. iOS: the memory sits in the
 /// subtitle and the row's swipe actions are the host's. The context menu is the same on both. A click opens the detail
 /// (`SlotSimulatorSection.detail|onOpen`; iOS shows a chevron). Its own `TimelineView` ticks the chip.
@@ -95,11 +96,22 @@ public struct SlotSimulatorRow: View {
         HStack(spacing: Spacing.m) {
             tile.frame(width: Self.tileSize)
             VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: presentation.name).lineLimit(1).truncationMode(.tail)
-                Text(verbatim: subtitle(presentation)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                // The device keeps its width; only the project gives way.
+                HStack(spacing: Spacing.s) {
+                    Text(verbatim: presentation.name).lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                    if let project = presentation.project {
+                        Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(verbatim: project).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
+                }
+                // The chip leads the session line so the title line holds only the device and its project.
+                HStack(spacing: Spacing.s) {
+                    if let chip = presentation.chip { SlotSimulatorChipView(chip: chip) }
+                    Text(verbatim: subtitle(presentation)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             Spacer(minLength: 0)
-            if let chip = presentation.chip { SlotSimulatorChipView(chip: chip) }
             #if os(macOS)
             trailing(presentation)
             #else

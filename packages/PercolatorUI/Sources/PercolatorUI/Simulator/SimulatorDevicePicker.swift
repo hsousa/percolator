@@ -90,6 +90,7 @@ struct SimulatorDevicePicker: View {
 
     private func row(_ device: SimulatorDevice) -> some View {
         let isCurrent = device.udid == current
+        let presentation = SimulatorDeviceRow(device)
         return Button {
             dismiss()
             actions.pick(SimulatorPickerSections.pick(device))
@@ -97,8 +98,15 @@ struct SimulatorDevicePicker: View {
             HStack(spacing: Spacing.m) {
                 Image(systemName: "checkmark").font(.caption.weight(.semibold)).opacity(isCurrent ? 1 : 0)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: device.name).lineLimit(1)
-                    Text(verbatim: device.runtime).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    // The device keeps its width; only the project gives way.
+                    HStack(spacing: Spacing.s) {
+                        Text(verbatim: presentation.title).lineLimit(1).layoutPriority(1)
+                        if let project = presentation.project {
+                            Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
+                            Text(verbatim: project).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                        }
+                    }
+                    Text(verbatim: presentation.runtime).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if device.state == .booting {
@@ -130,9 +138,10 @@ struct SimulatorDevicePicker: View {
 
     /// A booted (or booting) device reads as itself; one that isn't is "Boot <name>" (a click boots it).
     static func rowLabel(_ device: SimulatorDevice) -> String {
-        switch SimulatorPickerSections.pick(device) {
-        case .select: "\(device.name), \(device.runtime)"
-        case .bootAndSelect: String(localized: "Boot \(device.name), \(device.runtime)", bundle: #bundle)
+        let spoken = [device.name, device.project, device.runtime].compactMap(\.self).joined(separator: ", ")
+        return switch SimulatorPickerSections.pick(device) {
+        case .select: spoken
+        case .bootAndSelect: String(localized: "Boot \(spoken)", bundle: #bundle)
         }
     }
 }

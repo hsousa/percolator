@@ -1,0 +1,1 @@
+FIXED: Simulator lists show readable device and project names. (#1319)

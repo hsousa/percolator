@@ -749,17 +749,43 @@ public struct RequestHandler: RequestHandling {
         return .accepted
     }
 
-    /// `devices` with `ownedBySession` set on those registered to `session`'s checkout, and a private one's `servicesOff`.
+    /// `devices` with `ownedBySession` set on those registered to `session`'s checkout, and a private one's `servicesOff`;
+    /// every device xcslot has a named entry for also gets its checkout's directory name and project (#1319).
     private func markingOwned(_ devices: [SimulatorDevice], session: SessionID) async -> [SimulatorDevice] {
-        guard let simulatorOwnership, let checkout = await simulatorCheckout(session) else { return devices }
-        let owned = await simulatorOwnership.entries(of: checkout.worktree)
+        guard let simulatorOwnership else { return devices }
+        let checkout = await simulatorCheckout(session)
+        var owned: [String: SlotsSimList.Sim] = [:]
+        if let checkout { owned = await simulatorOwnership.entries(of: checkout.worktree) }
+        let named = await simulatorOwnership.namedEntries()
+        let projects = await projectNames(of: Set(named.values.map(\.worktree)))
         return devices.map { device in
             var device = device
             if let entry = owned[device.udid] {
                 device.ownedBySession = true
                 device.servicesOff = entry.servicesOff
             }
+            if let entry = named[device.udid] {
+                device.checkout = URL(fileURLWithPath: entry.worktree).lastPathComponent
+                device.project = projects[entry.worktree]
+            }
             return device
+        }
+    }
+
+    /// The project name of each of `worktrees` that has an unarchived session of this daemon.
+    private func projectNames(of worktrees: Set<String>) async -> [String: String] {
+        guard !worktrees.isEmpty else { return [:] }
+        let snapshot = await store.snapshot
+        // Off the cooperative pool: a checkout's canonical path is a `realpath`.
+        return await BlockingIO.runToCompletion {
+            let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var names: [String: String] = [:]
+            for session in snapshot.sessions where session.status != .archived {
+                guard let project = projects[session.projectID] else { continue }
+                let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
+                if worktrees.contains(worktree) { names[worktree] = project.name }
+            }
+            return names
         }
     }
 

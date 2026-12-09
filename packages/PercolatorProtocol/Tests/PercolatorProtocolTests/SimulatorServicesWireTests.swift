@@ -114,3 +114,23 @@ import Testing
         #expect(HostSettingKey.simulatorService(fromKey: "simulators.service.siri") == nil)
     }
 }
+
+/// Pins (#1319): `SimulatorDevice.checkout|project`. Added in 188.
+@Suite(.timeLimit(.minutes(1))) struct SimulatorDeviceOwnerWireTests {
+    @Test func ownerFieldsRoundTripAndStayOutOfAPlainDevice() throws {
+        let device = SimulatorDevice(
+            udid: "U", name: "ptr-p-ptr-01-iPhone", runtime: "iOS 27.0", state: .booted, isAvailable: true, checkout: "ptr-01", project: "p")
+        let text = String(decoding: try PercolatorJSON.encoder().encode(device), as: UTF8.self)
+        #expect(text.contains(#""checkout":"ptr-01""#) && text.contains(#""project":"p""#))
+        #expect(try PercolatorJSON.decoder().decode(SimulatorDevice.self, from: Data(text.utf8)) == device)
+        let plain = String(decoding: try PercolatorJSON.encoder().encode(
+            SimulatorDevice(udid: "U", name: "n", runtime: "r", state: .shutdown, isAvailable: true)), as: UTF8.self)
+        #expect(!plain.contains("checkout") && !plain.contains("project"))
+    }
+
+    @Test func malformedOwnerFieldsReadNilAndKeepTheDevice() throws {
+        let raw = #"{"checkout":1,"isAvailable":true,"name":"n","project":["x"],"runtime":"r","state":"booted","udid":"U"}"#
+        let device = try PercolatorJSON.decoder().decode(SimulatorDevice.self, from: Data(raw.utf8))
+        #expect(device.checkout == nil && device.project == nil && device.name == "n")
+    }
+}

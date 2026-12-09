@@ -82,13 +82,14 @@ import Testing
 
     @Test func subtitlesNameTheSessionElseTheCheckoutElseOutside() {
         let owned = SlotSimulatorPresentation(Self.sim("u", .live), owner: Self.owner, now: Self.now)
-        #expect(owned.subtitle == "game-prototype · Level editor")
-        #expect(owned.compactSubtitle == "game-prototype · 2.4 GB")
+        #expect(owned.project == "game-prototype")
+        #expect(owned.subtitle == "Level editor")
+        #expect(owned.compactSubtitle == "Level editor · 2.4 GB")
         #expect(owned.accessibilityLabel == "iPhone 17 Pro, game-prototype · Level editor, Live, 2.4 GB")
         let orphan = SlotSimulatorPresentation(Self.sim("u", .idle), owner: nil, now: Self.now)
-        #expect(orphan.subtitle == "ptr-03")
+        #expect(orphan.project == nil && orphan.subtitle == "ptr-03")
         let outside = SlotSimulatorPresentation(Self.sim("u", .outside, outside: true), owner: Self.owner, now: Self.now)
-        #expect(outside.subtitle == "outside Percolator")
+        #expect(outside.project == nil && outside.subtitle == "outside Percolator")
         #expect(outside.compactSubtitle == "outside Percolator · 2.4 GB")
     }
 
@@ -212,5 +213,29 @@ import Testing
         await actions.requestShutDown(live, usedBy: nil)
         actions.reconcile(snapshot: present, isLive: false)
         #expect(actions.shuttingDown == nil)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1))) struct SlotSimulatorShortNameTests {
+    private func present(_ name: String, checkout: String? = "ptr-01", outside: Bool = false) -> SlotSimulatorPresentation {
+        SlotSimulatorPresentation(
+            SlotSimulatorPresentationTests.sim("u", .live, name: name, outside: outside, checkout: checkout),
+            owner: nil, now: SlotSimulatorPresentationTests.now)
+    }
+
+    @Test func aPercolatorDeviceDropsTheProjectAndCheckoutPrefix() {
+        let row = present("ptr-table-for-four-ptr-01-iPhone Duo")
+        #expect(row.name == "iPhone Duo")
+        #expect(row.accessibilityLabel.hasPrefix("ptr-table-for-four-ptr-01-iPhone Duo, "))
+    }
+
+    @Test func aNameWithoutTheCheckoutStaysWhole() {
+        #expect(present("iPhone 17 Pro").name == "iPhone 17 Pro")
+        #expect(present("ptr-snout-wt-02-iPad", checkout: "ptr-01").name == "ptr-snout-wt-02-iPad")
+        #expect(present("ptr-x-ptr-01-", checkout: "ptr-01").name == "ptr-x-ptr-01-")
+    }
+
+    @Test func anOutsideDeviceKeepsItsFullName() {
+        #expect(present("ptr-table-for-four-ptr-01-iPhone Duo", outside: true).name == "ptr-table-for-four-ptr-01-iPhone Duo")
     }
 }

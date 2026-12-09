@@ -195,7 +195,7 @@ extension SimulatorToolbar {
 
     /// "<title>, <subtitle>": the compact device button's tooltip (its text is truncated, the runtime hidden).
     static func fullName(_ label: SimulatorDeviceLabel) -> String {
-        [label.title, label.subtitle].compactMap(\.self).joined(separator: ", ")
+        [label.fullTitle ?? label.title, label.subtitle].compactMap(\.self).joined(separator: ", ")
     }
 
     /// Option held at click time: Screenshot saves straight to a file.

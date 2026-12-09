@@ -23,18 +23,25 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
     /// A private (slimmed) simulator's off service ids (`simulator.services`), set on the session's own devices; nil = not
     /// slimmed or not known. Added in 185 (#1322, ADR 0045).
     public var servicesOff: [String]?
+    /// The directory name of the checkout a Percolator device was made for (any session's, not only the asker's); nil for
+    /// one xcslot doesn't know by name. Added in 188 (#1319).
+    public var checkout: String?
+    /// The name of the project owning that checkout, when this daemon has a session there; nil otherwise. Added in 188.
+    public var project: String?
     public var id: String { udid }
 
     public init(
         udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool, ownedBySession: Bool? = nil,
-        servicesOff: [String]? = nil
+        servicesOff: [String]? = nil, checkout: String? = nil, project: String? = nil
     ) {
         self.udid = udid; self.name = name; self.runtime = runtime; self.state = state; self.isAvailable = isAvailable
         self.ownedBySession = ownedBySession
         self.servicesOff = servicesOff
+        self.checkout = checkout
+        self.project = project
     }
 
-    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession, servicesOff }
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession, servicesOff, checkout, project }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -45,6 +52,8 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         isAvailable = try container.decode(Bool.self, forKey: .isAvailable)
         ownedBySession = (try? container.decodeIfPresent(Bool.self, forKey: .ownedBySession)) ?? nil
         servicesOff = (try? container.decodeIfPresent([String].self, forKey: .servicesOff)) ?? nil
+        checkout = (try? container.decodeIfPresent(String.self, forKey: .checkout)) ?? nil
+        project = (try? container.decodeIfPresent(String.self, forKey: .project)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -56,6 +65,8 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         try container.encode(isAvailable, forKey: .isAvailable)
         if ownedBySession == true { try container.encode(true, forKey: .ownedBySession) }
         try container.encodeIfPresent(servicesOff, forKey: .servicesOff)
+        try container.encodeIfPresent(checkout, forKey: .checkout)
+        try container.encodeIfPresent(project, forKey: .project)
     }
 }
 

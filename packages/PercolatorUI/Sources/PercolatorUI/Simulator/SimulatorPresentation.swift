@@ -9,18 +9,38 @@ import PercolatorProtocol
 public struct SimulatorDeviceLabel: Equatable, Sendable {
     public var title: String
     public var subtitle: String?
+    /// The name as the daemon sent it, for speech and the tooltip; nil = `title`.
+    public var fullTitle: String?
 
-    public init(title: String, subtitle: String?) {
+    public init(title: String, subtitle: String?, fullTitle: String? = nil) {
         self.title = title
         self.subtitle = subtitle
+        self.fullTitle = fullTitle
     }
 
     /// `hasUDID` = the tab names a device; with no listed device that one is gone ("Unavailable Simulator").
     public static func make(_ device: SimulatorDevice?, hasUDID: Bool) -> SimulatorDeviceLabel {
-        if let device { return SimulatorDeviceLabel(title: device.name, subtitle: device.runtime) }
+        if let device {
+            let row = SimulatorDeviceRow(device)
+            return SimulatorDeviceLabel(title: row.title, subtitle: device.runtime, fullTitle: row.title == device.name ? nil : device.name)
+        }
         let title = hasUDID ? String(localized: "Unavailable Simulator", bundle: #bundle)
                             : String(localized: "Choose Simulator", bundle: #bundle)
         return SimulatorDeviceLabel(title: title, subtitle: nil)
+    }
+}
+
+/// One device's row in the picker. A device xcslot named (`checkout` set) drops its `ptr-<project>-<checkout>-` prefix and
+/// shows its project beside the name (#1319). Pure.
+public struct SimulatorDeviceRow: Equatable, Sendable {
+    public let title: String
+    public let project: String?
+    public let runtime: String
+
+    public init(_ device: SimulatorDevice) {
+        title = SlotSimulatorPresentation.shortName(device.name, checkout: device.checkout)
+        project = device.project
+        runtime = device.runtime
     }
 }
 

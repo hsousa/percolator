@@ -193,6 +193,31 @@ final class CatalogSimctl: SimctlRunning, Sendable {
         }
     }
 
+    /// #1319: the picker names every registered device's checkout and project, not only the asking session's.
+    @Test func theListNamesEveryRegisteredDevicesCheckoutAndProject() async throws {
+        try await Self.run(Self.fixture()) { rig in
+            rig.sims.update {
+                $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root), FakeSimRegistry.sim(Self.theirs, worktree: rig.second.root)]
+            }
+            let devices = try await rig.list(rig.first.session.id)
+            func owner(_ udid: String) -> [String?] {
+                let device = devices.first { $0.udid == udid }
+                return [device?.checkout, device?.project]
+            }
+            #expect(owner(Self.mine) == [URL(fileURLWithPath: rig.first.root).lastPathComponent, "snout"])
+            #expect(owner(Self.theirs) == [URL(fileURLWithPath: rig.second.root).lastPathComponent, "paw"])
+            #expect(owner(Self.nobodys) == [nil, nil], "an unregistered device names nothing")
+        }
+    }
+
+    @Test func aCheckoutWithoutASessionStillNamesItsDirectory() async throws {
+        try await Self.run(Self.fixture()) { rig in
+            rig.sims.update { $0.sims = [FakeSimRegistry.sim(Self.theirs, worktree: "/elsewhere/ptr-09")] }
+            let device = try await rig.list(rig.first.session.id).first { $0.udid == Self.theirs }
+            #expect(device?.checkout == "ptr-09" && device?.project == nil && device?.ownedBySession == nil)
+        }
+    }
+
     @Test func aNestedCheckoutsSimulatorIsNotTheEnclosingSessions() async throws {
         try await Self.run(Self.fixture()) { rig in
             rig.sims.update { $0.sims = [FakeSimRegistry.sim(Self.mine, worktree: rig.first.root + "/nested")] }

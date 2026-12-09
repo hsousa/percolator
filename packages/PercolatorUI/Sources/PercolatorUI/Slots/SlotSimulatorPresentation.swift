@@ -156,10 +156,13 @@ public struct SlotSimulatorOwner: Equatable, Sendable {
 /// One simulator's row. Pure.
 public struct SlotSimulatorPresentation: Equatable, Sendable, Identifiable {
     public let id: String
+    /// The device without xcslot's `ptr-<project>-<checkout>-` prefix when Percolator owns it.
     public let name: String
-    /// `<project> · <session>`; without a session the checkout's name; outside: "outside Percolator".
+    /// The owning project, shown beside the name; nil without a known owner and for an outside device.
+    public let project: String?
+    /// The session; without an owner the checkout's name; outside: "outside Percolator".
     public let subtitle: String
-    /// The iOS row's: the project (else checkout, else "outside Percolator") and the memory.
+    /// The iOS row's: the subtitle and the memory.
     public let compactSubtitle: String
     public let chip: SlotSimulatorChip?
     /// `2.4 GB`; nil before the first sample.
@@ -169,15 +172,28 @@ public struct SlotSimulatorPresentation: Equatable, Sendable, Identifiable {
 
     public init(_ simulator: BootedSimulator, owner: SlotSimulatorOwner?, now: Date) {
         id = simulator.udid
-        name = simulator.name.isEmpty ? simulator.deviceType ?? simulator.udid : simulator.name
+        let fullName = simulator.name.isEmpty ? simulator.deviceType ?? simulator.udid : simulator.name
+        name = Self.shortName(fullName, checkout: simulator.outside ? nil : simulator.checkout)
         let outside = String(localized: "outside Percolator", bundle: #bundle)
         let fallback = simulator.outside ? outside : simulator.checkout ?? simulator.deviceType ?? ""
         let owner = simulator.outside ? nil : owner
-        subtitle = owner.map { "\($0.project) · \($0.session)" } ?? fallback
+        project = owner?.project
+        subtitle = owner?.session ?? fallback
+        let spokenSubtitle = owner.map { "\($0.project) · \($0.session)" } ?? fallback
         memory = simulator.footprintBytes.map(SlotSampleSummary.bytes)
-        compactSubtitle = [owner?.project ?? fallback, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
+        compactSubtitle = [subtitle, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: " · ")
         chip = SlotSimulatorChip(simulator, now: now)
-        accessibilityLabel = [name, subtitle, chip?.text, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = [fullName, spokenSubtitle, chip?.text, memory].compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+extension SlotSimulatorPresentation {
+    /// xcslot names a device `ptr-<project>-<checkout>-<device>`; the owner line already says project and checkout, so a
+    /// device of Percolator's shows `<device>`. Whole when the name doesn't carry the checkout or nothing follows it.
+    static func shortName(_ name: String, checkout: String?) -> String {
+        guard name.hasPrefix("ptr-"), let checkout, !checkout.isEmpty, let range = name.range(of: "-\(checkout)-") else { return name }
+        let device = name[range.upperBound...]
+        return device.isEmpty ? name : String(device)
     }
 }
 

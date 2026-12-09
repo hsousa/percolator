@@ -1,0 +1,1 @@
+INTERNAL mac: Browser host drive checks no longer fail intermittently. (#1326)

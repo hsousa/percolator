@@ -352,6 +352,12 @@ def domains():
         if ":" in kv: k, v = kv.split(":"); out[k] = int(v)
     return out
 
+def pace(seconds):
+    # Spacing of synthetic input events: a busy wait, because macOS coalesces timers of a background process
+    # (measured #1326: time.sleep(0.016) took 63 ms, a fling that slow barely bounces).
+    end = time.monotonic() + seconds
+    while time.monotonic() < end: pass
+
 def poll(cond, timeout=20, step=0.1):
     end = time.time() + timeout
     while time.time() < end:
@@ -638,9 +644,10 @@ def media_round(x, op_secs):
     # The media connection goes while v2's frames flow (t1 animates): every session ends, the cast stops, and a new
     # connection (the daemon reconnecting) works.
     m.recs.clear()
-    m.recv(lambda r: False, timeout=0.5)
-    flowing = sum(1 for r in m.recs if r["sid"] == v2 and not r["flags"] & 0x80)
-    check(flowing >= 3, "v2 frames flowing before the media connection closes (%d in 0.5 s)" % flowing)
+    t_fl = time.time()
+    def v2_frames(): return sum(1 for r in m.recs if r["sid"] == v2 and not r["flags"] & 0x80)
+    while v2_frames() < 3 and time.time() - t_fl < 10: m.recv(lambda r: False, timeout=0.1)
+    check(v2_frames() >= 3, "v2 frames flowing before the media connection closes (%d in %.1f s)" % (v2_frames(), time.time() - t_fl))
     log0 = len(host_log_tail(100000))
     m.close()
     time.sleep(0.5)
@@ -1013,28 +1020,34 @@ try:
         r, m = cdp("rb", "Runtime.evaluate", expression=expr, returnByValue=True)
         return m and m.get("result", {}).get("result", {}).get("value")
     def rb_scroll(**a): return req("input", "rb", type="scroll", x=200, y=300, dx=0, precise="true", **a)
-    rb_js("scrollTo(0, document.documentElement.scrollHeight), 1"); time.sleep(0.8)
-    rb_js("scrollTo(0, document.documentElement.scrollHeight - innerHeight - 300), 1"); time.sleep(0.5)
-    shots, rb_stop = [], threading.Event()
-    def rb_shooter():
-        while not rb_stop.is_set():
-            r, m = cdp("rb", "Page.captureScreenshot", format="png")
-            if m and "result" in m: shots.append(m["result"]["data"])
-            time.sleep(0.03)
-    rb_th = threading.Thread(target=rb_shooter); rb_th.start()
-    rb_scroll(phase="begin", dy=-10)
-    for i in range(5): rb_scroll(phase="change", dy=-30); time.sleep(0.016)
-    rb_scroll(phase="end", dy=0)
-    for i in range(40): rb_scroll(momentum="begin" if i == 0 else "change", dy=-(80 - 2 * i)); time.sleep(0.016)
-    rb_scroll(momentum="end", dy=0)
-    time.sleep(1.0); rb_stop.set(); rb_th.join()
-    gutters = []
-    for data in shots:
-        im = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
-        ys = [y for y in range(im.size[1]) if im.getpixel((20, y)) != (255, 255, 255)]
-        gutters.append(im.size[1] - 1 - max(ys) if ys else im.size[1])
-    print("MEASURED rubber-band gutters (device px):", gutters)
-    check(len(gutters) >= 5 and max(gutters) > 0, "fling past the page end bounces: stripes shift in >= 1 frame (%d frames, max %s)" % (len(gutters), max(gutters, default=None)))
+    def fling():
+        rb_js("scrollTo(0, document.documentElement.scrollHeight), 1"); time.sleep(0.8)
+        rb_js("scrollTo(0, document.documentElement.scrollHeight - innerHeight - 300), 1"); time.sleep(0.5)
+        shots, rb_stop = [], threading.Event()
+        def rb_shooter():  # paused between shots: back to back captures delay the input events
+            while not rb_stop.is_set():
+                r, m = cdp("rb", "Page.captureScreenshot", format="png")
+                if m and "result" in m: shots.append(m["result"]["data"])
+                time.sleep(0.03)
+        rb_th = threading.Thread(target=rb_shooter); rb_th.start()
+        rb_scroll(phase="begin", dy=-10)
+        for i in range(5): rb_scroll(phase="change", dy=-30); pace(0.016)
+        rb_scroll(phase="end", dy=0)
+        for i in range(40): rb_scroll(momentum="begin" if i == 0 else "change", dy=-(80 - 2 * i)); pace(0.016)
+        rb_scroll(momentum="end", dy=0)
+        time.sleep(1.0); rb_stop.set(); rb_th.join()
+        gutters = []
+        for data in shots:
+            im = Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")
+            ys = [y for y in range(im.size[1]) if im.getpixel((20, y)) != (255, 255, 255)]
+            gutters.append(im.size[1] - 1 - max(ys) if ys else im.size[1])
+        print("MEASURED rubber-band gutters (device px):", gutters)
+        return gutters
+    # The screenshots sample a transient, so a loaded machine can miss it: up to 3 flings. Without timestamps none bounces.
+    for attempt in range(3):
+        gutters = fling()
+        if max(gutters, default=0) > 0: break
+    check(len(gutters) >= 5 and max(gutters) > 0, "fling past the page end bounces: stripes shift in >= 1 frame (%d frames, max %s, fling %d)" % (len(gutters), max(gutters, default=None), attempt + 1))
     req("tab.destroy", "rb")
     refusals = [("type=event (raw bytes gone)", dict(type="event", d="AAAA", x=1, y=1)),
                 ("type absent", dict(phase="down", x=1, y=1)),
@@ -1600,27 +1613,32 @@ try:
         t = time.time(); h = req("hello", timeout=2)
         return h is not None and h.get("ok") and time.time() - t < 1.0
     def nstat(key): return req("stats")["result"].get(key)  # not `stat`: the module is imported
+    def ask_fonts(tab="n1", since=None):
+        # Asks for local fonts; returns the permission event after `since`, or None once the page settled without one.
+        # The CDP user gesture reaches the renderer at once, the browser process learns of it over another pipe:
+        # under load the permission request can overtake it and the page gets SecurityError "User activation is
+        # required." with no prompt (nothing asked, nothing dismissed, no embargo). Ask again until it did not.
+        for attempt in range(10):
+            page("__askFonts()", gesture=True, tab=tab)
+            end = time.time() + 5
+            while time.time() < end:
+                if since is None: time.sleep(0.15)
+                else:
+                    e = wait_event(lambda e: e["event"] == "permission" and e.get("tab") == tab, since, 0.15)
+                    if e is not None: return e
+                if page("__perm()", tab=tab) != "pending": break
+            if page("__perm()", tab=tab) != "denied:SecurityError": return None
+            print("RETRY ask without browser-side activation (attempt %d)" % (attempt + 1))
+            time.sleep(0.3)
+        return None
     def dismiss_rounds(host):
         m_d = mark()
         req("tab.create", id="nd", url="http://%s:%d/native.html" % (host, PORT), w=800, h=600)
         check(wait_event(ev("loading", "nd", loading="false"), m_d, timeout=15) is not None, "dismiss tab loaded")
         req("viewer", "nd", attached="true"); req("geometry", "nd", w=800, h=600, x=100, y=100)
         def ask_nd(since):
-            # The CDP user gesture reaches the renderer at once, the browser process learns of it over another pipe:
-            # under load the permission request can overtake it and the page gets SecurityError "User activation is
-            # required." with no prompt (nothing asked, nothing dismissed, no embargo). Ask again until it did not.
             time.sleep(1.0)
-            for attempt in range(10):
-                page("__askFonts()", gesture=True, tab="nd")
-                end = time.time() + 5
-                while time.time() < end:
-                    e = wait_event(lambda e: e["event"] == "permission" and e.get("tab") == "nd", since, 0.15)
-                    if e is not None: return e
-                    if page("__perm()", tab="nd") != "pending": break
-                if page("__perm()", tab="nd") != "denied:SecurityError": return None
-                print("RETRY ask without browser-side activation (attempt %d)" % (attempt + 1))
-                time.sleep(0.3)
-            return None
+            return ask_fonts("nd", since)
         asks = []
         for i in range(4):
             m_a = mark(); e = ask_nd(m_a); asks.append(e is not None)
@@ -1698,7 +1716,7 @@ try:
     nclick(100, 30)
     time.sleep(0.5)
     nclick(60, 90)
-    page("__askFonts()", gesture=True)
+    ask_fonts()
     page("__askGeo()", gesture=True)
     # Denied fonts resolve with no fonts (denied:empty), denied geolocation errors with code 1 (amendment 16).
     check(poll(lambda: page("__files()") == "cancel" and page("__perm()") == "denied:empty" and page("__geo()") == "denied:1"),
@@ -1882,7 +1900,7 @@ try:
           "an unanswered file chooser times out cancelled")
     # Exit: an unanswered permission prompt times out: dismissed (Tab::Refuse), the page sees denied:empty, and the
     # origin is not blocked (the fonts prompt in the Permissions block below reaches the host again).
-    m_pt = mark(); page("__askFonts()", gesture=True); p1 = native("permission", m_pt)
+    m_pt = mark(); p1 = ask_fonts(since=m_pt)
     check(p1 is not None and cancelled(p1["data"]["id"], m_pt, timeout=8) is not None and poll(lambda: page("__perm()") == "denied:empty"),
           "an unanswered permission times out: native.cancelled, page denied:empty (%s)" % page("__perm()"))
     # Exit: detach while a permission is open (geolocation): dismissed, page denied:1; the queued geolocation of the
@@ -1893,7 +1911,7 @@ try:
           "detach while a permission is open: native.cancelled, page denied:1 (%s)" % page("__geo()"))
     req("viewer", "n1", attached="true"); req("geometry", "n1", w=800, h=600, x=100, y=100)
     # Permissions (each prompt below reaching the host = the dismissals above stored nothing for the origin).
-    m10 = mark(); page("__askFonts()", gesture=True); e = native("permission", m10)
+    m10 = mark(); e = ask_fonts(since=m10)
     check(e is not None and json.loads(e["data"]["kinds"]) == ["local-fonts"] and e["data"]["origin"].startswith("http://127.0.0.1"), "local fonts -> permission %s" % (e and e["data"]))
     # Geolocation = the deny-only second prompt kind (getUserMedia never reaches the host: amendment 16). Measured CEF 156:
     # Chromium queues a tab's second prompt until the open one ends (the broker's one-per-tab rule is the backstop, unit
@@ -1949,6 +1967,13 @@ try:
     check(e2 is not None and held(), "after the destroyed tab's hold, another tab's select is taken (not nested)")
     if e2: req("answer", "n2", id=e2["data"]["id"], index=-1)
     check(poll(lambda: not held()) and nstat("windows_suppressed") == ws_pickers, "no foreign window outside the picker checks (%s)" % nstat("windows_suppressed"))
+    # The allow above started Chromium's system font enumeration (BEST_EFFORT, see fonts_state), and CefShutdown waits
+    # for it: still running at the SIGTERM below it runs into the 5 s hard exit (measured #1326, stall sample in
+    # CoreText CopyMatchingFontDescriptors). n2 shares the granted origin: its query settles when the enumeration ends.
+    t_f = time.time()
+    ask_fonts("n2")
+    check(poll(lambda: page2("__perm()") == "granted", 120),
+          "system font enumeration finished before teardown (%s after %.1fs more)" % (page2("__perm()"), time.time() - t_f))
     req("tab.destroy", "n2")
     # The daemon's automatic refusal = answer{id,dismiss:"true"} (Tab::Refuse: DISMISS, never DENY), on a fresh origin
     # (localhost: Chromium's dismissal embargo counts per origin; 127.0.0.1's fonts were dismissed twice above). A dismiss

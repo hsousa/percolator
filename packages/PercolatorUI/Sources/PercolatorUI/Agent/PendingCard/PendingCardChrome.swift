@@ -76,7 +76,7 @@ struct PendingCardHeader: View {
         }
         .padding(.horizontal, PendingCardStyle.horizontalPadding)
         .padding(.vertical, 14)
-        .background(filled ? PendingCardStyle.band : .clear)
+        .background(filled ? PendingCardStyle.band : .clear, in: Rectangle())
     }
 }
 

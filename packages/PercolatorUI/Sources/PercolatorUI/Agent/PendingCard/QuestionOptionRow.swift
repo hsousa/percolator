@@ -83,7 +83,8 @@ struct QuestionPreviewPane: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(PendingCardStyle.band)
+        // An explicit rectangle: the bare style fill rounds its corners to a container shape, inside the card's frame.
+        .background(PendingCardStyle.band, in: Rectangle())
         // One element whose label is what the pane shows (selectable preview text would expose it as a value instead).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown.flatMap { options.indices.contains($0) ? options[$0].preview : nil }.map { Text(verbatim: QuestionDraft.previewText($0)) } ?? placeholder)

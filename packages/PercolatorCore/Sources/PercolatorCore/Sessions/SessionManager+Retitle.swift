@@ -90,6 +90,11 @@ extension SessionManager {
         agents.hub.conversation(agent).items
     }
 
+    /// What a slash command says it does, from the host's command list (nil: never listed, or no description).
+    func commandDescription(_ command: String, provider: ProviderID) async -> String? {
+        await store.slashCommandDetails[provider]?.first { $0.name == command }?.description
+    }
+
     /// The session's current name (the re-title's "previous title").
     func sessionName(_ id: SessionID) async -> String? {
         await store.session(id)?.name

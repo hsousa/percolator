@@ -1,0 +1,1 @@
+FIXED: A session started with a slash command now gets a readable name right away. (#1344)

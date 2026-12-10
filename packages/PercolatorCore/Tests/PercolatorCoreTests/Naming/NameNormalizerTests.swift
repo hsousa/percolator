@@ -260,6 +260,26 @@ import Testing
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "Fix the login crash", match: nil) == "fix-the-login-crash")
     }
 
+    /// A prompt that is a slash command never shows raw (#1344): the command in words, with an issue-like argument, or
+    /// what the person wrote after it. The branch slug stays the prompt's (`isPlaceholderBranch` recognises it).
+    @Test(arguments: [
+        ("/snt:testflight", "Testflight"),
+        ("/ptr:release-note", "Release Note"),
+        ("/simulator_cleanup ", "Simulator Cleanup"),
+        ("/snt:testflight [Image #1]", "Testflight"),
+        ("/snt:issue ABC-123", "Issue ABC-123"),
+        ("/deploy the staging box", "the staging box"),
+        ("/deploy\nthe staging box", "the staging box"),
+        ("/Users/me/notes.txt is broken", "/Users/me/notes.txt is broken"),
+        ("/ is the root", "/ is the root"),
+        ("/-- what", "/-- what"),
+        ("/tmp is filling up the disk", "/tmp is filling up the disk"),
+        ("/etc", "/etc"),
+    ])
+    func placeholderOfASlashCommandIsNeverRaw(prompt: String, name: String) {
+        #expect(NameNormalizer.placeholderName(prompt: prompt, match: nil) == name)
+    }
+
     @Test func placeholderWithNothingUsableFallsBack() {
         #expect(NameNormalizer.placeholderName(prompt: "  ", match: nil) == "New Session")
         #expect(NameNormalizer.placeholderBranchSlug(prompt: "  ", match: nil) == "new-session")

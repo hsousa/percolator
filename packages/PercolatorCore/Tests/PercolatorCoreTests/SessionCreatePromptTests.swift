@@ -234,7 +234,7 @@ actor RecordingNamer: SessionNaming {
 
     /// `references: []` turns the built-in one off.
     @Test(.timeLimit(.minutes(1)))
-    func aSlashCommandWithoutAReferenceIsNamedFromTheExcerpt() async throws {
+    func aSlashCommandWithoutAReferenceIsNamedInWords() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         try writeLocalConfig(#"{"sessions": {"autoName": {"references": []}}}"#, in: f)
@@ -243,7 +243,7 @@ actor RecordingNamer: SessionNaming {
         try f.fake.enqueue(FakeLine.textTurn(reply: "On it"))
 
         let created = try await create(f, project, prompt: "/ptr:issue 209")
-        #expect(created.session.name == PromptExcerpt.make("/ptr:issue 209"))
+        #expect(created.session.name == "Issue 209")
         #expect(branchOf(created.session) == "ptr-issue-209")
         #expect(await namer.calls.first?.match == nil)
         try await finishTurn(f, created.session, prompt: "/ptr:issue 209")

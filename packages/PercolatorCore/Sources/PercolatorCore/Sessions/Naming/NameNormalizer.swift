@@ -104,10 +104,11 @@ enum NameNormalizer {
         text.replacing(/[ \t]*\[(?:Image|File) #\d+\]/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The session's name before the one-shot answers: the prompt excerpt, or with a reference the excerpt of what is
-    /// left plus ` (label)`; a reference with nothing else is `Issue #209` (`label` alone when it has no `#`).
+    /// The session's name before the one-shot answers: the prompt excerpt (a slash command in words, `commandName`), or
+    /// with a reference the excerpt of what is left plus ` (label)`; a reference with nothing else is `Issue #209`
+    /// (`label` alone when it has no `#`).
     static func placeholderName(prompt: String, match: ReferenceMatch?) -> String {
-        guard let match else { return PromptExcerpt.make(withoutAttachmentTokens(prompt)) }
+        guard let match else { return commandName(prompt) ?? PromptExcerpt.make(withoutAttachmentTokens(prompt)) }
         let rest = placeholderRest(prompt: prompt, match: match)
         if rest.isEmpty { return match.label.hasPrefix("#") ? "Issue \(match.label)" : match.label }
         return "\(PromptExcerpt.make(rest)) (\(match.label))"
@@ -183,6 +184,34 @@ enum NameNormalizer {
         let match = ReferenceMatcher.match(text, references: ResolvedAutoName.builtInReferences)
         guard let instructions = commandInstructions(prompt: text, match: match), !instructions.isEmpty else { return text }
         return text.split(maxSplits: 2, whereSeparator: \.isWhitespace).prefix(2).joined(separator: " ")
+    }
+
+    /// Top-level folders: `/tmp is full` talks about a path, not a command.
+    private static let rootFolders: Set<String> = [
+        "Applications", "Library", "System", "Users", "Volumes", "bin", "dev", "etc", "home", "opt", "private", "sbin", "tmp", "usr", "var",
+    ]
+
+    /// The slash command a prompt starts with, without its `/`, and what follows it. Nil for anything else, a path
+    /// (`/Users/me/x`, `/tmp`) included.
+    static func slashCommand(_ prompt: String) -> (name: String, arguments: String)? {
+        let text = withoutAttachmentTokens(prompt)
+        guard text.hasPrefix("/") else { return nil }
+        let rest = text.dropFirst()
+        let name = rest.prefix { !$0.isWhitespace }
+        guard name.contains(where: \.isLetter), !rootFolders.contains(String(name)),
+              name.allSatisfy({ $0.isLetter || $0.isNumber || "-_:.".contains($0) }) else { return nil }
+        return (String(name), rest.dropFirst(name.count).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// A slash-command prompt as a name (#1344: never the raw `/…`): the command in words without its namespace
+    /// (`/ptr:release-note` is `Release Note`), followed by an issue-like argument; words after the command name the
+    /// session by themselves. Nil when the prompt is no command.
+    private static func commandName(_ prompt: String) -> String? {
+        guard let command = slashCommand(prompt) else { return nil }
+        guard isBareReference(command.arguments) else { return PromptExcerpt.make(command.arguments) }
+        let own = command.name.split(separator: ":").last ?? ""
+        let words = own.split(whereSeparator: { "-_.".contains($0) }).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return PromptExcerpt.make((words + [command.arguments]).joined(separator: " "))
     }
 
     /// `text` without a leading slash command (`/ptr:issue rest` is `rest`; the command alone is empty).

@@ -309,7 +309,7 @@ import Testing
         await manager.setBeforeRetitleArmForTesting {
             await manager.turnSettled(agent, session: session.id, succeeded: true)
         }
-        await r.namer.start(session: session.id, prompt: "/ptr:done", match: nil, renameBranch: false)
+        await r.namer.start(session: session.id, prompt: "/snt:issue ABC-123", match: nil, renameBranch: false)
         #expect(try await waitFor { try await r.stored(session.id).name == "Fix It" })
         await r.namer.waitForIdle()
         #expect(await r.generator.calls.count == 1)
@@ -486,7 +486,6 @@ import Testing
     /// generic name, #582) and is armed; the first turn then names it from the reply, with the built-in issue reference's
     /// label and branch prefix when it holds an issue number (the one-shot is told the reference's label, not nothing).
     @Test(.timeLimit(.minutes(1)), arguments: [
-        ("/ptr:done", nil),
         ("/ptr:issue 217", "217"),
         ("/snt:issue ABC-123", nil),
         ("/snt:issue #217", "217"),
@@ -513,6 +512,99 @@ import Testing
         #expect(stored.retitle == nil)
     }
 
+    // MARK: A command without arguments (#1344)
+
+    /// The command is the work: it is titled at create from what it says about itself, so a long first turn never leaves
+    /// the raw command up. The branch waits for the re-title, which can still replace the title.
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandWithoutArgumentsIsTitledAtCreateAndStillRetitled() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Ship TestFlight Build", branch: "ship-testflight-build"))
+        defer { r.f.temp.remove() }
+        await r.f.store.mergeSlashCommandDetails(
+            provider: .claude, [SlashCommandDetail(name: "snt:testflight", description: "Upload a build to TestFlight >>> now")])
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/snt:testflight", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        let named = try await r.stored(session.id)
+        let task = try #require(await r.generator.calls.first?.task)
+        #expect(task.contains("/snt:testflight"))
+        // The description is outside text: fenced, its own fence markers defused.
+        #expect(task.contains("<<<\nUpload a build to TestFlight > > > now\n>>>"))
+        #expect(named.name == "Ship TestFlight Build")
+        #expect(Self.branchOf(named) == "placeholder")
+        #expect(named.namePending == nil)
+        #expect(named.retitle == Retitle(turnsLeft: 3, renameBranch: true, prompt: "/snt:testflight"))
+
+        await r.generator.release(with: GeneratedName(title: "Release Version 26.11", branch: "release-26-11"))
+        try await r.turnEnds(named, reply: Self.reply)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "Release Version 26.11")
+        #expect(Self.branchOf(stored) == "release-26-11")
+        #expect(stored.retitle == nil)
+    }
+
+    /// A title made from the command can already be right: a re-title repeating it is accepted, so the branch is still
+    /// named and the marker cleared.
+    @Test(.timeLimit(.minutes(1)))
+    func aRetitleKeepingTheCommandsTitleStillNamesTheBranch() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Ship TestFlight Build", branch: "ship-testflight-build"))
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/snt:testflight", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        try await r.turnEnds(try await r.stored(session.id), reply: Self.reply)
+        #expect(await r.generator.calls.last?.task.contains("keep it unchanged if it is accurate") == true)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "Ship TestFlight Build")
+        #expect(Self.branchOf(stored) == "ship-testflight-build")
+        #expect(stored.retitle == nil)
+    }
+
+    /// The last re-title fails: the title made from the command is better than one made from the branch, so it stays.
+    @Test(.timeLimit(.minutes(1)))
+    func aFailedLastRetitleKeepsTheCommandsTitle() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Ship TestFlight Build", branch: "ship-testflight-build"))
+        defer { r.f.temp.remove() }
+        try r.writeGlobalAutoName(#""retitleTurns": 1"#)
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/snt:testflight", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        // An empty title is no answer.
+        await r.generator.release(with: GeneratedName(title: "", branch: ""))
+        try await r.turnEnds(try await r.stored(session.id), reply: Self.reply)
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "Ship TestFlight Build")
+        #expect(stored.retitle == nil)
+    }
+
+    /// No description known (a command the host never listed): the command's name is all there is to title from.
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandWithoutADescriptionIsTitledFromItsName() async throws {
+        let r = try await Rig(reply: GeneratedName(title: "Run TestFlight", branch: "run-testflight"))
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/snt:testflight", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        let task = try #require(await r.generator.calls.first?.task)
+        #expect(task.contains("/snt:testflight"))
+        #expect(!task.contains("<<<"))
+        #expect(try await r.stored(session.id).name == "Run TestFlight")
+    }
+
+    /// No model answers: the placeholder (the command in words) stays, and the re-title is still armed.
+    @Test(.timeLimit(.minutes(1)))
+    func aCommandNoModelTitlesKeepsItsPlaceholderAndIsStillArmed() async throws {
+        let r = try await Rig(reply: nil)
+        defer { r.f.temp.remove() }
+        let session = try await r.pendingSession()
+        await r.namer.start(session: session.id, prompt: "/snt:testflight", match: nil, renameBranch: true)
+        await r.namer.waitForIdle()
+        let stored = try await r.stored(session.id)
+        #expect(stored.name == "placeholder")
+        #expect(stored.namePending == nil)
+        #expect(stored.retitle?.turnsLeft == 3)
+    }
+
     /// With the re-title off nothing would ever name it again: the create-time name is still asked for.
     @Test(.timeLimit(.minutes(1)))
     func aBareCommandIsNamedAtCreateWhenTheRetitleIsOff() async throws {
@@ -522,9 +614,12 @@ import Testing
         let session = try await r.pendingSession()
         await r.namer.start(session: session.id, prompt: "/ptr:done", match: nil, renameBranch: true)
         await r.namer.waitForIdle()
-        #expect(await r.generator.calls.map(\.task) == ["/ptr:done"])
+        #expect(await r.generator.calls.count == 1)
+        #expect(await r.generator.calls.first?.task.contains("/ptr:done") == true)
         let stored = try await r.stored(session.id)
         #expect(stored.name == "Fix It")
+        // Nothing will re-title it, so the branch is named now.
+        #expect(Self.branchOf(stored) == "fix-it")
         #expect(stored.retitle == nil)
     }
 

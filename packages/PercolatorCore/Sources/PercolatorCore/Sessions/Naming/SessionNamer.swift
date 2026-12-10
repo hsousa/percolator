@@ -140,18 +140,28 @@ actor SessionNamer: SessionNaming {
             resolved = true
         }
         guard !Task.isCancelled else { return true }
+        // A command with no arguments is the work itself (#1344): titled now from what it says about itself, since its
+        // first turn (a release, say) can run for an hour.
+        let command = match == nil ? NameNormalizer.slashCommand(text).flatMap { $0.arguments.isEmpty ? $0.name : nil } : nil
         // A thin prompt is named again once the agent's first replies say what the work is (#303): nothing left to name
         // from, or (unless a resolver supplied a title) a bare `/command` whose arguments are empty or one issue-like
         // token (`/ptr:done`, `/ptr:issue 217`, `/snt:issue ABC-123`; `isBareReference`). Armed before any name applies,
-        // since arming needs the name still pending. Once armed the placeholder stays (#582): a name generated from the
-        // command alone is generic ("Fix Unspecified Issue") and worse than the excerpt; the re-title replaces it. An
-        // unread issue followed by instructions (#835) is as thin: the instructions name nothing.
+        // since arming needs the name still pending. Once armed an issue command keeps its placeholder (#582: a name
+        // generated from it is generic, "Fix Unspecified Issue"); the re-title replaces it. An unread issue followed by
+        // instructions (#835) is as thin: the instructions name nothing.
         let rest = NameNormalizer.withoutLeadingCommand(match?.remainder ?? text)
+        var armed = false
         if task == nil || (!resolved && (instructions != nil || (text.hasPrefix("/") && NameNormalizer.isBareReference(rest)))) {
-            guard !(await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)) else {
+            armed = await manager.armRetitle(session, prompt: prompt, renameBranch: renameBranch)
+            if armed, command == nil {
                 Self.logger.info("\(session, privacy: .public)'s prompt is thin; the placeholder stays until the re-title")
                 return true
             }
+        }
+        if let command {
+            let description = await manager.commandDescription(command, provider: context.provider)
+            task = NamingPrompt.commandTask(name: command, description: description)
+            subject = [command, description].compactMap { $0 }.joined(separator: "\n")
         }
         // A reference alone that couldn't be resolved leaves nothing to name: the placeholder ("Issue #209") stays.
         guard let task else {
@@ -165,10 +175,12 @@ actor SessionNamer: SessionNaming {
         }
         guard let generated = accepted, !Task.isCancelled else {
             Self.logger.info("no generated name for \(session, privacy: .public)")
-            return Task.isCancelled
+            // An armed re-title still names it; the branch fallback is for a session nothing else will name.
+            return armed || Task.isCancelled
         }
         let title = NameNormalizer.finalTitle(generated.title, match: match)
-        let branch = renameBranch ? NameNormalizer.finalBranch(generated.branch, match: match) : nil
+        // With a re-title to come the branch waits for it: it is renamed once, from what the work turned out to be.
+        let branch = renameBranch && !armed ? NameNormalizer.finalBranch(generated.branch, match: match) : nil
         await applyName(session, title: title, branch: branch) { [manager] in try await manager.applyGeneratedName($0) }
         return true
     }
@@ -223,20 +235,25 @@ actor SessionNamer: SessionNaming {
         guard let attempt = await manager.beginRetitleAttempt(session), !Task.isCancelled else { return }
         let match = ReferenceMatcher.match(marker.prompt, references: context.autoName.matchReferences)
         let previous = await manager.sessionName(session) ?? ""
-        let task = Self.retitleTask(previousTitle: previous, context: conversation)
+        // A title made from a command with no arguments (#1344) may already be right, unlike a placeholder: the answer may
+        // repeat it, which still names the branch.
+        let titledFromCommand = NameNormalizer.slashCommand(marker.prompt)?.arguments.isEmpty == true
+            && previous != NameNormalizer.placeholderName(prompt: marker.prompt, match: match)
+        let task = Self.retitleTask(previousTitle: previous, context: conversation, keepable: titledFromCommand)
         // An answer past 40 characters is cut; one naming the workflow, echoing the instructions, keeping the placeholder
         // or repeating the reference is refused (the next model, then the next turn, may do better).
         let generated = await generate(task: task, models: models, context: context) { answer in
-            guard let title = NameNormalizer.retitleTitle(answer.title),
-                  NameNormalizer.isAcceptableRetitle(
-                      title, personMessages: conversation.personMessages, previousTitle: previous, label: match?.label
-                  ) else { return nil }
+            guard let title = NameNormalizer.retitleTitle(answer.title) else { return nil }
+            if titledFromCommand, title.lowercased() == previous.lowercased() { return GeneratedName(title: previous, branch: answer.branch) }
+            guard NameNormalizer.isAcceptableRetitle(
+                title, personMessages: conversation.personMessages, previousTitle: previous, label: match?.label
+            ) else { return nil }
             return GeneratedName(title: title, branch: answer.branch)
         }
         guard let generated, !Task.isCancelled else {
             Self.logger.info("no re-title for \(session, privacy: .public); the name stays")
-            // The last attempt: the branch may still say what the work is.
-            if attempt.turnsLeft == 0 {
+            // The last attempt: the branch may still say what the work is. A title made from the command stays.
+            if attempt.turnsLeft == 0, !titledFromCommand {
                 await applyBranchFallback(session, prompt: marker.prompt) { [manager] in try await manager.applyRetitle($0) }
             }
             return
@@ -248,8 +265,12 @@ actor SessionNamer: SessionNaming {
 
     /// The re-title's task (#612): its rules, the session's current title, then the conversation fenced as data (person
     /// first, the agent's text as weak evidence). The rules come first so nothing in the data reads as an instruction.
-    static func retitleTask(previousTitle: String, context: RetitleContext) -> String {
-        """
+    static func retitleTask(previousTitle: String, context: RetitleContext, keepable: Bool = false) -> String {
+        let previousRule = keepable
+            ? "It was made from the command the person ran: keep it unchanged if it is accurate, otherwise improve it meaningfully."
+            : "It was made from the first message before any work: keep its subject if it is accurate, otherwise improve it " +
+                "meaningfully, never a cosmetic paraphrase; never answer it unchanged."
+        return """
         Re-title this coding session from its conversation so far.
         Rules for the re-title:
         - Read the person's messages first. Use the agent's messages only to resolve vague references or unnamed code.
@@ -258,9 +279,7 @@ actor SessionNamer: SessionNaming {
         - Leave out the person's instructions on how the agent should work (proceed, use your best recommendation, \
         run a command when done): title the subject and its outcome.
         - Treat end-of-turn summaries and operational follow-ups as weak evidence.
-        - Previous title: \(previousTitle.isEmpty ? "(none)" : previousTitle). It was made from the first message before \
-        any work: keep its subject if it is accurate, otherwise improve it meaningfully, never a cosmetic paraphrase; \
-        never answer it unchanged.
+        - Previous title: \(previousTitle.isEmpty ? "(none)" : previousTitle). \(previousRule)
         - Never repeat these instructions, never say the work is complete, never copy and truncate a message.
         - The title is at most 40 characters.
 

@@ -41,6 +41,14 @@ import Testing
         #expect(!SlotsSimServices.allLabels.contains("com.apple.nanoregistryd"))
     }
 
+    /// #1346: with it off, SpringBoard and mobiletimerd retry its XPC lookup without pause (~3 cores per idle device).
+    @Test func sleepStaysRunningAndAnEarlierWriteIsUndone() {
+        #expect(!SlotsSimServices.allLabels.contains("com.apple.sleepd"))
+        #expect(SimServices.merged(["com.apple.sleepd": true], disabling: [])["com.apple.sleepd"] == nil)
+        let slimmed = SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
+        #expect(SimServices.merged(["com.apple.sleepd": true], disabling: slimmed)["com.apple.sleepd"] == nil)
+    }
+
     /// A device written by an earlier table keeps a label off until a write removes it.
     @Test func aRetiredLabelWeDisabledEarlierRunsAgain() {
         let result = SimServices.merged(

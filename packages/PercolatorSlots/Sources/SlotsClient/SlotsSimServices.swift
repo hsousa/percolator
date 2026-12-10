@@ -51,7 +51,7 @@ public enum SlotsSimServices {
 
     /// Labels an earlier table disabled that must now run: a device written then keeps them off until a write removes them
     /// (`SimServices.merged`). A label leaves the table only by moving here.
-    public static let retiredLabels: Set<String> = ["com.apple.nanoregistryd"]
+    public static let retiredLabels: Set<String> = ["com.apple.nanoregistryd", "com.apple.sleepd"]
 
     /// Every label the table knows.
     public static var allLabels: Set<String> { Set(table.flatMap { $0.labels + $0.subgroups.flatMap(\.labels) }) }
@@ -183,7 +183,8 @@ public enum SlotsSimServices {
             memoryMB: nil, keptByDefault: false,
             labels: [
                 "com.apple.healthd", "com.apple.healthappd", "com.apple.healthcontentd", "com.apple.healtheventsd",
-                "com.apple.healthrecordsd", "com.apple.sleepd", "com.apple.sensorkitd",
+                // Never "com.apple.sleepd": SpringBoard and mobiletimerd retry its lookup without pause (#1346).
+                "com.apple.healthrecordsd", "com.apple.sensorkitd",
             ],
             subgroups: [
                 Subgroup(id: "health.home", name: "Home", effect: "HomeKit requests fail.", labels: ["com.apple.homed", "com.apple.homeeventsd"]),

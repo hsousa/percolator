@@ -79,4 +79,11 @@ import Testing
         let second = TranscriptRow.queued(QueuedPrompt(id: "b", text: "two", queuedAt: .now), paused: false)
         #expect(TranscriptGap.between(first, second) == MessageActions.stripHeight + TranscriptGap.related)
     }
+
+    /// Last, its strip keeps clear of the composer; any other last row keeps `bottom`.
+    @Test func aLastQueuedMessageHasSpaceUnderTheStrip() {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "a", text: "one", queuedAt: .now), paused: false)
+        #expect(TranscriptGap.below(last: queued) == MessageActions.stripHeight + TranscriptGap.related)
+        #expect(TranscriptGap.below(last: Self.reply) == TranscriptGap.bottom)
+    }
 }

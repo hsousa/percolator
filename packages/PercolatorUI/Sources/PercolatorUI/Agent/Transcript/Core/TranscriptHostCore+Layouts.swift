@@ -82,14 +82,14 @@ extension TranscriptHostCore {
     }
 
     /// The space at the bottom of row `index`, under its content (#1338): `TranscriptGap` between it and the row below;
-    /// the last row's is `TranscriptGap.bottom`. A row owns the gap under it: its message strip, its hover and its
+    /// the last row's is `TranscriptGap.below(last:)`. A row owns the gap under it: its message strip, its hover and its
     /// accessibility elements stay inside its own cell. Other items have none.
     func gap(belowItem index: Int) -> Double { Self.gap(belowItem: index, in: items) }
 
     /// `gap(belowItem:)` in `items` (the items before a change too).
     static func gap(belowItem index: Int, in items: [TranscriptItem]) -> Double {
         guard items.indices.contains(index), case .row(let row) = items[index] else { return 0 }
-        guard index + 1 < items.count, case .row(let below) = items[index + 1] else { return TranscriptGap.bottom }
+        guard index + 1 < items.count, case .row(let below) = items[index + 1] else { return TranscriptGap.below(last: row) }
         return TranscriptGap.between(row, below)
     }
 

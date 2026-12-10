@@ -1,7 +1,7 @@
 import Foundation
 
 /// The space between transcript rows (#1338): the ONE spacing rule of both apps. Rows carry no vertical insets; the host
-/// gives each row the gap `between(it, the row below)` under its content (the last row `bottom`), the first row `top`
+/// gives each row the gap `between(it, the row below)` under its content (the last row `below(last:)`), the first row `top`
 /// under the top edge. A row owns the gap under it: a message's action strip lies there (never reserved), so every gap
 /// under a prompt or reply, and `bottom`, is at least `MessageActions.stripHeight`. Inside a tool group or a subagent
 /// every row counts as work: `work` apart.
@@ -51,13 +51,19 @@ enum TranscriptGap {
         }
     }
 
-    /// Under a queued prompt with another waiting message below: its strip always shows (Send now), so the strip alone
-    /// would touch the next bubble.
+    /// Under a queued prompt with another waiting message below, or last: its strip always shows (Send now), so the strip
+    /// alone would touch the next bubble or the composer.
     static let queued = message + related
 
     static func between(_ above: TranscriptRow, _ below: TranscriptRow) -> Double {
         if case .queued = above, kind(of: below) == .prompt { return queued }
         return between(kind(of: above), kind(of: below))
+    }
+
+    /// Under the last row.
+    static func below(last row: TranscriptRow) -> Double {
+        if case .queued = row { return queued }
+        return bottom
     }
 
     /// A row's content in its item's rect (`row`, top-down, its gap at the bottom).

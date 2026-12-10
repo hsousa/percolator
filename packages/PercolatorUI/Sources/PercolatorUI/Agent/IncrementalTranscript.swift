@@ -343,8 +343,8 @@ public final class IncrementalTranscript {
         for offset in itemCount ..< items.count {
             guard register(offset, in: items) else { return nil }
             dirty.insert(itemOwner[offset])
-            // A turn's end that hit a limit may hide the reply before it (`TranscriptBuilder.hidesLimitReply`).
-            if case .turnResult = items[offset], offset > 0, TranscriptBuilder.hidesLimitReply(at: offset - 1, in: items) {
+            // A failed turn's end may hide the reply before it (`TranscriptBuilder.hidesErrorReply`).
+            if case .turnResult = items[offset], offset > 0, TranscriptBuilder.hidesErrorReply(at: offset - 1, in: items) {
                 dirty.insert(itemOwner[offset - 1])
             }
         }

@@ -138,8 +138,12 @@ import Testing
         let user = ConversationItem.user(UserMessage(id: "u1", text: "one", parentToolUseID: nil))
         // Different text.
         #expect(Self.texts([user, Self.reply("Something else"), .turnResult(Self.limited("You've hit your limit"))]) == ["Something else"])
-        // Same text, but the turn didn't hit a limit (an older daemon, another provider).
-        #expect(Self.texts([user, Self.reply("Boom"), Self.failed("Boom")]) == ["Boom"])
+        // Same text, but the turn succeeded.
+        let succeeded = TurnResult(isError: false, subtype: "success", text: "Done", durationMs: nil, costUSD: nil)
+        #expect(Self.texts([user, Self.reply("Done"), .turnResult(succeeded)]) == ["Done"])
+        // An interrupted turn's footer says "Interrupted", not the text.
+        let interrupted = TurnResult(isError: true, subtype: "error_during_execution", text: "Half", durationMs: nil, costUSD: nil)
+        #expect(Self.texts([user, Self.reply("Half"), .turnResult(interrupted)]) == ["Half"])
         // Not the turn's last item.
         let notLast: [ConversationItem] = [user, Self.reply("Limit"), .notice(AgentNotice(level: .info, text: "n")), .turnResult(Self.limited("Limit"))]
         #expect(Self.texts(notLast) == ["Limit"])
@@ -148,6 +152,15 @@ import Testing
         #expect(Self.texts([user, mixed, .turnResult(Self.limited("Limit"))]) == ["Before"])
         // No text to compare: nothing is hidden.
         #expect(Self.texts([user, Self.reply(""), .turnResult(Self.limited(""))]) == [""])
+    }
+
+    @Test func theReplyRepeatingAFailureIsHiddenAndTheFooterSaysIt() {
+        let error = "Failed to authenticate: this login reached its time limit"
+        let items: [ConversationItem] = [
+            .user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), Self.reply(error), Self.failed(error),
+        ]
+        #expect(Self.texts(items) == [])
+        #expect(Self.footers(items, AgentActivity()) == [error])
     }
 
     static func footers(_ items: [ConversationItem], _ activity: AgentActivity) -> [String] {

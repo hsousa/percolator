@@ -20,14 +20,18 @@ enum TurnFooterText {
         result.isError && result.hitLimit != true
     }
 
+    /// Claude reports a user interrupt as an execution error, Codex as an `interrupted` turn.
+    static func isInterrupt(_ result: TurnResult) -> Bool {
+        ["error_during_execution", "interrupted"].contains(result.subtype)
+    }
+
     /// `Worked for 4m 12s · 9:47 · $0.03`: the clock time (with the date when `at` isn't today) only when known.
     /// A turn that hit a usage limit (only shown once it cleared) says "Limit reset", never the provider's raw text.
     static func text(for result: TurnResult, showsCost: Bool = true, at: Date? = nil,
                      now: Date = .now, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         if result.hitLimit == true { return String(localized: "Limit reset", bundle: #bundle) }
         if result.isError {
-            // Claude reports a user interrupt as an execution error, Codex as an `interrupted` turn.
-            return ["error_during_execution", "interrupted"].contains(result.subtype)
+            return isInterrupt(result)
                 ? String(localized: "Interrupted", bundle: #bundle)
                 : (result.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
                     ?? String(localized: "Failed", bundle: #bundle))

@@ -9,7 +9,7 @@ public enum TranscriptBuilder {
     /// Item rows are keyed by absolute index (`Conversation.baseIndex` + offset), so prepending an older page keeps every row's id.
     /// An idle agent's usage limit still in force at `now` takes the latest turn's error result's footer away (the
     /// limit banner speaks for it, #1079; the daemon clears the limit when the next turn starts), never an older one's.
-    /// A turn's last reply repeating the limit it ended on (`hidesLimitReply`) gets no row.
+    /// A turn's last reply repeating the error it ended on (`hidesErrorReply`) gets no row.
     /// `markingForkPoints` marks each finished turn's last reply (`markingForkPoints(_:isTurnActive:)`); the agent surface
     /// passes true.
     /// `showingActivity` ends a working turn's rows with the live `.activity` row (#579), before the queued prompts;
@@ -294,20 +294,23 @@ public enum TranscriptBuilder {
         return last
     }
 
-    /// Whether the top-level reply at `offset` ends on the usage limit text of the turn it ends (#1079): its last
-    /// block is text equal to the result's (`hitLimit`), the result the very next item. That block gets no row; the
-    /// banner, then "Limit reset", says it. Compared, never parsed: the UI doesn't know a provider's wording.
-    static func hidesLimitReply(at offset: Int, in items: [ConversationItem]) -> Bool {
+    /// Whether the top-level reply at `offset` ends on the error text of the turn it ends (a usage limit #1079, a
+    /// failed sign-in): its last block is text equal to the failed result's, the result the very next item. That block
+    /// gets no row; the turn's footer says it, or for a limit the banner, then "Limit reset". An interrupted turn's
+    /// footer doesn't repeat its text, so its reply stays. Compared, never parsed: the UI doesn't know a provider's
+    /// wording.
+    static func hidesErrorReply(at offset: Int, in items: [ConversationItem]) -> Bool {
         guard offset + 1 < items.count, case .assistant(let message) = items[offset], message.parentToolUseID == nil,
               case .text(let text)? = message.blocks.last,
-              case .turnResult(let result) = items[offset + 1], result.hitLimit == true
+              case .turnResult(let result) = items[offset + 1], result.isError,
+              result.hitLimit == true || !TurnFooterText.isInterrupt(result)
         else { return false }
-        let reply = limitTextKey(text)
-        return !reply.isEmpty && reply == limitTextKey(result.text ?? "")
+        let reply = errorTextKey(text)
+        return !reply.isEmpty && reply == errorTextKey(result.text ?? "")
     }
 
     /// Trimmed, curly apostrophes straightened: Claude's reply says "You’ve", its result "You've".
-    private static func limitTextKey(_ text: String) -> String {
+    private static func errorTextKey(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines).replacing("\u{2019}", with: "'").replacing("\u{2018}", with: "'")
     }
 
@@ -345,7 +348,7 @@ public enum TranscriptBuilder {
                 if message.parentToolUseID == nil, message.isInterruptMarker { continue }
                 rows.append(.prompt(trimmed(message)))
             case .assistant(let message):
-                let hidden = hidesLimitReply(at: offset, in: context.items) ? message.blocks.count - 1 : nil
+                let hidden = hidesErrorReply(at: offset, in: context.items) ? message.blocks.count - 1 : nil
                 for (index, block) in message.blocks.enumerated() where index != hidden {
                     let id = "\(message.id)#\(index)"
                     let streaming = context.streamingOffset == offset && index == message.blocks.count - 1

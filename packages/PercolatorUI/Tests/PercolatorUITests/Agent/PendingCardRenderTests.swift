@@ -55,6 +55,21 @@ import Testing
         #expect(Self.height(Self.card(draft, bindsShortcuts: false)) > 200)
     }
 
+    /// A footer too narrow for its keys drops them: no title breaks onto a second line.
+    @Test func aNarrowFooterKeepsItsButtonsOnOneLine() {
+        let footer = PendingCardFooter {
+            EmptyView()
+        } trailing: {
+            Button {} label: { PendingCardButtonLabel(title: Text(verbatim: "Skip")) }.buttonStyle(PendingCardButtonStyle())
+            Button {} label: { PendingCardButtonLabel(title: Text(verbatim: "Next"), keys: ["⌘", "↩"], onAccent: true) }
+                .buttonStyle(PendingCardButtonStyle(prominent: true))
+        }
+        func height(_ width: Double) -> Double {
+            Double(NSHostingController(rootView: footer.frame(width: width)).sizeThatFits(in: CGSize(width: width, height: 1_000)).height)
+        }
+        #expect(abs(height(170) - height(Self.width)) < 1)
+    }
+
     static func record(result: ToolResult?) throws -> (ToolRow, QuestionRecord) {
         let tool = ToolRow(id: "k", name: AnsweredQuestions.toolName, input: CardRowLayoutTests.input, result: result, children: [])
         return (tool, try #require(QuestionRecord.make(for: tool)))

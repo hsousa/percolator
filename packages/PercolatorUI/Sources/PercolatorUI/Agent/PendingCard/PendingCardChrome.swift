@@ -120,13 +120,15 @@ struct PendingCardButtonLabel: View {
     let title: Text
     var keys: [String] = []
     var onAccent = false
+    @Environment(\.pendingCardHidesKeys) private var hidesKeys
 
     var body: some View {
         ZStack {
             HStack(spacing: Spacing.s) {
-                title
+                // Never broken mid-word: a narrow footer drops the keys instead.
+                title.lineLimit(1).fixedSize()
                 #if os(macOS)
-                if !keys.isEmpty {
+                if !keys.isEmpty && !hidesKeys {
                     HStack(spacing: 2) { ForEach(keys, id: \.self) { Keycap(key: $0, onAccent: onAccent) } }
                 }
                 #endif
@@ -139,7 +141,13 @@ struct PendingCardButtonLabel: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Set by a footer too narrow for its buttons with their keys.
+    @Entry var pendingCardHidesKeys = false
+}
+
 /// The footer: a leading slot (a link, a destructive button), then the secondary and primary buttons trailing.
+/// Too narrow for that: the buttons lose their key hints (the shortcuts still work).
 struct PendingCardFooter<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
@@ -147,14 +155,21 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             PendingCardHairline()
-            HStack(spacing: 10) {
-                leading
-                Spacer(minLength: Spacing.s)
-                trailing
+            ViewThatFits(in: .horizontal) {
+                row
+                row.environment(\.pendingCardHidesKeys, true)
             }
             .padding(.leading, PendingCardStyle.horizontalPadding)
             .padding(.trailing, 14)
             .padding(.vertical, 12)
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 10) {
+            leading
+            Spacer(minLength: Spacing.s)
+            trailing
         }
     }
 }

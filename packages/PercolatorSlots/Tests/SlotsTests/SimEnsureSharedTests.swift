@@ -17,7 +17,7 @@ import Testing
         return SimCatalog(devices: [], deviceTypes: types, runtimes: runtimes)
     }
 
-    @Test func theDefaultTypeIsTheLastIPhoneTheNewestIOSRuntimeSupports() {
+    @Test func theDefaultTypeIsTheHighestIPhoneTheNewestIOSRuntimeSupports() {
         let catalog = Self.catalog([
             Self.runtime("27.10", types: ["id.iPhone 16", "id.iPhone 17", "id.iPad Pro"]),
             Self.runtime("27.2", types: ["id.iPhone 18"]),
@@ -25,6 +25,33 @@ import Testing
             Self.runtime("30.0", platform: "tvOS", types: ["id.Apple TV", "id.iPhone 18"]),
         ])
         #expect(SimEnsure.defaultType(in: catalog) == "iPhone 17")
+    }
+
+    /// #1348: today's Xcode lists types newest first, and a foldable-only runtime is the newest iOS one.
+    @Test func theDefaultTypeIsTheNewestIPhoneProOnTheNewestGeneralRuntime() {
+        let names = ["iPhone 18 Pro", "iPhone 18 Pro Max", "iPhone Duo", "iPhone 17 Pro", "iPhone 17e", "iPhone Air", "iPhone 17", "iPhone 11"]
+        let types = names.map { SimCatalog.DeviceType(name: $0, identifier: "id.\($0)") }
+        let general = Self.runtime("27.0", types: names.filter { $0 != "iPhone Duo" }.map { "id.\($0)" })
+        let foldable = Self.runtime("27.1", types: ["id.iPhone Duo"])
+        let catalog = SimCatalog(devices: [], deviceTypes: types, runtimes: [general, foldable])
+        #expect(SimEnsure.defaultType(in: catalog) == "iPhone 18 Pro")
+        // A device runtime listing two unnumbered iPhones decides nothing either.
+        let foldables = Self.runtime("27.1", types: ["id.iPhone Duo", "id.iPhone Air"])
+        #expect(SimEnsure.defaultType(in: SimCatalog(devices: [], deviceTypes: types, runtimes: [general, foldables])) == "iPhone 18 Pro")
+        // Only the foldable runtime: its one iPhone.
+        #expect(SimEnsure.defaultType(in: SimCatalog(devices: [], deviceTypes: types, runtimes: [foldable])) == "iPhone Duo")
+        // No Pro: the highest model number, its plain one over a variant, whatever the order.
+        let plain = Self.runtime("27.0", types: ["id.iPhone 11", "id.iPhone Air", "id.iPhone 17e", "id.iPhone 17"])
+        #expect(SimEnsure.defaultType(in: SimCatalog(devices: [], deviceTypes: types, runtimes: [plain])) == "iPhone 17")
+    }
+
+    @Test func iPhoneModelNumbers() {
+        #expect(SimEnsure.iPhoneModel("iPhone 18 Pro", pro: true) == 18)
+        #expect(SimEnsure.iPhoneModel("iPhone 18 Pro Max", pro: true) == nil)
+        #expect(SimEnsure.iPhoneModel("iPhone 18 Pro Max", pro: false) == 18)
+        #expect(SimEnsure.iPhoneModel("iPhone Air", pro: false) == nil)
+        #expect(SimEnsure.iPhoneModel("iPhone SE (3rd generation)", pro: false) == nil)
+        #expect(SimEnsure.iPhoneModel("iPad Pro", pro: false) == nil)
     }
 
     @Test func noIOSRuntimeOrNoIPhoneHasNoDefaultType() {

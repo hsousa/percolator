@@ -206,9 +206,9 @@ import Testing
             == SimNamedPlan(name: Self.plain, plan: .create(typeID: Self.type17, runtimeID: "rt-26", runtimeName: "iOS 26.0")))
     }
 
-    @Test func theDefaultTypeIsTheNewestSupportedRuntimesLastIPhone() throws {
+    @Test func theDefaultTypeIsTheNewestSupportedRuntimesHighestIPhone() throws {
         #expect(SimEnsure.defaultType(in: try Self.catalog(), support: Self.xcode27) == "iPhone 17")
-        // 26.0 also runs the iPhone 15; 17 is still listed last.
+        // 26.0 also runs the iPhone 15; 17 is the higher model.
         #expect(SimEnsure.defaultType(in: try Self.catalog(), support: Self.xcode26) == "iPhone 17")
         #expect(SimEnsure.defaultType(in: try Self.catalog(), support: SimRuntimeSupport(maximum: ["iOS": [25]])) == nil)
     }

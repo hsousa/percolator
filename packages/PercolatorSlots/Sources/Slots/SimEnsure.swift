@@ -197,13 +197,36 @@ public enum SimEnsure {
         return try plain.get()
     }
 
-    /// The type an ensure without one gets: the last `iPhone…` device type (Apple lists newest last) the newest available
-    /// iOS runtime `support` runs supports.
+    /// The type an ensure without one gets (#1348): on the newest available iOS runtime `support` runs that supports a
+    /// numbered `iPhone N` (a runtime made for unnumbered devices, e.g. foldables, never decides while such one exists;
+    /// else the newest with any iPhone), the newest `iPhone N Pro`, else its iPhone with the highest model number. Ranked by
+    /// name, never by catalog order (`simctl` lists types newest first, test catalogs oldest first).
     public static func defaultType(in catalog: SimCatalog, support: SimRuntimeSupport = .any) -> String? {
-        let newest = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" && support.supports($0) }
-            .max { versionKey($0.version) < versionKey($1.version) }
-        let supported = Set(newest?.supportedDeviceTypes ?? [])
-        return catalog.deviceTypes.last { $0.name.hasPrefix("iPhone") && supported.contains($0.identifier) }?.name
+        let iPhones = catalog.deviceTypes.filter { $0.name.hasPrefix("iPhone") }
+        let runtimes = catalog.runtimes.filter { $0.isAvailable && $0.platform == "iOS" && support.supports($0) }
+            .map { runtime in (runtime, iPhones.filter { runtime.supportedDeviceTypes.contains($0.identifier) }) }
+            .filter { !$0.1.isEmpty }
+        let newest = { (runtimes: [(SimCatalog.Runtime, [SimCatalog.DeviceType])]) in
+            runtimes.max { versionKey($0.0.version) < versionKey($1.0.version) }
+        }
+        let general = runtimes.filter { $0.1.contains { iPhoneModel($0.name, pro: false) != nil } }
+        guard let (_, types) = newest(general) ?? newest(runtimes) else { return nil }
+        let pro = types.contains { iPhoneModel($0.name, pro: true) != nil }
+        // Model number, then the plain `iPhone N` over its variants (17e, 17 Plus).
+        let rank = { (name: String) -> (Int, Int) in
+            let model = iPhoneModel(name, pro: pro) ?? -1
+            return (model, name == "iPhone \(model)" ? 1 : 0)
+        }
+        return types.max { rank($0.name) < rank($1.name) }?.name
+    }
+
+    /// The model number of `iPhone N…` (`pro`: exactly `iPhone N Pro`); nil for a name without one (iPhone Air).
+    static func iPhoneModel(_ name: String, pro: Bool) -> Int? {
+        let rest = name.dropFirst("iPhone ".count)
+        let digits = rest.prefix { $0.isNumber }
+        guard name.hasPrefix("iPhone "), let model = Int(digits) else { return nil }
+        guard pro else { return model }
+        return rest.dropFirst(digits.count) == " Pro" ? model : nil
     }
 
     /// `unknownType`'s message naming the valid types: those an available iOS runtime `support` runs supports, by name,

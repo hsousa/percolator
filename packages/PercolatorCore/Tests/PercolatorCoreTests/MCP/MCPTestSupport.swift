@@ -83,6 +83,9 @@ actor FakeToolContext: ToolContext {
     func failReveal(with error: any Error) { revealFailure = error }
     func failNextApply(with error: any Error) { applyFailure = error }
     func failNextPreview(with error: any Error) { previewFailure = error }
+    /// Thrown by the next `closeTab` (after it is recorded).
+    private var closeFailure: (any Error)?
+    func failNextClose(with error: any Error) { closeFailure = error }
 
     /// Places `surfaces` in `region` (adding terminals/browser/simulator tabs to the session as needed).
     func place(_ surfaces: [Surface], in region: LayoutRegion, collapsed: Bool? = nil) throws {
@@ -128,11 +131,17 @@ actor FakeToolContext: ToolContext {
 
     func closeTab(_ surface: Surface, ops: [LayoutOp]) async throws {
         workspaceCalls.append(.closeTab(surface, ops))
+        if let once = closeFailure {
+            closeFailure = nil
+            throw once
+        }
         if let failure { throw failure }
         var layout = current.effectiveLayout
         for op in ops { layout = try LayoutEngine.apply(op, to: layout, in: current) }
         current.layout = layout
         if case .browser(let id) = surface { tabs.removeAll { $0.id == id } }
+        // The daemon drops a closed simulator tab's record.
+        if case .simulator(let id) = surface { current.simulatorTabs?.removeAll { $0.id == id } }
     }
 
     func reveal(_ surface: Surface) async throws {

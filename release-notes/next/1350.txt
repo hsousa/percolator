@@ -1,0 +1,1 @@
+NEW: When an agent shuts a simulator down, its tab closes too. (#1350)

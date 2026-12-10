@@ -563,7 +563,7 @@ public actor DaemonSession: ToolContext {
         return SimulatorOpened(device: device, tab: tab)
     }
 
-    /// Drops this connection's hold, then shuts the device down unless it already is. The tab stays.
+    /// Drops this connection's hold, then shuts the device down unless it already is. Tabs untouched: `simulator_close` closes them (#1350).
     public func closeSimulator(udid: String) async throws {
         _ = try await send(.simulatorDetach(params(udid)))
         holds[udid] = nil

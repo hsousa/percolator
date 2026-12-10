@@ -244,41 +244,75 @@ import PercolatorProtocol
         await harness.finish()
     }
 
-    // MARK: the tab a shutdown leaves open (#971)
+    // MARK: closing the device's tabs (#1350)
 
-    private static func tab(_ local: String, _ udid: String?) -> SimulatorTab {
-        SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: local), udid: udid)
+    private static func tab(_ local: String) -> Surface {
+        .simulator(SimulatorTabID(host: FakeToolContext.host, local: local))
     }
 
-    private static func close(tabs: [SimulatorTab]?, context: FakeToolContext? = nil) async throws -> (text: String?, isError: Bool?) {
+    /// `tabs` (surface, udid) placed in the side region, then `simulator_close` of AAAA-1.
+    private static func close(tabs: [(String, String?)], context: FakeToolContext? = nil) async throws -> (text: String?, isError: Bool?, context: FakeToolContext) {
         let context = if let context { context } else { await Self.context() }
+        try await context.place(tabs.map { Self.tab($0.0) }, in: .side)
         var session = try await context.session()
-        session.simulatorTabs = tabs
+        session.simulatorTabs = tabs.map { SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: $0.0), udid: $0.1) }
         await context.setSession(session)
         let harness = MCPHarness(context: context)
         let result = await harness.callTool(id: 1, "simulator_close", arguments: #"{"udid": "AAAA-1"}"#)
         await harness.finish()
-        return result
+        return (result.text, result.isError, context)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func closeNamesTheTabLeftOpen() async throws {
-        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1"), Self.tab("s2", "BBBB-2"), Self.tab("s3", nil)])
+    func closeClosesTheDevicesTabAndKeepsOthers() async throws {
+        let result = try await Self.close(tabs: [("s1", "AAAA-1"), ("s2", "BBBB-2"), ("s3", nil)])
         #expect(result.isError == false)
-        #expect(result.text == "Shut down AAAA-1. Its tab (simulator:s1) is still open: close it with workspace_close if the person asked to close the simulator or you're done with it.")
+        #expect(result.text == "Shut down AAAA-1. Closed its tab (simulator:s1).")
+        let layout = try await result.context.session().effectiveLayout
+        #expect(layout.region(of: Self.tab("s1")) == nil)
+        #expect(layout.region(of: Self.tab("s2")) == .side && layout.region(of: Self.tab("s3")) == .side)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func closeNamesEveryTabOfThatDevice() async throws {
-        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1"), Self.tab("s2", "AAAA-1")])
-        #expect(result.text == "Shut down AAAA-1. Its tabs (simulator:s1, simulator:s2) are still open: close them with workspace_close if the person asked to close the simulator or you're done with it.")
+    func closeClosesEveryTabOfThatDeviceAndCollapsesTheEmptiedRegion() async throws {
+        let result = try await Self.close(tabs: [("s1", "AAAA-1"), ("s2", "AAAA-1")])
+        #expect(result.text == "Shut down AAAA-1. Closed its tabs (simulator:s1, simulator:s2).")
+        let layout = try await result.context.session().effectiveLayout
+        #expect(layout.region(of: Self.tab("s1")) == nil && layout.region(of: Self.tab("s2")) == nil)
+        #expect(layout.isCollapsed(.side))
     }
 
     @Test(.timeLimit(.minutes(1)))
     func closeWithoutATabOfThatDeviceSaysOnlyThatItShutDown() async throws {
-        for tabs in [nil, [], [Self.tab("s2", "BBBB-2"), Self.tab("s3", nil)]] {
-            #expect(try await Self.close(tabs: tabs).text == "Shut down AAAA-1.")
+        for tabs: [(String, String?)] in [[], [("s2", "BBBB-2"), ("s3", nil)]] {
+            let result = try await Self.close(tabs: tabs)
+            #expect(result.text == "Shut down AAAA-1.")
+            #expect(await result.context.workspaceCalls.isEmpty)
         }
+    }
+
+    /// The device is already shut down: a tab that won't close is a note, never an error.
+    @Test(.timeLimit(.minutes(1)))
+    func aTabThatWontCloseIsANoteAndTheOthersStillClose() async throws {
+        let context = await Self.context()
+        await context.failNextClose(with: ToolError("layout refused"))
+        let result = try await Self.close(tabs: [("s1", "AAAA-1"), ("s2", "AAAA-1")], context: context)
+        #expect(result.isError == false)
+        #expect(result.text == "Shut down AAAA-1. Closed its tab (simulator:s2). Its tab (simulator:s1) stayed open (layout refused): close it with workspace_close.")
+    }
+
+    /// A udid typed in lowercase still finds the daemon's (uppercase) tab records.
+    @Test(.timeLimit(.minutes(1)))
+    func aLowercaseUDIDClosesTheTab() async throws {
+        let context = await Self.context()
+        try await context.place([Self.tab("s1")], in: .side)
+        var session = try await context.session()
+        session.simulatorTabs = [SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: "s1"), udid: "AAAA-1")]
+        await context.setSession(session)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_close", arguments: #"{"udid": "aaaa-1"}"#)
+        #expect(result.text == "Shut down AAAA-1. Closed its tab (simulator:s1).")
+        await harness.finish()
     }
 
     /// The device is already shut down: an unreadable session must not turn that into an error.
@@ -295,20 +329,20 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aFailedShutdownSaysNothingAboutTabs() async throws {
+    func aFailedShutdownClosesNoTab() async throws {
         let context = await Self.context()
         await context.failNextSimulatorCall(ToolError("shutdown refused"))
-        let result = try await Self.close(tabs: [Self.tab("s1", "AAAA-1")], context: context)
+        let result = try await Self.close(tabs: [("s1", "AAAA-1")], context: context)
         #expect(result.isError == true)
         #expect(result.text == "shutdown refused")
+        #expect(try await context.session().effectiveLayout.region(of: Self.tab("s1")) == .side)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func closeDescriptionSaysTheTabStaysAndPointsToWorkspaceClose() {
+    func closeDescriptionSaysItClosesTheTabs() {
         let text = SimulatorTools.close.description
-        #expect(text.contains("does not close its tab"))
-        #expect(text.contains("workspace_close"))
-        #expect(text.contains("usually means both"))
+        #expect(text.contains("close this session's tabs showing it"))
+        #expect(!text.contains("does not close its tab"))
     }
 
     // MARK: arguments

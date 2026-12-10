@@ -163,12 +163,12 @@ import Testing
             #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.count == 1)
 
             let closed = await harness.callTool(id: 3, "simulator_close", arguments: #"{"udid": "\#(Self.udid)"}"#)
-            #expect(closed.text == "Shut down \(Self.udid). Its tab (simulator:\(tab)) is still open: close it with workspace_close if the person asked to close the simulator or you're done with it.")
+            #expect(closed.text == "Shut down \(Self.udid). Closed its tab (simulator:\(tab)).")
             #expect(rig.simctl.calls.contains(["shutdown", Self.udid]))
             #expect(await rig.daemon.simulators.isAttached(Self.udid) == false)
             #expect(await session.heldSimulators().isEmpty)
-            // The tab stays.
-            #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.count == 1)
+            // #1350: its tab closes with it.
+            #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.isEmpty ?? true)
             await harness.finish()
         }
     }

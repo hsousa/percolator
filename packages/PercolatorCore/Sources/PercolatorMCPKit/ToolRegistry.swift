@@ -75,7 +75,7 @@ public protocol ToolContext: Sendable {
     func simulators() async throws -> [SimulatorDevice]
     /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab.
     func openSimulator(udid: String) async throws -> SimulatorOpened
-    /// Releases the hold and shuts the device down; the tab stays.
+    /// Releases the hold and shuts the device down; tabs untouched (`simulator_close` closes them).
     func closeSimulator(udid: String) async throws
     /// Whether the host's `xcslot.simIsolation` is on (omitted udids then resolve among the session's own simulators).
     func simulatorIsolation() async throws -> Bool

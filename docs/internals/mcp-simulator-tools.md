@@ -41,5 +41,5 @@ A udid the agent names is looked up AFTER the call succeeded (one `simulator.lis
 ## DaemonSession
 
 - `openSimulator`: boot unless Booted/Booting, poll every `bootPoll` 500 ms <= `bootWait` 45 s (under Codex's 60 s tool timeout, which ignores cancellation; an ensure before it spends from the same budget, `bootBudget`); `shutdownPolls` 2 consecutive Shutdown -> error; then hold + `simulator.openTab`.
-- `closeSimulator`: detach, drop hold, shutdown; tab untouched (#971: never auto-closed, no parameter; `simulator_close`'s answer names this device's open tabs and points to `workspace_close`, best effort from the session cache).
+- `closeSimulator`: detach, drop hold, shutdown. Then `simulator_close` (#1350, superseding #971) closes this session's tabs on the device, one `TabClose` per tab on the layout the previous close left, best effort: an unreadable session adds nothing, a failed close ends the answer with a note naming the tab left (never `isError`: the shutdown happened). Only this tool closes tabs: idle/over-cap shutdowns and the person's Shut Down keep them (shut-down placeholder).
 - Worst cases (no client-side timeout): `simulator_open` ~145 s (+ ~120 s when it ensures: lock 30 s, `simctl` 3 x 30 s), AX settings cold helper ~150 s, `simulator_fold` 41 s (`FoldOp.worstCase`) blocking the input lane.

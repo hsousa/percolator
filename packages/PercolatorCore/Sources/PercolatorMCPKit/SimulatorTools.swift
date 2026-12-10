@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorClient
 import PercolatorProtocol
 
 /// The simulator tools (#291): see, touch and type into an iOS simulator of this Mac, shown in the session's simulator
@@ -72,9 +73,8 @@ public enum SimulatorTools {
     static let close = ToolDefinition(
         name: "simulator_close",
         description: """
-            Shut an iOS simulator down. This does not close its tab (workspace_close does): a person asking to close the \
-            simulator usually means both. udid is required (from simulator_list): a simulator is never shut down by guess. \
-            Returns a confirmation line, naming the tabs of this device still open.
+            Shut an iOS simulator down and close this session's tabs showing it. udid is required (from simulator_list): \
+            a simulator is never shut down by guess. Returns a confirmation line naming the tabs it closed.
             """,
         inputSchema: schema(["udid": closeUDIDProperty], required: ["udid"])
     ) { arguments, context in
@@ -85,17 +85,41 @@ public enum SimulatorTools {
         let target = try await resolve(args, context)
         let udid = target.udid
         try await context.closeSimulator(udid: udid)
-        return ToolResult(text: "Shut down \(udid).\(await openTabsNote(udid: udid, context: context))\(await sharedLine(target, context))")
+        return ToolResult(text: "Shut down \(udid).\(await closeTabs(udid: udid, context: context))\(await sharedLine(target, context))")
     }
 
-    /// What `simulator_close` adds while tabs of the device are open (#971); empty without one. Best effort: the device is
-    /// already shut down, so an unreadable session is no failure.
-    private static func openTabsNote(udid: String, context: any ToolContext) async -> String {
-        let tabs = (try? await context.session())?.simulatorTabs?.filter { $0.udid == udid } ?? []
-        guard !tabs.isEmpty else { return "" }
-        let references = tabs.map { WorkspaceTab.reference(.simulator($0.id)) }.joined(separator: ", ")
-        let (subject, object) = tabs.count == 1 ? ("tab (\(references)) is", "it") : ("tabs (\(references)) are", "them")
-        return " Its \(subject) still open: close \(object) with workspace_close if the person asked to close the simulator or you're done with it."
+    /// `simulator_close` closes this session's tabs on the device (#1350: a tab on a device the agent shut down is never
+    /// reused). Best effort: the device is already shut down, so an unreadable session adds nothing and a failed close is
+    /// a note, never a failure. Only this tool closes tabs: idle, over-cap and the person's shutdowns keep them.
+    private static func closeTabs(udid: String, context: any ToolContext) async -> String {
+        guard let session = try? await context.session() else { return "" }
+        let surfaces = (session.simulatorTabs ?? []).filter { $0.udid == udid }.map { Surface.simulator($0.id) }
+        var closed: [String] = []
+        var left: [String] = []
+        var failure = ""
+        for surface in surfaces {
+            do {
+                // The layout each close leaves (an emptied region collapses once its last tab goes).
+                let layout = try await context.session().effectiveLayout
+                let ops = TabClose.ops(closing: surface, in: layout)
+                guard !ops.isEmpty else { continue }
+                try await context.closeTab(surface, ops: ops)
+                closed.append(WorkspaceTab.reference(surface))
+            } catch {
+                left.append(WorkspaceTab.reference(surface))
+                if failure.isEmpty { failure = ToolResult.failure(error).text }
+            }
+        }
+        var note = closed.isEmpty ? "" : " Closed its \(tabs(closed))."
+        if !left.isEmpty {
+            note += " Its \(tabs(left)) stayed open (\(failure)): close \(left.count == 1 ? "it" : "them") with workspace_close."
+        }
+        return note
+    }
+
+    /// "tab (simulator:a)" or "tabs (simulator:a, simulator:b)".
+    private static func tabs(_ references: [String]) -> String {
+        "\(references.count == 1 ? "tab" : "tabs") (\(references.joined(separator: ", ")))"
     }
 
     static let screenshot = ToolDefinition(
@@ -611,7 +635,8 @@ public enum SimulatorTools {
         guard !udid.isEmpty, udid.utf8.count <= maxUDIDLength, allowed else {
             throw ToolError("udid must be a simulator udid from simulator_list")
         }
-        return udid
+        // Simulator udids and the daemon's tab records are uppercase: every later match is exact.
+        return udid.uppercased()
     }
 
     /// `simulator_open`'s `type`, trimmed: one line of at most `maxTypeLength` bytes (xcslot judges the name).

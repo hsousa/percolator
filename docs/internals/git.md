@@ -19,3 +19,12 @@
 - Shutdown: `stop()` cancels each watch's debounce/poll/initial-refresh tasks; `GitGate.acquire` throws `CancellationError` for a cancelled waiter and leaks no slot. `StateStore.setGit` ignores a non-nil value for an archived/missing session (a late refresh can't resurrect `git`).
 - Project removal: `forget(ids)` (via `SessionManager`'s sessions-removed hook, after the state is deleted) cancels those watches; a late upsert finds no project and starts none. `DiffService.forget` ends their streams.
 - `GitExclude.ensureIconExcluded(root:path:)`/`removeIconExclude(root:)` (#133): same mechanics for `/.percolator/icon.*` (probe `check-ignore` of `path` = the imported file); remove deletes only that line (LF/CRLF), no-op without file/line. When each runs: `../Icons/AGENTS.md`.
+
+## Default base (#1342, `WorktreeService+DefaultBase`)
+
+- Applies when neither the request nor `worktrees.baseRef` names a base (`ResolvedConfig.configuredBaseRef == nil`).
+- Default branch: `origin/HEAD`'s name (local branch of that name, else `origin/<name>`), else local `main`/`master`; none → the main checkout's `HEAD`.
+- Local default branch with an upstream it is level with or behind → the upstream (stored `baseRef` `origin/main`); ahead, diverged or no upstream → the local branch.
+- Create fetches `branch.<name>.remote`/`.merge` before planning and outside the per-project create slot (a slow remote holds up no other create; no gap between the branch-name check and the checkout), also when the picked base equals the default: `--no-tags --no-write-fetch-head --no-auto-gc`, 5 s, no askpass program (an SSH agent that confirms each use still asks). Failure is silent: cached refs.
+- `session.preview` and `project.branches` (`defaultBase`) read cached refs, never fetch. Unarchive and fork always name a base.
+

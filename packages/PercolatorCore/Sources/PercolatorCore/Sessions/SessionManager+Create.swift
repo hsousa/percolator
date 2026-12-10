@@ -114,6 +114,23 @@ extension SessionManager {
         }
     }
 
+    /// Fetches the default branch when `request` makes a new worktree from it (#1342): no base configured, and none
+    /// picked or the picked one is what the default would be (the branch picker's first row sends it by name).
+    private func fetchDefaultBase(for request: WorkspaceRequest?, config: ResolvedConfig, repository: URL) async {
+        guard config.configuredBaseRef == nil else { return }
+        switch request {
+        case nil:
+            guard config.defaultWorkspace != .root else { return }
+        case .newWorktree(_, nil):
+            break
+        case let .newWorktree(_, picked?):
+            guard await picked == newWorktreeBase(config: config, repository: repository) else { return }
+        default:
+            return
+        }
+        await worktrees.fetchDefaultBase(repository: repository)
+    }
+
     /// The default (`useRoot` / `request`) and the worktree branch/directory selection (slug, collision suffix,
     /// explicit or existing branch), shared by `createSession` and `previewWorkspace`. Creates nothing.
     /// `reserve`: a pool slot picked for the plan is marked held (create; the caller holds the project's create slot);
@@ -132,7 +149,8 @@ extension SessionManager {
             guard project.isGitRepository else {
                 throw ProtocolError(code: .invalidRequest, message: "\(project.name) is not a git repository")
             }
-            let base = await recordedBase(baseRef ?? config.baseRef, repository: projectURL)
+            let requested = if let baseRef { baseRef } else { await newWorktreeBase(config: config, repository: projectURL) }
+            let base = await recordedBase(requested, repository: projectURL)
             let worktreeRoot = try await worktreeRoot(for: project, config: config)
             if pooled {
                 // A slot's folder is never named after the session: only the branch can collide.
@@ -269,6 +287,9 @@ extension SessionManager {
         let settings = params.settings.flatMap { $0.isEmpty ? nil : $0 }
         if let settings { try await validateSettings(settings, provider: provider, project: project) }
         let projectURL = URL(fileURLWithPath: project.path, isDirectory: true)
+        // Before the create slot, so a slow remote holds up no other create; before planning, so nothing sits between
+        // the branch-name check and the checkout.
+        if project.isGitRepository { await fetchDefaultBase(for: params.workspace, config: config, repository: projectURL) }
         // One create per project from planning to checkout, so concurrent creates pick distinct slugs.
         await beginCreate(in: project.id)
         var holdsCreate = true

@@ -491,7 +491,7 @@ import PercolatorProtocol
 
         let worktree = try #require(pathOf(session))
         let answer = try await f.manager.projectBranches(ProjectBranchesParams(projectID: project.id))
-        #expect(answer.defaultBase == "HEAD")
+        #expect(answer.defaultBase == "main")
         #expect(answer.branches == [
             BranchInfo(name: "free"),
             BranchInfo(name: "main", checkedOutIn: f.repo.path),

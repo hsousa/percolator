@@ -10,7 +10,7 @@ public enum NewSessionRules {
         /// The project's `sessions.defaultWorkspace` (the daemon decides).
         case projectDefault
         case root
-        /// A new worktree from `base` (nil: the daemon's configured base); its branch is named from the prompt.
+        /// A new worktree from `base` (nil: the daemon's default base); its branch is named from the prompt.
         case newWorktree(base: String?)
         case existingBranch(String)
 
@@ -42,13 +42,13 @@ public enum NewSessionRules {
 
         public var error: String? { self == .failed ? NewSessionRules.branchesError : nil }
 
-        /// The configured base; nil until loaded, so the daemon's own default applies.
+        /// The default base; nil until loaded, so the daemon's own default applies.
         public var defaultBase: String? {
             guard case .loaded(let list) = self else { return nil }
             return list.defaultBase
         }
 
-        /// Bases for a new worktree: the configured base first, then the local branches.
+        /// Bases for a new worktree: the default base first, then the local branches.
         public var baseChoices: [String] {
             guard case .loaded(let list) = self else { return [] }
             return [list.defaultBase] + list.branches.map(\.name).filter { $0 != list.defaultBase }

@@ -10,7 +10,7 @@ public enum SpawnOutcome: Sendable, Equatable {
 extension SessionManager {
     /// `session.spawn` (#699, ADR 0012; consent ADR 0032): a session's agent creates a child session. Depth 1: a child's
     /// spawn is refused (`permissionDenied`). Child defaults: the parent's project, a new worktree off `base` (else the
-    /// configured default branch) or the project root, the parent's provider (unless `provider`) and account, named from the
+    /// default base) or the project root, the parent's provider (unless `provider`) and account, named from the
     /// prompt.
     ///
     /// Never blocks on the person. Refused at once (`invalidRequest`) when the parent already has `maxLiveChildren` live

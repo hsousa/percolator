@@ -3,7 +3,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorCore
 
-/// #1282: a worktree session made from the default base (`HEAD`) records what that names in the main checkout, and a
+/// #1282: a worktree session made from `HEAD` records what that names in the main checkout, and a
 /// stored symbolic base (older rows) never reads as the worktree's own `HEAD`, which would make Session = Uncommitted.
 @Suite(.timeLimit(.minutes(1))) struct WorktreeSessionBaseTests {
     private struct Rig {
@@ -62,7 +62,7 @@ import Testing
 
     // MARK: Create
 
-    @Test func theDefaultBaseStoresTheMainCheckoutsBranch() async throws {
+    @Test func theDefaultBaseStoresTheDefaultBranch() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let (session, _) = try await rig.worktree()
@@ -85,7 +85,7 @@ import Testing
         defer { rig.f.temp.remove() }
         try await GitFixture.git(["switch", "--detach"], in: rig.f.repo)
         let head = try await GitFixture.git(["rev-parse", "HEAD"], in: rig.f.repo).trimmingCharacters(in: .whitespacesAndNewlines)
-        let (session, _) = try await rig.worktree()
+        let (session, _) = try await rig.worktree(baseRef: "HEAD")
         #expect(Self.storedBase(session) == head)
     }
 
@@ -196,7 +196,7 @@ import Testing
         defer { rig.f.temp.remove() }
         try await GitFixture.git(["switch", "-c", "feature/x"], in: rig.f.repo)
         try await GitFixture.commitFile("Feature.txt", in: rig.f.repo)
-        let (session, worktree) = try await rig.worktree()
+        let (session, worktree) = try await rig.worktree(baseRef: "HEAD")
         try await rig.store(baseRef: "HEAD", for: session.id)
         try await GitFixture.commitFile("Mine.txt", in: worktree)
         await rig.f.manager.recordSymbolicWorktreeBases()

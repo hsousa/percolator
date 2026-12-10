@@ -281,6 +281,7 @@ extension SessionManager {
             guard let branch = worktree.branch, holders[branch] == nil else { continue }
             holders[branch] = URL(fileURLWithPath: worktree.path, isDirectory: true).canonicalized.path
         }
-        return ProjectBranches(branches: names.map { BranchInfo(name: $0, checkedOutIn: holders[$0]) }, defaultBase: config.baseRef)
+        let defaultBase = await newWorktreeBase(config: config, repository: repository)
+        return ProjectBranches(branches: names.map { BranchInfo(name: $0, checkedOutIn: holders[$0]) }, defaultBase: defaultBase)
     }
 }

@@ -147,7 +147,7 @@ import PercolatorProtocol
         guard case let .branches(answer) = await h.handle(.projectBranches(ProjectBranchesParams(projectID: project.id))) else {
             Issue.record("expected branches"); return
         }
-        #expect(answer == ProjectBranches(branches: [BranchInfo(name: "main", checkedOutIn: f.repo.path)], defaultBase: "HEAD"))
+        #expect(answer == ProjectBranches(branches: [BranchInfo(name: "main", checkedOutIn: f.repo.path)], defaultBase: "main"))
     }
 
     @Test func sessionCreateOnAnExistingBranchAndItsPreviewAgree() async throws {

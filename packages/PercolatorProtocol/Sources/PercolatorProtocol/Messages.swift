@@ -469,7 +469,7 @@ public struct BranchInfo: Codable, Hashable, Sendable {
 
 public struct ProjectBranches: Codable, Hashable, Sendable {
     public var branches: [BranchInfo]
-    /// The configured base for a new worktree (`worktrees.baseRef`, default `HEAD`).
+    /// What a new worktree starts from by default: `worktrees.baseRef`, else the default branch (`origin/main`).
     public var defaultBase: String
     public init(branches: [BranchInfo], defaultBase: String) { self.branches = branches; self.defaultBase = defaultBase }
 }

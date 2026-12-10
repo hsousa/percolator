@@ -1,0 +1,1 @@
+NEW: New worktree sessions start from the latest main on your remote. (#1342)

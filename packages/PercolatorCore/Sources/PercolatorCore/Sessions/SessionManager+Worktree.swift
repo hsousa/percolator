@@ -11,6 +11,13 @@ enum WorktreeState: Equatable {
 
 /// Checks and removal of a session's owned worktree, shared by `archiveSession` and `removeProject`.
 extension SessionManager {
+    /// What a new worktree starts from when the request names nothing: `worktrees.baseRef`, else the default branch
+    /// (`WorktreeService.defaultBase`), else the main checkout's `HEAD`. From the refs as they are.
+    func newWorktreeBase(config: ResolvedConfig, repository: URL) async -> String {
+        if let configured = config.configuredBaseRef { return configured }
+        return await worktrees.defaultBase(repository: repository) ?? config.baseRef
+    }
+
     /// The base a new worktree records (#1282): `ref`, unless it reads relative to `HEAD`, which inside the worktree
     /// would follow its own tip (Session = Uncommitted). `HEAD` itself: the main checkout's branch, or its commit when
     /// detached; `HEAD~1` and the like: their commit. `ref` as given when it doesn't resolve (the create fails then).

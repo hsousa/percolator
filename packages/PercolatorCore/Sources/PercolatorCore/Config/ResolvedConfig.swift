@@ -119,7 +119,10 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `push.lockCountsAsAway` (#1127, global only), default on.
     public var pushLockCountsAsAway: Bool = PushAwayRules.defaultLockCountsAsAway
     public var worktreeDirectoryTemplate: String?
+    /// `worktrees.baseRef`, `HEAD` when unset. What a new worktree starts from is `SessionManager.newWorktreeBase`.
     public var baseRef: String
+    /// `worktrees.baseRef` as written; nil = the default branch, fetched first (#1342).
+    public var configuredBaseRef: String?
     public var branchPrefix: String
     public var worktreeReuse: ResolvedWorktreeReuse
     public var agentModel: String?
@@ -196,7 +199,8 @@ public struct ResolvedConfig: Sendable, Equatable {
         planApproval = config.sessions?.planApproval ?? .ask
         maxLiveChildren = LiveChildrenCap.clamped(config.sessions?.maxLiveChildren ?? config.sessions?.spawnBudget ?? LiveChildrenCap.defaultValue)
         worktreeDirectoryTemplate = config.worktrees?.directory
-        baseRef = config.worktrees?.baseRef ?? "HEAD"
+        configuredBaseRef = config.worktrees?.baseRef
+        baseRef = configuredBaseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""
         worktreeReuse = ResolvedWorktreeReuse(config.worktrees?.reuse)
         agentModel = config.agent?.model

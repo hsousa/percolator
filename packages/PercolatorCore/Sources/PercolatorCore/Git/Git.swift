@@ -50,12 +50,20 @@ public struct Git: Sendable {
         return environment
     }
 
+    /// Added for a network command nobody asked for: no askpass program or credential-manager window. An SSH agent
+    /// that confirms each use still asks.
+    static let unattended = ["GIT_ASKPASS": "", "SSH_ASKPASS_REQUIRE": "never", "GCM_INTERACTIVE": "never"]
+
     /// Runs git in `directory`; returns stdout or throws `GitError` on a non-zero exit, `CommandTimedOut` past `timeout`
-    /// (this call's, else the instance's). `input` goes to git's stdin. Cancelling the calling task kills the command.
+    /// (this call's, else the instance's). `input` goes to git's stdin, `environment` is added to git's. Cancelling the
+    /// calling task kills the command.
     @discardableResult
-    public func run(_ arguments: [String], in directory: URL, input: Data? = nil, timeout: Duration? = nil) async throws -> String {
+    public func run(
+        _ arguments: [String], in directory: URL, input: Data? = nil, timeout: Duration? = nil, environment: [String: String] = [:]
+    ) async throws -> String {
         let result = try await runner.run(
-            executable, arguments: arguments, currentDirectory: directory, environment: Self.environment(),
+            executable, arguments: arguments, currentDirectory: directory,
+            environment: Self.environment().merging(environment) { _, added in added },
             timeout: timeout ?? self.timeout, input: input
         )
         guard result.status == 0 else {

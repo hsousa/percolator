@@ -75,7 +75,8 @@ public struct WorktreeService: Sendable {
         try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
         // A checkout of a big repository (and its post-checkout hook) can legitimately outlast the usual deadline.
         try await git.run(
-            ["worktree", "add", "-b", branch, "--end-of-options", path.path, baseRef], in: repository, timeout: .seconds(600)
+            ["worktree", "add", "--no-track", "-b", branch, "--end-of-options", path.path, baseRef], in: repository,
+            timeout: .seconds(600)
         )
     }
 
@@ -196,7 +197,7 @@ public struct WorktreeService: Sendable {
         return targets
     }
 
-    private func isAncestor(_ commit: String, of ref: String, repository: URL) async throws -> Bool {
+    func isAncestor(_ commit: String, of ref: String, repository: URL) async throws -> Bool {
         do {
             try await read(["merge-base", "--is-ancestor", commit, ref], in: repository)
             return true

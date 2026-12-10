@@ -457,15 +457,24 @@ actor FakeToolContext: ToolContext {
         return devices
     }
 
-    func openSimulator(udid: String) async throws -> SimulatorOpened {
+    /// The `newTab` of each `openSimulator`, in order.
+    var openNewTabs: [Bool] = []
+    /// What the next `openSimulator` answers as `replaced` (the switch is `DaemonSession`'s; #1349).
+    private var nextReplaced: SimulatorOpened.Replaced?
+    func replaceNextOpen(_ udid: String, booted: Bool = true) { nextReplaced = SimulatorOpened.Replaced(udid: udid, booted: booted) }
+
+    func openSimulator(udid: String, newTab: Bool) async throws -> SimulatorOpened {
         try record(.open(udid))
+        openNewTabs.append(newTab)
+        let replaced = nextReplaced
+        nextReplaced = nil
         // As the daemon: the device is booted from now on.
         guard let index = devices.firstIndex(where: { $0.udid == udid }) else {
             let device = SimulatorDevice(udid: udid, name: "Device", runtime: "iOS 27.0", state: .booted, isAvailable: true)
-            return SimulatorOpened(device: device, tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
+            return SimulatorOpened(device: device, tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"), replaced: replaced)
         }
         devices[index].state = .booted
-        return SimulatorOpened(device: devices[index], tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"))
+        return SimulatorOpened(device: devices[index], tab: SimulatorTabID(host: Self.host, local: "sim-\(udid)"), replaced: replaced)
     }
 
     func closeSimulator(udid: String) async throws { try record(.close(udid)) }

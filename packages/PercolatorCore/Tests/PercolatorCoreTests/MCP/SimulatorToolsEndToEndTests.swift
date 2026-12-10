@@ -203,6 +203,30 @@ import Testing
         }
     }
 
+    /// #1349: opening another device switches the session's simulator tab (through the tool scope's `setTabDevice`) and
+    /// lets go of the device it showed; `new_tab` adds a second tab.
+    @Test(.timeLimit(.minutes(1)))
+    func openingAnotherDeviceSwitchesTheTab() async throws {
+        try await Self.run(DeviceSimctl([Self.udid: "Booted", Self.other: "Booted"])) { rig in
+            let session = await rig.context()
+            let harness = MCPHarness(context: session)
+            let first = await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "\#(Self.udid)", "reveal": false}"#)
+            #expect(first.isError == false, "\(first.text ?? "")")
+            let tab = try #require(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs?.first?.id)
+
+            let second = await harness.callTool(id: 2, "simulator_open", arguments: #"{"udid": "\#(Self.other)", "reveal": false}"#)
+            #expect(second.text?.contains("(simulator:\(tab.local)). It showed \(Self.udid) before, still booted") == true, "\(second.text ?? "")")
+            #expect(await rig.daemon.manager.store.session(rig.session)?.simulatorTabs == [SimulatorTab(id: tab, udid: Self.other)])
+            #expect(await session.heldSimulators().keys.sorted() == [Self.other])
+
+            let third = await harness.callTool(id: 3, "simulator_open", arguments: #"{"udid": "\#(Self.udid)", "reveal": false, "new_tab": true}"#)
+            #expect(third.isError == false && third.text?.contains("It showed") == false, "\(third.text ?? "")")
+            let tabs = await rig.daemon.manager.store.session(rig.session)?.simulatorTabs ?? []
+            #expect(tabs.map(\.udid) == [Self.other, Self.udid])
+            await harness.finish()
+        }
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func inputSeqIsMonotonicAcrossCallsAndRestartsAfterAReconnect() async throws {
         try await Self.run { rig in

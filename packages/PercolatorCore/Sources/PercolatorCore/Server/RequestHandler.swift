@@ -627,18 +627,19 @@ public struct RequestHandler: RequestHandling {
     }
 
     /// A scoped connection's `simulator.*` (#291): list, boot, shutdown, attach, detach, input, button, control,
-    /// rotate, recover, screenshot, uiTree, app, text, fold, openTab, frameImage (read-only), ensure, each naming the scope's session. A screenshot's
+    /// rotate, recover, screenshot, uiTree, app, text, fold, openTab, setTabDevice (#1349: `simulator_open` switches the
+    /// session's tab), frameImage (read-only), ensure, each naming the scope's session. A screenshot's
     /// `attachTo` agent must be in that session too (tool connections skip the read loop's `simulatorRefusal`).
     /// Erase only a device the session's checkout owns (#1286: it wipes the device). Keep (#1306): none named passes (the
     /// session's own devices); a named one only when its checkout owns it or its tools used it in the last 30 min. Subscribe/unsubscribe (server
-    /// streams), setTabDevice and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
+    /// streams) and `screenshot.read` (full-resolution bytes are for UI clients; a tool gets the inline copy
     /// and the attachment) stay denied.
     private func allowsSimulator(_ request: Request, for scope: ToolScope) async -> Bool {
         guard request.simulatorSessionID == scope.sessionID else { return false }
         switch request {
         case .simulatorList, .simulatorBoot, .simulatorShutdown, .simulatorAttach, .simulatorDetach, .simulatorInput, .simulatorButton,
              .simulatorControl, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorRotate, .simulatorRecover,
-             .simulatorOpenTab, .simulatorFrameImage, .simulatorEnsure, .simulatorServices:
+             .simulatorOpenTab, .simulatorSetTabDevice, .simulatorFrameImage, .simulatorEnsure, .simulatorServices:
             return true
         case .simulatorErase(let params):
             guard let simulatorOwnership, let checkout = await simulatorCheckout(scope.sessionID) else { return false }

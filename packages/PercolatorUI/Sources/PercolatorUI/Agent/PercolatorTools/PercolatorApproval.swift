@@ -192,7 +192,9 @@ struct PercolatorApproval {
             [tab, ref, Field("load", String(localized: "Page load", bundle: #bundle), .bool),
              number("timeoutMs", String(localized: "Timeout (ms)", bundle: #bundle)), text]
         case .browserNavigate: [tab, url]
-        case .simulatorOpen: [udid, Field("type", String(localized: "Device type", bundle: #bundle)), reveal]
+        case .simulatorOpen:
+            [udid, Field("type", String(localized: "Device type", bundle: #bundle)), reveal,
+             Field("new_tab", String(localized: "In a new tab", bundle: #bundle), .bool)]
         case .simulatorClose, .simulatorScreenshot, .simulatorUITree: [udid]
         case .simulatorTap:
             [number("x", String(localized: "X", bundle: #bundle)), number("y", String(localized: "Y", bundle: #bundle)), udid]

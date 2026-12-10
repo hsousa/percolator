@@ -67,7 +67,7 @@ struct UnavailableContext: ToolContext {
     func navigateBrowser(tab: BrowserTabID, url: String) async throws { throw ToolError(message) }
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw ToolError(message) }
     func simulators() async throws -> [SimulatorDevice] { throw ToolError(message) }
-    func openSimulator(udid: String) async throws -> SimulatorOpened { throw ToolError(message) }
+    func openSimulator(udid: String, newTab: Bool) async throws -> SimulatorOpened { throw ToolError(message) }
     func closeSimulator(udid: String) async throws { throw ToolError(message) }
     func simulatorIsolation() async throws -> Bool { throw ToolError(message) }
     func ensureSimulator(type: String?) async throws -> SimulatorDevice { throw ToolError(message) }

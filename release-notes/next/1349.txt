@@ -1,0 +1,1 @@
+NEW: An agent that switches to another simulator device now reuses the session's simulator tab instead of opening a second one. (#1349)

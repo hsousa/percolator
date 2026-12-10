@@ -338,6 +338,54 @@ import PercolatorProtocol
         #expect(try await context.session().effectiveLayout.region(of: Self.tab("s1")) == .side)
     }
 
+    // MARK: one simulator tab per session (#1349)
+
+    /// A session with `tabs` (local id, udid) open in the side region, plus `closed` records the layout doesn't show.
+    private static func session(tabs: [(String, String?)], closed: [(String, String?)] = []) async throws -> Session {
+        let context = await Self.context()
+        try await context.place(tabs.map { Self.tab($0.0) }, in: .side)
+        var session = try await context.session()
+        session.simulatorTabs = (tabs + closed).map { SimulatorTab(id: SimulatorTabID(host: FakeToolContext.host, local: $0.0), udid: $0.1) }
+        return session
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func theTabToSwitchIsTheCurrentDevicesElseTheLastOpenOne() async throws {
+        let tabs: [(String, String?)] = [("s1", "AAAA-1"), ("s2", "BBBB-2"), ("s3", nil)]
+        let session = try await Self.session(tabs: tabs)
+        #expect(SimulatorTools.tabToSwitch(in: session, to: "CCCC-3", current: "BBBB-2")?.id.local == "s2")
+        #expect(SimulatorTools.tabToSwitch(in: session, to: "CCCC-3", current: "bbbb-2")?.id.local == "s2")
+        #expect(SimulatorTools.tabToSwitch(in: session, to: "CCCC-3", current: nil)?.id.local == "s3")
+        #expect(SimulatorTools.tabToSwitch(in: session, to: "CCCC-3", current: "DDDD-4")?.id.local == "s3")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func noTabSwitchesWhenOneShowsTheDeviceOrNoneIsOpen() async throws {
+        let session = try await Self.session(tabs: [("s1", "AAAA-1"), ("s2", "BBBB-2")])
+        #expect(SimulatorTools.tabToSwitch(in: session, to: "aaaa-1", current: "BBBB-2") == nil)
+        let none = try await Self.session(tabs: [], closed: [("s9", "AAAA-1")])
+        #expect(SimulatorTools.tabToSwitch(in: none, to: "CCCC-3", current: "AAAA-1") == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func openPassesNewTabAndNamesTheDeviceTheTabShowedBefore() async throws {
+        let context = await Self.context()
+        await context.replaceNextOpen("BBBB-2")
+        let harness = MCPHarness(context: context)
+        let switched = await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "AAAA-1", "reveal": false}"#)
+        #expect(switched.text?.contains("(simulator:sim-AAAA-1). It showed BBBB-2 before, still booted: simulator_close it when you're done with it.") == true,
+                "\(switched.text ?? "")")
+        let added = await harness.callTool(id: 2, "simulator_open", arguments: #"{"udid": "AAAA-1", "reveal": false, "new_tab": true}"#)
+        #expect(added.text?.contains("It showed") == false)
+        #expect(await harness.callTool(id: 3, "simulator_open", arguments: #"{"new_tab": "yes"}"#).isError == true)
+        // A replaced device already shut down (idle, the person) is only named.
+        await context.replaceNextOpen("BBBB-2", booted: false)
+        let off = await harness.callTool(id: 4, "simulator_open", arguments: #"{"udid": "aaaa-1", "reveal": false}"#)
+        #expect(off.text?.contains("(simulator:sim-AAAA-1). It showed BBBB-2 before.") == true, "\(off.text ?? "")")
+        #expect(await context.openNewTabs == [false, true, false])
+        await harness.finish()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func closeDescriptionSaysItClosesTheTabs() {
         let text = SimulatorTools.close.description

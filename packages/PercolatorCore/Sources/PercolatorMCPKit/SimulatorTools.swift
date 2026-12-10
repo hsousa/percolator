@@ -54,20 +54,28 @@ public enum SimulatorTools {
             with simctl or take a udid from xcrun simctl list. The opened simulator of this session becomes current: the \
             other simulator tools use it when udid is omitted. Pass a udid only to use a simulator that isn't this \
             session's (the answer says when it is shared). Booting may take a while: if the answer says it is still \
-            booting, call simulator_open again to keep waiting. Shows the tab to the person (reveal) unless reveal is false.
+            booting, call simulator_open again to keep waiting. Shows the tab to the person (reveal) unless reveal is false. \
+            This session keeps one simulator tab: opening another device switches it to that device (the one it showed \
+            stays booted). Pass new_tab true only to show two devices side by side.
             """,
-        inputSchema: schema(["udid": udidProperty, "type": typeProperty, "reveal": WorkspaceTools.revealProperty])
+        inputSchema: schema([
+            "udid": udidProperty, "type": typeProperty, "reveal": WorkspaceTools.revealProperty, "new_tab": newTabProperty,
+        ])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["udid", "type", "reveal"])
+        let args = try Arguments(arguments, allowed: ["udid", "type", "reveal", "new_tab"])
         let reveal = try args.optionalBool("reveal") ?? true
+        let newTab = try args.optionalBool("new_tab") ?? false
         let target = try await openTarget(args, context)
-        let opened = try await context.openSimulator(udid: target.udid)
+        let opened = try await context.openSimulator(udid: target.udid, newTab: newTab)
         let owned = target.named ? await isOwned(target.udid, context) : target.owned
         if owned == true { await context.setCurrentSimulator(target.udid) }
         let note = reveal ? await WorkspaceTools.revealNote(.simulator(opened.tab), context: context) : ""
         let after = owned == true ? " \(nowCurrent)" : target.named && owned == false ? "\n" + sharedNote(target.udid) : ""
         let tab = WorkspaceTab.reference(.simulator(opened.tab))
-        return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(tab))\(note).\(after)")
+        let switched = opened.replaced.map { replaced in
+            " It showed \(replaced.udid) before" + (replaced.booted ? ", still booted: simulator_close it when you're done with it." : ".")
+        } ?? ""
+        return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(tab))\(note).\(switched)\(after)")
     }
 
     static let close = ToolDefinition(
@@ -695,6 +703,25 @@ public enum SimulatorTools {
             session's own simulator of that type, created when missing. An unknown name answers with the valid ones.
             """),
     ])
+
+    static let newTabProperty: JSONValue = .object([
+        "type": .string("boolean"),
+        "description": .string("""
+            true: show the device in a tab of its own even when this session already has a simulator tab (two devices \
+            side by side). Default false: the session's simulator tab switches to it.
+            """),
+    ])
+
+    /// #1349: the tab `simulator_open` switches to `udid` instead of adding one: none while a tab already shows `udid`
+    /// (it is reused) or no simulator tab is open; else the open tab on `current` (the device the agent last opened),
+    /// else the last open one.
+    static func tabToSwitch(in session: Session, to udid: String, current: String?) -> SimulatorTab? {
+        let layout = session.effectiveLayout
+        let open = (session.simulatorTabs ?? []).filter { layout.region(of: .simulator($0.id)) != nil }
+        let same = { (a: String?, b: String) in a?.caseInsensitiveCompare(b) == .orderedSame }
+        guard !open.contains(where: { same($0.udid, udid) }) else { return nil }
+        return current.flatMap { current in open.last { same($0.udid, current) } } ?? open.last
+    }
 
     static let closeUDIDProperty: JSONValue = .object([
         "type": .string("string"),

@@ -553,7 +553,8 @@ import PercolatorProtocol
     static let allowedSimulatorMethods: Set<String> = [
         "simulator.list", "simulator.boot", "simulator.shutdown", "simulator.attach", "simulator.detach", "simulator.input",
         "simulator.button", "simulator.control", "simulator.screenshot", "simulator.uiTree", "simulator.app", "simulator.text",
-        "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.frameImage", "simulator.ensure",
+        "simulator.fold", "simulator.rotate", "simulator.recover", "simulator.openTab", "simulator.setTabDevice",
+        "simulator.frameImage", "simulator.ensure",
         "simulator.keep", "simulator.services",
     ]
 

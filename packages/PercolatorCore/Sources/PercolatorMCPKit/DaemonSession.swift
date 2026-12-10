@@ -546,8 +546,8 @@ public actor DaemonSession: ToolContext {
     static func bootBudget(_ wait: Duration, spent: Duration?) -> Duration { max(.zero, wait - (spent ?? .zero)) }
 
     /// Boots the device unless it is booted or booting, waits ≤ `bootWait` for Booted, then holds it and opens (or
-    /// reuses) the session's simulator tab for it.
-    public func openSimulator(udid: String) async throws -> SimulatorOpened {
+    /// reuses) the session's simulator tab for it; unless `newTab`, first switches a tab on another device to it (#1349).
+    public func openSimulator(udid: String, newTab: Bool) async throws -> SimulatorOpened {
         var device = try await self.device(udid)
         if device.state != .booted {
             if device.state != .booting {
@@ -556,11 +556,52 @@ public actor DaemonSession: ToolContext {
             }
             device = try await waitUntilBooted(udid)
         }
-        let response = try await sendHeld(udid, resend: true, what: "simulator_open") { session in
-            .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: udid))
+        let switched = newTab ? nil : await switchTab(to: udid)
+        let response: Response
+        do {
+            response = try await sendHeld(udid, resend: true, what: "simulator_open") { session in
+                .simulatorOpenTab(SimulatorOpenTabParams(sessionID: session, udid: udid))
+            }
+        } catch {
+            // A failed open leaves the person's tab where it was.
+            if let switched, let previous = switched.udid {
+                _ = try? await send(.simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: sessionID, tabID: switched.id, udid: previous)))
+            }
+            throw error
         }
         guard case .simulatorTab(let tab) = response else { throw Self.unexpected(response) }
-        return SimulatorOpened(device: device, tab: tab)
+        // The answer carries no session: the next open's switch and `simulator_close` read the tab from the cache.
+        await waitForCache { session in
+            session?.effectiveLayout.region(of: .simulator(tab)) != nil
+                && session?.simulatorTabs?.contains { $0.id == tab && $0.udid?.caseInsensitiveCompare(udid) == .orderedSame } == true
+        }
+        var replaced: SimulatorOpened.Replaced?
+        if let previous = switched?.udid, previous.caseInsensitiveCompare(udid) != .orderedSame {
+            replaced = await letGo(of: previous)
+        }
+        return SimulatorOpened(device: device, tab: tab, replaced: replaced)
+    }
+
+    /// #1349: switches the session's tab `SimulatorTools.tabToSwitch` picks to `udid` (`simulator.openTab` then finds it)
+    /// and answers it as it was (nil: none switched). Best effort: a refusal (an older daemon denies tools
+    /// `setTabDevice`) leaves `simulator.openTab` to add a tab as before.
+    private func switchTab(to udid: String) async -> SimulatorTab? {
+        guard let session = current, let tab = SimulatorTools.tabToSwitch(in: session, to: udid, current: currentSimulatorUDID),
+              (try? await send(.simulatorSetTabDevice(SimulatorTabDeviceParams(sessionID: sessionID, tabID: tab.id, udid: udid)))) != nil
+        else { return nil }
+        return tab
+    }
+
+    /// After a switch away from `previous`: drops this connection's hold on it (on the input lane, so no gesture on it
+    /// loses its hold midway; a later call attaches again), so idle shutdown can take it. Answers whether it is booted.
+    private func letGo(of previous: String) async -> SimulatorOpened.Replaced {
+        _ = try? await serially {
+            guard holds[previous] != nil else { return }
+            _ = try? await send(.simulatorDetach(params(previous)))
+            holds[previous] = nil
+        }
+        let booted = (try? await device(previous).state) == .booted
+        return SimulatorOpened.Replaced(udid: previous, booted: booted)
     }
 
     /// Drops this connection's hold, then shuts the device down unless it already is. Tabs untouched: `simulator_close` closes them (#1350).

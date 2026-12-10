@@ -45,7 +45,7 @@ actor HostToolContext: ToolContext {
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw Self.unused }
     func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }
-    func openSimulator(udid: String) async throws -> SimulatorOpened { throw Self.unused }
+    func openSimulator(udid: String, newTab: Bool) async throws -> SimulatorOpened { throw Self.unused }
     func closeSimulator(udid: String) async throws { throw Self.unused }
     func simulatorIsolation() async throws -> Bool { throw Self.unused }
     func ensureSimulator(type: String?) async throws -> SimulatorDevice { throw Self.unused }

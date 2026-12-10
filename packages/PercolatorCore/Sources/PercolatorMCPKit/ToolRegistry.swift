@@ -73,8 +73,9 @@ public protocol ToolContext: Sendable {
 
     // Simulator tools (#291): every call names its device; `udid` resolution happens in `SimulatorTools`.
     func simulators() async throws -> [SimulatorDevice]
-    /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab.
-    func openSimulator(udid: String) async throws -> SimulatorOpened
+    /// Boots the device if needed (waiting until booted), holds it, and shows it in the session's simulator tab: its own
+    /// tab, else (#1349) unless `newTab` an existing tab switched to it (`SimulatorTools.tabToSwitch`), else a new one.
+    func openSimulator(udid: String, newTab: Bool) async throws -> SimulatorOpened
     /// Releases the hold and shuts the device down; tabs untouched (`simulator_close` closes them).
     func closeSimulator(udid: String) async throws
     /// Whether the host's `xcslot.simIsolation` is on (omitted udids then resolve among the session's own simulators).
@@ -114,13 +115,26 @@ public protocol ToolContext: Sendable {
 }
 
 /// What `openSimulator` answers: the device, and the session's simulator tab now showing it (`simulator_open` reveals it).
+/// `replaced`: the device that tab showed before it was switched to this one (#1349); nil for a new or same-device tab.
 public struct SimulatorOpened: Sendable, Equatable {
+    /// A device a switched tab showed, and whether it was still booted then.
+    public struct Replaced: Sendable, Equatable {
+        public let udid: String
+        public let booted: Bool
+        public init(udid: String, booted: Bool) {
+            self.udid = udid
+            self.booted = booted
+        }
+    }
+
     public let device: SimulatorDevice
     public let tab: SimulatorTabID
+    public let replaced: Replaced?
 
-    public init(device: SimulatorDevice, tab: SimulatorTabID) {
+    public init(device: SimulatorDevice, tab: SimulatorTabID, replaced: Replaced? = nil) {
         self.device = device
         self.tab = tab
+        self.replaced = replaced
     }
 }
 

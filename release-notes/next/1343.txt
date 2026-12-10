@@ -1,0 +1,1 @@
+INTERNAL mac: Fixes the unreleased sidebar update pill showing for a row on screen. (#1343)

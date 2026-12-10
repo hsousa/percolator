@@ -37,6 +37,38 @@ import Testing
         try await until { scroll.visibleRows?.contains(3) == true }
     }
 
+    private struct GrowingFixture: View {
+        let scroll: SidebarScroll
+        let rows: Rows
+
+        var body: some View {
+            List {
+                ForEach(0..<rows.count, id: \.self) { row in
+                    Text("row \(row)").background(SidebarScrollProbe(scroll: scroll))
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    @MainActor @Observable final class Rows {
+        var count = 3
+    }
+
+    /// A List shorter than its view keeps its table's frame when rows arrive.
+    @MainActor @Test func aRowAddedToAShortListIsVisible() async throws {
+        let scroll = SidebarScroll()
+        let rows = Rows()
+        let window = TestWindow(size: NSSize(width: 260, height: 600))
+        window.contentView = NSHostingView(rootView: GrowingFixture(scroll: scroll, rows: rows))
+        window.show()
+        defer { window.close() }
+        try await until { scroll.visibleRows == 0..<3 }
+
+        rows.count = 5
+        try await until { scroll.visibleRows == 0..<5 }
+    }
+
     @MainActor private func until(_ condition: () -> Bool) async throws {
         while !condition() { try await Task.sleep(for: .milliseconds(20)) }
     }

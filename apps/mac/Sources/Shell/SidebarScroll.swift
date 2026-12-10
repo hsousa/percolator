@@ -12,12 +12,16 @@ import SwiftUI
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     /// A reveal asked for before the table was known (a restored selection).
     @ObservationIgnored private var pending: Int?
+    @ObservationIgnored private var measureScheduled = false
 
     /// Room left around a revealed row, so an update hint doesn't cover it.
     private static let margin: CGFloat = 32
 
+    /// Called by every row's probe. Rows arriving in a List shorter than its view move no bounds and no frame, so each
+    /// call measures again.
     func attach(_ table: NSTableView) {
-        guard table !== self.table, let clip = table.enclosingScrollView?.contentView else { return }
+        guard table !== self.table else { return measureSoon() }
+        guard let clip = table.enclosingScrollView?.contentView else { return }
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         self.table = table
         clip.postsBoundsChangedNotifications = true
@@ -64,7 +68,12 @@ import SwiftUI
 
     /// After the current layout pass: a notification may arrive from inside a SwiftUI update.
     private func measureSoon() {
-        Task { @MainActor [weak self] in self?.measure() }
+        guard !measureScheduled else { return }
+        measureScheduled = true
+        Task { @MainActor [weak self] in
+            self?.measureScheduled = false
+            self?.measure()
+        }
     }
 
     private func measure() {

@@ -145,6 +145,16 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
     public var isWorking: Bool { runningTool != nil }
     /// The call the live slot names (#1316): the running one carrying the job, else the newest running, else the newest.
     var liveCall: ToolRow? { ToolJobRules.liveMember(of: self) ?? tools.last }
+    /// What the live slot says instead of naming `liveCall` (#1353): the summary of the newest thought after the run's
+    /// newest call, while no call runs; nil when a call runs or no thought since says something on one line.
+    var liveThought: String? {
+        guard runningTool == nil else { return nil }
+        for member in members.reversed() {
+            guard case .thought(_, let text, _) = member else { return nil }
+            if let summary = ThoughtText.summary(text) { return summary }
+        }
+        return nil
+    }
 }
 
 /// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.

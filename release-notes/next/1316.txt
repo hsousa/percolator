@@ -1,1 +1,1 @@
-NEW: The transcript's last line stays put while the agent works. (#1316)
+NEW: The transcript's last line stays put and says what the agent is doing. (#1316, #1353)

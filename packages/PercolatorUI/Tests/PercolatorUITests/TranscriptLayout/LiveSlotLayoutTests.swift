@@ -103,6 +103,49 @@ import Testing
     }
 }
 
+/// #1353: thoughts after the run's newest call name the slot until the next call starts.
+extension LiveSlotLayoutTests {
+    static func slot(_ members: [ToolGroup.Member]) -> RowLayout {
+        layout(.toolGroup(ToolGroup(members: members, live: .init(startedAt: started))))
+    }
+
+    static func thought(_ id: String, _ text: String, streaming: Bool = false) -> ToolGroup.Member {
+        .thought(id: id, text: text, isStreaming: streaming)
+    }
+
+    @Test func aThoughtAfterTheLastCallNamesTheSlot() {
+        let row = Self.slot([.tool(Self.done("a", "List a")), Self.thought("t1", "**Parsing contours**"),
+                             Self.thought("t2", "**Shaping the leaf**", streaming: true)])
+        #expect(Rows.texts(row).first == "Shaping the leaf")
+        #expect(row.regions.first?.text == "Shaping the leaf")
+        #expect(row.height(["group-a": false]) == Self.activityHeight)
+    }
+
+    @Test func theNextCallNamesTheSlotAgain() {
+        let row = Self.slot([.tool(Self.done("a", "List a")), Self.thought("t1", "**Parsing contours**"),
+                             .tool(Self.done("b", "List b"))])
+        #expect(Rows.texts(row).first == "Ran List b")
+    }
+
+    /// A thought streaming while a call still runs leaves the slot to the call.
+    @Test func aRunningCallKeepsTheSlot() {
+        let row = Self.slot([.tool(Self.running("a", "List a")), Self.thought("t1", "**Parsing contours**", streaming: true)])
+        #expect(Rows.texts(row).first == "Running List a")
+    }
+
+    /// A thought without words on one line yet (long prose, no headline) leaves the slot to the call.
+    @Test func aThoughtWithoutASummaryLeavesTheCall() {
+        let prose = String(repeating: "Considering the shapes of the grapes carefully. ", count: 20)
+        let row = Self.slot([.tool(Self.done("a", "List a")), Self.thought("t1", prose)])
+        #expect(Rows.texts(row).first == "Ran List a")
+    }
+
+    @Test func thoughtsWithoutASummaryNameNothing() {
+        let prose = String(repeating: "Considering the shapes of the grapes carefully. ", count: 20)
+        #expect(ToolGroup(members: [Self.thought("t1", prose)], live: .init(startedAt: nil)).liveThought == nil)
+    }
+}
+
 /// #1338: the slot has no vertical insets: its line is its height.
 extension LiveSlotLayoutTests {
     @Test func theSlotStartsAtZeroAndTheClosedSlotEndsAtItsLine() throws {

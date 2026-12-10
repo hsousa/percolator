@@ -35,7 +35,8 @@ extension ToolLayout {
 }
 
 extension ToolLayout.Header {
-    /// The live slot's line (#1316), `line` tall: bubbles, the call as its entry reads, then right to left the
+    /// The live slot's line (#1316), `line` tall: bubbles, the call as its entry reads (or the newest thought after it,
+    /// `ToolGroup.liveThought`, #1353), then right to left the
     /// chevron, "N failed", what holds the call (a waiting job, a permission check) and the turn's time.
     static func live(_ group: ToolGroup, live: ToolGroup.LiveSlot, line: StatusRowLayout.ActivityLine,
                      context: TranscriptLayoutContext) -> ToolLayout.Header {
@@ -43,7 +44,7 @@ extension ToolLayout.Header {
         let gap = Double(Spacing.m)
         var trailing = ToolLayout.Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
         let call = group.liveCall
-        let entry = call.map(ToolGroupText.entry)
+        let entry = group.liveThought.map { ToolGroupText.Entry(verb: nil, subject: $0) } ?? call.map(ToolGroupText.entry)
         var spoken = [entry?.verb, entry?.subject].compactMap { $0 }.joined(separator: " ")
         if group.failedCount > 0 {
             let text = String(localized: "\(group.failedCount) failed", bundle: #bundle)

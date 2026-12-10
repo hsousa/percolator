@@ -8,14 +8,17 @@ public struct ThinkingLine: View {
     let isStreaming: Bool
     /// The row's id in the shared `TranscriptRowState`; empty keeps the expansion local.
     let id: String
+    /// False inside a group or subagent, whose lines have no icon.
+    let showsTile: Bool
     @State private var localExpanded = false
     @Environment(\.transcriptRowState) private var rowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(text: String, isStreaming: Bool, id: String = "") {
+    public init(text: String, isStreaming: Bool, id: String = "", showsTile: Bool = true) {
         self.text = text
         self.isStreaming = isStreaming
         self.id = id
+        self.showsTile = showsTile
     }
 
     var expandable: Bool { !text.isEmpty && !ThoughtText.showsWords(text, isStreaming: isStreaming) }
@@ -38,6 +41,13 @@ public struct ThinkingLine: View {
     }
 
     public var body: some View {
+        HStack(alignment: .top, spacing: Spacing.m) {
+            if showsTile { RowIcon(symbol: "brain") }
+            thought
+        }
+    }
+
+    private var thought: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             if expandable {
                 Button { toggle() } label: {
@@ -58,8 +68,12 @@ public struct ThinkingLine: View {
                 Text(ThoughtText.styled(text)).font(TranscriptType.thinking).lineSpacing(TranscriptType.thinkingLineSpacing)
                     .foregroundStyle(.secondary).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, Spacing.l)
-                    .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
+                    .padding(.leading, showsTile ? 0 : Spacing.l)
+                    .overlay(alignment: .leading) {
+                        // With a tile the bar hangs under its middle, left of the words.
+                        Rectangle().fill(.quaternary).frame(width: 2)
+                            .offset(x: showsTile ? -(Spacing.m + ToolLine.tileSize / 2 + 1) : 0)
+                    }
                     .transition(.opacity)
             }
         }
@@ -78,6 +92,6 @@ public struct ThinkingLine: View {
                 Text("Thought", bundle: .module)
             }
         }
-        .font(.callout).foregroundStyle(.secondary)
+        .font(TranscriptType.prose).foregroundStyle(.secondary)
     }
 }

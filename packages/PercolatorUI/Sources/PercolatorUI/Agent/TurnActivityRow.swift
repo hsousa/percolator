@@ -22,7 +22,7 @@ struct TurnActivityRow: View {
     private var compactingCard: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Text(verbatim: TurnActivityRules.text(.compacting))
-                .font(.callout)
+                .font(TranscriptType.prose)
                 .lineLimit(1)
             CompactionBar()
                 .frame(height: TurnActivityMetrics.barHeight)
@@ -46,7 +46,7 @@ struct TurnActivityRow: View {
                     }
                 }
             }
-            .font(.callout)
+            .font(TranscriptType.prose)
         }
         .padding(Spacing.m)
         .modifier(CompactingCardWidth())
@@ -60,11 +60,12 @@ struct TurnActivityRow: View {
     }
 
     /// The drawn row's twin (#654, `StatusRowLayout.activity`): the bubbles, the turn's word in the brand colour at body
-    /// size and its time; a new word crossfades in each `TurnActivityWords.period`. No start: the first word, still.
+    /// size and its time at the trailing edge; a new word crossfades in each `TurnActivityWords.period`. No start: the first word, still.
     private var line: some View {
-        HStack(spacing: Spacing.s) {
+        HStack(spacing: Spacing.m) {
             BubbleMarkView(color: .brand)
                 .frame(width: markSize, height: markSize)
+                .frame(width: ToolLine.tileSize)
                 .accessibilityHidden(true)
             if let start = activity.startedAt {
                 // Once a second, from the turn's start so the seconds change on the second.
@@ -76,7 +77,7 @@ struct TurnActivityRow: View {
             }
         }
         .font(TranscriptType.prose)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: ToolLine.tileSize, alignment: .leading)
         // Plain words: a pun or a time that changes would make VoiceOver repeat the row.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: TurnActivityRules.text(.working)))
@@ -93,8 +94,10 @@ struct TurnActivityRow: View {
                 .lineLimit(1)
                 .contentTransition(.opacity)
                 .animation(reduceMotion ? nil : .easeInOut(duration: TurnActivityWords.fade), value: word)
+            Spacer(minLength: 0)
             if let elapsed = TurnActivityRules.elapsed(since: start, now: now) {
                 Text(verbatim: elapsed)
+                    .font(TranscriptType.metadata)
                     .monospacedDigit()
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)

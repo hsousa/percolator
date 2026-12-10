@@ -996,9 +996,10 @@ public final class Daemon: Sendable {
             #if DEBUG
             // `scripts/demo-sidebar.sh` (#894): a sample sidebar, after the reconcile that would stop its running sessions.
             if seedsDemoSidebar.withLock({ $0 }) {
-                try await DemoSidebarSeed.apply(
-                    to: manager.store, host: hostID, folder: paths.root.appending(path: "demo-projects").path
-                )
+                let folder = paths.root.appending(path: "demo-projects").path
+                // First, so the transcript gallery tops the sidebar.
+                try await DemoTranscriptSeed.apply(to: manager.store, hub: agents.hub, host: hostID, folder: folder)
+                try await DemoSidebarSeed.apply(to: manager.store, host: hostID, folder: folder)
             }
             #endif
             await terminals.restoreAll()

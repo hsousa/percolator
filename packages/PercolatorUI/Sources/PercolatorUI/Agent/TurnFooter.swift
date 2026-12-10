@@ -25,6 +25,13 @@ enum TurnFooterText {
         ["error_during_execution", "interrupted"].contains(result.subtype)
     }
 
+    /// The glyph before a footer that reports something: an interrupt (the person's own doing, so neutral) or a
+    /// failure (red). Nil for a finished turn.
+    static func mark(for result: TurnResult) -> (symbol: String, tint: SymbolSlot.Tint, isError: Bool)? {
+        guard isErrorTone(result) else { return nil }
+        return isInterrupt(result) ? ("stop.circle.fill", .secondary, false) : ("exclamationmark.circle.fill", .error, true)
+    }
+
     /// `Worked for 4m 12s · 9:47 · $0.03`: the clock time (with the date when `at` isn't today) only when known.
     /// A turn that hit a usage limit (only shown once it cleared) says "Limit reset", never the provider's raw text.
     static func text(for result: TurnResult, showsCost: Bool = true, at: Date? = nil,
@@ -83,26 +90,39 @@ enum ExitRowText {
     }
 }
 
-/// The quiet line that ends a turn.
+/// The line that ends a turn (`StatusRowLayout.turn`'s twin).
 struct TurnFooter: View {
     let result: TurnResult
     var at: Date?
     @Environment(\.providerInfo) private var provider
 
     var body: some View {
-        HStack(spacing: Spacing.s) {
-            if TurnFooterText.isErrorTone(result) {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError).accessibilityHidden(true)
+        let mark = TurnFooterText.mark(for: result)
+        let text = Text(verbatim: TurnFooterText.text(for: result, showsCost: ProviderInfo.showsCost(provider), at: at))
+            .monospacedDigit()
+        HStack(spacing: Spacing.m) {
+            if let mark {
+                let style = mark.isError ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
+                RowIcon(symbol: mark.symbol, style: style)
+                text.font(TranscriptType.prose).foregroundStyle(style)
+            } else {
+                text.font(TranscriptType.metadata).foregroundStyle(.secondary)
             }
-            Text(verbatim: TurnFooterText.text(for: result, showsCost: ProviderInfo.showsCost(provider), at: at))
-                .monospacedDigit().foregroundStyle(style)
         }
-        .font(TranscriptType.metadata)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var style: AnyShapeStyle {
-        TurnFooterText.isErrorTone(result) ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
+/// A row's unframed icon in the icon column (`StatusRowLayout.icon`'s twin).
+struct RowIcon: View {
+    let symbol: String
+    var style = AnyShapeStyle(.secondary)
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.body).foregroundStyle(style)
+            .frame(width: ToolLine.tileSize, height: ToolLine.tileSize)
+            .accessibilityHidden(true)
     }
 }
 
@@ -126,10 +146,10 @@ struct ExitRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.m) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.statusError)
+        HStack(alignment: .top, spacing: Spacing.m) {
+            RowIcon(symbol: "exclamationmark.circle.fill", style: AnyShapeStyle(Color.statusError))
             VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(verbatim: title).font(.callout)
+                Text(verbatim: title).font(TranscriptType.prose)
                 if let message, !message.isEmpty {
                     Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(ExitRowText.messageLineLimit)
                 }

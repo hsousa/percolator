@@ -6,8 +6,8 @@ enum AgentNoticeStyle {
     static func symbol(for level: AgentNoticeLevel) -> String {
         switch level {
         case .info: "info.circle"
-        case .warning: "exclamationmark.triangle.fill"
-        case .error: "xmark.octagon.fill"
+        case .warning: "exclamationmark.circle.fill"
+        case .error: "xmark.circle.fill"
         }
     }
 
@@ -30,16 +30,14 @@ struct AgentNoticeRow: View {
     let notice: AgentNotice
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-            Image(systemName: AgentNoticeStyle.symbol(for: notice.level))
-                .foregroundStyle(glyphStyle)
-                .accessibilityHidden(true)
+        HStack(alignment: .top, spacing: Spacing.m) {
+            RowIcon(symbol: AgentNoticeStyle.symbol(for: notice.level), style: glyphStyle)
             Text(verbatim: notice.text)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
-        .font(.callout)
+        .font(TranscriptType.prose)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: AgentNoticeStyle.accessibilityLabel(for: notice)))

@@ -13,14 +13,13 @@ extension ToolLayout {
                          pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
         let key = group.foldKey
         let line = StatusRowLayout.activityLine(context: context)
-        let textX = line.mark + Double(Spacing.s)
         let header = Header.live(group, live: live, line: line, context: context)
         var build = Build(top: 0)
         build.add(header.piece, at: .zero)
         var headerBottom = header.height
         if let call = group.liveCall, let job = call.job {
             let top = headerBottom
-            headerBottom = addJobLine(job, into: &build, top: top, indent: textX, context: context,
+            headerBottom = addJobLine(job, into: &build, top: top, indent: line.textX, context: context,
                                       id: "tool-job-live-\(call.id)")
             let rect = CGRect(x: 0, y: top, width: context.width, height: headerBottom - top)
             build.folds.append(Fold(key: key, expandsByDefault: false, start: top, end: headerBottom, toggle: rect, inverted: true))
@@ -40,7 +39,6 @@ extension ToolLayout.Header {
     /// chevron, "N failed", what holds the call (a waiting job, a permission check) and the turn's time.
     static func live(_ group: ToolGroup, live: ToolGroup.LiveSlot, line: StatusRowLayout.ActivityLine,
                      context: TranscriptLayoutContext) -> ToolLayout.Header {
-        let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
         let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
         let gap = Double(Spacing.m)
         var trailing = ToolLayout.Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
@@ -67,9 +65,9 @@ extension ToolLayout.Header {
                                                      font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: meta))),
                                 x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
         let timeX = trailing.left - (trailing.items.isEmpty ? 0 : Double(Spacing.s)) - (sample.lines.first?.width ?? 0)
-        let titleX = line.mark + Double(Spacing.s)
+        let titleX = line.textX
         let string = NSMutableAttributedString()
-        let font = TranscriptFonts.system(size: callout)
+        let font = TranscriptFonts.system(size: context.bodySize)
         if let verb = entry?.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
         string.append(TranscriptText.plain(entry?.subject ?? "", font: font))
         let title = TextLayout(string, x: 0, width: max((live.startedAt == nil ? trailing.left : timeX) - gap - titleX, 1),
@@ -77,7 +75,7 @@ extension ToolLayout.Header {
         let height = line.height
         let titleY = (height - title.height) / 2
         var decorations: [PieceLayout.Decoration] = [
-            .bubbles(CGRect(x: 0, y: (height - line.mark) / 2, width: line.mark, height: line.mark)),
+            .bubbles(line.bubbles),
         ]
         if let start = live.startedAt, let first = title.lines.first {
             decorations.append(.elapsed(ElapsedSlot(x: timeX + (sample.lines.first?.width ?? 0), baseline: titleY + first.origin.y,

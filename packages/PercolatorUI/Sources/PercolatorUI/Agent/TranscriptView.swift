@@ -133,7 +133,8 @@ struct TranscriptRowView: View {
             // Only the person's own (top-level) prompts are bubbles; a subagent's task prompt is plain text.
             if messageActionsEnabled { PromptBlock(message: message) } else { SubagentPrompt(message: message) }
         case .text(let id, let text, let streaming, _, _): MarkdownBlock(text: text, isStreaming: streaming, fileRow: id)
-        case .thinking(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
+        case .thinking(let id, let text, let streaming):
+            ThinkingLine(text: text, isStreaming: streaming, id: id)
         case .tool(let tool):
             if ToolSummary.isSubagent(tool.name) {
                 SubagentBlock(tool: tool)
@@ -149,7 +150,8 @@ struct TranscriptRowView: View {
                     switch member {
                     case .tool(let tool) where ToolSummary.isSubagent(tool.name): SubagentBlock(tool: tool)
                     case .tool(let tool): ToolLine(tool: tool)
-                    case .thought(let id, let text, let streaming): ThinkingLine(text: text, isStreaming: streaming, id: id)
+                    case .thought(let id, let text, let streaming):
+                        ThinkingLine(text: text, isStreaming: streaming, id: id, showsTile: false)
                     }
                 }
             }

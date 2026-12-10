@@ -1,0 +1,214 @@
+import Foundation
+import PercolatorProtocol
+
+/// The transcript gallery: a project of the demo home (`scripts/demo-sidebar.sh`) whose sessions between them show every
+/// transcript row, for looking at the transcript's design in the dev app. "every settled row" holds what stays in a
+/// transcript; each live state ends a transcript, so each has its own session. Nothing runs. A new `TranscriptRow` kind
+/// or state needs its events here.
+enum DemoTranscriptSeed {
+    static let projectName = "transcript gallery"
+
+    struct Sample {
+        var name: String
+        var status: SessionStatus = .idle
+        var pending: PendingRequestSummary.Kind?
+        var lastExit: AgentExit?
+        var events: [AgentEvent]
+    }
+
+    /// Adds the gallery's project and sessions to `store` and publishes their transcripts to `hub`; a session already
+    /// there (a restart of the same home) keeps what it has.
+    static func apply(to store: StateStore, hub: ConversationHub, host: HostID, folder: String, now: Date = Date()) async throws {
+        let id = ProjectID(host: host, local: "demo-gallery")
+        let path = "\(folder)/\(projectName)"
+        let project = try await store.addProject(at: path) {
+            Project(id: id, name: projectName, path: path, isGitRepository: false, createdAt: now)
+        }
+        for (index, sample) in samples(now: now).enumerated() {
+            let sessionID = SessionID(host: host, local: "demo-gallery-\(index)")
+            guard await store.session(sessionID) == nil else { continue }
+            let agentID = AgentID(host: host, local: "\(sessionID.local)-agent")
+            var agent = Agent(
+                id: agentID, conversationID: "demo-gallery-\(index)", previousConversationIDs: [],
+                turn: sample.status == .running ? .running : sample.status == .waiting ? .waiting : nil,
+                turnStartedAt: sample.status == .running ? now.addingTimeInterval(-95) : nil
+            )
+            agent.lastExit = sample.lastExit
+            if let kind = sample.pending {
+                agent.pendingRequest = PendingRequestSummary(
+                    requestID: "gallery-request", kind: kind, tool: kind == .approval ? "Bash" : "AskUserQuestion", detail: nil
+                )
+            }
+            try await store.insert(Session(
+                id: sessionID, projectID: project.id, name: sample.name, workspace: .root, status: sample.status, agents: [agent],
+                createdAt: now.addingTimeInterval(Double(index) - 3600), lastActivityAt: now.addingTimeInterval(Double(-index)),
+                unread: false
+            ))
+            for event in sample.events { hub.publish(event, for: agentID) }
+        }
+    }
+
+    static func samples(now: Date) -> [Sample] {
+        [
+            Sample(name: "every settled row", events: settled(now: now)),
+            Sample(name: "live: percolating", status: .running, events: [prompt("p", "Take a look at the failing build.", now)]),
+            Sample(name: "live: running tools", status: .running, events: [
+                prompt("p", "Run the tests.", now),
+                use("m1", bash("a", "ls", "List the project files")), result("a", "Package.swift\nSources\nTests"),
+                use("m2", bash("b", "swift test", "Run the whole test suite")),
+                .toolActivity(ToolActivity(toolUseID: "b", elapsedSeconds: 42)),
+            ]),
+            Sample(name: "live: compacting", status: .running, events: [
+                prompt("p", "/compact", now),
+                .compaction(CompactionActivity(active: true, startedAt: now.addingTimeInterval(-20))),
+            ]),
+            Sample(name: "live: queued messages", status: .running, events: [
+                prompt("p", "Refactor the settings pane.", now),
+                say("m1", "Starting with the toggles."),
+                .queueChanged(PromptQueue(items: [
+                    QueuedPrompt(id: "q1", text: "Also update the screenshots.", queuedAt: now),
+                    QueuedPrompt(id: "q2", text: "And write a release note.", queuedAt: now),
+                ])),
+            ]),
+            Sample(name: "waiting: approval", status: .waiting, pending: .approval, events: [
+                prompt("p", "Clean the build folder.", now),
+                use("m1", bash("a", "rm -rf .build", "Delete the build folder")),
+                .permissionRequested(PermissionRequest(
+                    id: "gallery-request", toolName: "Bash", toolUseID: "a",
+                    input: .object(["command": .string("rm -rf .build")]), description: "Delete the build folder", questions: nil
+                )),
+            ]),
+            Sample(name: "waiting: question", status: .waiting, pending: .question, events: [
+                prompt("p", "Set up persistence.", now),
+                use("m1", ToolUse(id: "a", name: "AskUserQuestion", input: questionInput)),
+                .permissionRequested(PermissionRequest(
+                    id: "gallery-request", toolName: "AskUserQuestion", toolUseID: "a", input: questionInput, description: nil,
+                    questions: [UserQuestion(question: question, header: "Storage", options: [
+                        QuestionOption(label: "SQLite", description: "One file, queryable."),
+                        QuestionOption(label: "JSON files", description: "Easy to read by hand."),
+                    ], multiSelect: false)]
+                )),
+            ]),
+            Sample(
+                name: "stopped unexpectedly", status: .stopped,
+                lastExit: AgentExit(reason: .crashed, message: "fatal error: index out of range", at: now),
+                events: [prompt("p", "Profile the launch.", now), say("m1", "Recording a trace now.")]
+            ),
+        ]
+    }
+
+    private static func settled(now: Date) -> [AgentEvent] {
+        [
+            prompt("p1", "Show me everything the transcript can draw.", now),
+            think("t1", "I should start with some prose.\n\nThen a few tool calls, a failure, an edit and a subagent."),
+            say("m1", """
+            ## A heading
+
+            Prose with **bold**, *italic*, `inline code` and a [link](https://example.com).
+
+            - First item
+            - Second item
+
+            > A quote.
+
+            ```swift
+            let answer = 42
+            ```
+
+            | Row | State |
+            | --- | --- |
+            | Tool | Done |
+            """),
+            // A lone call, then a thought of only a headline.
+            use("m2", bash("a", "git status", "Show the working tree status")), result("a", "nothing to commit, working tree clean"),
+            say("m3", "A run of calls folds into one row:"),
+            use("m4", ToolUse(id: "b", name: "Read", input: .object(["file_path": .string("/demo/Package.swift")]))),
+            result("b", "// swift-tools-version: 6.2\nimport PackageDescription"),
+            think("t2", "Checking why the build fails."),
+            use("m5", bash("c", "swift build", "Build the package")),
+            result("c", "error: cannot find 'size' in scope", isError: true),
+            use("m6", ToolUse(id: "d", name: "Edit", input: .object([
+                "file_path": .string("/demo/Sources/Row.swift"), "old_string": .string("let size = 13"),
+                "new_string": .string("let size = context.bodySize"),
+            ]))),
+            result("d", "The file has been updated."),
+            use("m7", ToolUse(id: "e", name: "Write", input: .object([
+                "file_path": .string("/demo/Sources/Tile.swift"), "content": .string("struct Tile {}\n"),
+            ]))),
+            result("e", "File created."),
+            say("m8", "A subagent:"),
+            use("m9", ToolUse(id: "f", name: "Task", input: .object([
+                "description": .string("Check the tests"), "prompt": .string("Run the tests and report."),
+            ]))),
+            .userMessage(UserMessage(id: "sub-p", text: "Run the tests and report.", parentToolUseID: "f", sentAt: now)),
+            .assistantBlocks(AssistantBlocks(messageID: "sub-1", parentToolUseID: "f", startIndex: 0, blocks: [
+                .toolUse(bash("g", "swift test", "Run the tests")),
+            ])),
+            result("g", "All 12 tests passed."),
+            .assistantBlocks(AssistantBlocks(messageID: "sub-2", parentToolUseID: "f", startIndex: 0, blocks: [.text("All pass.")])),
+            result("f", "All pass."),
+            say("m10", "An answered question and a skipped one:"),
+            use("m11", ToolUse(id: "h", name: "AskUserQuestion", input: questionInput)),
+            .toolResult(ToolResult(
+                toolUseID: "h", content: "Answered.", isError: false, truncated: false,
+                questionAnswers: [QuestionAnswer(question: question, answer: "SQLite", notes: "Keep it small.")]
+            )),
+            say("m12", "And a task list (its card sits at the end):"),
+            use("m13", ToolUse(id: "i", name: "TodoWrite", input: .object(["todos": .array([
+                todo("Align the rows", "completed"), todo("Check the fonts", "in_progress"), todo("Write the notes", "pending"),
+            ])]))),
+            result("i", "Todos updated."),
+            .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 252_000, costUSD: 0.12)),
+            .notice(AgentNotice(level: .info, text: "Conversation compacted.")),
+            .notice(AgentNotice(level: .warning, text: "Approaching the weekly usage limit.")),
+            .notice(AgentNotice(level: .error, text: "The MCP server \"docs\" failed to connect.")),
+            prompt("p2", "Now stop halfway.", now),
+            use("m14", bash("j", "sleep 30", "Wait a while")), result("j", "Interrupted by user", isError: true),
+            .turnCompleted(TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: 4_000, costUSD: nil)),
+            prompt("p3", "Try again.", now),
+            .turnCompleted(TurnResult(isError: true, subtype: "error", text: "API Error: overloaded", durationMs: 900, costUSD: nil)),
+            prompt("p4", "And once more.", now),
+            .turnCompleted(TurnResult(isError: true, subtype: "error", text: nil, durationMs: 900, costUSD: nil, hitLimit: true)),
+            .unrecognized(.object(["type": .string("something_new"), "detail": .string("Output this build doesn't render.")])),
+            .processExited(ProcessExit(status: 1, signaled: false, message: "node: out of memory")),
+        ]
+    }
+
+    private static let question = "Which database should it use?"
+
+    private static let questionInput = JSONValue.object(["questions": .array([.object([
+        "question": .string(question), "header": .string("Storage"), "multiSelect": .bool(false),
+        "options": .array([
+            .object(["label": .string("SQLite"), "description": .string("One file, queryable.")]),
+            .object(["label": .string("JSON files"), "description": .string("Easy to read by hand.")]),
+        ]),
+    ])])])
+
+    private static func prompt(_ id: String, _ text: String, _ now: Date) -> AgentEvent {
+        .userMessage(UserMessage(id: id, text: text, parentToolUseID: nil, sentAt: now))
+    }
+
+    private static func say(_ id: String, _ text: String) -> AgentEvent {
+        .assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: nil, startIndex: 0, blocks: [.text(text)]))
+    }
+
+    private static func think(_ id: String, _ text: String) -> AgentEvent {
+        .assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: nil, startIndex: 0, blocks: [.thinking(text)]))
+    }
+
+    private static func use(_ id: String, _ tool: ToolUse) -> AgentEvent {
+        .assistantBlocks(AssistantBlocks(messageID: id, parentToolUseID: nil, startIndex: 0, blocks: [.toolUse(tool)]))
+    }
+
+    private static func bash(_ id: String, _ command: String, _ description: String) -> ToolUse {
+        ToolUse(id: id, name: "Bash", input: .object(["command": .string(command), "description": .string(description)]))
+    }
+
+    private static func result(_ id: String, _ content: String, isError: Bool = false) -> AgentEvent {
+        .toolResult(ToolResult(toolUseID: id, content: content, isError: isError, truncated: false))
+    }
+
+    private static func todo(_ content: String, _ status: String) -> JSONValue {
+        .object(["content": .string(content), "activeForm": .string(content), "status": .string(status)])
+    }
+}

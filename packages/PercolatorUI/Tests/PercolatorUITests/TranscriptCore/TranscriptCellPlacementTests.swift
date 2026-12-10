@@ -33,7 +33,7 @@ import Testing
             .openInTasks(CGRect(x: 0, y: 5, width: 40, height: 10), toolID: "tool-1"),
             .spinner(CGRect(x: 2, y: 2, width: 8, height: 8)),
             .bubbles(CGRect(x: 0, y: 3, width: 14, height: 14)),
-            .activityWords(ActivityWordsSlot(x: 20, height: 18, baseline: 12, fontSize: 15, start: nil)),
+            .activityWords(ActivityWordsSlot(x: 20, height: 18, baseline: 12, fontSize: 15, timeEnd: 200, timeSize: 12, start: nil)),
         ])
         let layout = RowLayout(id: "r", version: 1, context: Self.context,
                                pieces: [Self.placed(first, y: 0, x: 4), Self.placed(second, y: 20)], height: 40)

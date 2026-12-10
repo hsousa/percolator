@@ -5,8 +5,8 @@ import Testing
 @Suite(.timeLimit(.minutes(1))) struct AgentNoticeRowTests {
     @Test func eachLevelHasItsOwnGlyph() {
         #expect(AgentNoticeStyle.symbol(for: .info) == "info.circle")
-        #expect(AgentNoticeStyle.symbol(for: .warning) == "exclamationmark.triangle.fill")
-        #expect(AgentNoticeStyle.symbol(for: .error) == "xmark.octagon.fill")
+        #expect(AgentNoticeStyle.symbol(for: .warning) == "exclamationmark.circle.fill")
+        #expect(AgentNoticeStyle.symbol(for: .error) == "xmark.circle.fill")
     }
 
     @Test func theAccessibilityLabelSaysTheLevelFirst() {

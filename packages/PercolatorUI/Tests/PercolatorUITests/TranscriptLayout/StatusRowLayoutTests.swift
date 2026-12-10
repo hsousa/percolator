@@ -47,19 +47,25 @@ import Testing
         #expect(Self.texts(try Self.layout(.turn(id: "t", Self.done), context: context)) == ["Worked for 4m 12s"])
     }
 
-    /// A failed turn: the warning glyph in error red, its text in the error role; an interrupt says so.
+    /// A failed turn: the warning circle in error red in the icon column, its text in the error role; an interrupt
+    /// says so, neutral.
     @Test func aFailedTurnIsAnErrorLine() throws {
         let failed = TurnResult(isError: true, subtype: "error", text: "Boom", durationMs: nil, costUSD: nil)
         let row = try Self.layout(.turn(id: "t", failed))
         #expect(Self.texts(row) == ["Boom"])
-        #expect(Self.symbols(row).map(\.name) == ["exclamationmark.triangle.fill"])
+        #expect(Self.symbols(row).map(\.name) == ["exclamationmark.circle.fill"])
         #expect(Self.symbols(row).map(\.tint) == [.error])
         #expect(Self.roles(row) == [.error])
         let text = try #require(row.pieces.first?.layout.texts.first)
         let glyph = try #require(Self.symbols(row).first)
-        #expect(near(text.origin.x, glyph.rect.maxX + Double(Spacing.s)))
+        #expect(glyph.rect.minX == 0 && glyph.rect.width == ToolLine.tileSize)
+        #expect(near(text.origin.x, ToolLine.tileSize + Double(Spacing.m)))
         let interrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: nil, costUSD: nil)
-        #expect(Self.texts(try Self.layout(.turn(id: "t", interrupted))) == ["Interrupted"])
+        let stopped = try Self.layout(.turn(id: "t", interrupted))
+        #expect(Self.texts(stopped) == ["Interrupted"])
+        #expect(Self.symbols(stopped).map(\.name) == ["stop.circle.fill"])
+        #expect(Self.symbols(stopped).map(\.tint) == [.secondary])
+        #expect(Self.roles(stopped) == [.secondary])
     }
 
     /// A turn that hit a usage limit since cleared (#1079): "Limit reset" in secondary, no glyph, never the error.
@@ -125,7 +131,7 @@ import Testing
 
     // MARK: Notice
 
-    /// A provider notice: its level's glyph and tint beside the callout text, read as "Level: text" by `agent-notice`.
+    /// A provider notice: its level's glyph and tint beside the body text, read as "Level: text" by `agent-notice`.
     @Test func aNoticeIsAGlyphBesideItsText() throws {
         for (level, tint) in [(AgentNoticeLevel.info, SymbolSlot.Tint.secondary), (.warning, .waiting), (.error, .error)] {
             let notice = AgentNotice(level: level, text: "Heads up")
@@ -143,12 +149,12 @@ import Testing
         let row = try Self.layout(.agentNotice(id: "n", AgentNotice(level: .info, text: String(repeating: "word ", count: 200))))
         let text = try #require(row.pieces.first?.layout.texts.first)
         #expect(text.layout.lines.count > 1)
-        #expect(near(row.height, text.layout.height))
+        #expect(near(row.height, Double(text.origin.y) + text.layout.height))
     }
 
     // MARK: Activity
 
-    /// The activity line (#654): the bubbles centred on one body line, the words slot after them on its baseline;
+    /// The activity line (#654): the bubbles centred in the tool tile column, the words slot where tool titles start.
     @Test func theActivityLineHasBubblesAndAWordsSlot() throws {
         let start = Date(timeIntervalSince1970: 100)
         let row = try Self.layout(.activity(TurnActivity(status: .thinking, startedAt: start)))
@@ -157,22 +163,23 @@ import Testing
         let decorations = piece.layout.decorations
         let bubbles = try #require(decorations.compactMap { if case .bubbles(let r) = $0 { r } else { nil } }.first)
         let mark = TurnActivityMetrics.markSize(bodySize: Self.context.bodySize)
-        #expect(bubbles.width == mark && bubbles.minX == 0)
+        #expect(bubbles.width == mark && near(bubbles.midX, ToolLine.tileSize / 2))
+        #expect(piece.layout.height >= ToolLine.tileSize)
         #expect(near(bubbles.midY, piece.layout.height / 2))
         let words = try #require(decorations.compactMap { if case .activityWords(let slot) = $0 { slot } else { nil } }.first)
         #expect(words.start == start)
-        #expect(near(words.x, mark + Double(Spacing.s)))
+        #expect(near(words.x, ToolLine.tileSize + Double(Spacing.m)))
         #expect(words.baseline > 0 && words.baseline < piece.layout.height)
         #expect(!decorations.contains { if case .spinner = $0 { true } else { false } })
         #expect(near(row.height, piece.layout.height))
         #expect(row.regions.map(\.id) == [TurnActivity.rowID])
     }
 
-    /// What the words slot draws: the word, then the time a `Spacing.s` after it from ten seconds on; no time without a
+    /// What the words slot draws: the word, then from ten seconds on the time ending at `timeEnd`; no time without a
     /// start.
     @Test func theWordsSlotDrawsTheWordThenTheTime() throws {
         let start = Date(timeIntervalSince1970: 100)
-        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: start)
+        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, timeEnd: 400, timeSize: 12, start: start)
         let grey = CGColor(gray: 0.5, alpha: 1)
         let early = ActivityWordsLine(slot, width: 500, now: start.addingTimeInterval(3), wordColour: grey, timeColour: grey)
         #expect(early.runs.map(\.text) == ["Percolating…"])
@@ -180,8 +187,9 @@ import Testing
         try #require(later.runs.count == 2)
         #expect(later.runs[1].text == "1m 5s")
         let wordWidth = CTLineGetTypographicBounds(later.runs[0].line, nil, nil, nil)
-        #expect(near(later.runs[1].x, wordWidth + Double(Spacing.s)))
-        let noStart = ActivityWordsLine(ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: nil),
+        #expect(near(later.runs[1].x + CTLineGetTypographicBounds(later.runs[1].line, nil, nil, nil), 400))
+        #expect(later.runs[1].x > wordWidth)
+        let noStart = ActivityWordsLine(ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, timeEnd: 400, timeSize: 12, start: nil),
                                         width: 500, now: start.addingTimeInterval(65), wordColour: grey, timeColour: grey)
         #expect(noStart.runs.map(\.text) == ["Percolating…"])
     }
@@ -189,7 +197,7 @@ import Testing
     /// A narrow row: the time goes first, then the word is cut at its end; nothing draws past the width.
     @Test func theWordsFitANarrowRow() throws {
         let start = Date(timeIntervalSince1970: 100)
-        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, start: start)
+        let slot = ActivityWordsSlot(x: 20, height: 20, baseline: 12, fontSize: 15, timeEnd: 400, timeSize: 12, start: start)
         let grey = CGColor(gray: 0.5, alpha: 1)
         let now = start.addingTimeInterval(65)
         let wordOnly = ActivityWordsLine(slot, width: 500, now: start.addingTimeInterval(3), wordColour: grey, timeColour: grey)

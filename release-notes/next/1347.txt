@@ -1,0 +1,1 @@
+FIXED: Transcript rows now share one size and alignment, and are easier to read. (#1347)

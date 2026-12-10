@@ -72,4 +72,11 @@ import Testing
         }
         #expect(TranscriptGap.between(Self.tool, Self.activity) == 6)
     }
+
+    /// A queued prompt's strip always shows: the next waiting message keeps clear of it.
+    @Test func stackedQueuedMessagesHaveSpaceUnderTheStrip() {
+        let first = TranscriptRow.queued(QueuedPrompt(id: "a", text: "one", queuedAt: .now), paused: false)
+        let second = TranscriptRow.queued(QueuedPrompt(id: "b", text: "two", queuedAt: .now), paused: false)
+        #expect(TranscriptGap.between(first, second) == MessageActions.stripHeight + TranscriptGap.related)
+    }
 }

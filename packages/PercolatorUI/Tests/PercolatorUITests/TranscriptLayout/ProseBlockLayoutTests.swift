@@ -57,7 +57,7 @@ import AppKit
     @Test func withoutFileLinkingAnImageIsItsCaption() throws {
         let row = try #require(Self.reply("![shot](/tmp/a.png)"))
         try #require(row.pieces.count == 1)
-        #expect(row.pieces[0].layout.decorations.isEmpty)
+        #expect(!row.pieces[0].layout.decorations.contains { if case .chevron = $0 { true } else { false } })
         #expect(row.pieces[0].layout.texts.first?.layout.string.string == "shot")
     }
 
@@ -102,9 +102,10 @@ import AppKit
         #expect(Double(body.origin.y) == Self.bottom(label) + Double(Spacing.s))
         let thought = try #require(body.layout.texts.first)
         #expect(thought.layout.string.string == "I should read the file first.\n\nThen edit it.")
-        #expect(Double(thought.origin.x) == Double(Spacing.l), "the thought sits Spacing.l in, every line")
+        #expect(Double(thought.origin.x) == StatusRowLayout.tileTextX, "the thought sits under its label, every line")
         #expect(thought.layout.lines.allSatisfy { $0.origin.x == 0 })
-        #expect(body.layout.decorations == [.thoughtBar(CGRect(x: 0, y: 0, width: 2, height: body.layout.height))])
+        #expect(body.layout.decorations == [.thoughtBar(CGRect(x: (ToolLine.tileSize - 2) / 2, y: 0, width: 2,
+                                                              height: body.layout.height))])
         #expect(row.height == Self.bottom(body))
         #expect(row.height(expanded: true) == row.height)
 
@@ -112,7 +113,7 @@ import AppKit
         let chevron = try #require(label.layout.decorations.compactMap { if case .chevron(let rect) = $0 { rect } else { nil } }.first)
         #expect(toggle.contains(CGPoint(x: 1, y: Double(label.origin.y) + 1)))
         #expect(toggle.contains(CGPoint(x: Double(chevron.midX), y: Double(label.origin.y) + Double(chevron.midY))))
-        #expect(Double(chevron.minX) == labelText.layout.lines[0].width + Double(Spacing.s))
+        #expect(Double(chevron.minX) == StatusRowLayout.tileTextX + labelText.layout.lines[0].width + Double(Spacing.s))
         #expect(!toggle.contains(CGPoint(x: 1, y: Double(body.origin.y) + 1)), "the thought itself selects, it doesn't toggle")
     }
 
@@ -125,8 +126,8 @@ import AppKit
         try #require(thought.lines.count > 1)
         // Inked width: a wrapped line's trailing space hangs past the edge, as it does in any text view.
         let widest = thought.lines.map { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) }.max() ?? 0
-        #expect(widest <= 1000 - Double(Spacing.l) + 0.5)
-        #expect(widest > TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize) - Double(Spacing.l), "not capped at the prose width")
+        #expect(widest <= 1000 - StatusRowLayout.tileTextX + 0.5)
+        #expect(widest > TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize), "not capped at the prose width")
     }
 
     /// A streaming thought reads Thinking…; a thought with no text (signature only) is the label alone: no chevron,
@@ -139,7 +140,7 @@ import AppKit
         let empty = try #require(Self.thinking(""))
         try #require(empty.pieces.count == 1)
         #expect(empty.collapsedHeight == nil && empty.toggle == nil)
-        #expect(empty.pieces[0].layout.decorations.isEmpty)
+        #expect(!empty.pieces[0].layout.decorations.contains { if case .chevron = $0 { true } else { false } })
         #expect(empty.height(expanded: true) == empty.height)
         #expect(empty.height == empty.pieces[0].layout.height)
     }
@@ -167,7 +168,7 @@ import AppKit
         let row = try #require(Self.thinking("**Refining head silhouette**\n\n**Scaling upper portrait**", streaming: streaming))
         try #require(row.pieces.count == 1)
         #expect(row.pieces[0].layout.texts.first?.layout.string.string == "Refining head silhouette · Scaling upper portrait")
-        #expect(row.pieces[0].layout.decorations.isEmpty)
+        #expect(!row.pieces[0].layout.decorations.contains { if case .chevron = $0 { true } else { false } })
         #expect(row.collapsedHeight == nil && row.toggle == nil)
         #expect(row.height == row.pieces[0].layout.height)
         #expect(row.regions.map(\.text) == ["Refining head silhouette · Scaling upper portrait"])

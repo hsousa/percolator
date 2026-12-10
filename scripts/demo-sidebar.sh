@@ -3,6 +3,7 @@
 # shape (empty, one session, many, long names, a group with an empty member) and sessions in every state (working,
 # approval, question, unread, limit, stopped, missing, creating, background tasks, shared folder, worktree). Your own
 # ~/.percolator-dev is untouched. Debug only: the seed is compiled out of Release.
+# The top project, "transcript gallery", shows every transcript row (`DemoTranscriptSeed`).
 #
 # Usage:
 #   scripts/demo-sidebar.sh              build Debug (queued by the shims), start a seeded daemon, open the app on it

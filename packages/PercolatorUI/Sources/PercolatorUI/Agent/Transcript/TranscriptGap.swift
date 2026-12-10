@@ -51,8 +51,13 @@ enum TranscriptGap {
         }
     }
 
+    /// Under a queued prompt with another waiting message below: its strip always shows (Send now), so the strip alone
+    /// would touch the next bubble.
+    static let queued = message + related
+
     static func between(_ above: TranscriptRow, _ below: TranscriptRow) -> Double {
-        between(kind(of: above), kind(of: below))
+        if case .queued = above, kind(of: below) == .prompt { return queued }
+        return between(kind(of: above), kind(of: below))
     }
 
     /// A row's content in its item's rect (`row`, top-down, its gap at the bottom).

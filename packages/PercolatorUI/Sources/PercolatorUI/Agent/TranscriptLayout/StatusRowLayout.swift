@@ -15,55 +15,69 @@ enum StatusRowLayout {
     /// The activity time's widest common text (`TurnActivityRules.elapsed`), reserved so the words truncate before it.
     static let elapsedSample = "00m 00s"
 
+    // MARK: Icon
+
+    /// A row's icon, unframed, centred in the icon column on a line `midY` down: every row with an icon uses it, so
+    /// icons and text line up down the transcript (text at `tileTextX`). Work reads in `.secondary`; a status in a
+    /// solid circle of its colour.
+    static func icon(_ symbol: String, tint: SymbolSlot.Tint = .secondary, midY: Double,
+                     context: TranscriptLayoutContext) -> PieceLayout.Decoration {
+        let rect = CGRect(x: 0, y: midY - ToolLine.tileSize / 2, width: ToolLine.tileSize, height: ToolLine.tileSize)
+        return .symbol(SymbolSlot(name: symbol, rect: rect, tint: tint,
+                                  pointSize: TranscriptType.size(.body, bodySize: context.bodySize)))
+    }
+
+    static var tileTextX: Double { ToolLine.tileSize + Double(Spacing.m) }
+
     // MARK: Turn footer
 
-    /// The quiet line that ends a turn: a warning glyph when failed, then `TurnFooterText` in the metadata style,
-    /// secondary (error red when failed), monospaced digits.
+    /// The line that ends a turn. A finished one is quiet: `TurnFooterText`, metadata, secondary, monospaced digits.
+    /// One with a mark (interrupted, failed) is an event: the mark's icon, then the words at body size.
     static func turn(id: String, result: TurnResult, at: Date? = nil, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let size = TranscriptType.size(.metadata, bodySize: context.bodySize)
-        let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
         let string = TurnFooterText.text(for: result, showsCost: context.showsCost, at: at)
-        let isError = TurnFooterText.isErrorTone(result)
-        let symbol: (String, SymbolSlot.Tint)? = isError ? ("exclamationmark.triangle.fill", .error) : nil
-        let role: TextRole = isError ? .error : .secondary
-        return line(id: id, version: version, context: context, symbol: symbol, symbolSize: size, spacing: Double(Spacing.s),
-                    text: TranscriptText.plain(string, font: font, role: role), region: (nil, string))
+        guard let mark = TurnFooterText.mark(for: result) else {
+            let size = TranscriptType.size(.metadata, bodySize: context.bodySize)
+            let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: size))
+            return line(id: id, version: version, context: context, symbol: nil,
+                        text: TranscriptText.plain(string, font: font, role: .secondary), region: (nil, string))
+        }
+        let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: context.bodySize))
+        return line(id: id, version: version, context: context, symbol: (mark.symbol, mark.tint),
+                    text: TranscriptText.plain(string, font: font, role: mark.isError ? .error : .secondary),
+                    region: (nil, string))
     }
 
     // MARK: Notice
 
-    /// A provider's informational line: its level's glyph (secondary, waiting orange, error red), then the text,
-    /// callout secondary, wrapped beside it.
+    /// A provider's informational line: its level's icon (secondary, waiting orange, error red), then the text, body
+    /// size secondary, wrapped beside it.
     static func notice(id: String, notice: AgentNotice, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let size = TranscriptType.size(.callout, bodySize: context.bodySize)
         let tint: SymbolSlot.Tint = switch notice.level {
         case .info: .secondary
         case .warning: .waiting
         case .error: .error
         }
+        let font = TranscriptFonts.system(size: context.bodySize)
         return line(id: id, version: version, context: context, symbol: (AgentNoticeStyle.symbol(for: notice.level), tint),
-                    symbolSize: size, spacing: Double(Spacing.s),
-                    text: TranscriptText.plain(notice.text, font: TranscriptFonts.system(size: size), role: .secondary),
+                    text: TranscriptText.plain(notice.text, font: font, role: .secondary),
                     region: ("agent-notice", AgentNoticeStyle.accessibilityLabel(for: notice)))
     }
 
-    /// A glyph beside wrapped text on its first line.
+    /// Wrapped text, behind an icon centred on its first line when it has a symbol.
     private static func line(id: String, version: Int, context: TranscriptLayoutContext, symbol: (String, SymbolSlot.Tint)?,
-                             symbolSize: Double, spacing: Double, text string: NSAttributedString,
-                             region: (id: String?, label: String)) -> RowLayout {
-        var x = 0.0
-        var decorations: [PieceLayout.Decoration] = []
-        let probe = TextLayout(string, x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-        let lineHeight = probe.lines.first.map { $0.bottom - $0.top } ?? symbolSize
-        if let symbol {
-            let width = symbolSize * symbolWidthRatio
-            decorations.append(.symbol(SymbolSlot(name: symbol.0, rect: CGRect(x: 0, y: 0, width: width, height: lineHeight),
-                                                  tint: symbol.1)))
-            x = width + spacing
-        }
+                             text string: NSAttributedString, region: (id: String?, label: String)) -> RowLayout {
+        let x = symbol == nil ? 0 : tileTextX
         let text = TextLayout(string, x: 0, width: max(context.width - x, 1), lineSpacing: 0)
-        let height = max(text.height, lineHeight)
-        let piece = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: x, y: 0), role: .body)], quoteBar: nil,
+        let lineHeight = text.lines.first.map { $0.bottom - $0.top } ?? text.height
+        let textY = symbol == nil ? 0 : max((ToolLine.tileSize - lineHeight) / 2, 0)
+        var height = textY + text.height
+        var decorations: [PieceLayout.Decoration] = []
+        if let symbol {
+            let midY = textY + lineHeight / 2
+            decorations = [icon(symbol.0, tint: symbol.1, midY: midY, context: context)]
+            height = max(height, midY + ToolLine.tileSize / 2)
+        }
+        let piece = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: x, y: textY), role: .body)], quoteBar: nil,
                                 height: height, decorations: decorations)
         return RowLayout(id: id, version: version, context: context,
                          pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
@@ -75,22 +89,22 @@ enum StatusRowLayout {
 
     // MARK: Exit
 
-    /// What happened (callout) over the exit's message (caption monospaced, secondary, at most
-    /// `ExitRowText.messageLineLimit` lines), behind an error glyph; Retry's slot at the trailing edge, centred on the
+    /// What happened (body size) over the exit's message (caption monospaced, secondary, at most
+    /// `ExitRowText.messageLineLimit` lines), behind an error icon; Retry's slot at the trailing edge, centred on the
     /// title's line. The slot is always reserved: whether the surface offers Retry isn't part of the layout.
     static func exit(id: String, title: String, message: String?, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let glyphSize = TranscriptType.size(.body, bodySize: context.bodySize)
-        let titleFont = TranscriptFonts.system(size: TranscriptType.size(.callout, bodySize: context.bodySize))
+        let titleFont = TranscriptFonts.system(size: context.bodySize)
         let retryTitle = TextLayout(TranscriptText.plain(String(localized: "Retry", bundle: .module),
                                                          font: TranscriptFonts.system(size: glyphSize)),
                                     x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
         let retryWidth = (retryTitle.lines.first?.width ?? 0) + retryBezelWidth
-        let textX = glyphSize * symbolWidthRatio + Double(Spacing.m)
+        let textX = tileTextX
         let columnWidth = max(context.width - textX - 2 * Double(Spacing.m) - retryWidth, 1)
         let titleText = TextLayout(TranscriptText.plain(title, font: titleFont), x: 0, width: columnWidth, lineSpacing: 0)
         let titleLine = titleText.lines.first.map { $0.bottom - $0.top } ?? glyphSize
-        // Retry centred on the title's first line may reach above it: the content moves down by that much.
-        let shift = max((retryHeight - titleLine) / 2, 0)
+        // Retry and the tile, centred on the title's first line, may reach above it: the content moves down by that much.
+        let shift = max((max(retryHeight, ToolLine.tileSize) - titleLine) / 2, 0)
         var texts: [PieceLayout.PlacedText] = [.init(layout: titleText, origin: CGPoint(x: textX, y: shift), role: .body)]
         var bottom = shift + titleText.height
         var label = title
@@ -106,9 +120,8 @@ enum StatusRowLayout {
         let retry = CGRect(x: context.width - retryWidth, y: shift + titleLine / 2 - retryHeight / 2, width: retryWidth,
                            height: retryHeight)
         let height = max(bottom, retry.maxY)
-        let glyph = SymbolSlot(name: "exclamationmark.triangle.fill",
-                               rect: CGRect(x: 0, y: shift, width: glyphSize * symbolWidthRatio, height: titleLine), tint: .error)
-        let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [.symbol(glyph), .retry(retry)])
+        let glyph = icon("exclamationmark.circle.fill", tint: .error, midY: shift + titleLine / 2, context: context)
+        let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [glyph, .retry(retry)])
         return RowLayout(id: id, version: version, context: context,
                          pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
                          height: height,
@@ -118,12 +131,18 @@ enum StatusRowLayout {
 
     // MARK: Activity
 
-    /// The activity line's metrics, shared with the live slot (`ToolLayout.liveSlot`): the bubbles' square, one line of
-    /// body text's height and its baseline.
+    /// The activity line's metrics, shared with the live slot (`ToolLayout.liveSlot`): as tall as a tool header, the
+    /// bubbles centred in the tool rows' tile column, the text where their titles start.
     struct ActivityLine {
         let mark: Double
         let height: Double
         let baseline: Double
+
+        var bubbles: CGRect {
+            CGRect(x: (ToolLine.tileSize - mark) / 2, y: (height - mark) / 2, width: mark, height: mark)
+        }
+
+        var textX: Double { ToolLine.tileSize + Double(Spacing.m) }
     }
 
     static func activityLine(context: TranscriptLayoutContext) -> ActivityLine {
@@ -132,24 +151,27 @@ enum StatusRowLayout {
         let probe = TextLayout(TranscriptText.plain(TurnActivityWords.all[0], font: TranscriptFonts.system(size: size)), x: 0,
                                width: .greatestFiniteMagnitude, lineSpacing: 0)
         let line = probe.lines.first
-        let height = max(line.map { $0.bottom - $0.top } ?? size, mark)
+        let height = max(line.map { $0.bottom - $0.top } ?? size, ToolLine.tileSize)
         let baseline = (height - (line.map { $0.bottom - $0.top } ?? 0)) / 2 + (line.map { $0.origin.y - $0.top } ?? size)
         return ActivityLine(mark: mark, height: height, baseline: baseline)
     }
 
     /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,
-    /// from `TurnActivityRules.elapsedThreshold` on, the turn's time, both drawn by the cell each second in their slot
-    /// (`ActivityWordsLine`), so the word changing lays nothing out. One line of body text tall.
+    /// from `TurnActivityRules.elapsedThreshold` on, the turn's time where the live slot has it, both drawn by the cell
+    /// each second in their slot (`ActivityWordsLine`), so the word changing lays nothing out.
     static func activity(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         if activity.status == .compacting { return compacting(activity, version: version, context: context) }
         let size = context.bodySize
         let line = activityLine(context: context)
-        let (mark, height, baseline) = (line.mark, line.height, line.baseline)
+        let trailing = ToolLayout.Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: size))
         let decorations: [PieceLayout.Decoration] = [
-            .bubbles(CGRect(x: 0, y: (height - mark) / 2, width: mark, height: mark)),
-            .activityWords(ActivityWordsSlot(x: mark + Double(Spacing.s), height: height, baseline: baseline, fontSize: size,
+            .bubbles(line.bubbles),
+            .activityWords(ActivityWordsSlot(x: line.textX, height: line.height, baseline: line.baseline, fontSize: size,
+                                             timeEnd: trailing.left - line.textX,
+                                             timeSize: TranscriptType.size(.metadata, bodySize: size),
                                              start: activity.startedAt)),
         ]
+        let height = line.height
         let piece = PieceLayout(texts: [], quoteBar: nil, height: height, decorations: decorations)
         return RowLayout(id: TurnActivity.rowID, version: version, context: context,
                          pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
@@ -167,8 +189,7 @@ enum StatusRowLayout {
     private static func compacting(_ activity: TurnActivity, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let padding = Double(Spacing.m)
         let gap = Double(Spacing.s)
-        let size = TranscriptType.size(.callout, bodySize: context.bodySize)
-        let font = TranscriptFonts.system(size: size)
+        let font = TranscriptFonts.system(size: context.bodySize)
         let words = TurnActivityRules.text(.compacting)
         let detailWords = String(localized: "Summarizing earlier messages", bundle: .module)
         let sample = TextLayout(TranscriptText.plain(elapsedSample, font: TranscriptFonts.monospacedDigits(font), role: .secondary),
@@ -195,7 +216,7 @@ enum StatusRowLayout {
         var detailDecorations: [PieceLayout.Decoration] = []
         if let start = activity.startedAt, let line = detail.lines.first {
             detailDecorations.append(.elapsed(ElapsedSlot(x: PromptLayout.inkWidth(detail) + gap, baseline: line.origin.y,
-                                                          fontSize: size, start: start)))
+                                                          fontSize: context.bodySize, start: start)))
         }
         // One piece placed at the card's content origin: the title and detail text, the bar and the time over them.
         var build = ToolLayout.Build(top: 0)

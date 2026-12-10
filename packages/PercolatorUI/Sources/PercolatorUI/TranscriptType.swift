@@ -27,17 +27,17 @@ enum TranscriptType {
     /// Between an expanded thought's lines (13/19 on macOS).
     static let thinkingLineSpacing = 3.0
 
-    // A thought's text styles as point sizes for the drawn rows (ADR 0014), scaled with the body size: macOS `.body` 14,
-    // `.callout` 13, `.caption2` 11 beside 15 pt prose; iOS `.callout` 16, `.caption2` 11 beside `.body` 17.
+    // A thought's sizes for the drawn rows (ADR 0014), scaled with the body size: its text macOS `.body` 14, iOS
+    // `.callout` 16; its label the prose size, as tool rows; `.caption2` 11.
     #if os(macOS)
-    private static let thinkingRatios = (thought: 14.0, label: 13.0, chevron: 11.0)
+    private static let thinkingRatios = (thought: 14.0, label: 15.0, chevron: 11.0)
     #else
-    private static let thinkingRatios = (thought: 16.0, label: 16.0, chevron: 11.0)
+    private static let thinkingRatios = (thought: 16.0, label: 17.0, chevron: 11.0)
     #endif
 
     /// An expanded thought's text (`thinking`).
     static func thinkingSize(bodySize: Double) -> Double { bodySize * thinkingRatios.thought / defaultBodySize }
-    /// A thought's `Thinking…`/`Thought` label (`.callout`).
+    /// A thought's `Thinking…`/`Thought` label (`prose`).
     static func thinkingLabelSize(bodySize: Double) -> Double { bodySize * thinkingRatios.label / defaultBodySize }
     /// A thought's disclosure chevron (`.caption2`).
     static func thinkingChevronSize(bodySize: Double) -> Double { bodySize * thinkingRatios.chevron / defaultBodySize }

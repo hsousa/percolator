@@ -370,12 +370,15 @@ struct ElapsedSlot: Equatable, Sendable {
 }
 
 /// Where the activity row's word draws (#654): from `x` to the row's end, `height` tall from the piece's top, on the
-/// line's `baseline`, at body `fontSize`, in the brand colour; the turn's time follows it (`ActivityWordsLine`).
+/// line's `baseline`, at body `fontSize`, in the brand colour; the turn's time, at `timeSize`, ends `timeEnd` from `x`
+/// (`ActivityWordsLine`).
 struct ActivityWordsSlot: Equatable, Sendable {
     let x: Double
     let height: Double
     let baseline: Double
     let fontSize: Double
+    let timeEnd: Double
+    let timeSize: Double
     let start: Date?
 }
 

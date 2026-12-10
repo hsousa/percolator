@@ -35,12 +35,12 @@ import Testing
         #expect(CodeBlockMetrics.lineSpacing == 3)
     }
 
-    @Test func toolOutputDrawsAtTheCodeSizeAndItsTitleStaysAtCallout() throws {
+    @Test func toolOutputDrawsAtTheCodeSizeAndItsTitleAtTheProseSize() throws {
         let row = try #require(ToolRowLayoutTests.layout(ToolRowLayoutTests.tool(result: ToolRowLayoutTests.result("hello"))))
         let output = try #require(row.pieces.compactMap { $0.layout.texts.first?.layout.string }.first { $0.string == "hello" })
         #expect(Self.fontSize(output) == TranscriptType.codeSize(bodySize: TranscriptType.designBodySize))
         let title = try #require(row.pieces.first?.layout.texts.first?.layout.string)
-        #expect(Self.fontSize(title) == TranscriptType.size(.callout, bodySize: TranscriptType.designBodySize))
+        #expect(Self.fontSize(title) == TranscriptType.designBodySize)
     }
 
     @Test func anInlineDiffDrawsAtTheCodeSize() throws {

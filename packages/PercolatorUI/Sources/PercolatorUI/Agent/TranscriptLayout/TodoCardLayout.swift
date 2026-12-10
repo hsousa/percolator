@@ -3,7 +3,7 @@ import Foundation
 
 /// The task card (#363, `TodoCard`): a rounded, bordered card as wide as its widest line (`minWidth`...`maxWidth`) (`.quaternaryHalf` fill, `.quaternary` border, radius
 /// `ToolLayout.cornerRadius`) holding a header ("2 of 5 tasks done", chevron) and, under it, one line per task: status
-/// glyph + its text (callout, wrapped). The list is a fold of `card.expansionKey` (open while tasks are open, closed
+/// glyph + its text (body size, wrapped). The list is a fold of `card.expansionKey` (open while tasks are open, closed
 /// once all are done), so the header collapses it and a toggle lays nothing out.
 enum TodoCardLayout {
     /// The status glyph's box: the spinner's size, so every state lines the text up the same.
@@ -16,8 +16,8 @@ enum TodoCardLayout {
     static func make(_ card: TodoCard, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let padding = Double(Spacing.m)
         let gap = Double(Spacing.s)
-        let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
-        let font = TranscriptFonts.system(size: callout)
+        let size = context.bodySize
+        let font = TranscriptFonts.system(size: size)
         let chevronSize = TranscriptType.size(.caption2, bodySize: context.bodySize)
         let textX = glyphBox + gap
         let label = String(localized: "\(card.doneCount) of \(card.items.count) tasks done", bundle: .module)
@@ -35,8 +35,8 @@ enum TodoCardLayout {
                                truncation: .end)
         let headerHeight = max(glyphBox, title.height)
         let headerGlyph = card.allDone
-            ? SymbolSlot(name: "checkmark.circle.fill", rect: glyphRect(lineHeight: headerHeight), tint: .accent, pointSize: callout)
-            : SymbolSlot(name: "checklist", rect: glyphRect(lineHeight: headerHeight), tint: .secondary, pointSize: callout)
+            ? SymbolSlot(name: "checkmark.circle.fill", rect: glyphRect(lineHeight: headerHeight), tint: .accent, pointSize: size)
+            : SymbolSlot(name: "checklist", rect: glyphRect(lineHeight: headerHeight), tint: .secondary, pointSize: size)
         let header = PieceLayout(texts: [.init(layout: title, origin: CGPoint(x: glyphBox + gap, y: (headerHeight - title.height) / 2),
                                                role: .chrome)],
                                  quoteBar: nil, height: headerHeight, decorations: [.symbol(headerGlyph)])
@@ -58,7 +58,7 @@ enum TodoCardLayout {
             let textY = (lineHeight - firstLine) / 2
             let piece = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: textX, y: textY), role: .body)], quoteBar: nil,
                                     height: max(lineHeight, textY + text.height),
-                                    decorations: [glyph(item.status, live: card.isLive, lineHeight: lineHeight, pointSize: callout)])
+                                    decorations: [glyph(item.status, live: card.isLive, lineHeight: lineHeight, pointSize: size)])
             build.add(piece, at: CGPoint(x: padding, y: y))
             rowRegions.append(AccessibleRegion(id: "todo-row-\(index)",
                                                rect: CGRect(x: padding, y: y, width: inner, height: piece.height),

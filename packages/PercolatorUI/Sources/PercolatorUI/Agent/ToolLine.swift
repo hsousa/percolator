@@ -1,9 +1,9 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// A tool call as a one-liner (icon tile, monospaced summary, trailing result) that expands to its body.
+/// A tool call as a one-liner (icon, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
-    /// The symbol tile: the line's height.
+    /// The icon column's width, and the line's height.
     nonisolated static let tileSize = 20.0
     let tool: ToolRow
     /// Used where no `TranscriptRowState` is in the environment.
@@ -77,10 +77,8 @@ public struct ToolLine: View {
 
     private func header(_ summary: ToolSummary, chevron: Bool) -> some View {
         HStack(spacing: Spacing.m) {
-            Image(systemName: summary.symbol)
-                .font(.caption).frame(width: Self.tileSize, height: Self.tileSize)
-                .background(.quaternary, in: .rect(cornerRadius: 5))
-            Self.title(summary).font(.callout.monospaced()).lineLimit(1).truncationMode(.middle)
+            RowIcon(symbol: summary.symbol)
+            Self.title(summary).font(TranscriptType.prose.monospaced()).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: Spacing.m)
             trailing(summary)
             if chevron {

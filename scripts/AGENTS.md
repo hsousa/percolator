@@ -17,6 +17,6 @@ Read `docs/internals/scripts.md` (test.sh lanes, verify scope, integrate-lock, p
 - `diff-coverage.sh <pkg>`: own scratch `<pkg>/.build/coverage`; never `swift test --enable-code-coverage` (test.sh refuses). A stray `*.profraw` outside `.build` = exit 2: child envs via `CoverageEnvironment`.
 - `perf.sh`, `xcslot-bench.sh`: person only; agents never run them (say "perf run needed").
 - `capture-marketing.sh`: capture suites skip unless `TEST_RUNNER_PERCOLATOR_CAPTURE=1`; Mac one needs `XCSLOT_VM_DISPLAY` (2880x1800 only); iPhone 9:41/appearance via harness `look` route, never `simctl booted`; a new state or crop = a `website/captures.json` entry.
-- `demo-sidebar.sh`: a new sidebar state/shape goes in `DemoSidebarSeed` (`DemoSidebarSeedTests`).
+- `demo-sidebar.sh`: a new sidebar state/shape goes in `DemoSidebarSeed` (`DemoSidebarSeedTests`), a new transcript row/state in `DemoTranscriptSeed`.
 - Lint: one config `.swiftlint.yml` symlinked at each package root/app dir; tests use `packages/swiftlint-tests.yml`. App test targets run no lint plugin (command in `scripts.md` Lint).
 - dsyms/release: GitHub calls only via `github-release.sh`; no `-debug-prefix-map`; never a secret as a compiler `-D`. A new binary embedded in the Mac app needs its Release dSYM in `$DWARF_DSYM_FOLDER_PATH` (`apps/mac/Scripts/embed-*.sh`, `dsymutil`) or the release is refused.

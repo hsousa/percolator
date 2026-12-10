@@ -43,10 +43,9 @@ struct SubagentBlock: View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Button { toggle() } label: {
                 HStack(spacing: Spacing.m) {
-                    Image(systemName: "diamond").font(.caption).frame(width: ToolLine.tileSize, height: ToolLine.tileSize)
-                        .background(.quaternary, in: .rect(cornerRadius: 5))
-                    Text("Subagent", bundle: .module).font(.callout).fontWeight(.medium)
-                    Text(verbatim: SubagentSummary.text(for: tool)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                    RowIcon(symbol: "diamond")
+                    Text("Subagent", bundle: .module).font(TranscriptType.prose).fontWeight(.medium)
+                    Text(verbatim: SubagentSummary.text(for: tool)).font(TranscriptType.prose).monospacedDigit().foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: Spacing.m)
                     if tool.isRunning {

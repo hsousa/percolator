@@ -235,9 +235,10 @@ enum TranscriptLayoutBuilder {
 }
 
 /// A thought (`ThinkingLine`): its `Thinking…`/`Thought` label and, when it has text, a chevron (together the toggle)
-/// and the thought under them (inline Markdown drawn, `ThoughtText.styled`), `Spacing.l` in behind a 2 pt bar, wrapped
+/// and the thought under them (inline Markdown drawn, `ThoughtText.styled`), indented behind a 2 pt bar, wrapped
 /// at the row's width. Both states laid out: collapsed is the label alone. A thought of only headlines
-/// (#1291) is those, wrapped at the row's width, in the label's place: nothing to expand.
+/// (#1291) is those, wrapped at the row's width, in the label's place: nothing to expand. Outside a group or subagent
+/// it has a tile like every other work row, its words where their titles start.
 enum ThinkingLayout {
     static let barWidth = 2.0
     /// A brief thought's one region (#1291): a reveal of the thought inside a group scrolls to it.
@@ -246,45 +247,60 @@ enum ThinkingLayout {
     static func make(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let labelSize = TranscriptType.thinkingLabelSize(bodySize: context.bodySize)
         let labelFont = TranscriptFonts.system(size: labelSize)
+        // A top-level thought's tile, centred on its first line; `x` is where its words start.
+        let x = context.nested ? 0 : StatusRowLayout.tileTextX
+        func lead(_ text: TextLayout) -> (y: Double, height: Double, tile: [PieceLayout.Decoration]) {
+            guard !context.nested else { return (0, text.height, []) }
+            let line = text.lines.first.map { $0.bottom - $0.top } ?? text.height
+            let y = max((ToolLine.tileSize - line) / 2, 0)
+            return (y, max(y + text.height, ToolLine.tileSize),
+                    [StatusRowLayout.icon("brain", midY: y + line / 2, context: context)])
+        }
         // A brief thought (#1291: headlines, Claude's summaries once ended) is its words in the label's place, no toggle.
         if ThoughtText.showsWords(text, isStreaming: isStreaming) {
             let shown = ThoughtText.headlines(text).map(ThoughtText.line) ?? text
             let string = thoughtString(ThoughtText.styled(shown), size: labelSize)
             let words = string.string
-            let line = TextLayout(string, x: 0, width: max(context.width, 1), lineSpacing: 0)
-            let piece = PieceLayout(texts: [.init(layout: line, origin: .zero, role: .chrome)], quoteBar: nil, height: line.height)
+            let line = TextLayout(string, x: 0, width: max(context.width - x, 1), lineSpacing: 0)
+            let placed = lead(line)
+            let piece = PieceLayout(texts: [.init(layout: line, origin: CGPoint(x: x, y: placed.y), role: .chrome)], quoteBar: nil,
+                                    height: placed.height, decorations: placed.tile)
             return RowLayout(id: id, version: version, context: context,
                              pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
-                             height: line.height,
+                             height: placed.height,
                              regions: [AccessibleRegion(id: regionID(id), rect: CGRect(x: 0, y: 0, width: context.width,
-                                                                                    height: line.height), text: words)])
+                                                                                    height: placed.height), text: words)])
         }
         let labelString = isStreaming
             ? String(localized: "Thinking…", bundle: .module) : String(localized: "Thought", bundle: .module)
         let label = TextLayout(TranscriptText.plain(labelString, font: labelFont, role: .secondary), x: 0,
                                width: .greatestFiniteMagnitude, lineSpacing: 0)
         let labelWidth = label.lines.first?.width ?? 0
+        let placed = lead(label)
         guard !text.isEmpty else {
-            let piece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil, height: label.height)
+            let piece = PieceLayout(texts: [.init(layout: label, origin: CGPoint(x: x, y: placed.y), role: .chrome)], quoteBar: nil,
+                                    height: placed.height, decorations: placed.tile)
             return RowLayout(id: id, version: version, context: context,
                              pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
-                             height: label.height)
+                             height: placed.height)
         }
         let chevronSize = TranscriptType.thinkingChevronSize(bodySize: context.bodySize)
-        let chevron = CGRect(x: labelWidth + Double(Spacing.s), y: (label.height - chevronSize) / 2, width: chevronSize,
-                             height: chevronSize)
-        let labelPiece = PieceLayout(texts: [.init(layout: label, origin: .zero, role: .chrome)], quoteBar: nil,
-                                     height: label.height, decorations: [.chevron(chevron)])
-        let indent = Double(Spacing.l)
+        let chevron = CGRect(x: x + labelWidth + Double(Spacing.s), y: placed.y + (label.height - chevronSize) / 2,
+                             width: chevronSize, height: chevronSize)
+        let labelPiece = PieceLayout(texts: [.init(layout: label, origin: CGPoint(x: x, y: placed.y), role: .chrome)],
+                                     quoteBar: nil, height: placed.height, decorations: placed.tile + [.chevron(chevron)])
+        // The expanded thought hangs under its words, its bar under the middle of the tile.
+        let indent = context.nested ? Double(Spacing.l) : x
+        let barX = context.nested ? 0 : (ToolLine.tileSize - barWidth) / 2
         let styled = ThoughtText.styled(text)
         let thought = TextLayout(thoughtString(styled, size: TranscriptType.thinkingSize(bodySize: context.bodySize)), x: 0,
                                  width: context.width - indent, lineSpacing: TranscriptType.thinkingLineSpacing)
         let shown = thought.string.string
         let body = PieceLayout(texts: [.init(layout: thought, origin: CGPoint(x: indent, y: 0), role: .body)], quoteBar: nil,
                                height: thought.height,
-                               decorations: [.thoughtBar(CGRect(x: 0, y: 0, width: barWidth, height: thought.height))])
-        let bodyY = label.height + Double(Spacing.s)
-        let toggle = CGRect(x: 0, y: 0, width: chevron.maxX, height: max(label.height, chevron.maxY))
+                               decorations: [.thoughtBar(CGRect(x: barX, y: 0, width: barWidth, height: thought.height))])
+        let bodyY = placed.height + Double(Spacing.s)
+        let toggle = CGRect(x: 0, y: 0, width: chevron.maxX, height: max(placed.height, chevron.maxY))
         // As `ThinkingLine`: the label a disclosure button, the thought its own text while expanded.
         let regions = [
             AccessibleRegion(id: nil, rect: toggle, text: labelString, kind: .toggle),
@@ -295,7 +311,7 @@ enum ThinkingLayout {
             id: id, version: version, context: context,
             pieces: [.init(layout: labelPiece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0),
                      .init(layout: body, origin: CGPoint(x: 0, y: bodyY), quoteBarAbove: 0, expandedOnly: true)],
-            height: bodyY + thought.height, collapsedHeight: label.height, toggle: toggle,
+            height: bodyY + thought.height, collapsedHeight: placed.height, toggle: toggle,
             regions: regions
         )
     }

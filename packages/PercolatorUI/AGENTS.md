@@ -22,6 +22,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - A client without tab strips presents the daemon layout through `WorkspacePresentation` only.
 
 ## Transcript (`Agent/Transcript/`)
+- Look at changes with `scripts/demo-sidebar.sh` ("transcript gallery" project: every row). A new row kind or state adds its events to Core `DemoTranscriptSeed`.
 - Core in `Transcript/Core/` (`TranscriptHostCore`, no `#if os`): host behaviour goes there (+`TranscriptHostCoreTests`); Mac table and iOS `TranscriptCollection` are adapters. Cell behaviour (slots, toggle hits, colours, insets) goes in shared `TranscriptCellPlacement`/`TranscriptPalette.spec`/`TranscriptColumn` + tests, never one cell. Never size the iOS canvas with the cell (`TranscriptCellDrawing`).
 - Mac rows are `TranscriptDrawnCell`s at their layout's height + the row's gap below, never measured; no hosting root per row except the pending question (its hover = the table's pointer via `QuestionPointer`, never SwiftUI's alone: #770).
 - No `insertRows` above a shown row: `renumberKeepingRowViews`.

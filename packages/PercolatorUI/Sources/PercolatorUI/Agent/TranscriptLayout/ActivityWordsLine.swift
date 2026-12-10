@@ -4,8 +4,8 @@ import Foundation
 
 /// What the activity row's words slot (#654) draws now, for both cells: the turn's word (`TurnActivityWords`) at the
 /// slot's size in `wordColour`, then from `TurnActivityRules.elapsedThreshold` on the turn's time (monospaced digits,
-/// `timeColour`) a `Spacing.s` after it, all within `width` (the slot's, to the row's end): the time goes when both
-/// don't fit, the word is cut at its end when it alone doesn't. Positions are from the slot's x on its baseline.
+/// `timeColour`) ending at the slot's `timeEnd`, all within `width` (the slot's, to the row's end): the time goes when
+/// it would come within `Spacing.s` of the word, the word is cut at its end when it alone doesn't. Positions are from the slot's x on its baseline.
 struct ActivityWordsLine {
     struct Run {
         let line: CTLine
@@ -27,9 +27,10 @@ struct ActivityWordsLine {
         }
         var runs = [Run(line: wordLine, x: 0, text: word)]
         if let time = TurnActivityRules.elapsed(since: slot.start, now: now) {
-            let timeLine = Self.line(time, font: TranscriptFonts.monospacedDigits(font), colour: timeColour)
-            let x = wordWidth + Double(Spacing.s)
-            if x + CTLineGetTypographicBounds(timeLine, nil, nil, nil) <= width {
+            let timeFont = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: slot.timeSize))
+            let timeLine = Self.line(time, font: timeFont, colour: timeColour)
+            let x = min(slot.timeEnd, width) - CTLineGetTypographicBounds(timeLine, nil, nil, nil)
+            if x >= wordWidth + Double(Spacing.s) {
                 runs.append(Run(line: timeLine, x: x, text: time))
             }
         }

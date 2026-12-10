@@ -31,8 +31,6 @@ enum ToolLayout {
     static let gutterWidth = 12.0
     /// `InlineDiffView` / `RawJSONTile` rounding.
     static let cornerRadius = 10.0
-    /// The tool tile's rounding (`ToolLine`).
-    static let tileRadius = 5.0
 
     static func make(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                      markdown: MarkdownBlockCache) -> RowLayout {
@@ -333,20 +331,18 @@ enum ToolLayout {
         /// `ToolLine`'s: tile, title (verb medium primary, arguments secondary, truncated in the middle), trailing
         /// (result, failed, or the running activity and a spinner), chevron; `Spacing.m` apart.
         static func tool(_ summary: ToolSummary, tool: ToolRow, context: TranscriptLayoutContext) -> Header {
-            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let body = context.bodySize
             let gap = Double(Spacing.m)
             let tile = ToolLine.tileSize
             var spoken = summary.title
             let trailing = Self.trailing(summary, tool: tool, context: context, spoken: &spoken)
             let titleX = tile + gap
             let titleWidth = max(trailing.left - gap - titleX, 1)
-            let title = TextLayout(titleString(summary, size: callout), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
+            let title = TextLayout(titleString(summary, size: body), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
                                    truncation: .middle)
             let height = max(tile, title.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [
-                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
-                .symbol(SymbolSlot(name: summary.symbol, rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
-                                   tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
+                StatusRowLayout.icon(summary.symbol, midY: height / 2, context: context),
             ]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
                                                          role: .body)]
@@ -400,7 +396,7 @@ enum ToolLayout {
         /// A group's header: tile, its words (`ToolGroupText.title`, one line truncated in the middle), "N failed" and
         /// a triangle in `.error` when members ended badly, the edits' "+N −M" (right to left), chevron.
         static func group(_ group: ToolGroup, context: TranscriptLayoutContext) -> Header {
-            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let body = context.bodySize
             let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
             let tile = ToolLine.tileSize
@@ -420,13 +416,11 @@ enum ToolLayout {
                 spoken += ", " + text
             }
             let titleX = tile + gap
-            let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: callout)), x: 0,
+            let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: body)), x: 0,
                                    width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
             let height = max(tile, title.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [
-                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
-                .symbol(SymbolSlot(name: "square.stack", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
-                                   tint: .primary, pointSize: TranscriptType.size(.caption, bodySize: context.bodySize))),
+                StatusRowLayout.icon("square.stack", midY: height / 2, context: context),
             ]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
                                                          role: .body)]
@@ -438,12 +432,12 @@ enum ToolLayout {
         /// A group member's line (`ToolGroupText.entry`): the verb secondary, the subject primary, one line truncated in
         /// the middle, then the call's trailing; `indent` in from the leading edge (a live line sits under a header's title).
         static func entry(_ tool: ToolRow, context: TranscriptLayoutContext, indent: Double = 0) -> Header {
-            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
+            let body = context.bodySize
             let gap = Double(Spacing.m)
             let entry = ToolGroupText.entry(tool)
             var spoken = [entry.verb, entry.subject].compactMap { $0 }.joined(separator: " ")
             let trailing = Self.trailing(ToolSummary(tool), tool: tool, context: context, spoken: &spoken)
-            let font = TranscriptFonts.system(size: callout)
+            let font = TranscriptFonts.system(size: body)
             let string = NSMutableAttributedString()
             if let verb = entry.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
             string.append(TranscriptText.plain(entry.subject, font: font))
@@ -461,8 +455,7 @@ enum ToolLayout {
         /// `SubagentBlock`'s: diamond, "Subagent" (medium), its summary (secondary, one line), trailing activity and
         /// spinner while running or a warning when failed, chevron.
         static func subagent(_ tool: ToolRow, context: TranscriptLayoutContext) -> Header {
-            let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
-            let caption = TranscriptType.size(.caption, bodySize: context.bodySize)
+            let body = context.bodySize
             let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
             var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
@@ -480,19 +473,17 @@ enum ToolLayout {
                 spoken += ", " + String(localized: "failed", bundle: .module)
             }
             let tile = ToolLine.tileSize
-            let nameText = TextLayout(TranscriptText.plain(name, font: TranscriptFonts.weighted(size: callout, weight: 0.23)),
+            let nameText = TextLayout(TranscriptText.plain(name, font: TranscriptFonts.weighted(size: body, weight: 0.23)),
                                       x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
             let nameX = tile + gap
             let summaryX = nameX + (nameText.lines.first?.width ?? 0) + gap
             let summaryText = TextLayout(
-                TranscriptText.plain(summary, font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: callout)),
+                TranscriptText.plain(summary, font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: body)),
                                      role: .secondary),
                 x: 0, width: max(trailing.left - gap - summaryX, 1), lineSpacing: 0, maxLines: 1)
             let height = max(tile, nameText.height, summaryText.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [
-                .fill(CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile), radius: ToolLayout.tileRadius, .quaternary),
-                .symbol(SymbolSlot(name: "diamond", rect: CGRect(x: 0, y: (height - tile) / 2, width: tile, height: tile),
-                                   tint: .primary, pointSize: caption)),
+                StatusRowLayout.icon("diamond", midY: height / 2, context: context),
             ]
             var texts: [PieceLayout.PlacedText] = [
                 .init(layout: nameText, origin: CGPoint(x: nameX, y: (height - nameText.height) / 2), role: .body),

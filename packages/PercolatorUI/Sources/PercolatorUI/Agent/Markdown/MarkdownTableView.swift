@@ -29,7 +29,11 @@ struct MarkdownTableView: View {
 
     private func cell(_ cell: MarkdownTableModel.Cell, column: Int) -> some View {
         let text = Self.styled(cell.text)
-        return AgentMarkdown.text(text).multilineTextAlignment(table.alignments[column].text).linkHover(text)
+        // Fixed vertically: a cell placed in a row shorter than its wrapped text would truncate it (a preview's table
+        // showed two lines per cell until laid out again).
+        return AgentMarkdown.text(text).multilineTextAlignment(table.alignments[column].text)
+            .fixedSize(horizontal: false, vertical: true)
+            .linkHover(text)
     }
 
     /// `Text` doesn't draw the code intent itself: inline code is monospaced and neutral like prose chips. A cell's code

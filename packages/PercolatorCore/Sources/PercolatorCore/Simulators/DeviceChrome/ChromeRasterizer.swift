@@ -4,6 +4,25 @@ import ImageIO
 import PercolatorProtocol
 import UniformTypeIdentifiers
 
+/// A body drawn from eight PDFs: corners at their own size, edges (1 pt long) stretched between them.
+struct ChromeSlices: Sendable, Hashable {
+    let topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left: URL
+}
+
+/// The PDFs a chrome's body is drawn from.
+enum ChromeArt: Sendable, Hashable {
+    /// `images.composite`: the body drawn for one fixed screen size, nine-sliced to fit.
+    case composite(URL)
+    case slices(ChromeSlices)
+
+    var pdfs: [URL] {
+        switch self {
+        case .composite(let url): [url]
+        case .slices(let s): [s.topLeft, s.top, s.topRight, s.right, s.bottomRight, s.bottom, s.bottomLeft, s.left]
+        }
+    }
+}
+
 /// What a device frame image is drawn from (#351). Points, top-left origin; the PNG is `ChromeRasterizer.scale`x.
 struct ChromeLayout: Sendable, Hashable {
     struct Button: Sendable, Hashable {
@@ -13,10 +32,9 @@ struct ChromeLayout: Sendable, Hashable {
         let onTop: Bool
     }
 
-    /// The chrome's `images.composite` PDF: the body drawn for one fixed screen size.
-    let composite: URL
+    let art: ChromeArt
     let canvas: CGSize
-    /// Where the body goes; the composite is nine-sliced into it.
+    /// Where the body goes.
     let body: CGRect
     /// Nine-slice caps on the composite (corner pieces kept unscaled, the bands between stretched).
     let capX: Double
@@ -35,10 +53,11 @@ protocol ChromeRasterizing: Sendable {
     func png(_ layout: ChromeLayout) -> Data?
 }
 
-/// Draws a `ChromeLayout` with CoreGraphics. The composite PDF (verified on Xcode 27 chromes phone11/phone14/phone15) is
+/// Draws a `ChromeLayout` with CoreGraphics. A composite PDF (verified on Xcode 27 chromes phone11/phone14/phone15) is
 /// the whole body with an opaque black interior, sized for one screen (phone11: 436x908 = 400x872 + 18 bezel; phone14
 /// 660x924 = a 0.936 scale of the Duo inner screen; phone15 514x706 = the Duo cover 466x678 exactly), so it is
-/// nine-sliced to the device's own body size. The per-edge slice PDFs are empty 118x64 stubs in newer chromes: unused.
+/// nine-sliced to the device's own body size. Those chromes' per-edge slice PDFs are empty 118x64 stubs; chromes without a
+/// composite draw the body from real slices (phone: 97x111 corners, 1 pt edges).
 struct ChromeRasterizer: ChromeRasterizing {
     static let scale = 2
     /// A canvas (or composite) side past this many points is refused (a hostile manifest can't ask for a huge bitmap):
@@ -48,8 +67,7 @@ struct ChromeRasterizer: ChromeRasterizing {
     func png(_ layout: ChromeLayout) -> Data? {
         let scale = CGFloat(Self.scale)
         guard layout.canvas.width > 0, layout.canvas.height > 0,
-              layout.canvas.width <= Self.maxCanvasPoints, layout.canvas.height <= Self.maxCanvasPoints,
-              let composite = Self.page(layout.composite), let compositeImage = Self.rasterise(composite, scale: scale) else { return nil }
+              layout.canvas.width <= Self.maxCanvasPoints, layout.canvas.height <= Self.maxCanvasPoints else { return nil }
         let width = Int((layout.canvas.width * scale).rounded()), height = Int((layout.canvas.height * scale).rounded())
         guard let context = Self.bitmap(width: width, height: height) else { return nil }
         let canvasHeight = CGFloat(height)
@@ -61,8 +79,14 @@ struct ChromeRasterizer: ChromeRasterizing {
             guard let page = Self.page(button.pdf) else { return nil }
             Self.draw(page, in: pixels(button.rect), context: context)
         }
-        Self.nineSlice(compositeImage, into: pixels(layout.body), capX: Int((layout.capX * scale).rounded()),
-                       capY: Int((layout.capY * scale).rounded()), context: context)
+        switch layout.art {
+        case .composite(let url):
+            guard let page = Self.page(url), let image = Self.rasterise(page, scale: scale) else { return nil }
+            Self.nineSlice(image, into: pixels(layout.body), capX: Int((layout.capX * scale).rounded()),
+                           capY: Int((layout.capY * scale).rounded()), context: context)
+        case .slices(let slices):
+            guard Self.draw(slices, body: layout.body, context: context, pixels: pixels) else { return nil }
+        }
         Self.clearScreen(layout, in: context, pixels: pixels)
         for button in layout.buttons where button.onTop {
             guard let page = Self.page(button.pdf) else { return nil }
@@ -70,6 +94,42 @@ struct ChromeRasterizer: ChromeRasterizing {
         }
         guard let image = context.makeImage() else { return nil }
         return Self.encode(image)
+    }
+
+    /// Corners at their own size in the body's corners, each edge stretched between its two. False when a PDF can't be
+    /// drawn.
+    private static func draw(_ slices: ChromeSlices, body: CGRect, context: CGContext, pixels: (CGRect) -> CGRect) -> Bool {
+        let urls = ChromeArt.slices(slices).pdfs
+        let pages = urls.compactMap(page)
+        let sizes = pages.compactMap(size(of:))
+        guard sizes.count == urls.count else { return false }
+        let (topLeft, top, topRight, right) = (sizes[0], sizes[1], sizes[2], sizes[3])
+        let (bottomRight, bottom, bottomLeft, left) = (sizes[4], sizes[5], sizes[6], sizes[7])
+        // Same order as `pdfs`: clockwise from the top left, top-left origin.
+        let rects = [
+            CGRect(origin: body.origin, size: topLeft),
+            CGRect(x: body.minX + topLeft.width, y: body.minY,
+                   width: body.width - topLeft.width - topRight.width, height: top.height),
+            CGRect(x: body.maxX - topRight.width, y: body.minY, width: topRight.width, height: topRight.height),
+            CGRect(x: body.maxX - right.width, y: body.minY + topRight.height,
+                   width: right.width, height: body.height - topRight.height - bottomRight.height),
+            CGRect(x: body.maxX - bottomRight.width, y: body.maxY - bottomRight.height,
+                   width: bottomRight.width, height: bottomRight.height),
+            CGRect(x: body.minX + bottomLeft.width, y: body.maxY - bottom.height,
+                   width: body.width - bottomLeft.width - bottomRight.width, height: bottom.height),
+            CGRect(x: body.minX, y: body.maxY - bottomLeft.height, width: bottomLeft.width, height: bottomLeft.height),
+            CGRect(x: body.minX, y: body.minY + topLeft.height,
+                   width: left.width, height: body.height - topLeft.height - bottomLeft.height),
+        ]
+        // `size` is checked, not `width`/`height`: those are never negative.
+        for (page, rect) in zip(pages, rects) where rect.size.width > 0 && rect.size.height > 0 {
+            // The real pieces paint past their media box (a corner holds the whole body's outline).
+            context.saveGState()
+            context.clip(to: pixels(rect))
+            draw(page, in: pixels(rect), context: context)
+            context.restoreGState()
+        }
+        return true
     }
 
     /// Punches the screen opening (rounded rect, each corner its own radius) out of the drawn body.

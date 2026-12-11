@@ -1,0 +1,1 @@
+FIXED: Simulator: iPhone SE, iPads and older iPhones show their real device frame. (#1372)

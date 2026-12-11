@@ -76,21 +76,24 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         return frames
     }
 
-    /// One frame: manifest + composite required (read size-capped before the PDF is opened); a button whose PDF is
+    /// One frame: manifest + body art (composite, else every slice) required (read size-capped before the PDF is opened); a button whose PDF is
     /// missing, unreadable or over `maxPDFBytes` is left out (the frame is drawn without it).
     func frame(_ kind: SimulatorFrameScreen, screen: DeviceTypeScreen) -> ResolvedFrame? {
         let resources = chromeRoot.appending(path: "\(screen.chrome).devicechrome/Contents/Resources", directoryHint: .isDirectory)
         let manifestURL = resources.appending(path: "chrome.json")
         guard let manifestData = Self.read(manifestURL, max: Self.maxManifestBytes),
               let manifest = ChromeManifest.decode(manifestData),
-              let compositeURL = Self.pdf(named: manifest.images.composite, in: resources),
-              let compositeData = Self.read(compositeURL, max: Self.maxPDFBytes),
-              let compositePage = ChromeRasterizer.page(compositeURL),
-              ChromeRasterizer.size(of: compositePage) != nil else { return nil }
-        let geometry = Self.geometry(manifest: manifest, screen: screen, resources: resources, composite: compositeURL)
+              let art = Self.art(manifest.images, in: resources) else { return nil }
+        var artData: [Data] = []
+        for url in art.pdfs {
+            guard let data = Self.read(url, max: Self.maxPDFBytes), let page = ChromeRasterizer.page(url),
+                  ChromeRasterizer.size(of: page) != nil else { return nil }
+            artData.append(data)
+        }
+        let geometry = Self.geometry(manifest: manifest, screen: screen, resources: resources, art: art)
         // Button PDFs count too: an Xcode update that redraws only a button must miss the cache.
         let buttonData = geometry.layout.buttons.map { Self.read($0.pdf, max: Self.maxPDFBytes) ?? Data() }
-        let name = Self.cacheName(chrome: screen.chrome, kind: kind, screen: screen, inputs: [manifestData, compositeData] + buttonData)
+        let name = Self.cacheName(chrome: screen.chrome, kind: kind, screen: screen, inputs: [manifestData] + artData + buttonData)
         let png: Data
         if let cached = cache.read(name) {
             png = cached
@@ -119,7 +122,7 @@ struct DeviceChromeProvider: DeviceChromeResolving {
     /// along the edge `leading` = from the min edge + offset, `trailing` = far edge at max + offset, `center` = centred +
     /// offset. Corner radius: the display's own (capabilities.plist) when listed, else `cornerRadiusX` minus the
     /// smallest bezel (phone11: 80 - 18 = 62 = iPhone 17 Pro's listed 62).
-    static func geometry(manifest: ChromeManifest, screen: DeviceTypeScreen, resources: URL, composite: URL) -> Geometry {
+    static func geometry(manifest: ChromeManifest, screen: DeviceTypeScreen, resources: URL, art: ChromeArt) -> Geometry {
         let sizing = manifest.images.sizing
         let padding = manifest.images.devicePadding ?? ChromeManifest.Edges()
         var body = CGRect(x: padding.left, y: padding.top, width: screen.pointWidth + sizing.leftWidth + sizing.rightWidth,
@@ -144,9 +147,20 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let capX = max(manifest.bodyCornerRadius, sizing.leftWidth, sizing.rightWidth) + 2
         let capY = max(manifest.bodyCornerRadius, sizing.topHeight, sizing.bottomHeight) + 2
         let layout = ChromeLayout(
-            composite: composite, canvas: CGSize(width: canvas.width, height: canvas.height), body: body, capX: capX, capY: capY,
+            art: art, canvas: CGSize(width: canvas.width, height: canvas.height), body: body, capX: capX, capY: capY,
             screen: screenRect, screenCornerRadius: radius, screenCornerRadii: screen.cornerRadii, buttons: buttons)
         return Geometry(layout: layout, screenRect: rect(screenRect), cornerRadius: radius)
+    }
+
+    /// The composite when the manifest names one (newer chromes list stub slices too), else the eight slices.
+    static func art(_ images: ChromeManifest.Images, in resources: URL) -> ChromeArt? {
+        if let composite = images.composite { return pdf(named: composite, in: resources).map(ChromeArt.composite) }
+        guard let names = images.slices else { return nil }
+        let urls = names.compactMap { pdf(named: $0, in: resources) }
+        guard urls.count == names.count else { return nil }
+        return .slices(ChromeSlices(
+            topLeft: urls[0], top: urls[1], topRight: urls[2], right: urls[3],
+            bottomRight: urls[4], bottom: urls[5], bottomLeft: urls[6], left: urls[7]))
     }
 
     static func buttonRect(_ input: ChromeManifest.Input, size: CGSize, body: CGRect) -> CGRect? {
@@ -178,7 +192,7 @@ struct DeviceChromeProvider: DeviceChromeResolving {
     }
 
     /// `<chrome>-<screen>-<w>x<h>-<fingerprint>-2x.png`: the same chrome serves several screen sizes (phone11: iPhone 16
-    /// Pro, 17 Pro, …), and the fingerprint (chrome.json + composite and button PDF bytes + `renderVersion`) misses after an Xcode update.
+    /// Pro, 17 Pro, …), and the fingerprint (chrome.json + body and button PDF bytes + `renderVersion`) misses after an Xcode update.
     static func cacheName(chrome: String, kind: SimulatorFrameScreen, screen: DeviceTypeScreen, inputs: [Data]) -> String {
         var hasher = SHA256()
         hasher.update(data: Data("v\(renderVersion)|\(screen.scale)".utf8))

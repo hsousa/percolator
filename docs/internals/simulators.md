@@ -104,7 +104,7 @@ Host: 64 GB, macOS 27.2, Xcode 27; iPhone 17 / iOS 27.0 and iPhone Duo / iOS 27.
 
 ## Device frames (#351, `DeviceChrome/`, `SimulatorService+Frames.swift`)
 
-- Foldable `.cover`=displays[0], `.inner`=displays[1]; all-or-nothing (any bad input → `[]`); trusted only when hello has `fold` AND `framebuffer`. Chrome composite PDF is nine-sliced (black interior fits ONE screen size); canvas ≤2048 pt; PDFs size-capped before opening.
+- Foldable `.cover`=displays[0], `.inner`=displays[1]; all-or-nothing (any bad input → `[]`); trusted only when hello has `fold` AND `framebuffer`. Chrome composite PDF is nine-sliced (black interior fits ONE screen size); without a composite (`phone`, iPads, watches) the body is eight PDFs, corners at own size, edges stretched; canvas ≤2048 pt; PDFs size-capped before opening.
 
 ## Agent ops (#291, `SimulatorAgentOps.swift`)
 

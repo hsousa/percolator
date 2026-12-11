@@ -28,6 +28,11 @@ struct RealDeviceChromeTests {
         let duo = await provider.frames(deviceType: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo", foldable: true)
         #expect(duo.map(\.frame.screen) == [.cover, .inner])
         for frame in duo { try frame.png.write(to: out.appending(path: "iPhone-Duo-\(frame.frame.screen.rawValue).png")) }
+        for type in ["iPhone-SE-3rd-generation", "iPhone-11", "iPad-9th-generation", "iPad-Pro-13-inch-M5-12GB", "Apple-Watch-Series-11-46mm"] {
+            let frames = await provider.frames(deviceType: "com.apple.CoreSimulator.SimDeviceType.\(type)", foldable: false)
+            try frames.first?.png.write(to: out.appending(path: "\(type).png"))
+            print("REALCHROME \(type) \(frames.map(\.frame))")
+        }
         print("REALCHROME out=\(out.path) phone=\(main.frame) duo=\(duo.map(\.frame))")
     }
 }
@@ -64,6 +69,36 @@ struct RealDeviceChromeTests {
         // volume-up at 1.5 pt (outside the body, inside the padding) is drawn; the padding above it is clear.
         #expect(try Self.alpha(resolved.png, x: 3, y: 100) > 0)
         #expect(try Self.alpha(resolved.png, x: 3, y: 20) == 0)
+    }
+
+    /// A chrome without a composite (iPhone SE, iPads): the body is drawn from its eight slices.
+    @Test func aChromeOfSlicesResolvesAndALostSliceDropsTheFrame() async throws {
+        let fixture = try DeviceChromeFixture()
+        defer { fixture.remove() }
+        let resources = fixture.resources("fake15")
+        let slices: [(key: String, width: Double, height: Double)] = [
+            ("topLeft", 30, 30), ("top", 1, 10), ("topRight", 30, 30), ("right", 30, 1),
+            ("bottomRight", 30, 30), ("bottom", 1, 10), ("bottomLeft", 30, 30), ("left", 30, 1),
+        ]
+        for slice in slices {
+            try DeviceChromeFixture.pdf(width: slice.width, height: slice.height)
+                .write(to: resources.appending(path: "\(slice.key).pdf"))
+        }
+        let names = slices.map { "\"\($0.key)\": \"\($0.key)\"" }.joined(separator: ", ")
+        let manifest = DeviceChromeFixture.manifest("fake15").replacingOccurrences(of: "\"composite\": \"Composite\"", with: names)
+        try Data(manifest.utf8).write(to: resources.appending(path: "chrome.json"))
+
+        let frames = await fixture.provider().frames(deviceType: DeviceChromeFixture.phoneType, foldable: false)
+        let resolved = try #require(frames.first)
+        #expect(resolved.frame.screenRect == SimulatorFrameRect(x: 15, y: 10, width: 100, height: 200))
+        // Body is x 5...125, y 0...220 pt (2x pixels): a corner and the middle of each edge are drawn, the screen is clear.
+        for (x, y) in [(40, 10), (130, 4), (130, 436), (14, 220), (246, 220)] {
+            #expect(try Self.alpha(resolved.png, x: x, y: y) > 0, "\(x),\(y)")
+        }
+        #expect(try Self.alpha(resolved.png, x: 130, y: 220) == 0)
+
+        try FileManager.default.removeItem(at: resources.appending(path: "left.pdf"))
+        #expect(await fixture.provider().frames(deviceType: DeviceChromeFixture.phoneType, foldable: false).isEmpty)
     }
 
     /// A button PDF over `maxPDFBytes` is never opened: the button is left out (like a missing one), the frame stays.
@@ -266,7 +301,7 @@ struct RealDeviceChromeTests {
         let fixture = try DeviceChromeFixture()
         defer { fixture.remove() }
         func layout(width: Double) -> ChromeLayout {
-            ChromeLayout(composite: fixture.resources("fake15").appending(path: "Composite.pdf"), canvas: CGSize(width: width, height: 100),
+            ChromeLayout(art: .composite(fixture.resources("fake15").appending(path: "Composite.pdf")), canvas: CGSize(width: width, height: 100),
                          body: CGRect(x: 0, y: 0, width: width, height: 100), capX: 32, capY: 32,
                          screen: CGRect(x: 10, y: 10, width: 50, height: 50), screenCornerRadius: 5, buttons: [])
         }

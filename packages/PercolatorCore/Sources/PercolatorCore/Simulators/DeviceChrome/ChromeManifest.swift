@@ -1,7 +1,8 @@
 import Foundation
 
 /// The parts of a DeviceKit chrome bundle's `chrome.json` (`<id>.devicechrome/Contents/Resources/chrome.json`) a 2D
-/// frame needs (#351). Only `images.composite` and `images.sizing` are required; a malformed input entry is dropped.
+/// frame needs (#351). Only `images.sizing` and the body art (`images.composite`, else all eight slices) are required; a
+/// malformed input entry is dropped.
 struct ChromeManifest: Decodable, Sendable {
     struct Sizing: Decodable, Sendable {
         let leftWidth: Double
@@ -31,7 +32,15 @@ struct ChromeManifest: Decodable, Sendable {
 
     struct Images: Decodable, Sendable {
         /// PDF name without extension (`PhoneComposite`): the whole body, drawn for one fixed screen size.
-        let composite: String
+        let composite: String?
+        /// Without a composite (`phone`: iPhone SE; the iPads; watches) the body is eight PDFs: corners and edges.
+        let topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left: String?
+
+        /// The eight slice names, clockwise from the top left; nil unless all are listed.
+        var slices: [String]? {
+            let names = [topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left].compactMap(\.self)
+            return names.count == 8 ? names : nil
+        }
         /// Bezel thickness: the body's edge to the screen's edge.
         let sizing: Sizing
         /// Room around the body for buttons sticking out.

@@ -51,7 +51,7 @@ put PUT /actions/permissions/workflow << 'EOF'
 {"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false}
 EOF
 
-# Dependabot: alerts and security-fix PRs only (no version-update config).
+# Dependabot: alerts and security-fix PRs (version updates: .github/dependabot.yml, #715).
 put PUT /vulnerability-alerts < /dev/null
 put PUT /automated-security-fixes < /dev/null
 

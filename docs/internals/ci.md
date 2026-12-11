@@ -9,8 +9,11 @@
 - Stays local: `--mac`/`--ios` (app + simulator; not yet tried on the runner), `--ui`/`--ui-ios` (screen or VM; no nested virtualization on hosted runners), `scripts/tests/*` (most drive xcslot), `diff-coverage.sh`.
 - Last step fails when a lane or app resolve changed or added a `Package.resolved` entry.
 
-## cef-check.yml (#1144)
-Mondays 06:00 UTC + dispatch with optional `pin` (try an old version); same private gate; `ubuntu-latest`, `issues: write`. `browser-host/cef-update-issue.sh` runs `fetch-cef.sh --check` (curl + jq only) and opens "Update CEF to Chromium <v>" unless an open issue has that exact title (listed, never searched: index lag). Test `tests/test-cef-check.sh`.
+## deps-check.yml (#715, CEF since #1144)
+Mondays 06:00 UTC + dispatch with optional `cef_pin` (try an old CEF version); same private gate; `ubuntu-latest`, `issues: write`. Runs `deps-check.sh --issues` (git, jq, curl, gh only): security deps one issue each (CEF via `browser-host/cef-update-issue.sh`, "Update CEF to Chromium <v>"; others "Update <Name> to <v>", an open one for an older version retitled), the rest one rolling "Dependencies behind" (body rewritten each run, closed when nothing is behind and nothing failed). Open issues listed, never searched (index lag); a failed listing files nothing. Tests `tests/test-deps-check.sh`, `tests/test-cef-check.sh`.
+
+## dependabot.yml (#715)
+Version updates only for the single-manifest ecosystems: `website` npm (monthly, minor+patch grouped, majors ignored) and GitHub Actions (monthly, grouped; SHA pins + version comment). Never SwiftPM (one manifest per PR breaks `PackageResolvedGuardTests`). Security-fix PRs: repo setting (`github-settings.sh`). Merge a green one in GitHub.
 
 ## dco.yml (#1189)
 Every `pull_request`, job `dco`: `dco-check.sh <base> <head>` (no-merge commits need a `Signed-off-by` matching the author; GitHub App bots exempt). Repo settings: `github-settings.sh` (`docs/internals/github.md`). Tests `tests/test-dco-check.sh`, `tests/test-github-settings.sh`.
@@ -18,5 +21,7 @@ Every `pull_request`, job `dco`: `dco-check.sh <base> <head>` (no-merge commits 
 ## release-note.yml (#1237)
 Every `pull_request`, job `release-note`; also run by `/ptr:done`. `release-notes/check.sh [--base <ref>]` (path -> platform map in its header): shipped code changed vs the merge-base needs an added `release-notes/next/*.txt` line listing each platform (no list = all); skip with `NO_RELEASE_NOTE=1` or a `No-Release-Note: <reason>` trailer. Test `tests/test-release-notes.sh`.
 
-## Dependencies (#1216)
-Bump procedure: edit the pin(s); `swift package resolve --package-path <dir>` in every package/tool resolving it (dependents too: UI's pins reach the apps); `xcodebuild -resolvePackageDependencies` for both app projects (`-scheme Percolator`, `PercolatorCompanion`) and the workspace (`-scheme Percolator`); commit every changed resolved file.
+## Dependencies (#1216, policy #715)
+- Bump: `scripts/deps-bump.sh <identity> <version>` (every `exact:` pin + app requirement, then `swift package resolve` per package/tool resolving it, `xcodebuild -resolvePackageDependencies` per app project and the workspace); commit every file it lists. CEF: `browser-host/fetch-cef.sh --bump`, then the steps in its issue. By hand: the same edits and resolves.
+- Policy: security-relevant (CEF, Sparkle, SwiftTerm: `security` in `deps-check.sh`) bumped within a week of their issue; the rest batched from the rolling issue at most monthly; majors (first number, or second on 0.x) get their own issue when picked up. A pin kept back on purpose goes in `held` in `deps-check.sh` with its issue (the #92 grammars), never filed. `deps-check.sh` without args = the report, locally.
+- Re-check on a bump: SwiftTerm `TerminalFontApplyTests` (`ui.md`); xcode-project-format: `scripts/test.sh ProjectFormatCheck` (ADR 0011); tree-sitter grammars + SwiftTreeSitter: PercolatorUI `CodeHighlighterTests` (grammar ABI follows tree-sitter core); CEF: its issue's browser checks; Sparkle: an update from the previous release (`docs/releasing.md` Deltas).

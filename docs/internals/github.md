@@ -15,6 +15,6 @@ Read before creating, moving or cancelling an issue by hand (the `/ptr:*` comman
 - `main` ruleset: no deletion or force-push; non-admins need a PR, squash only, required checks `test` (ci.yml), `dco` (dco.yml) and `release-note` (release-note.yml, #1237), no approval count. Repository admins bypass always: `/ptr:done` fast-forwards `main` directly. A history rewrite (#1187) happens before the ruleset exists.
 - Merge: squash only, PR title + commit messages (contributors' `Signed-off-by` lines land in the squash body); head branches deleted. Web commits are signed off.
 - Actions: GitHub-owned + verified actions only, SHA pins required (an unpinned or third-party `uses:` fails the run); token read-only, can't approve PRs; every outside contributor's run waits for approval.
-- Dependabot: alerts + security-fix PRs only, no version updates (no `dependabot.yml`). Bot commits are exempt from the DCO check.
+- Dependabot: alerts + security-fix PRs (settings here); version updates only for `website` npm + Actions (`.github/dependabot.yml`, #715; SwiftPM never: `ci.md` Dependencies). Bot commits are exempt from the DCO check.
 - Discussions, wiki off; issue forms in `.github/ISSUE_TEMPLATE` (blank issues off; vulnerabilities link to private reporting).
 - Social preview image: no API. Upload `resources/brand/Percolator-social.png` (from `resources/brand/render-social.sh`) in Settings > General.

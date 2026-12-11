@@ -1,0 +1,1 @@
+INTERNAL: a weekly check files issues for pinned dependencies that fell behind, a bump script re-resolves every package, and Dependabot covers the website and GitHub Actions. (#715)

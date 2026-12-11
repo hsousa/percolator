@@ -34,6 +34,8 @@ cat > "$work/index.json" << 'EOF'
 EOF
 echo '{"macosarm64": {"versions": [{"cef_version": "1.0.0+gx+chromium-1.0.0.0", "channel": "beta", "files": []}]}}' \
   > "$work/no-stable.json"
+echo '{"macosarm64": {"versions": [{"cef_version": "200.0.1+gx+chromium-200.0.0.1", "channel": "stable",
+  "chromium_version": "200.0.0.1", "files": [{"type": "minimal", "sha1": "m200"}]}]}}' > "$work/no-sha.json"
 export PERCOLATOR_CEF_INDEX="file://$work/index.json"
 old="156.0.14+g4fa4ab5+chromium-156.0.8078.48"
 latest="158.0.10+g23f1736+chromium-158.0.8127.89"
@@ -71,6 +73,34 @@ check "no stable build: exit 2" '[[ $? -eq 2 ]]'
 "$fetch" --check "not-a-version" > /dev/null 2>&1
 check "malformed pin: exit 2" '[[ $? -eq 2 ]]'
 
+# --bump (#715): rewrites the three pin lines of a VERSION copy, comments kept.
+printf '# comment one\n# comment two\n%s\nmold\ncold\n' "$old" > "$work/VERSION"
+cp "$work/VERSION" "$work/VERSION.orig"
+out=$(PERCOLATOR_CEF_VERSION="$work/VERSION" "$fetch" --bump 2>&1)
+check "bump: exit 0" '[[ $? -eq 0 ]]'
+check "bump: says what it bumped" '[[ "$out" == *"bumped: $old -> $latest"* ]]'
+check "bump: lines rewritten, comments kept" \
+  '[[ "$(cat "$work/VERSION")" == "$(printf "# comment one\n# comment two\n%s\nm158\nc158" "$latest")" ]]'
+cp "$work/VERSION" "$work/VERSION.bumped"
+out=$(PERCOLATOR_CEF_VERSION="$work/VERSION" "$fetch" --bump 2>&1)
+check "bump at latest: exit 0" '[[ $? -eq 0 ]]'
+check "bump at latest: says up to date" '[[ "$out" == *"up to date"* ]]'
+check "bump at latest: file unchanged" 'cmp -s "$work/VERSION" "$work/VERSION.bumped"'
+cp "$work/VERSION.orig" "$work/VERSION"
+PERCOLATOR_CEF_VERSION="$work/VERSION" PERCOLATOR_CEF_INDEX="file://$work/missing.json" "$fetch" --bump > /dev/null 2>&1
+check "bump, index unreadable: exit 2" '[[ $? -eq 2 ]]'
+check "bump, index unreadable: file unchanged" 'cmp -s "$work/VERSION" "$work/VERSION.orig"'
+PERCOLATOR_CEF_VERSION="$work/VERSION" PERCOLATOR_CEF_INDEX="file://$work/no-sha.json" "$fetch" --bump > /dev/null 2>&1
+check "bump, latest lacks a SHA-1: exit 2" '[[ $? -eq 2 ]]'
+check "bump, latest lacks a SHA-1: file unchanged" 'cmp -s "$work/VERSION" "$work/VERSION.orig"'
+
+# A VERSION without a pin line: an error, never exit 1 ("newer out") with empty fields.
+printf '# only comments\n' > "$work/VERSION-empty"
+PERCOLATOR_CEF_VERSION="$work/VERSION-empty" "$fetch" --check > /dev/null 2>&1
+check "no pin line, --check: exit 2" '[[ $? -eq 2 ]]'
+PERCOLATOR_CEF_VERSION="$work/VERSION-empty" "$fetch" --bump > /dev/null 2>&1
+check "no pin line, --bump: exit 2" '[[ $? -eq 2 ]]'
+
 # Stub gh: `issue list` prints the open titles, `issue create` records its args and opens the title.
 mkdir -p "$work/bin"
 cat > "$work/bin/gh" << 'EOF'
@@ -103,7 +133,9 @@ body=$(cat "$work/body" 2> /dev/null)
 check "body: pinned id" '[[ "$body" == *"$old"* ]]'
 check "body: latest id" '[[ "$body" == *"$latest"* ]]'
 check "body: new SHA-1s" '[[ "$body" == *m158* && "$body" == *c158* ]]'
-check "body: fetch step" '[[ "$body" == *"scripts/browser-host/fetch-cef.sh"* ]]'
+check "body: bump step (#715)" '[[ "$body" == *"scripts/browser-host/fetch-cef.sh --bump"* ]]'
+check "body: fetch step" '[[ "$body" == *"scripts/browser-host/fetch-cef.sh\`"* ]]'
+check "body: names the deps-check workflow" '[[ "$body" == *".github/workflows/deps-check.yml"* ]]'
 check "body: host tests step" '[[ "$body" == *"scripts/test.sh --host"* ]]'
 check "body: browser checks step" '[[ "$body" == *"drive_host.py"* ]]'
 check "body: FIXED release note step" '[[ "$body" == *FIXED* ]]'

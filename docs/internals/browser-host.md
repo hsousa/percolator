@@ -79,7 +79,7 @@ How the CEF host (`helpers/browser-host/src/`) works, per area. Read on demand; 
 - Unmeasured: Team-ID/identity build (library validation on `libcef_sandbox.dylib`): before a release check by hand that helpers start and `RealBrowserHostTests` #9 passes via a same-team client.
 
 ## Build / sign / tests (moved from AGENTS.md)
-- `fetch-cef.sh` pins `scripts/browser-host/cef/VERSION`; renames only onto an absent dest (BSD `mv` nests).
+- `fetch-cef.sh` pins `scripts/browser-host/cef/VERSION`; renames only onto an absent dest (BSD `mv` nests). `--bump` rewrites the pin to the newest stable build (#715); the weekly check and bump policy: `ci.md`.
 - `scripts/browser-host/build.sh [--release]` -> `helpers/browser-host/out/Percolator Browser Host.app` (git-ignored). `-Werror`, `.mm` `-fobjc-arc -fobjc-exceptions`, `-DNDEBUG` always (wrapper is Release). Skipped when `out/.stamp` hash matches (incl. `SIGN_MODE`, identity if non-adhoc). Holds `out/.lock` (`lock.sh`, re-entrant via `BROWSER_HOST_LOCK_OWNER`).
 - Bundle: no Alerts helper. `CFBundleVersion` = `<short sha of last commit touching helpers/browser-host>-<CEF version>`; daemon build id = that + `-<executable mtime>` (host computes the same for `ready`/`hello`).
 - `sign.sh`: inside out, never `--deep`, always `--options runtime`. Entitlements: renderer allow-jit; gpu allow-unsigned-executable-memory; plugin both + disable-library-validation; empty for plain helper and app. `SIGN_MODE` unset/`adhoc`: identity `-`, disable-library-validation on all (no Team ID); `install`: `$EXPANDED_CODE_SIGN_IDENTITY` required, `--timestamp`; `identity`: same, no timestamp; empty/`-` identity = adhoc (install refuses).

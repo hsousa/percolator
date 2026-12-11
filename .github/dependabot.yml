@@ -1,0 +1,27 @@
+# Version updates for the single-manifest ecosystems only (#715): the website's npm packages and the SHA-pinned actions.
+# SwiftPM and CEF are NOT here: a bump re-resolves every Package.resolved (#1216), so scripts/deps-check.sh files issues
+# and scripts/deps-bump.sh bumps (.github/workflows/deps-check.yml). Security-fix PRs are a repo setting
+# (scripts/github-settings.sh) and still open as soon as an advisory lands. Policy: docs/internals/ci.md Dependencies.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: monthly
+    groups:
+      website:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]

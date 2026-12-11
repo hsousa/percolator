@@ -8,16 +8,21 @@
 # --check [<version>]: compares the pin (or <version>) with the newest stable macOS arm64 build of the CEF builds index
 #   (by number; $PERCOLATOR_CEF_INDEX overrides the URL, file:// too). Prints `pinned:`, `latest:`, `chromium:`,
 #   `minimal:`/`client:` (latest's SHA-1s); exit 0 up to date, 1 newer out, 2 error. curl + jq only (Linux CI, #1144).
+# --bump: rewrites the pin (VERSION lines 1-3, comments kept) to that newest stable build when it is newer (#715); exit 0
+#   bumped or up to date, 2 error (VERSION untouched). Then run without arguments to fetch it.
+# $PERCOLATOR_CEF_VERSION overrides the VERSION file (tests).
 # Safe to run concurrently (each step lands with an atomic rename); progress and logs go to stderr.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-pinned() { grep -v '^#' "$root/cef/VERSION" | sed -n "$1p"; }
-ver="$(pinned 1)"
+version_file="${PERCOLATOR_CEF_VERSION:-$root/cef/VERSION}"
+pinned() { grep -v '^#' "$version_file" | sed -n "$1p"; }
+ver="$(pinned 1 || true)"  # empty = no pin line: an error below, never --check's exit 1
 
-if [ "${1:-}" = "--check" ]; then
-  current="${2:-$ver}"
-  index="${PERCOLATOR_CEF_INDEX:-https://cef-builds.spotifycdn.com/index.json}"
-  json="$(curl -fsSL --proto '=https,file' "$index")" || { echo "error: cannot read $index" >&2; exit 2; }
+# Sets latest, chromium, minimal, client; returns 0 when <current> is up to date, 1 when a newer stable is out, 2 error.
+check_latest() {
+  local current="$1" index="${PERCOLATOR_CEF_INDEX:-https://cef-builds.spotifycdn.com/index.json}" json result state
+  [ -n "$current" ] || { echo "error: no CEF pin in $version_file" >&2; return 2; }
+  json="$(curl -fsSL --proto '=https,file' "$index")" || { echo "error: cannot read $index" >&2; return 2; }
   # Version key = the numeric X.Y.Z before the first `+` (jq compares arrays element-wise).
   if ! result="$(jq -er --arg pinned "$current" '
       def key: split("+")[0] | split(".") | map(tonumber);
@@ -27,14 +32,44 @@ if [ "${1:-}" = "--check" ]; then
          (if (.cef_version | key) > ($pinned | key) then "newer" else "current" end)]
       | .[]' <<<"$json" 2>/dev/null)"; then
     echo "error: no stable macosarm64 build in $index, or pin '$current' is not X.Y.Z+..." >&2
-    exit 2
+    return 2
   fi
   { read -r latest; read -r chromium; read -r minimal; read -r client; read -r state; } <<<"$result"
+  [ "$state" = current ] && return 0
+  return 1
+}
+
+if [ "${1:-}" = "--check" ]; then
+  current="${2:-$ver}"
+  status=0
+  check_latest "$current" || status=$?
+  [ $status -eq 2 ] && exit 2
   printf 'pinned: %s\nlatest: %s\nchromium: %s\nminimal: %s\nclient: %s\n' \
     "$current" "$latest" "$chromium" "$minimal" "$client"
-  [ "$state" = current ] && exit 0
-  exit 1
+  exit $status
 fi
+
+if [ "${1:-}" = "--bump" ]; then
+  status=0
+  check_latest "$ver" || status=$?
+  case $status in
+    0) echo "up to date: $ver"; exit 0 ;;
+    2) exit 2 ;;
+  esac
+  if [ -z "$minimal" ] || [ -z "$client" ]; then
+    echo "error: $latest lacks a minimal or client SHA-1 in the index" >&2
+    exit 2
+  fi
+  # Same dir, then rename: never a half-written VERSION.
+  new="$(mktemp "$version_file.XXXXXX")"
+  awk -v a="$latest" -v b="$minimal" -v c="$client" \
+    '/^#/ { print; next } { n++; print (n == 1 ? a : n == 2 ? b : n == 3 ? c : $0) }' "$version_file" >"$new"
+  chmod 644 "$new"
+  mv -f "$new" "$version_file"
+  echo "bumped: $ver -> $latest (Chromium $chromium)"
+  exit 0
+fi
+[ -n "$ver" ] || { echo "error: no CEF pin in $version_file" >&2; exit 1; }
 cache="${PERCOLATOR_CEF_CACHE:-$HOME/Library/Caches/percolator/cef}"
 min=27.0
 tmp=""

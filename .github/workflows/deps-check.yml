@@ -1,15 +1,17 @@
-# Weekly: opens "Update CEF to Chromium <version>" when a newer stable CEF than the browser host's pin is out (#1144).
-# Logic and tests: scripts/browser-host/cef-update-issue.sh, scripts/tests/test-cef-check.sh.
+# Weekly: files issues for pinned dependencies behind their newest release (#715, CEF since #1144): one per
+# security-relevant dependency, one rolling "Dependencies behind" for the rest. Policy: docs/internals/ci.md Dependencies.
+# Logic and tests: scripts/deps-check.sh, scripts/browser-host/cef-update-issue.sh, scripts/tests/test-deps-check.sh,
+# scripts/tests/test-cef-check.sh.
 # Fork safety as ci.yml: no secrets beyond the run's own token, actions pinned by SHA, hosted runner only.
-name: CEF check
+name: Dependencies check
 
 on:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
-      pin:
-        description: "Compare this CEF version instead of the pin (an old one tries the issue path)"
+      cef_pin:
+        description: "Compare this CEF version instead of the pin (an old one tries the CEF issue path)"
         required: false
         default: ""
 
@@ -18,7 +20,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: cef-check
+  group: deps-check
   cancel-in-progress: false
 
 jobs:
@@ -46,5 +48,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PIN: ${{ inputs.pin }}
-        run: scripts/browser-host/cef-update-issue.sh ${PIN:+"$PIN"}
+          PERCOLATOR_CEF_PIN: ${{ inputs.cef_pin }}
+        run: scripts/deps-check.sh --issues

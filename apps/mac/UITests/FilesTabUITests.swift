@@ -2,15 +2,12 @@ import PercolatorProtocol
 import XCTest
 
 final class FilesTabUITests: PercolatorUITestCase {
-    /// `demo` with `Sources/main.swift` committed, `build/` ignored, and README.md changed.
+    /// `demo` with `Sources/main.swift` committed, `build/` ignored, and README.md changed. The files are committed before
+    /// the root session starts: its diff counts later commits, which would mark main.swift added.
     private func seedWorkspace() async throws -> TestDaemon.Seed {
-        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        let sources = seed.repo.appending(path: "Sources", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
-        try "let greeting = 1\n".write(to: sources.appending(path: "main.swift"), atomically: true, encoding: .utf8)
-        try "build/\n".write(to: seed.repo.appending(path: ".gitignore"), atomically: true, encoding: .utf8)
-        try daemon.git(["add", "."], in: seed.repo)
-        try daemon.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "sources"], in: seed.repo)
+        let seed = try await daemon.seed(
+            projectName: "demo", sessions: ["main"], committedFiles: ["Sources/main.swift": "let greeting = 1\n", ".gitignore": "build/\n"]
+        )
         try FileManager.default.createDirectory(at: seed.repo.appending(path: "build"), withIntermediateDirectories: true)
         try "# demo\nchanged\n".write(to: seed.repo.appending(path: "README.md"), atomically: true, encoding: .utf8)
         return seed
@@ -196,7 +193,10 @@ final class FilesTabUITests: PercolatorUITestCase {
         let card = element("diff-card-README.md")
         let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: card)
         XCTAssertEqual(XCTWaiter().wait(for: [onScreen], timeout: 15), .completed, "Diff didn't scroll to README.md")
-        XCTAssertTrue(app.staticTexts["changed"].waitForExistence(timeout: 10), "Diff doesn't show README.md's change")
+        // The card's code column is one text (#1152): a line is not an element of its own.
+        let change = element("diff-card-body-README.md").staticTexts
+            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "changed", "changed")).firstMatch
+        XCTAssertTrue(change.waitForExistence(timeout: 10), "Diff doesn't show README.md's change")
     }
 
     func testAFileWrittenWhileTheTabIsOpenAppearsAndARemovedOneSaysSo() async throws {

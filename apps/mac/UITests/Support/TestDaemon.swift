@@ -566,8 +566,12 @@ final class TestDaemon: @unchecked Sendable {
     /// A git repo with one commit, registered as a project, with a root session named after the project (`root`, also
     /// `sessions[0]`, whatever `names[0]` says; `project.add` makes none, #893); the rest of `names` are new worktrees.
     /// `project` is read back after the sessions are made, so it is current. `committedConfig` is written to a committed
-    /// `.percolator.json` first.
-    func seed(projectName: String = "demo", parent: String = "repos", sessions names: [String] = ["main"], committedConfig: String? = nil) async throws -> Seed {
+    /// `.percolator.json` first. `committedFiles` (repo-relative path → text) go into the same first commit: a root
+    /// session's diff counts commits made after it started, so files meant as unchanged must be committed here.
+    func seed(
+        projectName: String = "demo", parent: String = "repos", sessions names: [String] = ["main"], committedConfig: String? = nil,
+        committedFiles: [String: String] = [:]
+    ) async throws -> Seed {
         let repo = home.appending(path: "\(parent)/\(projectName)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
         try git(["init", "-b", "main"], in: repo)
@@ -576,6 +580,12 @@ final class TestDaemon: @unchecked Sendable {
         if let committedConfig {
             try committedConfig.write(to: repo.appending(path: ".percolator.json"), atomically: true, encoding: .utf8)
             files.append(".percolator.json")
+        }
+        for (path, text) in committedFiles.sorted(by: { $0.key < $1.key }) {
+            let url = repo.appending(path: path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            files.append(path)
         }
         try git(["add"] + files, in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)

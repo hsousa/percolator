@@ -1,0 +1,1 @@
+INTERNAL: FilesTabUITests pass again: the diff check reads the card's one code text, and the seed commits its files before the root session starts. (#1357)

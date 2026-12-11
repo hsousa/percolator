@@ -1,0 +1,1 @@
+INTERNAL: docs record simulator memory measured on macOS 27.3 beta 3 (stock ~2 GB, slimmed ~0.8 GB) and keep the booted-simulator cap. (#1367)

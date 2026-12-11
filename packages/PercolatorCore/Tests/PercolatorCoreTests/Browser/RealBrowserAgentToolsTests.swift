@@ -5,12 +5,17 @@ import Testing
 @testable import PercolatorMCPKit
 
 /// The browser page tools' context over a real host (no daemon, #318): CDP straight to the client; the rest is unused.
+/// `tabs` stand in for the daemon's tab cache: the page tools refuse a tab it doesn't hold (#1164, #1320).
 actor HostToolContext: ToolContext {
     static let host = HostID(rawValue: "real")
     static let unused = ToolError("not used by this test")
     let client: BrowserHostClient
+    let tabs: [String]
 
-    init(client: BrowserHostClient) { self.client = client }
+    init(client: BrowserHostClient, tabs: [String]) {
+        self.client = client
+        self.tabs = tabs
+    }
 
     func browserCDP(tab: BrowserTabID, method: String, params: JSONValue?, resend: Bool) async throws -> BrowserCdpResult {
         let call = BrowserCdpParams(tabID: tab, method: method, params: params)
@@ -20,7 +25,7 @@ actor HostToolContext: ToolContext {
     func navigateBrowser(tab: BrowserTabID, url: String) async throws { try await client.navigate(tab: tab.local, url: url, origin: .agent) }
     func browserHistory(tab: BrowserTabID, step: BrowserHistoryStep) async throws { throw Self.unused }
     func openBrowser(url: String, path: String?, region: LayoutRegion?) async throws -> BrowserTab { throw Self.unused }
-    func browserTabs() async throws -> [BrowserTab] { [] }
+    func browserTabs() async throws -> [BrowserTab] { tabs.map { BrowserTab(id: BrowserTabID(host: Self.host, local: $0), url: "") } }
     nonisolated var agentID: AgentID? { nil }
     func session() async throws -> Session { throw Self.unused }
     func applyLayout(_ ops: [LayoutOp]) async throws -> Session { throw Self.unused }
@@ -85,7 +90,7 @@ extension RealBrowserHostTests {
             let mark = host.mark
             try await host.client.createTab(id: "a1", url: host.url("/agent.html"), width: 801, height: 601)
             _ = try await host.event(BrowserHostEventName.title, tab: "a1", after: mark) { $0.data["title"] == "Agent Tools Test" }
-            let harness = MCPHarness(context: HostToolContext(client: host.client))
+            let harness = MCPHarness(context: HostToolContext(client: host.client, tabs: ["a1"]))
             let tab = "\(HostToolContext.host.rawValue):a1"
             let snapshot = await harness.callTool(id: 1, "browser_snapshot", arguments: #"{"tab": "\#(tab)"}"#)
             let text = try #require(snapshot.text)

@@ -12,6 +12,6 @@
   },
   "devDependencies": {
     "astro": "7.4.14",
-    "wrangler": "4.170.0"
+    "wrangler": "4.172.0"
   }
 }

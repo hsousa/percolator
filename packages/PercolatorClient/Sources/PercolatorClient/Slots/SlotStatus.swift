@@ -46,17 +46,37 @@ public struct SlotStatus: Equatable, Sendable {
         pick(snapshot.jobs.filter { $0.sessionID == session }, in: snapshot)
     }
 
-    /// The transcript's pick (#1113): `of` without the jobs outside every agent (`SlotJob.outsideAgents`, a terminal's),
-    /// which no call shows. Such a job may still be the holder an agent's job waits behind.
-    public static func ofAgentJobs(_ session: SessionID, in snapshot: SlotSnapshot) -> SlotStatus? {
-        pick(snapshot.jobs.filter { $0.sessionID == session && $0.outsideAgents != true }, in: snapshot)
+    /// What the transcript shows (#1113, #1140): each of `session`'s jobs, in `of`'s order (running by admission, then
+    /// waiting by position), without the jobs outside every agent (`SlotJob.outsideAgents`, a terminal's), which no call
+    /// shows. Such a job may still be the holder an agent's job waits behind. Empty when it has none.
+    public static func ofAgentJobs(_ session: SessionID, in snapshot: SlotSnapshot) -> [SlotStatus] {
+        ordered(snapshot.jobs.filter { $0.sessionID == session && $0.outsideAgents != true })
+            .map { status(of: $0, in: snapshot) }
     }
 
     private static func pick(_ mine: [SlotJob], in snapshot: SlotSnapshot) -> SlotStatus? {
-        if let running = mine.filter({ $0.state == .running }).min(by: { ($0.admittedAt ?? $0.enqueuedAt) < ($1.admittedAt ?? $1.enqueuedAt) }) {
-            return SlotStatus(job: running, phase: .running(since: running.admittedAt ?? running.enqueuedAt))
+        ordered(mine).first.map { status(of: $0, in: snapshot) }
+    }
+
+    /// Running jobs first, earliest admitted first; then the rest by position. Ties by enqueue time, then id: never the
+    /// snapshot's order.
+    private static func ordered(_ jobs: [SlotJob]) -> [SlotJob] {
+        func tie(_ a: SlotJob, _ b: SlotJob) -> Bool { (a.enqueuedAt, a.id) < (b.enqueuedAt, b.id) }
+        let running = jobs.filter { $0.state == .running }.sorted {
+            let (a, b) = ($0.admittedAt ?? $0.enqueuedAt, $1.admittedAt ?? $1.enqueuedAt)
+            return a == b ? tie($0, $1) : a < b
         }
-        guard let waiting = mine.min(by: { ($0.position ?? .max) < ($1.position ?? .max) }) else { return nil }
+        let waiting = jobs.filter { $0.state != .running }.sorted {
+            let (a, b) = ($0.position ?? .max, $1.position ?? .max)
+            return a == b ? tie($0, $1) : a < b
+        }
+        return running + waiting
+    }
+
+    /// `job`'s own status: running since its admission, or waiting behind what holds it.
+    private static func status(of job: SlotJob, in snapshot: SlotSnapshot) -> SlotStatus {
+        if job.state == .running { return SlotStatus(job: job, phase: .running(since: job.admittedAt ?? job.enqueuedAt)) }
+        let waiting = job
         // Held by its build folder (#815): the job holding it, when the snapshot still lists it.
         if let folder = waiting.folderWait {
             let holder = snapshot.jobs.first { $0.id == folder.holderID }

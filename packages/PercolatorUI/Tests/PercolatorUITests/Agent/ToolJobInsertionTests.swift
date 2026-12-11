@@ -28,7 +28,9 @@ import Testing
         terminal.outsideAgents = true
         let waiting = SlotPresentationTests.job("xcode:2", state: .waiting, position: 1)
         let snapshot = SlotSnapshot(revision: 1, pools: [], jobs: [terminal, waiting])
-        let status = try #require(SlotStatus.ofAgentJobs(SlotPresentationTests.mine, in: snapshot))
+        let statuses = SlotStatus.ofAgentJobs(SlotPresentationTests.mine, in: snapshot)
+        let status = try #require(statuses.first)
+        #expect(statuses.count == 1)
         let job = ToolJob(status, now: SlotPresentationTests.now)
         let rows: [TranscriptRow] = [C.prompt("u0"), .tool(Self.tool("a"))]
         let out = ToolJobInsertion.rows(rows, job: job, isTurnActive: true)

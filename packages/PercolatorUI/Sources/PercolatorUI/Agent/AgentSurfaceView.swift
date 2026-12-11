@@ -20,7 +20,7 @@ public struct AgentSurfaceView: View {
     let onOpenURL: (URL) -> Void
     let onOpenTasks: ((String?) -> Void)?
     let statusBar: StatusBarModel.Input?
-    let slot: (@MainActor () -> SlotStatus?)?
+    let slot: (@MainActor () -> [SlotStatus])?
     let context: (@MainActor () -> ContextUsage?)?
     let onPick: ((AgentSettings) async -> Void)?
     /// A refused pick the toolbar shows itself (#1077, iOS); nil: none, or the host shows it.
@@ -116,7 +116,7 @@ public struct AgentSurfaceView: View {
         limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
         onOpenTasks: ((String?) -> Void)? = nil,
-        statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> SlotStatus?)? = nil,
+        statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> [SlotStatus])? = nil,
         context: (@MainActor () -> ContextUsage?)? = nil,
         onPick: ((AgentSettings) async -> Void)? = nil,
         pickRefusal: PickRefusal? = nil,

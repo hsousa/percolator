@@ -78,19 +78,48 @@ import PercolatorProtocol
         let queue = make(nil)
         queue.apply(Self.snap(1, jobs: [terminal]))
         #expect(queue.status(for: T.mine)?.job.id == "xcode:1")
-        #expect(queue.agentStatus(for: T.mine) == nil)
+        #expect(queue.agentStatuses(for: T.mine).isEmpty)
 
-        let agent = Woken { _ = queue.agentStatus(for: T.mine) }
+        let agent = Woken { _ = queue.agentStatuses(for: T.mine) }
         queue.apply(Self.snap(2, jobs: [terminal]))
         #expect(!agent.value)
         queue.apply(Self.snap(3, jobs: [terminal, waiting]))
         #expect(agent.value)
         #expect(queue.status(for: T.mine)?.job.id == "xcode:1")
-        #expect(queue.agentStatus(for: T.mine)?.job.id == "xcode:2")
-        #expect(queue.agentStatus(for: T.mine)?.phase == .waiting(position: 1, behind: terminal))
+        #expect(queue.agentStatuses(for: T.mine).map(\.job.id) == ["xcode:2"])
+        #expect(queue.agentStatuses(for: T.mine).first?.phase == .waiting(position: 1, behind: terminal))
 
         queue.apply(Self.snap(4, jobs: [terminal]))
-        #expect(queue.agentStatus(for: T.mine) == nil)
+        #expect(queue.agentStatuses(for: T.mine).isEmpty)
+    }
+
+    /// The transcript gets every agent job of the session (#1140): a running one no longer hides a waiting one. Running
+    /// first, then by position; each cell wakes only on a change of its own and empties when its jobs leave.
+    @Test(.timeLimit(.minutes(1))) func theAgentStatusesListEveryAgentJob() throws {
+        let other = SessionID(host: T.host, local: "other")
+        let running = T.job("xcode:1", state: .running, admittedAgo: 60)
+        let second = T.job("xcode:3", state: .waiting, position: 2)
+        let first = T.job("xcode:2", state: .waiting, position: 1)
+        let queue = make(nil)
+        queue.apply(Self.snap(1, jobs: [second, running, first]))
+        let mine = queue.agentStatuses(for: T.mine)
+        #expect(mine.map(\.job.id) == ["xcode:1", "xcode:2", "xcode:3"])
+        #expect(mine.map(\.phase) == [
+            .running(since: try #require(running.admittedAt)),
+            .waiting(position: 1, behind: running), .waiting(position: 2, behind: running)
+        ])
+        // The session's own row still picks one.
+        #expect(queue.status(for: T.mine)?.job.id == "xcode:1")
+
+        let woken = Woken { _ = queue.agentStatuses(for: T.mine) }
+        queue.apply(Self.snap(2, jobs: [second, running, first, T.job("xcode:4", state: .waiting, position: 3, session: other)]))
+        #expect(!woken.value)
+        #expect(queue.agentStatuses(for: other).map(\.job.id) == ["xcode:4"])
+
+        queue.apply(Self.snap(3, jobs: []))
+        #expect(woken.value)
+        #expect(queue.agentStatuses(for: T.mine).isEmpty)
+        #expect(queue.agentStatuses(for: other).isEmpty)
     }
 
     /// An identical snapshot (same revision too) writes nothing; a new revision does.
@@ -201,5 +230,20 @@ import PercolatorProtocol
 
         let detached = make(nil)
         await #expect(throws: ClientError.self) { try await detached.prioritize(T.mine) }
+    }
+}
+
+extension SlotQueueTests {
+    /// Ties (no position, same admission) order by enqueue time then id, never by the snapshot's order: a reordered push
+    /// wakes nothing and the same job keeps the fallback (#1140).
+    @Test(.timeLimit(.minutes(1))) func agentJobsOrderTheSameWhateverTheSnapshotsOrder() {
+        let jobs = [
+            T.job("xcode:9", state: .waiting, enqueuedAgo: 30), T.job("xcode:8", state: .waiting, enqueuedAgo: 30),
+            T.job("xcode:7", state: .waiting, enqueuedAgo: 60),
+            T.job("xcode:2", state: .running, admittedAgo: 10), T.job("xcode:1", state: .running, admittedAgo: 10),
+        ]
+        let expected = ["xcode:1", "xcode:2", "xcode:7", "xcode:8", "xcode:9"]
+        #expect(SlotStatus.ofAgentJobs(T.mine, in: Self.snap(1, jobs: jobs)).map(\.job.id) == expected)
+        #expect(SlotStatus.ofAgentJobs(T.mine, in: Self.snap(1, jobs: jobs.reversed())).map(\.job.id) == expected)
     }
 }

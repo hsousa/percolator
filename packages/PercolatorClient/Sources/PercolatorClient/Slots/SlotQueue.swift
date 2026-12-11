@@ -23,8 +23,8 @@ public final class SlotQueue {
     /// Each session's status in `snapshot`, one observable cell per session (#633): a push re-runs only the rows whose
     /// status changed.
     @ObservationIgnored private let statuses = ObservedCells<SessionID, SlotStatus?>(empty: nil)
-    /// The same, among each session's agent jobs only (#1113).
-    @ObservationIgnored private let agentStatuses = ObservedCells<SessionID, SlotStatus?>(empty: nil)
+    /// Every agent job's status per session (#1113, #1140), one cell per session.
+    @ObservationIgnored private let agentStatuses = ObservedCells<SessionID, [SlotStatus]>(empty: [])
 
     public init(
         source: @escaping @MainActor () -> (any SlotSource)?,
@@ -77,8 +77,8 @@ public final class SlotQueue {
         statuses[session]
     }
 
-    /// `status(for:)` as the transcript shows it (`SlotStatus.ofAgentJobs`), from its own cell.
-    public func agentStatus(for session: SessionID) -> SlotStatus? {
+    /// Each of `session`'s agent jobs as the transcript shows them (`SlotStatus.ofAgentJobs`, #1140), from its own cell.
+    public func agentStatuses(for session: SessionID) -> [SlotStatus] {
         agentStatuses[session]
     }
 
@@ -152,19 +152,19 @@ public final class SlotQueue {
     }
 
     private func updateStatuses() {
-        update(statuses, with: SlotStatus.of)
-        update(agentStatuses, with: SlotStatus.ofAgentJobs)
+        update(statuses, empty: nil, with: SlotStatus.of)
+        update(agentStatuses, empty: [], with: SlotStatus.ofAgentJobs)
     }
 
-    /// Every session with a job gets its status (a new cell if none: one made by a read starts nil); every other cell
-    /// goes nil. Statuses are computed once per session with a job, never per cell.
-    private func update(
-        _ cells: ObservedCells<SessionID, SlotStatus?>, with status: (SessionID, SlotSnapshot) -> SlotStatus?
+    /// Every session with a job gets its status (a new cell if none: one made by a read starts `empty`); every other cell
+    /// goes `empty`. Statuses are computed once per session with a job, never per cell.
+    private func update<Value: Equatable>(
+        _ cells: ObservedCells<SessionID, Value>, empty: Value, with status: (SessionID, SlotSnapshot) -> Value
     ) {
         let snapshot = snapshot
-        var queued: [SessionID: SlotStatus] = [:]
+        var queued: [SessionID: Value] = [:]
         for session in Set(snapshot.jobs.compactMap(\.sessionID)) { queued[session] = status(session, snapshot) }
-        cells.updateAll { queued.removeValue(forKey: $0) }
+        cells.updateAll { queued.removeValue(forKey: $0) ?? empty }
         for (session, status) in queued { cells.set(session, status) }
     }
 

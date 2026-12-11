@@ -1,0 +1,1 @@
+FIXED: Every build or test call in a transcript shows its own queue line, so a waiting call is no longer hidden behind another running job. (#1140)

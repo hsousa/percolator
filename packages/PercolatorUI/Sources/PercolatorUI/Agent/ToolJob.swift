@@ -101,10 +101,11 @@ enum ToolJobRules {
         tool.activity?.checkingPermission == true ? nil : tool.job?.status
     }
 
-    /// A group's live member: the running one carrying the job, else the newest running, else (#1101) an ended one the
-    /// daemon matched the job to.
+    /// A group's live member: the running one whose job waits (#1140: a running job never hides a waiting one), else the
+    /// running one carrying a job, else the newest running, else (#1101) an ended one the daemon matched a job to.
     static func liveMember(of group: ToolGroup) -> ToolRow? {
-        group.tools.last { $0.job != nil && $0.isRunning } ?? group.runningTool ?? group.tools.last { $0.job != nil }
+        group.tools.last { $0.isRunning && $0.job?.isWaiting == true } ?? group.tools.last { $0.job != nil && $0.isRunning }
+            ?? group.runningTool ?? group.tools.last { $0.job != nil }
     }
 
     /// The line as it reads: the arrow, then the reason.

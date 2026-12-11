@@ -100,7 +100,7 @@ import Testing
         session.start()
         #expect(await waitUntil { session.phase == .live && session.conversation.items.count == 2 })
         let hosting = NSHostingView(rootView: AgentSurfaceView(
-            session: session, activity: TurnActivityTests.running, slot: { ToolJobInsertionTests.waitingSlot },
+            session: session, activity: TurnActivityTests.running, slot: { [ToolJobInsertionTests.waitingSlot] },
             state: AgentSurfaceState()))
         let window = window(hosting)
         func note() -> String? {

@@ -32,10 +32,10 @@ struct AgentTranscriptSection: View {
     /// This session's pending spawn plan and held messages (#941, #1069), rows on the Mac.
     var spawnApprovals: [PendingSpawnPlan] = []
     var heldMessages: [HeldSessionMessage] = []
-    /// The session's place in the build/test queue (#1073), read here: a queue push re-runs only this section. Shown on
-    /// its newest running command call (#1100, `ToolJobInsertion`).
-    var slot: (@MainActor () -> SlotStatus?)?
-    /// Bumped while `slot` has a status, so its ages tick.
+    /// The session's agent jobs in the build/test queue (#1073, #1140), read here: a queue push re-runs only this section.
+    /// Each shown on its call (#1100, #1101, `ToolJobInsertion`).
+    var slot: (@MainActor () -> [SlotStatus])?
+    /// Bumped while `slot` has a job, so its ages tick.
     @State private var slotTick = 0
     /// The transcript's rows, rebuilt per publish only where the conversation changed (#628).
     @State private var transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: true)
@@ -51,8 +51,9 @@ struct AgentTranscriptSection: View {
     @State private var toolJobs = ToolJobInsertion()
 
     var body: some View {
-        let status = slot?()
+        let statuses = slot?() ?? []
         _ = slotTick
+        let now = Date.now
         return TranscriptView(
             rows: pendingQuestions.rows(
                 toolJobs.rows(
@@ -63,7 +64,7 @@ struct AgentTranscriptSection: View {
                         ),
                         marks: session.decisions.tools
                     ),
-                    job: status.map { ToolJob($0, now: .now) }, isTurnActive: activity.isTurnActive
+                    jobs: statuses.map { ToolJob($0, now: now) }, isTurnActive: activity.isTurnActive
                 ),
                 pending: session.pendingRequests,
                 spawns: spawnApprovals, held: heldMessages,
@@ -89,8 +90,8 @@ struct AgentTranscriptSection: View {
             guard let jump = state.jumpToRow else { return }
             state.finishJump(jump.id, await TranscriptJump.run(jump.target, in: session))
         }
-        .task(id: status != nil) {
-            guard status != nil else { return }
+        .task(id: !statuses.isEmpty) {
+            guard !statuses.isEmpty else { return }
             await SlotNoteTicker.run { slotTick &+= 1 }
         }
         .environment(\.pendingQuestionHost, pendingQuestionHost)

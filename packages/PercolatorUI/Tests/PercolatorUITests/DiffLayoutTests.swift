@@ -139,6 +139,27 @@ import Testing
         #expect(navigator.minX < 1 && navigator.width >= 200 && navigator.width <= 320)
     }
 
+    /// The side panel at its 220 pt minimum (#1358): a navigator wider than the pane spills over the main column.
+    @Test(arguments: [220.0, 240.0, 320.0])
+    func aNavigatorOverANarrowPaneStaysInsideIt(width: Double) async throws {
+        let session = start([Self.summary("a.txt"), Self.summary("Sources/b.txt")])
+        defer { Task { await session.stop() } }
+        var review = DiffReviewState()
+        review.toggleNavigator(width: width)
+        let (host, window) = await render(DiffSurfaceView(source: session, state: .constant(review)), width: width, height: 500) { host in
+            session.files["a.txt"] != nil && scrollViews(in: host).filter { $0.bounds.height >= 400 }.count == 2
+        }
+        defer { window.close() }
+        let frames = scrollViews(in: host).map { $0.convert($0.bounds, to: host) }.filter { $0.height >= 400 }
+        #expect(frames.count == 2)
+        for frame in frames {
+            #expect(frame.minX >= -0.5, "\(frame) starts left of the pane")
+            #expect(frame.maxX <= width + 0.5, "\(frame) ends right of the \(width) pt pane")
+        }
+        let navigator = try #require(frames.min { $0.width < $1.width })
+        #expect(navigator.width >= 200, "the navigator \(navigator) is squeezed")
+    }
+
     /// Compact width (#441): the navigator is a sheet, so even shown by hand in a wide surface only the cards are laid out,
     /// across the whole width.
     @Test func aCompactSurfaceLaysOutOnlyTheCards() async throws {

@@ -1,0 +1,2 @@
+FIXED mac: The Diff tab's file list no longer spills out of a narrow side panel. (#1358)
+INTERNAL ios: The shared Diff file list fits panes narrower than it. (#1358)

@@ -21,13 +21,16 @@ struct ClaudeProvider: AgentProvider {
         }
     }
 
-    @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
+    /// On the I/O queue: encoding reads each stored image.
+    func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
         let limits = ImageNormalizer.Limits.claude(imageCount: attachments.filter { $0.info.kind == .image }.count)
-        return attachments.map { attachment in
-            guard attachment.info.kind == .image else { return attachment }
-            var prepared = attachment
-            prepared.image = ImageNormalizer.encode(attachment.path, limits: limits).map { .inline(mediaType: $0.mediaType, data: $0.data) } ?? .unavailable
-            return prepared
+        return await BlockingIO.runToCompletion {
+            attachments.map { attachment in
+                guard attachment.info.kind == .image else { return attachment }
+                var prepared = attachment
+                prepared.image = ImageNormalizer.encode(attachment.path, limits: limits).map { .inline(mediaType: $0.mediaType, data: $0.data) } ?? .unavailable
+                return prepared
+            }
         }
     }
 

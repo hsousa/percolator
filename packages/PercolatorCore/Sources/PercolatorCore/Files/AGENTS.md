@@ -2,7 +2,7 @@
 
 Read `docs/internals/files.md` before changing listing/search coalescing, FSEvents batching (`SessionWatches`), the editor (buffers, saves, disk merge, copy, selections), `host.browse`/privacy, or Full Disk Access.
 
-- `BlockingIO` (#649) = THE daemon I/O executor for blocking file work (`run`; `runToCompletion` for removals/reads whose absence means "nothing"). Never `Task.detached` or `@concurrent` for file I/O; an actor doing sync writes gets a `DispatchSerialQueue` executor. `BlockingIOGuardTests` enforces part. `Deadline.run` = `BlockingIO.run` + deadline (hung volumes).
+- `BlockingIO` (#649) = THE daemon I/O executor for blocking file work (`run`; `runToCompletion` for removals/reads whose absence means "nothing"). Never `Task.detached` or `@concurrent` for file I/O (`@concurrent` = pure CPU only); an actor doing sync writes gets a `DispatchSerialQueue` executor. `BlockingIOGuardTests` enforces part (direct calls only, not through helpers). `Deadline.run` = `BlockingIO.run` + deadline (hung volumes).
 - `Confinement.resolve(relative:in:)` = the ONE confinement rule for `files.*`: NUL `invalidRequest`; leading `/` or any `..` -> `outsideWorkspace` (never echo the path); realpath-canonicalized (`URL.canonicalized`, never `standardizedFileURL`). `canonicalized` falls back on any realpath failure, so readers MUST open with `O_NOFOLLOW_ANY` (ELOOP -> `notFound`) and `fstat` regular (`O_NONBLOCK`).
 - `DirectoryLister.listConfined` is fd-relative and unfollowing; `list` is `host.browse` only.
 - `HostBrowser` (`host.browse`): unconfined, never uses `Confinement`; `FileService` never calls it. Folders only.

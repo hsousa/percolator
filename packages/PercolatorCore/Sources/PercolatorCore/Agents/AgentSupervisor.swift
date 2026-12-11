@@ -1771,9 +1771,8 @@ extension AgentSupervisor {
         return await Self.readOutput(path: entry.outputFile, taskID: entry.task.id, offset: offset, running: entry.task.isRunning)
     }
 
-    @concurrent
     private static func readOutput(path: String?, taskID: String, offset: Int?, running: Bool) async -> TaskOutput {
-        TaskOutputReader.read(path: path, taskID: taskID, offset: offset, running: running)
+        await BlockingIO.runToCompletion { TaskOutputReader.read(path: path, taskID: taskID, offset: offset, running: running) }
     }
 
     /// Asks Claude to stop the task (`task.stop`). A task that already finished is a no-op; the task becomes `stopped` only

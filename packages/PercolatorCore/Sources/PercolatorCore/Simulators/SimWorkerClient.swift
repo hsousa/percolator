@@ -195,9 +195,10 @@ actor SimWorkerClient: SimWorking {
         }
     }
 
-    /// Runs the (possibly blocking) pipe write off the actor so `status`, `stop` and replies stay serviceable.
-    @concurrent private static func write(_ process: ManagedProcess, _ data: Data, deadline: ContinuousClock.Instant) async throws {
-        try process.write(data, deadline: deadline)
+    /// Runs the (possibly blocking) pipe write on the I/O queue, off the actor (so `status`, `stop` and replies stay
+    /// serviceable) and the cooperative pool.
+    private static func write(_ process: ManagedProcess, _ data: Data, deadline: ContinuousClock.Instant) async throws {
+        try await BlockingIO.run { try process.write(data, deadline: deadline) }
     }
 
     /// Number of requests awaiting a reply (test seam).

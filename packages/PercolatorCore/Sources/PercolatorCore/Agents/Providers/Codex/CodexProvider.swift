@@ -35,13 +35,16 @@ struct CodexProvider: AgentProvider {
         }
     }
 
-    /// Codex reads images by path: the stored file when its format is native and upright, else its cached PNG sibling.
-    @concurrent func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
-        attachments.map { attachment in
-            guard attachment.info.kind == .image else { return attachment }
-            var prepared = attachment
-            prepared.image = ImageNormalizer.compatibleFile(for: attachment.path).map { .file($0) } ?? .unavailable
-            return prepared
+    /// Codex reads images by path: the stored file when its format is native and upright, else its cached PNG sibling
+    /// (read and written on the I/O queue).
+    func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment] {
+        await BlockingIO.runToCompletion {
+            attachments.map { attachment in
+                guard attachment.info.kind == .image else { return attachment }
+                var prepared = attachment
+                prepared.image = ImageNormalizer.compatibleFile(for: attachment.path).map { .file($0) } ?? .unavailable
+                return prepared
+            }
         }
     }
 

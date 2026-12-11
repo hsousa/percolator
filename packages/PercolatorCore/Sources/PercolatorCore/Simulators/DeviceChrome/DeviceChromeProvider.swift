@@ -46,13 +46,9 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         self.rasterizer = rasterizer
     }
 
+    /// File I/O and drawing on the I/O queue (`BlockingIO`), off the caller's actor and the cooperative pool.
     func frames(deviceType: String, foldable: Bool) async -> [ResolvedFrame] {
-        await Self.resolve(deviceType: deviceType, foldable: foldable, provider: self)
-    }
-
-    /// File I/O and drawing off the caller's actor.
-    @concurrent private static func resolve(deviceType: String, foldable: Bool, provider: DeviceChromeProvider) async -> [ResolvedFrame] {
-        provider.resolveNow(deviceType: deviceType, foldable: foldable)
+        await BlockingIO.runToCompletion { self.resolveNow(deviceType: deviceType, foldable: foldable) }
     }
 
     func resolveNow(deviceType: String, foldable: Bool) -> [ResolvedFrame] {

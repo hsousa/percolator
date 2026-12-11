@@ -127,13 +127,16 @@ struct DeviceChromeFixture {
     }
 }
 
-/// `ChromeRasterizer` that counts renders and keeps the last layout's button rects (points, canvas space).
+/// `ChromeRasterizer` that counts renders and keeps the last layout's button rects (points, canvas space) and the dispatch
+/// queue it ran on.
 final class CountingRasterizer: ChromeRasterizing, Sendable {
-    private let state = Mutex((renders: 0, buttons: [CGRect]()))
+    private let state = Mutex((renders: 0, buttons: [CGRect](), queue: ""))
     var renders: Int { state.withLock { $0.renders } }
     var lastButtons: [CGRect] { state.withLock { $0.buttons } }
+    var lastQueueLabel: String { state.withLock { $0.queue } }
     func png(_ layout: ChromeLayout) -> Data? {
-        state.withLock { $0.renders += 1; $0.buttons = layout.buttons.map(\.rect) }
+        let queue = currentQueueLabel()
+        state.withLock { $0.renders += 1; $0.buttons = layout.buttons.map(\.rect); $0.queue = queue }
         return ChromeRasterizer().png(layout)
     }
 }

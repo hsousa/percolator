@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// Provider-neutral image preparation (#130): formats agents read natively pass through (unless an EXIF rotation would be
 /// lost); others become PNG; optional size limits (Claude's) downscale. An animated image over the limits becomes its
-/// first frame. Synchronous and pure: callers run it in a `@concurrent` step, never on an actor.
+/// first frame. Synchronous; reads (and caches) files: callers run it through `BlockingIO`, never on an actor or the pool.
 enum ImageNormalizer {
     static let nativeTypes: [String: String] = [
         UTType.png.identifier: "image/png", UTType.jpeg.identifier: "image/jpeg",

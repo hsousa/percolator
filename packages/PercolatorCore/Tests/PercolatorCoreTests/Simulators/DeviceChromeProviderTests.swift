@@ -101,6 +101,16 @@ struct RealDeviceChromeTests {
         #expect(await fixture.provider().frames(deviceType: DeviceChromeFixture.phoneType, foldable: false).isEmpty)
     }
 
+    /// Reading Xcode's chrome files and drawing run on the daemon's I/O queue, never a cooperative-pool thread (#762).
+    @Test func resolvingRunsOnTheIOQueue() async throws {
+        let fixture = try DeviceChromeFixture()
+        defer { fixture.remove() }
+        let rasterizer = CountingRasterizer()
+        let frames = await fixture.provider(rasterizer: rasterizer).frames(deviceType: DeviceChromeFixture.phoneType, foldable: false)
+        #expect(frames.count == 1)
+        #expect(rasterizer.lastQueueLabel == BlockingIO.queueLabel)
+    }
+
     /// A button PDF over `maxPDFBytes` is never opened: the button is left out (like a missing one), the frame stays.
     @Test func anOversizeButtonPDFIsLeftOut() async throws {
         let fixture = try DeviceChromeFixture()

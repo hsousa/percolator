@@ -105,14 +105,20 @@ struct AttachmentService: SimulatorAttaching {
         return try await finish(upload)
     }
 
-    @concurrent static func writeUpload(_ data: Data, to file: URL) async throws {
-        let handle = try FileHandle(forWritingTo: file)
-        defer { try? handle.close() }
-        try handle.write(contentsOf: data)
+    /// On the I/O queue, to completion: a cancelled caller never has the staged file removed under a running write.
+    static func writeUpload(_ data: Data, to file: URL) async throws {
+        try await BlockingIO.runToCompletion {
+            Result {
+                let handle = try FileHandle(forWritingTo: file)
+                defer { try? handle.close() }
+                try handle.write(contentsOf: data)
+            }
+        }.get()
     }
 
-    @concurrent private static func examine(_ file: URL) async throws -> (AttachmentID, AttachmentKind) {
-        (try AttachmentFile.digest(of: file), AttachmentFile.kind(of: file))
+    /// On the I/O queue, to completion: an upload already received commits even if its caller goes away.
+    private static func examine(_ file: URL) async throws -> (AttachmentID, AttachmentKind) {
+        try await BlockingIO.runToCompletion { Result { (try AttachmentFile.digest(of: file), AttachmentFile.kind(of: file)) } }.get()
     }
 
     /// `attachment.derive` (#271): the stored image resized (`ImageResizer`, off any actor) and committed like an ingest
@@ -123,9 +129,15 @@ struct AttachmentService: SimulatorAttaching {
             throw AttachmentStore.notFound(params.id)
         }
         guard info.kind == .image else { return info }
-        guard let resized = await ImageResizer.resized(.file(url), to: params.imageSize) else {
+        // Decoding reads the stored file: on the I/O queue (#762).
+        let preset = params.imageSize
+        let (resized, readable) = try await BlockingIO.run {
+            let resized = ImageResizer.resize(.file(url), to: preset)
+            return (resized, resized != nil || ImageResizer.probe(.file(url)) != nil)
+        }
+        guard let resized else {
             // nil is also an unreadable file (swept, replaced): never answer a source that is gone as the result.
-            guard ImageResizer.probe(.file(url)) != nil else { throw AttachmentStore.notFound(params.id) }
+            guard readable else { throw AttachmentStore.notFound(params.id) }
             return info
         }
         return try await ingest(data: resized.data, name: ImageResizer.fileName(info.name, for: resized.mimeType),
@@ -140,10 +152,12 @@ struct AttachmentService: SimulatorAttaching {
         guard info.size <= AttachmentLimits.maxReadBytes else {
             throw ProtocolError(code: .attachmentTooLarge, message: "\(info.name) is too large to read back")
         }
+        let data: Data
         do {
-            return AttachmentData(info: info, data: try Data(contentsOf: url, options: .mappedIfSafe))
+            data = try await BlockingIO.run { try Data(contentsOf: url, options: .mappedIfSafe) }
         } catch {
             throw AttachmentStore.notFound(params.id)
         }
+        return AttachmentData(info: info, data: data)
     }
 }

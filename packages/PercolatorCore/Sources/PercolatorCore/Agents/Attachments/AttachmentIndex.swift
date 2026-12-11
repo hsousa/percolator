@@ -106,8 +106,13 @@ enum AttachmentIndex {
 
     /// Entries for the `<sha>/<name>` files on disk, all marked sent at `recoveredAt` (so no sweep takes them): the
     /// name is the file's own (when already sanitised), the MIME type is guessed from its extension, `uploadedAt` is its mtime.
-    /// Off any actor: classifying (`AttachmentFile.kind`) decodes images.
-    @concurrent static func rebuild(_ directory: URL, recoveredAt: Date) async -> [AttachmentID: AttachmentIndexEntry] {
+    /// On the I/O queue (`BlockingIO`, to completion: a cancelled caller must never take a partial scan for the store):
+    /// listing, stats and classifying (`AttachmentFile.kind` decodes images) all touch the disk.
+    static func rebuild(_ directory: URL, recoveredAt: Date) async -> [AttachmentID: AttachmentIndexEntry] {
+        await BlockingIO.runToCompletion { rebuildNow(directory, recoveredAt: recoveredAt) }
+    }
+
+    private static func rebuildNow(_ directory: URL, recoveredAt: Date) -> [AttachmentID: AttachmentIndexEntry] {
         let manager = FileManager.default
         var result: [AttachmentID: AttachmentIndexEntry] = [:]
         for child in (try? manager.contentsOfDirectory(atPath: directory.path)) ?? [] {

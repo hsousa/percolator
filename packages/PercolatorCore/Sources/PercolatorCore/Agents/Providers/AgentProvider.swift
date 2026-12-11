@@ -152,8 +152,8 @@ protocol AgentProvider: Sendable {
     func makeAccountLogin(
         store: AccountStore, launch: @escaping AccountLoginLaunch, registry: ProcessGroupRegistry
     ) -> (any AccountLoginRunning)?
-    /// Readies a turn's attachments (image conversion/encoding) before the runner writes the prompt. Called from a
-    /// `@concurrent` step, never on an actor; must not block on anything but its own work.
+    /// Readies a turn's attachments (image conversion/encoding) before the runner writes the prompt. Called off the actors;
+    /// its file reads and writes run through `BlockingIO` (#762), never on a cooperative-pool thread.
     func prepareAttachments(_ attachments: [ResolvedAttachment]) async -> [ResolvedAttachment]
     /// The paths (as the tool call wrote them) one of this provider's tool calls read or wrote, for the session's preview
     /// read scope (ADR 0004, `TouchedPaths`). The default: none.

@@ -290,7 +290,7 @@ actor AttachmentStore {
 
     /// The decoded index (cached). An unreadable `index.json` is moved to `index.json.corrupt` and rebuilt from the files
     /// on disk, all marked sent, so nothing is ever treated as an orphan or expired because the index was lost. The rebuild's
-    /// classification runs off the actor (`AttachmentIndex.rebuild`, `@concurrent`) while every other access to that
+    /// classification runs off the actor (`AttachmentIndex.rebuild`, on `BlockingIO`) while every other access to that
     /// directory waits. Callers get the entries with no suspension left before their own synchronous write, so a
     /// read-modify-write of one index never interleaves with another.
     private func loaded(_ location: AttachmentLocation) async -> [AttachmentID: AttachmentIndexEntry] {

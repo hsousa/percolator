@@ -8,7 +8,8 @@ import Testing
 /// - An `actor` calling a synchronous file API (`.write(to:`, `Data(contentsOf:`, `FileManager` mutations, …) in its
 ///   body or any `extension` of it (any file) without its own executor (`unownedExecutor`, a serial queue:
 ///   `StateStore`). Calls inside a `BlockingIO.run`/`BlockingIO.runToCompletion`/`Deadline.run` trailing closure are fine.
-///   Calls through a helper type (`ScrollbackStore.write(_:…)`) and in `@concurrent` functions are not seen.
+/// - A `@concurrent` function calling one (#762): it runs on the pool too. Pure CPU work may stay `@concurrent`.
+/// Calls through a helper type (`ScrollbackStore.write(_:…)`, `AttachmentFile.digest`) are not seen.
 // 3 minutes: a repo scan grows with the repo (71 s on the 3-core CI runner, #1234).
 @Suite(.timeLimit(.minutes(3)), .offThePool) struct BlockingIOGuardTests {
     typealias Token = SuiteTimeLimitGuardTests.Token
@@ -20,6 +21,8 @@ import Testing
     static let blockingCalls: [(name: Substring, label: Substring?)] = [
         ("write", "to"), ("Data", "contentsOf"), ("String", "contentsOf"), ("contentsOfDirectory", nil), ("moveItem", nil),
         ("removeItem", nil), ("createDirectory", nil), ("copyItem", nil), ("attributesOfItem", nil), ("replaceItemAt", nil),
+        ("FileHandle", "forWritingTo"), ("FileHandle", "forReadingFrom"), ("FileHandle", "forUpdating"),
+        ("FileHandle", "forReadingAtPath"), ("FileHandle", "forWritingAtPath"), ("FileHandle", "forUpdatingAtPath"),
     ]
     /// Trailing closures passed to `<name>.<method>` run on the I/O queue.
     static let offloaders: Set<Substring> = ["BlockingIO", "Deadline"]
@@ -28,6 +31,7 @@ import Testing
     enum Finding: Equatable {
         case detachedValue(line: Int)
         case blockingActor(name: String, line: Int)
+        case blockingConcurrent(name: String, line: Int)
     }
 
     /// The body of an `actor X` or `extension X` declaration.
@@ -45,7 +49,7 @@ import Testing
     /// Findings of one file; `actors` = every actor's name -> whether it has its own executor (default: this file's).
     static func findings(in source: String, actors: [String: Bool]? = nil) -> [Finding] {
         let tokens = scan(source)
-        return detachedValues(tokens) + blockingActors(tokens, actors: actors ?? Self.actors(in: [tokens]))
+        return detachedValues(tokens) + blockingActors(tokens, actors: actors ?? Self.actors(in: [tokens])) + blockingConcurrents(tokens)
     }
 
     /// Index of the token closing the bracket opened at `open` (or the last index).
@@ -116,30 +120,71 @@ import Testing
     }
 
     static func blockingActors(_ tokens: [Token], actors: [String: Bool]) -> [Finding] {
-        var found: [Finding] = []
-        for body in bodies(tokens, keyword: "actor") + bodies(tokens, keyword: "extension") where actors[body.name] == false {
-            var cursor = body.open + 1
-            while cursor < body.end {
-                let token = tokens[cursor].text
-                if offloaders.contains(token), text(tokens, cursor + 1) == ".", let method = text(tokens, cursor + 2),
-                   offloadingMethods.contains(method) {
-                    var closure = cursor + 3
-                    if text(tokens, closure) == "(" { closure = closing(tokens, from: closure) + 1 }
-                    if text(tokens, closure) == "{" {
-                        cursor = closing(tokens, from: closure) + 1
-                        continue
-                    }
+        (bodies(tokens, keyword: "actor") + bodies(tokens, keyword: "extension"))
+            .filter { actors[$0.name] == false && blocks(tokens, body: $0) }
+            .map { .blockingActor(name: $0.name, line: $0.line) }
+    }
+
+    /// Whether `body` calls a blocking file API outside an offloading trailing closure.
+    static func blocks(_ tokens: [Token], body: Body) -> Bool {
+        var cursor = body.open + 1
+        while cursor < body.end {
+            let token = tokens[cursor].text
+            if offloaders.contains(token), text(tokens, cursor + 1) == ".", let method = text(tokens, cursor + 2),
+               offloadingMethods.contains(method) {
+                var closure = cursor + 3
+                if text(tokens, closure) == "(" { closure = closing(tokens, from: closure) + 1 }
+                if text(tokens, closure) == "{" {
+                    cursor = closing(tokens, from: closure) + 1
+                    continue
                 }
-                if text(tokens, cursor + 1) == "(", blockingCalls.contains(where: { call in
-                    call.name == token && (call.label == nil || (text(tokens, cursor + 2) == call.label && text(tokens, cursor + 3) == ":"))
-                }) {
-                    found.append(.blockingActor(name: body.name, line: body.line))
-                    break
-                }
+            }
+            if text(tokens, cursor + 1) == "(", blockingCalls.contains(where: { call in
+                call.name == token && (call.label == nil || (text(tokens, cursor + 2) == call.label && text(tokens, cursor + 3) == ":"))
+            }) {
+                return true
+            }
+            cursor += 1
+        }
+        return false
+    }
+
+    // MARK: @concurrent functions doing blocking file work
+
+    /// Words that may stand between `@concurrent` and `func`.
+    static let modifiers: Set<Substring> = [
+        "private", "fileprivate", "internal", "package", "public", "open", "static", "class", "final", "override", "nonisolated",
+        "mutating", "nonmutating",
+    ]
+    /// Tokens that end a signature without a body (a requirement) or start the next declaration.
+    static let signatureEnds: Set<Substring> = [
+        ";", "}", "func", "var", "let", "init", "subscript", "struct", "class", "enum", "actor", "extension", "protocol", "case",
+    ]
+
+    /// Bodies of `@concurrent <modifiers/attributes> func name<…>(…) … {`; nil for a bodiless requirement or `@concurrent`
+    /// on a closure type.
+    static func concurrentFunctions(_ tokens: [Token]) -> [Body] {
+        tokens.indices.compactMap { index in
+            guard tokens[index].text == "@concurrent" else { return nil }
+            var function = index + 1
+            while let word = text(tokens, function), word != "func" {
+                guard modifiers.contains(word) || word.hasPrefix("@") else { return nil }
+                function += 1
+            }
+            guard let name = text(tokens, function + 1),
+                  let parameters = tokens[(function + 2)...].firstIndex(where: { $0.text == "(" }) else { return nil }
+            var cursor = closing(tokens, from: parameters) + 1
+            while let token = text(tokens, cursor), token != "{" {
+                if signatureEnds.contains(token) { return nil }
                 cursor += 1
             }
+            guard cursor < tokens.count else { return nil }
+            return Body(name: String(name), line: tokens[index].line, open: cursor, end: closing(tokens, from: cursor))
         }
-        return found
+    }
+
+    static func blockingConcurrents(_ tokens: [Token]) -> [Finding] {
+        concurrentFunctions(tokens).filter { blocks(tokens, body: $0) }.map { .blockingConcurrent(name: $0.name, line: $0.line) }
     }
 
     // MARK: - The repo
@@ -156,12 +201,15 @@ import Testing
         let actors = Self.actors(in: files.map(\.tokens))
         var problems: [String] = []
         for file in files {
-            for finding in Self.detachedValues(file.tokens) + Self.blockingActors(file.tokens, actors: actors) {
+            for finding in Self.detachedValues(file.tokens) + Self.blockingActors(file.tokens, actors: actors)
+                + Self.blockingConcurrents(file.tokens) {
                 switch finding {
                 case let .detachedValue(line):
                     problems.append("\(file.relative):\(line): Task.detached awaited for its value runs on the pool: BlockingIO.run")
                 case let .blockingActor(name, line):
                     problems.append("\(file.relative):\(line): actor \(name) does blocking file work on the pool")
+                case let .blockingConcurrent(name, line):
+                    problems.append("\(file.relative):\(line): @concurrent \(name) does blocking file work on the pool")
                 }
             }
         }
@@ -169,7 +217,7 @@ import Testing
         #expect(actors["StateStore"] == true && actors["HostCacheStore"] == true, "the guard no longer sees the stores' executors")
         #expect(problems.isEmpty, """
             Blocking file work on a cooperative-pool thread stalls unrelated requests (#649): run it through \
-            `BlockingIO.run`, or give the actor its own serial-queue executor (`StateStore`):
+            `BlockingIO.run`, or give the actor its own serial-queue executor (`StateStore`); `@concurrent` is the pool too:
             \(problems.joined(separator: "\n"))
             """)
     }
@@ -267,5 +315,40 @@ import Testing
     ])
     func otherCodePasses(source: String) {
         #expect(Self.findings(in: source).isEmpty, Comment(rawValue: source))
+    }
+
+    /// `@concurrent` runs on the pool (#762): its sync file calls are flagged, wherever it is declared.
+    @Test(arguments: [
+        "@concurrent static func load(_ url: URL) async throws -> Data {\n    try Data(contentsOf: url)\n}",
+        "struct S {\n    @concurrent private static func list(_ path: String) async -> [String] {\n        (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []\n    }\n}",
+        "final class C {\n    @concurrent\n    func open(_ file: URL) async throws {\n        let handle = try FileHandle(forWritingTo: file)\n        try handle.close()\n    }\n}",
+        // A closure default argument is not the body.
+        "@concurrent func f(_ x: () -> Void = {}) async { _ = try? Data(contentsOf: u) }",
+        "@concurrent public nonisolated static func g<T>(_ t: T) async throws -> Data where T: Sendable { try Data(contentsOf: u) }",
+        "@concurrent static func h() async { _ = FileHandle(forReadingAtPath: p) }",
+    ])
+    func aConcurrentFunctionDoingFileWorkIsFlagged(source: String) {
+        #expect(Self.findings(in: source).contains { if case .blockingConcurrent = $0 { true } else { false } }, Comment(rawValue: source))
+    }
+
+    @Test(arguments: [
+        // Pure CPU work.
+        "@concurrent static func hash(_ data: Data) async -> Int { data.reduce(0) { $0 &+ Int($1) } }",
+        // Offloaded.
+        "@concurrent static func load(_ url: URL) async throws -> Data { try await BlockingIO.run { try Data(contentsOf: url) } }",
+        // The next function's file work is not the @concurrent one's.
+        "@concurrent static func f() async -> Int { 1 }\nfunc g() throws { try data.write(to: url) }",
+        // A bodiless requirement never takes the next declaration's body.
+        "protocol P { @concurrent func f() async }\nstruct S { func g() throws { try data.write(to: url) } }",
+        // `@concurrent` on a closure type, not a function.
+        "let work: @concurrent () async -> Void = {}\nfunc g() throws { try data.write(to: url) }",
+    ])
+    func otherConcurrentFunctionsPass(source: String) {
+        #expect(Self.findings(in: source).isEmpty, Comment(rawValue: source))
+    }
+
+    @Test func aConcurrentFindingNamesTheFunctionAndItsLine() {
+        let source = "enum E {\n    @concurrent static func load(_ url: URL) async throws -> Data { try Data(contentsOf: url) }\n}"
+        #expect(Self.findings(in: source) == [.blockingConcurrent(name: "load", line: 2)])
     }
 }

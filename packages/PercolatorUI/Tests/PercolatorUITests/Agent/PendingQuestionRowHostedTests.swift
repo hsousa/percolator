@@ -122,6 +122,35 @@ import Testing
         await session.stop()
     }
 
+    /// The card taller than its hosting view (a row not yet grown to it) stays at that view's top, its pointer space too:
+    /// centred, the pointer (from the hosting view's top-left) hit the row half the overflow away.
+    @Test func anOverflowingCardKeepsItsPointerSpaceAtTheTop() async throws {
+        @MainActor final class Frames { var named: CGRect?; var global: CGRect? }
+        let frames = Frames()
+        let hosting = NSHostingView(rootView: QuestionPointerSpace {
+            Color.red.frame(height: 300)
+                .onGeometryChange(for: [CGRect].self) { [$0.frame(in: .named(QuestionPointer.space)), $0.frame(in: .global)] } action: {
+                    frames.named = $0[0]
+                    frames.global = $0[1]
+                }
+        })
+        hosting.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        window.contentView?.addSubview(hosting)
+        // The hosting view's top at the content's top, first as tall as the card, then shorter than it.
+        hosting.frame = NSRect(x: 0, y: 300, width: 400, height: 300)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await waitUntil { frames.global != nil })
+        let fitting = try #require(frames.global)
+        hosting.frame = NSRect(x: 0, y: 500, width: 400, height: 100)
+        hosting.layoutSubtreeIfNeeded()
+        #expect(await staysFalse(for: .milliseconds(200)) { frames.global != fitting }, "\(String(describing: frames.global))")
+        #expect(frames.named?.minY == 0)
+        window.close()
+    }
+
     /// Opening the note grows the card: the row follows its height.
     @Test func theRowFollowsTheCardsHeight() async throws {
         let (window, session, _) = await surface()

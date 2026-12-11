@@ -327,4 +327,111 @@ struct SimServicesCLITests {
         #expect(again.status == 0 && !again.job.stderr.contains("slimmed") && !again.job.stderr.contains("booted with"))
         #expect(fixture.sim.calls.count == 1)
     }
+
+    /// #1361: a parallel run's clone of the slimmed simulator gets its off-list before it boots, and its launchd folder
+    /// goes once xcodebuild deleted it. The fake waits for the file (as a real clone boots ~0.4 s in) and reports it.
+    @Test(arguments: [true, false])
+    func aParallelRunSlimsTheClonesOfItsSimulator(_ parallel: Bool) async throws {
+        let fixture = try SimIsolationCLITests.Fixture()
+        let name = SimIsolationCLITests.privateName
+        try fixture.box.store.sims.register(udid: Self.udid, worktree: fixture.sim.worktree.path, name: name, runtime: "rt-27")
+        let device = fixture.devices.appending(path: Self.udid)
+        try FileManager.default.createDirectory(at: device, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["state": 1], format: .xml, options: 0).write(to: device.appending(path: "device.plist"))
+        let launchd = try fixture.box.makeDir("launchd")
+        let clones = fixture.box.dir.appending(path: "XCTestDevices")
+        let paths = SimServices.Paths(launchdRoot: launchd, devicesRoot: clones)
+        let clone = clones.appending(path: Self.other)
+        // As xcodebuild: create the clone shut down, boot it once its file is there, delete it at the end. Without a file
+        // the fake gives up (exit 7) after ~30 s instead of outliving the test.
+        let create = #"""
+            mkdir -p "$CLONE" && /usr/bin/plutil -create xml1 "$CLONE/device.plist" && \
+            /usr/bin/plutil -insert name -string "$CLONE_NAME" "$CLONE/device.plist" && \
+            /usr/bin/plutil -insert state -integer 1 "$CLONE/device.plist" || exit 9
+
+            """#
+        let script = create + (parallel ? #"""
+            n=0; while [ ! -f "$CLONE_FILE" ]; do n=$((n + 1)); [ $n -gt 3000 ] && exit 7; sleep 0.01; done
+            /usr/bin/plutil -replace state -integer 3 "$CLONE/device.plist"; echo clone-booted-slimmed; rm -rf "$CLONE"
+            """# : "echo plain-run")
+        let env = [
+            "XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, SimServices.launchdRootVariable: launchd.path,
+            SimClones.rootVariable: clones.path, "CLONE": clone.path, "CLONE_NAME": "Clone 1 of \(name)",
+            "CLONE_FILE": paths.disabledPlist(udid: Self.other).path,
+            "DEVELOPER_DIR": try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27.2", ios: "27.2").path,
+        ]
+        var command = [try fixture.box.fakeXcodebuild(), "-c", script, "test", "-destination", SimIsolationCLITests.destination]
+        if parallel { command += ["-parallel-testing-enabled", "YES"] }
+        let result = try await fixture.run(command, env: env)
+        #expect(result.status == 0, "\(result.job.stderr)")
+        if parallel {
+            #expect(result.job.stdout.contains("clone-booted-slimmed"))
+            #expect(!FileManager.default.fileExists(atPath: paths.disabledPlist(udid: Self.other).deletingLastPathComponent().path))
+            #expect(!result.job.stderr.contains("booted before it could be slimmed"), "\(result.job.stderr)")
+        } else {
+            // No parallel flag: no watch, nothing written for the folder it made.
+            #expect(result.job.stdout.contains("plain-run"))
+            #expect(!FileManager.default.fileExists(atPath: paths.disabledPlist(udid: Self.other).deletingLastPathComponent().path))
+        }
+    }
+
+    /// #1361: a clone of the simulator already booting when the watch sees it is noted (it runs every service).
+    @Test func aCloneAlreadyBootedIsNoted() async throws {
+        let fixture = try SimIsolationCLITests.Fixture()
+        let name = SimIsolationCLITests.privateName
+        try fixture.box.store.sims.register(udid: Self.udid, worktree: fixture.sim.worktree.path, name: name, runtime: "rt-27")
+        let device = fixture.devices.appending(path: Self.udid)
+        try FileManager.default.createDirectory(at: device, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["state": 1], format: .xml, options: 0).write(to: device.appending(path: "device.plist"))
+        let launchd = try fixture.box.makeDir("launchd")
+        let clone = try fixture.box.makeDir("XCTestDevices/\(Self.other)")
+        try PropertyListSerialization.data(fromPropertyList: ["state": 3, "name": "Clone 1 of \(name)"], format: .xml, options: 0)
+            .write(to: clone.appending(path: "device.plist"))
+        let env = [
+            "XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, SimServices.launchdRootVariable: launchd.path,
+            SimClones.rootVariable: clone.deletingLastPathComponent().path,
+            "DEVELOPER_DIR": try SimRuntimeSupportTests.makeXcode(in: fixture.box.dir, "Xcode-27.2", ios: "27.2").path,
+        ]
+        let command = [try fixture.box.fakeXcodebuild(), "-c", "exit 0", "test", "-destination", SimIsolationCLITests.destination,
+                       "-parallel-testing-worker-count", "2"]
+        let result = try await fixture.run(command, env: env)
+        #expect(result.status == 0)
+        #expect(result.job.stderr.contains("xcslot: Clone 1 of \(name) (\(Self.other)) booted before it could be slimmed"), "\(result.job.stderr)")
+        #expect(!FileManager.default.fileExists(atPath: launchd.appending(path: "com.apple.CoreSimulator.SimDevice.\(Self.other)").path))
+    }
+
+    /// #1361 through the shim's split: the test step's inner run sees an `id=`, so the split watches the clones.
+    @Test func theShimsTestSplitSlimsTheClonesItsParallelTestStepMakes() async throws {
+        let split = try TestSplitCLITests.Fixture()
+        let box = split.base.box
+        let checkout = try box.makeDir("checkout")
+        let devices = try box.makeDir("devices")
+        let launchd = try box.makeDir("launchd")
+        let clones = try box.makeDir("XCTestDevices")
+        let name = "ptr-co-iPhone 17"
+        try box.store.sims.register(udid: Self.udid, worktree: SimAPI.canonical(checkout.path), name: name, runtime: "rt-27")
+        let device = devices.appending(path: "\(Self.udid)/device.plist")
+        try FileManager.default.createDirectory(at: device.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["state": 1], format: .xml, options: 0).write(to: device)
+        try split.base.set("host-blocks")
+        let env = [
+            "XCSLOT_XCRUN": SimAPICLITests.fakeXcrun, "FAKE_SIM_DIR": try box.makeDir("sims").path, "XCSLOT_SIM_PREFIX": "ptr-",
+            "XCSLOT_CHECKOUT": checkout.path, "XCSLOT_CHECKOUT_LABEL": "co", SimClones.rootVariable: clones.path,
+            SimServices.devicesRootVariable: devices.path, SimServices.launchdRootVariable: launchd.path,
+            "DEVELOPER_DIR": try SimRuntimeSupportTests.makeXcode(in: box.dir, "Xcode-27.2", ios: "27.2").path,
+        ]
+        let arguments = ["test", "-scheme", "App", "-destination", "platform=iOS Simulator,name=iPhone 17", "-parallel-testing-worker-count", "2"]
+        let job = try box.launch(["shim", "xcodebuild", "--"] + arguments, cwd: split.base.project, env: split.base.environment(env))
+        #expect(await eventually { FileManager.default.fileExists(atPath: split.base.vm.appending(path: "host-testing").path) })
+        let paths = SimServices.Paths(launchdRoot: launchd, devicesRoot: clones)
+        let clone = clones.appending(path: Self.other)
+        try FileManager.default.createDirectory(at: clone, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["state": 1, "name": "Clone 1 of \(name)"], format: .xml, options: 0)
+            .write(to: clone.appending(path: "device.plist"))
+        #expect(await waitFor { FileManager.default.fileExists(atPath: paths.disabledPlist(udid: Self.other).path) })
+        try FileManager.default.removeItem(at: clone)
+        try split.base.set("go")
+        #expect(await job.wait() == 0, "\(job.stderr)")
+        #expect(!FileManager.default.fileExists(atPath: paths.disabledPlist(udid: Self.other).deletingLastPathComponent().path))
+    }
 }

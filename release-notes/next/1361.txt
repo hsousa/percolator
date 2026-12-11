@@ -1,0 +1,1 @@
+INTERNAL: xcslot slims xcodebuild's parallel-testing simulator clones before they boot. (#1361)

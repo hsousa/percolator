@@ -37,7 +37,11 @@ struct TestSplitCommand {
         }
         let built = run(build, pool: PoolConfig.xcodePool, weight: "auto:1")
         guard built == 0 else { return built }
+        // The test step's inner run sees an `id=`: the clones of what the split resolved are watched here (#1361).
+        let watch = SimIsolation.cloneWatch(rewrite.clones, environment: environment)
+        watch?.start()
         let status = run(test, pool: PoolConfig.testsPool, weight: "1")
+        watch?.stop()
         // A failed run, not a signal (128+n), may mean a reused simulator lost its runtime (#1030).
         if status > 0, status < 128 { SimIsolation.checkAfterFailure(rewrite.unchecked, environment: environment) }
         // The test step booted what the split slimmed (#1321): its inner run sees an `id=` and checks nothing.

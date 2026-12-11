@@ -16,6 +16,8 @@ struct RunCommand {
     private var unchecked: [SimCommand.Ensured] = []
     /// Private simulators slimmed while shut down: with any, it is supervised and they are checked after it.
     private var slimmed: [SimAPI.PreparedServices] = []
+    /// Slimmed private simulators a parallel test run may clone: with any, it is supervised and their clones watched.
+    private var clones: [SimClones.Source] = []
 
     func execute() async -> Int32 {
         // XCSLOT_BUILD_DIR names this ticket's build folder only (#751): read (`cold`), then gone for every child, exec'd
@@ -38,6 +40,11 @@ struct RunCommand {
         run.options.command = rewrite.command
         run.unchecked = rewrite.unchecked
         run.slimmed = rewrite.slimmed
+        run.clones = rewrite.clones
+        // From before the child starts to after it exits (#1361): a clone boots ~0.4 s after it appears.
+        let watch = SimIsolation.cloneWatch(rewrite.clones, environment: environment)
+        watch?.start()
+        defer { watch?.stop() }
         return await run.queueAndRun(nesting)
     }
 
@@ -48,7 +55,7 @@ struct RunCommand {
         if queued || !udids.isEmpty, let ignored = options.ignoredMaxWait { Console.error(CLIParse.invalidMaxWaitWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxRun { Console.error(CLIParse.invalidMaxRunWarning(ignored)) }
         if queued, let ignored = options.ignoredMaxIdle { Console.error(CLIParse.invalidMaxIdleWarning(ignored)) }
-        if udids.isEmpty, !queued, unchecked.isEmpty, slimmed.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if udids.isEmpty, !queued, unchecked.isEmpty, slimmed.isEmpty, clones.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
 
         let store = SlotStore(root: SlotStore.defaultRoot(environment: environment))
         let identity = WorkspaceIdentity.detect(from: Paths.currentDirectory)
@@ -312,7 +319,7 @@ struct RunCommand {
     /// lease or unchecked simulators: `exec`. Else spawn and supervise it (exec would close the lease's CLOEXEC fds),
     /// then release.
     private func runUnqueued(_ lease: DeviceLease?) -> Int32 {
-        if lease == nil, unchecked.isEmpty, slimmed.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
+        if lease == nil, unchecked.isEmpty, slimmed.isEmpty, clones.isEmpty { return ChildProcess.exec(unqueuedCommand, mask: dispositions.inheritedMask) }
         var child = environment
         child[BuildState.folderVariable] = nil
         if let lease {

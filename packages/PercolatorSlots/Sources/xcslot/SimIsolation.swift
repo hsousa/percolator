@@ -16,6 +16,8 @@ enum SimIsolation {
         var unchecked: [SimCommand.Ensured] = []
         /// Slimmed while shut down: the run may boot them, checked after it (`checkAfterBoot`).
         var slimmed: [SimAPI.PreparedServices] = []
+        /// Slimmed private simulators a parallel test run may clone (#1361): their clones are slimmed while it runs.
+        var clones: [SimClones.Source] = []
     }
 
     static func rewrite(_ command: [String], environment: [String: String]) -> Rewrite {
@@ -32,6 +34,8 @@ enum SimIsolation {
         var udids: [Int: String] = [:]
         var unchecked: [SimCommand.Ensured] = []
         var slimmed: [SimAPI.PreparedServices] = []
+        var clones: [SimClones.Source] = []
+        let cloning = SimClones.mayClone(command)
         let services = servicesContext(environment)
         for request in requests {
             let names = SimDestination.privateNames(prefix: prefix, label: checkout.label, name: request.name, worktree: worktree)
@@ -51,17 +55,20 @@ enum SimIsolation {
                 Console.error(WaitMessage.simRewritten(name: request.name, udid: simulator.udid, privateName: simulator.name))
                 // Before the run boots it (ADR 0045); the slimming line (once per device, only with something off)
                 // when this run is the one to boot it.
-                if let prepared = SimAPI.prepareServices(
-                    udid: simulator.udid, context: services, note: { Console.error(WaitMessage.simNote($0)) }),
-                    prepared.wasShutDown, prepared.note != nil, !slimmed.contains(where: { $0.udid == prepared.udid }) {
+                let prepared = SimAPI.prepareServices(
+                    udid: simulator.udid, context: services, note: { Console.error(WaitMessage.simNote($0)) })
+                if let prepared, prepared.wasShutDown, prepared.note != nil, !slimmed.contains(where: { $0.udid == prepared.udid }) {
                     if let line = prepared.note { Console.error(WaitMessage.simNote(line)) }
                     slimmed.append(prepared)
+                }
+                if cloning, let prepared, !prepared.off.isEmpty, !clones.contains(where: { $0.name == prepared.name }) {
+                    clones.append(SimClones.Source(name: prepared.name, off: prepared.off))
                 }
             case .failure(let failure):
                 Console.error(WaitMessage.simSkipped(failure.message))
             }
         }
-        return Rewrite(command: SimDestination.rewritten(command, udids: udids), unchecked: unchecked, slimmed: slimmed)
+        return Rewrite(command: SimDestination.rewritten(command, udids: udids), unchecked: unchecked, slimmed: slimmed, clones: clones)
     }
 
     /// After a failed run (#1030): one `simctl list`; a simulator whose runtime isn't available is marked, so the next run
@@ -89,6 +96,15 @@ enum SimIsolation {
             simctlTimeout: seconds("XCSLOT_SIMCTL_TIMEOUT", environment) ?? defaultSimctlTimeout,
             defaultPrefix: SimDestination.prefix(environment: environment),
             servicePaths: SimServices.Paths(environment: environment))
+    }
+
+    /// For the life of a parallel test run (#1361): slims the clones xcodebuild makes of `sources`; nil = none to watch.
+    /// The caller `start`s it before the child and `stop`s it after (stop removes the deleted clones' launchd folders).
+    static func cloneWatch(_ sources: [SimClones.Source], environment: [String: String]) -> SimCloneWatch? {
+        guard !sources.isEmpty else { return nil }
+        return SimCloneWatch(sources: sources, paths: SimClones.paths(environment: environment)) { line in
+            BoundedStderr(wall: 3).write(WaitMessage.simNote(line))
+        }
     }
 
     /// After a run (#1321): each slimmed simulator it booted is asked which of its off services launchd runs anyway

@@ -15,7 +15,7 @@ extension PercolatorTool {
              .browserWaitFor, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserScreenshot:
             .browser
         case .simulatorList, .simulatorOpen, .simulatorClose, .simulatorScreenshot, .simulatorTap, .simulatorSwipe,
-             .simulatorType, .simulatorButton, .simulatorUITree, .simulatorSettings, .simulatorApp, .simulatorFold,
+             .simulatorType, .simulatorButton, .simulatorUITree, .simulatorRun, .simulatorSettings, .simulatorApp, .simulatorFold,
              .simulatorRotate, .simulatorRecover, .simulatorErase, .simulatorKeep, .simulatorServices:
             .simulator
         case .workspaceLayout, .workspaceOpen, .workspaceClose, .workspaceMove, .workspaceReveal, .workspaceRegion:
@@ -154,6 +154,10 @@ extension ToolSummary {
         case .simulatorSwipe: return String(localized: "Swiped simulator", bundle: #bundle)
         case .simulatorType: return String(localized: "Typed in simulator", bundle: #bundle)
         case .simulatorUITree: return String(localized: "Read simulator screen", bundle: #bundle)
+        case .simulatorRun:
+            let count = arguments.input["steps"]?.arrayValue?.count ?? 0
+            return count == 1 ? String(localized: "Ran 1 simulator step", bundle: #bundle)
+                : String(localized: "Ran \(count) simulator steps", bundle: #bundle)
         case .simulatorButton:
             return arguments.short("button").map { String(localized: "Pressed \($0)", bundle: #bundle) }
                 ?? String(localized: "Pressed simulator button", bundle: #bundle)

@@ -133,6 +133,24 @@ import Testing
             == "Device type: iPhone Duo\nShow the tab: no")
     }
 
+    /// #1368: one line per step, the action then every other key (Allow covers them all); a step with no action keeps
+    /// the raw card.
+    @Test func simulatorRunStepsReadOneLineEach() {
+        let steps: JSONValue = .array([
+            .object(["action": .string("type"), "label": .string("Email"), "text": .string("a@b.c\nx")]),
+            .object(["action": .string("wait"), "id": .string("home"), "timeout": .number(10), "absent": .bool(true)]),
+            .object(["action": .string("button")]),
+        ])
+        #expect(Self.card("simulator_run", ["steps": steps, "screenshot": .bool(true)]).body == """
+            Step 1: type — label: Email, text: a@b.c x
+            Step 2: wait — absent: yes, id: home, timeout: 10
+            Step 3: button
+            Screenshot at the end: yes
+            """)
+        let request = Self.request("mcp__percolator__simulator_run", .object(["steps": .array([.object(["label": .string("A")])])]))
+        #expect(PercolatorApproval(request) == nil)
+    }
+
     /// Allow never covers something the card doesn't show.
     @Test func unknownArgumentsAreStillShownAndNullsAreOmitted() {
         let content = Self.card("session_stop", [
@@ -271,6 +289,8 @@ import Testing
         ("session_archive", ["session": .string("mac:s2")], "Archived mac:s2"),
         ("browser_reload", [:], "Reloaded page"),
         ("simulator_button", ["button": .string("home")], "Pressed home"),
+        ("simulator_run", ["steps": .array([.object(["action": .string("tap")]), .object(["action": .string("wait")])])], "Ran 2 simulator steps"),
+        ("simulator_run", ["steps": .array([.object(["action": .string("tap")])])], "Ran 1 simulator step"),
         ("simulator_settings", ["setting": .string("appearance")], "Changed appearance"),
         ("simulator_app", ["action": .string("launch"), "value": .string("com.a.b")], "Launched com.a.b"),
         ("simulator_app", ["action": .string("terminate"), "value": .string("com.a.b")], "Terminated com.a.b"),

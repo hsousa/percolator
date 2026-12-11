@@ -33,6 +33,14 @@ A udid the agent names is looked up AFTER the call succeeded (one `simulator.lis
 - Screenshot, ui tree, taps and swipes share one coordinate space (#1255, see AGENTS.md). Refusal exactly "no frontmost app" -> `noFrontmostApp` advice (a fresh device answers it ~15 s after Booted).
 - `SimulatorGesture.perform` sends a best-effort `[up]` on any error/cancel.
 
+## simulator_run (#1368)
+
+- Sequenced in the tool (`SimulatorRunTool.swift`), never a daemon request: each step goes through the single-action `ToolContext` calls, so allowlist, holds, the input lane and resend rules are the other tools'. Every step is checked (strict per-action keys) before the device is resolved; a bad one = `step N: …`, nothing sent.
+- Limits: <= 32 steps, 60 s per run (`runLimit`: checked before each step and caps a wait; a step already running is not cut), wait default 5 s, <= 30 s, polled every 250 ms on the injected clock (`BrowserPageTools.poll`). `type` with a target taps it, pauses `focusSettle` 1 s, types.
+- Targets: label XOR id, optional role (exact) and index (0-based, tree order). Labels and ids match as the tree prints them (`RunTarget.same`: both through `SimulatorFormat.sanitized`, so whitespace/control/format runs are one space; a text past 120 characters also by its printed cut), case-sensitive. A fresh `uiTree` before each targeted step; several matches without index fail listing <= 10 candidates; a disabled element fails tap/type/swipe. `present`/`absent` count matches (several are fine; `absent` takes no index); `value` needs one element. A failed read inside a wait is "not yet" (the timeout names it).
+- Answer: `Ran N steps` or `Step N of M failed`, a numbered line per step (`ok`, `failed: …`, `not run`), then the UI tree: the one the failing step read, else a fresh read (an action error, the end). Failure = `isError` with that text. `screenshot: true` appends an image; its failure is a line.
+- Identifiers: the worker reads `accessibilityIdentifier` (protocol 190); a container with one is kept in the tree (a tap on it hits its middle).
+
 ## simulator_services (#1322)
 
 - `keep`/`off`/`default`: arrays of ids (`[a-z.]`, <= 64 B, each id once across the three), checked locally; the daemon refuses unknown ids (`invalidRequest`, nothing written). No device argument: the session's checkout. A change writes the checkout's `.percolator.json` and is never resent (a lost answer = check with a plain `simulator_services`); a read resends.

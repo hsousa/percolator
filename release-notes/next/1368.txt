@@ -1,0 +1,1 @@
+NEW: Agents can run a whole simulator flow (tap, type, swipe, wait, check) in one step and find elements by their label or accessibility identifier. (#1368)

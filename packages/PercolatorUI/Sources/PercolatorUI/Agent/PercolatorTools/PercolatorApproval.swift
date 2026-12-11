@@ -57,6 +57,8 @@ struct PercolatorApproval {
             case text
             /// `session_plan`'s sessions.
             case sessions
+            /// `simulator_run`'s steps: one line each, the action then every other key (#1368).
+            case steps
         }
 
         let key: String
@@ -80,6 +82,8 @@ struct PercolatorApproval {
                 return value.arrayValue?.allSatisfy { item in
                     item.objectValue.map { reads($0, as: sessionFields) } == true
                 } == true
+            case .steps:
+                return value.arrayValue?.allSatisfy { $0.objectValue?["action"]?.stringValue != nil } == true
             }
         }
     }
@@ -92,6 +96,14 @@ struct PercolatorApproval {
                 return (value.arrayValue ?? []).enumerated().flatMap { index, item in
                     [Line(depth: depth, label: String(localized: "Session \(index + 1)", bundle: #bundle), value: "")]
                         + Self.lines(item.objectValue ?? [:], fields: sessionFields, depth: depth + 1)
+                }
+            case .steps:
+                return (value.arrayValue ?? []).enumerated().map { index, item in
+                    let step = item.objectValue ?? [:]
+                    let rest = step.filter { $0.key != "action" && $0.value != .null }.sorted { $0.key < $1.key }
+                        .map { "\($0.key): \(shown($0.value))" }
+                    let text = ([step["action"]?.stringValue ?? ""] + (rest.isEmpty ? [] : [rest.joined(separator: ", ")])).joined(separator: " — ")
+                    return Line(depth: depth, label: String(localized: "Step \(index + 1)", bundle: #bundle), value: flat(text))
                 }
             case .strings:
                 let joined = (value.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
@@ -196,6 +208,9 @@ struct PercolatorApproval {
             [udid, Field("type", String(localized: "Device type", bundle: #bundle)), reveal,
              Field("new_tab", String(localized: "In a new tab", bundle: #bundle), .bool)]
         case .simulatorClose, .simulatorScreenshot, .simulatorUITree: [udid]
+        case .simulatorRun:
+            [Field("steps", String(localized: "Steps", bundle: #bundle), .steps),
+             Field("screenshot", String(localized: "Screenshot at the end", bundle: #bundle), .bool), udid]
         case .simulatorTap:
             [number("x", String(localized: "X", bundle: #bundle)), number("y", String(localized: "Y", bundle: #bundle)), udid]
         case .simulatorSwipe:
@@ -294,6 +309,7 @@ struct PercolatorApproval {
         case .simulatorType: (String(localized: "Type in the simulator", bundle: #bundle), String(localized: "Allow typing in the simulator?", bundle: #bundle))
         case .simulatorButton: (String(localized: "Press a simulator button", bundle: #bundle), String(localized: "Allow this button press?", bundle: #bundle))
         case .simulatorUITree: (String(localized: "Read the simulator screen", bundle: #bundle), String(localized: "Allow the simulator screen to be read?", bundle: #bundle))
+        case .simulatorRun: (String(localized: "Run simulator steps", bundle: #bundle), String(localized: "Allow these simulator steps?", bundle: #bundle))
         case .simulatorSettings: (String(localized: "Change a simulator setting", bundle: #bundle), String(localized: "Allow this setting to be changed?", bundle: #bundle))
         case .simulatorApp: (String(localized: "Control a simulator app", bundle: #bundle), String(localized: "Allow this app action?", bundle: #bundle))
         case .simulatorFold: (String(localized: "Fold the simulator", bundle: #bundle), String(localized: "Allow the simulator to be folded?", bundle: #bundle))

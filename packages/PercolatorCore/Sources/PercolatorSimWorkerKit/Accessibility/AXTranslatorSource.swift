@@ -240,6 +240,7 @@ struct LiveAXNode: AXNodeReading {
     var role: String { read("accessibilityRole") as? String ?? "" }
     var label: String? { Self.text(read("accessibilityLabel")) }
     var value: String? { Self.text(read("accessibilityValue")) }
+    var identifier: String? { read("accessibilityIdentifier") as? String }
     var frame: CGRect { (read("accessibilityFrame") as? NSValue)?.rectValue ?? .zero }
     var enabled: Bool { (read("accessibilityEnabled") as? Bool) ?? true }
     var children: [LiveAXNode] {

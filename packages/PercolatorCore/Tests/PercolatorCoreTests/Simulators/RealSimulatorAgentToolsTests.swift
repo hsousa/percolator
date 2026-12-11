@@ -76,6 +76,8 @@ extension RealSimulatorTests {
         #expect(!launched.isError, "launch: \(launched.text)")
         let settings = try await tree(until: "Settings General row", call) { $0.element(labelled: "General") != nil }
         let general = try #require(settings.element(labelled: "General"))
+        // #1368: the worker reads accessibilityIdentifier (Settings names its rows).
+        #expect(settings.elements.contains { $0.id != nil }, "no ids in Settings: \(settings.text)")
         let tapped = await call("simulator_tap", #""x": \#(general.x), "y": \#(general.y)"#)
         #expect(!tapped.isError, "tap: \(tapped.text)")
         let generalScreen = try await tree(until: "General screen", call) { $0.element(labelled: "About") != nil }
@@ -108,9 +110,20 @@ extension RealSimulatorTests {
         let url = await call("simulator_app", #""action": "openURL", "value": "App-prefs:General""#)
         #expect(!url.isError, "openURL: \(url.text)")
 
+        // #1368: one simulator_run call opens Settings' General screen by label and checks it.
+        _ = await call("simulator_app", #""action": "terminate", "value": "com.apple.Preferences""#)
+        _ = await call("simulator_app", #""action": "launch", "value": "com.apple.Preferences""#)
+        let ran = await call("simulator_run", #"""
+            "steps": [{"action": "wait", "label": "General", "role": "Button", "timeout": 20},
+                      {"action": "tap", "label": "General", "role": "Button"},
+                      {"action": "wait", "label": "About", "timeout": 10}, {"action": "assert", "label": "About"}]
+            """#)
+        #expect(!ran.isError && ran.text.hasPrefix("Ran 4 steps on \(udid)."), "run: \(ran.text)")
+
         // Close: shut down, detached.
         let closed = await call("simulator_close")
-        #expect(!closed.isError && closed.text == "Shut down \(udid).", "close: \(closed.text)")
+        // #1350: the answer also names the tab it closed.
+        #expect(!closed.isError && closed.text.hasPrefix("Shut down \(udid)."), "close: \(closed.text)")
         #expect(await !rig.daemon.simulators.isAttached(udid))
     }
 
@@ -242,7 +255,7 @@ private struct LiveToolsFailed: Error {}
 
 /// `simulator_ui_tree` text, parsed: the header size and each element line's role, label, value and tap point.
 private struct LiveTree {
-    struct Element { var role: String; var label: String?; var value: String?; var x: Double; var y: Double }
+    struct Element { var role: String; var label: String?; var value: String?; var id: String?; var x: Double; var y: Double }
     let text: String
     let width: Int, height: Int
     let elements: [Element]
@@ -257,7 +270,8 @@ private struct LiveTree {
             let role = String(line.prefix { $0 != " " })
             let label = line.firstMatch(of: /^\S+ "((?:[^"\\]|\\.)*)"/).map { String($0.1) }
             let value = line.firstMatch(of: /\ value="((?:[^"\\]|\\.)*)"/).map { String($0.1) }
-            return Element(role: role, label: label, value: value, x: x, y: y)
+            let id = line.firstMatch(of: /\ id="((?:[^"\\]|\\.)*)"/).map { String($0.1) }
+            return Element(role: role, label: label, value: value, id: id, x: x, y: y)
         }
     }
 

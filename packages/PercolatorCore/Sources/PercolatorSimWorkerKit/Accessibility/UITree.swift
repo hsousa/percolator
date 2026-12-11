@@ -2,21 +2,25 @@ import CoreGraphics
 import Foundation
 
 /// One element of the `uiTree` reply: frame normalised 0…1 in the DISPLAYED orientation (the `touch` op's space),
-/// clipped to the screen. `label`/`value` nil when empty (omitted from the JSON).
+/// clipped to the screen. `label`/`value`/`identifier` nil when empty (omitted from the JSON).
 public struct UIElementSnapshot: Codable, Equatable, Sendable {
     public var role: String
     public var label: String?
     public var value: String?
+    /// The app's `accessibilityIdentifier` (#1368).
+    public var identifier: String?
     public var x: Double
     public var y: Double
     public var w: Double
     public var h: Double
     public var enabled: Bool
 
-    public init(role: String, label: String?, value: String?, x: Double, y: Double, w: Double, h: Double, enabled: Bool) {
+    public init(role: String, label: String?, value: String?, identifier: String? = nil, x: Double, y: Double, w: Double, h: Double,
+                enabled: Bool) {
         self.role = role
         self.label = label
         self.value = value
+        self.identifier = identifier
         self.x = x
         self.y = y
         self.w = w
@@ -69,6 +73,7 @@ protocol AXNodeReading {
     var role: String { get }
     var label: String? { get }
     var value: String? { get }
+    var identifier: String? { get }
     var frame: CGRect { get }
     var enabled: Bool { get }
     var children: [Self] { get }
@@ -134,7 +139,7 @@ struct ScreenGeometry: Equatable {
 
 /// Flattens the frontmost app's accessibility tree into `UITreeSnapshot` (pure: the live walk runs it on its queue).
 enum UITreeBuilder {
-    /// Unlabelled elements of these roles are layout containers: dropped, their children kept.
+    /// Unlabelled elements of these roles without an identifier are layout containers: dropped, their children kept.
     static let containerRoles: Set<String> = ["AXGroup", "AXGenericElement", "AXUnknown", "AXLayoutArea", "AXScrollArea"]
 
     /// Depth-first, document order. The root (the application) is the screen, not an element. Skips elements with
@@ -163,10 +168,10 @@ enum UITreeBuilder {
 
     private static func element<Node: AXNodeReading>(_ node: Node, geometry: ScreenGeometry, limits: UITreeLimits)
         -> UIElementSnapshot? {
-        let label = text(node.label, limits), value = text(node.value, limits)
-        if label == nil, value == nil, containerRoles.contains(node.role) { return nil }
+        let label = text(node.label, limits), value = text(node.value, limits), identifier = text(node.identifier, limits)
+        if label == nil, value == nil, identifier == nil, containerRoles.contains(node.role) { return nil }
         guard let frame = geometry.normalise(node.frame) else { return nil }
-        return UIElementSnapshot(role: role(node.role), label: label, value: value, x: rounded(frame.minX),
+        return UIElementSnapshot(role: role(node.role), label: label, value: value, identifier: identifier, x: rounded(frame.minX),
                                  y: rounded(frame.minY), w: rounded(frame.width), h: rounded(frame.height),
                                  enabled: node.enabled)
     }

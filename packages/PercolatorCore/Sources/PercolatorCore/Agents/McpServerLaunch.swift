@@ -45,7 +45,8 @@ struct McpServerLaunch: Sendable, Hashable {
         never `simctl create`) and shows it to the person in its simulator tab, `simulator_app` launches an \
         app or opens a URL, `simulator_ui_tree` lists the on-screen elements with tap coordinates (cheaper than \
         `simulator_screenshot`), `simulator_tap`, `simulator_swipe`, `simulator_type` and `simulator_button` act on the \
-        screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_settings` changes appearance, \
+        screen (coordinates are fractions 0-1 of the screen, origin top left), `simulator_run` runs several of those steps \
+        (tap, type, swipe, button, wait, assert; elements by label or id) in one call and answers the UI tree, `simulator_settings` changes appearance, \
         text size, accessibility or location, `simulator_fold` folds a foldable (iPhone Duo), `simulator_rotate` turns \
         the device (landscape, portrait), `simulator_recover` restarts a crashed simulator helper, `simulator_erase` \
         wipes one of this session's simulators, `simulator_keep` keeps booted simulators running when you leave something on one \

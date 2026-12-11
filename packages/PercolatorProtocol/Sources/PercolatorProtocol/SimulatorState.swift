@@ -249,14 +249,32 @@ public struct SimulatorUIElement: Codable, Hashable, Sendable {
     public var role: String
     public var label: String?
     public var value: String?
+    /// The app's `accessibilityIdentifier`, nil when it sets none. Added in 190 (#1368); malformed decodes as nil.
+    public var identifier: String?
     public var x: Double
     public var y: Double
     public var w: Double
     public var h: Double
     public var enabled: Bool
-    public init(role: String, label: String? = nil, value: String? = nil, x: Double, y: Double, w: Double, h: Double, enabled: Bool) {
-        self.role = role; self.label = label; self.value = value
+    public init(role: String, label: String? = nil, value: String? = nil, identifier: String? = nil, x: Double, y: Double,
+                w: Double, h: Double, enabled: Bool) {
+        self.role = role; self.label = label; self.value = value; self.identifier = identifier
         self.x = x; self.y = y; self.w = w; self.h = h; self.enabled = enabled
+    }
+
+    private enum CodingKeys: String, CodingKey { case role, label, value, identifier, x, y, w, h, enabled }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        role = try container.decode(String.self, forKey: .role)
+        label = try container.decodeIfPresent(String.self, forKey: .label)
+        value = try container.decodeIfPresent(String.self, forKey: .value)
+        identifier = (try? container.decodeIfPresent(String.self, forKey: .identifier)) ?? nil
+        x = try container.decode(Double.self, forKey: .x)
+        y = try container.decode(Double.self, forKey: .y)
+        w = try container.decode(Double.self, forKey: .w)
+        h = try container.decode(Double.self, forKey: .h)
+        enabled = try container.decode(Bool.self, forKey: .enabled)
     }
 }
 

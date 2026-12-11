@@ -7,6 +7,7 @@ struct FakeNode: AXNodeReading {
     var role: String
     var label: String?
     var value: String?
+    var identifier: String?
     var frame: CGRect
     var enabled = true
     var children: [FakeNode] = []
@@ -123,6 +124,19 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
         #expect(tree.elements.map(\.label) == ["inner", "Toolbar", nil])
     }
 
+    /// #1368: the identifier rides along (cut like text, empty = nil); a container with one is a target, so it is kept.
+    @Test func identifiersAreKeptAndKeepTheirContainers() throws {
+        let form = FakeNode(role: "AXGroup", identifier: "login.form", frame: CGRect(x: 0, y: 0, width: 100, height: 50),
+                            children: [FakeNode(role: "AXButton", label: "Go", identifier: "login.submit",
+                                                frame: CGRect(x: 0, y: 0, width: 10, height: 10))])
+        let blank = FakeNode(role: "AXButton", label: "Plain", identifier: "", frame: CGRect(x: 0, y: 60, width: 10, height: 10))
+        let long = FakeNode(role: "AXButton", identifier: String(repeating: "i", count: 600),
+                            frame: CGRect(x: 0, y: 80, width: 10, height: 10))
+        let tree = try UITreeBuilder.build(root: FakeNode.app(100, 100, [form, blank, long]), orientation: .portrait)
+        #expect(tree.elements.map(\.identifier) == ["login.form", "login.submit", nil, String(repeating: "i", count: 500) + "…"])
+        #expect(tree.elements.map(\.role) == ["Group", "Button", "Button", "Button"])
+    }
+
     @Test func offscreenParentsStillDescend() throws {
         let scroller = FakeNode(role: "AXButton", label: "far", frame: CGRect(x: 0, y: 500, width: 10, height: 10),
                                 children: [.button("near", 0, 0, 10, 10)])
@@ -194,6 +208,13 @@ private func close(_ element: UIElementSnapshot, _ x: Double, _ y: Double, _ w: 
         #expect(result["elements"] == #"[{"enabled":true,"h":0.4,"label":"a/b","role":"Button","w":0.3,"x":0.1,"y":0.2}]"#)
         let decoded = try JSONDecoder().decode([UIElementSnapshot].self, from: Data(try #require(result["elements"]).utf8))
         #expect(decoded == tree.elements)
+    }
+
+    @Test func identifierIsInTheJSONOnlyWhenSet() throws {
+        let tree = UITreeSnapshot(width: 1, height: 1, elements: [
+            UIElementSnapshot(role: "Button", label: nil, value: nil, identifier: "ok", x: 0, y: 0, w: 1, h: 1, enabled: true),
+        ])
+        #expect(tree.result["elements"] == #"[{"enabled":true,"h":1,"identifier":"ok","role":"Button","w":1,"x":0,"y":0}]"#)
     }
 
     @Test func emptyTreeIsAnEmptyArray() {

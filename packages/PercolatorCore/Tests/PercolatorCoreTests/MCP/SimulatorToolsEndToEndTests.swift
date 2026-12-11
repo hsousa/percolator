@@ -203,6 +203,42 @@ import Testing
         }
     }
 
+    /// #1368: `simulator_run` through the daemon: the worker's identifier reaches the tool, a step names the element by it
+    /// and the tap lands at its middle; a tool connection asking for another session's device gets nothing done.
+    @Test(.timeLimit(.minutes(1)))
+    func runTapsAnElementByItsIdAndOtherSessionsAreRefused() async throws {
+        let worker = await Self.worker()
+        let elements = #"[{"enabled":true,"h":0.25,"identifier":"login.submit","label":"Sign In","role":"Button","w":0.5,"x":0.25,"y":0.5}]"#
+        await worker.setReply("uiTree", result: ["width": "402", "height": "874", "elements": elements])
+        try await Self.run(worker: worker) { rig in
+            let harness = MCPHarness(context: await rig.context())
+            let ran = await harness.callTool(id: 1, "simulator_run", arguments: #"""
+                {"udid": "\#(Self.udid)", "steps": [{"action": "tap", "id": "login.submit"}, {"action": "assert", "label": "Sign In"}]}
+                """#)
+            #expect(ran.isError == false, "\(ran.text ?? "")")
+            #expect(ran.text?.contains(#"Button "Sign In" id="login.submit" tap=(0.500,0.625)"#) == true, "\(ran.text ?? "")")
+            let touches = await rig.touches()
+            #expect(touches.count == 2)
+            #expect(touches.first?.args["x"] == "0.500000" && touches.first?.args["y"] == "0.625000", "\(touches)")
+            await harness.finish()
+
+            // A connection scoped to this session naming another one: the daemon refuses before any device is touched.
+            let token = await rig.token()
+            let socket = rig.socket
+            let foreign = DaemonSession(sessionID: SessionID(host: rig.session.host, local: "elsewhere")) {
+                try await DaemonClient.connect(socketPath: socket, clientKind: .tool, token: token)
+            }
+            let outsider = MCPHarness(context: foreign)
+            let refused = await outsider.callTool(id: 1, "simulator_run", arguments: #"""
+                {"udid": "\#(Self.udid)", "steps": [{"action": "tap", "x": 0.5, "y": 0.5}]}
+                """#)
+            #expect(refused.isError == true, "\(refused.text ?? "")")
+            #expect(refused.text?.hasPrefix("Step 1 of 1 failed") == true, "\(refused.text ?? "")")
+            #expect(await rig.touches().count == 2)
+            await outsider.finish()
+        }
+    }
+
     /// #1349: opening another device switches the session's simulator tab (through the tool scope's `setTabDevice`) and
     /// lets go of the device it showed; `new_tab` adds a second tab.
     @Test(.timeLimit(.minutes(1)))

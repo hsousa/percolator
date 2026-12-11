@@ -430,6 +430,9 @@ actor FakeToolContext: ToolContext {
     func failNextSimulatorCall(_ error: any Error) { nextFailure = error }
     func setDevices(_ devices: [SimulatorDevice]) { self.devices = devices }
     func setTree(_ tree: SimulatorUITree) { self.tree = tree }
+    /// Answered by the next `simulatorUITree` calls in order, before `tree` (#1368: screens that change).
+    var queuedTrees: [SimulatorUITree] = []
+    func queueTrees(_ trees: [SimulatorUITree]) { queuedTrees = trees }
     func setPNG(_ png: Data) { self.png = png }
     func failTouches(_ indices: Set<Int>, with error: any Error) {
         failingTouches = indices
@@ -525,7 +528,7 @@ actor FakeToolContext: ToolContext {
 
     func simulatorUITree(udid: String) async throws -> SimulatorUITree {
         try record(.uiTree(udid))
-        return tree
+        return queuedTrees.isEmpty ? tree : queuedTrees.removeFirst()
     }
 
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws {

@@ -67,4 +67,35 @@ import Testing
         #expect(tree.elements[0].label == nil)
         #expect(tree.elements[0].value == nil)
     }
+
+    private func elementJSON(_ element: SimulatorUIElement) throws -> String {
+        String(decoding: try PercolatorJSON.encoder().encode(element), as: UTF8.self)
+    }
+
+    private func decodeElement(_ raw: String) throws -> SimulatorUIElement {
+        try PercolatorJSON.decoder().decode(SimulatorUIElement.self, from: Data(raw.utf8))
+    }
+
+    @Test func anElementIdentifierEncodesAndRoundTrips() throws {
+        let element = SimulatorUIElement(role: "Button", identifier: "signIn", x: 0, y: 0, w: 1, h: 1, enabled: true)
+        #expect(try elementJSON(element).contains(#""identifier":"signIn""#))
+        #expect(try decodeElement(elementJSON(element)) == element)
+    }
+
+    @Test func anOlderDaemonsElementWithoutIdentifierDecodesNil() throws {
+        let element = try decodeElement(#"{"role":"Button","x":0,"y":0,"w":1,"h":1,"enabled":true}"#)
+        #expect(element.identifier == nil)
+        #expect(element.role == "Button")
+    }
+
+    @Test func aMalformedIdentifierDecodesNilAndKeepsTheElement() throws {
+        let element = try decodeElement(#"{"role":"Button","identifier":5,"x":0,"y":0,"w":1,"h":1,"enabled":true}"#)
+        #expect(element.identifier == nil)
+        #expect(element.role == "Button")
+    }
+
+    @Test func aNilIdentifierIsOmittedFromTheEncodedElement() throws {
+        let element = SimulatorUIElement(role: "Button", x: 0, y: 0, w: 1, h: 1, enabled: true)
+        #expect(try !elementJSON(element).contains("identifier"))
+    }
 }

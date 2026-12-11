@@ -10,7 +10,7 @@ import PercolatorProtocol
 /// #1017), never another session's; with the host's isolation off, the one booted simulator.
 public enum SimulatorTools {
     public static let all: [ToolDefinition] = [
-        list, open, close, screenshot, tap, swipe, type, button, uiTree, settings, app, fold, rotate, recover, erase, keep, services,
+        list, open, close, screenshot, tap, swipe, type, button, uiTree, run, settings, app, fold, rotate, recover, erase, keep, services,
     ]
 
     static let maxTextLength = 1000
@@ -287,8 +287,8 @@ public enum SimulatorTools {
         name: "simulator_ui_tree",
         description: """
             Read the accessibility elements on a booted simulator's screen as text: a header with the screen size, then one \
-            element per line, `role "label" value="…" tap=(x,y) frame=(x,y,w,h)`, all fractions 0-1 of the screen (origin \
-            top left). Pass tap=(x,y) to simulator_tap. Cheaper than a screenshot for finding what to tap. It reads the \
+            element per line, `role "label" value="…" id="…" tap=(x,y) frame=(x,y,w,h)`, all fractions 0-1 of the screen \
+            (origin top left). Pass tap=(x,y) to simulator_tap, or a label or id to simulator_run. Cheaper than a screenshot for finding what to tap. It reads the \
             lit screen (a folded iPhone Duo's cover, an open one's inner screen) in the screenshot's space: a turned screen \
             whose app stayed upright shows it sideways in both.
             """,

@@ -5,7 +5,8 @@ import os
 /// A turn that ends while a background task still runs (#747) is not news yet ("waiting on the build"): its `unread` is
 /// held back. The turn the task's end wakes is the news (it sets `unread` itself). Without one the hold lets go: after
 /// `heldUnreadGrace` once the last task stopped, at once when the process exits or the daemon stops, and after
-/// `heldUnreadLimit` for a task that never ends (a dev server, a long Monitor). Memory only.
+/// `heldUnreadLimit` for a task that never ends (a dev server, a long Monitor), unless the build/test queue still holds a job
+/// of the session then (#1366: queued builds wait up to an hour): the hold is armed again for `heldUnreadLimit`. Memory only.
 extension AgentSupervisor {
     struct HeldUnread {
         let session: SessionID
@@ -20,6 +21,9 @@ extension AgentSupervisor {
     static let heldUnreadGrace: Duration = .seconds(60)
 
     private static let heldUnreadLogger = Logger(subsystem: "dev.percolator.daemon", category: "agents")
+
+    /// Sets the queue check (`liveSlotJob`); the daemon makes the queue after the supervisor.
+    func setLiveSlotJob(_ check: @escaping @Sendable (SessionID) async -> Bool) { liveSlotJob = check }
 
     /// Holds (for tests).
     var heldUnreadCount: Int { heldUnreads.count }
@@ -89,7 +93,15 @@ extension AgentSupervisor {
     }
 
     private func heldUnreadExpired(_ token: UUID, agent agentID: AgentID) async {
-        guard heldUnreads[agentID]?.token == token, !shuttingDown else { return }
+        guard let held = heldUnreads[agentID], held.token == token, !shuttingDown else { return }
+        // A task still running (not the grace after the last one) that the queue still holds a job for: a build or test
+        // waiting its turn or running, not a dev server. Asked fresh each time, so a job that ended lets go next time.
+        if hasRunningBackgroundTasks(agentID), let liveSlotJob, await liveSlotJob(held.session),
+           heldUnreads[agentID]?.token == token, !shuttingDown {
+            holdUnread(agent: agentID, session: held.session, for: Self.heldUnreadLimit)
+            return
+        }
+        guard heldUnreads[agentID]?.token == token else { return }
         await releaseHeldUnread(agent: agentID)
     }
 }

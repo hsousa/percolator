@@ -24,6 +24,7 @@ extension SessionManager {
             session.outcome = outcome
         }
         await noteChildReported(stored)
+        await noteReported(stored, state: params.state)
         return stored
     }
 

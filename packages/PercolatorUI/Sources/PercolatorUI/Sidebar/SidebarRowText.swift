@@ -77,7 +77,7 @@ public struct SidebarRowContent: Equatable, Sendable {
             name: row.name, glyph: row.glyph, runningTasks: row.runningTasks, turnStartedAt: row.turnStartedAt,
             pending: row.pending, git: row.git, hasAgent: row.hasAgent,
             fallbackBranch: fallbackBranch, account: account, sharedWorkspace: row.sharedWorkspace, slot: slot,
-            kind: row.kind, outcomeSummary: row.outcome?.summary, childrenRollup: row.children,
+            kind: row.kind, outcomeSummary: row.outcome.map(SidebarRowText.outcomeWords), childrenRollup: row.children,
             childrenCollapsed: row.childrenCollapsed, crossProjectParent: row.crossProjectParent, plan: row.plan
         )
     }
@@ -112,6 +112,14 @@ enum SidebarRowText {
     /// Where the session runs, in words (the tooltip's last line and part of the row's label); nil without a kind.
     static func workspaceWords(_ kind: SidebarModel.Kind?) -> String? {
         kind.map { String(localized: StatusGlyphStyle(state: .idle, kind: $0).label) }
+    }
+
+    /// An outcome's words in the tooltip and label: the agent's summary, or for one the daemon inferred from the checkout
+    /// (#1366) its summary marked as inferred, never as the agent's claim.
+    static func outcomeWords(_ outcome: SessionOutcome) -> String {
+        outcome.isInferred
+            ? String(localized: "\(outcome.summary) (inferred: the agent didn't report)", bundle: #bundle)
+            : outcome.summary
     }
 
     /// Compact elapsed time: "28s", "4m", "1h", "1h 5m". Never negative (a clock behind the daemon's shows 0s).

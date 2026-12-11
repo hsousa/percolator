@@ -14,6 +14,9 @@ extension SessionManager {
         await agents.setTurnSettledHandler { [weak self] agentID, sessionID, succeeded, housekeeping, turn in
             await self?.turnSettled(agentID, session: sessionID, succeeded: succeeded, housekeeping: housekeeping, turn: turn)
         }
+        await agents.setTurnStartedHandler { [weak self] _, sessionID in
+            await self?.takeLandingBaseline(sessionID)
+        }
         await installChildEventHooks()
         await agents.setLimitResetHandler { [weak self] agentID, sessionID in
             await self?.resumeAfterLimit(agentID, session: sessionID)
@@ -176,6 +179,7 @@ extension SessionManager {
             await deliverChildEvents(to: sessionID)
             await deliverSessionMessages(to: sessionID)
         }
+        if succeeded, !housekeeping { await settleLanding(agentID, session: sessionID, turn: turn) }
     }
 
     private func settleQueue(_ agentID: AgentID, session sessionID: SessionID, succeeded: Bool, housekeeping: Bool, turn: Int?) async {

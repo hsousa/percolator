@@ -48,6 +48,9 @@ extension AgentSupervisor {
     /// updates to be recorded, so the handler (which may start a turn) is never awaited inside `record`.
     /// `housekeeping`: the turn was the daemon's own (#449), settling as succeeded whatever its outcome. `turn`: the agent's
     /// `turnsStarted` when the turn ended (#1161).
+    /// Installs who hears of each news turn's start (#1366: the checkout before the turn).
+    func setTurnStartedHandler(_ handler: (@Sendable (AgentID, SessionID) async -> Void)?) { turnStartedHandler = handler }
+
     func setTurnSettledHandler(_ handler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool, _ turn: Int) async -> Void)?) {
         turnSettledHandler = handler
     }

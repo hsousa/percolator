@@ -49,9 +49,6 @@ public final class NotificationController {
     private var followed = false
     /// `stop()` ran: for good, so a later `observe(_:)` does nothing (its events could not be followed again).
     private var stopped = false
-    /// The queue's last live snapshot; nil while it isn't live (a disconnect is never "everything finished").
-    private var previousSlots: SlotSnapshot?
-    private var slotsTask: Task<Void, Never>?
 
     public init(
         center: any NotificationPosting = NullNotificationCenter(),
@@ -157,41 +154,6 @@ public final class NotificationController {
         await center.post(content)
     }
 
-    /// Follows the host's build/test queue for "long job finished" notices (`SlotNotificationPolicy`).
-    public func observe(slots: SlotQueue) {
-        guard slotsTask == nil else { return }
-        // Weak: a queue (or scope) dropped without `stop()` must not be kept alive by this loop.
-        let states = Observations { [weak slots] in slots.map { ($0.snapshot, $0.isLive) } }
-        slotsTask = Task { [weak self] in
-            for await state in states {
-                guard let self, let (snapshot, isLive) = state else { return }
-                await self.syncSlots(snapshot, isLive: isLive)
-            }
-        }
-    }
-
-    /// Applies one queue snapshot: posts a notice per long job of a session no window shows that finished since the
-    /// last live one. A snapshot that isn't live resets the baseline.
-    public func syncSlots(_ snapshot: SlotSnapshot, isLive: Bool, now: Date = .now) async {
-        guard isLive else {
-            previousSlots = nil
-            return
-        }
-        let notices = SlotNotificationPolicy.finished(previous: previousSlots, current: snapshot, viewing: viewing(), now: now)
-        previousSlots = snapshot
-        guard !notices.isEmpty else { return }
-        let name = hostName()
-        let projects = projects()
-        let sessions = sessions()
-        for notice in notices {
-            // A session the mirror doesn't know (not synced yet, or gone) has nothing to open: skipped.
-            guard let session = sessions[notice.sessionID] else { continue }
-            let project = projects.first { $0.id == session.projectID }?.name ?? ""
-            await center.post(NotificationContent.make(
-                from: notice, sessionName: session.name, projectName: project, host: host, hostName: name))
-        }
-    }
-
     #if DEBUG
     /// For tests: following a store's sessions (between `observe` and `stop`).
     public var isObserving: Bool { task != nil }
@@ -199,11 +161,9 @@ public final class NotificationController {
     public var isFollowingEvents: Bool { eventsTask != nil }
     /// For tests: sending the filter (from `follow`/`observe` until `stop` or the filter's target is gone).
     public var isSendingFilter: Bool { filterTask != nil }
-    /// For tests: following a slot queue (between `observe(slots:)` and `stop`).
-    public var isObservingSlots: Bool { slotsTask != nil }
     #endif
 
-    /// For good: the event consumer, the filter and the session and queue loops end.
+    /// For good: the event consumer, the filter and the session loop end.
     public func stop() {
         stopped = true
         task?.cancel()
@@ -212,9 +172,6 @@ public final class NotificationController {
         eventsTask = nil
         filterTask?.cancel()
         filterTask = nil
-        slotsTask?.cancel()
-        slotsTask = nil
-        previousSlots = nil
     }
 
     /// The host was removed: its delivered notifications point at nothing any more.

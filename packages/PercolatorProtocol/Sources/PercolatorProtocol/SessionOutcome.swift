@@ -7,7 +7,9 @@ public enum SessionOutcomeState: String, Codable, Hashable, Sendable, CaseIterab
     case handoff
 }
 
-/// `Session.outcome` (122, #698, ADR 0012): the agent's own claim, cleared by the daemon when a new turn starts.
+/// `Session.outcome` (122, #698, ADR 0012): the agent's own claim, cleared by the daemon when a new turn starts. Or, with
+/// `inferred` (189, #1366), the daemon's reading of the checkout when the agent reported nothing: always `done`, set only
+/// when the session's commits all landed and nothing is uncommitted. Clients word it as inferred, never as the agent's.
 public struct SessionOutcome: Codable, Hashable, Sendable {
     /// Longest `summary` the daemon stores, in characters (it trims to one line and cuts here).
     public static let maxSummaryLength = 200
@@ -15,11 +17,34 @@ public struct SessionOutcome: Codable, Hashable, Sendable {
     public var state: SessionOutcomeState
     public var summary: String
     public var at: Date
+    /// true: the daemon inferred it (#1366). Omitted unless true; malformed reads nil.
+    public var inferred: Bool?
 
-    public init(state: SessionOutcomeState, summary: String, at: Date) {
+    public init(state: SessionOutcomeState, summary: String, at: Date, inferred: Bool? = nil) {
         self.state = state
         self.summary = summary
         self.at = at
+        self.inferred = inferred == true ? true : nil
+    }
+
+    public var isInferred: Bool { inferred == true }
+
+    private enum CodingKeys: String, CodingKey { case state, summary, at, inferred }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        state = try container.decode(SessionOutcomeState.self, forKey: .state)
+        summary = try container.decode(String.self, forKey: .summary)
+        at = try container.decode(Date.self, forKey: .at)
+        inferred = (try? container.decodeIfPresent(Bool.self, forKey: .inferred)) == true ? true : nil
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(state, forKey: .state)
+        try container.encode(summary, forKey: .summary)
+        try container.encode(at, forKey: .at)
+        if inferred == true { try container.encode(true, forKey: .inferred) }
     }
 }
 

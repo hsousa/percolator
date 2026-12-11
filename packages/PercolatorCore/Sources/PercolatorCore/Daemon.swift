@@ -329,7 +329,7 @@ public final class Daemon: Sendable {
         let storeEnvironment: @Sendable () async -> [String: String] = {
             XcslotHome.applying(to: await ownEnvironment(), home: xcslotHome)
         }
-        let slots = Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents)
+        let slots = await Self.makeSlots(environment: storeEnvironment, sessions: store, xcslot: xcslotBinary, agents: agents)
         let simRegistry = simulatorRegistry ?? Self.makeSimRegistry(binary: xcslotBinary, environment: storeEnvironment, scripted: simctl != nil)
         let hostSettings = Self.makeHostSettings(
             paths: paths, loader: loader, slots: slots, store: store, agents: agents, probes: hostSettingsProbes,
@@ -810,10 +810,13 @@ public final class Daemon: Sendable {
     /// The `xcslot` queue monitor: this home's store (`XcslotHome`) over the injected environment (tests), else this
     /// process's (launchd's for the LaunchAgent; never the login shell's), read on the first `slots.*` request. Queue
     /// changes come from the bundled `xcslot watch` (none without one). Jobs are matched to the agents' calls (#1101).
+    /// A turn's held `unread` waits on the session's queued or running build/test (#1366, `AgentSupervisor.liveSlotJob`).
     private static func makeSlots(
         environment: @escaping @Sendable () async -> [String: String], sessions: StateStore, xcslot: URL?, agents: AgentSupervisor
-    ) -> SlotMonitor {
-        SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] })
+    ) async -> SlotMonitor {
+        let slots = SlotMonitor(environment: environment, sessions: sessions, xcslot: xcslot, calls: { [weak agents] in await agents?.commandCalls() ?? [] })
+        await agents.setLiveSlotJob { [weak slots] in await slots?.hasLiveJob(of: $0) ?? false }
+        return slots
     }
 
     /// `host.setSetting`: config keys to the global `config.json`, pool budgets and cores per build through the slot monitor's store; publishes

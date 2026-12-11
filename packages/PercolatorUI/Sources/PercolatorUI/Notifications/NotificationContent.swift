@@ -37,13 +37,12 @@ public struct NotificationContent: Equatable, Sendable {
     public enum Form: Equatable, Sendable {
         /// The agent's turn notification (waiting, finished, stopped, limits): one per session.
         case turn
-        /// A "long build/test job finished" notice (#192).
+        /// A "long build/test job finished" notice (#192). No longer posted (#1366: the agent's own turn notification says
+        /// it); kept so a session read still removes one an older build delivered.
         case slot
         /// A terminal's OSC 9/777 notification (#194), one per terminal (nil: the daemon named none).
         case terminal(TerminalID?)
     }
-
-    public var isSlot: Bool { form == .slot }
 
     /// One delivered turn notification per session per host: a later one replaces the earlier. Host-qualified, so equal
     /// session ids on two hosts never replace (or remove) each other's; never a pairing's form (`pairing-<id>`).
@@ -105,21 +104,6 @@ public struct NotificationContent: Equatable, Sendable {
     /// remote, and remotes never had the bare form).
     public static func isIdentifier(_ identifier: String, of host: HostRef) -> Bool {
         identifier.hasPrefix("\(host.rawValue)|")
-    }
-
-    /// `demo` (`Studio · demo` on a remote) over `main · test --ui finished (waited 5m, ran 10m)`. The daemon doesn't know
-    /// the job's exit status: the text never claims success.
-    public static func make(
-        from notice: SlotFinishedNotice, sessionName: String, projectName: String, host: HostRef, hostName: String?
-    ) -> NotificationContent {
-        var title = projectName.isEmpty ? sessionName : projectName
-        if let hostName { title = "\(hostName) · \(title)" }
-        let waited = SlotStatus.age(notice.waited)
-        let ran = SlotStatus.age(notice.ran)
-        let body = String(localized: "\(sessionName) · \(notice.label) finished (waited \(waited), ran \(ran))", bundle: #bundle)
-        return NotificationContent(
-            host: host, hostName: hostName, sessionID: notice.sessionID, title: title, body: body, form: .slot
-        )
     }
 
     /// Why an answer from a notification didn't land (#1130).

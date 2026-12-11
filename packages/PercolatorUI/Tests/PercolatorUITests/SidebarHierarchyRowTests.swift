@@ -53,6 +53,19 @@ import Testing
         #expect(SidebarRowText.help(content, now: Self.now)?.contains("build broke") == true)
     }
 
+    /// #1366: an outcome the daemon inferred says so; the agent's own report reads as its summary alone.
+    @Test func anInferredOutcomeIsWordedAsInferred() {
+        let reported = SessionOutcome(state: .done, summary: "merged", at: .distantPast)
+        let inferred = SessionOutcome(state: .done, summary: "landed", at: .distantPast, inferred: true)
+        #expect(SidebarRowText.outcomeWords(reported) == "merged")
+        #expect(SidebarRowText.outcomeWords(inferred) == "landed (inferred: the agent didn't report)")
+        var session = Self.session("c")
+        session.outcome = inferred
+        let model = SidebarModel(projects: [Self.project], sessions: [session])
+        let content = SidebarRowContent(row: model.sections[0].rows[0])
+        #expect(content.outcomeSummary == "landed (inferred: the agent didn't report)")
+    }
+
     @Test func contentFromARowCarriesTheHierarchyFields() {
         var parent = Self.session("p")
         parent.plan = SpawnPlan(id: "p", summary: "", items: [], requestedAt: .distantPast)

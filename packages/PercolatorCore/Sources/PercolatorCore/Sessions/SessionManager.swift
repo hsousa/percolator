@@ -59,6 +59,10 @@ public actor SessionManager {
     /// Agents whose Send now interrupted their turn, with the prompt it was for: that turn's end starts it whatever its
     /// outcome if still queued (`SessionManager+Queue`). Cleared by any dispatch and by the turn settling.
     var sendNowArmed: [AgentID: String] = [:]
+    /// Per session: its checkout as its last news turn started (#1366, `+Landing`); memory only.
+    var landingBaselines: [SessionID: LandingBaseline] = [:]
+    /// Sessions whose `handoff` was reported with work still unlanded (#1366, `+Landing`); memory only.
+    var handoffsAwaitingLanding: Set<SessionID> = []
     /// When each agent was last compacted by the context threshold (#905), for `autoCompactCooldown`.
     var autoCompactedAt: [AgentID: Date] = [:]
     /// Reads a large turn's final message before it is compacted (#1014); nil = no inference, compact as before.

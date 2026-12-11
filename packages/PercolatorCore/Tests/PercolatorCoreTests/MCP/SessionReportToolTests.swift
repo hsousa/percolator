@@ -80,7 +80,7 @@ import PercolatorProtocol
         for phrase in ["`handoff`", "review the diff and commit", "try it on a device", "`confirm`"] {
             #expect(tool.description.contains(phrase), "\(phrase)")
         }
-        #expect(McpServerLaunch.workspaceHint.contains("handoff"))
+        #expect(McpServerLaunch.reportHint.contains("handoff"))
     }
 
     /// #1014: every agent is told, in every project, to end finished work with a report: the tool description (the only
@@ -88,7 +88,7 @@ import PercolatorProtocol
     @Test func everyAgentIsToldToEndFinishedWorkWithAReport() throws {
         let tool = try #require(WorkspaceTools.all.first { $0.name == "session_report" })
         #expect(!MCPServer.instructions.contains("session_report"))
-        for text in [tool.description, McpServerLaunch.workspaceHint] {
+        for text in [tool.description, McpServerLaunch.reportHint] {
             #expect(text.contains("call `session_report` as your last step"), "\(text.prefix(80))")
         }
     }

@@ -279,23 +279,23 @@ import Testing
         let model = AppModel(options: F.options(started: true), hosts: hosts)
         let unstarted = try #require(model.scope(for: remote.ref))
         #expect(!unstarted.slots.isFollowing)
-        #expect(!unstarted.notifications.isObservingSlots)
+        #expect(!unstarted.slotLinger.isObservingSlots)
 
         model.start()
         #expect(model.local.slots.isFollowing)
-        #expect(model.local.notifications.isObservingSlots)
+        #expect(model.local.slotLinger.isObservingSlots)
         #expect(unstarted.slots.isFollowing)
 
         try await hosts.updateHost(remote.remote!.id, url: F.url("studio-2"))
         #expect(await F.eventually { model.scope(for: remote.ref) !== unstarted })
         let replaced = try #require(model.scope(for: remote.ref))
         #expect(replaced.slots.isFollowing)
-        #expect(replaced.notifications.isObservingSlots)
+        #expect(replaced.slotLinger.isObservingSlots)
         #expect(await F.eventually { !unstarted.slots.isFollowing })
-        #expect(!unstarted.notifications.isObservingSlots)
+        #expect(!unstarted.slotLinger.isObservingSlots)
 
         try await hosts.removeHost(remote.remote!.id)
-        #expect(await F.eventually { !replaced.slots.isFollowing && !replaced.notifications.isObservingSlots })
+        #expect(await F.eventually { !replaced.slots.isFollowing && !replaced.slotLinger.isObservingSlots })
         await hosts.stopAll()
     }
 

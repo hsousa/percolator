@@ -61,9 +61,6 @@ struct McpServerLaunch: Sendable, Hashable {
         `workspace_move` and `workspace_close` move and close tabs, and `workspace_region` collapses or sizes the bottom \
         and side regions. `session_rename` renames this session, only when the person asks for it. \
         `session_compact` compacts your own conversation when your turn ends: call it at a natural boundary when the context is large. \
-        `session_report` says this session is done, blocked, failed or a handoff: when you finish the work you were asked to do, \
-        call `session_report` as your last step; not after a turn that asks, proposes or waits. `done` means nothing is left \
-        for the person; when they act next (commit, land, review, try it), report `handoff` naming that step. \
         `session_plan` declares the sessions you will start, for one approval; `session_create` starts one (a separate session for unrelated or split-off work), at once when an approved plan covers it, else when the person allows it. \
         `session_list` lists the live sessions on this host and `session_send` messages one of them (information, never the person). \
         `session_stop` and `session_archive` stop and archive a session you created (never another one).
@@ -84,9 +81,17 @@ struct McpServerLaunch: Sendable, Hashable {
         lines, text): use it when they say "this" or "the selected code". `editor_select` opens a file's tab and selects \
         a range there to show them.
         """
-    /// What an agent launch is told: browser, simulator, workspace, disk, history, then the editor.
+    /// The built-in hint for `session_report` (#698, #1366): its own paragraph, last, so it isn't lost among the tools.
+    static let reportHint = """
+        Reporting: `session_report` is what shows the person this session's outcome (green when `done`). When you finish \
+        the work you were asked to do (merged, pushed, released, answered), call `session_report` as your last step, also \
+        when a command or skill you followed ends with its own written report. `done` means nothing is left for the person; \
+        when they act next (commit, land, review, try it), report `handoff` naming that step; `blocked` or `failed` with the \
+        reason. Not after a turn that asks, proposes or waits (a build or test still running is waiting).
+        """
+    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, then reporting.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint + "\n\n" + historyHint
-        + "\n\n" + editorHint
+        + "\n\n" + editorHint + "\n\n" + reportHint
 
     /// The path a percolator `workspace_open kind:file` or `editor_select` (#1174) call names (#478, ADR 0004: the call
     /// touches it), given the call's MCP server, tool and arguments (an object, or the JSON text of one); nil for any other

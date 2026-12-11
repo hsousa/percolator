@@ -103,6 +103,17 @@ import Testing
         #expect(try decode(SessionOutcome.self, text) == outcome)
     }
 
+    /// 189 (#1366): an inferred outcome says so; a reported one omits the key; a malformed flag reads as reported.
+    @Test func anInferredOutcomeRoundTripsAndAReportedOneOmitsTheFlag() throws {
+        let inferred = SessionOutcome(state: .done, summary: "landed", at: Date(timeIntervalSince1970: 0.25), inferred: true)
+        let text = try json(inferred)
+        #expect(text == #"{"at":"1970-01-01T00:00:00.250Z","inferred":true,"state":"done","summary":"landed"}"#)
+        #expect(try decode(SessionOutcome.self, text) == inferred)
+        #expect(try !json(SessionOutcome(state: .done, summary: "x", at: Date(timeIntervalSince1970: 0), inferred: false)).contains("inferred"))
+        let malformed = try decode(SessionOutcome.self, #"{"at":"1970-01-01T00:00:00.250Z","inferred":"yes","state":"done","summary":"x"}"#)
+        #expect(!malformed.isInferred && malformed.summary == "x")
+    }
+
     @Test func reportUnconfirmedHasAStableCode() throws {
         #expect(ProtocolError.Code.reportUnconfirmed.rawValue == "reportUnconfirmed")
         #expect(try decode(ProtocolError.Code.self, #""reportUnconfirmed""#) == .reportUnconfirmed)

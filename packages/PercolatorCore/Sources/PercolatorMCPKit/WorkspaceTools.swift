@@ -234,7 +234,8 @@ public enum WorkspaceTools {
             is finished and the person takes the next step: "run /ptr:done", "review the diff and commit", "try it on a \
             device"; the summary names that step), `blocked` (stuck, needs them or something external) or `failed` (gave \
             up). When you finish the work you were asked to do (delivered, merged, pushed or answered, waiting for nothing), \
-            call `session_report` as your last step, `done` with your final message's gist; when you end by handing the \
+            call `session_report` as your last step (also after a command or skill that ends with its own written report), \
+            `done` with your final message's gist; when you end by handing the \
             next step to the person, `handoff`; when you can't go on, `blocked` or `failed`. Report not after every turn: a \
             reply that asks, proposes or waits for the person needs no report. A `done` while the checkout still holds \
             uncommitted changes or commits on neither the base branch nor a remote is not stored: the answer says what is \

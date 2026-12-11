@@ -75,6 +75,8 @@ actor AgentSupervisor {
     var limitResetHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Told when an agent's turn settles (`setTurnSettledHandler`): the queue's dispatcher (`SessionManager+Queue`).
     var turnSettledHandler: (@Sendable (AgentID, SessionID, _ succeeded: Bool, _ housekeeping: Bool, _ turn: Int) async -> Void)?
+    /// Told of each news turn's start (`.turnStarted`, never a housekeeping or quiet one), from a task of its own (#1366).
+    var turnStartedHandler: (@Sendable (AgentID, SessionID) async -> Void)?
     /// Recorded turn starts per agent, never reset: a settle carries the count its turn ended at, so it can tell a newer turn
     /// started since (#1161).
     var turnStarts: [AgentID: Int] = [:]
@@ -100,6 +102,9 @@ actor AgentSupervisor {
     private(set) var shuttingDown = false
     /// Per agent: the `unread` its last turn held back while background work runs (#747, `+HeldUnread`).
     var heldUnreads: [AgentID: HeldUnread] = [:]
+    /// Whether the build/test queue holds a job of the session (#1366, `SlotMonitor.hasLiveJob`): a hold reaching
+    /// `heldUnreadLimit` while one does holds on. nil (tests, no queue) = never.
+    var liveSlotJob: (@Sendable (SessionID) async -> Bool)?
     /// Per agent: the timer that clears its stored usage limit once the limit resets, with the token that identifies it.
     private var limitTimers: [AgentID: (token: UUID, task: Task<Void, Never>)] = [:]
     /// Test seam: runs before a runner's update is recorded (a runner's `startTurn` waits for `.turnStarted` to be).
@@ -793,6 +798,7 @@ actor AgentSupervisor {
         let settled = settlement(of: update, agent: agentID)
         defer { if let settled { announceSettled(agentID, session: sessionID, succeeded: settled || silent, housekeeping: silent) } }
         if silent, Self.isTurnState(update) { return }
+        if update == .turnStarted, let handler = turnStartedHandler { Task { await handler(agentID, sessionID) } }
         // #814: before the session's update (which clients see), never between it and the unread hold below.
         if update == .turnEnded(succeeded: true) { await unlistWorkingModels(agent: agentID, session: sessionID) }
         let timestamp = now()

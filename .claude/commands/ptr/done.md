@@ -105,3 +105,5 @@ Disk (#798), both cases: `scripts/gc.sh --worktree` (this checkout's coverage pr
 ## 8. Report
 
 Issues closed, commits merged, push range (`old..new main -> main`), and the state of `main`. Hand-off notes (manual checks) from `/ptr:issue`'s summary stay in the issue summary, not here.
+
+Last step, after the report text: `session_report` (percolator MCP tool) — `done` with the gist (issues closed, push range) when pushed; `handoff` naming the step when manual checks from `/ptr:issue` are still open; `blocked`/`failed` with the reason on any stop above.

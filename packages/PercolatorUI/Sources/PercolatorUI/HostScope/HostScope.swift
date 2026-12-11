@@ -154,7 +154,6 @@ public final class HostScope {
         notifications.observe(store)
         titleReveals.start(store: store)
         slots.start()
-        notifications.observe(slots: slots)
         slotLinger.observe(slots: slots)
         if attachmentPruneWatch == nil {
             // Uploads and transcript layouts of agents gone from the host (session or agent removed) are cancelled and

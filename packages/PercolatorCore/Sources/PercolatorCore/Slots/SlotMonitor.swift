@@ -203,6 +203,16 @@ actor SlotMonitor: SlotSubscribing {
         return (latest, stream)
     }
 
+    /// Whether xcslot holds a job (waiting or running) mapped to `session` now (#1366: a turn's held `unread` waits on it):
+    /// the followed snapshot while a client subscribes, else a fresh `xcslot status`; false when that can't be read, and
+    /// after `shutdown`.
+    func hasLiveJob(of session: SessionID) async -> Bool {
+        guard !shuttingDown else { return false }
+        if !subscribers.isEmpty { return latest.jobs.contains { $0.sessionID == session } }
+        guard let status = await queueStatus(), !shuttingDown else { return false }
+        return await map(status).jobs.contains { $0.sessionID == session }
+    }
+
     /// Whether xcslot holds a waiting ticket for memory (#685) now: the followed snapshot while a client subscribes (the
     /// watch keeps it current), else a fresh `xcslot status` (the last snapshot may be stale then); false when that can't
     /// be read, and after `shutdown`.
@@ -398,6 +408,11 @@ actor SlotMonitor: SlotSubscribing {
 
     private func read() async -> SlotSnapshot {
         guard let status else { return SlotSnapshot(revision: 0, pools: [], jobs: []) }
+        return await map(status)
+    }
+
+    /// `status` mapped to sessions and tool calls (on `io`).
+    private func map(_ status: SlotsStatus) async -> SlotSnapshot {
         let state = await sessions.snapshot
         let jobs = status.pools.flatMap { pool in
             (pool.running + pool.waiting).map { (id: SlotSessionMapper.jobID(pool: pool.name, seq: $0.seq), pid: $0.pid) }

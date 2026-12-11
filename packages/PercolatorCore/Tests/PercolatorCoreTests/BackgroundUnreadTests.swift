@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -98,6 +99,34 @@ import PercolatorProtocol
         let kinds = await run.notifications { $0.unread }
         #expect(kinds == [.finished])
         #expect(try await run.stored().agents[0].runningTasks == 1)
+        await run.finish()
+    }
+
+    /// #1366: a build or test the queue still holds for the session (waiting its turn, up to an hour) is not a dev server:
+    /// the limit holds on while the queue has the job, and lets go at the first limit after it is gone.
+    @Test(.timeLimit(.minutes(1)))
+    func aQueuedBuildHoldsPastTheLimitUntilTheQueueLetsGo() async throws {
+        var run = try await Run.start(["#hang"])
+        let f = run.f
+        defer { f.temp.remove() }
+        let queued = Mutex(true)
+        let asked = Mutex<[SessionID]>([])
+        await run.f.agents.setLiveSlotJob { session in
+            asked.withLock { $0.append(session) }
+            return queued.withLock { $0 }
+        }
+        await run.clock.waitForSleepers(1)
+        run.clock.advance(by: AgentSupervisor.heldUnreadLimit)
+        // Armed again: a fresh sleeper, nothing set.
+        #expect(await waitFor { asked.withLock { $0.count } == 1 && run.clock.sleeperCount == 1 })
+        #expect(asked.withLock { $0 } == [run.session.id])
+        #expect(try await !run.stored().unread)
+        #expect(await run.f.agents.heldUnreadCount == 1)
+        queued.withLock { $0 = false }
+        run.clock.advance(by: AgentSupervisor.heldUnreadLimit)
+        let kinds = await run.notifications { $0.unread }
+        #expect(kinds == [.finished])
+        #expect(await run.f.agents.heldUnreadCount == 0)
         await run.finish()
     }
 

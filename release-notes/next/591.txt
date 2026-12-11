@@ -1,0 +1,1 @@
+INTERNAL mac: Delete the Mac string catalog so Xcode builds leave the tree clean. (#591)

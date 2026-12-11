@@ -11,4 +11,12 @@ import Testing
             #expect(!SlotPool(name: name, budget: 1, used: 0).gatesAdmission, "\(name) gates admission")
         }
     }
+
+    /// A run heavier than the budget runs alone (`xcslot run --weight 64`): the pool reads full, never past it (#1303).
+    @Test func shownUsedNeverPassesTheBudget() {
+        #expect(SlotPool(name: "xcode", budget: 3, used: 64).shownUsed == 3)
+        #expect(SlotPool(name: "xcode", budget: 3, used: 3).shownUsed == 3)
+        #expect(SlotPool(name: "xcode", budget: 3, used: 2).shownUsed == 2)
+        #expect(SlotPool(name: "xcode", budget: 0, used: 1).shownUsed == 1, "no budget to cap against")
+    }
 }

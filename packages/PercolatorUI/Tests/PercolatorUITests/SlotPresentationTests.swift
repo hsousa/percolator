@@ -267,6 +267,13 @@ import Testing
         #expect(SlotPoolPresentation(pool: SlotPool(name: "vm", budget: 0, used: 0)).fraction == 0)
     }
 
+    @Test func aRunHeavierThanTheBudgetReadsFull() {
+        let pool = SlotPoolPresentation(pool: SlotPool(name: "xcode", budget: 3, used: 64))
+        #expect(pool.text == "3 of 3")
+        #expect(pool.fraction == 1)
+        #expect(pool.accessibilityLabel == "Xcode, 3 of 3")
+    }
+
     @Test func onlyPoolsThatGateAdmissionAreMetered() {
         let pools = ["xcode", "tests", "vm", "screen", "android"].map { SlotPool(name: $0, budget: 2, used: 0) }
         #expect(SlotPoolPresentation.metered(pools).map(\.title) == ["xcode", "vm"])

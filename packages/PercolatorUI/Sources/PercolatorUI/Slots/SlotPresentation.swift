@@ -246,8 +246,8 @@ public struct SlotPoolPresentation: Equatable, Sendable, Identifiable {
 
     public init(pool: SlotPool) {
         title = pool.name
-        text = String(localized: "\(pool.used) of \(pool.budget)", bundle: #bundle)
-        fraction = pool.budget > 0 ? min(1, max(0, Double(pool.used) / Double(pool.budget))) : 0
+        text = String(localized: "\(pool.shownUsed) of \(pool.budget)", bundle: #bundle)
+        fraction = pool.budget > 0 ? min(1, max(0, Double(pool.shownUsed) / Double(pool.budget))) : 0
     }
 }
 

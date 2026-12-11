@@ -136,6 +136,12 @@ import Testing
         #expect(model.rows[2].detail.hasSuffix(" 3 of 64 in use."))
     }
 
+    @Test func aRunHeavierThanTheBudgetReadsFull() {
+        let model = BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "xcode", budget: 3, used: 64)])
+        #expect(model.rows[0].detail.hasSuffix(" 3 of 3 in use."))
+        #expect(model.rows[0].used == 3)
+    }
+
     @Test func vmOptionsStopAtTwo() {
         func options(_ budget: Int) -> [Int] {
             BuildQueuePaneModel(settings: settings(), pools: [SlotPool(name: "vm", budget: budget, used: 0)]).rows[0].options

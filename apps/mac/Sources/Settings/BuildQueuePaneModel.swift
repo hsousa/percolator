@@ -223,9 +223,10 @@ struct BuildQueuePaneModel: Equatable {
         rows = pools.compactMap { pool in
             guard let copy = Self.poolCopy[pool.name] else { return nil }
             let options = Set(Array(copy.budgets) + [copy.standard, pool.budget].compactMap { $0 }).sorted()
-            let load = pool.used == 0 ? String(localized: "Idle now.") : String(localized: "\(pool.used) of \(pool.budget) in use.")
+            let used = pool.shownUsed
+            let load = used == 0 ? String(localized: "Idle now.") : String(localized: "\(used) of \(pool.budget) in use.")
             return Row(
-                name: pool.name, title: copy.title, detail: "\(copy.purpose) \(load)", used: pool.used, budget: pool.budget,
+                name: pool.name, title: copy.title, detail: "\(copy.purpose) \(load)", used: used, budget: pool.budget,
                 options: options)
         }
         let xcode = pools.first { $0.name == "xcode" }

@@ -1,0 +1,2 @@
+FIXED mac: Scrolling a transcript quickly no longer crashes the app. (#1356)
+INTERNAL ios: Shared transcript package changes Mac-only row-view code. (#1356)

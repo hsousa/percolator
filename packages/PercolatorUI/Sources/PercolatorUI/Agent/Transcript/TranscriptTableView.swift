@@ -101,9 +101,12 @@ final class TranscriptTableRowView: NSTableRowView {
         fitCell()
     }
 
+    /// Never sets the cell's frame here: `didAddSubview` runs inside AppKit's `addSubview`, before the cell's autoresizing
+    /// constraints are settled, and a frame change then threw "Unexpected autoresizing constraint count" while a fast
+    /// scroll added row views. `layout()` fits it before the row draws.
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
-        fitCell()
+        needsLayout = true
     }
 
     /// The row's gap below its content (`TranscriptHostCore.gap(belowItem:)`), never more than the row.

@@ -513,6 +513,8 @@ import Testing
         let rowView = TranscriptTableRowView(frame: NSRect(x: 0, y: 0, width: Self.width, height: 24))
         let cell = TranscriptDrawnCell(frame: .zero)
         rowView.addSubview(cell)
+        #expect(rowView.needsLayout, "an add defers the fit to layout: a frame change inside addSubview can throw")
+        rowView.layoutSubtreeIfNeeded()
         #expect(cell.frame == rowView.bounds, "added: cell \(cell.frame) in a \(rowView.bounds) row view")
         rowView.setFrameSize(NSSize(width: Self.width, height: 290))
         #expect(cell.frame == rowView.bounds, "grown: cell \(cell.frame) in a \(rowView.bounds) row view")

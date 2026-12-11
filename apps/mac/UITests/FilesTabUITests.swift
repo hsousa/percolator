@@ -150,6 +150,36 @@ final class FilesTabUITests: PercolatorUITestCase {
         XCTAssertEqual(previewPath(), "Sources/main.swift")
     }
 
+    /// At ~800 pt the side panel is at its 220 pt minimum (#784): the tab stays inside it, and the workspace's
+    /// accessibility frame stays between the sidebar and the window's edge.
+    func testANarrowWindowKeepsTheFilesTabInsideTheSidePanel() async throws {
+        _ = try await seedWorkspace()
+        launchApp(windowFrame: "40 40 800 720 0 0 1440 900 ")
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        app.typeKey("e", modifierFlags: [.command, .shift])
+        XCTAssertTrue(element("files-row-README.md").waitForExistence(timeout: 10))
+        element("files-row-README.md").click()
+        // The header's widest state: a changed file also offers Open in Diff.
+        XCTAssertTrue(element("files-open-in-diff").waitForExistence(timeout: 15))
+
+        let window = app.windows.firstMatch.frame
+        let panel = element("inspector-panel").frame.insetBy(dx: -1, dy: 0)
+        XCTAssertLessThan(window.width, 850, "the window isn't narrow")
+        for id in ["files-surface", "files-tree", "files-preview", "files-open-in-diff", "files-copy-path", "files-reveal"] {
+            let frame = element(id).frame
+            XCTAssertGreaterThanOrEqual(frame.minX, panel.minX, "\(id) \(frame) starts left of the panel \(panel)")
+            XCTAssertLessThanOrEqual(frame.maxX, panel.maxX, "\(id) \(frame) ends right of the panel \(panel)")
+        }
+        // The buttons don't squeeze the path away: the open file stays named.
+        let path = element("files-preview-path").frame
+        XCTAssertGreaterThanOrEqual(path.width, 50, "the path \(path) is squeezed out of the header")
+        let workspace = element("workspace").frame
+        // The sidebar is at least 220 wide (`RootView`).
+        XCTAssertGreaterThanOrEqual(workspace.minX, window.minX + 219, "the workspace \(workspace) reaches into the sidebar")
+        XCTAssertLessThanOrEqual(workspace.maxX, window.maxX + 1, "the workspace \(workspace) reaches past the window \(window)")
+    }
+
     func testOpenInDiffShowsThatFilesDiff() async throws {
         let repo = try await seedWorkspace().repo
         // Changed files whose cards come before README.md's (#1152): Open in Diff scrolls past them to README.md's card.

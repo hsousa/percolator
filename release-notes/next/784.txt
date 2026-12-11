@@ -1,0 +1,2 @@
+FIXED mac: The Files tab no longer spills out of a narrow side panel. (#784)
+INTERNAL ios: The shared Files view fits narrow panes; iOS doesn't show it. (#784)

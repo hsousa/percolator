@@ -34,7 +34,9 @@ public struct FilesSurfaceView: View {
             } else {
                 HStack(spacing: 0) {
                     // Its own view: filter, tree and mark changes don't re-evaluate the preview.
-                    FilesSidebar(model: model).frame(width: DiffNavigatorView.width)
+                    // As the Diff navigator's width, but half the pane when that is less (#784): a fixed width spilled
+                    // out of a narrow side panel, over the main column. The stack offers it half, the preview the rest.
+                    FilesSidebar(model: model).frame(minWidth: 0, maxWidth: DiffNavigatorView.width)
                     Divider()
                     FilePreviewView(
                         preview: model.preview, isChanged: FilePresentation.header(for: model.preview).map { model.isChanged($0.path) } ?? false,

@@ -40,40 +40,77 @@ struct FilePreviewView: View {
         }
     }
 
+    /// The path's share of a one-line header before it truncates further: below it, the two-line header.
+    private static let headerPathWidth: CGFloat = 80
+
+    /// One line where it fits, else the path over its buttons (#784): a narrow side panel has no room for a titled button
+    /// and the size, and a header wider than the pane widens the whole tab past it.
     private func headerView(_ header: FilePresentation.Header) -> some View {
-        HStack(spacing: Spacing.m) {
-            Text(verbatim: header.path)
-                .font(.callout.monospaced())
-                .lineLimit(1)
-                .truncationMode(.head)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("files-preview-path")
-            if let size = header.size {
-                Text(verbatim: "· " + size)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(Text(verbatim: size))
-                    .accessibilityIdentifier("files-preview-size")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.m) {
+                // A small ideal width: a long path truncates, it doesn't decide which header fits.
+                pathText(header.path)
+                    .frame(minWidth: 0, idealWidth: Self.headerPathWidth, maxWidth: .infinity, alignment: .leading)
+                if let size = header.size {
+                    Text(verbatim: "· " + size)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityLabel(Text(verbatim: size))
+                        .accessibilityIdentifier("files-preview-size")
+                }
+                headerButtons(header.path, compact: false)
             }
-            Spacer(minLength: Spacing.m)
-            if isChanged {
-                Button(String(localized: "Open in Diff", bundle: .module)) { actions.openInDiff(header.path) }
-                    .accessibilityIdentifier("files-open-in-diff")
+            .padding(.horizontal, Spacing.m)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                pathText(header.path)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: Spacing.s) { headerButtons(header.path, compact: true) }
             }
-            Button(String(localized: "Copy Path", bundle: .module), systemImage: "doc.on.doc") { actions.copyPath(header.path) }
-                .labelStyle(.iconOnly)
-                .help(String(localized: "Copy Path", bundle: .module))
-                .accessibilityIdentifier("files-copy-path")
-            if let reveal = actions.reveal {
-                Button(String(localized: "Reveal in Finder", bundle: .module), systemImage: "arrow.up.forward.app") { reveal(header.path) }
-                    .labelStyle(.iconOnly)
-                    .help(String(localized: "Reveal in Finder", bundle: .module))
-                    .accessibilityIdentifier("files-reveal")
-            }
+            .padding(.horizontal, Spacing.s)
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
+    }
+
+    private func pathText(_ path: String) -> some View {
+        Text(verbatim: path)
+            .font(.callout.monospaced())
+            .lineLimit(1)
+            .truncationMode(.head)
+            .textSelection(.enabled)
+            .help(path)
+            .accessibilityIdentifier("files-preview-path")
+    }
+
+    @ViewBuilder
+    private func headerButtons(_ path: String, compact: Bool) -> some View {
+        if isChanged {
+            openInDiffButton(path, compact: compact)
+        }
+        Button(String(localized: "Copy Path", bundle: .module), systemImage: "doc.on.doc") { actions.copyPath(path) }
+            .labelStyle(.iconOnly)
+            .help(String(localized: "Copy Path", bundle: .module))
+            .accessibilityIdentifier("files-copy-path")
+        if let reveal = actions.reveal {
+            Button(String(localized: "Reveal in Finder", bundle: .module), systemImage: "arrow.up.forward.app") { reveal(path) }
+                .labelStyle(.iconOnly)
+                .help(String(localized: "Reveal in Finder", bundle: .module))
+                .accessibilityIdentifier("files-reveal")
+        }
+    }
+
+    @ViewBuilder
+    private func openInDiffButton(_ path: String, compact: Bool) -> some View {
+        let title = String(localized: "Open in Diff", bundle: .module)
+        let button = Button(title, systemImage: "plusminus") { actions.openInDiff(path) }
+            .accessibilityIdentifier("files-open-in-diff")
+        if compact {
+            button.labelStyle(.iconOnly).help(title).accessibilityLabel(title)
+        } else {
+            button.labelStyle(.titleOnly).fixedSize()
+        }
     }
 }
 

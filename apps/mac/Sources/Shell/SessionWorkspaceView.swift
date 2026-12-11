@@ -124,6 +124,9 @@ struct SessionWorkspaceView: View {
             sideDragFraction = Self.localFraction(drag: sideDragFraction, daemon: daemon)
         }
         .accessibilityElement(children: .contain)
+        // The element's frame is this view's own bounds: left to its content it also took in the area under the
+        // sidebar, covering the whole window (#784).
+        .contentShape(.accessibility, Rectangle())
         .accessibilityIdentifier("workspace")
         .modifier(TypingWindowTitle(facts: facts, titles: host.titleReveals))
         .navigationSubtitle(facts.subtitle)

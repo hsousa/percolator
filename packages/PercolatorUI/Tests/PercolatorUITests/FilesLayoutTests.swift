@@ -7,8 +7,8 @@ import SwiftUI
 import Testing
 @testable import PercolatorUI
 
-/// The Files surface laid out off screen: the tree stays a 260 pt sidebar, the preview fills the rest, and a long line
-/// widens the text (scrolled horizontally, not wrapped) up to the `maxLineLength` cut.
+/// The Files surface laid out off screen: the tree is a sidebar of 260 pt (half the pane when that is less), the preview
+/// fills the rest, and a long line widens the text (scrolled horizontally, not wrapped) up to the `maxLineLength` cut.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct FilesLayoutTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
@@ -39,20 +39,26 @@ import Testing
         (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
     }
 
-    /// Shows `a.swift` holding `text` and measures the tree, the preview and the preview's document.
-    private func layOut(_ text: String) async throws -> Laidout {
+    /// Shows `a.swift` holding `text` in a surface `paneWidth` wide and measures the tree, the preview and the preview's
+    /// document. `changed`: the diff marks the file, so the header offers Open in Diff.
+    private func layOut(_ text: String, paneWidth: CGFloat = 1000, changed: Bool = false) async throws -> Laidout {
         let source = Source(text: text)
         let files = FilesSession(session: Self.session, source: { source })
         files.start()
         let model = FileTreeModel(files: files, state: FilesViewState(selected: "a.swift"))
         await model.start()
+        if changed {
+            model.apply(diff: DiffSummary(sessionID: Self.session, revision: 1, base: "HEAD", files: [
+                DiffFileSummary(path: "a.swift", status: .modified, additions: 1, deletions: 0, hash: "a")
+            ], truncated: false))
+        }
         defer {
             model.stop()
             Task { await files.stop() }
         }
-        let view = FilesSurfaceView(model: model, actions: .init(openInDiff: { _ in }, copyPath: { _ in }, reveal: nil))
-        let host = NSHostingView(rootView: view.frame(width: 1000, height: 600))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let view = FilesSurfaceView(model: model, actions: .init(openInDiff: { _ in }, copyPath: { _ in }, reveal: { _ in }))
+        let host = NSHostingView(rootView: view.frame(width: paneWidth, height: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: paneWidth, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { window.close() }
@@ -86,6 +92,17 @@ import Testing
         #expect(laidout.preview.width >= 1000 - laidout.tree.width - 2)
         #expect(laidout.documentWidth >= CGFloat(Self.longLine.count) * 6)
         #expect(laidout.documentWidth >= laidout.preview.width)
+    }
+
+    /// The side panel at its minimum (#784): a tree or header wider than the pane spills over the main column.
+    @Test(arguments: [220.0, 320.0, 400.0])
+    func aNarrowPaneHoldsTheTreeAndThePreview(width: Double) async throws {
+        let laidout = try await layOut("\(Self.longLine)\n", paneWidth: width, changed: true)
+        #expect(laidout.tree.minX >= -0.5)
+        #expect(laidout.tree.width >= 100)
+        #expect(laidout.preview.minX >= laidout.tree.maxX)
+        #expect(laidout.preview.maxX <= width + 0.5)
+        #expect(laidout.preview.width >= 90)
     }
 
     @Test func aOneMebibyteLineIsDrawnOnlyUpToTheCut() async throws {

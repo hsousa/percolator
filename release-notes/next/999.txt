@@ -1,0 +1,1 @@
+FIXED: Claude no longer misses turns you added to a conversation in a terminal. (#999)

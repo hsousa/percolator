@@ -265,7 +265,14 @@ actor AgentSupervisor {
                     mcp: grant?.launch
                 )
                 let release: (@Sendable () async -> Void)? = if let grant { { await grant.release() } } else { nil }
-                return LaunchPlan(configuration: configuration, settings: settings, conversation: conversation, release: release)
+                return LaunchPlan(
+                    configuration: configuration, settings: settings, conversation: conversation,
+                    // Before the spawn: what the transcript holds now, the process reads.
+                    outsideTurns: (storedID ?? mintedID).flatMap {
+                        provider.outsideTurnsWatch($0, context: history, searchAllFolders: storedID != nil)
+                    },
+                    release: release
+                )
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
             // A stored account's login can lapse while its app-server idles: the provider is asked first (Codex's

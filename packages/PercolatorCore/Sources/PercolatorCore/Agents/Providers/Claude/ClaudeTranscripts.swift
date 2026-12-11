@@ -21,6 +21,12 @@ enum ClaudeTranscripts {
         String(workspace.canonicalized.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
     }
 
+    /// Where Claude puts `sessionID`'s transcript when it runs in `workspace`.
+    static func expectedURL(sessionID: String, workspace: URL, environment: [String: String]) -> URL {
+        configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
+            .appending(path: folderName(forWorkspace: workspace)).appending(path: "\(sessionID).jsonl")
+    }
+
     /// The transcript for `sessionID`, looked up in the workspace's folder first, then, with `searchAllFolders`, in every
     /// project folder (Claude shortens very long folder names, and a session may have started elsewhere). That scan reads
     /// the whole `projects` directory, so callers that know the session has never run pass false.
@@ -28,7 +34,7 @@ enum ClaudeTranscripts {
         let projects = configDirectory(environment: environment).appending(path: "projects", directoryHint: .isDirectory)
         guard ClaudeLaunch.isValidSessionID(sessionID) else { return nil }
         let fileName = "\(sessionID).jsonl"
-        let direct = projects.appending(path: folderName(forWorkspace: workspace)).appending(path: fileName)
+        let direct = expectedURL(sessionID: sessionID, workspace: workspace, environment: environment)
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: direct.path) { return direct }
         guard searchAllFolders else { return nil }

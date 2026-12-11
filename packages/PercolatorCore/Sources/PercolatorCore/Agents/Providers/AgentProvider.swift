@@ -33,6 +33,13 @@ struct ConversationFork: Hashable, Sendable {
     var sourceConversationID: String
 }
 
+/// What a running process can't know: turns added to its conversation by another program (the person resuming it in
+/// their own terminal).
+protocol OutsideTurnsWatch: Sendable {
+    /// Whether another program replied in the conversation since the watch was made or last asked.
+    mutating func sawOutsideTurns() -> Bool
+}
+
 /// Everything the daemon needs to run one kind of agent CLI, apart from talking to a running process
 /// (`ProviderConnection`): finding and launching it, its history, the catalog probe and its
 /// accounts. Stateless; one value per provider, looked up in `AgentProviders`.
@@ -94,6 +101,10 @@ protocol AgentProvider: Sendable {
     /// Gives `conversationID` the session's name `title` where the provider's own resume list reads it (#835), when it
     /// doesn't say it already. Never creates a conversation; nothing for a provider without one (the default). Best effort.
     func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async
+    /// Watches `conversationID` for turns another program adds while the process about to be launched for it stays warm
+    /// (#999). Made before the launch; `searchAllFolders` as for `hasConversation`. nil (the default) for a provider that
+    /// locks a conversation to one writer.
+    func outsideTurnsWatch(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) -> (any OutsideTurnsWatch)?
 
     // MARK: Catalog probe
 
@@ -224,4 +235,6 @@ extension AgentProvider {
     func relocateConversation(_ conversationID: String, context: HistoryContext) async {}
 
     func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async {}
+
+    func outsideTurnsWatch(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) -> (any OutsideTurnsWatch)? { nil }
 }

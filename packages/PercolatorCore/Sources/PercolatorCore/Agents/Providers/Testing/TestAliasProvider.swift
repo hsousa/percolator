@@ -80,6 +80,10 @@ struct TestAliasProvider: AgentProvider {
         await claude.relocateConversation(conversationID, context: context)
     }
 
+    func outsideTurnsWatch(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) -> (any OutsideTurnsWatch)? {
+        claude.outsideTurnsWatch(conversationID, context: context, searchAllFolders: searchAllFolders)
+    }
+
     func titleConversation(_ conversationID: String, title: String, context: HistoryContext) async {
         await claude.titleConversation(conversationID, title: title, context: context)
     }

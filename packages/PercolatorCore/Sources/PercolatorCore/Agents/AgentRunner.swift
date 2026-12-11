@@ -246,11 +246,14 @@ struct LaunchPlan: Sendable {
     /// Runs once the launch is over: its process ended (whether or not the runner still holds it), or it never spawned.
     /// What the launch was lent (its MCP token and config file) goes back here.
     var release: (@Sendable () async -> Void)?
+    /// Asked before each prompt to the process once it is warm.
+    var outsideTurns: (any OutsideTurnsWatch)?
 
     init(
         configuration: ProcessConfiguration, settings: AgentSettings, conversation: ConversationStart,
-        release: (@Sendable () async -> Void)? = nil
+        outsideTurns: (any OutsideTurnsWatch)? = nil, release: (@Sendable () async -> Void)? = nil
     ) {
+        self.outsideTurns = outsideTurns
         self.configuration = configuration
         self.settings = settings
         self.conversation = conversation
@@ -289,6 +292,10 @@ actor AgentRunner {
     /// An idle process being terminated. A new launch (and `stop()`) waits for it, so two processes never
     /// share a session, and its `.exited(nil)` is queued before anything from the next turn.
     private var retiring: Task<Void, Never>?
+    /// The running process's watch for turns it hasn't seen (`LaunchPlan.outsideTurns`); replaced with each spawn.
+    private var outsideTurns: (any OutsideTurnsWatch)?
+    /// The watch saw turns the person hasn't been told about yet.
+    private var outsideTurnsUnreported = false
     /// Builds a fresh connection for each spawn.
     private let makeConnection: @Sendable () -> any ProviderConnection
     /// The running (or last) process's codec; replaced with each spawn.
@@ -363,6 +370,10 @@ actor AgentRunner {
 
     /// How long an idle retirement waits after SIGTERM before SIGKILL (a test lengthens it to tell an expedited retirement from a waited-out one).
     private let retirementGrace: Duration
+    static let outsideTurnsNotice =
+        "This conversation continued outside Percolator. The agent has those turns, but they aren't shown here."
+    static let outsideTurnsMissedNotice =
+        "This conversation continued outside Percolator. The agent was still working on a background task, so it doesn't have those turns."
     static let defaultControlTimeout: Duration = .seconds(10)
     /// How long a control request waits for the provider's answer (a handshake step may say otherwise).
     private let controlTimeout: Duration
@@ -503,6 +514,13 @@ actor AgentRunner {
         }
         guard generation == stopGeneration else {
             throw ProtocolError(code: .launchFailed, message: "The agent was stopped while \(name) was starting")
+        }
+        if hasOutsideTurns() {
+            // Never compacted: the program that added them may still be using the conversation.
+            guard kind != .idleCompaction else {
+                throw ProtocolError(code: .sessionBusy, message: "The conversation continued outside Percolator")
+            }
+            retireOutdated()
         }
         // Claimed before any await so a concurrent call can't start a second turn.
         inTurn = true
@@ -1115,6 +1133,8 @@ actor AgentRunner {
             throw ProtocolError(code: .launchFailed, message: "Couldn't start \(configuration.executable.path): \(error)")
         }
         self.process = process
+        outsideTurns = plan.outsideTurns
+        outsideTurnsUnreported = false
         processSettings = settings
         lastSettings = settings
         processCommands = []
@@ -1497,6 +1517,8 @@ extension AgentRunner {
     /// A turn the idle agent started on its own (#484): held like a prompted one (prompts queue, the idle timer waits, a
     /// crash is a crash), shown from its start only when a task ended before it; else quiet until its end decides.
     private func beginWokenTurn() {
+        // Its reply goes on from the old context, so a restart can no longer bring the outside turns back.
+        if hasOutsideTurns() { reportOutsideTurns(restarting: false) }
         inTurn = true
         wokenTurn = taskEndedSinceTurn ? .shown : .quiet
         promptPublished = true
@@ -1533,6 +1555,28 @@ extension AgentRunner {
     private func retireIfIdle(generation: Int) {
         guard !Task.isCancelled, generation == timerGeneration else { return }
         retireNowIfIdle()
+    }
+
+    /// Whether the running process's conversation went on elsewhere (#999) and the person doesn't know yet.
+    private func hasOutsideTurns() -> Bool {
+        if process != nil, outsideTurns?.sawOutsideTurns() == true { outsideTurnsUnreported = true }
+        return process != nil && outsideTurnsUnreported
+    }
+
+    /// Before a prompt: the process is retired, so the prompt launches one that resumes with those turns. One with a
+    /// running task stays, and the person is told it doesn't have them.
+    private func retireOutdated() {
+        let restarts = !tasks.hasRunning
+        reportOutsideTurns(restarting: restarts)
+        if restarts { retireNowIfIdle() }
+    }
+
+    private func reportOutsideTurns(restarting: Bool) {
+        outsideTurnsUnreported = false
+        hub.publish(.notice(AgentNotice(
+            level: restarting ? .info : .warning, text: restarting ? Self.outsideTurnsNotice : Self.outsideTurnsMissedNotice,
+            sentAt: now()
+        )), for: agentID)
     }
 
     /// Ends the process now unless a turn is running or starting. A running task is work the person asked for: the

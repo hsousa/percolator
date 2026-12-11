@@ -136,6 +136,15 @@ struct ClaudeProvider: AgentProvider {
         }
     }
 
+    /// `ClaudeOutsideTurns` on the transcript, or where a new conversation's will be.
+    func outsideTurnsWatch(_ conversationID: String, context: HistoryContext, searchAllFolders: Bool) -> (any OutsideTurnsWatch)? {
+        guard isValidConversationID(conversationID) else { return nil }
+        let found = ClaudeTranscripts.find(
+            sessionID: conversationID, workspace: context.workspace, environment: context.environment, searchAllFolders: searchAllFolders)
+        return ClaudeOutsideTurns(transcript: found ?? ClaudeTranscripts.expectedURL(
+            sessionID: conversationID, workspace: context.workspace, environment: context.environment))
+    }
+
     // MARK: Fork
 
     /// `ClaudeTranscriptFork` on the first source whose transcript (`ClaudeTranscripts.find`) holds the reply, written

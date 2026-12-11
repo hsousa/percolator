@@ -1,0 +1,1 @@
+INTERNAL: docs record that most simulator memory on macOS 27.2.x comes from a host dyld cache bug fixed in macOS 27.3. (#1362)

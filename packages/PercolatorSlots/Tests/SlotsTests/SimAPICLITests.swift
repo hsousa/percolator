@@ -7,8 +7,10 @@ import Testing
 /// `xcslot sim list|ensure|delete|expire|import --json` (ADR 0030, #1060) end to end over a fake `xcrun`. Like
 /// `SimEnsureCLITests`' fake: one fixed temp path (Gatekeeper), behaviour from `FAKE_SIM_DIR`: `simctl list …` prints
 /// `list.json` (fails while `list-fails` exists); `create` prints `new-udid`; `delete <u>` fails with the text of
-/// `delete-fails-<u>` when it exists (exit 3); `shutdown <u>` fails when `shutdown-fails` exists; `spawn …` prints
-/// `print-disabled`; every call is logged. Slimming reads and writes only the sandbox's `devices/` and `launchd/`.
+/// `delete-fails-<u>` when it exists (exit 3); `shutdown <u>` fails when `shutdown-fails` exists; `spawn … launchctl`:
+/// `enable` succeeds, `bootstrap system <path>` loads `<file name>` (marker `loaded-<name>`) unless
+/// `bootstrap-fails-<name>` exists, `print system/<label>` succeeds while loaded, anything else prints `print-disabled`;
+/// every call is logged. Slimming reads and writes only the sandbox's `devices/` and `launchd/`.
 @Suite(.timeLimit(.minutes(1))) struct SimAPICLITests {
     static let fakeXcrun: String = {
         let script = """
@@ -25,12 +27,24 @@ import Testing
               shutdown)
                 if [ -e "$FAKE_SIM_DIR/shutdown-fails" ]; then echo "shutdown exploded" >&2; exit 4; fi
                 exit 0 ;;
-              spawn) cat "$FAKE_SIM_DIR/print-disabled" ;;
+              spawn)
+                case "$5" in
+                  enable) exit 0 ;;
+                  bootstrap)
+                    label=$(basename "$7" .plist)
+                    if [ -e "$FAKE_SIM_DIR/bootstrap-fails-$label" ]; then exit 2; fi
+                    : > "$FAKE_SIM_DIR/loaded-$label"; exit 0 ;;
+                  print)
+                    label=${6#system/}
+                    if [ -e "$FAKE_SIM_DIR/loaded-$label" ]; then exit 0; fi
+                    exit 113 ;;
+                  *) cat "$FAKE_SIM_DIR/print-disabled" ;;
+                esac ;;
               *) exit 1 ;;
             esac
 
             """
-        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-xcrun-api-v1")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "xcslot-fake-xcrun-api-v2")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let path = dir.appending(path: "xcrun").path
         if (try? String(contentsOfFile: path, encoding: .utf8)) != script || !FileManager.default.isExecutableFile(atPath: path) {

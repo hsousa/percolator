@@ -39,6 +39,10 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
         var serviceDrift: [String: [String]] = [:]
         /// udids whose `sim services` answers an error.
         var servicesFailing: Set<String> = []
+        /// #1363: labels a booted device's change turns on that don't load live (they start at its next boot).
+        var notStartingLive: Set<String> = []
+        /// An xcslot older than #1363: no live start, `started`/`startsAtNextBoot` absent.
+        var startsNothingLive = false
     }
 
     let state = Mutex(State())
@@ -66,13 +70,21 @@ final class FakeSimRegistry: SimulatorRegistry, Sendable {
             return try? SlotsAPI.line(SlotsSimError(code: .failed, message: "simulator \(udid) is not registered"))
         }
         let slimmed = state.sims[index].servicesOff != nil
+        let before = state.sims[index].servicesOff ?? []
         if slimmed, let overrides { state.sims[index].servicesOff = SlotsSimServices.offList(overrides: overrides) }
         let sim = state.sims[index]
         // xcslot writes `disabled.plist` only into a device that is shut down.
         let live = state.liveState.map { $0(udid) } ?? sim.state
-        return try? SlotsAPI.line(SlotsSimServicesState(
+        var reply = SlotsSimServicesState(
             udid: udid, off: sim.servicesOff ?? [], isDefault: overrides?.isEmpty ?? false, slimmed: slimmed,
-            written: slimmed && live == "Shutdown", unknownLabels: state.serviceDrift[udid]))
+            written: slimmed && live == "Shutdown", unknownLabels: state.serviceDrift[udid])
+        // A booted device's change starts what it turns on, live (#1363).
+        if slimmed, overrides != nil, live == "Booted", !state.startsNothingLive {
+            let turnedOn = SlotsSimServices.disabledLabels(off: before).subtracting(SlotsSimServices.disabledLabels(off: sim.servicesOff ?? []))
+            reply.started = turnedOn.subtracting(state.notStartingLive).sorted()
+            reply.startsAtNextBoot = turnedOn.intersection(state.notStartingLive).sorted()
+        }
+        return try? SlotsAPI.line(reply)
     }
 
     func run(_ request: SimRegistryRequest, environment extra: [String: String]) async -> Data? {

@@ -22,6 +22,9 @@ public struct SimRegistry: Sendable {
         /// The resolved off ids of its services (`SlotsSimServices`, ADR 0045), set by `sim services`; nil = the built-in
         /// defaults. Only a private simulator is slimmed.
         public var servicesOff: [String]?
+        /// Table labels `sim services` turned on in the booted device with `launchctl enable` (#1363): launchd wrote `false`
+        /// for them into its `disabled.plist`, an entry ours to undo. Cleared by the next write while shut down.
+        public var servicesLive: [String]?
 
         public init(udid: String, worktree: String, registeredAt: Date, name: String? = nil, lastUsed: Date? = nil) {
             self.udid = udid
@@ -47,6 +50,7 @@ public struct SimRegistry: Sendable {
             var entry = Entry(udid: udid, worktree: worktree, registeredAt: now, name: name ?? existing?.name, lastUsed: now)
             entry.runtime = runtime ?? existing?.runtime
             entry.servicesOff = existing?.servicesOff
+            entry.servicesLive = existing?.servicesLive
             entries.append(entry)
         }
     }
@@ -83,6 +87,23 @@ public struct SimRegistry: Sendable {
         try mutate { entries in
             guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
             entries[index].servicesOff = off
+            found = true
+        }
+        return found
+    }
+
+    /// Adds `labels` to `udid`'s `servicesLive`; `nil` clears it. False when it isn't registered.
+    @discardableResult
+    public func setServicesLive(udid: String, adding labels: [String]?) throws -> Bool {
+        var found = false
+        try mutate { entries in
+            guard let index = entries.firstIndex(where: { $0.udid == udid }) else { return }
+            if let labels {
+                let live = Set(entries[index].servicesLive ?? []).union(labels)
+                entries[index].servicesLive = live.isEmpty ? nil : live.sorted()
+            } else {
+                entries[index].servicesLive = nil
+            }
             found = true
         }
         return found

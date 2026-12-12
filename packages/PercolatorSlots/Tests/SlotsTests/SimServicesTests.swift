@@ -359,6 +359,131 @@ import Testing
         #expect(SimServices.runtimeLabels(roots: [roots.dir.appending(path: "missing").path]) == nil)
     }
 
+    // MARK: live start (#1363)
+
+    /// `bootstrap` takes the host path into the runtime root (the path inside the simulator fails for a job with a
+    /// `UserName`); a `PostLogOutSync` agent never loads in one, not even at boot.
+    @Test func runtimeJobsKnowTheirPathInsideTheSimulatorAndWhetherTheyLoad() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let daemons = roots.dir.appending(path: "a/System/Library/LaunchDaemons")
+        let agents = roots.dir.appending(path: "a/System/Library/LaunchAgents")
+        try FileManager.default.createDirectory(at: daemons, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["Label": "com.apple.cloudd"], format: .xml, options: 0)
+            .write(to: daemons.appending(path: "cloudd-file.plist"))
+        try PropertyListSerialization.data(
+            fromPropertyList: ["Label": "com.apple.cloudd.sync", "LimitLoadToSessionType": "PostLogOutSync"], format: .binary, options: 0)
+            .write(to: agents.appending(path: "com.apple.cloudd.sync.plist"))
+        let root = roots.dir.appending(path: "a").path
+        let jobs = try #require(SimServices.runtimeJobs(roots: [root]))
+        #expect(jobs["com.apple.cloudd"] == SimServices.RuntimeJob(path: root + "/System/Library/LaunchDaemons/cloudd-file.plist", loads: true))
+        #expect(jobs["com.apple.cloudd.sync"]
+            == SimServices.RuntimeJob(path: root + "/System/Library/LaunchAgents/com.apple.cloudd.sync.plist", loads: false))
+    }
+
+    /// Fake `launchctl` inside a device: `loaded` answers `print`, `bootstrap` loads unless it fails, `enable` fails for
+    /// `enableFails`.
+    final class FakeLaunchctl: @unchecked Sendable {
+        var loaded: Set<String> = []
+        var bootstrapFails: Set<String> = []
+        var enableFails: Set<String> = []
+        var calls: [String] = []
+
+        func run(_ args: [String]) -> Bool {
+            calls.append(args.joined(separator: " "))
+            let target = args.last.map { $0.replacing("system/", with: "") } ?? ""
+            switch args.first {
+            case "print": return loaded.contains(target)
+            case "enable": return !enableFails.contains(target)
+            case "bootstrap":
+                let label = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+                guard !bootstrapFails.contains(label) else { return false }
+                loaded.insert(label)
+                return true
+            default: return false
+            }
+        }
+    }
+
+    @Test func startingLiveEnablesBootstrapsAndReportsWhatLoaded() {
+        let jobs: [String: SimServices.RuntimeJob] = [
+            "a.daemon": .init(path: "/System/Library/LaunchDaemons/a.daemon.plist", loads: true),
+            "b.daemon": .init(path: "/System/Library/LaunchDaemons/b.daemon.plist", loads: true),
+            "c.loaded": .init(path: "/System/Library/LaunchDaemons/c.loaded.plist", loads: true),
+            "d.refused": .init(path: "/System/Library/LaunchDaemons/d.refused.plist", loads: true),
+            "e.sync": .init(path: "/System/Library/LaunchAgents/e.sync.plist", loads: false),
+        ]
+        let launchctl = FakeLaunchctl()
+        launchctl.loaded = ["c.loaded"]
+        launchctl.bootstrapFails = ["b.daemon"]
+        launchctl.enableFails = ["d.refused"]
+        let result = SimServices.startLive(
+            labels: ["e.sync", "d.refused", "c.loaded", "b.daemon", "a.daemon", "z.missing"], jobs: jobs, launchctl: launchctl.run)
+        #expect(result.started == ["a.daemon", "c.loaded"])
+        #expect(result.startsAtNextBoot == ["b.daemon", "d.refused"])
+        // Every label launchd now has `false` for (its file entry is ours to undo); a missing job is never asked.
+        #expect(result.enabled == ["a.daemon", "b.daemon", "e.sync"])
+        #expect(launchctl.calls.contains("bootstrap system /System/Library/LaunchDaemons/a.daemon.plist"))
+        #expect(!launchctl.calls.contains { $0.contains("z.missing") || $0.contains("bootstrap system /System/Library/LaunchAgents/e.sync") })
+        #expect(!launchctl.calls.contains("enable system/c.loaded"))
+    }
+
+    /// Past its time budget nothing more starts live: the rest waits for the next boot (a change keeping every group on
+    /// would otherwise hold its request for minutes).
+    @Test func startingLiveStopsAtItsBudget() {
+        let jobs: [String: SimServices.RuntimeJob] = [
+            "a.daemon": .init(path: "/a.daemon.plist", loads: true), "b.daemon": .init(path: "/b.daemon.plist", loads: true),
+            "c.sync": .init(path: "/c.sync.plist", loads: false),
+        ]
+        let launchctl = FakeLaunchctl()
+        var asked = 0
+        let result = SimServices.startLive(labels: ["a.daemon", "b.daemon", "c.sync"], jobs: jobs, launchctl: launchctl.run) {
+            asked += 1
+            return asked > 1
+        }
+        #expect(result.started == ["a.daemon"] && result.startsAtNextBoot == ["b.daemon"] && result.enabled == ["a.daemon"])
+        #expect(!launchctl.calls.contains { $0.contains("b.daemon") || $0.contains("c.sync") })
+    }
+
+    /// `LimitLoadToSessionType` may be a list: a job limited to `PostLogOutSync` alone never loads.
+    @Test func aSessionTypeListOfOnlyPostLogOutSyncNeverLoads() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        let agents = roots.dir.appending(path: "a/System/Library/LaunchAgents")
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        for (label, sessions) in [("x.sync", ["PostLogOutSync"]), ("y.aqua", ["Aqua", "PostLogOutSync"])] {
+            try PropertyListSerialization.data(fromPropertyList: ["Label": label, "LimitLoadToSessionType": sessions], format: .xml, options: 0)
+                .write(to: agents.appending(path: "\(label).plist"))
+        }
+        let jobs = try #require(SimServices.runtimeJobs(roots: [roots.dir.appending(path: "a").path]))
+        #expect(jobs["x.sync"]?.loads == false && jobs["y.aqua"]?.loads == true)
+    }
+
+    /// launchd writes `false` for a label `launchctl enable` turned on: ours to set back, or to drop when kept.
+    @Test func aFalseLaunchdWroteForALabelWeStartedIsOurs() {
+        let existing: [String: Any] = ["com.apple.cloudd": false, "com.apple.bird": false, "com.apple.companionappd": false]
+        let off = SimServices.merged(existing, disabling: ["com.apple.cloudd", "com.apple.bird"], live: ["com.apple.cloudd"])
+        #expect(off["com.apple.cloudd"] as? Bool == true)
+        // Not one we started: never ours.
+        #expect(off["com.apple.bird"] as? Bool == false && off["com.apple.companionappd"] as? Bool == false)
+        let kept = SimServices.merged(existing, disabling: [], live: ["com.apple.cloudd", "com.apple.companionappd"])
+        #expect(kept["com.apple.cloudd"] == nil)
+        // Outside the table: never ours.
+        #expect(kept["com.apple.companionappd"] as? Bool == false)
+    }
+
+    @Test func aWriteWhileShutDownUndoesTheLiveStartsFalse() throws {
+        let roots = try Roots()
+        defer { roots.remove() }
+        try roots.setState(1)
+        try FileManager.default.createDirectory(at: roots.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["com.apple.cloudd": false], format: .xml, options: 0).write(to: roots.file)
+        #expect(SimServices.write(udid: Roots.udid, off: SlotsSimServices.defaultOff, live: ["com.apple.cloudd"], paths: roots.paths) == .written)
+        #expect(try roots.read()["com.apple.cloudd"] as? Bool == true)
+        #expect(SimServices.matches(udid: Roots.udid, off: SlotsSimServices.defaultOff, live: ["com.apple.cloudd"], paths: roots.paths))
+    }
+
     // MARK: registry
 
     @Test func anOlderEntryWithoutTheFieldReadsAsTheDefaults() throws {

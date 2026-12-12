@@ -63,14 +63,16 @@ public enum SimServices {
 
     /// `existing` with the table's labels set for `disabled`: each table label in it set `true` (unless an entry already
     /// says `false`: not ours, kept), each other table label we set `true` earlier removed; a retired label we set `true` removed; labels outside the table
-    /// untouched.
-    public static func merged(_ existing: [String: Any], disabling disabled: Set<String>) -> [String: Any] {
+    /// untouched. A table label in `live` (#1363: `sim services` ran `launchctl enable`, launchd wrote `false`) is ours either
+    /// way: `true` when disabled, else removed.
+    public static func merged(_ existing: [String: Any], disabling disabled: Set<String>, live: Set<String> = []) -> [String: Any] {
         var result = existing
         for label in SlotsSimServices.allLabels {
             let current = existing[label] as? Bool
+            let ours = current == true || live.contains(label)
             if disabled.contains(label) {
-                if current != false { result[label] = true }
-            } else if current == true {
+                if current != false || ours { result[label] = true }
+            } else if ours, current != nil {
                 result[label] = nil
             }
         }
@@ -98,7 +100,7 @@ public enum SimServices {
 
     /// Merges `off` into a shut-down device's `disabled.plist` (temp file + rename, the folder created 0700 when missing).
     /// The folder must be ours: a symlink or another user's folder is refused.
-    public static func write(udid: String, off: [String], paths: Paths) -> WriteOutcome {
+    public static func write(udid: String, off: [String], live: Set<String> = [], paths: Paths) -> WriteOutcome {
         // Not a udid (never a path): no state either.
         guard deviceState(udid: udid, paths: paths) == .shutdown else { return .notShutDown }
         let file = paths.disabledPlist(udid: udid)
@@ -112,7 +114,7 @@ public enum SimServices {
         }
         guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return .failed("\(folder.path) is not our folder") }
         let existing = entries(at: file)
-        let result = merged(existing ?? [:], disabling: SlotsSimServices.disabledLabels(off: off))
+        let result = merged(existing ?? [:], disabling: SlotsSimServices.disabledLabels(off: off), live: live)
         if let existing, NSDictionary(dictionary: existing).isEqual(to: result) { return .unchanged }
         if existing == nil, result.isEmpty { return .unchanged }
         do {
@@ -125,9 +127,10 @@ public enum SimServices {
     }
 
     /// The device's file already says `off` (a merge would change nothing).
-    public static func matches(udid: String, off: [String], paths: Paths) -> Bool {
+    public static func matches(udid: String, off: [String], live: Set<String> = [], paths: Paths) -> Bool {
         guard isUDID(udid), let existing = entries(at: paths.disabledPlist(udid: udid)) else { return off.isEmpty }
-        return NSDictionary(dictionary: existing).isEqual(to: merged(existing, disabling: SlotsSimServices.disabledLabels(off: off)))
+        return NSDictionary(dictionary: existing).isEqual(
+            to: merged(existing, disabling: SlotsSimServices.disabledLabels(off: off), live: live))
     }
 
     // MARK: drift
@@ -135,21 +138,94 @@ public enum SimServices {
     /// The launchd labels a runtime has jobs for: `System/Library/{LaunchDaemons,LaunchAgents,LaunchAngels}/*.plist`
     /// `Label`s under each of its roots (one runtime identifier may have several builds). nil = no root readable.
     public static func runtimeLabels(roots: [String]) -> Set<String>? {
-        var labels: Set<String> = [], read = false
+        runtimeJobs(roots: roots).map { Set($0.keys) }
+    }
+
+    /// A runtime's launchd job, as `launchctl bootstrap` inside a booted device takes it.
+    public struct RuntimeJob: Sendable, Equatable {
+        /// Its plist's host path (`<runtime root>/System/Library/<kind>/<file>`): `bootstrap` inside the device refuses the
+        /// path seen from inside the simulator for a job with a `UserName` ("No such file or directory").
+        public var path: String
+        /// False for a job limited to a `PostLogOutSync` session: it never loads in a simulator, not even at boot.
+        public var loads: Bool
+
+        public init(path: String, loads: Bool) {
+            self.path = path
+            self.loads = loads
+        }
+    }
+
+    /// `runtimeLabels`' jobs by label (the first root listing one wins). nil = no root readable.
+    public static func runtimeJobs(roots: [String]) -> [String: RuntimeJob]? {
+        var jobs: [String: RuntimeJob] = [:], read = false
         for root in roots {
             for kind in ["LaunchDaemons", "LaunchAgents", "LaunchAngels"] {
                 let folder = URL(fileURLWithPath: root).appending(path: "System/Library/\(kind)")
                 guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { continue }
                 read = true
-                for name in names where name.hasSuffix(".plist") {
+                for name in names.sorted() where name.hasSuffix(".plist") {
                     guard let data = StoreFiles.read(folder.appending(path: name), limit: maxPlistBytes),
                           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                          let label = plist["Label"] as? String else { continue }
-                    labels.insert(label)
+                          let label = plist["Label"] as? String, jobs[label] == nil else { continue }
+                    // A string or a list: a job limited to `PostLogOutSync` alone never loads in a simulator.
+                    let raw = plist["LimitLoadToSessionType"]
+                    let sessions = (raw as? [String]) ?? (raw as? String).map { [$0] } ?? []
+                    let loads = sessions.isEmpty || sessions.contains { $0 != "PostLogOutSync" }
+                    jobs[label] = RuntimeJob(path: folder.appending(path: name).path, loads: loads)
                 }
             }
         }
-        return read ? labels : nil
+        return read ? jobs : nil
+    }
+
+    // MARK: live start (#1363)
+
+    /// What `startLive` did, each list sorted.
+    public struct LiveStart: Sendable, Equatable {
+        /// Loaded in launchd now (already, or by the bootstrap).
+        public var started: [String] = []
+        /// Not loaded now: they start at the next boot.
+        public var startsAtNextBoot: [String] = []
+        /// Turned on by `launchctl enable`: launchd wrote `false` for each into the device's `disabled.plist`.
+        public var enabled: [String] = []
+
+        public init() {}
+    }
+
+    /// Starts `labels` in a booted device without a reboot: `launchctl enable system/<label>` (launchd refuses to load a
+    /// disabled job, even with `load -F`), then `bootstrap system <path>` unless `print` finds it loaded. A job the
+    /// runtime lacks is skipped (drift reports it); one that never loads in a simulator is only enabled and listed in
+    /// neither. `launchctl` runs `simctl spawn <udid> launchctl <args>`: true on exit 0. Once `timeUp`, the rest isn't
+    /// tried: it starts at the next boot.
+    public static func startLive(
+        labels: [String], jobs: [String: RuntimeJob], launchctl: ([String]) -> Bool, timeUp: () -> Bool = { false }
+    ) -> LiveStart {
+        var result = LiveStart()
+        for label in Set(labels).sorted() {
+            guard let job = jobs[label] else { continue }
+            if timeUp() {
+                if job.loads { result.startsAtNextBoot.append(label) }
+                continue
+            }
+            if job.loads, launchctl(["print", "system/\(label)"]) {
+                result.started.append(label)
+                continue
+            }
+            guard launchctl(["enable", "system/\(label)"]) else {
+                if job.loads { result.startsAtNextBoot.append(label) }
+                continue
+            }
+            result.enabled.append(label)
+            guard job.loads else { continue }
+            // `bootstrap` fails for a job launchd loaded meanwhile: `print` decides.
+            _ = launchctl(["bootstrap", "system", job.path])
+            if launchctl(["print", "system/\(label)"]) {
+                result.started.append(label)
+            } else {
+                result.startsAtNextBoot.append(label)
+            }
+        }
+        return result
     }
 
     /// Table labels `labels` lacks, sorted.

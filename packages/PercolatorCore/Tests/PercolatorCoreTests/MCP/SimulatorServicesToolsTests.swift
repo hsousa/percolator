@@ -39,6 +39,32 @@ import Testing
         await harness.finish()
     }
 
+    /// #1363: a booted device says what started now and what waits for its next boot; partial starts are never hidden.
+    @Test func aBootedDeviceSaysWhatStartedNowAndWhatWaits() {
+        var state = Self.state
+        state.devices = [
+            .init(udid: "AAAA-1", name: "ptr-p-a", booted: true, rebootPending: false, started: ["com.apple.cloudd"], startsAtNextBoot: []),
+            .init(udid: "BBBB-2", name: "ptr-p-b", booted: true, rebootPending: true, started: ["com.apple.cloudd"],
+                  startsAtNextBoot: ["com.apple.bird"]),
+            .init(udid: "CCCC-3", name: "ptr-p-c", booted: true, rebootPending: false, started: [], startsAtNextBoot: []),
+            .init(udid: "DDDD-4", name: "ptr-p-d", booted: true, rebootPending: true, started: ["com.apple.cloudd"], startsAtNextBoot: []),
+        ]
+        let lines = SimulatorFormat.services(state).split(separator: "\n").suffix(4).map(String.init)
+        #expect(lines == [
+            "AAAA-1 ptr-p-a: booted: started now without a reboot: com.apple.cloudd",
+            "BBBB-2 ptr-p-b: booted: started now without a reboot: com.apple.cloudd; not started now: com.apple.bird "
+                + "(starts when it reboots, as soon as nothing uses it (no test, hold or stream)); any services turned off stop then too",
+            "CCCC-3 ptr-p-c: booted with this set",
+            "DDDD-4 ptr-p-d: booted: started now without a reboot: com.apple.cloudd; the services turned off stop when it reboots, "
+                + "as soon as nothing uses it (no test, hold or stream)",
+        ])
+        // A reboot for services that didn't start also stops what was turned off: never hidden.
+        state.devices = [.init(udid: "EEEE-5", name: "ptr-p-e", booted: true, rebootPending: true, started: [], startsAtNextBoot: ["com.apple.bird"])]
+        #expect(SimulatorFormat.services(state).hasSuffix(
+            "EEEE-5 ptr-p-e: booted: not started now: com.apple.bird (starts when it reboots, as soon as nothing uses it (no test, hold or stream)); "
+                + "any services turned off stop then too"))
+    }
+
     @Test func withoutArgumentsItReadsAndListsEveryServiceAndDevice() async {
         let context = FakeToolContext()
         var read = Self.state

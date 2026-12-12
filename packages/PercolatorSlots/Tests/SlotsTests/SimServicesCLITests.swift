@@ -222,6 +222,129 @@ struct SimServicesCLITests {
         #expect(services.state?.unknownLabels == ["com.apple.bird", "com.apple.tvremoted"])
     }
 
+    // MARK: live start (#1363)
+
+    /// A runtime with the CloudKit subgroup's jobs: its daemons load, its `.sync` agents only in a `PostLogOutSync` session.
+    static func cloudKitRuntime() throws -> URL {
+        let runtime = try CLISandbox().dir.appending(path: "runtime")
+        let library = runtime.appending(path: "System/Library")
+        for kind in ["LaunchDaemons", "LaunchAgents"] {
+            try FileManager.default.createDirectory(at: library.appending(path: kind), withIntermediateDirectories: true)
+        }
+        for label in ["com.apple.cloudd", "com.apple.ckdiscretionaryd", "com.apple.cksharingmanagementd", "com.apple.syncdefaultsd"] {
+            try PropertyListSerialization.data(fromPropertyList: ["Label": label], format: .xml, options: 0)
+                .write(to: library.appending(path: "LaunchDaemons/\(label).plist"))
+        }
+        for label in ["com.apple.cloudd.sync", "com.apple.ckdiscretionaryd.sync", "com.apple.syncdefaultsd.sync"] {
+            try PropertyListSerialization.data(
+                fromPropertyList: ["Label": label, "LimitLoadToSessionType": "PostLogOutSync"], format: .xml, options: 0)
+                .write(to: library.appending(path: "LaunchAgents/\(label).plist"))
+        }
+        return runtime
+    }
+
+    @Test func keepingAGroupOnABootedDeviceStartsItsJobsAndReportsTheRest() async throws {
+        let runtime = try Self.cloudKitRuntime()
+        let fixture = try Fixture(runtimeRoot: runtime.path)
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        try fixture.setState(Self.udid, 3)
+        try fixture.api.touch("bootstrap-fails-com.apple.cksharingmanagementd")
+        let kept = try await fixture.services(Self.udid, ["--keep", "icloud.cloudkit"])
+        let state = try #require(kept.state)
+        #expect(kept.status == 0 && !state.written)
+        #expect(state.started == ["com.apple.ckdiscretionaryd", "com.apple.cloudd", "com.apple.syncdefaultsd"])
+        #expect(state.startsAtNextBoot == ["com.apple.cksharingmanagementd"])
+        let calls = fixture.api.calls
+        #expect(calls.contains("simctl spawn \(Self.udid) launchctl enable system/com.apple.cloudd"))
+        #expect(calls.contains("simctl spawn \(Self.udid) launchctl bootstrap system \(runtime.path)/System/Library/LaunchDaemons/com.apple.cloudd.plist"))
+        #expect(calls.contains("simctl spawn \(Self.udid) launchctl enable system/com.apple.cloudd.sync"))
+        #expect(!calls.contains { $0.contains("System/Library/LaunchAgents") }, "a PostLogOutSync agent never loads")
+        // Every label `enable` turned on: launchd wrote `false` for it, which is ours to undo.
+        let live = try #require(try fixture.api.registry.entries().first?.servicesLive)
+        #expect(Set(live) == SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
+            .subtracting(SlotsSimServices.disabledLabels(off: state.off)))
+
+        // launchd's own write while booted, then off again while shut down: our write sets them back.
+        let enabled = Dictionary(uniqueKeysWithValues: live.map { ($0, false) })
+        var file = try #require(fixture.disabled(Self.udid))
+        file.merge(enabled) { $1 }
+        try PropertyListSerialization.data(fromPropertyList: file, format: .xml, options: 0)
+            .write(to: fixture.paths.disabledPlist(udid: Self.udid))
+        try fixture.setState(Self.udid, 1)
+        let off = try await fixture.services(Self.udid, ["--defaults"])
+        #expect(off.state?.written == true && off.state?.started == nil)
+        #expect(try #require(fixture.disabled(Self.udid))["com.apple.cloudd"] == true)
+        #expect(try fixture.api.registry.entries().first?.servicesLive == nil)
+    }
+
+    /// An ensure of a shut-down device sets launchd's `false` for a label started live back, and forgets the record.
+    @Test func anEnsureUndoesALiveStartTheListTurnedOffAgain() async throws {
+        let fixture = try Fixture()
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        try fixture.api.registry.setServicesLive(udid: Self.udid, adding: ["com.apple.cloudd"])
+        var file = try #require(fixture.disabled(Self.udid))
+        file["com.apple.cloudd"] = false
+        try PropertyListSerialization.data(fromPropertyList: file, format: .xml, options: 0)
+            .write(to: fixture.paths.disabledPlist(udid: Self.udid))
+        try fixture.api.setDevices([(Self.udid, "ptr-wt-iPhone 17", "Shutdown")])
+        _ = try await fixture.ensurePrivate()
+        #expect(fixture.disabled(Self.udid)?["com.apple.cloudd"] == true)
+        #expect(try fixture.api.registry.entries().first?.servicesLive == nil)
+    }
+
+    /// Booted: launchd's `false` for a label started live counts as in place only while the list keeps it on.
+    @Test func aBootedDeviceIsSlimmedOnlyWhileItsLiveStartsAreKept() async throws {
+        let fixture = try Fixture(runtimeRoot: try Self.cloudKitRuntime().path)
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        try fixture.setState(Self.udid, 3)
+        _ = try await fixture.services(Self.udid, ["--keep", "icloud.cloudkit"])
+        // What launchd's `enable` writes for each label it turned on.
+        var file = try #require(fixture.disabled(Self.udid))
+        let live = try #require(try fixture.api.registry.entries().first?.servicesLive)
+        #expect(!live.isEmpty)
+        for label in live { file[label] = false }
+        try PropertyListSerialization.data(fromPropertyList: file, format: .xml, options: 0)
+            .write(to: fixture.paths.disabledPlist(udid: Self.udid))
+        #expect(try await fixture.ensurePrivate().job.stderr.contains("simulator slimmed:"))
+        _ = try await fixture.services(Self.udid, ["--defaults"])
+        #expect(!(try await fixture.ensurePrivate().job.stderr.contains("simulator slimmed:")))
+    }
+
+    @Test func aChangeThatOnlyTurnsServicesOffStartsNothing() async throws {
+        let fixture = try Fixture(runtimeRoot: try Self.cloudKitRuntime().path)
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        try fixture.setState(Self.udid, 3)
+        let off = try await fixture.services(Self.udid, ["--off", "storekit"])
+        #expect(off.state?.started == [] && off.state?.startsAtNextBoot == [])
+        #expect(!fixture.api.calls.contains { $0.contains("launchctl enable") || $0.contains("launchctl bootstrap") })
+        #expect(try fixture.api.registry.entries().first?.servicesLive == nil)
+    }
+
+    /// No runtime root to find the jobs in: every label turned on waits for the next boot.
+    @Test func aBootedDeviceWhoseRuntimeCannotBeReadStartsAtItsNextBoot() async throws {
+        let fixture = try Fixture()
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        try fixture.setState(Self.udid, 3)
+        let kept = try await fixture.services(Self.udid, ["--keep", "icloud.drive"])
+        #expect(kept.state?.started == [])
+        #expect(kept.state?.startsAtNextBoot == ["com.apple.bird", "com.apple.cloudd"])
+        #expect(!fixture.api.calls.contains { $0.contains("launchctl") })
+    }
+
+    @Test func aShutDownDeviceStartsNothingLive() async throws {
+        let fixture = try Fixture(runtimeRoot: try Self.cloudKitRuntime().path)
+        try fixture.setState(Self.udid, 1)
+        _ = try await fixture.ensurePrivate()
+        let kept = try await fixture.services(Self.udid, ["--keep", "icloud.cloudkit"])
+        #expect(kept.state?.written == true && kept.state?.started == nil && kept.state?.startsAtNextBoot == nil)
+        #expect(!fixture.api.calls.contains { $0.contains("launchctl") })
+    }
+
     /// `sim services` on a runtime nobody checked lists the runtimes itself.
     @Test func servicesChecksAnUncheckedRuntime() async throws {
         let fixture = try Fixture()

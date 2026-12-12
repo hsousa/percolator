@@ -54,7 +54,11 @@ extension RequestHandler {
         return SimulatorServicesState(
             services: after.services(drift: devices.lazy.compactMap(\.unknownLabels).first),
             suggestions: suggestions,
-            devices: devices.map { SimulatorServicesState.Device(udid: $0.udid, name: $0.name, booted: $0.booted, rebootPending: $0.rebootPending) },
+            devices: devices.map {
+                SimulatorServicesState.Device(
+                    udid: $0.udid, name: $0.name, booted: $0.booted, rebootPending: $0.rebootPending, started: $0.started,
+                    startsAtNextBoot: $0.startsAtNextBoot)
+            },
             changed: SimulatorServiceSettings.changed(from: before.off, to: off), written: written)
     }
 

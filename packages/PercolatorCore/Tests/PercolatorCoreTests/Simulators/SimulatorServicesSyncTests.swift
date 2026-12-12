@@ -18,6 +18,8 @@ private final class BootSimctl: SimctlRunning, Sendable {
     var boots: [String] { commands.filter { $0.first == "boot" }.map { $0[1] } }
     func isBooted(_ udid: String) -> Bool { state.withLock { $0.booted.contains(udid) } }
     func shutDown(_ udid: String) { _ = state.withLock { $0.booted.remove(udid) } }
+    /// A boot nobody here ran (a test run booting it).
+    func bootOutside(_ udid: String) { _ = state.withLock { $0.booted.insert(udid) } }
 
     func run(_ arguments: [String]) async throws -> Data {
         state.withLock { $0.commands.append(arguments) }
@@ -221,7 +223,7 @@ private final class Checkouts: Sendable {
 
     @Test func aBootedDeviceRebootsOnlyOnceNothingUsesIt() async throws {
         try await Self.run(booted: [deviceA]) { rig in
-            rig.set(["icloud": true])
+            rig.set(["storekit": false])
             let devices = await rig.sync.sync(worktree: rig.worktree)
             #expect(devices.first?.booted == true)
             #expect(devices.first?.rebootPending == true)
@@ -244,6 +246,77 @@ private final class Checkouts: Sendable {
             // Once only.
             await rig.look([rig.device(deviceA, reason: .idle)])
             #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// #1363: a change that only turns services on starts them in the booted device: no reboot, even once it's free.
+    @Test func turningServicesOnInABootedDeviceStartsThemWithoutAReboot() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud.cloudkit": true])
+            let devices = await rig.sync.sync(worktree: rig.worktree)
+            let device = try #require(devices.first)
+            #expect(device.booted && !device.rebootPending)
+            #expect(device.started?.contains("com.apple.cloudd") == true && device.startsAtNextBoot == [])
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots.isEmpty && rig.simctl.isBooted(deviceA))
+        }
+    }
+
+    /// The config watcher's push may apply the change first: the request's own sync still reports what it started, once.
+    @Test func aStartTheWatcherPushedIsReportedByTheNextSync() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud.cloudkit": true])
+            await rig.sync.syncAll()
+            let device = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(device.started?.contains("com.apple.cloudd") == true && device.startsAtNextBoot == [] && !device.rebootPending)
+            let again = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(again.started == nil && again.startsAtNextBoot == nil)
+        }
+    }
+
+    /// Listed shut down, booted by the time xcslot sets its list: xcslot's live start says it's booted, so what didn't start
+    /// still reboots when free.
+    @Test func aDeviceThatBootsBeforeThePushIsTreatedAsBooted() async throws {
+        try await Self.run { rig in
+            rig.sims.update { $0.notStartingLive = ["com.apple.cloudd"] }
+            let simctl = rig.simctl
+            rig.sims.update { $0.onRequest = { if case .services = $0 { simctl.bootOutside(deviceA) } } }
+            rig.set(["icloud.cloudkit": true])
+            let device = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(device.booted && device.rebootPending && device.startsAtNextBoot == ["com.apple.cloudd"])
+        }
+    }
+
+    /// Partial: what didn't load is reported and the device reboots once nothing uses it.
+    @Test func aPartialStartIsReportedAndRebootsWhenFree() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.sims.update { $0.notStartingLive = ["com.apple.cksharingmanagementd"] }
+            rig.set(["icloud.cloudkit": true])
+            let device = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(device.startsAtNextBoot == ["com.apple.cksharingmanagementd"] && device.rebootPending)
+            await rig.look([rig.device(deviceA, reason: .test)])
+            #expect(rig.simctl.boots.isEmpty, "never while in use")
+            await rig.look([rig.device(deviceA, reason: .idle)])
+            #expect(rig.simctl.boots == [deviceA])
+        }
+    }
+
+    /// On and off in one change: what went off still needs the reboot (never `bootout` live).
+    @Test func aChangeThatAlsoTurnsSomethingOffStillReboots() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.set(["icloud.cloudkit": true, "storekit": false])
+            let device = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(device.started?.isEmpty == false && device.rebootPending)
+        }
+    }
+
+    /// An xcslot from before #1363 says nothing about live starts: the reboot as before.
+    @Test func anOlderXcslotStillReboots() async throws {
+        try await Self.run(booted: [deviceA]) { rig in
+            rig.sims.update { $0.startsNothingLive = true }
+            rig.set(["icloud.cloudkit": true])
+            let device = try #require(await rig.sync.sync(worktree: rig.worktree).first)
+            #expect(device.started == nil && device.rebootPending)
         }
     }
 
@@ -274,7 +347,7 @@ private final class Checkouts: Sendable {
     /// xcslot failing to write the file after the power-off still boots the device again (never left down).
     @Test func aFailedWriteAfterThePowerOffStillBootsItAgain() async throws {
         try await Self.run(booted: [deviceA]) { rig in
-            rig.set(["icloud": true])
+            rig.set(["storekit": false])
             _ = await rig.sync.sync(worktree: rig.worktree)
             rig.sims.update { $0.servicesFailing = [deviceA] }
             await rig.look([rig.device(deviceA, reason: .idle)])
@@ -295,7 +368,7 @@ private final class Checkouts: Sendable {
 
     @Test func aDeviceThatWentDownNeedsNoReboot() async throws {
         try await Self.run(booted: [deviceA]) { rig in
-            rig.set(["icloud": true])
+            rig.set(["storekit": false])
             await rig.sync.sync(worktree: rig.worktree)
             #expect(await rig.reboots.isPending(deviceA))
             // Not in the inventory's list: shut down meanwhile; its next boot applies the set.

@@ -30,6 +30,7 @@ extension SimAPI {
     /// slimmed.
     public static func services(_ request: ServicesRequest, context: Context) -> Result<SlotsSimServicesState, SlotsSimError> {
         let sims = context.store.sims
+        let before = ((try? sims.entries()) ?? []).first(where: { $0.udid == request.udid }).map(SimServices.off)
         do {
             switch request.change {
             case .none: break
@@ -53,17 +54,56 @@ extension SimAPI {
             udid: entry.udid, off: off, isDefault: entry.servicesOff == nil, slimmed: slimmed,
             unknownLabels: entry.runtime.flatMap { sims.serviceDrift()[$0] })
         guard slimmed else { return .success(state) }
-        switch SimServices.write(udid: entry.udid, off: off, paths: context.servicePaths) {
+        let outcome = SimServices.write(udid: entry.udid, off: off, live: Set(entry.servicesLive ?? []), paths: context.servicePaths)
+        switch outcome {
         case .failed(let message):
             // The list is stored either way: the next ensure writes it.
             return .failure(SlotsSimError(code: .failed, message: "off-list stored; disabled.plist not written (\(message))"))
-        case .written: state.written = true
-        case .unchanged, .notShutDown: break
+        case .written, .unchanged:
+            state.written = outcome == .written
+            // The file says the list now: launchd's `false` entries are gone or match it.
+            if entry.servicesLive != nil { _ = try? sims.setServicesLive(udid: entry.udid, adding: nil) }
+        case .notShutDown:
+            if request.change != .none, let before,
+               SimServices.deviceState(udid: entry.udid, paths: context.servicePaths) == .booted {
+                let turnedOn = SlotsSimServices.disabledLabels(off: before).subtracting(SlotsSimServices.disabledLabels(off: off))
+                let live = startLive(udid: entry.udid, labels: turnedOn, runtime: entry.runtime, context: context)
+                state.started = live.started
+                state.startsAtNextBoot = live.startsAtNextBoot
+            }
         }
         if request.check, SimServices.deviceState(udid: entry.udid, paths: context.servicePaths) == .booted {
             state.notApplied = notApplied(udid: entry.udid, off: off, context: context)
         }
         return .success(state)
+    }
+
+    /// How long a `sim services` call spends starting jobs live; the rest waits for the reboot (#1363).
+    static let liveStartBudget = Duration.seconds(20)
+
+    /// Starts `labels` in booted `udid` now (#1363, `SimServices.startLive`) and records the ones it enabled. Its runtime's
+    /// jobs unreadable = all of them start at the next boot.
+    static func startLive(udid: String, labels: Set<String>, runtime: String?, context: Context) -> SimServices.LiveStart {
+        var result = SimServices.LiveStart()
+        guard !labels.isEmpty else { return result }
+        var jobs: [String: SimServices.RuntimeJob]?
+        if let runtime {
+            let listed = SimProcess.run(context.xcrun, ["simctl", "list", "runtimes", "-j"], timeout: context.simctlTimeout)
+            if listed.status == 0, let catalog = try? SimCatalog.parse(listed.stdout) {
+                jobs = SimServices.runtimeJobs(roots: catalog.runtimes.filter { $0.identifier == runtime }.compactMap(\.root))
+            }
+        }
+        guard let jobs else {
+            result.startsAtNextBoot = labels.sorted()
+            return result
+        }
+        let clock = ContinuousClock(), deadline = clock.now + liveStartBudget
+        result = SimServices.startLive(labels: Array(labels), jobs: jobs, launchctl: { args in
+            SimProcess.run(context.xcrun, ["simctl", "spawn", udid, "launchctl"] + args, timeout: context.simctlTimeout).status == 0
+        }, timeUp: { clock.now >= deadline })
+        // A failed record leaves launchd's `false` for these: turning them off later stays undone until a write that knows.
+        if !result.enabled.isEmpty { _ = try? context.store.sims.setServicesLive(udid: udid, adding: result.enabled) }
+        return result
     }
 
     private static func notRegistered(_ udid: String) -> SlotsSimError {
@@ -106,8 +146,12 @@ extension SimAPI {
         guard let entry = ((try? context.store.sims.entries()) ?? []).first(where: { $0.udid == udid }),
               isPrivate(entry, prefix: context.defaultPrefix), let name = entry.name else { return nil }
         let off = SimServices.off(entry)
-        let outcome = SimServices.write(udid: udid, off: off, paths: context.servicePaths)
+        let live = Set(entry.servicesLive ?? [])
+        let outcome = SimServices.write(udid: udid, off: off, live: live, paths: context.servicePaths)
         if case .failed(let message) = outcome { note("could not slim \(name) (\(message))") }
+        if !live.isEmpty, outcome == .written || outcome == .unchanged {
+            _ = try? context.store.sims.setServicesLive(udid: udid, adding: nil)
+        }
         // Only with a list in hand: an isolated run's registry hit asks `simctl` nothing.
         if let catalog, let runtime = entry.runtime ?? catalog.devices.first(where: { $0.udid == udid })?.runtime {
             checkDrift(runtime: runtime, catalog: catalog, context: context, note: note)
@@ -115,7 +159,9 @@ extension SimAPI {
         var prepared = PreparedServices(udid: udid, name: name, off: off, wasShutDown: outcome == .written || outcome == .unchanged)
         if case .failed = outcome { prepared.failed = true }
         if outcome == .notShutDown, SimServices.deviceState(udid: udid, paths: context.servicePaths) == .booted {
-            prepared.bootedAsWritten = SimServices.matches(udid: udid, off: off, paths: context.servicePaths)
+            // A live start's `false` is in place while the list keeps the label on, not once it turns it off.
+            let turnedOffAgain = live.intersection(SlotsSimServices.disabledLabels(off: off))
+            prepared.bootedAsWritten = SimServices.matches(udid: udid, off: off, live: turnedOffAgain, paths: context.servicePaths)
         }
         return prepared
     }

@@ -51,12 +51,12 @@ public enum SimulatorServicesPresentation {
     public static let hostFooter = String(
         localized: """
         Private simulators run without the services turned off here, which saves memory. These are the defaults for every \
-        project without its own setting. A booted simulator restarts with a change once nothing uses it.
+        project without its own setting. A booted simulator starts the services turned on right away and restarts for the rest once nothing uses it.
         """)
     public static let projectFooter = String(
         localized: """
         Saved in .percolator.json in the project folder, for its simulators. Commit it so other checkouts and everyone \
-        working on the project get the same set. A booted simulator restarts with a change once nothing uses it.
+        working on the project get the same set. A booted simulator starts the services turned on right away and restarts for the rest once nothing uses it.
         """)
     public static let resetToBuiltIn = String(localized: "Reset to Default")
     public static let resetToHost = String(localized: "Use Host Default")
@@ -135,11 +135,21 @@ public enum SimulatorServicesPresentation {
         return change
     }
 
-    /// After a change: which booted simulators restart once free, or when it applies.
+    /// After a change: which booted simulators restart once free, which started it now, or when it applies.
     public static func projectApplies(_ state: SimulatorServicesState) -> String? {
         let pending = state.devices.filter(\.rebootPending).map(\.name)
         guard !state.changed.isEmpty || !pending.isEmpty else { return nil }
-        if pending.isEmpty { return String(localized: "Applies the next time this project's simulators boot.") }
+        if pending.isEmpty {
+            // Turned on in a booted simulator: started right away (#1363).
+            let started = state.devices.filter { $0.booted && !($0.started ?? []).isEmpty }.map(\.name)
+            if !started.isEmpty {
+                let names = ListFormatter.localizedString(byJoining: started)
+                return state.devices.contains(where: { !$0.booted })
+                    ? String(localized: "Started now on \(names). Applies to the others the next time they boot.")
+                    : String(localized: "Started now on \(names).")
+            }
+            return String(localized: "Applies the next time this project's simulators boot.")
+        }
         let names = ListFormatter.localizedString(byJoining: pending)
         return pending.count == 1
             ? String(localized: "\(names) restarts with the change once nothing uses it.")

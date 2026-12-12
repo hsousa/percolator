@@ -87,10 +87,12 @@ private struct BootedB2Simctl: SimctlRunning {
             #expect(kept.changed == ["icloud", "icloud.cloudkit", "icloud.drive", "icloud.keychain"])
             let icloud = try #require(kept.services.first { $0.id == "icloud" })
             #expect(icloud.running && icloud.source == .shared)
-            // Pushed to the registry entry; booted, so it reboots once free.
+            // Pushed to the registry entry; booted and only turned on, so started now without a reboot (#1363).
             #expect(rig.b2?.servicesOff?.contains("icloud") == false)
-            #expect(kept.devices == [SimulatorServicesState.Device(udid: "B2", name: "ptr-p-b2", booted: true, rebootPending: true)])
-            #expect(await rig.daemon.simulatorServices.reboots.isPending("B2"))
+            let device = try #require(kept.devices.first)
+            #expect(kept.devices.count == 1 && device.udid == "B2" && device.booted && !device.rebootPending)
+            #expect(device.started?.contains("com.apple.cloudd") == true && device.startsAtNextBoot == [])
+            #expect(await !rig.daemon.simulatorServices.reboots.isPending("B2"))
             // `simulator.list` shows the session's device with its off-list.
             guard case .simulators(let devices) = try await rig.client.request(.simulatorList(SessionTarget(sessionID: rig.session))) else {
                 Issue.record("no simulator list")
@@ -103,6 +105,9 @@ private struct BootedB2Simctl: SimctlRunning {
             let back = try await tools.simulatorServices(set: [:], unset: ["icloud"])
             #expect(back.changed == ["icloud", "icloud.cloudkit", "icloud.drive", "icloud.keychain"])
             #expect(rig.b2?.servicesOff == SlotsSimServices.defaultOff)
+            // Turned off again: never stopped live, it reboots once free.
+            #expect(back.devices.first?.rebootPending == true)
+            #expect(await rig.daemon.simulatorServices.reboots.isPending("B2"))
             // A plain read writes nothing.
             let read = try await tools.simulatorServices(set: [:], unset: [])
             #expect(read.written == nil && read.changed.isEmpty)

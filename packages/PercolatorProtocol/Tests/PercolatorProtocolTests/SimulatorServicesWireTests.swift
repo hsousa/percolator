@@ -44,6 +44,25 @@ import Testing
         #expect(try roundTrip(.response(id: 7, response)) == .response(id: 7, response))
     }
 
+    /// 193 (#1363): what a booted device started live, golden; an older daemon's device has neither field.
+    @Test func deviceLiveStartGoldenAndOlderDevice() throws {
+        let device = SimulatorServicesState.Device(
+            udid: "U", name: "n", booted: true, rebootPending: true, started: ["com.apple.cloudd"], startsAtNextBoot: ["com.apple.bird"])
+        let raw = String(decoding: try PercolatorJSON.encoder().encode(device), as: UTF8.self)
+        #expect(raw == #"{"booted":true,"name":"n","rebootPending":true,"started":["com.apple.cloudd"],"startsAtNextBoot":["com.apple.bird"],"udid":"U"}"#)
+        #expect(try PercolatorJSON.decoder().decode(SimulatorServicesState.Device.self, from: Data(raw.utf8)) == device)
+        let older = try PercolatorJSON.decoder().decode(
+            SimulatorServicesState.Device.self, from: Data(#"{"booted":true,"name":"n","rebootPending":false,"udid":"U"}"#.utf8))
+        #expect(older.started == nil && older.startsAtNextBoot == nil)
+    }
+
+    /// Lossy: a non-list reads nil, bad entries are dropped; the device always decodes.
+    @Test func deviceLiveStartDecodesLossily() throws {
+        let raw = #"{"booted":true,"name":"n","rebootPending":false,"udid":"U","started":["a",5,null,"b"],"startsAtNextBoot":"x"}"#
+        let device = try PercolatorJSON.decoder().decode(SimulatorServicesState.Device.self, from: Data(raw.utf8))
+        #expect(device.started == ["a", "b"] && device.startsAtNextBoot == nil)
+    }
+
     @Test func unknownSourceReadsAsBuiltIn() throws {
         let raw = #"{"effect":"e","id":"x","name":"X","running":true,"source":"cloud"}"#
         let service = try PercolatorJSON.decoder().decode(SimulatorServicesState.Service.self, from: Data(raw.utf8))

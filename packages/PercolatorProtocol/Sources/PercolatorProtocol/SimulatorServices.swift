@@ -116,12 +116,44 @@ public struct SimulatorServicesState: Codable, Hashable, Sendable {
         public var booted: Bool
         /// Booted with another set: it reboots as soon as nothing uses it (no lease, hold or stream).
         public var rebootPending: Bool
+        /// Booted and changed by this request (#1363): the launchd labels it turned on that started now, without a
+        /// reboot; nil = not tried (shut down, unchanged, older daemon or xcslot).
+        public var started: [String]?
+        /// Booted and changed: the labels it turned on that didn't start now; they start at the device's next boot.
+        public var startsAtNextBoot: [String]?
 
-        public init(udid: String, name: String, booted: Bool, rebootPending: Bool) {
+        public init(
+            udid: String, name: String, booted: Bool, rebootPending: Bool, started: [String]? = nil, startsAtNextBoot: [String]? = nil
+        ) {
             self.udid = udid
             self.name = name
             self.booted = booted
             self.rebootPending = rebootPending
+            self.started = started
+            self.startsAtNextBoot = startsAtNextBoot
+        }
+
+        enum CodingKeys: String, CodingKey { case udid, name, booted, rebootPending, started, startsAtNextBoot }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            udid = try c.decode(String.self, forKey: .udid)
+            name = try c.decode(String.self, forKey: .name)
+            booted = try c.decode(Bool.self, forKey: .booted)
+            rebootPending = try c.decode(Bool.self, forKey: .rebootPending)
+            started = Self.labels(c, .started)
+            startsAtNextBoot = Self.labels(c, .startsAtNextBoot)
+        }
+
+        /// Lossy: a non-list reads nil, non-string entries are dropped.
+        private static func labels(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [String]? {
+            guard let values = try? c.decodeIfPresent([LossyString].self, forKey: key) else { return nil }
+            return values.compactMap(\.value)
+        }
+
+        private struct LossyString: Decodable {
+            let value: String?
+            init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
         }
     }
 

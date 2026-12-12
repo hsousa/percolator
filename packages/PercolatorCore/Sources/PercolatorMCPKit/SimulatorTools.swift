@@ -513,7 +513,8 @@ public enum SimulatorTools {
             while it is off, and services the project's entitlements suggest keeping. keep / off / default take service \
             ids: keep = keep running, off = turn off, default = back to the built-in default; they are written to the \
             checkout's shared .percolator.json (simulators.services; commit it to share it). The answer says what changed \
-            and when it applies: a shut-down simulator at its next boot, a booted one by a reboot as soon as nothing uses it.
+            and when it applies: a shut-down simulator at its next boot; on a booted one, services turned on start right away \
+            (any that can't start, and services turned off, wait for a reboot as soon as nothing uses it).
             """,
         inputSchema: schema([
             "keep": serviceIDsProperty("Service ids to keep running (such as icloud or icloud.cloudkit)."),

@@ -70,13 +70,30 @@ enum SimulatorFormat {
             lines.append("This session has no private simulator yet: simulator_open creates one with these services.")
         } else {
             for device in state.devices {
-                let when = device.rebootPending
-                    ? "booted with the old set: reboots to apply as soon as nothing uses it (no test, hold or stream)"
-                    : device.booted ? "booted with this set" : "shut down: applies at its next boot"
-                lines.append("\(sanitized(device.udid, max: maxRoleLength * 2)) \(sanitized(device.name, max: maxLabelLength)): \(when)")
+                lines.append("\(sanitized(device.udid, max: maxRoleLength * 2)) \(sanitized(device.name, max: maxLabelLength)): \(when(device))")
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// How a device has the set: started live (#1363), waiting for its reboot, or as it boots next.
+    private static func when(_ device: SimulatorServicesState.Device) -> String {
+        let reboot = "as soon as nothing uses it (no test, hold or stream)"
+        func list(_ labels: [String]) -> String {
+            labels.prefix(8).map { sanitized($0, max: maxLabelLength) }.joined(separator: ", ") + (labels.count > 8 ? ", …" : "")
+        }
+        let started = device.started ?? [], waiting = device.startsAtNextBoot ?? []
+        guard device.booted, !started.isEmpty || !waiting.isEmpty else {
+            if device.rebootPending { return "booted with the old set: reboots to apply \(reboot)" }
+            return device.booted ? "booted with this set" : "shut down: applies at its next boot"
+        }
+        var parts: [String] = []
+        if !started.isEmpty { parts.append("started now without a reboot: \(list(started))") }
+        if !waiting.isEmpty { parts.append("not started now: \(list(waiting)) (starts when it reboots, \(reboot))") }
+        if device.rebootPending {
+            parts.append(waiting.isEmpty ? "the services turned off stop when it reboots, \(reboot)" : "any services turned off stop then too")
+        }
+        return "booted: " + parts.joined(separator: "; ")
     }
 
     private static func sourceName(_ source: SimulatorServicesState.Source) -> String {

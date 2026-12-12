@@ -164,4 +164,23 @@ import Testing
             SimulatorServicesState(services: [], devices: [device("iPhone", true), device("iPad", true)], changed: ["siri"]))
             == "iPhone and iPad restart with the change once nothing uses them.")
     }
+
+    /// #1363: services turned on in a booted simulator start right away; a restart still wins when one is pending.
+    @Test func projectAppliesSaysWhatStartedNow() {
+        let started = { (name: String) in
+            SimulatorServicesState.Device(udid: name, name: name, booted: true, rebootPending: false, started: ["com.apple.cloudd"], startsAtNextBoot: [])
+        }
+        #expect(SimulatorServicesPresentation.projectApplies(
+            SimulatorServicesState(services: [], devices: [started("iPhone"), started("iPad")], changed: ["icloud"]))
+            == "Started now on iPhone and iPad.")
+        // A shut-down one isn't left out.
+        let off = SimulatorServicesState.Device(udid: "O", name: "iPad", booted: false, rebootPending: false)
+        #expect(SimulatorServicesPresentation.projectApplies(
+            SimulatorServicesState(services: [], devices: [started("iPhone"), off], changed: ["icloud"]))
+            == "Started now on iPhone. Applies to the others the next time they boot.")
+        let pending = SimulatorServicesState.Device(udid: "P", name: "iPod", booted: true, rebootPending: true, started: ["a"], startsAtNextBoot: ["b"])
+        #expect(SimulatorServicesPresentation.projectApplies(
+            SimulatorServicesState(services: [], devices: [started("iPhone"), pending], changed: ["icloud"]))
+            == "iPod restarts with the change once nothing uses it.")
+    }
 }

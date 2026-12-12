@@ -370,10 +370,15 @@ public struct SlotsSimServicesState: Codable, Sendable, Equatable {
     public var unknownLabels: [String]?
     /// Booted: labels that should be disabled and launchd reports enabled (a boot nobody prepared); nil = not checked.
     public var notApplied: [String]?
+    /// Booted and changed (#1363): the labels the change turned on that launchd loaded now, without a reboot; nil = not
+    /// tried (shut down, unchanged, or an older xcslot).
+    public var started: [String]?
+    /// Booted and changed: the labels the change turned on that didn't load now; they start at the device's next boot.
+    public var startsAtNextBoot: [String]?
 
     public init(
         api: Int = SlotsAPI.current, udid: String, off: [String], isDefault: Bool, slimmed: Bool, written: Bool = false,
-        unknownLabels: [String]? = nil, notApplied: [String]? = nil
+        unknownLabels: [String]? = nil, notApplied: [String]? = nil, started: [String]? = nil, startsAtNextBoot: [String]? = nil
     ) {
         self.api = api
         self.udid = udid
@@ -383,9 +388,13 @@ public struct SlotsSimServicesState: Codable, Sendable, Equatable {
         self.written = written
         self.unknownLabels = unknownLabels
         self.notApplied = notApplied
+        self.started = started
+        self.startsAtNextBoot = startsAtNextBoot
     }
 
-    enum CodingKeys: String, CodingKey { case api, kind, udid, off, isDefault, slimmed, written, unknownLabels, notApplied }
+    enum CodingKeys: String, CodingKey {
+        case api, kind, udid, off, isDefault, slimmed, written, unknownLabels, notApplied, started, startsAtNextBoot
+    }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -397,6 +406,8 @@ public struct SlotsSimServicesState: Codable, Sendable, Equatable {
         written = (try? c.decodeIfPresent(Bool.self, forKey: .written)) ?? false
         unknownLabels = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .unknownLabels))?.values
         notApplied = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .notApplied))?.values
+        started = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .started))?.values
+        startsAtNextBoot = (try? c.decodeIfPresent(Lossy<String>.self, forKey: .startsAtNextBoot))?.values
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -410,5 +421,7 @@ public struct SlotsSimServicesState: Codable, Sendable, Equatable {
         try c.encode(written, forKey: .written)
         try c.encodeIfPresent(unknownLabels, forKey: .unknownLabels)
         try c.encodeIfPresent(notApplied, forKey: .notApplied)
+        try c.encodeIfPresent(started, forKey: .started)
+        try c.encodeIfPresent(startsAtNextBoot, forKey: .startsAtNextBoot)
     }
 }

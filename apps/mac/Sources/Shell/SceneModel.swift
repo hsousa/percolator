@@ -234,14 +234,17 @@ final class SceneModel {
         on host: HostRef, source: any NewSessionSource, for request: NewSessionRequest, fallback: ProjectID?
     ) -> NewSessionDraft? {
         let projects = Set(source.projects.map(\.id))
-        if let kept = newSessionDrafts[host], kept.reads(source), projects.contains(kept.projectID) {
+        // A draft whose create is in flight is the session starting, not a draft: reopening starts a blank one. The
+        // old one finishes on its own (its callbacks are wired) and keeps the files its create uses, so it is not closed.
+        let creating = newSessionDrafts[host]?.isCreating == true
+        if let kept = newSessionDrafts[host], !creating, kept.reads(source), projects.contains(kept.projectID) {
             if let project = request.project ?? (kept.isBlank ? fallback : nil) { kept.setProject(project) }
             kept.seed(request.prompt)
             return kept
         }
         guard let project = [request.project, fallback, source.projects.first?.id].compactMap(\.self).first(where: projects.contains)
         else { return nil }
-        if let replaced = newSessionDrafts[host] { Task { await replaced.close() } }  // its store went: what it staged goes (#908)
+        if let replaced = newSessionDrafts[host], !replaced.isCreating { Task { await replaced.close() } }  // its store went: what it staged goes (#908)
         let draft = NewSessionDraft(host: host, project: project, source: source)
         draft.seed(request.prompt)
         newSessionDrafts[host] = draft

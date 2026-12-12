@@ -449,6 +449,27 @@ import Testing
         #expect(model.newSessionRequest == NewSessionRequest(project: nil, prompt: ""))
     }
 
+    /// A palette reopened while a create is in flight shows a blank draft, not the starting session's prompt.
+    @Test func newSessionDraftIsBlankWhileACreateIsInFlight() async {
+        let model = SceneModel()
+        let source = SceneNewSessionSource()
+        let app = Project(id: ProjectID(host: Self.host, local: "app"), name: "App", path: "/app", isGitRepository: false)
+        source.projects = [app]
+        var release: CheckedContinuation<Void, Never>?
+        source.createGate = { await withCheckedContinuation { release = $0 } }
+        let request = NewSessionRequest(project: nil, prompt: "")
+
+        let first = model.newSessionDraft(on: .local, source: source, for: request, fallback: nil)
+        let creating = Task { await first?.create(prompt: "start me") }
+        #expect(await waitFor { release != nil })
+        let reopened = model.newSessionDraft(on: .local, source: source, for: request, fallback: nil)
+        #expect(reopened !== first && reopened?.prompt == "")
+        #expect(model.newSessionDraft(on: .local, source: source, for: request, fallback: nil) === reopened)
+
+        release?.resume()
+        _ = await creating.value
+    }
+
     /// One draft per window and host: ⌘N reopens it (a blank one on the shown project, a typed one on its own), a named
     /// project switches it, the banner's prompt replaces its text; a replaced store or a gone project starts a new one.
     @Test func newSessionDraftsAreKeptPerHost() {
@@ -1385,6 +1406,8 @@ import Testing
     var usage: [AccountID: AccountUsage] = [:]
     var slashCommandUsageByProvider: [ProviderID: [String: SlashCommandUse]] = [:]
     var attachmentTransport: (any AttachmentTransport)?
+    /// Awaited inside `createSession`: a test holds a create in flight here.
+    var createGate: (@MainActor () async -> Void)?
 
     init(projects: [Project] = []) {
         self.projects = projects
@@ -1402,6 +1425,7 @@ import Testing
         provider: ProviderID?, settings: AgentSettings?, agentID: AgentID?, attachments: [PromptAttachment]?,
         sessionID: SessionID?, onListed: (@MainActor (Session) -> Void)?
     ) async throws -> CreatedSession {
+        await createGate?()
         throw ProtocolError(code: .internalError, message: "not in these tests")
     }
 }

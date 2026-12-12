@@ -315,12 +315,30 @@ private struct SidebarSideEffects: View {
     var body: some View {
         Color.clear
             .background { SelectionExpander(scene: scene, host: host) }
+            .background { ArchiveLanding(scene: scene, host: host) }
             // The Session menu follows `scene`'s copy only, set when the items change.
             .onChange(of: sessionOrder, initial: true) { _, items in scene.setSessionOrder(items) }
             // A group deleted here or by another client: its collapse key goes (only from a connected layout).
             .onChange(of: host.store.sidebar.groupIDs) { _, groups in
                 guard case .connected = host.store.connection else { return }
                 scene.reconcile(withGroups: groups)
+            }
+    }
+}
+
+/// A session archived anywhere (#1381: another client or window) moves this window off it (`SceneModel.landOnArchived`).
+/// Compared with the last connected read, so a reconnect's Welcome catches what was archived meanwhile.
+private struct ArchiveLanding: View {
+    let scene: SceneModel
+    let host: HostScope
+    @State private var lastConnected: ArchiveWatch?
+
+    var body: some View {
+        Color.clear
+            .onChange(of: ArchiveWatch(host.store), initial: true) { _, watch in
+                guard watch.isConnected else { return }
+                if let old = lastConnected { scene.landOnArchived(watch, since: old, in: host.store) }
+                lastConnected = watch
             }
     }
 }

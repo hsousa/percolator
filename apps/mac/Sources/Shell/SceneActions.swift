@@ -166,12 +166,7 @@ struct SceneActions {
     }
 
     /// Whether a visited selection still exists: a session that is not archived, a project that is listed (#367).
-    func isLive(_ selection: SceneSelection) -> Bool {
-        switch selection {
-        case .session(let id): store.sessionsByID[id].map { $0.status != .archived } ?? false
-        case .project(let id): store.projects.contains { $0.id == id }
-        }
-    }
+    func isLive(_ selection: SceneSelection) -> Bool { store.isLive(selection) }
 
     func goBack() { scene.goBack { isLive($0) } }
     func goForward() { scene.goForward { isLive($0) } }

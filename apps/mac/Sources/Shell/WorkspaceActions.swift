@@ -249,13 +249,9 @@ struct WorkspaceActions {
             return
         }
         // The daemon's answer may precede its `session.upserted`: the archived one is never live, whatever the mirror says.
-        let sessions = store.sessionsByID, projects = Set(store.projects.map(\.id)), archived = session.id
         let wasShown = scene.isSelected(session.id)
-        scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { selection in
-            switch selection {
-            case .session(let id): id != archived && sessions[id].map { $0.status != .archived } == true
-            case .project(let id): projects.contains(id)
-            }
+        scene.didArchive(session.id, project: session.projectID, agents: session.agents.map(\.id)) { [store] selection in
+            store.isLive(selection, archived: session.id)
         }
         // Switching the window to another session is heavy enough to swallow a fade started in the same frame.
         if wasShown { try? await Task.sleep(for: Self.archiveFadeDelay) }

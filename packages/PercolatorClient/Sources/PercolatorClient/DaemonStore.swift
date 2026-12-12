@@ -418,6 +418,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             mark(\.sessionBadges, !pending.badges.isEmpty)
             mark(\.notificationFacts, !pending.notifications.isEmpty)
             mark(\.archivedSessions, !pending.archived.isEmpty)
+            mark(\.archivedSessionProjects, !pending.archivedProjects.isEmpty)
             mark(\.sessionNames, !pending.names.isEmpty)
             mark(\.rootSessions, !pending.roots.isEmpty)
             mark(\.needsYouCount, !pending.needsYou.isEmpty)

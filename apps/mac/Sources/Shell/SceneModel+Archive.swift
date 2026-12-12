@@ -38,4 +38,14 @@ extension SceneModel {
             self.flow = flow ?? ArchiveFlow(sessionID: session.id)
         }
     }
+
+    /// Sessions archived anywhere since `old` (#1381: another client or window) move this window off them like its own
+    /// Archive does (`didArchive`). One this window is archiving (`archiving`) is left to `WorkspaceActions.archive`,
+    /// which lands after its answer and times the row's fade.
+    func landOnArchived(_ watch: ArchiveWatch, since old: ArchiveWatch, in store: DaemonStore) {
+        for (session, project) in watch.newlyArchived(since: old) where !archiving.contains(session) {
+            let agents = store.session(session)?.agents.map(\.id) ?? []
+            didArchive(session, project: project, agents: agents) { store.isLive($0) }
+        }
+    }
 }

@@ -89,6 +89,22 @@ extension DaemonStore {
         return Array(projections.archived.values.values)
     }
 
+    /// The archived sessions' projects; wakes only when a session is archived or restored or an archived one is removed,
+    /// never on an archived session's edits (#1381: what a window follows to leave a session archived elsewhere).
+    public var archivedSessionProjects: [SessionID: ProjectID] {
+        access(keyPath: \.archivedSessionProjects)
+        return projections.archivedProjects.values
+    }
+
+    /// Whether `selection` can still be shown (#367): a session that exists and is not archived, a listed project.
+    /// `archived` counts as archived whatever the mirror says (an archive's answer may precede its upsert).
+    public func isLive(_ selection: SceneSelection, archived: SessionID? = nil) -> Bool {
+        switch selection {
+        case .session(let id): id != archived && session(id).map { $0.status != .archived } == true
+        case .project(let id): projects.contains { $0.id == id }
+        }
+    }
+
     /// Each session's name and whether it is still pending (#233: a title typing in); wakes on a rename or a pending
     /// mark changing, and on membership.
     public var sessionNames: [SessionID: SessionNameFacts] {

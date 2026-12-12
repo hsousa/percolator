@@ -93,6 +93,7 @@ struct SessionProjections {
         let badges: [SessionProjection<SessionBadgeFacts>.Update]
         let notifications: [SessionProjection<SessionNotificationFacts>.Update]
         let archived: [SessionProjection<Session>.Update]
+        let archivedProjects: [SessionProjection<ProjectID>.Update]
         let names: [SessionProjection<SessionNameFacts>.Update]
         let roots: [SessionProjection<ProjectID>.Update]
         let needsYou: [SessionProjection<Bool>.Update]
@@ -107,6 +108,8 @@ struct SessionProjections {
     private(set) var notifications = SessionProjection<SessionNotificationFacts> { SessionNotificationFacts($0) }
     /// Archived sessions only.
     private(set) var archived = SessionProjection<Session> { $0.status == .archived ? $0 : nil }
+    /// Archived sessions only, by their project: moves only on an archive, a restore or a removal (#1381).
+    private(set) var archivedProjects = SessionProjection<ProjectID> { $0.status == .archived ? $0.projectID : nil }
     private(set) var names = SessionProjection<SessionNameFacts> { SessionNameFacts($0) }
     /// Root sessions only, by their project (any status).
     private(set) var roots = SessionProjection<ProjectID> { $0.workspace == .root ? $0.projectID : nil }
@@ -117,6 +120,7 @@ struct SessionProjections {
         Pending(
             agents: agents.updates(changed), badges: badges.updates(changed),
             notifications: notifications.updates(changed), archived: archived.updates(changed),
+            archivedProjects: archivedProjects.updates(changed),
             names: names.updates(changed), roots: roots.updates(changed), needsYou: needsYou.updates(changed))
     }
 
@@ -125,6 +129,7 @@ struct SessionProjections {
         badges.apply(pending.badges)
         notifications.apply(pending.notifications)
         archived.apply(pending.archived)
+        archivedProjects.apply(pending.archivedProjects)
         names.apply(pending.names)
         roots.apply(pending.roots)
         needsYou.apply(pending.needsYou)

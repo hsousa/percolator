@@ -61,11 +61,47 @@ import PercolatorProtocol
         #expect(store.needsYouCount == live.count { $0.firstPendingRequest != nil }, sourceLocation: sourceLocation)
         #expect(Set(store.archivedSessions.map(\.id)) == Set(all.values.filter { $0.status == .archived }.map(\.id)), sourceLocation: sourceLocation)
         #expect(store.archivedSessions.allSatisfy { all[$0.id] == $0 }, sourceLocation: sourceLocation)
+        #expect(store.archivedSessionProjects == all.filter { $0.value.status == .archived }.mapValues(\.projectID), sourceLocation: sourceLocation)
         #expect(store.sessionNames == all.mapValues(SessionNameFacts.init), sourceLocation: sourceLocation)
         for project in Set(all.values.map(\.projectID)) {
             let roots = Set(all.values.filter { $0.projectID == project && $0.workspace == .root }.map(\.id))
             #expect(store.rootSessionIDs(in: project) == roots, sourceLocation: sourceLocation)
         }
+    }
+
+    /// #1381: what a window follows to leave a session archived elsewhere wakes on an archive or restore only, never on an
+    /// archived session's edits; `isLive` follows the same status.
+    @Test(.timeLimit(.minutes(1)))
+    func archivedSessionProjectsWakeOnlyOnArchiveOrRestore() async {
+        let live = Fixtures.session("live", in: Self.project)
+        var h = await connected(sessions: [live])
+        let store = h.store
+        #expect(store.archivedSessionProjects.isEmpty)
+        #expect(store.isLive(.session(live.id)) && store.isLive(.project(Self.project.id)))
+        #expect(!store.isLive(.session(live.id), archived: live.id))
+
+        var archived = track { _ = store.archivedSessionProjects }
+        var gone = live
+        gone.status = .archived
+        await h.emit(.sessionUpserted(gone))
+        #expect(archived.value == 1)
+        #expect(store.archivedSessionProjects == [live.id: Self.project.id])
+        #expect(!store.isLive(.session(live.id)))
+
+        archived = track { _ = store.archivedSessionProjects }
+        gone.name = "renamed"
+        gone.unread = true
+        await h.emit(.sessionUpserted(gone))
+        #expect(archived.value == 0, "an archived session's edits leave the archived projects alone")
+
+        archived = track { _ = store.archivedSessionProjects }
+        var restored = gone
+        restored.status = .idle
+        await h.emit(.sessionUpserted(restored))
+        #expect(archived.value == 1)
+        #expect(store.archivedSessionProjects.isEmpty)
+        expectMatchesFullRecomputation(store)
+        await store.stop()
     }
 
     /// #893: the Disk section's root sessions wake only on a root session coming or going, never on another change.

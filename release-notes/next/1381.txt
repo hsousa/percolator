@@ -1,0 +1,1 @@
+FIXED: A session archived on another device no longer stays open in a window. (#1381)

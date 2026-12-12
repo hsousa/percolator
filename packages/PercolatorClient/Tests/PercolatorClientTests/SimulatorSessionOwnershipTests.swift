@@ -55,6 +55,21 @@ import PercolatorProtocol
         await model.stop()
     }
 
+    @Test func refreshKeepsCheckoutAndProjectAcrossLaterStates() async {
+        let (source, feed, model) = await start(listing: [Self.mine])
+        var named = Self.device(Self.mine, owned: true)
+        named.checkout = "ptr-02"
+        named.project = "table-for-four"
+        source.answer("simulator.list", with: .simulators([named, Self.device(Self.other)]))
+        await model.refreshOwnership()
+        #expect(model.device?.checkout == "ptr-02")
+        feed.yield(Self.state(.booted))
+        #expect(await waitFor { model.device?.state == .booted })
+        #expect(model.device?.checkout == "ptr-02")
+        #expect(model.device?.project == "table-for-four")
+        await model.stop()
+    }
+
     @Test func aLaterAnswerThatNamesNoneClearsTheMark() async {
         let (source, _, model) = await start(listing: [Self.mine])
         await model.refreshOwnership()

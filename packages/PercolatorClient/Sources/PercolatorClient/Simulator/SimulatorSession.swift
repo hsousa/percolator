@@ -59,6 +59,8 @@ public final class SimulatorSession {
     @ObservationIgnored private weak var attachSentOn: (any SimulatorSource)?
     /// The session's own devices as `simulator.list` last answered (`refreshOwnership`).
     @ObservationIgnored private var owned: Set<String> = []
+    /// Each listed device's checkout and project (#1319): pushed states don't carry them either.
+    @ObservationIgnored private var origins: [String: (checkout: String?, project: String?)] = [:]
     @ObservationIgnored private var ownershipSeq = 0
     /// Per-call sequence: only the newest attach's answer applies.
     @ObservationIgnored private var attachSeq = 0
@@ -308,6 +310,7 @@ public final class SimulatorSession {
         guard case .simulators(let listed)? = try? await current.source.request(request),
               seq == ownershipSeq, !stopping else { return }
         owned = Set(listed.filter { $0.ownedBySession == true }.map(\.udid))
+        origins = Dictionary(listed.map { ($0.udid, ($0.checkout, $0.project)) }, uniquingKeysWith: { first, _ in first })
         show(devices.map { device in
             var device = device
             device.ownedBySession = nil
@@ -320,6 +323,10 @@ public final class SimulatorSession {
         devices = listed.map { device in
             var device = device
             if owned.contains(device.udid) { device.ownedBySession = true }
+            if let origin = origins[device.udid] {
+                device.checkout = device.checkout ?? origin.checkout
+                device.project = device.project ?? origin.project
+            }
             return device
         }
         device = key.udid.flatMap { udid in devices.first { $0.udid == udid } }

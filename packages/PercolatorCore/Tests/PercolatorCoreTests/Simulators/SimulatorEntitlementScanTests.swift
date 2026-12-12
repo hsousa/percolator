@@ -39,6 +39,25 @@ import Testing
         ])
     }
 
+    /// #1364: push, Wallet and App Clip entitlements suggest the subgroups that joined the defaults.
+    @Test func pushWalletAndAppClipEntitlementsSuggestTheirSubgroups() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        try write(try plist([
+            "aps-environment": "development",
+            "com.apple.developer.in-app-payments": ["merchant.app"],
+            "com.apple.developer.pass-type-identifiers": ["$(TeamIdentifierPrefix)*"],
+        ]), "App/App.entitlements", in: temp.url)
+        try write(try plist(["com.apple.developer.on-demand-install-capable": true]), "Clip/Clip.entitlements", in: temp.url)
+
+        let found = SimulatorEntitlementScan.suggestions(checkout: temp.url, off: SlotsSimServices.defaultOff)
+        #expect(found.map { "\($0.file) \($0.id) \($0.entitlement)" } == [
+            "App/App.entitlements connectivity.push aps-environment",
+            "App/App.entitlements apps.wallet com.apple.developer.in-app-payments",
+            "Clip/Clip.entitlements apps.clips com.apple.developer.on-demand-install-capable",
+        ])
+    }
+
     @Test func aServiceAlreadyRunningIsNotSuggested() throws {
         let temp = try TempDir()
         defer { temp.remove() }

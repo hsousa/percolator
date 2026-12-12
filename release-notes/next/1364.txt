@@ -1,0 +1,1 @@
+NEW: Slimmed simulators run fewer background services: Siri's assistant, significant locations, Wallet, push, calls, App Clips, accessory setup, App Store components and Safari's web push and sync services are now off by default too. Keep any of them with simulator_services. (#1364)

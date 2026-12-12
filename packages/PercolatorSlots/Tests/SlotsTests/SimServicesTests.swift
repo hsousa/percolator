@@ -23,7 +23,11 @@ import Testing
         #expect(Set(ids).count == ids.count)
         for group in SlotsSimServices.table {
             #expect(!group.id.contains("."))
-            for subgroup in group.subgroups { #expect(subgroup.id.hasPrefix(group.id + ".")) }
+            for subgroup in group.subgroups {
+                #expect(subgroup.id.hasPrefix(group.id + "."))
+                // ADR 0046: only a kept group's subgroup sets its own default, and only to off.
+                if let own = subgroup.keptByDefault { #expect(group.keptByDefault && !own, "\(subgroup.id)") }
+            }
         }
         #expect(SlotsSimServices.isKnown("connectivity.watch") && !SlotsSimServices.isKnown("connectivity.nope"))
     }
@@ -65,7 +69,43 @@ import Testing
             #expect(off.contains(group.id))
             for subgroup in group.subgroups { #expect(off.contains(subgroup.id)) }
         }
-        #expect(SlotsSimServices.offNames(SlotsSimServices.defaultOff).count == 13)
+        #expect(SlotsSimServices.offNames(SlotsSimServices.defaultOff).count == 15)
+    }
+
+    /// #1364: a kept group's subgroup can be off by default; a group override still carries it, its own override wins.
+    @Test func aSubgroupsOwnDefaultBeatsItsGroupsUntilSomeoneSetsEither() {
+        let off = Set(SlotsSimServices.defaultOff)
+        #expect(!off.contains("storekit") && off.contains("storekit.appstore"))
+        #expect(!off.contains("safari") && off.contains("safari.services"))
+        #expect(SlotsSimServices.offNames(SlotsSimServices.defaultOff).suffix(2) == ["storekit.appstore", "safari.services"])
+        #expect(!SlotsSimServices.offList(overrides: ["storekit": true]).contains("storekit.appstore"))
+        #expect(!SlotsSimServices.offList(overrides: ["safari.services": true]).contains("safari.services"))
+        let storeOff = SlotsSimServices.offList(overrides: ["storekit": false])
+        #expect(storeOff.contains("storekit") && storeOff.contains("storekit.appstore"))
+        let keptAlone = SlotsSimServices.offList(overrides: ["storekit": false, "storekit.appstore": true])
+        #expect(keptAlone.contains("storekit") && !keptAlone.contains("storekit.appstore"))
+        // The kept part's labels run; the subgroup's go.
+        let disabled = SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
+        #expect(!disabled.contains("com.apple.storekitd") && !disabled.contains("com.apple.appstored"))
+        #expect(!disabled.contains("com.apple.webinspectord"))
+        #expect(disabled.contains("com.apple.webkit.webpushd"))
+    }
+
+    /// #1364: what a slimmed idle device still ran, checked on iPhone and iPad (install, launch, UI tests, share sheet,
+    /// keyboard, Safari, network).
+    @Test func theDefaultsAlsoStopTheServicesASlimmedIdleDeviceStillRan() {
+        let disabled = SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
+        let added = [
+            "com.apple.assistantd", "com.apple.routined", "com.apple.passd", "com.apple.financed", "com.apple.SafariBookmarksSyncAgent",
+            "com.apple.webkit.webpushd", "com.apple.webprivacyd", "com.apple.webkit.adattributiond", "com.apple.Safari.passwordbreachd",
+            "com.apple.safarifetcherd", "com.apple.amsengagementd", "com.apple.appstorecomponentsd",
+            "com.apple.dmd", "com.apple.cmfsyncagent", "com.apple.ClipServices.clipserviced", "com.apple.deviceaccessd",
+            "com.apple.apsd", "com.apple.telephonyutilities.callservicesd",
+        ]
+        for label in added { #expect(disabled.contains(label), "\(label)") }
+        // Keeping a subgroup brings its labels back even when another off id lists them.
+        let kept = SlotsSimServices.disabledLabels(off: SlotsSimServices.offList(overrides: ["storekit.appstore": true]))
+        #expect(!kept.contains("com.apple.amsengagementd") && !kept.contains("com.apple.appstorecomponentsd"))
     }
 
     @Test func aGroupOverrideCarriesItsSubgroupsAndASubgroupOverrideWins() {
@@ -81,9 +121,10 @@ import Testing
 
     @Test func aLabelAKeptIdListsStaysEnabled() {
         let defaults = SlotsSimServices.disabledLabels(off: SlotsSimServices.defaultOff)
-        // In icloud and safari (kept): Safari bookmarks sync keeps running; in telemetry and storekit: AMS engagement.
-        #expect(!defaults.contains("com.apple.SafariBookmarksSyncAgent"))
-        #expect(!defaults.contains("com.apple.amsengagementd"))
+        // In icloud and safari.services: off by default, running once either is kept.
+        #expect(defaults.contains("com.apple.SafariBookmarksSyncAgent"))
+        let web = SlotsSimServices.disabledLabels(off: SlotsSimServices.offList(overrides: ["safari.services": true]))
+        #expect(!web.contains("com.apple.SafariBookmarksSyncAgent") && web.contains("com.apple.cloudd"))
         #expect(defaults.contains("com.apple.cloudd") && defaults.contains("com.apple.chronod"))
         // cloudd is CloudKit's and iCloud Drive's: keeping Drive keeps it.
         let drive = SlotsSimServices.disabledLabels(off: SlotsSimServices.offList(overrides: ["icloud.drive": true]))
@@ -96,7 +137,8 @@ import Testing
 
     @Test func theNoteNamesTheOffGroupsThenLoneSubgroups() throws {
         let defaults = try #require(SlotsSimServices.note(off: SlotsSimServices.defaultOff))
-        #expect(defaults.hasPrefix("simulator slimmed: 13 groups off (widgets, siri, spotlight, icloud, pim, family,"))
+        #expect(defaults.hasPrefix("simulator slimmed: 15 service groups off (widgets, siri, spotlight, icloud, pim, family,"))
+        #expect(defaults.contains("other, storekit.appstore, safari.services)"))
         #expect(defaults.hasSuffix("); keep one with simulator_services"))
         #expect(SlotsSimServices.note(off: ["icloud.drive"]) == "simulator slimmed: 1 service group off (icloud.drive); keep one with simulator_services")
         #expect(SlotsSimServices.note(off: ["pim", "pim.mail", "photos"]) == "simulator slimmed: 2 groups off (pim, photos); keep one with simulator_services")

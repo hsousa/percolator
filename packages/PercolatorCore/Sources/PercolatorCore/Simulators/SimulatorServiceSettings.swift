@@ -92,6 +92,10 @@ enum SimulatorEntitlementScan {
         ("com.apple.developer.carplay-", "connectivity.carplay"),
         ("com.apple.developer.contacts.notes", "pim.contacts"),
         ("com.apple.developer.foundation-model-adapter", "siri.models"),
+        ("aps-environment", "connectivity.push"),
+        ("com.apple.developer.in-app-payments", "apps.wallet"),
+        ("com.apple.developer.pass-type-identifiers", "apps.wallet"),
+        ("com.apple.developer.on-demand-install-capable", "apps.clips"),
     ]
 
     static let skippedFolders: Set<String> = ["DerivedData", "build", "Build", "node_modules", "Pods", "Carthage"]

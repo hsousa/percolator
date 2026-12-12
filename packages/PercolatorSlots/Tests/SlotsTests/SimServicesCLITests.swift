@@ -68,7 +68,7 @@ struct SimServicesCLITests {
         #expect(result.status == 0)
         let written = try #require(fixture.disabled(Self.udid))
         #expect(Set(written.keys) == Self.defaults && written.values.allSatisfy { $0 })
-        #expect(result.job.stderr.contains("xcslot: simulator slimmed: 13 groups off (widgets, siri,"))
+        #expect(result.job.stderr.contains("xcslot: simulator slimmed: 15 service groups off (widgets, siri,"))
         #expect(result.job.stderr.contains("keep one with simulator_services"))
         // No catalog runtime root: no drift check, no extra simctl call.
         #expect(fixture.api.calls.last == "simctl create ptr-wt-iPhone 17 type-17 rt-27")
@@ -290,7 +290,7 @@ struct SimServicesCLITests {
         try state(3)
         try split.base.set("go")
         #expect(await job.wait() == 0, "\(job.stderr)")
-        #expect(job.stderr.contains("xcslot: simulator slimmed: 13 groups off"))
+        #expect(job.stderr.contains("xcslot: simulator slimmed: 15 service groups off"))
         #expect(job.stderr.contains("xcslot: \(name) (\(Self.udid)) booted with"), "\(job.stderr)")
     }
 
@@ -319,7 +319,7 @@ struct SimServicesCLITests {
         let written = try #require(
             try PropertyListSerialization.propertyList(from: Data(contentsOf: paths.disabledPlist(udid: Self.udid)), format: nil) as? [String: Bool])
         #expect(Set(written.keys) == Self.defaults)
-        #expect(result.job.stderr.contains("xcslot: simulator slimmed: 13 groups off"))
+        #expect(result.job.stderr.contains("xcslot: simulator slimmed: 15 service groups off"))
         #expect(result.job.stderr.contains("booted with \(Self.defaults.count) service(s) it should run without"))
         #expect(fixture.sim.calls == ["simctl spawn \(Self.udid) launchctl print-disabled system"])
         // Booted now: the next run writes nothing, notes nothing, checks nothing.

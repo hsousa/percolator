@@ -12,6 +12,16 @@ public enum SlotsSimServices {
         /// What stops working while it is off.
         public var effect: String
         public var labels: [String]
+        /// Its own default; nil = its group's. Only a kept group's subgroup sets it (#1364: off inside a kept group).
+        public var keptByDefault: Bool?
+
+        public init(id: String, name: String, effect: String, labels: [String], keptByDefault: Bool? = nil) {
+            self.id = id
+            self.name = name
+            self.effect = effect
+            self.labels = labels
+            self.keptByDefault = keptByDefault
+        }
     }
 
     public struct Group: Sendable, Equatable {
@@ -32,18 +42,21 @@ public enum SlotsSimServices {
 
     public static func isKnown(_ id: String) -> Bool { ids.contains(id) }
 
-    /// The built-in set: every id of a group not kept by default.
+    /// The built-in set: every id of a group not kept by default, and the off-by-default subgroups of kept groups.
     public static var defaultOff: [String] { offList(overrides: [:]) }
 
     /// The off ids for per-id `overrides` (`true` = keep running, `false` = turn off) over the built-in defaults: a
-    /// subgroup follows its own override, else its group's, else the group's default. Unknown ids are ignored.
+    /// subgroup follows its own override, else its group's, else its own default, else the group's. Unknown ids are
+    /// ignored.
     public static func offList(overrides: [String: Bool]) -> [String] {
         var off: [String] = []
         for group in table {
-            let groupOff = overrides[group.id].map { !$0 } ?? !group.keptByDefault
+            let groupOverride = overrides[group.id]
+            let groupOff = groupOverride.map { !$0 } ?? !group.keptByDefault
             if groupOff { off.append(group.id) }
-            for subgroup in group.subgroups where overrides[subgroup.id].map({ !$0 }) ?? groupOff {
-                off.append(subgroup.id)
+            for subgroup in group.subgroups {
+                let keep = overrides[subgroup.id] ?? groupOverride ?? subgroup.keptByDefault ?? !groupOff
+                if !keep { off.append(subgroup.id) }
             }
         }
         return off
@@ -103,7 +116,7 @@ public enum SlotsSimServices {
             labels: [
                 "com.apple.assistant_service", "com.apple.assistant_cdmd", "com.apple.corespeechd", "com.apple.siriactionsd",
                 "com.apple.siriinferenced", "com.apple.siriknowledged", "com.apple.sirittsd", "com.apple.speechmaintenanced",
-                "com.apple.announced", "com.apple.voicebankingd", "com.apple.callintelligenced",
+                "com.apple.announced", "com.apple.voicebankingd", "com.apple.callintelligenced", "com.apple.assistantd",
             ],
             subgroups: [
                 Subgroup(
@@ -226,15 +239,23 @@ public enum SlotsSimServices {
                 Subgroup(
                     id: "apps.translation", name: "Translation", effect: "Translation framework requests fail.",
                     labels: ["com.apple.translationd"]),
+                Subgroup(
+                    id: "apps.wallet", name: "Wallet and Apple Pay", effect: "PassKit passes and Apple Pay sheets fail.",
+                    labels: ["com.apple.passd", "com.apple.financed"]),
+                Subgroup(id: "apps.clips", name: "App Clips", effect: "App Clips don't launch.", labels: ["com.apple.ClipServices.clipserviced"]),
             ]),
         Group(
             id: "messaging", name: "Messages and FaceTime", effect: "Messages history, transfers and shared-with-you don't run.",
             memoryMB: nil, keptByDefault: false,
             labels: [
                 "com.apple.imautomatichistorydeletionagent", "com.apple.imcore.imtransferagent", "com.apple.facetimemessagestored",
-                "com.apple.messagesescrowd", "com.apple.StatusKitAgent", "com.apple.sociallayerd",
+                "com.apple.messagesescrowd", "com.apple.StatusKitAgent", "com.apple.sociallayerd", "com.apple.cmfsyncagent",
             ],
-            subgroups: []),
+            subgroups: [
+                Subgroup(
+                    id: "messaging.calls", name: "Calls", effect: "CallKit and FaceTime calls don't start.",
+                    labels: ["com.apple.telephonyutilities.callservicesd"]),
+            ]),
         Group(
             id: "connectivity", name: "Connectivity", effect: "Watch, AirDrop, CarPlay, Find My, stickers and TV remote services don't run.",
             memoryMB: 3400, keptByDefault: false,
@@ -264,6 +285,13 @@ public enum SlotsSimServices {
                 Subgroup(
                     id: "connectivity.tvremote", name: "TV remote", effect: "The Apple TV remote doesn't connect.",
                     labels: ["com.apple.tvremoted"]),
+                Subgroup(
+                    id: "connectivity.push", name: "Push notifications",
+                    effect: "Remote notifications from APNs don't arrive (simctl push and local notifications still work).",
+                    labels: ["com.apple.apsd"]),
+                Subgroup(
+                    id: "connectivity.accessories", name: "Accessory setup", effect: "AccessorySetupKit pairing doesn't run.",
+                    labels: ["com.apple.deviceaccessd"]),
             ]),
         Group(
             id: "telemetry", name: "Analytics and diagnostics", effect: "Experiments, feedback, diagnostics and ad attribution don't run.",
@@ -281,28 +309,45 @@ public enum SlotsSimServices {
                 "com.apple.finhealthd", "com.apple.businessservicesd", "com.apple.handwritingd", "com.apple.remotemanagementd",
                 "com.apple.RemoteManagementAgent", "com.apple.devicemanagementclient.managedappsd",
                 "com.apple.devicemanagementclient.mdmd", "com.apple.devicemanagementclient.mdmuserd",
-                "com.apple.devicemanagementclient.teslad", "com.apple.managedappdistributiond",
+                "com.apple.devicemanagementclient.teslad", "com.apple.managedappdistributiond", "com.apple.dmd",
             ],
-            subgroups: []),
+            subgroups: [
+                Subgroup(
+                    id: "other.routine", name: "Significant locations",
+                    effect: "Visit monitoring (CLVisit) and significant locations don't report.", labels: ["com.apple.routined"]),
+            ]),
         Group(
             id: "storekit", name: "StoreKit and App Store", effect: "In-app purchases and StoreKit testing fail.",
             memoryMB: nil, keptByDefault: true,
             labels: [
+                // appstored stays: unchecked whether StoreKit purchases or AppTransaction need it (#1364).
                 "com.apple.storekitd", "com.apple.appstored", "com.apple.itunesstored", "com.apple.amsaccountsd",
-                "com.apple.amsondevicestoraged", "com.apple.amsengagementd", "com.apple.applicensedeliveryd",
-                "com.apple.appstorecomponentsd", "com.apple.StoreKitUISceneService",
+                "com.apple.amsondevicestoraged", "com.apple.applicensedeliveryd", "com.apple.StoreKitUISceneService",
             ],
-            subgroups: []),
+            subgroups: [
+                Subgroup(
+                    id: "storekit.appstore", name: "App Store app",
+                    effect: "App Store components and StoreKit in-app messages don't run.",
+                    labels: ["com.apple.appstorecomponentsd", "com.apple.amsengagementd"],
+                    keptByDefault: false),
+            ]),
         Group(
             id: "safari", name: "Safari and web", effect: "Safari history, bookmarks, Safe Browsing, web push and Web Inspector don't run.",
             memoryMB: nil, keptByDefault: true,
             labels: [
-                "com.apple.Safari.History", "com.apple.Safari.SafeBrowsing.Service", "com.apple.Safari.passwordbreachd",
-                "com.apple.SafariBookmarksSyncAgent", "com.apple.WebBookmarks.webbookmarksd", "com.apple.safarifetcherd",
-                "com.apple.webinspectord", "com.apple.webkit.webpushd", "com.apple.webkit.adattributiond", "com.apple.webprivacyd",
-                "com.apple.browserkitd",
+                "com.apple.Safari.History", "com.apple.Safari.SafeBrowsing.Service", "com.apple.WebBookmarks.webbookmarksd",
+                "com.apple.webinspectord", "com.apple.browserkitd",
             ],
-            subgroups: []),
+            subgroups: [
+                Subgroup(
+                    id: "safari.services", name: "Web services",
+                    effect: "Web push, link tracking protection, ad attribution, password breach checks and bookmark sync don't run.",
+                    labels: [
+                        "com.apple.webkit.webpushd", "com.apple.webprivacyd", "com.apple.webkit.adattributiond",
+                        "com.apple.Safari.passwordbreachd", "com.apple.safarifetcherd", "com.apple.SafariBookmarksSyncAgent",
+                    ],
+                    keptByDefault: false),
+            ]),
     ]
 }
 

@@ -1,0 +1,1 @@
+NEW: The agent's last thought before its reply stays in view beside a collapsed group of its work. (#1293)

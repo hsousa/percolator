@@ -113,6 +113,66 @@ import Testing
         #expect(group.latestThought == "Now the tests.")
     }
 
+    /// #1293: the run's last step, when a thought followed by a reply, leaves the group and keeps its own row between
+    /// the group and the reply, in its own message or the reply's; the earlier thoughts stay in.
+    @Test func theLastThoughtBeforeAReplyLeavesTheGroup() {
+        let separate = Conversation(items: [
+            TranscriptBuilderTests.user("u", "go"),
+            Self.assistant("m1", [.thinking("Look first."), Self.tool("a")]),
+            Self.assistant("m2", [Self.tool("b"), .thinking("Earlier."), .thinking("Core Data already syncs blobs.")]),
+            Self.assistant("m3", [.text("Lean on Core Data.")]),
+            TranscriptBuilderTests.done,
+        ])
+        let rows = Self.grouped(separate)
+        #expect(rows.map(\.id) == ["u", "group-m1#0", "m2#2", "m3#0", "item-4"])
+        guard case .toolGroup(let group) = rows[1] else { Issue.record("no group"); return }
+        #expect(group.members.map(\.id) == ["m1#0", "a", "b", "m2#1"])
+        #expect(rows[2] == .thinking(id: "m2#2", text: "Core Data already syncs blobs.", isStreaming: false))
+
+        let together = Conversation(items: [
+            Self.assistant("m1", [Self.tool("a"), Self.tool("b")]),
+            Self.assistant("m2", [.thinking("So the answer is yes."), .text("Yes.")]),
+        ])
+        let joined = Self.grouped(together)
+        #expect(joined.map(\.id) == ["group-a", "m2#0", "m2#1"])
+        #expect(Self.members(joined.first) == ["a", "b"])
+    }
+
+    /// #1293: what's left keeps the grouping rule: a lone call stays a tool row.
+    @Test func aCallAndTheLastThoughtBeforeAReplyKeepTheirRows() {
+        let conversation = Conversation(items: [
+            Self.assistant("m1", [.text("x"), Self.tool("a"), .thinking("Done reading.")]), Self.assistant("m2", [.text("y")]),
+        ])
+        #expect(Self.grouped(conversation).map(\.id) == ["m1#0", "a", "m1#2", "m2#0"])
+    }
+
+    /// #1293: only a reply takes the thought out: a run ending in a thought, then anything else (or nothing yet: the
+    /// turn still works), keeps it in.
+    @Test(arguments: [
+        ("nothing", nil),
+        ("notice", ConversationItem.notice(AgentNotice(level: .info, text: "note"))),
+        ("prompt", TranscriptBuilderTests.user("x", "more")),
+        ("turn end", TranscriptBuilderTests.done),
+    ] as [(String, ConversationItem?)])
+    func aThoughtEndingTheRunWithNoReplyStaysIn(_ name: String, _ after: ConversationItem?) {
+        let conversation = Conversation(items: [Self.assistant("m", [Self.tool("a"), Self.tool("b"), .thinking("Hmm.")])] + (after.map { [$0] } ?? []))
+        let rows = Self.grouped(conversation)
+        #expect(rows.first?.id == "group-a", "\(name)")
+        guard case .toolGroup(let group)? = rows.first else { Issue.record("no group: \(name)"); return }
+        #expect(group.members.map(\.id) == ["a", "b", "m#2"], "\(name)")
+    }
+
+    /// #1293: inside a subagent too.
+    @Test func aSubagentsLastThoughtBeforeItsReplyLeavesItsGroup() {
+        let conversation = Conversation(items: [
+            Self.assistant("m", [Self.tool("task", "Task")]),
+            Self.assistant("s1", parent: "task", [Self.tool("r1", "Read"), Self.tool("r2", "Read"), .thinking("Found it.")]),
+            Self.assistant("s2", parent: "task", [.text("It's in Model.swift.")]),
+        ])
+        guard case .tool(let task)? = Self.grouped(conversation).first else { Issue.record("not the task"); return }
+        #expect(task.children.map(\.id) == ["group-r1", "s1#2", "s2#0"])
+    }
+
     @Test func failedAndDeniedCallsStayMembersAndAreCounted() {
         var conversation = Conversation(items: [
             Self.assistant("m", [Self.tool("a"), Self.tool("b"), Self.tool("c")]),

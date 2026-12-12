@@ -206,17 +206,21 @@ public enum TranscriptBuilder {
     /// `rows` with each run of consecutive `joinsRun` rows holding 2+ steps, one a call, made one `.toolGroup` (#580,
     /// #1291); every other row, a lone call and a run of thoughts alone as they were. A run ends at any other row (text,
     /// a notice, a prompt, a turn's end, an exit, an answered question): rows with no row (an empty thought, #578) never
-    /// split one.
+    /// split one. A run's last step, when a thought followed by a reply (`.text`), keeps its own row after the run
+    /// (#1293: the conclusion stays visible beside a collapsed group).
     static func grouping(_ rows: [TranscriptRow]) -> [TranscriptRow] {
         var out: [TranscriptRow] = []
         out.reserveCapacity(rows.count)
         var run: [ToolGroup.Member] = []
-        func endRun() {
+        func endRun(beforeReply: Bool = false) {
+            var conclusion: TranscriptRow?
+            if beforeReply, case .thought? = run.last { conclusion = run.removeLast().row }
             if run.count > 1, run.contains(where: { $0.tool != nil }) {
                 out.append(.toolGroup(ToolGroup(members: run)))
             } else {
                 out += run.map(\.row)
             }
+            if let conclusion { out.append(conclusion) }
             run = []
         }
         for row in rows {
@@ -224,7 +228,7 @@ public enum TranscriptBuilder {
             case .tool(let tool) where joinsRun(row): run.append(.tool(tool))
             case .thinking(let id, let text, let isStreaming): run.append(.thought(id: id, text: text, isStreaming: isStreaming))
             default:
-                endRun()
+                if case .text = row { endRun(beforeReply: true) } else { endRun() }
                 out.append(row)
             }
         }

@@ -147,7 +147,7 @@ struct QuestionBlock: View {
 
     private func pick(option: Int, question: Int, multi: Bool) {
         draft.pick(option: option, question: question)
-        hover.hovered = nil
+        if !multi { hover.hovered = nil }  // multi-select has no chosen preview to fall back to
         if !multi { focus = nil }
     }
 
@@ -216,7 +216,7 @@ struct QuestionBlock: View {
 
     private func pickOther(_ index: Int) {
         withToggle { draft.pickOther(question: index) }
-        hover.hovered = nil
+        if !(draft.questions.indices.contains(index) && draft.questions[index].multiSelect) { hover.hovered = nil }
         if draft.isOtherChosen(question: index) { focusSoon(.other) }
     }
 

@@ -1,0 +1,1 @@
+FIXED: Clicking an option in a multi-select question no longer clears its preview. (#1377)

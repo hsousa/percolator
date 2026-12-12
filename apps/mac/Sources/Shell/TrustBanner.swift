@@ -12,10 +12,17 @@ struct TrustBanner: View {
     let scene: SceneModel
     let host: HostScope
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var scope: TrustScope { TrustScope(projectID: projectID, sessionID: sessionID) }
 
     var body: some View {
-        content.task(id: scope) { await host.trust.refresh(scope) }
+        content
+            // The banner slides in and out (reviewed, the daemon's first answer); a status already known for the session
+            // switched to shows at once (the inner transaction wins over the outer animation).
+            .transaction(value: scope) { $0.animation = nil }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: host.trust.needsReview(scope))
+            .task(id: scope) { await host.trust.refresh(scope) }
     }
 
     @ViewBuilder private var content: some View {
@@ -32,6 +39,7 @@ struct TrustBanner: View {
             .background(.bar)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("trust-banner")
+            .transition(.move(edge: .top).combined(with: .opacity))
         } else if host.trust.status(for: scope) != nil {
             // Nothing to review and the daemon has answered: UI tests wait for this before asserting no banner.
             Color.clear.frame(height: 1)

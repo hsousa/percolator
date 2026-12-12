@@ -56,8 +56,11 @@ extension TranscriptTableCoordinator: TranscriptViewport {
         scrollView.reflectScrolledClipView(clip)
     }
 
-    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode, fading: IndexSet) {
         guard let tableView else { return }
+        // Another agent's rows (a retarget) or every row anew: pictures still fading belong to the rows before.
+        if diff.isFullReplace { for ghost in tableView.subviews where ghost is TranscriptFadeGhost { ghost.removeFromSuperview() } }
+        let ghosts = fadeGhosts(of: fading, in: tableView)
         withoutAnimation {
             switch mode {
             case .renumber:
@@ -78,6 +81,37 @@ extension TranscriptTableCoordinator: TranscriptViewport {
             }
         }
         noteGeometryCommit(diff, keepingRowViews: mode == .renumber)
+        fadeOut(ghosts)
+    }
+
+    /// Pictures of the shown rows at `items` (#186), left where they are over the document: the rows themselves go
+    /// with the change, the pictures fade out (`fadeOut`). Rows out of view have none.
+    private func fadeGhosts(of items: IndexSet, in tableView: NSTableView) -> [NSView] {
+        items.compactMap { index in
+            guard let row = tableView.rowView(atRow: index + 1, makeIfNecessary: false), !row.bounds.isEmpty,
+                  let image = row.bitmapImageRepForCachingDisplay(in: row.bounds) else { return nil }
+            row.cacheDisplay(in: row.bounds, to: image)
+            let picture = NSImage(size: row.bounds.size)
+            picture.addRepresentation(image)
+            let ghost = TranscriptFadeGhost(frame: row.frame)
+            ghost.image = picture
+            ghost.imageScaling = .scaleNone
+            ghost.wantsLayer = true
+            ghost.setAccessibilityElement(false)
+            return ghost
+        }
+    }
+
+    private func fadeOut(_ ghosts: [NSView]) {
+        guard let tableView, !ghosts.isEmpty else { return }
+        for ghost in ghosts { tableView.addSubview(ghost) }
+        let gone = UncheckedCompletion { for ghost in ghosts { ghost.removeFromSuperview() } }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.toggleDuration(reduceMotion: false)
+            for ghost in ghosts { ghost.animator().alphaValue = 0 }
+        } completionHandler: {
+            MainActor.assumeIsolated { gone.work?() }
+        }
     }
 
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
@@ -147,6 +181,11 @@ extension TranscriptTableCoordinator: TranscriptViewport {
     }
 
     func pruned(keeping ids: Set<String>) { textSelection.retain(ids: ids) }
+}
+
+/// A picture of a removed row fading out over the document (#186); clicks go through it.
+final class TranscriptFadeGhost: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A main-actor block handed through an API that takes a plain one (the run loop, an animation's completion).

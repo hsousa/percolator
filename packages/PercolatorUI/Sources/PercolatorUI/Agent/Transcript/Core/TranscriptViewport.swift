@@ -37,8 +37,10 @@ import Foundation
 
     /// Scrolls the viewport's top to `offset` (the core checks and counts it).
     func setOffset(_ offset: Double)
-    /// The items changed as `diff` says (the core's store already holds them), shown as `mode` says.
-    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode)
+    /// The items changed as `diff` says (the core's store already holds them), shown as `mode` says. `fading` (#186):
+    /// the removed items (old indices, within `diff.removed`) that fade out over `Motion.toggleDuration`; the rest of
+    /// the change is instant.
+    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode, fading: IndexSet)
     /// `items` (and the view's top inset, `includingTop`) changed height; over `duration` (0: at once), `completion`
     /// when the animation ends. The view's geometry is the new one at once.
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?)

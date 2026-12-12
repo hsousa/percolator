@@ -375,6 +375,35 @@ import Testing
         }
     }
 
+    /// #186: a queued prompt leaving fades out as a picture over where it was, gone once faded; under Reduce Motion it
+    /// goes at once with no picture.
+    @Test func aQueuedRowLeavingFadesOut() async throws {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "then this", queuedAt: .now), paused: false)
+        let rows: [TranscriptRow] = [.text(id: "a", text: "First reply.", isStreaming: false), queued]
+        for reduceMotion in [false, true] {
+            let probe = await Probe(Model(rows, hasMore: false))
+            let table = try #require(probe.table)
+            let coordinator = try #require(probe.coordinator)
+            coordinator.reduceMotionOverride = reduceMotion
+            func ghosts() -> Int { table.subviews.count { $0 is TranscriptFadeGhost } }
+            probe.model.rows = [rows[0]]
+            probe.host.layoutSubtreeIfNeeded()
+            await runMainLoop(for: 0.01)
+            if reduceMotion {
+                #expect(ghosts() == 0, "Reduce Motion: no fade")
+            } else {
+                #expect(ghosts() == 1, "the queued row fades out")
+                let ghost = table.subviews.first { $0 is TranscriptFadeGhost }
+                #expect(ghost?.hitTest(NSPoint(x: 5, y: 5)) == nil, "clicks go through the picture")
+                // A retarget mid-fade: the picture belongs to the rows before.
+                coordinator.apply(TranscriptItemDiff(isFullReplace: true), mode: .reload, fading: IndexSet())
+                #expect(ghosts() == 0, "a full replace takes the fading picture away")
+            }
+            await probe.settle { ghosts() == 0 }
+            #expect(ghosts() == 0, "the picture is gone once faded")
+        }
+    }
+
     /// Under Reduce Motion the height changes at once.
     @Test func anExpansionWithReduceMotionDoesNotAnimate() async throws {
         let probe = try await Self.probeAmongToolRows()

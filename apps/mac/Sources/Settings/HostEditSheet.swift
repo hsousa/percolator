@@ -111,8 +111,7 @@ struct HostEditSheet: View {
                     .accessibilityIdentifier("hosts-edit-name")
                 TextField("URL", text: $model.url, prompt: Text(verbatim: "wss://studio.example.com"))
                     .accessibilityIdentifier("hosts-edit-url")
-                DisclosureGroup("Headers", isExpanded: $showsHeaders) { headerRows }
-                    .accessibilityIdentifier("hosts-edit-headers")
+                DisclosureSection("Headers", isExpanded: $showsHeaders, accessibilityID: "hosts-edit-headers") { headerRows }
                 Toggle(isOn: $model.quarantinesFiles) {
                     Text("Quarantine files saved from this host")
                 }

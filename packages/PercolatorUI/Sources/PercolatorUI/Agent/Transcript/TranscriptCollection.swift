@@ -599,8 +599,20 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
         collectionView.contentOffset = CGPoint(x: 0, y: min(max(0, offset), maximum))
     }
 
-    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+    func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode, fading: IndexSet) {
         guard let collectionView else { return }
+        // #186: pictures of the shown fading rows stay where they were and fade out; the rows go with the change.
+        // Another agent's rows (a retarget) or every row anew: pictures still fading belong to the rows before.
+        if diff.isFullReplace { for ghost in collectionView.subviews where ghost is TranscriptFadeGhost { ghost.removeFromSuperview() } }
+        let ghosts = fading.compactMap { index -> UIView? in
+            guard let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)),
+                  let picture = cell.snapshotView(afterScreenUpdates: false) else { return nil }
+            let ghost = TranscriptFadeGhost(frame: cell.frame)
+            picture.frame = ghost.bounds
+            ghost.addSubview(picture)
+            return ghost
+        }
+        defer { fadeOut(ghosts) }
         rebuildGeometry()
         withoutAnimation {
             switch mode {
@@ -626,6 +638,16 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
             collectionView.layoutIfNeeded()
         }
         placeHighlight()
+    }
+
+    private func fadeOut(_ ghosts: [UIView]) {
+        guard let collectionView, !ghosts.isEmpty else { return }
+        for ghost in ghosts { collectionView.addSubview(ghost) }
+        UIView.animate(withDuration: Motion.toggleDuration(reduceMotion: false)) {
+            for ghost in ghosts { ghost.alpha = 0 }
+        } completion: { _ in
+            for ghost in ghosts { ghost.removeFromSuperview() }
+        }
     }
 
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
@@ -762,5 +784,17 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
 private struct UncheckedWork: @unchecked Sendable {
     let work: @MainActor () -> Void
     init(_ work: @escaping @MainActor () -> Void) { self.work = work }
+}
+/// A picture of a removed row fading out over the content (#186); touches go through it.
+final class TranscriptFadeGhost: UIView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }
 #endif

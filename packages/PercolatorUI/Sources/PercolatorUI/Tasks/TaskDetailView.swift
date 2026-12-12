@@ -13,6 +13,7 @@ struct TaskDetailView: View {
     @State private var transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: true)
     /// The subagent transcript's own requests (only its Jump to latest pill writes them): they go with this detail view.
     @State private var transcriptRequests = AgentSurfaceState()
+    @State private var showsPrompt = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -47,7 +48,7 @@ struct TaskDetailView: View {
             if let detail = row.detail { Text(verbatim: detail).font(.callout) }
             if let usage = row.usage { Text(verbatim: usage).font(.caption).foregroundStyle(.secondary) }
             if let prompt = task.prompt {
-                DisclosureGroup {
+                DisclosureSection(isExpanded: $showsPrompt, accessibilityID: "task-prompt") {
                     ScrollView {
                         Text(verbatim: prompt).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }

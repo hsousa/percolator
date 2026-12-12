@@ -235,6 +235,7 @@ public struct AgentSurfaceView: View {
                 )
                 // Throwaway per-agent leaves (ADR 0016): a Check Again result or a Switch confirmation is the agent's.
                 .id(session.agentID)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
             Group {
                 if showsEmptyState {
@@ -248,8 +249,12 @@ public struct AgentSurfaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomStack(facts) }
         }
+        // Another agent shown in this surface (ADR 0016): its banners show at once (the inner transaction wins).
+        .transaction(value: session.agentID) { $0.animation = nil }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: startError)
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: activity.modelProblem)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: LimitBannerModel.bannerLimit(for: activity) != nil)
+        .animation(Motion.toggle(reduceMotion: reduceMotion), value: providerBlock != nil)
         .overlay(alignment: .bottom) { ActionToast(model: surface.toast).padding(.bottom, Spacing.xl) }
         // The height the surface is offered, not what its children add up to: measuring an overflowing stack would raise
         // the cap that made it overflow.
@@ -386,6 +391,7 @@ public struct AgentSurfaceView: View {
                     usageURL: LimitBannerModel.usageURL(for: provider)
                 )
                 .contentColumn()  // no state of its own: kept across agents (its account menu is an AppKit pop-up, #794)
+                .transition(.opacity)
             }
             if let onFixModel, let problem {
                 ModelProblemBanner(

@@ -79,6 +79,7 @@ struct SubagentBlock: View {
                 }
                 .padding(.leading, Spacing.xl)
                 .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1) }
+                .transition(.opacity)
             }
         }
     }

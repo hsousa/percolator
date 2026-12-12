@@ -45,7 +45,9 @@ public struct ToolLine: View {
             }
             if let job = tool.job { jobLine(job) }
             if ToolLayout.showsGeneratedImage(tool) { generatedImage }
-            if expandable && expanded { ToolBody(tool: tool, showsPictures: !ToolLayout.showsGeneratedImage(tool)) }
+            if expandable && expanded {
+                ToolBody(tool: tool, showsPictures: !ToolLayout.showsGeneratedImage(tool)).transition(.opacity)
+            }
         }
     }
 

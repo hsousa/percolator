@@ -49,12 +49,16 @@ struct SessionWorkspaceView: View {
                                 .tabStripBar()
                             }
                         if !layout.bottomCollapsed {
-                            divider(height: proxy.size.height)
-                            BottomPanel(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
-                                .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
-                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
-                                    frames.bottom = $0
-                                }
+                            // One view, so divider and panel slide up and down together (#186).
+                            VStack(spacing: 0) {
+                                divider(height: proxy.size.height)
+                                BottomPanel(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
+                                    .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
+                                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
+                                        frames.bottom = $0
+                                    }
+                            }
+                            .transition(.move(edge: .bottom))
                         }
                     }
                     .coordinateSpace(.named("workspace"))
@@ -82,6 +86,7 @@ struct SessionWorkspaceView: View {
             // them (`isEnabled: false` keeps the registration). Behind the regions, row-sized: locations are the row's.
             .background { if scene.draggedTab != nil { tabDropDestination } }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.sideCollapsed)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.bottomCollapsed)
             .environment(\.panesResizing, draggingSide)
         }
         // The view is reused across sessions: showing another session's layout (panels shown or collapsed, sizes) is

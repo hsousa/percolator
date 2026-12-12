@@ -25,6 +25,8 @@ struct EditorTabStrip: View {
     let frames: TabDropFrames
 
     @Environment(\.bodyProbe) private var bodyProbe
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = bodyProbe?.hit(.tabStrip(region))
@@ -45,9 +47,14 @@ struct EditorTabStrip: View {
                     // identifier type. Expected TabDragID, got TabDragID") when a reorderable item's subtree holds a
                     // conditional (`tabIfOpen`'s `if let`, `TabItem`'s favicon and close button). 27.2 is fixed.
                     ZStack { tabIfOpen(bySurface[payload.surface]) }
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
                 .reorderable()
             }
+            // Tabs opening and closing in this session animate (#186), never a reorder (the drop placed the tab; the
+            // daemon's echo would move it again); another session's strip shows at once (the inner transaction wins).
+            .transaction(value: facts.sessionID) { $0.animation = nil }
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: Set(surfaces))
             // Its own accessibility container, inside the drag/drop/reorder containers below (#174): without it the
             // strip's first reorderable tab took the whole row's frame (every container modifier alone did it), so
             // the tabs after it sat inside it and XCUITest and pointer-driven assistive tools hit the first tab.
@@ -124,7 +131,7 @@ struct EditorTabStrip: View {
         .onChange(of: selected, initial: true) { _, selected in
             guard let selected else { return }
             let id = TabDragID(session: facts.sessionID, surface: selected.id)
-            Task { @MainActor in withAnimation { proxy.scrollTo(id) } }
+            Task { @MainActor in withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { proxy.scrollTo(id) } }
         }
         .onDisappear { if frames.strips[region] === stripFrames { frames.strips[region] = nil } }
         // The insertion line reads the drag itself: pointer updates never re-run this body.

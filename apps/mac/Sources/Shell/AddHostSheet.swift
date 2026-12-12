@@ -416,7 +416,7 @@ struct AddHostSheet: View {
                 .accessibilityIdentifier("add-host-name")
             TextField("URL", text: $model.url, prompt: Text(verbatim: "wss://studio.example.com"))
                 .accessibilityIdentifier("add-host-url")
-            DisclosureGroup("Headers", isExpanded: $showsHeaders) {
+            DisclosureSection("Headers", isExpanded: $showsHeaders, accessibilityID: "add-host-headers") {
                 ForEach(Array($model.headers.enumerated()), id: \.element.id) { index, $header in
                     HStack {
                         TextField("Name", text: $header.name, prompt: Text(verbatim: "CF-Access-Client-Id"))
@@ -438,7 +438,6 @@ struct AddHostSheet: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .accessibilityIdentifier("add-host-headers")
         }
         .formStyle(.grouped)
     }

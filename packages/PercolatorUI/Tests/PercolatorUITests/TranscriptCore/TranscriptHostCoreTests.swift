@@ -19,6 +19,8 @@ import Testing
         var hasView = true
         var blocks: [@MainActor () -> Void] = []
         var applied: [TranscriptCommitMode] = []
+        /// The removed items each commit asked to fade out (old indices).
+        var faded: [IndexSet] = []
         var heightNotes: [IndexSet] = []
         var refreshed: [IndexSet?] = []
         var loadEarlierHeight = 30.0
@@ -52,8 +54,9 @@ import Testing
             events.append("offset")
             visibleTop = offset
         }
-        func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode) {
+        func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode, fading: IndexSet) {
             applied.append(mode)
+            faded.append(fading)
             noteAll()
         }
         func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
@@ -403,6 +406,32 @@ import Testing
         core.retarget()
         Self.update(core, [Self.text("x")], replacing: true)
         #expect(viewport.applied.last == .renumber)
+    }
+
+    /// #186: a queued prompt leaving (sent, cancelled) fades out; any other row removed goes at once, as does every
+    /// removal under Reduce Motion or in a full replace.
+    @Test func queuedRowsFadeOutWhenRemoved() {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "then", queuedAt: .now), paused: false)
+        let (core, viewport) = Self.make()
+        core.reduceMotionOverride = false
+        Self.update(core, [Self.text("a"), Self.text("b"), queued])
+        Self.update(core, [Self.text("a"), Self.text("b")])
+        #expect(viewport.applied.last == .incremental)
+        #expect(viewport.faded.last == IndexSet(integer: 2), "the queued row fades")
+
+        Self.update(core, [Self.text("a")])
+        #expect(viewport.faded.last == IndexSet(), "another row goes at once")
+
+        Self.update(core, [Self.text("a"), queued])
+        core.reduceMotionOverride = true
+        Self.update(core, [Self.text("a")])
+        #expect(viewport.faded.last == IndexSet(), "Reduce Motion: at once")
+
+        core.reduceMotionOverride = false
+        Self.update(core, [Self.text("a"), queued])
+        core.retarget()
+        Self.update(core, [Self.text("x")], replacing: true)
+        #expect(viewport.faded.last == IndexSet(), "a full replace snaps")
     }
 
     /// Load earlier keeps the first row's place once the page lands; a load that prepends nothing leaves no anchor.

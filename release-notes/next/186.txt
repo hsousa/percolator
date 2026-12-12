@@ -1,0 +1,2 @@
+NEW mac: The bottom panel slides in and out, tabs fade as they open and close, and banners, Headers sections and the task prompt animate as they show and hide, all honouring Reduce Motion. (#186)
+NEW ios: A queued message fades out when it is sent or cancelled, honouring Reduce Motion. (#186)

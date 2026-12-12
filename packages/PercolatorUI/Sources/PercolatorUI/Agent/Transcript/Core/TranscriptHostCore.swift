@@ -380,13 +380,23 @@ import SwiftUI
         } else {
             mode = .incremental
         }
-        viewport.apply(diff, mode: mode)
+        viewport.apply(diff, mode: mode, fading: diff.isFullReplace ? IndexSet() : fadingOut(diff, before: before.items))
         if mode == .incremental { noteMovedGaps(diff, before: before.items, beforeIndex: before.index) }
         viewport.fitDocument()
         // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
         isAdjusting = false
         observeGeometry()
+    }
+
+    /// The removed items that fade out (#186): queued prompts (sent or cancelled), which faded in; never under Reduce
+    /// Motion. Other rows go at once, as the change is applied.
+    private func fadingOut(_ diff: TranscriptItemDiff, before: [TranscriptItem]) -> IndexSet {
+        guard !reduceMotion else { return IndexSet() }
+        return diff.removed.filteredIndexSet { index in
+            guard before.indices.contains(index), case .row(.queued) = before[index] else { return false }
+            return true
+        }
     }
 
     /// Rows the change left in place whose neighbour below changed (#1338: a row came, went or became another kind; the

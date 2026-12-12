@@ -121,3 +121,45 @@ import Testing
         #expect(TaskOutputPresentation.body(isRunning: true, output: Self.output(loaded: false), result: nil) == .loading)
     }
 }
+
+/// #1279: a subagent's detail is one transcript: its task prompt first (a subagent's prompt row), then its turns.
+@Suite(.timeLimit(.minutes(1))) struct SubagentTranscriptPresentationTests {
+    static func task(status: AgentTask.Status = .running, prompt: String? = "Find **every** caller") -> AgentTask {
+        AgentTask(
+            id: "a1", runID: "r", kind: .subagent, toolUseID: "call", title: "Find callers", status: status,
+            startedAt: Date(timeIntervalSince1970: 0), prompt: prompt
+        )
+    }
+
+    static let reply = TranscriptRow.text(id: "s1#0", text: "Found 3", isStreaming: false)
+
+    @Test func thePromptIsTheTranscriptsFirstRow() throws {
+        let body = SubagentTranscriptPresentation.body(task: Self.task(), children: [Self.reply])
+        guard case .transcript(let rows) = body else { Issue.record("\(body)"); return }
+        try #require(rows.count == 2)
+        #expect(rows[1] == Self.reply)
+        guard case .prompt(let message) = rows[0] else { Issue.record("\(rows[0])"); return }
+        // A subagent's prompt row (its parent call set), never the person's bubble; its id never meets a stored item's.
+        #expect(message.text == "Find **every** caller" && message.parentToolUseID == "call")
+        #expect(message.id == "task-prompt-\(Self.task().key)")
+    }
+
+    @Test func aPromptAlreadyInTheTurnsIsNotRepeated() {
+        let own = TranscriptRow.prompt(UserMessage(id: "u", text: "Find **every** caller", parentToolUseID: "call"))
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(), children: [own, Self.reply]) == .transcript([own, Self.reply]))
+    }
+
+    @Test func noPromptMeansTheTurnsAlone() {
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(prompt: nil), children: [Self.reply]) == .transcript([Self.reply]))
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(prompt: " \n"), children: [Self.reply]) == .transcript([Self.reply]))
+    }
+
+    /// Without turns yet the prompt still shows, over "No transcript yet" while it runs and "No transcript" once ended.
+    @Test func withoutTurnsThePromptWaits() {
+        let prompt = SubagentTranscriptPresentation.prompt(of: Self.task())
+        #expect(prompt != nil)
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(), children: []) == .waiting(prompt: prompt))
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(status: .completed), children: []) == .empty(prompt: prompt))
+        #expect(SubagentTranscriptPresentation.body(task: Self.task(prompt: nil), children: []) == .waiting(prompt: nil))
+    }
+}

@@ -402,6 +402,52 @@ import Testing
         #expect(hinted * 2 > checks)
     }
 
+    /// A background subagent (#1279) reports after its call's turn ended, while later turns go on: its final blocks (no
+    /// streaming) and results land under the old call, and the task detail's rows follow them.
+    @Test func aBackgroundSubagentsLateRowsReachItsCall() {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: true)
+        var previous: TranscriptRows?
+        func step(_ events: AgentEvent..., activity: AgentActivity = AgentActivity()) {
+            for event in events { driver.apply(event) }
+            driver.activity = activity
+            driver.publish()
+            Self.check(driver, transcript, previous: &previous)
+        }
+        step(Self.user("u1"), activity: AgentActivity(isTurnActive: true))
+        step(Self.final("m1", [Self.tool("task", "Agent")]), activity: AgentActivity(isTurnActive: true))
+        step(Self.result("task"), Self.final("m2", [.text("started")]), Self.turn())
+        #expect(transcript.subagentRows(toolUseID: "task").isEmpty)
+        step(Self.final("s1", parent: "task", [Self.tool("ls")]))
+        #expect(transcript.subagentRows(toolUseID: "task").map(\.id) == ["ls"])
+        step(Self.user("u2"), activity: AgentActivity(isTurnActive: true))
+        step(Self.result("ls"), Self.final("s2", parent: "task", [.text("found it")]), activity: AgentActivity(isTurnActive: true))
+        #expect(transcript.subagentRows(toolUseID: "task")
+            == TranscriptBuilder.subagentRows(from: driver.conversation, toolUseID: "task", activity: driver.activity, groupingToolCalls: true))
+        #expect(transcript.subagentRows(toolUseID: "task").count == 2)
+    }
+
+    /// #1279: a long-running subagent's call can sit above the loaded window while its turns are in it: no subagent rows
+    /// until an older page brings the call, then the turns hang under it.
+    @Test func aCallAboveTheWindowIsNotLoadedUntilItsPageIs() {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: true)
+        var previous: TranscriptRows?
+        driver.reset(to: Conversation(items: [], baseIndex: 3))
+        for event in [Self.final("s1", parent: "task", [Self.tool("ls")]), Self.user("u2")] { driver.apply(event) }
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        #expect(transcript.subagentRows(toolUseID: "task").isEmpty)
+        driver.prepend([
+            .user(UserMessage(id: "u1", text: "go", parentToolUseID: nil)),
+            .assistant(AssistantMessage(id: "m1", parentToolUseID: nil, blocks: [Self.tool("task", "Agent")])),
+            .assistant(AssistantMessage(id: "m2", parentToolUseID: nil, blocks: [.text("started")])),
+        ])
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        #expect(transcript.subagentRows(toolUseID: "task").map(\.id) == ["ls"])
+    }
+
     @Test func subagentRowsComeFromTheBuiltRows() {
         var driver = Driver()
         for event in [

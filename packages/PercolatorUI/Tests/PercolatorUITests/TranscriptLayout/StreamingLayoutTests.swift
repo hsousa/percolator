@@ -78,7 +78,7 @@ import Testing
         let finished = Set(row.pieceKeys.filter {
             switch $0.source {
             case .table, .code: true
-            case .prose: false
+            case .prose, .secondaryProse: false
             }
         })
         // The table and the code block's scrolling and wrapped pieces (#859).

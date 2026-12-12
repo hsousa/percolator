@@ -144,4 +144,32 @@ public final class TasksModel {
             return false
         }
     }
+
+    // MARK: A subagent's call (#1279)
+
+    /// Pages `loadCall` reads at most.
+    public static let maxCallPages = 20
+
+    /// Whether `conversation` holds tool call `toolUseID` (a subagent's own calls included).
+    public nonisolated static func holdsCall(_ toolUseID: String, in conversation: Conversation) -> Bool {
+        conversation.items.contains { item in
+            guard case .assistant(let message) = item else { return false }
+            return message.blocks.contains { if case .toolUse(let use) = $0 { use.id == toolUseID } else { false } }
+        }
+    }
+
+    /// A subagent's rows hang under its call, which a long run can leave above the loaded window while its turns are
+    /// in it: loads older pages until `isLoaded`, up to `maxCallPages`, stopping when nothing older exists or a page
+    /// doesn't load (no connection, a replaced window). True once the call is in.
+    public func loadCall(
+        isLoaded: @MainActor () -> Bool, hasMore: @MainActor () -> Bool, loadOlder: @MainActor () async -> Bool
+    ) async -> Bool {
+        var pages = 0
+        while !isLoaded() {
+            guard pages < Self.maxCallPages, hasMore(), !Task.isCancelled else { return false }
+            pages += 1
+            guard await loadOlder() else { return false }
+        }
+        return true
+    }
 }

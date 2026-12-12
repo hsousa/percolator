@@ -77,3 +77,34 @@ public enum TaskOutputPresentation {
         error != nil && !isRunning
     }
 }
+
+/// A subagent's detail (#1279): one transcript, its task prompt first (a subagent's prompt row: secondary Markdown,
+/// never a bubble), then its turns. Pure, so the rules are tested.
+public enum SubagentTranscriptPresentation {
+    public enum Body: Equatable, Sendable {
+        /// The prompt row (unless the turns already start with it or there is none), then the turns.
+        case transcript([TranscriptRow])
+        /// Running, no turns yet: the prompt over "No transcript yet".
+        case waiting(prompt: UserMessage?)
+        /// Ended without turns: the prompt over "No transcript".
+        case empty(prompt: UserMessage?)
+    }
+
+    /// The task's prompt as its subagent's prompt row: its parent the task's call, its id one no stored item has; nil
+    /// without a prompt.
+    public static func prompt(of task: AgentTask) -> UserMessage? {
+        guard let text = task.prompt, !text.allSatisfy(\.isWhitespace) else { return nil }
+        return UserMessage(id: "task-prompt-\(task.key)", text: text, parentToolUseID: task.toolUseID)
+    }
+
+    public static func body(task: AgentTask, children: [TranscriptRow]) -> Body {
+        let prompt = prompt(of: task)
+        guard !children.isEmpty else { return task.isRunning ? .waiting(prompt: prompt) : .empty(prompt: prompt) }
+        if let prompt, let first = children.first, !isPrompt(first) { return .transcript([.prompt(prompt)] + children) }
+        return .transcript(children)
+    }
+
+    private static func isPrompt(_ row: TranscriptRow) -> Bool {
+        if case .prompt = row { true } else { false }
+    }
+}

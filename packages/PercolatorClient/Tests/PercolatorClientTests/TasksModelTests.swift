@@ -354,4 +354,45 @@ import Testing
         model.select("b#r")
         #expect(model.output == TasksModel.Output())
     }
+
+    // MARK: A subagent's call above the window (#1279)
+
+    static func call(_ id: String, parent: String? = nil) -> ConversationItem {
+        .assistant(AssistantMessage(id: "m-\(id)", parentToolUseID: parent, blocks: [.toolUse(ToolUse(id: id, name: "Agent", input: .object([:])))]))
+    }
+
+    @Test func aCallIsFoundAtTopLevelOrNested() {
+        let conversation = Conversation(items: [
+            .user(UserMessage(id: "u", text: "go", parentToolUseID: nil)), Self.call("outer"), Self.call("inner", parent: "outer"),
+        ])
+        #expect(TasksModel.holdsCall("outer", in: conversation))
+        #expect(TasksModel.holdsCall("inner", in: conversation))
+        #expect(!TasksModel.holdsCall("missing", in: conversation))
+        #expect(!TasksModel.holdsCall("outer", in: Conversation()))
+    }
+
+    /// Older pages load until the call is in; then nothing more loads.
+    @Test func olderPagesLoadUntilTheCallIsIn() async {
+        let model = TasksModel()
+        var loads = 0
+        let found = await model.loadCall(isLoaded: { loads >= 3 }, hasMore: { true }, loadOlder: { loads += 1; return true })
+        #expect(found && loads == 3)
+        loads = 0
+        #expect(await model.loadCall(isLoaded: { true }, hasMore: { true }, loadOlder: { loads += 1; return true }))
+        #expect(loads == 0)
+    }
+
+    /// Nothing older, a page that didn't load (no connection, a replaced window) or the bound ends the search.
+    @Test func theSearchEndsWithoutOlderHistoryOrProgress() async {
+        let model = TasksModel()
+        var loads = 0
+        #expect(!(await model.loadCall(isLoaded: { false }, hasMore: { loads < 2 }, loadOlder: { loads += 1; return true })))
+        #expect(loads == 2)
+        loads = 0
+        #expect(!(await model.loadCall(isLoaded: { false }, hasMore: { true }, loadOlder: { loads += 1; return false })))
+        #expect(loads == 1)
+        loads = 0
+        #expect(!(await model.loadCall(isLoaded: { false }, hasMore: { true }, loadOlder: { loads += 1; return true })))
+        #expect(loads == TasksModel.maxCallPages)
+    }
 }

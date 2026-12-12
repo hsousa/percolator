@@ -232,7 +232,7 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
 
     // MARK: Subagent
 
-    /// A subagent's task prompt is plain secondary text across the row, no bubble.
+    /// A subagent's task prompt is secondary text across the row, no bubble.
     @Test func aSubagentPromptIsPlainText() throws {
         var context = Self.context
         context.nested = true
@@ -242,6 +242,32 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
         #expect(text.layout.lines.flatMap(\.runs).allSatisfy { $0.role == .secondary })
         #expect(row.regions.map(\.id) == ["subagent-prompt-p"])
         #expect(near(row.height, text.layout.height))
+    }
+
+    /// #1279: a subagent's task prompt is Markdown (an agent wrote it): its paragraphs and list items are prose rows, in
+    /// the secondary style, its markers drawn; the first region names the prompt.
+    @Test func aSubagentPromptRendersMarkdown() throws {
+        var context = Self.context
+        context.nested = true
+        let row = try Self.layout(Self.prompt("Find **every** caller:\n\n- in Core\n- in UI"), context: context)
+        #expect(Self.bubbles(row).isEmpty)
+        let texts = row.pieces.flatMap(\.layout.texts)
+        #expect(texts.filter { $0.role == .body }.count == 3)
+        #expect(texts.contains { $0.role == .marker })
+        #expect(texts.filter { $0.role == .body }.flatMap(\.layout.lines).flatMap(\.runs).allSatisfy { $0.role == .secondary })
+        #expect(texts.map(\.layout.string.string).contains("Find every caller:"))
+        #expect(row.regions.first?.id == "subagent-prompt-p")
+        #expect(!row.sweepsIn)
+    }
+
+    /// #1279: the task detail shows a subagent's prompt as its transcript's first row, outside any subagent block: a
+    /// prompt with a parent call is the subagent's, never a bubble.
+    @Test func aTopLevelPromptWithAParentCallIsTheSubagents() throws {
+        let row = try Self.layout(.prompt(UserMessage(id: "p", text: "do the thing", parentToolUseID: "call")))
+        #expect(Self.bubbles(row).isEmpty)
+        #expect(row.regions.map(\.id) == ["subagent-prompt-p"])
+        // The same text without a parent is the person's own prompt: a bubble.
+        #expect(!Self.bubbles(try Self.layout(Self.prompt("do the thing"))).isEmpty)
     }
 }
 

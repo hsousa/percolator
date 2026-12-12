@@ -314,6 +314,12 @@ struct AccessibleRegion: Equatable, Sendable {
     }
     func text(expanded: Bool) -> String { expanded ? text : collapsedText ?? text }
 
+    /// The region under identifier `id` (a subagent prompt's first region names the prompt).
+    func withID(_ id: String) -> AccessibleRegion {
+        AccessibleRegion(id: id, rect: rect, collapsedRect: collapsedRect, text: text, kind: kind, collapsedText: collapsedText,
+                         key: key, onOff: onOff, expandedOnly: expandedOnly, textRect: textRect)
+    }
+
     /// What a toggle reads as its value.
     static func toggleValue(onOff: Bool, expanded: Bool) -> String {
         switch (onOff, expanded) {

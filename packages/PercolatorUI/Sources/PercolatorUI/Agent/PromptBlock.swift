@@ -116,21 +116,18 @@ public struct PromptBlock: View {
     }
 }
 
-/// A subagent's task prompt (a nested `UserMessage`, inside `SubagentBlock`): plain, leading, selectable body text in the
-/// secondary style; no bubble, clamp or caption, since only the person's own prompts are bubbles.
+/// A subagent's task prompt (a nested `UserMessage`, inside `SubagentBlock`, or the task detail's first row): an agent
+/// wrote it, so it is Markdown, leading, selectable, in the secondary style; no bubble, clamp or caption, since only the
+/// person's own prompts are bubbles.
 struct SubagentPrompt: View {
     let message: UserMessage
-    @ScaledMetric(relativeTo: .body) private var bodySize = TranscriptType.defaultBodySize
 
     var body: some View {
-        Text(verbatim: message.text)
-            .font(TranscriptType.prose)
-            .lineSpacing(TranscriptType.lineSpacing(bodySize: bodySize))
+        // Parsed in place (the streaming path: its blocks equal the finished parse), so the row has its height at once,
+        // never an empty first measure while an off-main parse lands.
+        MarkdownBlock(text: message.text, isStreaming: true)
             .foregroundStyle(.secondary)
-            .multilineTextAlignment(.leading)
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("subagent-prompt-\(message.id)")
     }
 }

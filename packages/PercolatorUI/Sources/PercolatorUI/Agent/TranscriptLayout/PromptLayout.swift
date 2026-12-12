@@ -7,7 +7,8 @@ import PercolatorProtocol
 /// `PromptBubbleMetrics.widthFraction` of the row wide and hugging shorter text, its attachment tokens as chip runs
 /// (`PromptTokenRuns`), its attachment tiles under it outside the clamp. Text taller than `clampHeight` is clamped under a
 /// fade with Show more; both states are laid out (`collapsedHeight`), so the toggle lays nothing out. A queued prompt is
-/// the same block dimmed with its caption under the trailing edge, one being sent the block dimmed alone; a subagent's task prompt plain secondary text.
+/// the same block dimmed with its caption under the trailing edge, one being sent the block dimmed alone. A subagent's task
+/// prompt is laid out as Markdown by `TranscriptLayoutBuilder` (#1279).
 /// No vertical insets: the host spaces rows (`TranscriptGap`).
 enum PromptLayout {
     /// What separates the queued block from its caption (`QueuedPromptView`).
@@ -21,7 +22,6 @@ enum PromptLayout {
 
     static func make(id: String, message: UserMessage, queued: Queued? = nil, sending: Bool = false, version: Int,
                      context: TranscriptLayoutContext) -> RowLayout {
-        if context.nested, queued == nil { return subagent(id: id, message: message, version: version, context: context) }
         var block = Block.make(message: message, context: context, top: 0)
         var regions = block.regions
         var height = block.bottom(expanded: true), collapsedHeight = block.bottom(expanded: false)
@@ -204,21 +204,6 @@ enum PromptLayout {
             return AttachmentRowSlot(rect: CGRect(x: width - rowWidth, y: 0, width: rowWidth, height: side),
                                      contentWidth: x, tiles: tiles, rowID: rowID)
         }
-    }
-
-    /// A subagent's task prompt (`SubagentPrompt`): plain secondary prose across the row.
-    private static func subagent(id: String, message: UserMessage, version: Int, context: TranscriptLayoutContext) -> RowLayout {
-        let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
-        let text = TextLayout(TranscriptText.plain(message.text, font: fonts.body, role: .secondary), x: 0, width: context.width,
-                              lineSpacing: TranscriptType.lineSpacing(bodySize: context.bodySize))
-        let piece = PieceLayout(texts: [.init(layout: text, origin: .zero, role: .body)], quoteBar: nil, height: text.height)
-        return RowLayout(
-            id: id, version: version, context: context,
-            pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
-            height: text.height,
-            regions: [AccessibleRegion(id: "subagent-prompt-\(message.id)",
-                                       rect: CGRect(x: 0, y: 0, width: context.width, height: text.height),
-                                       text: message.text)])
     }
 
     /// The bubble's text: body prose, tokens as medium-weight accent runs on a wash (`PromptTokenRuns`).

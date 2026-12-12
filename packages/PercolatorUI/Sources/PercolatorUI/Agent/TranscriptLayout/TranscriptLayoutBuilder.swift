@@ -10,6 +10,8 @@ final class TranscriptPieceCache: Sendable {
     /// What a piece is laid out from.
     enum Source: Hashable, Sendable {
         case prose(ProseRow)
+        /// A subagent's task prompt's prose (#1279): its text secondary.
+        case secondaryProse(ProseRow)
         case code(String, language: String?, highlighted: Bool, variant: CodeBlockVariant)
         case table(MarkdownTableModel)
     }
@@ -113,6 +115,9 @@ enum TranscriptLayoutBuilder {
                   markdown: markdown)
         case .thinking(let id, let text, let isStreaming):
             ThinkingLayout.make(id: id, text: text, isStreaming: isStreaming, version: version, context: context)
+        // A subagent's task prompt (inside its block, or the task detail's first row with its parent call): Markdown.
+        case .prompt(let message) where context.nested || message.parentToolUseID != nil:
+            subagentPrompt(message, id: row.id, version: version, context: context, pieces: pieces, markdown: markdown)
         case .prompt(let message):
             PromptLayout.make(id: row.id, message: message, version: version, context: context)
         // Edit, Cancel and Send now live in its action strip: the table overlay's (#739).
@@ -142,9 +147,21 @@ enum TranscriptLayoutBuilder {
         }
     }
 
+    /// A subagent's task prompt (`SubagentPrompt`, #1279): an agent wrote it, so its Markdown is laid out as a reply's, its
+    /// prose secondary; no bubble, clamp or sweep. Its first region names the prompt.
+    private static func subagentPrompt(_ message: UserMessage, id: String, version: Int, context: TranscriptLayoutContext,
+                                       pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
+        var row = reply(id: id, text: message.text, isStreaming: false, version: version, context: context, pieces: pieces,
+                        markdown: markdown, secondary: true, firstRegionID: "subagent-prompt-\(message.id)")
+        row.sweepsIn = false
+        return row
+    }
+
     /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`), no vertical insets: the host spaces rows (`TranscriptGap`).
+    /// `secondary`: its prose in the secondary style (a subagent's task prompt); `firstRegionID` names its first region.
     private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
-                              pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
+                              pieces: TranscriptPieceCache, markdown: MarkdownBlockCache, secondary: Bool = false,
+                              firstRegionID: String? = nil) -> RowLayout {
         // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its parser (#738)
         // parses only the tail after its last block boundary, its unfinished end closed as the streaming render closes it.
         let blocks: [AgentMarkdownBlock]
@@ -178,7 +195,8 @@ enum TranscriptLayoutBuilder {
                 for index in rows.indices {
                     let space = ProseRows.space(above: index, in: rows, bodySize: context.bodySize)
                     y += space
-                    let piece = cached(.prose(rows[index])) { ProsePieceLayout.make(rows[index], context: context) }
+                    let source: TranscriptPieceCache.Source = secondary ? .secondaryProse(rows[index]) : .prose(rows[index])
+                    let piece = cached(source) { ProsePieceLayout.make(rows[index], context: context, secondary: secondary) }
                     placed.append(.init(layout: piece, origin: CGPoint(x: 0, y: y),
                                         quoteBarAbove: ProseRows.barJoinsAbove(index, in: rows) ? space : 0))
                     y += piece.height
@@ -222,6 +240,7 @@ enum TranscriptLayoutBuilder {
                 y += height
             }
         }
+        if let firstRegionID, let first = regions.first { regions[0] = first.withID(firstRegionID) }
         var row = RowLayout(id: id, version: version, context: context, pieces: placed,
                             height: y, pieceKeys: keys, regions: regions)
         row.folds = folds
@@ -336,12 +355,12 @@ enum ThinkingLayout {
 /// One prose row (ADR 0010's `ProseRow`) as a piece: its text at `textX` with every wrapped line under it, its marker
 /// trailing-aligned in the marker column on the text's first baseline, its quote bar. Widths scale as `ProseRows` does.
 enum ProsePieceLayout {
-    static func make(_ row: ProseRow, context: TranscriptLayoutContext) -> PieceLayout {
+    static func make(_ row: ProseRow, context: TranscriptLayoutContext, secondary: Bool = false) -> PieceLayout {
         let fonts = TranscriptFontsCache.fonts(bodySize: context.bodySize)
         let scale = ProseRows.scale(bodySize: context.bodySize)
         let textX = row.textX * scale
         let column = min(context.width, TranscriptType.proseWidth(bodySize: context.bodySize))
-        let role: TextRole = row.quoteBar == nil ? .primary : .secondary
+        let role: TextRole = row.quoteBar == nil && !secondary ? .primary : .secondary
         let text = TextLayout(TranscriptText.attributed(row.text, fonts: fonts, role: role), x: 0, width: column - textX,
                               lineSpacing: TranscriptType.lineSpacing(bodySize: context.bodySize))
         let textAscent = text.lines.first?.ascent ?? 0

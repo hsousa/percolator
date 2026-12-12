@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// One task: a back button and facts, then a subagent's live transcript or a command's output tail.
+/// One task: a back button and facts, then a subagent's live transcript (its prompt first) or a command's output tail.
 struct TaskDetailView: View {
     let task: AgentTask
     let session: AgentSession
@@ -13,7 +13,6 @@ struct TaskDetailView: View {
     @State private var transcript = IncrementalTranscript(markingForkPoints: false, groupingToolCalls: true)
     /// The subagent transcript's own requests (only its Jump to latest pill writes them): they go with this detail view.
     @State private var transcriptRequests = AgentSurfaceState()
-    @State private var showsPrompt = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -44,29 +43,62 @@ struct TaskDetailView: View {
 
     @ViewBuilder private var subagentBody: some View {
         let row = TaskRowPresentation(task: task, now: .now)
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            if let detail = row.detail { Text(verbatim: detail).font(.callout) }
-            if let usage = row.usage { Text(verbatim: usage).font(.caption).foregroundStyle(.secondary) }
-            if let prompt = task.prompt {
-                DisclosureSection(isExpanded: $showsPrompt, accessibilityID: "task-prompt") {
-                    ScrollView {
-                        Text(verbatim: prompt).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 160)
-                } label: { Text("Prompt", bundle: .module).font(.caption) }
+        if row.detail != nil || row.usage != nil {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                if let detail = row.detail { Text(verbatim: detail).font(.callout) }
+                if let usage = row.usage { Text(verbatim: usage).font(.caption).foregroundStyle(.secondary) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.l)
+            .padding(.vertical, Spacing.m)
         }
-        .padding(.horizontal, Spacing.l)
-        .padding(.vertical, Spacing.m)
         if let toolUseID = task.toolUseID {
-            TranscriptView(
-                rows: subagentRows(toolUseID),
-                isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
-                loadOlder: { [session] in await session.loadOlder() }, state: transcriptRequests
-            )
+            subagentTranscript(toolUseID)
+                // A long run can leave the call above the loaded window while its turns are in it (#1279): older pages
+                // load until the call is in, so its rows hang under it.
+                .task(id: toolUseID) { [session, model] in
+                    _ = await model.loadCall(
+                        isLoaded: { TasksModel.holdsCall(toolUseID, in: session.conversation) }, hasMore: { session.hasMore },
+                        loadOlder: { await session.loadOlder() }
+                    )
+                }
         } else {
             ContentUnavailableView { Text("No transcript", bundle: .module) }
                 .emptyStateFill()
+        }
+    }
+
+    /// The prompt as the transcript's first row, then the subagent's turns (#1279).
+    @ViewBuilder private func subagentTranscript(_ toolUseID: String) -> some View {
+        switch SubagentTranscriptPresentation.body(task: task, children: subagentRows(toolUseID)) {
+        case .transcript(let rows):
+            TranscriptView(
+                rows: rows, isTurnActive: task.isRunning, retry: nil, hasMore: session.hasMore, isLoadingOlder: session.isLoadingOlder,
+                loadOlder: { [session] in await session.loadOlder() }, state: transcriptRequests
+            )
+        case .waiting(let prompt):
+            noTranscript(prompt: prompt, waiting: true)
+        case .empty(let prompt):
+            noTranscript(prompt: prompt, waiting: false)
+        }
+    }
+
+    /// No turns yet: the prompt (scrolling when long), then why the transcript is empty.
+    private func noTranscript(prompt: UserMessage?, waiting: Bool) -> some View {
+        VStack(spacing: 0) {
+            if let prompt {
+                ScrollView {
+                    SubagentPrompt(message: prompt)
+                        .padding(Spacing.l)
+                        .contentColumn()
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            ContentUnavailableView {
+                waiting ? Text("No transcript yet", bundle: .module) : Text("No transcript", bundle: .module)
+            }
+            .emptyStateFill()
+            .accessibilityIdentifier(waiting ? "task-transcript-waiting" : "task-transcript-empty")
         }
     }
 

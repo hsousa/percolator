@@ -149,8 +149,9 @@ import Testing
         #expect(abs(fittingSize(block, width: 600).width - 600) < 0.5)
     }
 
-    /// A subagent's task prompt (a nested row: `SubagentBlock` clears `messageActionsEnabled`) is plain text across the
-    /// whole row: no bubble padding, no 85% width, no clamp or toggle, however long; a top-level one is a bubble.
+    /// A subagent's task prompt (a nested row: `SubagentBlock` clears `messageActionsEnabled`) is its Markdown across the
+    /// whole row (#1279), measured at once: no bubble padding, no 85% width, no clamp or toggle, however long; a
+    /// top-level one is a bubble.
     @Test func aNestedPromptIsPlainTextNotABubble() {
         let width = 600.0
         func row(_ text: String, topLevel: Bool) -> some View {
@@ -160,8 +161,8 @@ import Testing
             .environment(\.messageActionsEnabled, topLevel)
         }
         for text in [wrapping, lines(80)] {
-            let plain = fittingSize(Text(verbatim: text).font(TranscriptType.prose)
-                .lineSpacing(TranscriptType.lineSpacing(bodySize: TranscriptType.defaultBodySize)), width: width)
+            let plain = fittingSize(MarkdownBlock(text: text, isStreaming: true), width: width)
+            #expect(plain.height > 20, "the Markdown has its height at the first measure: \(plain)")
             let nested = fittingSize(row(text, topLevel: false), width: width)
             #expect(abs(nested.height - plain.height) < 0.5, "nested: \(nested) vs \(plain)")
             #expect(abs(nested.width - width) < 0.5, "\(nested)")

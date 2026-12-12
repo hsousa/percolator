@@ -1,0 +1,1 @@
+FIXED: A subagent's task detail shows its prompt as the first line of its transcript, formatted, and finds its turns even when the subagent started long ago in the session. (#1279)

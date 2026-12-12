@@ -66,6 +66,8 @@ struct SidebarFooter: View {
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                // Content that fits never scrolls, so a resize in flight can't nudge it.
+                .scrollDisabled(contentHeight <= height + 1)
                 .frame(height: height)
             }
         }

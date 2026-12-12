@@ -1,0 +1,1 @@
+FIXED: The expanded build queue no longer double-scrolls or shifts in place. (#1378)

@@ -245,8 +245,9 @@ private struct SlotCappedRows<Rows: View>: View {
         .mask {
             VStack(spacing: 0) {
                 Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: moreBelow ? SlotQueueListMetrics.fadeHeight : 0)
+                // Always laid out: only its end colour animates, so the fade appears in place.
+                LinearGradient(colors: [.black, moreBelow ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: SlotQueueListMetrics.fadeHeight)
             }
         }
         .animation(Motion.toggle(reduceMotion: reduceMotion), value: moreBelow)

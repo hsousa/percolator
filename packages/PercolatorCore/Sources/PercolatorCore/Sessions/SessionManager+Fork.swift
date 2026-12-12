@@ -82,6 +82,8 @@ extension SessionManager {
             await discardForkWorktree(workspace, repository: projectURL)
             throw error
         }
+        // A new worktree is a fresh checkout (ADR 0047); `.same` shares one already set up.
+        if case .newWorktree = params.workspace { await setUpCheckout(session) }
         return SessionCreated(session: await store.session(session.id) ?? session)
     }
 

@@ -23,7 +23,7 @@ public actor SessionManager {
     /// Test seam: runs before `flushToLocalFile` writes a key (a throw fails that write).
     var beforeLocalWrite: (@Sendable (ProjectSettingKey) throws -> Void)?
     let agents: AgentSupervisor
-    private let terminals: TerminalSupervisor
+    let terminals: TerminalSupervisor
     let accounts: AccountStore
     let paths: PercolatorPaths
     let database: DaemonDatabase?
@@ -98,6 +98,12 @@ public actor SessionManager {
     private var createWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
     /// Test seam: runs in `forkSession` after the transcript is written, right before the source is re-checked and the fork inserted.
     var beforeForkInsert: (@Sendable () async -> Void)?
+    /// Runs `worktrees.teardown.command` (#1374); tests inject a fake.
+    var teardownRunner: any CommandRunning = ProcessRunner()
+    /// How long a teardown command may run before it is killed (ADR 0047).
+    var teardownTimeout: Duration = .seconds(120)
+
+    func setTeardownRunner(_ runner: any CommandRunning) { teardownRunner = runner }
     /// Test seam: runs with the planned directory after a create planned its worktree, right before git makes it.
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
     /// Projects being removed (`removeProject`): creates there are refused `notFound`, as is a second removal.
@@ -561,12 +567,12 @@ public actor SessionManager {
 
     /// Shared claim for terminal opens and restarts: refused only while an exclusive operation holds the session, so an app
     /// restoring its layout can open several terminals at once. Pair with `endTerminalWork(on:)` in a `defer`.
-    private func beginTerminalWork(on id: SessionID) async throws {
+    func beginTerminalWork(on id: SessionID) async throws {
         guard !busySessions.contains(id) else { throw await busyError(id) }
         openingTerminals[id, default: 0] += 1
     }
 
-    private func endTerminalWork(on id: SessionID) {
+    func endTerminalWork(on id: SessionID) {
         guard let count = openingTerminals[id] else { return }
         openingTerminals[id] = count > 1 ? count - 1 : nil
         wakeWaiters(on: id)
@@ -751,6 +757,8 @@ public actor SessionManager {
                 if !params.force, try await worktreeState(repository: repository, worktree: worktree, branch: nil, baseRef: nil) == .dirty {
                     throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
                 }
+                // Past every refusal, with the work stopped: the last thing to run in the worktree (ADR 0047).
+                await runWorktreeTeardown(session, project: project)
                 pendingCleanup = try await takeArchivedWorktree(
                     of: session, repository: repository, worktree: worktree, branch: branch, verifiedTip: verifiedTip, force: params.force
                 )
@@ -821,6 +829,7 @@ public actor SessionManager {
             if !force, try await worktreeState(repository: repository, worktree: worktree, branch: nil, baseRef: nil) == .dirty {
                 throw ProtocolError(code: .workspaceDirty, message: "\(session.name) has uncommitted changes")
             }
+            await runWorktreeTeardown(session, project: project)
             let result = try await releaseSlot(of: session, project: project, worktree: worktree, branch: storedBranch, baseRef: baseRef, force: force)
             if result.released {
                 cleanup = result.cleanup
@@ -885,6 +894,11 @@ public actor SessionManager {
         // In another folder now: the agents' conversations must resume from there.
         if let recheckout, recheckout.workspace != session.workspace, let project = await store.project(session.projectID) {
             await agents.relocateConversations(of: restored, from: session.workspace(in: project).path, project: project)
+        }
+        // Checked out again into a slot (ADR 0047): setup like a create's. Its teardown ran at archive.
+        if recheckout != nil {
+            await setUpCheckout(restored)
+            return await store.session(restored.id) ?? restored
         }
         return restored
     }

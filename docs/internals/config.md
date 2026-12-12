@@ -10,6 +10,7 @@ Full detail for `PercolatorCore/Config/AGENTS.md`.
 - Issue logging sources: `global config`, `project <id>`. Global `sessions.autoName.references` issues are per project.
 - `sessions.autoName.references` (#582): `builtInReferences` resolved via `gh` by the namer (#612). `references` (Settings) = configured list.
 - `worktrees.reuse` (#748): bool = `enabled`; a bool over a table keeps the table's other fields; `wipe` blank entries dropped. Not trust-gated because wipe touches only a slot's ignored files.
+- `worktrees.setup {copy, link, command, wait}` / `worktrees.teardown {command}` (#1374, ADR 0047): merged per field, blanks dropped (`ResolvedWorktreeSetup`). Both commands trusted-only; a layer whose command was dropped sets `withheldCommand` (the Setup terminal's "skipped" notice). `copy`/`link` ungated: confined by `WorktreeSetupFiles` (relative, no `..`, no pathspec magic; copy = `ls-files --others --ignored` matches, clonefile no-follow, <= `SessionManager.maxSetupCopies`; link source must resolve inside the root; never written through a symlinked folder; existing kept).
 - `browser.publicSites` (#962) retired by #1240.
 - `agent.historyAccess` (#1150): mistaken value -> issue `historyAccessInvalid`, rest of the layer applies; read in `RequestHandler.toolHistory`; no Settings UI.
 - `disk.disposable`: in global -> dropped + issue; each rule checked by `validatedDisposable`. `disk.lowSpace` (#803): tolerant decode (`DiskConfig`).

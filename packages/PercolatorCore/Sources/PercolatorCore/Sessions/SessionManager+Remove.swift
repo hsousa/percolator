@@ -153,6 +153,8 @@ extension SessionManager {
                 case .unmerged: kept.append(KeptWorktree(path: path, reason: .unmerged))
                 case .dirty: kept.append(KeptWorktree(path: path, reason: .dirty))
                 case let .clean(verifiedTip):
+                    // Never torn down before: an archive that removed or released it left nothing here (ADR 0047).
+                    await runWorktreeTeardown(session, project: project)
                     if let trashed = await trashWorktree(worktree, of: session.id, repository: repository) {
                         // Prune, branch delete, deletion and artifacts after the answer (#606); nobody is left to warn.
                         let cleanup = WorktreeCleanup(

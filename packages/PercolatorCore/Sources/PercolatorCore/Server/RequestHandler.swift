@@ -323,6 +323,9 @@ public struct RequestHandler: RequestHandling {
                 return .accepted
             case .sessionMarkSeen(let target):
                 return .session(try await manager.markSeen(target))
+            case .sessionRunSetup(let target):
+                // Tools denied (not in `allows`): it runs the project's setup command.
+                return .session(try await manager.runSetup(target))
             case .sessionVisible(let params):
                 // Unknown ids are harmless (nothing refreshes for them); a remote peer needs no `sub`: it only orders git work.
                 if let connection { visibility?.set(params.sessionIDs, for: connection) }

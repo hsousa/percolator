@@ -49,6 +49,16 @@ import Testing
         #expect(actions.log == ["revokeSpawnPlan mac:s1"])
     }
 
+    /// #1374: offered where the host says it applies, before the plan and archive rows.
+    @Test func aSessionThatCanRunSetupOffersRunSetupAgain() throws {
+        #expect(plugin.items(in: F.context(session: current)).allSatisfy { $0.title != "Run Setup Again" })
+        actions.setupRunnable = [current]
+        let items = plugin.items(in: F.context(session: current)).map(\.title)
+        #expect(items.suffix(2) == ["Run Setup Again", "Archive Session"])
+        try row("Run Setup Again").run("run-setup")
+        #expect(actions.log == ["runSetup mac:s1 local"])
+    }
+
     @Test func theEmptyStateShowsThemAllAndRecentsNone() {
         let context = F.context(session: current)
         #expect(plugin.emptyStateItems(in: context).map(\.id) == plugin.items(in: context).map(\.id))

@@ -87,6 +87,9 @@ enum PaletteFixtures {
     func stopSession(_ session: SessionID, on host: HostRef) { log.append("stop \(session) \(host.rawValue)") }
     func removeProject(_ project: ProjectID, on host: HostRef) { log.append("remove-project \(project) \(host.rawValue)") }
     func revokeSpawnPlan(session: SessionID, on host: HostRef) { log.append("revokeSpawnPlan \(session)") }
+    var setupRunnable: Set<SessionID> = []
+    func canRunSetup(_ session: Session, on host: HostRef) -> Bool { setupRunnable.contains(session.id) }
+    func runSetup(session: SessionID, on host: HostRef) { log.append("runSetup \(session) \(host.rawValue)") }
     var commands: [PaletteAgentCommand] = []
     func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef) {
         commands.append(command)

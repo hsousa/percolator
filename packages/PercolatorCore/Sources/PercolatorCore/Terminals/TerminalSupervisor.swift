@@ -62,6 +62,8 @@ actor TerminalSupervisor: TerminalAttaching {
     private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
     private var entries: [TerminalID: Entry] = [:]
+    /// `waitForExit` callers, resumed by the exit, a close or shutdown.
+    private var exitWaiters: [TerminalID: [CheckedContinuation<Int32?, Never>]] = [:]
     private var shuttingDown = false
     /// Resolves the session's or project's Xcode at each launch (#1066); nil = none (tests).
     private var xcodeChoices: XcodeChoices?
@@ -142,6 +144,52 @@ actor TerminalSupervisor: TerminalAttaching {
         )
     }
 
+    /// The Setup terminal (#1374, ADR 0047): `command` (trusted config) in `session`'s workspace with `extraEnvironment`
+    /// on top; `notices` printed first. No command: a plain shell under the notices. Wait for it with `waitForExit`.
+    func openSetup(
+        command: String?, notices: [String], extraEnvironment: [String: String], session: Session, project: Project
+    ) async throws -> TerminalInfo {
+        try ensureRunning()
+        guard session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { throw Self.tooMany(session) }
+        let config = await configs.config(for: project)
+        // Notices quote repo config (copy/link entries, applied without approval) and error text: control characters are
+        // dropped so none reaches the emulator as a sequence.
+        let preamble = notices.map { "\u{1B}[33m\(Self.printable($0))\u{1B}[0m\r\n" }.joined()
+        return try await start(
+            name: Self.setupTerminalName, command: command, preset: nil, size: PTYSize(cols: 120, rows: 32), session: session, project: project,
+            config: config, extraEnvironment: extraEnvironment, preamble: preamble.isEmpty ? nil : Data(preamble.utf8)
+        )
+    }
+
+    static let setupTerminalName = "Setup"
+
+    /// `text` with every control character (C0, DEL, C1) replaced by U+FFFD.
+    static func printable(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map { $0.properties.generalCategory == .control ? "\u{FFFD}" : $0 }))
+    }
+
+    /// What a hidden command (worktree teardown) in `session`'s workspace runs: the login shell (`-l -c`) with a terminal's
+    /// environment and `extraEnvironment` on top.
+    func hiddenLaunch(
+        command: String, extraEnvironment: [String: String], session: Session, project: Project
+    ) async -> (executable: URL, arguments: [String], environment: [String: String], directory: URL) {
+        let config = await configs.config(for: project)
+        var environment = await launchEnvironment(await environment(), session: session, project: project, config: config)
+        environment.merge(extraEnvironment) { _, new in new }
+        return (shell, ["-l", "-c", command], environment, session.workspace(in: project))
+    }
+
+    /// The exit code once `id` exits on its own; nil when it is closed, killed by a signal, gone, or the daemon stops.
+    func waitForExit(_ id: TerminalID) async -> Int32? {
+        guard let entry = entries[id], !entry.closing else { return nil }
+        if entry.info.state == .exited { return entry.info.exitCode }
+        return await withCheckedContinuation { exitWaiters[id, default: []].append($0) }
+    }
+
+    private func resumeExitWaiters(_ id: TerminalID, _ code: Int32?) {
+        for waiter in exitWaiters.removeValue(forKey: id) ?? [] { waiter.resume(returning: code) }
+    }
+
     /// Sets the Xcode choices every launch resolves (#1066); `Daemon` sets it once, before serving.
     func setXcodeChoices(_ choices: XcodeChoices) { xcodeChoices = choices }
 
@@ -159,7 +207,7 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Persists and starts a terminal in `session`'s workspace.
     private func start(
         name: String, command: String?, preset: String?, size: PTYSize,
-        session: Session, project: Project, config: ResolvedConfig
+        session: Session, project: Project, config: ResolvedConfig, extraEnvironment: [String: String] = [:], preamble: Data? = nil
     ) async throws -> TerminalInfo {
         let workspace = session.workspace(in: project)
         var isDirectory: ObjCBool = false
@@ -167,9 +215,9 @@ actor TerminalSupervisor: TerminalAttaching {
             throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
         }
         let base = await environment()
-        let configuration = ptyConfiguration(
-            command: command, environment: await launchEnvironment(base, session: session, project: project, config: config), workspace: workspace, size: size
-        )
+        var shellEnvironment = await launchEnvironment(base, session: session, project: project, config: config)
+        shellEnvironment.merge(extraEnvironment) { _, new in new }
+        let configuration = ptyConfiguration(command: command, environment: shellEnvironment, workspace: workspace, size: size)
         let info = TerminalInfo(
             id: TerminalID(host: session.id.host),
             name: name,
@@ -204,6 +252,8 @@ actor TerminalSupervisor: TerminalAttaching {
             throw Self.shuttingDownError
         }
         hub.open(id, capacity: scrollbackCapacity)
+        // Never scanned for notifications: it is the daemon's text, not the process's.
+        if let preamble { hub.append(preamble, to: id) }
         do {
             try launch(info, in: session.id, projectID: session.projectID, configuration)
         } catch {
@@ -374,7 +424,10 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Records a natural exit. A terminal that is being closed, or a daemon that is stopping, records nothing; the
     /// store update only changes a terminal that is still `running` in its session, so it can't bring back a closed one.
     private func recordExit(of id: TerminalID, _ termination: Termination) async {
-        guard !shuttingDown, var entry = entries[id], !entry.closing else { return }
+        guard !shuttingDown, var entry = entries[id], !entry.closing else {
+            resumeExitWaiters(id, nil)
+            return
+        }
         switch termination {
         case let .exited(code): entry.info.exitCode = code
         case let .signaled(signal): entry.info.signal = signal
@@ -394,6 +447,7 @@ actor TerminalSupervisor: TerminalAttaching {
             Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
         if entries[id]?.closing == false, !shuttingDown { hub.finish(id, .exited) }
+        resumeExitWaiters(id, entries[id]?.closing == false ? exitCode : nil)
     }
 
     // MARK: Close
@@ -465,6 +519,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         await entry.process?.terminate()
         await entry.watcher?.value
+        resumeExitWaiters(id, nil)
         // The entry goes before the file: no later flush picks the terminal up, and a write already running sees it gone
         // when it lands and removes the file again (`write`), so removal wins.
         hub.remove(id)
@@ -487,6 +542,7 @@ actor TerminalSupervisor: TerminalAttaching {
         flushTask?.cancel()
         flushTask = nil
         pendingRestore.removeAll()
+        for id in Array(exitWaiters.keys) { resumeExitWaiters(id, nil) }
         // A local file write per terminal, bounded in total so it can't eat the shutdown deadline.
         await flushNow(deadline: ContinuousClock.now + Self.shutdownFlushBudget)
         let all = Array(entries.values)

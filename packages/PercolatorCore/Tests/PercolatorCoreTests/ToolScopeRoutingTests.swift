@@ -402,6 +402,8 @@ import PercolatorProtocol
             .layoutApply(LayoutApplyParams(sessionID: session, op: .closeTab(.agent(agent)))),
             .layoutReveal(LayoutRevealParams(sessionID: rig.other.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session)),
+            // #1374: running the project's setup command is the person's.
+            .sessionRunSetup(SessionTarget(sessionID: session)),
             .sessionVisible(SessionVisibleParams(sessionIDs: [session])),
             .usageRefresh(AccountTarget(accountID: Account.defaultID)),
             .slashCommandUsed(SlashCommandUsedParams(provider: .claude, name: "review")),
@@ -558,7 +560,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 194
+    static let kindCount = 195
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -789,6 +791,7 @@ import PercolatorProtocol
         case .sessionStop: 160
         case .historySearch: 162
         case .historyRead: 178
+        case .sessionRunSetup: 194
         }
     }
 }

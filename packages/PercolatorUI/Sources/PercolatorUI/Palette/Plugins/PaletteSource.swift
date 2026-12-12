@@ -100,6 +100,10 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func removeProject(_ project: ProjectID, on host: HostRef)
     /// Ends the session's spawn plan (#1069): its agent asks the person again before starting another session.
     func revokeSpawnPlan(session: SessionID, on host: HostRef)
+    /// Whether Run Setup Again applies to `session` (#1374): `DaemonStore.canRunSetup` on its host.
+    func canRunSetup(_ session: Session, on host: HostRef) -> Bool
+    /// Runs the project's worktree setup again in `session` (#1374); a refusal shows as the app's error.
+    func runSetup(session: SessionID, on host: HostRef)
     /// A model, effort or mode pick, Compact or Clear for the window session's agent (#1318).
     func run(_ command: PaletteAgentCommand, agent: AgentID, on host: HostRef)
     func copy(_ text: String)

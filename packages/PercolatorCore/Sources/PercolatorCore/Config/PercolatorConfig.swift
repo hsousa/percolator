@@ -139,8 +139,50 @@ public struct WorktreesConfig: Codable, Sendable, Equatable {
     public var branchPrefix: String?
     /// The worktree pool (#748, ADR 0015): `true`/`false` or a table.
     public var reuse: WorktreeReuseConfig?
+    /// What prepares a new worktree (#1374, ADR 0047).
+    public var setup: WorktreeSetupConfig?
+    /// What runs before a worktree is removed or its slot released.
+    public var teardown: WorktreeTeardownConfig?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case directory, baseRef, branchPrefix, reuse }
+    enum CodingKeys: String, CodingKey, CaseIterable { case directory, baseRef, branchPrefix, reuse, setup, teardown }
+}
+
+/// `worktrees.setup` (ADR 0047): `copy`/`link` apply on every layer (confined to the project root at use); `command` is
+/// trusted-only.
+public struct WorktreeSetupConfig: Codable, Sendable, Equatable {
+    /// Globs of gitignored files cloned from the project root into the worktree.
+    public var copy: [String]?
+    /// Paths symlinked from the worktree to the project root's.
+    public var link: [String]?
+    /// Run in the worktree's Setup terminal.
+    public var command: String?
+    /// The first prompt waits for `command` to exit 0.
+    public var wait: Bool?
+
+    public init(copy: [String]? = nil, link: [String]? = nil, command: String? = nil, wait: Bool? = nil) {
+        self.copy = copy
+        self.link = link
+        self.command = command
+        self.wait = wait
+    }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case copy, link, command, wait }
+
+    /// Per field, `overlay` wins.
+    func merging(_ overlay: WorktreeSetupConfig?) -> WorktreeSetupConfig {
+        WorktreeSetupConfig(
+            copy: overlay?.copy ?? copy, link: overlay?.link ?? link, command: overlay?.command ?? command, wait: overlay?.wait ?? wait
+        )
+    }
+}
+
+/// `worktrees.teardown` (ADR 0047): `command` is trusted-only.
+public struct WorktreeTeardownConfig: Codable, Sendable, Equatable {
+    public var command: String?
+
+    public init(command: String? = nil) { self.command = command }
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case command }
 }
 
 /// `worktrees.reuse`: a bool (`enabled` only) or `{enabled, maxFree, idleDays, wipe}`. Always encoded as a table.
@@ -504,8 +546,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
     /// terminal starts (#26, #40): terminal commands, `agent.permissionMode`, `agent.appendSystemPrompt`,
-    /// `agent.env` and `env`. #21's setup commands join this list. `worktrees.directory` too (#526): checking a repo out
-    /// into `~/.claude/skills` would make its files user-level skills in every project.
+    /// `agent.env`, `env`, and the worktree setup and teardown commands (ADR 0047). `worktrees.directory` too (#526):
+    /// checking a repo out into `~/.claude/skills` would make its files user-level skills in every project.
     func removingTrustedOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -517,6 +559,14 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if worktrees?.directory != nil {
             report("worktrees.directory")
             copy.worktrees?.directory = nil
+        }
+        if worktrees?.setup?.command != nil {
+            report("worktrees.setup.command")
+            copy.worktrees?.setup?.command = nil
+        }
+        if worktrees?.teardown?.command != nil {
+            report("worktrees.teardown.command")
+            copy.worktrees?.teardown?.command = nil
         }
         if env != nil {
             report("env")
@@ -574,6 +624,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
         if let prompt = agent?.appendSystemPrompt { add("agent.appendSystemPrompt", prompt) }
         for (name, value) in agent?.env ?? [:] { add("agent.env.\(name)", value) }
         if let directory = worktrees?.directory { add("worktrees.directory", directory) }
+        if let command = worktrees?.setup?.command { add("worktrees.setup.command", command) }
+        if let command = worktrees?.teardown?.command { add("worktrees.teardown.command", command) }
         for (index, reference) in (sessions?.autoName?.references ?? []).enumerated() {
             if let resolve = reference.resolve { add("sessions.autoName.references.\(index).resolve", Self.displayed(argv: resolve)) }
         }
@@ -604,7 +656,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 directory: overlay.worktrees?.directory ?? worktrees?.directory,
                 baseRef: overlay.worktrees?.baseRef ?? worktrees?.baseRef,
                 branchPrefix: overlay.worktrees?.branchPrefix ?? worktrees?.branchPrefix,
-                reuse: (worktrees?.reuse ?? WorktreeReuseConfig()).merging(overlay.worktrees?.reuse)
+                reuse: (worktrees?.reuse ?? WorktreeReuseConfig()).merging(overlay.worktrees?.reuse),
+                setup: (worktrees?.setup ?? WorktreeSetupConfig()).merging(overlay.worktrees?.setup),
+                teardown: WorktreeTeardownConfig(command: overlay.worktrees?.teardown?.command ?? worktrees?.teardown?.command)
             ),
             agent: AgentConfig(
                 model: overlay.agent?.model ?? agent?.model,

@@ -163,6 +163,24 @@ extension WorktreesConfig: ConfigTable {
         switch key {
         case .directory, .baseRef, .branchPrefix: .value
         case .reuse: WorktreeReuseConfig.schema
+        case .setup: WorktreeSetupConfig.schema
+        case .teardown: WorktreeTeardownConfig.schema
+        }
+    }
+}
+
+extension WorktreeSetupConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .copy, .link, .command, .wait: .value
+        }
+    }
+}
+
+extension WorktreeTeardownConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        case .command: .value
         }
     }
 }

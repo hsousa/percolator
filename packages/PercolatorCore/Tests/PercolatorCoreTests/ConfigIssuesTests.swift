@@ -163,7 +163,9 @@ import Testing
         ),
         worktrees: WorktreesConfig(
             directory: "~/w", baseRef: "main", branchPrefix: "p/",
-            reuse: WorktreeReuseConfig(enabled: true, maxFree: 2, idleDays: 3, wipe: ["*.profraw"])
+            reuse: WorktreeReuseConfig(enabled: true, maxFree: 2, idleDays: 3, wipe: ["*.profraw"]),
+            setup: WorktreeSetupConfig(copy: [".env"], link: ["node_modules"], command: "make deps", wait: true),
+            teardown: WorktreeTeardownConfig(command: "make down")
         ),
         agent: AgentConfig(
             model: "m", effort: "high", permissionMode: "plan", appendSystemPrompt: "x", env: ["ANY": "1"], idleTimeoutSeconds: 60,

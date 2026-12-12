@@ -136,6 +136,7 @@ public struct ConfigLoader: Sendable {
             honoured: !all.isEmpty && shared.honoured && local.honoured && claude.honoured, shared: shared, local: local, claude: claude
         )
         var merged = PercolatorConfig()
+        var withheldWorktreeCommand = false
         for layer in layers {
             guard var config = layer.config else { continue }
             let honoured = switch layer.gate {
@@ -144,6 +145,7 @@ public struct ConfigLoader: Sendable {
             case .local: local.honoured
             }
             if !honoured {
+                if config.worktrees?.setup?.command != nil { withheldWorktreeCommand = true }
                 config = config.removingTrustedOnlyKeys(file: layer.path, issues: &issues)
             }
             merged = merged.merging(config)
@@ -184,6 +186,8 @@ public struct ConfigLoader: Sendable {
             issues: fileIssues, globalIssues: globalIssues
         )
         var resolved = ResolvedConfig(merged)
+        // Noted only when no honoured layer supplies a setup command (a withheld teardown is silent: nothing to show it in).
+        resolved.worktreeSetup.withheldCommand = withheldWorktreeCommand && resolved.worktreeSetup.command == nil
         // A launch judges its own workspace against these (the Claude provider's launch).
         resolved.approvedClaudeProjectFiles = approvedClaudeFiles ?? []
         return (resolved, issues, trust, raw)

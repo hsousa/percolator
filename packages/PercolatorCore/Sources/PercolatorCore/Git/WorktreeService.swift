@@ -25,6 +25,16 @@ public struct WorktreeService: Sendable {
         try await git.run(DiffComputer.readOnly + arguments, in: directory)
     }
 
+    /// Ignored, untracked files of `repository`'s checkout matching `globs` (git pathspec globs, relative to its root), as
+    /// root-relative paths (#1374). Files only: git lists each file inside an ignored folder, never descends a symlink.
+    func ignoredFiles(repository: URL, globs: [String]) async throws -> [String] {
+        guard !globs.isEmpty else { return [] }
+        let output = try await read(
+            ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"] + globs.map { ":(top,glob)" + $0 }, in: repository
+        )
+        return output.split(separator: "\0").map(String.init)
+    }
+
     public func isRepository(_ directory: URL) async -> Bool {
         let output = try? await read(["rev-parse", "--is-inside-work-tree"], in: directory)
         return output?.trimmingCharacters(in: .whitespacesAndNewlines) == "true"

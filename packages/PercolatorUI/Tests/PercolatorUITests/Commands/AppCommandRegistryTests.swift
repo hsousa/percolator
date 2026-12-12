@@ -14,6 +14,7 @@ import Testing
     func addHost() { entries.append("addHost") }
     func toggleCommandPalette() { entries.append("toggleCommandPalette") }
     func renameSession() { entries.append("renameSession") }
+    func runSetup() { entries.append("runSetup") }
     func searchTranscript() { entries.append("searchTranscript") }
     func goToLine() { entries.append("goToLine") }
     func find(_ action: EditorFindAction) { entries.append("find \(action)") }
@@ -71,7 +72,7 @@ extension CommandContext {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
             ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Go to Line… ⌘L"],
-            ["Rename Session… -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
+            ["Rename Session… -", "Run Setup Again -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
@@ -80,6 +81,16 @@ extension CommandContext {
             ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
         ])
+    }
+
+    /// #1374: live only where the window's session can run its setup again.
+    @Test func runSetupIsLiveOnlyWhereTheSessionCanRunIt() throws {
+        let command = try command("run-setup")
+        var context = CommandContext.session
+        #expect(!command.isEnabled(context))
+        context.canRunSetup = true
+        #expect(command.isEnabled(context))
+        #expect(!command.inPalette)
     }
 
     @Test func searchTranscriptIsLiveOnlyOnAnAgentTab() throws {

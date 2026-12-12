@@ -1442,6 +1442,7 @@ extension WireSurfaceTests {
         188: messageFieldSurfaces188,
         189: messageFieldSurfaces189,
         190: messageFieldSurfaces190,
+        191: messageFieldSurfaces190,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {

@@ -348,6 +348,19 @@ import UIKit
         }
     }
 
+    func canRunSetup(_ session: Session, on host: HostRef) -> Bool {
+        shell.connection(host)?.store.canRunSetup(session) ?? false
+    }
+
+    /// Run Setup Again (#1374): the new Setup terminal reveals itself; a refusal shows in the alert.
+    func runSetup(session: SessionID, on host: HostRef) {
+        guard let store = shell.connection(host)?.store else { return }
+        let shell = shell
+        Task {
+            do { try await store.runSetup(session) } catch { shell.showError(ErrorMessage.text(for: error)) }
+        }
+    }
+
     func revokeSpawnPlan(session: SessionID, on host: HostRef) {
         guard let store = shell.connection(host)?.store else { return }
         let shell = shell

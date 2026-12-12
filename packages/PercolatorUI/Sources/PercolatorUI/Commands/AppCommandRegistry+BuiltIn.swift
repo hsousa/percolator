@@ -49,6 +49,11 @@ extension AppCommandRegistry {
                 id: "rename-session", title: text("Rename Session…"), keywords: ["name", "branch"], symbol: "pencil", menu: menu(1),
                 inPalette: false, accessibilityID: "menu-rename-session", isEnabled: { $0.canRenameSession },
                 run: { $0.renameSession() }),
+            // Not a palette row: "This Session" lists Run Setup Again (#1374).
+            AppCommand(
+                id: "run-setup", title: text("Run Setup Again"), keywords: ["worktree", "install", "setup"], symbol: "wrench.and.screwdriver",
+                menu: menu(1), inPalette: false, accessibilityID: "menu-run-setup", isEnabled: { $0.canRunSetup },
+                run: { $0.runSetup() }),
             AppCommand(
                 id: "new-terminal", title: text("New Terminal"), keywords: ["shell"], symbol: "terminal",
                 shortcut: CommandShortcut("t"), shortcutScope: .notBrowserFocused, menu: menu(1), isEnabled: session

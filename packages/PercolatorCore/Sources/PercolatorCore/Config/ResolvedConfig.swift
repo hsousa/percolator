@@ -97,6 +97,45 @@ public struct ResolvedWorktreeReuse: Sendable, Equatable {
     }
 }
 
+/// `worktrees.setup` and `worktrees.teardown` with defaults applied (#1374, ADR 0047); blanks dropped.
+public struct ResolvedWorktreeSetup: Sendable, Equatable {
+    public var copy: [String]
+    public var link: [String]
+    /// Trusted layers only.
+    public var command: String?
+    public var wait: Bool
+    /// Trusted layers only.
+    public var teardownCommand: String?
+    /// A layer's setup or teardown command was dropped because its trust gate isn't honoured (set by `ConfigLoader`).
+    public var withheldCommand = false
+
+    public init(copy: [String], link: [String], command: String?, wait: Bool, teardownCommand: String?) {
+        self.copy = copy
+        self.link = link
+        self.command = command
+        self.wait = wait
+        self.teardownCommand = teardownCommand
+    }
+
+    init(_ worktrees: WorktreesConfig?) {
+        func entries(_ list: [String]?) -> [String] {
+            (list ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        func command(_ text: String?) -> String? {
+            guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return text
+        }
+        copy = entries(worktrees?.setup?.copy)
+        link = entries(worktrees?.setup?.link)
+        self.command = command(worktrees?.setup?.command)
+        wait = worktrees?.setup?.wait ?? false
+        teardownCommand = command(worktrees?.teardown?.command)
+    }
+
+    /// Nothing to do and nothing to say at setup.
+    public var isEmpty: Bool { copy.isEmpty && link.isEmpty && command == nil && !withheldCommand }
+}
+
 /// Config with every default applied. Produced by `ConfigLoader`.
 public struct ResolvedConfig: Sendable, Equatable {
     public var defaultWorkspace: DefaultWorkspace
@@ -125,6 +164,7 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var configuredBaseRef: String?
     public var branchPrefix: String
     public var worktreeReuse: ResolvedWorktreeReuse
+    public var worktreeSetup: ResolvedWorktreeSetup
     public var agentModel: String?
     /// `agent.effort`; nil is the CLI's own default.
     public var agentEffort: String?
@@ -203,6 +243,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         baseRef = configuredBaseRef ?? "HEAD"
         branchPrefix = config.worktrees?.branchPrefix ?? ""
         worktreeReuse = ResolvedWorktreeReuse(config.worktrees?.reuse)
+        worktreeSetup = ResolvedWorktreeSetup(config.worktrees)
         agentModel = config.agent?.model
         agentEffort = config.agent?.effort
         permissionMode = config.agent?.permissionMode

@@ -137,6 +137,16 @@ import PercolatorProtocol
         #expect(error.code == .invalidRequest)
     }
 
+    @Test func sessionRunSetupReachesTheManager() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession(named: "main")
+        guard case let .failure(error) = await handler(f).handle(.sessionRunSetup(SessionTarget(sessionID: session.id))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .invalidRequest)
+    }
+
     @Test func projectBranchesAnswersBranches() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }

@@ -124,6 +124,11 @@ import PercolatorProtocol
                 })
             }
         }
+        if actions.canRunSetup(session, on: host) {
+            list.append(PaletteAction(id: "run-setup", title: paletteText("Run Setup Again"), symbol: "wrench.and.screwdriver") {
+                actions.runSetup(session: id, on: host)
+            })
+        }
         if session.plan != nil {
             list.append(PaletteAction(id: "revoke-spawn-plan", title: paletteText("End Session Plan"), symbol: "xmark.circle") {
                 actions.revokeSpawnPlan(session: id, on: host)

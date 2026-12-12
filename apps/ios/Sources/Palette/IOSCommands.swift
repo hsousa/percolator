@@ -104,7 +104,8 @@ import UIKit
     /// ⌘L (#1173): the palette on `:` over the shown editor.
     func goToLine() { openGoToLine() }
 
-    // Unsupported on iOS (`supported`): never called.
+    // Unsupported on iOS (`supported`): never called. Run Setup Again is the palette's "This Session" row there.
+    func runSetup() {}
     func searchTranscript() {}
     func find(_ action: EditorFindAction) {}
     func toggleWrapLines() {}

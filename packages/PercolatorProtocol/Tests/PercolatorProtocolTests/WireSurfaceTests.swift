@@ -59,6 +59,7 @@ import Testing
         case .layoutApply: "layout.apply"
         case .layoutReveal: "layout.reveal"
         case .sessionMarkSeen: "session.markSeen"
+        case .sessionRunSetup: "session.runSetup"
         case .sessionVisible: "session.visible"
         case .browserOpen: "browser.open"
         case .browserSetAppearance: "browser.setAppearance"
@@ -593,6 +594,7 @@ import Testing
         188: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         189: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         190: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        191: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -741,6 +743,7 @@ import Testing
         188: ["mac", "ios", "cli", "test", "tool"],
         189: ["mac", "ios", "cli", "test", "tool"],
         190: ["mac", "ios", "cli", "test", "tool"],
+        191: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -886,6 +889,7 @@ import Testing
         188: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         189: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         190: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        191: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -943,6 +947,7 @@ import Testing
             .layoutApply(LayoutApplyParams(sessionID: session.id, op: .closeTab(.diff))),
             .layoutReveal(LayoutRevealParams(sessionID: session.id, surface: .diff)),
             .sessionMarkSeen(SessionTarget(sessionID: session.id)),
+            .sessionRunSetup(SessionTarget(sessionID: session.id)),
             .sessionVisible(SessionVisibleParams(sessionIDs: [session.id])),
             .browserOpen(BrowserOpenParams(sessionID: session.id, url: "")),
             .browserSetAppearance(BrowserSetAppearanceParams(tabID: browserTab, appearance: .dark)),
@@ -1464,6 +1469,7 @@ import Testing
         188: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         189: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         190: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        191: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1680,5 +1686,6 @@ extension WireSurfaceTests {
         188: [64, 96, 96],
         189: [64, 96, 96],
         190: [64, 96, 96],
+        191: [64, 96, 96],
     ]
 }

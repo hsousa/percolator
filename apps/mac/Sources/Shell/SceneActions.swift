@@ -69,6 +69,17 @@ struct SceneActions {
 
     var canRenameSession: Bool { current.map(RenameSessionModel.canRename) ?? false }
 
+    var canRunSetup: Bool { current.map(store.canRunSetup) ?? false }
+
+    /// Session ▸ Run Setup Again (#1374): a refusal (nothing configured, say) shows in the window's alert.
+    func runSetup() {
+        guard let id = current?.id else { return }
+        let store = store, scene = scene
+        Task {
+            do { try await store.runSetup(id) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+        }
+    }
+
     /// Opens the palette on the Rename Session step (#867).
     func renameSession() {
         guard let id = current?.id else { return }
@@ -168,7 +179,7 @@ struct SceneActions {
 
     /// What the registry's commands read in this window (enablement, titles, live shortcuts).
     var commandContext: CommandContext {
-        CommandContext(
+        var context = CommandContext(
             hasWindow: true, hasSession: hasSession, browserFocused: focusedBrowser != nil,
             canOpenPageExternally: canOpenPageExternally,
             canToggleWebInspector: canToggleWebInspector, webInspectorTitle: webInspectorTitle,
@@ -178,6 +189,8 @@ struct SceneActions {
             previewWraps: previewTextOptions.flatMap { options in
                 focusedTextPreview.map { options.wraps(tab: $0.tab.description, path: $0.path) }
             })
+        context.canRunSetup = canRunSetup
+        return context
     }
 
     /// The text preview whose tab has focus and shows its lines (#1172: View ▸ Wrap Lines): its editor view is attached,
@@ -271,6 +284,7 @@ struct SceneActions {
     func toggleWrapLines() { actions?.toggleWrapLines() }
 
     func renameSession() { actions?.renameSession() }
+    func runSetup() { actions?.runSetup() }
     func newTerminal() { actions?.newTerminal() }
     func newBrowserTab() { actions?.newBrowserTab() }
     func newSimulatorTab() { actions?.newSimulatorTab() }

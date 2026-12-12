@@ -174,6 +174,18 @@ import SwiftUI
         scene.confirmingRemoveProject = RemoveProjectConfirmation(project: target, sessions: store.sessions)
     }
 
+    func canRunSetup(_ session: Session, on host: HostRef) -> Bool {
+        app.scope(for: host)?.store.canRunSetup(session) ?? false
+    }
+
+    /// Run Setup Again (#1374): the new Setup terminal reveals itself; a refusal shows in the window's alert.
+    func runSetup(session: SessionID, on host: HostRef) {
+        guard let store = app.scope(for: host)?.store else { return }
+        Task {
+            do { try await store.runSetup(session) } catch { workspace(on: host)?.0.errorMessage = ErrorMessage.text(for: error) }
+        }
+    }
+
     func revokeSpawnPlan(session: SessionID, on host: HostRef) {
         guard let store = app.scope(for: host)?.store else { return }
         Task {

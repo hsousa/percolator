@@ -270,7 +270,8 @@ public enum ProtocolVersion {
 /// 188: `SimulatorDevice.checkout|project` (optional): the owning checkout's directory name and project name (#1319)
 /// 189: `SessionOutcome.inferred` (optional): the daemon set the outcome from the checkout, the agent reported none (#1366)
 /// 190: `SimulatorUIElement.identifier` (optional): the element's `accessibilityIdentifier` (#1368)
-    public static let current = 190
+/// 191: `session.runSetup` (`SessionTarget`) -> `session` (#1374, ADR 0047)
+    public static let current = 191
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

@@ -89,6 +89,8 @@ public struct CommandContext: Hashable, Sendable {
     public var canOpenTasks: Bool
     /// The window's session can be renamed (not archived, workspace present).
     public var canRenameSession: Bool
+    /// The window's session can run its worktree setup again (#1374, `DaemonStore.canRunSetup`).
+    public var canRunSetup = false
     /// "Show/Hide Web Inspector" for the focused tab; nil = the default title.
     public var webInspectorTitle: String?
     /// Back / Forward have a visited selection to go to (#367).
@@ -135,6 +137,8 @@ public struct CommandContext: Hashable, Sendable {
     func toggleCommandPalette()
     /// Opens the palette on the Rename Session step for the window's session (#867).
     func renameSession()
+    /// Runs the window's session's worktree setup again (#1374).
+    func runSetup()
     /// Opens the palette scoped to the focused agent's transcript.
     func searchTranscript()
     /// Opens the palette on `:` for the focused text preview (#1171).

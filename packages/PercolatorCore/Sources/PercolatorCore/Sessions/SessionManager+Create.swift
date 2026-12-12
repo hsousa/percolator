@@ -371,16 +371,33 @@ extension SessionManager {
         endOperation(on: session.id)
         holdsOperation = false
 
+        // Worktree setup (ADR 0047) for a checkout this create made: copy and link before the agent starts; with `wait`, the
+        // first prompt goes only once the command exited 0 (else the session stays idle with the Setup terminal open).
+        let setupRun = plan.needsCheckout ? await startWorktreeSetup(session, project: project, config: config) : nil
+        let holdsPrompt = setupRun?.runsCommand == true && config.worktreeSetup.wait
+        if let setupRun, !holdsPrompt { Task { _ = await self.finishWorktreeSetup(setupRun) } }
+
         var promptError: ProtocolError?
         if naming.prompt != nil || !pendingAttachments.isEmpty {
-            do {
-                // Sent as typed (indentation, trailing newline); the trimmed text only names the session.
-                try await self.prompt(AgentPromptParams(
-                    agentID: agent.id, text: (params.prompt ?? naming.prompt ?? "") + (promptSuffix ?? ""), attachments: pendingAttachments.isEmpty ? nil : pendingAttachments))
-            } catch let error as ProtocolError {
-                promptError = error
-            } catch {
-                promptError = ProtocolError(code: .internalError, message: "\(error)")
+            // Sent as typed (indentation, trailing newline); the trimmed text only names the session.
+            let first = AgentPromptParams(
+                agentID: agent.id, text: (params.prompt ?? naming.prompt ?? "") + (promptSuffix ?? ""), attachments: pendingAttachments.isEmpty ? nil : pendingAttachments)
+            if let setupRun, holdsPrompt {
+                let sessionID = session.id
+                Task {
+                    guard await self.finishWorktreeSetup(setupRun) else { return }
+                    do { try await self.prompt(first) } catch {
+                        Self.logger.error("First prompt of \(sessionID, privacy: .public) after setup failed: \(String(describing: error), privacy: .public)")
+                    }
+                }
+            } else {
+                do {
+                    try await self.prompt(first)
+                } catch let error as ProtocolError {
+                    promptError = error
+                } catch {
+                    promptError = ProtocolError(code: .internalError, message: "\(error)")
+                }
             }
         }
         if naming.autoNaming, let prompt = naming.prompt {

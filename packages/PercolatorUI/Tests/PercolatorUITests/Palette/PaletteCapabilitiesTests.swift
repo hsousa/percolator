@@ -75,6 +75,8 @@ import Testing
         func renameSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
         func canFork(_ session: Session, on host: HostRef) -> Bool { false }
         func forkSession(_ session: SessionID, on host: HostRef) -> PalettePage? { nil }
+        func canRunSetup(_ session: Session, on host: HostRef) -> Bool { false }
+        func runSetup(session: SessionID, on host: HostRef) {}
         func addProject(on host: HostRef) -> PalettePage? { nil }
         func openProjectSettings(of project: ProjectID, on host: HostRef) {}
         func archive(session: SessionID, on host: HostRef) {}

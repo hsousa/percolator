@@ -1,0 +1,1 @@
+NEW: New worktree sessions can be set up from config: `worktrees.setup` copies ignored files such as `.env`, links folders such as `node_modules`, and runs a setup command in a Setup terminal; `worktrees.teardown` runs a command before archive removes the worktree. Run Setup Again is in the Session menu and the palette. (#1374)

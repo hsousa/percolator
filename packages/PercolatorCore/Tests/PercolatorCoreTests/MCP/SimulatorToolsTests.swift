@@ -53,7 +53,7 @@ import PercolatorProtocol
         func tool(_ name: String) throws -> JSONValue { try #require(tools.first { $0["name"] == .string(name) }) }
         #expect(try tool("simulator_settings")["inputSchema"]?["properties"]?["setting"]?["enum"]
             == .array(SimulatorSetting.allCases.map { .string($0.rawValue) }))
-        #expect(try tool("simulator_button")["inputSchema"]?["properties"]?["button"]?["enum"] == .array([.string("home"), .string("lock")]))
+        #expect(try tool("simulator_button")["inputSchema"]?["properties"]?["button"]?["enum"] == .array([.string("home"), .string("lock"), .string("volumeUp"), .string("volumeDown")]))
         #expect(try tool("simulator_app")["inputSchema"]?["properties"]?["action"]?["enum"]
             == .array([.string("launch"), .string("terminate"), .string("openURL")]))
         #expect(try tool("simulator_fold")["inputSchema"]?["properties"]?["pose"]?["enum"]

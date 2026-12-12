@@ -23,6 +23,7 @@ struct SimulatorDeviceGroup: Equatable {
         let origin = layout.body.origin
         moved.body = layout.body.offsetBy(dx: -origin.x, dy: -origin.y)
         moved.screen = layout.screen.offsetBy(dx: -origin.x, dy: -origin.y)
+        moved.buttons = layout.buttons.map { .init(button: $0.button, rect: $0.rect.offsetBy(dx: -origin.x, dy: -origin.y)) }
         upright = moved
         self.degrees = degrees
         self.available = available

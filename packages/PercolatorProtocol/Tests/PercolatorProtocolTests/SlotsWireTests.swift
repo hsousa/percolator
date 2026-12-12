@@ -1485,6 +1485,7 @@ import Testing
         189: SlotsWireTests.fields184,
         190: SlotsWireTests.fields184,
         191: SlotsWireTests.fields184,
+        192: SlotsWireTests.fields184,
     ]
 
     private func keys(_ value: some Encodable) throws -> [String] {

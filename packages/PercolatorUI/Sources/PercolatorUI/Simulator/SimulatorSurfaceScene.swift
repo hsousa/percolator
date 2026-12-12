@@ -58,3 +58,12 @@ extension SimulatorSurfaceModel {
             content: group.displayed(group.upright.body), actualSizeScale: actual)
     }
 }
+
+extension SimulatorSurfaceModel {
+    /// The frame buttons to offer (#1371): the hit map's, but only while the frame image they sit on is what is drawn
+    /// (`drawnImage`, the id `SimulatorFramedScreen` reports); loading, failed (stand-in bezel) or another frame's image -> none.
+    static func frameButtons(scene: SimulatorSurfaceScene, drawnImage: String?) -> [SimulatorFrameLayout.Button] {
+        guard let drawnImage, drawnImage == scene.group.upright.activeFrameID else { return [] }
+        return scene.hitMap.buttons
+    }
+}

@@ -268,10 +268,10 @@ public enum SimulatorTools {
 
     static let button = ToolDefinition(
         name: "simulator_button",
-        description: "Press a booted simulator's hardware button: home (go to the home screen) or lock. Returns a confirmation line.",
+        description: "Press a booted simulator's hardware button: home (go to the home screen), lock, volumeUp or volumeDown. Returns a confirmation line.",
         inputSchema: schema([
             "button": .object(["type": .string("string"), "enum": .array(SimulatorButton.allCases.map { .string($0.rawValue) }),
-                               "description": .string("home or lock.")]),
+                               "description": .string("home, lock, volumeUp or volumeDown.")]),
             "udid": udidProperty,
         ], required: ["button"])
     ) { arguments, context in

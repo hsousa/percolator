@@ -1,0 +1,1 @@
+NEW: Click (or tap) the home, power and volume buttons drawn on a simulator's device frame to press them on the device; agents can press volume up and down too. (#1371)

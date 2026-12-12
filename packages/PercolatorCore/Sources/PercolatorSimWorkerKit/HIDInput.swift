@@ -44,7 +44,7 @@ public enum RotationDirection: String, Sendable { case left, right }
 
 public enum TouchPhase: String, Sendable { case down, move, up, cancel }
 
-public enum HIDButton: String, Sendable { case home, lock }
+public enum HIDButton: String, Sendable, CaseIterable { case home, lock, volumeUp, volumeDown }
 
 /// One input event for the transport. Touch coordinates are normalised 0–1 in the device's PORTRAIT frame (already
 /// mapped from the displayed orientation by `CoordinateMapper`). `keys`: one `text` op's strokes, typed in order on

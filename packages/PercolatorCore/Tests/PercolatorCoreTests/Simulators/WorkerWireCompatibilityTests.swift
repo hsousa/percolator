@@ -30,6 +30,12 @@ import Testing
         #expect(decoded == WorkerRequest(id: 4, op: "touch", udid: "A1", args: ["phase": "down", "x": "0.500000"]))
     }
 
+    /// `simulator.button` forwards the wire name as the worker's `button {name}` (#1371): every wire button is one the
+    /// worker can press, and nothing more.
+    @Test func everyWireButtonIsAWorkerButton() {
+        #expect(Set(SimulatorButton.allCases.map(\.rawValue)) == Set(HIDButton.allCases.map(\.rawValue)))
+    }
+
     /// `uiTree` (#291): the daemon reads the worker's own reply encoding (elements as a JSON string).
     @Test func coreReadsTheWorkersUITree() throws {
         let snapshot = UITreeSnapshot(width: 874, height: 402, elements: [

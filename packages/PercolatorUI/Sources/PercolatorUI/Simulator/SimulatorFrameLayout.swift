@@ -22,6 +22,15 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
     public var imageRotation: Int
     /// `screen`'s corners when they differ, turned like the rects; nil = all `screenCornerRadius`.
     public var unevenScreenCorners: SimulatorCornerRadii?
+    /// The frame image's pressable buttons (#1371), placed and turned like `screen`; empty without a frame image.
+    public var buttons: [Button] = []
+
+    /// A pressable button drawn on the frame and where it is.
+    public struct Button: Equatable, Sendable {
+        public var button: SimulatorButton
+        public var rect: CGRect
+        public init(button: SimulatorButton, rect: CGRect) { self.button = button; self.rect = rect }
+    }
 
     /// `screen`'s four corner radii.
     var screenCorners: SimulatorCornerRadii { unevenScreenCorners ?? .uniform(Double(screenCornerRadius)) }
@@ -94,10 +103,17 @@ public struct SimulatorFrameLayout: Equatable, Sendable {
         let body = CGRect(origin: origin, size: size)
         let screenRadius = CGFloat(max(frame.screenCornerRadius, 0)) * scale
         let bodyRadius = min((CGFloat(max(frame.screenCornerRadius, 0)) + bezel) * scale, min(size.width, size.height) / 2)
+        // One click target per button (the first listed): two would share an accessibility id.
+        var buttons: [Button] = []
+        for button in frame.buttons ?? [] where !buttons.contains(where: { $0.button == button.button }) {
+            let values = [button.rect.x, button.rect.y, button.rect.width, button.rect.height]
+            guard values.allSatisfy(\.isFinite), button.rect.width > 0, button.rect.height > 0 else { continue }
+            buttons.append(Button(button: button.button, rect: place(rotate(rect(button.rect), turns: turns, width: width, height: height))))
+        }
         return SimulatorFrameLayout(
             body: body, screen: screen, screenCornerRadius: screenRadius, bodyCornerRadius: bodyRadius,
             usesImage: true, activeFrameID: frame.id, imageRotation: turns * 90,
-            unevenScreenCorners: unevenCorners(frame, turns: turns, scale: scale))
+            unevenScreenCorners: unevenCorners(frame, turns: turns, scale: scale), buttons: buttons)
     }
 
     private static func unevenCorners(_ frame: SimulatorFrame, turns: Int, scale: CGFloat) -> SimulatorCornerRadii? {

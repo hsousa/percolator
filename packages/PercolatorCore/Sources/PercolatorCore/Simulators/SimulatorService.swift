@@ -703,7 +703,7 @@ actor SimulatorService {
         return fresh
     }
 
-    /// `simulator.button`: worker `button {name}` (home|lock). `connection` nil = in-process (no hold check).
+    /// `simulator.button`: worker `button {name}` (home|lock|volumeUp|volumeDown). `connection` nil = in-process (no hold check).
     func button(_ params: SimulatorButtonParams, connection: UUID?) async throws {
         _ = try await workerOp(params.udid, connection: connection,
                                SimWorkerRequest(op: "button", args: ["name": params.button.rawValue]))

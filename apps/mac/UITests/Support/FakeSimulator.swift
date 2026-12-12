@@ -19,7 +19,7 @@ import Foundation
 /// `ringStart` names a ring that does not exist (390x844), so the surface mounts its touch/key layer over a black picture;
 /// otherwise the daemon asks no ring and the tab shows "No picture"; `text` appends `T:<text>|K:<keys>` per call to
 /// `<udid>.text`; `touch` appends `<phase> <x> <y>` (normalised, 6 decimals) per event to `<udid>.touch`; no `axSettings`:
-/// the controls show the reason below), `button` ok,
+/// the controls show the reason below), `button` appends its name per press to `<udid>.button`,
 /// `rotate` landscapeRight/90, `fold` records the last angle in `<home>/fake-sim/<udid>.fold` and echoes it with the
 /// lit screen (`cover` below 20°, else `inner`: the worker's close threshold), `foldStatus` echoes the current angle and
 /// screen (180, inner at start), `ringStart` ok:false (a ring when framebuffer is enabled), `ringStop` ok, everything else ok:false "unknown op".
@@ -126,7 +126,10 @@ enum FakeSimulator {
               screen=inner; (( angle < 20 )) && screen=cover
               print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"angle\\":\\"$angle\\",\\"screen\\":\\"$screen\\",\\"degrees\\":\\"0\\"}}" ;;
             foldStatus) print -r -- "{\\"id\\":$id,\\"ok\\":true,\\"result\\":{\\"angle\\":\\"$angle\\",\\"screen\\":\\"$screen\\",\\"degrees\\":\\"0\\"}}" ;;
-            button|ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            button)
+              print -r -- "${${line#*\\"name\\":\\"}%%\\"*}" >> "$dir/$udid.button"
+              print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
+            ringStop) print -r -- "{\\"id\\":$id,\\"ok\\":true}" ;;
             touch)
               ph=${${line#*\\"phase\\":\\"}%%\\"*}
               tx=${${line#*\\"x\\":\\"}%%\\"*}

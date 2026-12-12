@@ -28,9 +28,10 @@ public struct SimulatorTabDeviceParams: Codable, Hashable, Sendable {
     }
 }
 
-/// A hardware button `simulator.button` presses. Strict: an unknown value fails the request decode. Added in 67 (#290).
+/// A hardware button `simulator.button` presses. Strict: an unknown value fails the request decode (a client sends only
+/// what `SimulatorFrame.buttons` or its own toolbar offers). Added in 67 (#290); `volumeUp`/`volumeDown` in 192 (#1371).
 public enum SimulatorButton: String, Codable, Hashable, Sendable, CaseIterable {
-    case home, lock
+    case home, lock, volumeUp, volumeDown
 }
 
 /// `simulator.button`'s params. Added in 67 (#290).
@@ -93,13 +94,16 @@ public struct SimulatorFrame: Codable, Hashable, Sendable, Identifiable {
     /// Set only when the corners differ (a foldable's cover is tighter on the hinge side); nil = all
     /// `screenCornerRadius`. Malformed reads nil. Added in 184.
     public var screenCornerRadii: SimulatorCornerRadii?
+    /// The buttons drawn on the frame that `simulator.button` can press; nil = an older daemon (none clickable). Lossy:
+    /// an entry with an unknown button or a bad rect is dropped. Added in 192 (#1371).
+    public var buttons: [SimulatorFrameButton]?
     public init(
         id: String, screen: SimulatorFrameScreen, imageWidth: Double, imageHeight: Double, screenRect: SimulatorFrameRect,
-        screenCornerRadius: Double, screenCornerRadii: SimulatorCornerRadii? = nil
+        screenCornerRadius: Double, screenCornerRadii: SimulatorCornerRadii? = nil, buttons: [SimulatorFrameButton]? = nil
     ) {
         self.id = id; self.screen = screen; self.imageWidth = imageWidth; self.imageHeight = imageHeight
         self.screenRect = screenRect; self.screenCornerRadius = screenCornerRadius
-        self.screenCornerRadii = screenCornerRadii
+        self.screenCornerRadii = screenCornerRadii; self.buttons = buttons
     }
 
     public init(from decoder: any Decoder) throws {
@@ -111,6 +115,27 @@ public struct SimulatorFrame: Codable, Hashable, Sendable, Identifiable {
         screenRect = try values.decode(SimulatorFrameRect.self, forKey: .screenRect)
         screenCornerRadius = try values.decode(Double.self, forKey: .screenCornerRadius)
         screenCornerRadii = try? values.decodeIfPresent(SimulatorCornerRadii.self, forKey: .screenCornerRadii)
+        buttons = (try? values.decodeIfPresent([LossyFrameButton].self, forKey: .buttons))?.compactMap(\.value)
+    }
+}
+
+/// A pressable button on a frame: its rect in the frame image's point space (upright, top-left origin). Added in 192 (#1371).
+public struct SimulatorFrameButton: Codable, Hashable, Sendable {
+    public var button: SimulatorButton
+    public var rect: SimulatorFrameRect
+    public init(button: SimulatorButton, rect: SimulatorFrameRect) { self.button = button; self.rect = rect }
+
+    /// A finite rect of positive size: anything else is never a hit area.
+    var isUsable: Bool {
+        [rect.x, rect.y, rect.width, rect.height].allSatisfy(\.isFinite) && rect.width > 0 && rect.height > 0
+    }
+}
+
+/// One `SimulatorFrame.buttons` entry: nil for an unknown button (a newer daemon's), a malformed or unusable rect.
+private struct LossyFrameButton: Decodable {
+    let value: SimulatorFrameButton?
+    init(from decoder: any Decoder) throws {
+        value = (try? SimulatorFrameButton(from: decoder)).flatMap { $0.isUsable ? $0 : nil }
     }
 }
 

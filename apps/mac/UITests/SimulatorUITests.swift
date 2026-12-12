@@ -442,6 +442,33 @@ final class SimulatorUITests: PercolatorUITestCase {
         XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the device attached")
     }
 
+    /// The fixture frame's `power` button is clickable (#1371): `simulator-frame-button-lock` sits on the drawn button,
+    /// outside the touch layer; a click presses `lock` on the device and sends no touch. Hiding the frame removes it.
+    func testAFrameButtonPressesItsDeviceButton() async throws {
+        try daemon.enableFakeFramebuffer(FakeSimulator.booted)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        openSimulatorTab(picking: FakeSimulator.booted)
+        let frame = element("simulator-frame")
+        XCTAssertTrue(frame.waitFor(Self.drawnImage, timeout: 15), "\(String(describing: frame.value))")
+
+        let lock = element("simulator-frame-button-lock")
+        XCTAssertTrue(lock.waitForEnabled(timeout: 10), "the frame's power button is offered")
+        XCTAssertGreaterThan(lock.frame.minX, frame.frame.midX, "power sits on the right edge: \(lock.frame) in \(frame.frame)")
+        let touchesBefore = try touches().count
+        lock.hover()
+        lock.click()
+        _ = try await daemon.poll("the fake worker received a lock press", timeout: .seconds(10)) {
+            try self.daemon.fakeSimulatorValue(FakeSimulator.booted, "button")?.split(separator: "\n").contains("lock") == true ? true : nil
+        }
+        XCTAssertEqual(try touches().count, touchesBefore, "a frame button sends no touch")
+
+        element("simulator-controls").click()
+        let toggle = element("simulator-frame-toggle")
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.click()
+        waitUntilGone("simulator-frame-button-lock", timeout: 5)
+    }
+
     /// The fake worker's `touch` events for the booted phone so far: `(phase, x, y)` each.
     private func touches(_ udid: String = FakeSimulator.booted) throws -> [(phase: String, x: Double, y: Double)] {
         guard let raw = try daemon.fakeSimulatorValue(udid, "touch") else { return [] }

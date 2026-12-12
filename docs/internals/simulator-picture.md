@@ -12,6 +12,10 @@ How `PercolatorUI/Simulator/` draws a foldable. Read on demand; rules for every 
 - Both halves tilt toward the viewer, half the bend each, unshaded (`bends`, Device Hub); closing, the stationary share flattens while the moving half swings to 180 (black back past 90). Moving half = the one DRAWN left (or top) from the group's turn (`Geometry(_:degrees:)`), like a book.
 - Area drag/pinch never take a gesture starting over the screen (`SimulatorZoom.areaGestureApplies`). Focus ring at the zoomed `screenRect` (clipped by the area), touch layer at the visible part. A lit-screen swap's turn snaps (`SimulatorPoseChange.turnDuration`).
 
+## Frame buttons (#1371)
+
+- `SimulatorFrameButtons` (shared Mac/iOS SwiftUI) sits beside the touch layer, outside the group, at `SimulatorHitMap.buttons`: each upright `SimulatorFrameLayout.buttons` rect through the group's turn/scale and the zoom, cut to the pane. A click is one `simulator.button` tap; offered only while the frame PNG they sit on is drawn (`SimulatorFramedScreen.onDrawnImage`, `SimulatorSurfaceModel.frameButtons`: never over the stand-in bezel); enabled like the toolbar's Lock (`hid`) while input is possible and the pose is settled; one per button (first listed). None while the inner screen is drawn bent (tilted halves: the flat rects miss the drawn buttons); open, closed and the cover work. Hover = pointer + light fill, press = dark fill: the PNG keeps its own art.
+
 ## Zoom (#292)
 
 - `SimulatorZoom`, applied outside the group. Zoom keys only while the picture has focus (⌘1-9 = session switch). Nothing in the surface wider than the pane (a fixed-size child widens the surface ZStack and pushes the bars out).

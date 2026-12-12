@@ -263,7 +263,9 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
         #expect(await ops.handle(request(2, "button", ["name": "lock"])).ok)
         let bad = await ops.handle(request(3, "button", ["name": "siri"]))
         #expect(bad.message == "invalid button")
-        #expect(provider.transport.events == [.button(.home), .button(.lock)])
+        #expect(await ops.handle(request(4, "button", ["name": "volumeUp"])).ok)
+        #expect(await ops.handle(request(5, "button", ["name": "volumeDown"])).ok)
+        #expect(provider.transport.events == [.button(.home), .button(.lock), .button(.volumeUp), .button(.volumeDown)])
     }
 
     @Test func rotateCyclesAndRemapsLaterTouches() async {

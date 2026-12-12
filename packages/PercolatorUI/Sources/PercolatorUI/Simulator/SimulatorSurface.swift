@@ -377,6 +377,8 @@ public struct SimulatorSurface: View {
     @State private var foldDriver = SimulatorFoldDriver(perform: SimulatorSurface.performFold)
     /// Each foldable screen's turn when last lit (`SimulatorFold.remember`): a swinging screen keeps it.
     @State private var screenDegrees: [SimulatorFrameScreen: Int] = [:]
+    /// The frame whose PNG the device group draws (`SimulatorFramedScreen.onDrawnImage`): frame buttons only over it.
+    @State private var drawnFrameImage: String?
     /// The ring picture shared with a foldable's moving half.
     @State private var mirror = SimulatorPictureMirror()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -628,9 +630,8 @@ public struct SimulatorSurface: View {
                                       allFrames: session.deviceState?.frames ?? [],
                                       deviceName: session.device?.name ?? "", loadImage: frameImage,
                                       poseDuration: SimulatorPoseChange.turnDuration(from: settledPose, to: pose, reduceMotion: reduceMotion),
-                                      fold: scene.fold, mirror: scene.fold == nil ? nil : mirrorPicture, pending: scene.pending) {
-                    picture
-                }
+                                      fold: scene.fold, mirror: scene.fold == nil ? nil : mirrorPicture, pending: scene.pending,
+                                      onDrawnImage: { drawnFrameImage = $0 }, screen: { picture })
                 .scaleEffect(zoom.scale)
                 .offset(zoom.offset)
                 #if os(iOS)
@@ -639,6 +640,11 @@ public struct SimulatorSurface: View {
                 inputLayer(overlay, scene: scene, isSettling: isSettling)
                     .frame(width: visible.width, height: visible.height)
                     .position(x: visible.midX, y: visible.midY)
+                SimulatorFrameButtons(
+                    buttons: SimulatorSurfaceModel.frameButtons(scene: scene, drawnImage: drawnFrameImage),
+                    isEnabled: model.toolbar.lock && session.canSendInput && !isSettling
+                        && SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) != nil,
+                    press: actions.press)
                 focusRing(scene: scene, isSettling: isSettling)
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)

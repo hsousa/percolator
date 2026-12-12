@@ -178,6 +178,16 @@ extension View {
         #endif
     }
 
+    /// A pointing hand over a clickable area that is no standard control: macOS `.pointerStyle(.link)`; iPadOS
+    /// `.hoverEffect(.highlight)` (the pointer morphs onto it).
+    @ViewBuilder func clickablePointer() -> some View {
+        #if os(macOS)
+        pointerStyle(.link)
+        #else
+        hoverEffect(.highlight)
+        #endif
+    }
+
     /// macOS `.checkbox`; iOS has none: `.switch`.
     @ViewBuilder func checkboxToggleStyle() -> some View {
         #if os(macOS)

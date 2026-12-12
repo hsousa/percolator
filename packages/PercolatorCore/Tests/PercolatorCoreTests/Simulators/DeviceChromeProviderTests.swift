@@ -60,9 +60,14 @@ struct RealDeviceChromeTests {
         #expect(frame.screenRect == SimulatorFrameRect(x: 15, y: 10, width: 100, height: 200))
         // No listed display radius: cornerRadiusX 30 - bezel 10.
         #expect(frame.screenCornerRadius == 20)
-        // Malformed and image-less inputs dropped; the rest placed against their edges and drawn into the PNG (the wire
-        // carries no buttons).
+        // Malformed and image-less inputs dropped; the rest placed against their edges and drawn into the PNG.
         #expect(rasterizer.lastButtons == [CGRect(x: 1, y: 40, width: 8, height: 20), CGRect(x: 121, y: 50, width: 8, height: 20)])
+        // The wire lists the pressable ones, in image points (#1371): volume-up, power = lock, each only where it shows
+        // (drawn under the body, `onTop` false: the 4 pt sticking out past the body's x 5 and 125).
+        #expect(frame.buttons == [
+            SimulatorFrameButton(button: .volumeUp, rect: SimulatorFrameRect(x: 1, y: 40, width: 4, height: 20)),
+            SimulatorFrameButton(button: .lock, rect: SimulatorFrameRect(x: 125, y: 50, width: 4, height: 20)),
+        ])
         #expect(resolved.png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
         let size = try #require(Self.pixelSize(resolved.png))
         #expect(size == (260, 440))
@@ -335,6 +340,43 @@ struct RealDeviceChromeTests {
     ] as [(String, String?)])
     func chromeNamesArePlainPathComponents(_ identifier: String, _ expected: String?) {
         #expect(DeviceTypeProfiles.chromeName(identifier) == expected)
+    }
+
+    /// Only the chrome inputs `simulator.button` can press reach the wire (#1371); action, mute, the watch's crown and
+    /// side buttons and anything unknown stay drawn but inert.
+    @Test(arguments: [
+        ("home", SimulatorButton.home), ("power", .lock), ("volume-up", .volumeUp), ("volume-down", .volumeDown),
+        ("action", nil), ("mute", nil), ("digital-crown", nil), ("side-button", nil), ("left-side-button", nil), ("Power", nil), ("", nil),
+    ] as [(String, SimulatorButton?)])
+    func chromeInputNamesMapToPressableButtons(_ name: String, _ expected: SimulatorButton?) {
+        #expect(DeviceChromeProvider.pressable(name) == expected)
+    }
+
+    /// Both screens of a foldable carry the buttons drawn on them.
+    @Test func aFoldablesFramesBothCarryTheirButtons() async throws {
+        let fixture = try DeviceChromeFixture()
+        defer { fixture.remove() }
+        let frames = await fixture.provider().frames(deviceType: DeviceChromeFixture.duoType, foldable: true)
+        #expect(frames.map(\.frame.screen) == [.cover, .inner])
+        for resolved in frames { #expect(resolved.frame.buttons?.map(\.button) == [.volumeUp, .lock]) }
+    }
+
+    /// A button drawn under the body is clickable only where it sticks out; one drawn on top, all of it; one wholly under
+    /// the body, nowhere.
+    @Test func aButtonUnderTheBodyIsClickableWhereItShows() {
+        let body = CGRect(x: 10, y: 10, width: 100, height: 200)
+        let left = CGRect(x: 6, y: 50, width: 8, height: 30)
+        #expect(DeviceChromeProvider.clickableRect(left, body: body, onTop: false) == CGRect(x: 6, y: 50, width: 4, height: 30))
+        #expect(DeviceChromeProvider.clickableRect(left, body: body, onTop: true) == left)
+        let right = CGRect(x: 106, y: 50, width: 8, height: 30)
+        #expect(DeviceChromeProvider.clickableRect(right, body: body, onTop: false) == CGRect(x: 110, y: 50, width: 4, height: 30))
+        let top = CGRect(x: 40, y: 4, width: 30, height: 8)
+        #expect(DeviceChromeProvider.clickableRect(top, body: body, onTop: false) == CGRect(x: 40, y: 4, width: 30, height: 6))
+        let bottom = CGRect(x: 40, y: 206, width: 30, height: 8)
+        #expect(DeviceChromeProvider.clickableRect(bottom, body: body, onTop: false) == CGRect(x: 40, y: 210, width: 30, height: 4))
+        #expect(DeviceChromeProvider.clickableRect(CGRect(x: 40, y: 40, width: 5, height: 5), body: body, onTop: false) == nil)
+        #expect(DeviceChromeProvider.clickableRect(CGRect(x: 120, y: 40, width: 5, height: 5), body: body, onTop: false)
+            == CGRect(x: 120, y: 40, width: 5, height: 5))
     }
 
     @Test func buttonAnchorsAndAlignments() throws {

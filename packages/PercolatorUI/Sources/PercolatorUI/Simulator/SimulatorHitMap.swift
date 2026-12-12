@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import PercolatorProtocol
 
 /// Pane point -> touch point (#292), pure and AppKit-free: the inverse of how the picture is drawn. A pane point
 /// (the framed picture area's coordinates) goes back through the zoom (`SimulatorZoom.invert`), the device group's
@@ -24,6 +25,23 @@ struct SimulatorHitMap: Equatable {
     var visibleScreenRect: CGRect {
         let visible = screenRect.intersection(CGRect(origin: .zero, size: area))
         return visible.isNull ? .zero : visible
+    }
+
+    /// The frame's pressable buttons as drawn in the pane (#1371), each cut to the pane (one zoomed out of it is left
+    /// out). None while the inner screen is drawn bent: its halves tilt, so the flat rects would miss the drawn buttons.
+    var buttons: [SimulatorFrameLayout.Button] {
+        if let fold, fold.bend > 0 { return [] }
+        let pane = CGRect(origin: .zero, size: area)
+        return group.upright.buttons.compactMap { button in
+            let visible = zoom.apply(group.displayed(button.rect), area: area).intersection(pane)
+            return visible.isNull || visible.isEmpty ? nil : .init(button: button.button, rect: visible)
+        }
+    }
+
+    /// The frame button drawn at `point` (pane coordinates), if any.
+    func button(at point: CGPoint) -> SimulatorButton? {
+        guard point.x.isFinite, point.y.isFinite else { return nil }
+        return buttons.first { $0.rect.contains(point) }?.button
     }
 
     /// Normalised 0...1 in the displayed orientation; nil off the screen (on the bezel, in a gap the bent panel leaves,

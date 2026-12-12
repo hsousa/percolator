@@ -29,7 +29,7 @@ extension SimulatorTools {
                 Run up to 32 steps on a booted simulator in one call, in order, then get its UI tree (as \
                 simulator_ui_tree prints it). Each step is an object with an action: tap (an element, or x and y), type \
                 (text and/or keys, into an element it taps first or the focused field), swipe (x1,y1,x2,y2, or an \
-                element and a direction: up scrolls a list down), button (home or lock), wait (until an element is \
+                element and a direction: up scrolls a list down), button (home, lock, volumeUp or volumeDown), wait (until an element is \
                 present, absent, or has a value; timeout in seconds, default 5, at most 30) and assert (the same check, \
                 once). An element is named by label or id (exact, from simulator_ui_tree), optionally narrowed by role, \
                 and index (0-based, screen order) when several match; a label several elements share fails the step and \

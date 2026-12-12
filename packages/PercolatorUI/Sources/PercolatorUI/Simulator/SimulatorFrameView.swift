@@ -146,6 +146,8 @@ struct SimulatorFramedScreen<Screen: View>: View {
     var pending = false
     /// Paces `SimulatorFrameImageLoader`'s retries (tests: `ManualClock`).
     var clock: any Clock<Duration> = ContinuousClock()
+    /// Told the id of the frame whose PNG is drawn, nil while none is (loading, failed, no frame) (#1371: frame buttons).
+    var onDrawnImage: (@MainActor (String?) -> Void)?
     @ViewBuilder let screen: () -> Screen
     @State private var images = SimulatorFrameImageCache<PlatformImage>()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -186,6 +188,7 @@ struct SimulatorFramedScreen<Screen: View>: View {
         .transaction(value: angle) { $0.animation = SimulatorFrameDrawing.layoutAnimation(poseDuration: poseDuration, current: $0.animation) }
         .frame(width: group.available.width, height: group.available.height)
         .task(id: showsFrame ? allFrames.map(\.id) + [frame?.id ?? "-"] : nil) { await load() }
+        .onChange(of: drawing == .image ? layout.activeFrameID : nil, initial: true) { _, id in onDrawnImage?(id) }
     }
 
     private static func maskRect(_ rect: CGRect) -> some View {

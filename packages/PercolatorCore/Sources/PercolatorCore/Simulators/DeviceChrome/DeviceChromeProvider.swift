@@ -101,7 +101,7 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let frame = SimulatorFrame(
             id: Self.frameID(png), screen: kind, imageWidth: geometry.layout.canvas.width, imageHeight: geometry.layout.canvas.height,
             screenRect: geometry.screenRect, screenCornerRadius: geometry.cornerRadius,
-            screenCornerRadii: screen.cornerRadii)
+            screenCornerRadii: screen.cornerRadii, buttons: geometry.buttons)
         return ResolvedFrame(frame: frame, png: png)
     }
 
@@ -109,6 +109,8 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let layout: ChromeLayout
         let screenRect: SimulatorFrameRect
         let cornerRadius: Double
+        /// The placed inputs `simulator.button` can press (`pressable`), at their drawn rects, in manifest order.
+        let buttons: [SimulatorFrameButton]
     }
 
     /// Body = screen + `sizing` bezel, placed `devicePadding` in; the canvas grows to hold any button sticking out
@@ -123,12 +125,12 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let padding = manifest.images.devicePadding ?? ChromeManifest.Edges()
         var body = CGRect(x: padding.left, y: padding.top, width: screen.pointWidth + sizing.leftWidth + sizing.rightWidth,
                           height: screen.pointHeight + sizing.topHeight + sizing.bottomHeight)
-        var placed: [(pdf: URL, rect: CGRect, onTop: Bool)] = []
+        var placed: [(pdf: URL, rect: CGRect, onTop: Bool, button: SimulatorButton?)] = []
         for input in manifest.inputs {
             guard let pdf = pdf(named: input.image, in: resources), fileSize(pdf).map({ $0 <= maxPDFBytes }) == true,
                   let page = ChromeRasterizer.page(pdf), let size = ChromeRasterizer.size(of: page),
                   let rect = buttonRect(input, size: size, body: body) else { continue }
-            placed.append((pdf, rect, input.onTop ?? false))
+            placed.append((pdf, rect, input.onTop ?? false, pressable(input.name)))
         }
         var canvas = CGRect(x: 0, y: 0, width: body.maxX + padding.right, height: body.maxY + padding.bottom)
         for button in placed { canvas = canvas.union(button.rect) }
@@ -145,7 +147,11 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         let layout = ChromeLayout(
             art: art, canvas: CGSize(width: canvas.width, height: canvas.height), body: body, capX: capX, capY: capY,
             screen: screenRect, screenCornerRadius: radius, screenCornerRadii: screen.cornerRadii, buttons: buttons)
-        return Geometry(layout: layout, screenRect: rect(screenRect), cornerRadius: radius)
+        let named = zip(placed, buttons).compactMap { input, drawn -> SimulatorFrameButton? in
+            guard let button = input.button, let visible = clickableRect(drawn.rect, body: body, onTop: drawn.onTop) else { return nil }
+            return SimulatorFrameButton(button: button, rect: rect(visible))
+        }
+        return Geometry(layout: layout, screenRect: rect(screenRect), cornerRadius: radius, buttons: named)
     }
 
     /// The composite when the manifest names one (newer chromes list stub slices too), else the eight slices.
@@ -157,6 +163,38 @@ struct DeviceChromeProvider: DeviceChromeResolving {
         return .slices(ChromeSlices(
             topLeft: urls[0], top: urls[1], topRight: urls[2], right: urls[3],
             bottomRight: urls[4], bottom: urls[5], bottomLeft: urls[6], left: urls[7]))
+    }
+
+    /// The `simulator.button` a chrome input presses (#1371). Action, mute and the watch's crown and side buttons are
+    /// drawn but not pressable: other HID pages (telephony, vendor) the simulator was never checked to accept, and the
+    /// mute switch is a toggle whose position nothing tracks.
+    static func pressable(_ name: String) -> SimulatorButton? {
+        switch name {
+        case "home": .home
+        case "power": .lock
+        case "volume-up": .volumeUp
+        case "volume-down": .volumeDown
+        default: nil
+        }
+    }
+
+    /// Where a button can be clicked: all of it when drawn on top of the body, else only the part sticking out past the
+    /// body edge it crosses (phone11: 8 of a 16 pt button); nil when it is wholly under the body.
+    static func clickableRect(_ button: CGRect, body: CGRect, onTop: Bool) -> CGRect? {
+        guard !onTop, button.intersects(body) else { return button }
+        var visible = button
+        if button.minX < body.minX {
+            visible.size.width = body.minX - button.minX
+        } else if button.maxX > body.maxX {
+            visible = CGRect(x: body.maxX, y: button.minY, width: button.maxX - body.maxX, height: button.height)
+        } else if button.minY < body.minY {
+            visible.size.height = body.minY - button.minY
+        } else if button.maxY > body.maxY {
+            visible = CGRect(x: button.minX, y: body.maxY, width: button.width, height: button.maxY - body.maxY)
+        } else {
+            return nil
+        }
+        return visible
     }
 
     static func buttonRect(_ input: ChromeManifest.Input, size: CGSize, body: CGRect) -> CGRect? {

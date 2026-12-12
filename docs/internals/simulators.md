@@ -108,6 +108,7 @@ Host: 64 GB, macOS 27.2, Xcode 27; iPhone 17 / iOS 27.0 and iPhone Duo / iOS 27.
 ## Device frames (#351, `DeviceChrome/`, `SimulatorService+Frames.swift`)
 
 - Foldable `.cover`=displays[0], `.inner`=displays[1]; all-or-nothing (any bad input → `[]`); trusted only when hello has `fold` AND `framebuffer`. Chrome composite PDF is nine-sliced (black interior fits ONE screen size); without a composite (`phone`, iPads, watches) the body is eight PDFs, corners at own size, edges stretched; canvas ≤2048 pt; PDFs size-capped before opening.
+- `SimulatorFrame.buttons` (#1371): each placed chrome input whose name `DeviceChromeProvider.pressable` maps (`home`, `power` = lock, `volume-up`, `volume-down`) at the part of its drawn rect that shows (`clickableRect`: an `onTop` false button only past the body edge), manifest order. `action` (iPhone 15 Pro+, page 0x0B/0x2D), `mute` (0x0B/0x2E, a toggle nobody tracks), watch `digital-crown`/`side-button`/`left-side-button` (vendor 0xFF01) stay drawn but inert: their pages were never checked live. Buttons don't change the PNG or its cache name.
 
 ## Agent ops (#291, `SimulatorAgentOps.swift`)
 

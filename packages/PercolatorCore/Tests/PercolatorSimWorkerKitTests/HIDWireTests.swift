@@ -37,6 +37,16 @@ private func button(page: UInt64, code: UInt64, state: UInt64) -> XPCValue {
         ])
     }
 
+    /// Volume keys (#1371): consumer page, the usages Xcode's own chrome.json lists for `volume-up`/`volume-down`.
+    @Test func volumePressesAreDownThenUpOnTheConsumerVolumeUsages() {
+        #expect(DigitizerWire.message(for: .button(.volumeUp)) == [
+            button(page: 0x0C, code: 0xE9, state: 1), button(page: 0x0C, code: 0xE9, state: 2),
+        ])
+        #expect(DigitizerWire.message(for: .button(.volumeDown)) == [
+            button(page: 0x0C, code: 0xEA, state: 1), button(page: 0x0C, code: 0xEA, state: 2),
+        ])
+    }
+
     @Test func orientationIsNotADigitizerMessage() {
         #expect(DigitizerWire.message(for: .orientation(.landscapeLeft)).isEmpty)
     }

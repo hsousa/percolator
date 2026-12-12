@@ -21,11 +21,14 @@ enum XPCValue: Equatable, Sendable {
 enum DigitizerWire {
     static let featureIdentifier = "com.apple.coredevice.feature.remote.hid.digitizer"
 
-    /// HID usage (page, code) of each hardware button: consumer page, menu (home) and power (lock).
+    /// HID usage (page, code) of each hardware button: consumer page, menu (home), power (lock), volume increment and
+    /// decrement (the usages Xcode's chrome.json lists for `volume-up`/`volume-down`).
     static func usage(_ button: HIDButton) -> (page: UInt64, code: UInt64) {
         switch button {
         case .home: (0x0C, 0x40)
         case .lock: (0x0C, 0x30)
+        case .volumeUp: (0x0C, 0xE9)
+        case .volumeDown: (0x0C, 0xEA)
         }
     }
 

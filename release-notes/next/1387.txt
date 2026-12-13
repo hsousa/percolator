@@ -1,0 +1,2 @@
+FIXED ios: Answering a question with its note or Other field still focused no longer freezes the app. (#1387)
+INTERNAL mac: Shared transcript package changes iOS-only transcript code. (#1387)

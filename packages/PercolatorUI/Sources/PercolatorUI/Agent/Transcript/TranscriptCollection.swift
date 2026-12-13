@@ -226,6 +226,7 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     }
 
     func dismantle() {
+        deferredInput = nil
         stopFollowFrames()
         core.close()
     }
@@ -237,7 +238,29 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
 
     // MARK: Updates
 
+    /// The newest update held back while a card's field had the keyboard (`update`).
+    private var deferredInput: Input?
+
+    /// Rows reloaded or removed, a card dropped: UIKit resigns a card's focused field, and the surface's hosting view
+    /// then reads its own graph, mid-update in `updateUIView`: AttributeGraph cycles forever (the app froze on Submit
+    /// with a note typed). While a card's field has the keyboard the update waits for the next turn, outside SwiftUI's.
     func update(_ input: Input) {
+        guard pendingCards.values.contains(where: \.holdsFirstResponder) else {
+            deferredInput = nil
+            applyUpdate(input)
+            return
+        }
+        let scheduled = deferredInput != nil
+        deferredInput = input
+        guard !scheduled else { return }
+        perform { [weak self] in
+            guard let self, let input = deferredInput else { return }
+            deferredInput = nil
+            applyUpdate(input)
+        }
+    }
+
+    private func applyUpdate(_ input: Input) {
         core.counters.updates += 1
         // Another agent (ADR 0016): everything below runs as a new host's first update.
         let retargets = core.hasUpdated && input.transcriptLayouts?.agent != core.layoutSource?.agent

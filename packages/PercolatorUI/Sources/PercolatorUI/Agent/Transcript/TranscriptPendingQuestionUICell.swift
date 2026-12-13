@@ -64,6 +64,13 @@ final class TranscriptPendingQuestionView: UIView {
         return height
     }
 
+    /// One of the card's fields (Other, the note) has the keyboard.
+    var holdsFirstResponder: Bool { Self.holdsFirstResponder(hosting.view) }
+
+    private static func holdsFirstResponder(_ view: UIView) -> Bool {
+        view.isFirstResponder || view.subviews.contains(where: holdsFirstResponder)
+    }
+
     /// Inside `measure` (the core's height query): a report there is that query's answer, never a height change.
     private var measuring = false
 

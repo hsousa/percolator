@@ -111,7 +111,7 @@ import Testing
         let env = TrustItem(file: shared, key: "env.PATH", value: "/evil")
         let localMode = TrustItem(file: local, key: "agent.permissionMode", value: "plan")
         func repin(_ before: [TrustItem], _ after: [TrustItem], _ files: Set<String>) -> Bool {
-            SessionManager.repinAllowed(before: before, after: after, writtenFiles: files)
+            SessionManager.repinAllowed(before: before, after: after, writtenFiles: files, key: .permissionMode)
         }
         #expect(repin([mode], [mode.with(value: "acceptEdits")], [shared]))
         #expect(repin([], [mode], [shared]))

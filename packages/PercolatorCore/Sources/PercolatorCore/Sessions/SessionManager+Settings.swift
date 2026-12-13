@@ -10,9 +10,10 @@ extension SessionManager {
 
     /// Validates every `.set` first (nothing is written when one fails), then writes Shared before User. A failure after
     /// the Shared write still refreshes the settings (they show both files' true state) and reconciles, then throws.
-    /// Writing `agent.permissionMode` to a gated file (`.percolator.json`, a tracked local file) re-pins the trust hash
-    /// only when that gate was honoured before and nothing else gated changed (`repinAllowed`); writing one (or flushing
-    /// one) into an untracked local file re-pins `trustedLocalHash` the same way (`localRepinAllowed`, #517).
+    /// Writing a trust-gated setting (`agent.permissionMode`, a worktree command, #1375) to a gated file
+    /// (`.percolator.json`, a tracked local file) re-pins the trust hash only when that gate was honoured before and
+    /// nothing else gated changed (`repinAllowed`); writing one (or flushing a mode) into an untracked local file re-pins
+    /// `trustedLocalHash` the same way (`localRepinAllowed`, #517).
     /// Publishes at most one `project.upserted`, carrying the final settings.
     public func updateProjectSetting(_ params: UpdateProjectSettingParams) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
@@ -47,15 +48,17 @@ extension SessionManager {
         var gatedFiles: Set<String> = []
         if shared != nil { gatedFiles.insert(ConfigLoader.repositoryFileName) }
         if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
-        if params.key == .permissionMode, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
+        // A value some layer holds unapproved (a scope move of a withheld command) is never approved by writing it again.
+        let copiesWithheld = Self.copiesWithheld(user: user, shared: shared, entry: before.settings?[params.key])
+        if params.key.isTrustGated, !copiesWithheld, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
             let after = await configs.layers(for: before).trust.shared
-            if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles) {
+            if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles, key: params.key) {
                 let hash = after.hash
                 mutation = Self.combine(mutation) { $0.trustedConfigHash = hash }
             }
         }
         // An untracked local file the daemon wrote a mode into: its own pin follows when nothing else changed (#517).
-        if user != nil, writes.modeWritten, let repin = await localRepin(before, before: snapshot, wroteMode: writes.mode) {
+        if user != nil, !writes.gated.isEmpty, !copiesWithheld, let repin = await localRepin(before, before: snapshot, wrote: writes.gated) {
             mutation = Self.combine(mutation, repin)
         }
         // One `project.upserted` with the stored changes and the settings computed for them.
@@ -182,6 +185,8 @@ extension SessionManager {
             "\(name) isn't a git repository, so it has no project config to hold its compaction settings"
         case .autoResumeOnLimit:
             "\(name) isn't a git repository, so it has no project config to hold its resume setting"
+        case .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand:
+            "\(name) isn't a git repository, so it has no worktrees to set up"
         case .tint, .icon, .model, .effort, .permissionMode, .imageSize:
             nil
         }
@@ -234,6 +239,22 @@ extension SessionManager {
         case .idleCompaction, .autoResumeOnLimit:
             guard value.boolValue != nil else { throw wrongKind() }
             return change
+        case .setupCommand, .teardownCommand:
+            guard let command = value.stringValue else { throw wrongKind() }
+            // A blank command is no command: removed, as `ResolvedWorktreeSetup` would ignore it.
+            return ResolvedWorktreeSetup.command(command) == nil ? .remove : change
+        case .setupWait:
+            guard value.boolValue != nil else { throw wrongKind() }
+            return change
+        case .setupCopy, .setupLink:
+            guard let list = value.stringsValue else { throw wrongKind() }
+            let entries = ResolvedWorktreeSetup.entries(list)
+            for entry in entries {
+                if let reason = WorktreeSetupFiles.refusal(of: entry) {
+                    throw ProtocolError(code: .invalidRequest, message: "\(entry) is \(reason)")
+                }
+            }
+            return .set(.strings(entries))
         case .defaultWorkspace:
             guard let raw = value.stringValue else { throw wrongKind() }
             guard DefaultWorkspace(rawValue: raw) != nil else {
@@ -262,34 +283,52 @@ extension SessionManager {
     // MARK: Writes
 
     /// Whether the trust may be re-pinned to `after` (the repo's gated items once the request wrote): only when they
-    /// differ from `before` (what the trust was evaluated against) solely in `agent.permissionMode` of the files the
-    /// request wrote. Anything else gated that changed in between (another edit of the repo) was never shown to the
-    /// person, so the hash stays.
-    static func repinAllowed(before: [TrustItem], after: [TrustItem], writtenFiles: Set<String>) -> Bool {
+    /// differ from `before` (what the trust was evaluated against) solely in `key` (a trust-gated setting:
+    /// `agent.permissionMode` or a worktree command, #1375) of the files the request wrote. Anything else gated that
+    /// changed in between (another edit of the repo) was never shown to the person, so the hash stays.
+    static func repinAllowed(before: [TrustItem], after: [TrustItem], writtenFiles: Set<String>, key: ProjectSettingKey) -> Bool {
         func others(_ items: [TrustItem]) -> [TrustItem] {
-            items.filter { !(writtenFiles.contains($0.file) && $0.key == "agent.permissionMode") }
+            items.filter { !(writtenFiles.contains($0.file) && $0.key == key.rawValue) }
         }
         return others(before) == others(after)
     }
 
-    /// Whether an untracked local file's pin may move to `after` (its gated items once the daemon wrote `wroteMode` as
-    /// `agent.permissionMode`, nil = removed): only when its items were honoured before the write and `after` is exactly
-    /// `before` with that mode. An edit nobody approved, before or racing the write, is never approved by it (#517).
-    static func localRepinAllowed(before: [TrustItem], beforeHonoured: Bool, after: [TrustItem], wroteMode: String?) -> Bool {
+    /// Whether a write sets a trust-gated value that a layer of `entry` holds unapproved (#1375): moving a withheld command
+    /// between scopes. Such a write never re-pins: the person approves it in the trust sheet like any other.
+    static func copiesWithheld(user: SettingChange?, shared: SettingChange?, entry: ProjectSettingEntry?) -> Bool {
+        guard let entry else { return false }
+        let withheld = [entry.userApplied ? nil : entry.user, entry.sharedApplied ? nil : entry.shared].compactMap(\.self)
+        return [user, shared].contains { change in
+            if case .set(let value)? = change { withheld.contains(value) } else { false }
+        }
+    }
+
+    /// Whether an untracked local file's pin may move to `after` (its gated items once the daemon wrote each `written`
+    /// trust-gated setting's value; nil = removed): only when its items were honoured before the write and `after` is
+    /// exactly `before` with those values. An edit nobody approved, before or racing the write, is never approved by it
+    /// (#517).
+    static func localRepinAllowed(
+        before: [TrustItem], beforeHonoured: Bool, after: [TrustItem], wrote written: [(key: ProjectSettingKey, value: String?)]
+    ) -> Bool {
         guard beforeHonoured else { return false }
-        let key = "agent.permissionMode"
-        var expected = Set(before.filter { $0.key != key })
-        if let wroteMode { expected.insert(TrustItem(file: ConfigLoader.localFileName, key: key, value: wroteMode)) }
+        let keys = Set(written.map(\.key.rawValue))
+        var expected = Set(before.filter { !keys.contains($0.key) })
+        for (key, value) in written {
+            if let value { expected.insert(TrustItem(file: ConfigLoader.localFileName, key: key.rawValue, value: value)) }
+        }
         return Set(after) == expected && after.count == expected.count
     }
 
-    /// The local file's pin after the daemon wrote `mode` into it, when `localRepinAllowed`; nil otherwise. For writers
-    /// outside `updateProjectSetting` (migration flush, provider switch).
-    func localRepin(_ project: Project, before: ProjectConfigs.Read, wroteMode mode: String?) async -> ProjectMutation? {
+    /// The local file's pin after the daemon wrote `written` (trust-gated settings and their values) into it, when
+    /// `localRepinAllowed`; nil otherwise. Also for writers outside `updateProjectSetting` (migration flush, provider switch).
+    func localRepin(
+        _ project: Project, before: ProjectConfigs.Read, wrote written: [(key: ProjectSettingKey, value: String?)]
+    ) async -> ProjectMutation? {
         guard project.isGitRepository, !before.localTracked else { return nil }
         let after = await configs.layers(for: project)
         guard !after.localTracked, Self.localRepinAllowed(
-            before: before.trust.local.items, beforeHonoured: before.trust.local.honoured, after: after.trust.local.items, wroteMode: mode
+            before: before.trust.local.items, beforeHonoured: before.trust.local.honoured, after: after.trust.local.items,
+            wrote: written
         ) else { return nil }
         let hash = after.trust.local.hash
         return { $0.trustedLocalHash = hash }
@@ -352,12 +391,9 @@ extension SessionManager {
         }
         try Self.apply(user, key: key, to: local)
         var writes = LayerWrites()
-        if key == .permissionMode {
-            writes.modeWritten = true
-            writes.mode = Self.value(of: user)?.stringValue
-        } else if flush.written.contains(.permissionMode) {
-            writes.modeWritten = true
-            writes.mode = fallback.permissionMode
+        if key.isTrustGated { writes.gated.append((key, Self.value(of: user)?.stringValue)) }
+        if key != .permissionMode, flush.written.contains(.permissionMode) {
+            writes.gated.append((.permissionMode, fallback.permissionMode))
         }
         guard !fallback.isEmpty else { return writes }
         writes.mutation = { [kept = flush.kept] project in
@@ -370,12 +406,11 @@ extension SessionManager {
         return writes
     }
 
-    /// What `writeLayers` did: the change the stored project still needs, and whether (and what) it wrote as
-    /// `agent.permissionMode` into the local file (`mode` nil = removed).
+    /// What `writeLayers` did: the change the stored project still needs, and the trust-gated settings it wrote into the
+    /// local file (`value` nil = removed): the written key, and a mode the flush moved there.
     struct LayerWrites {
         var mutation: ProjectMutation?
-        var modeWritten = false
-        var mode: String?
+        var gated: [(key: ProjectSettingKey, value: String?)] = []
     }
 
     /// What `flushToLocalFile` did: the keys it wrote to the local file, and the keys it left out because the local

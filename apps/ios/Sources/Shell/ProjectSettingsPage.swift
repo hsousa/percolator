@@ -21,6 +21,7 @@ struct ProjectSettingsPage: View {
                     LabeledContent("Repository") { Text(verbatim: page.repository) }
                 }
                 // Feature sections (#808 disk, #1068 Xcode) go here, each its own `Section`: no route of their own.
+                if WorktreeSetupSections.shows(host, project: found) { WorktreeSetupSections(host: host, project: found) }
                 if ProjectSimulatorServicesPage.shows(host, project: found) {
                     Section {
                         NavigationLink(value: IOSSettingsRoute.projectSimulatorServices(host.ref, project)) {

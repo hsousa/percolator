@@ -132,6 +132,9 @@ struct SettingScopeTests {
             .defaultWorkspace: "settings-scope-sessions-defaultWorkspace",
             .autoCompactAfter: "settings-scope-agent-autoCompactAfter", .idleCompaction: "settings-scope-agent-idleCompaction",
             .autoResumeOnLimit: "settings-scope-agent-autoResumeOnLimit",
+            .setupCommand: "settings-scope-worktrees-setup-command", .setupWait: "settings-scope-worktrees-setup-wait",
+            .setupCopy: "settings-scope-worktrees-setup-copy", .setupLink: "settings-scope-worktrees-setup-link",
+            .teardownCommand: "settings-scope-worktrees-teardown-command",
         ]
         #expect(expected.count == ProjectSettingKey.allCases.count)
         for key in ProjectSettingKey.allCases {

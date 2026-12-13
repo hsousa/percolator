@@ -84,7 +84,7 @@ extension SessionManager {
             }
             // The mode the daemon just wrote is the person's: the local file's pin follows (#517).
             if flush.written.contains(.permissionMode) {
-                repin = await localRepin(project, before: read, wroteMode: values.permissionMode)
+                repin = await localRepin(project, before: read, wrote: [(.permissionMode, values.permissionMode)])
             }
         }
         let mutation: ProjectMutation = { [flush, succeeded, values, repin] project in

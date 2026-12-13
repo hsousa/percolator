@@ -168,10 +168,11 @@ public struct WorktreeSetupConfig: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable { case copy, link, command, wait }
 
-    /// Per field, `overlay` wins.
+    /// Per field, `overlay` wins; a blank command is unset (#1375: Settings shows the next layer's as the one that runs).
     func merging(_ overlay: WorktreeSetupConfig?) -> WorktreeSetupConfig {
         WorktreeSetupConfig(
-            copy: overlay?.copy ?? copy, link: overlay?.link ?? link, command: overlay?.command ?? command, wait: overlay?.wait ?? wait
+            copy: overlay?.copy ?? copy, link: overlay?.link ?? link,
+            command: overlay?.command.flatMap(ResolvedWorktreeSetup.command) ?? command, wait: overlay?.wait ?? wait
         )
     }
 }
@@ -658,7 +659,8 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 branchPrefix: overlay.worktrees?.branchPrefix ?? worktrees?.branchPrefix,
                 reuse: (worktrees?.reuse ?? WorktreeReuseConfig()).merging(overlay.worktrees?.reuse),
                 setup: (worktrees?.setup ?? WorktreeSetupConfig()).merging(overlay.worktrees?.setup),
-                teardown: WorktreeTeardownConfig(command: overlay.worktrees?.teardown?.command ?? worktrees?.teardown?.command)
+                teardown: WorktreeTeardownConfig(
+                    command: overlay.worktrees?.teardown?.command.flatMap(ResolvedWorktreeSetup.command) ?? worktrees?.teardown?.command)
             ),
             agent: AgentConfig(
                 model: overlay.agent?.model ?? agent?.model,

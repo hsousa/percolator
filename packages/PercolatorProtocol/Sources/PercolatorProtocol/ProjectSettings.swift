@@ -26,6 +26,13 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
     case idleCompaction = "agent.idleCompaction"
     /// `.bool`: queue one continue prompt when a usage limit with a known reset time passes. Git projects only. Added in 125 (#912).
     case autoResumeOnLimit = "agent.autoResumeOnLimit"
+    /// Worktree setup and teardown (#1375, ADR 0047), git projects only: `.string` commands (trusted-only), a `.bool`
+    /// wait, and `.strings` lists of root-relative paths. Added in 195.
+    case setupCommand = "worktrees.setup.command"
+    case setupWait = "worktrees.setup.wait"
+    case setupCopy = "worktrees.setup.copy"
+    case setupLink = "worktrees.setup.link"
+    case teardownCommand = "worktrees.teardown.command"
 
     /// The worktree pool's keys (#750).
     public var isWorktreePoolKey: Bool {
@@ -35,8 +42,23 @@ public enum ProjectSettingKey: String, Codable, Sendable, CaseIterable, Hashable
         }
     }
 
-    /// Keys that exist only in git projects: the pool's, `defaultWorkspace`, the compaction pair and `autoResumeOnLimit`. Never in `ProjectUserSettings`.
-    public var isGitOnly: Bool { isWorktreePoolKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction || self == .autoResumeOnLimit }
+    /// The worktree setup and teardown keys (#1375).
+    public var isWorktreeSetupKey: Bool {
+        switch self {
+        case .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand: true
+        default: false
+        }
+    }
+
+    /// The keys whose values run as shell commands: trust-gated in the repo layers (#1375).
+    public var isCommand: Bool { self == .setupCommand || self == .teardownCommand }
+
+    /// Keys that exist only in git projects: the pool's, the setup's, `defaultWorkspace`, the compaction pair and
+    /// `autoResumeOnLimit`. Never in `ProjectUserSettings`.
+    public var isGitOnly: Bool {
+        isWorktreePoolKey || isWorktreeSetupKey || self == .defaultWorkspace || self == .autoCompactAfter || self == .idleCompaction
+            || self == .autoResumeOnLimit
+    }
 }
 
 /// `agent.autoCompactAfter`'s bounds (#911), shared by the daemon's validation and the clients' pickers.
@@ -468,7 +490,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort.map { .string($0) }
             case .permissionMode: permissionMode.map { .string($0) }
             case .imageSize: imageSize.map { .string($0) }
-            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit: nil
+            case .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
+                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand: nil
             }
         }
         set {
@@ -485,7 +508,8 @@ public struct ProjectUserSettings: Codable, Hashable, Sendable {
             case .effort: effort = string
             case .permissionMode: permissionMode = string
             case .imageSize: imageSize = string
-            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit: break
+            case .icon, .reuseWorktrees, .poolMaxFree, .poolIdleDays, .poolWipe, .defaultWorkspace, .autoCompactAfter, .idleCompaction, .autoResumeOnLimit,
+                 .setupCommand, .setupWait, .setupCopy, .setupLink, .teardownCommand: break
             }
         }
     }

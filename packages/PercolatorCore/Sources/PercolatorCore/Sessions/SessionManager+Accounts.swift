@@ -136,7 +136,7 @@ extension SessionManager {
             }
             // The mode the daemon just removed leaves the local file's pin behind it (#517).
             if read.layers.local?.settingValue(.permissionMode) != nil {
-                repin = await localRepin(before, before: read, wroteMode: nil)
+                repin = await localRepin(before, before: read, wrote: [(.permissionMode, nil)])
             }
         }
         let mutation = Self.combine(defaults) { [repin] project in

@@ -1,0 +1,1 @@
+NEW: Project settings on Mac and iPhone have a Worktree Setup section: the setup command, Wait for Setup, files to copy, folders to link and the teardown command, each showing where its value comes from. A command typed there runs without asking you to trust the file again. (#1375)

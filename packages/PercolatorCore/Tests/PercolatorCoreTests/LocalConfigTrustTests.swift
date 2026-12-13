@@ -235,7 +235,7 @@ import Testing
         let plan = Self.item("agent.permissionMode", "plan")
         let edits = Self.item("agent.permissionMode", "acceptEdits")
         func repin(_ before: [TrustItem], honoured: Bool = true, _ after: [TrustItem], wrote mode: String?) -> Bool {
-            SessionManager.localRepinAllowed(before: before, beforeHonoured: honoured, after: after, wroteMode: mode)
+            SessionManager.localRepinAllowed(before: before, beforeHonoured: honoured, after: after, wrote: [(.permissionMode, mode)])
         }
         #expect(repin([], [plan], wrote: "plan"))
         #expect(repin([env, plan], [env, edits], wrote: "acceptEdits"))

@@ -129,12 +129,13 @@ actor ProjectSettingsService {
             let local = project.isGitRepository ? read.layers.local?.settingValue(key) : nil
             var user = Self.normalized(local ?? fallback[key], key)
             let shared = project.isGitRepository ? Self.normalized(read.layers.shared?.settingValue(key), key) : nil
-            // Only `agent.permissionMode` is gated among the settings; display-only and model/effort apply untrusted.
-            let applied = shared == nil || key != .permissionMode || read.trust.shared.honoured
+            // Only `agent.permissionMode` and the worktree commands are gated among the settings; the rest apply untrusted.
+            let gated = key.isTrustGated
+            let applied = shared == nil || !gated || read.trust.shared.honoured
             // A tracked local file is gated with `.percolator.json`, an untracked one by its own pin (#517); the fallback,
             // when it's the source, always applies.
             let localGate = read.localTracked ? read.trust.shared : read.trust.local
-            var userApplied = local == nil || key != .permissionMode || localGate.honoured
+            var userApplied = local == nil || !gated || localGate.honoured
             // A stripped local value lets the fallback apply (the merge's next layer): that's the User value shown.
             if !userApplied, let value = fallback[key] {
                 user = Self.normalized(value, key)
@@ -195,6 +196,8 @@ actor ProjectSettingsService {
         case .autoCompactAfter: .int(ResolvedConfig.defaultAutoCompactAfter)
         case .idleCompaction: .bool(ResolvedConfig.defaultIdleCompaction)
         case .autoResumeOnLimit: .bool(ResolvedConfig.defaultAutoResumeOnLimit)
+        case .setupWait: .bool(false)
+        case .setupCopy, .setupLink: .strings([])
         default: nil
         }
     }
@@ -202,7 +205,8 @@ actor ProjectSettingsService {
     /// Tints as `#RRGGBB` uppercased; a tint that isn't one reads as unset (the merged config ignores nothing, but the
     /// clients can't show it).
     /// Pool values as `ResolvedWorktreeReuse` applies them (#750: a hand-edited `maxFree: -2` shows 0, blank wipe
-    /// patterns are dropped), so Settings shows what the pool does.
+    /// patterns are dropped), so Settings shows what the pool does. Setup lists and commands as `ResolvedWorktreeSetup`
+    /// applies them (#1375: trimmed entries, blanks unset).
     private static func normalized(_ value: ProjectSettingValue?, _ key: ProjectSettingKey) -> ProjectSettingValue? {
         switch key {
         case .tint: value?.stringValue.flatMap(TintHex.normalized).map { .string($0) }
@@ -210,6 +214,8 @@ actor ProjectSettingsService {
         case .poolIdleDays: value?.intValue.map { .int(max($0, 1)) }
         case .autoCompactAfter: value?.intValue.map { .int(ResolvedConfig.clampedAutoCompactAfter($0)) }
         case .poolWipe: value?.stringsValue.map { .strings($0.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) }
+        case .setupCopy, .setupLink: value?.stringsValue.map { .strings(ResolvedWorktreeSetup.entries($0)) }
+        case .setupCommand, .teardownCommand: value?.stringValue.flatMap(ResolvedWorktreeSetup.command).map { .string($0) }
         default: value
         }
     }
@@ -233,6 +239,16 @@ extension PercolatorConfig {
         case .autoCompactAfter: agent?.autoCompactAfter.map { .int($0) }
         case .idleCompaction: agent?.idleCompaction.map { .bool($0) }
         case .autoResumeOnLimit: agent?.autoResumeOnLimit.map { .bool($0) }
+        case .setupCommand: worktrees?.setup?.command.map { .string($0) }
+        case .setupWait: worktrees?.setup?.wait.map { .bool($0) }
+        case .setupCopy: worktrees?.setup?.copy.map { .strings($0) }
+        case .setupLink: worktrees?.setup?.link.map { .strings($0) }
+        case .teardownCommand: worktrees?.teardown?.command.map { .string($0) }
         }
     }
+}
+
+extension ProjectSettingKey {
+    /// The settings a repo layer sets only while its trust gate is honoured (`PercolatorConfig.removingTrustedOnlyKeys`).
+    var isTrustGated: Bool { self == .permissionMode || isCommand }
 }

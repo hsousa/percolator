@@ -118,18 +118,21 @@ public struct ResolvedWorktreeSetup: Sendable, Equatable {
     }
 
     init(_ worktrees: WorktreesConfig?) {
-        func entries(_ list: [String]?) -> [String] {
-            (list ?? []).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        }
-        func command(_ text: String?) -> String? {
-            guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return text
-        }
-        copy = entries(worktrees?.setup?.copy)
-        link = entries(worktrees?.setup?.link)
-        self.command = command(worktrees?.setup?.command)
+        copy = Self.entries(worktrees?.setup?.copy ?? [])
+        link = Self.entries(worktrees?.setup?.link ?? [])
+        command = worktrees?.setup?.command.flatMap(Self.command)
         wait = worktrees?.setup?.wait ?? false
-        teardownCommand = command(worktrees?.teardown?.command)
+        teardownCommand = worktrees?.teardown?.command.flatMap(Self.command)
+    }
+
+    /// A copy/link list as it applies: entries trimmed (newlines too), blanks dropped.
+    static func entries(_ list: [String]) -> [String] {
+        list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// A command as it applies: nil when blank.
+    static func command(_ text: String) -> String? {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
     /// Nothing to do and nothing to say at setup.

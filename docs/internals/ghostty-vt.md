@@ -16,6 +16,9 @@ Contributors and CI download it; nobody needs zig unless they bump the pin.
   is not byte-reproducible (timestamps), so every rebuild prints a new checksum. A re-run after publishing refuses. Source, zig caches and output live in `~/Library/Caches/percolator-ghostty-vt`.
 - `PercolatorVT` (Core target): the only module importing `GhosttyVt` (`LayeringGuardTests`); `internal import`, never
   re-exported. Core uses its Swift API.
+- `VTTerminal` (`PercolatorVT`): the Swift API Core's `TerminalMirror` uses (write returning the PTY replies, resize,
+  colours and colour scheme, compression, resident memory, formatter). Options and callbacks go through
+  `ghostty_terminal_set`; libghostty prunes scrollback in whole pages, so fewer lines than configured may survive.
 - `GhosttyVtSmokeTests` (`PercolatorVTTests`): writes a styled line and reads it back through the formatter; checks
   `ghostty_build_info`'s version and the manifest URL against the pin.
 - `THIRD_PARTY_NOTICES.md`: libghostty-vt plus what its archive links statically (simdutf, Highway, Wuffs, uucode's Unicode tables; Wuffs has its own zlib decoder, no zlib code is linked).
@@ -29,9 +32,9 @@ Contributors and CI download it; nobody needs zig unless they bump the pin.
 3. `scripts/ghostty-vt/build.sh --publish` (about 2 minutes cold).
 4. Paste the printed `url:` and `checksum:` into the `GhosttyVt` binary target in `packages/PercolatorCore/Package.swift`.
 5. Check upstream's changelog for newly statically linked code: update `THIRD_PARTY_NOTICES.md`.
-6. `scripts/test.sh PercolatorCore`: the smoke tests prove the new archive links and reports the pinned version. Run the
-   terminal conformance fixtures against the mirror once it exists (#1385), plus
-   `PercolatorUI --filter TerminalConformance`.
+6. `scripts/test.sh PercolatorCore`: the smoke tests prove the new archive links and reports the pinned version;
+   `VTTerminalQueryTests` pin every query answer byte for byte (the library's DA defaults included), and
+   `TerminalMirrorTests` replay the #336 fixture streams through the mirror. Then `PercolatorUI --filter TerminalConformance`.
 7. Note the release `percolatord` size change in the commit.
 
 The library's binary snapshot format is outside upstream's ABI promise: it never reaches disk or the wire (ADR 0049),

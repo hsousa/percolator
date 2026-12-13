@@ -124,10 +124,14 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
     public var disposablePaths: [String]?
     /// True (149, #1044): VM test results Percolator would prune stay, because git doesn't ignore them (`.build/`).
     public var vmResultsNotIgnored: Bool?
+    /// Resident memory of the daemon's terminal mirrors (197, #1385, ADR 0049) for the terminals of `sessionIDs`; nil = none
+    /// or an older daemon.
+    public var terminalMemoryBytes: Int64?
 
     public init(
         path: String, sessionIDs: [SessionID], slot: DiskSlotState?, worktreeBytes: Int64, derivedDataBytes: Int64,
-        simulatorBytes: Int64, disposableBytes: Int64, disposablePaths: [String]? = nil, vmResultsNotIgnored: Bool? = nil
+        simulatorBytes: Int64, disposableBytes: Int64, disposablePaths: [String]? = nil, vmResultsNotIgnored: Bool? = nil,
+        terminalMemoryBytes: Int64? = nil
     ) {
         self.path = path
         self.sessionIDs = sessionIDs
@@ -138,6 +142,7 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         self.disposableBytes = disposableBytes
         self.disposablePaths = disposablePaths
         self.vmResultsNotIgnored = vmResultsNotIgnored
+        self.terminalMemoryBytes = terminalMemoryBytes
     }
 
     public init(from decoder: any Decoder) throws {
@@ -152,6 +157,7 @@ public struct DiskCheckoutUsage: Codable, Hashable, Sendable {
         disposableBytes = try container.decode(Int64.self, forKey: .disposableBytes)
         disposablePaths = (try? container.decodeIfPresent([String].self, forKey: .disposablePaths)) ?? nil
         vmResultsNotIgnored = (try? container.decodeIfPresent(Bool.self, forKey: .vmResultsNotIgnored)) ?? nil
+        terminalMemoryBytes = (try? container.decodeIfPresent(Int64.self, forKey: .terminalMemoryBytes)) ?? nil
     }
 }
 

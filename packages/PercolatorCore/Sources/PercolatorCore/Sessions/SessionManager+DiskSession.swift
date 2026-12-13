@@ -35,12 +35,13 @@ extension SessionManager {
                     .map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +)
             )
         }
+        let terminalMemory = await terminals.mirrorMemory(of: [id])
         // Only the caller's own id: a tool connection sees no other session (`ToolScope.filter`).
         let usage = DiskCheckoutUsage(
             path: checkout.path, sessionIDs: [id], slot: checkout.slot, worktreeBytes: sizes.worktree,
             derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable,
             disposablePaths: disposable.map { Array(($0 + expired).prefix(DiskReclaimEntry.maxPaths)) },
-            vmResultsNotIgnored: vmResultsNotIgnored ? true : nil
+            vmResultsNotIgnored: vmResultsNotIgnored ? true : nil, terminalMemoryBytes: terminalMemory > 0 ? terminalMemory : nil
         )
         return DiskUsage(projectID: project.id, scannedAt: now(), volumes: await diskVolumes(of: [checkout.url]), checkouts: [usage])
     }

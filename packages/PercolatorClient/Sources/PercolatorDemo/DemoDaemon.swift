@@ -122,7 +122,7 @@ actor DemoDaemon {
         case .terminalUnsubscribe(let target):
             terminalStream[target.terminalID] = nil
             return .accepted
-        case .terminalResize: return .accepted
+        case .terminalResize, .terminalTheme: return .accepted
         case .notificationsSubscribe: return .accepted
         // Nothing moves: the layout stays the world's.
         case .sidebarApply: return .sidebarLayout(sidebar)

@@ -432,6 +432,7 @@ import PercolatorProtocol
             .terminalClose(terminalTarget),
             .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
+            .terminalTheme(TerminalThemeParams(sessionID: session, scheme: .light)),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: 1)),
             .terminalUnsubscribe(terminalTarget),
             .diffSubscribe(DiffSubscribeParams(sessionID: session)),
@@ -562,7 +563,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 196
+    static let kindCount = 197
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -639,6 +640,7 @@ import PercolatorProtocol
         case .terminalClose: 37
         case .terminalRestart: 38
         case .terminalResize: 39
+        case .terminalTheme: 196
         case .terminalSubscribe: 40
         case .terminalUnsubscribe: 41
         case .diffSubscribe: 42

@@ -39,6 +39,8 @@ actor TerminalSupervisor: TerminalAttaching {
         var closing = false
         var watcher: Task<Void, Never>?
         let scrollback: ScrollbackStore?
+        /// Its libghostty-vt mirror (ADR 0049): fed everything the hub gets, kept across restarts; nil if it couldn't be made.
+        let mirror: TerminalMirror?
     }
 
     nonisolated let hub = TerminalOutputHub()
@@ -76,6 +78,10 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Idle-flush bookkeeping: the end offset seen at the previous tick, and when a terminal first became dirty.
     private var observed: [TerminalID: UInt64] = [:]
     private var dirtySince: [TerminalID: Duration] = [:]
+    /// Each session's last `terminal.theme` (memory only, #1385); its mirrors report `TerminalMirrorTheme.default` without one.
+    private var themes: [SessionID: TerminalMirrorTheme] = [:]
+    /// Mirror compression bookkeeping: each terminal's end offset at the previous tick.
+    private var mirrorSeen: [TerminalID: UInt64] = [:]
     /// The periodic tick's off-actor file writes; synchronous flushes (exit, shutdown) wait for it so an older snapshot can't land after a newer one.
     private var inFlightWrites: Task<[TerminalID: UInt64], Never>?
     #if DEBUG
@@ -252,10 +258,11 @@ actor TerminalSupervisor: TerminalAttaching {
             throw Self.shuttingDownError
         }
         hub.open(id, capacity: scrollbackCapacity)
+        let mirror = makeMirror(size, session: session.id)
         // Never scanned for notifications: it is the daemon's text, not the process's.
-        if let preamble { hub.append(preamble, to: id) }
+        if let preamble { appendOwn(preamble, to: id, mirror) }
         do {
-            try launch(info, in: session.id, projectID: session.projectID, configuration)
+            try launch(info, in: session.id, projectID: session.projectID, configuration, mirror: mirror)
         } catch {
             hub.remove(id)
             await unpersist(id, from: session.id)
@@ -276,17 +283,23 @@ actor TerminalSupervisor: TerminalAttaching {
 
     /// Starts the shell and registers the terminal (entry, watcher, output into the hub). Never suspends; the hub channel
     /// must already be open.
-    private func launch(_ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration) throws {
+    private func launch(
+        _ info: TerminalInfo, in sessionID: SessionID, projectID: ProjectID, _ configuration: PTYConfiguration, mirror: TerminalMirror?
+    ) throws {
         let id = info.id
         // A scanner per launch (#194): only the process's own bytes are scanned, never seeded scrollback or the
         // restored/restarted markers (those go straight to the hub), and a restart starts from a clean state.
         let scanner = OSCNotificationScanner()
         let process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
-            hub.append(data, to: id)
+            // The mirror answers only what no attached client got live (#1385; until #1386 a client answers its own).
+            let delivered = hub.append(data, to: id)
+            mirror?.feed(data, answering: delivered == 0, blocking: true)
             alerts.route(scanner.feed(data), session: sessionID, terminal: id)
         }
+        // Weak: the process's output closure holds the mirror.
+        mirror?.setReplyTarget { [weak process] reply in _ = process?.send(reply) }
         entries[id] = Entry(
-            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID)
+            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID), mirror: mirror
         )
         entries[id]?.watcher = Task { await self.watch(id, process, scanner: scanner) }
     }
@@ -385,9 +398,10 @@ actor TerminalSupervisor: TerminalAttaching {
         hub.resume(id)
         // The new shell never got the old one's input (typing provenance, #491).
         typists.forget(id)
-        hub.append(Data(Self.restartedMarker.utf8), to: id)
+        current.mirror?.resize(columns: cols, rows: rows, answering: false)
+        appendOwn(Data(Self.restartedMarker.utf8), to: id, current.mirror)
         do {
-            try launch(running, in: session.id, projectID: session.projectID, configuration)
+            try launch(running, in: session.id, projectID: session.projectID, configuration, mirror: current.mirror)
         } catch {
             hub.finish(id, .exited)
             await recordLaunchFailure(of: id, in: session.id)
@@ -434,6 +448,7 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         entry.info.state = .exited
         entries[id] = entry
+        entry.mirror?.setReplyTarget(nil)
         await flushNow()
         let exitCode = entry.info.exitCode, signal = entry.info.signal
         do {
@@ -527,6 +542,8 @@ actor TerminalSupervisor: TerminalAttaching {
         flushed[id] = nil
         observed[id] = nil
         dirtySince[id] = nil
+        mirrorSeen[id] = nil
+        entry.mirror?.setReplyTarget(nil)
         alerts.limiter.forget(id)
         typists.forget(id)
         if let scrollback = entry.scrollback {
@@ -571,6 +588,7 @@ actor TerminalSupervisor: TerminalAttaching {
             throw ProtocolError(code: .invalidRequest, message: "Couldn't resize \(entry.info.name): \(error)")
         }
         entries[id]?.size = size
+        entry.mirror?.resize(columns: cols, rows: rows, answering: hub.subscriberCount(id) == 0)
     }
 
     func attach(_ id: TerminalID) throws -> TerminalAttachment {
@@ -620,6 +638,59 @@ actor TerminalSupervisor: TerminalAttaching {
     private static func noSuchTerminal(_ id: TerminalID) -> ProtocolError {
         ProtocolError(code: .notFound, message: "No such terminal \(id)")
     }
+
+    // MARK: Mirrors (ADR 0049, #1385)
+
+    /// A mirror for a new or restored terminal in `session`'s theme; nil (logged) if libghostty-vt refused it.
+    private func makeMirror(_ size: PTYSize, session: SessionID) -> TerminalMirror? {
+        do {
+            return try TerminalMirror(columns: size.cols, rows: size.rows, theme: themes[session] ?? .default)
+        } catch {
+            Self.logger.error("Couldn't make a terminal mirror: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// The daemon's own text (preamble, markers, restore failures): shown and mirrored, never scanned, never answered.
+    private func appendOwn(_ data: Data, to id: TerminalID, _ mirror: TerminalMirror?) {
+        hub.append(data, to: id)
+        mirror?.feed(data, answering: false)
+    }
+
+    /// The appearance `params.sessionID`'s terminals are shown in: its mirrors report it from now on, and a program that
+    /// asked for colour scheme changes (mode 2031) is told when no client is attached to answer it.
+    func setTheme(_ params: TerminalThemeParams) {
+        let theme = TerminalMirrorTheme(params)
+        themes[params.sessionID] = theme
+        for (id, entry) in entries where entry.sessionID == params.sessionID && !entry.closing {
+            entry.mirror?.apply(theme, answering: hub.subscriberCount(id) == 0)
+        }
+    }
+
+    /// Forgets the session's theme (archive).
+    func forgetTheme(of session: SessionID) {
+        themes[session] = nil
+    }
+
+    /// The resident bytes of the mirrors of `sessions`' terminals.
+    func mirrorMemory(of sessions: Set<SessionID>) async -> Int64 {
+        let mirrors = entries.values.filter { sessions.contains($0.sessionID) }.compactMap(\.mirror)
+        var total: UInt64 = 0
+        for mirror in mirrors { total += await mirror.residentBytes() }
+        return Int64(clamping: total)
+    }
+
+    /// The tick's mirror pass: a terminal whose output didn't move for a whole tick has its scrollback compressed (a no-op
+    /// when nothing changed since its last compression).
+    fileprivate func compressQuietMirrors() async {
+        var quiet: [TerminalMirror] = []
+        for (id, entry) in entries where !entry.closing {
+            guard let mirror = entry.mirror, let end = hub.endOffset(id) else { continue }
+            if mirrorSeen[id] == end { quiet.append(mirror) }
+            mirrorSeen[id] = end
+        }
+        for mirror in quiet { _ = await mirror.compressIfChanged() }
+    }
 }
 
 #if DEBUG
@@ -630,6 +701,8 @@ extension TerminalSupervisor {
     func setWriterPausedForTesting(_ id: TerminalID, _ paused: Bool) { entries[id]?.process?.setWriterPaused(paused) }
     func setAfterRestoreQueuedForTesting(_ hook: (@Sendable () async -> Void)?) { afterRestoreQueued = hook }
     func setAfterClosingForTesting(_ hook: (@Sendable () async -> Void)?) { afterClosing = hook }
+    func mirrorForTesting(_ id: TerminalID) -> TerminalMirror? { entries[id]?.mirror }
+    func themeForTesting(_ session: SessionID) -> TerminalMirrorTheme? { themes[session] }
 }
 #endif
 
@@ -729,7 +802,8 @@ extension TerminalSupervisor {
     }
 
     fileprivate func startFlushing() {
-        guard flushTask == nil, !shuttingDown, paths != nil else { return }
+        // Runs without `paths` too: the tick also compresses quiet mirrors.
+        guard flushTask == nil, !shuttingDown else { return }
         let interval = flushInterval
         let clock = flushClock
         flushTask = Task { [weak self] in
@@ -737,6 +811,7 @@ extension TerminalSupervisor {
                 try? await clock.sleep(for: interval)
                 if Task.isCancelled { return }
                 await self?.flushIdle()
+                await self?.compressQuietMirrors()
             }
         }
     }
@@ -825,7 +900,8 @@ extension TerminalSupervisor {
 
         guard pendingRestore.remove(id) != nil, !shuttingDown else { return }
         let scrollback = scrollbackStore(session.projectID)
-        if let persisted = scrollback?.read(id) {
+        let persisted = scrollback?.read(id)
+        if let persisted {
             if persisted.data.count > scrollbackCapacity {
                 Self.logger.warning("Scrollback of \(id, privacy: .public) is \(persisted.data.count) bytes, over the \(self.scrollbackCapacity)-byte ring: keeping the newest")
             }
@@ -834,13 +910,16 @@ extension TerminalSupervisor {
         } else {
             hub.open(id, capacity: scrollbackCapacity)
         }
+        // Rebuilt from the persisted bytes, at the size restored shells start at; its old queries are never answered.
+        let mirror = makeMirror(PTYSize(cols: 80, rows: 24), session: session.id)
+        if let persisted { mirror?.feed(persisted.data, answering: false) }
         // Only a terminal that comes back to life is marked; an exited one would collect a marker per restart.
-        if info.state == .running { hub.append(Data(Self.restoredMarker.utf8), to: id) }
+        if info.state == .running { appendOwn(Data(Self.restoredMarker.utf8), to: id, mirror) }
 
         if let configuration {
             do {
                 info.restoredAt = now()
-                try launch(info, in: session.id, projectID: session.projectID, configuration)
+                try launch(info, in: session.id, projectID: session.projectID, configuration, mirror: mirror)
                 await persistRestored(info, in: session.id)
                 return
             } catch {
@@ -849,7 +928,7 @@ extension TerminalSupervisor {
         }
         guard info.state == .running, let failure else {
             // Exited before the restart: keep the scrollback, run nothing.
-            entries[id] = Entry(process: nil, sessionID: session.id, info: info, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback)
+            entries[id] = Entry(process: nil, sessionID: session.id, info: info, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror)
             hub.finish(id, .exited)
             return
         }
@@ -858,8 +937,8 @@ extension TerminalSupervisor {
         exited.state = .exited
         exited.exitCode = 127
         exited.signal = nil
-        hub.append(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id)
-        entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback)
+        appendOwn(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id, mirror)
+        entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror)
         hub.finish(id, .exited)
         do {
             try await store.updateSession(session.id) { session in

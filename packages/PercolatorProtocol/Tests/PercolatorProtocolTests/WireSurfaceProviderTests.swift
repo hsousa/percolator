@@ -2146,6 +2146,20 @@ extension WireSurfaceTests {
             "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
             "LinkPreviewParams": ["url"],
         ],
+        197: [
+            "ProviderInfo": [
+                "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "fork", "icon", "id", "liveSettings",
+                "loginNeedsCode", "permissionModes", "searchedPath", "slashCommands", "unavailableKind", "unavailableReason",
+                "usageURL", "usageWindows", "version",
+            ],
+            "ModeInfo": ["dangerous", "label", "value"],
+            "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+            "modelCatalog": ["models", "provider"],
+            "slashCommands": ["details", "names", "provider"],
+            "SlashCommandDetail": ["argumentHint", "description", "name"],
+            "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
+            "LinkPreviewParams": ["url"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {

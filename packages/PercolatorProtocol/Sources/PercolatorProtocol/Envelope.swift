@@ -152,6 +152,9 @@ public enum Request: Sendable, Equatable {
     case terminalClose(TerminalTarget)
     case terminalRestart(TerminalRestartParams)
     case terminalResize(TerminalResizeParams)
+    /// `terminal.theme`: the appearance a client shows a session's terminals in, for the daemon's answers to programs;
+    /// answers `.accepted`. Person only. Added in 197 (#1385).
+    case terminalTheme(TerminalThemeParams)
     case terminalSubscribe(TerminalSubscribeParams)
     case terminalUnsubscribe(TerminalTarget)
     /// `scope` added in 166 (#1154).
@@ -437,6 +440,7 @@ public enum Request: Sendable, Equatable {
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
         case .terminalResize: "terminal.resize"
+        case .terminalTheme: "terminal.theme"
         case .terminalSubscribe: "terminal.subscribe"
         case .terminalUnsubscribe: "terminal.unsubscribe"
         case .diffSubscribe: "diff.subscribe"
@@ -637,6 +641,7 @@ public enum Request: Sendable, Equatable {
         case .terminalClose(let params): try container.encode(params, forKey: key)
         case .terminalRestart(let params): try container.encode(params, forKey: key)
         case .terminalResize(let params): try container.encode(params, forKey: key)
+        case .terminalTheme(let params): try container.encode(params, forKey: key)
         case .terminalSubscribe(let params): try container.encode(params, forKey: key)
         case .terminalUnsubscribe(let params): try container.encode(params, forKey: key)
         case .diffSubscribe(let params): try container.encode(params, forKey: key)
@@ -812,6 +817,7 @@ public enum Request: Sendable, Equatable {
         case "terminal.close": .terminalClose(try container.decode(TerminalTarget.self, forKey: key))
         case "terminal.restart": .terminalRestart(try container.decode(TerminalRestartParams.self, forKey: key))
         case "terminal.resize": .terminalResize(try container.decode(TerminalResizeParams.self, forKey: key))
+        case "terminal.theme": .terminalTheme(try container.decode(TerminalThemeParams.self, forKey: key))
         case "terminal.subscribe": .terminalSubscribe(try container.decode(TerminalSubscribeParams.self, forKey: key))
         case "terminal.unsubscribe": .terminalUnsubscribe(try container.decode(TerminalTarget.self, forKey: key))
         case "diff.subscribe": .diffSubscribe(try container.decode(DiffSubscribeParams.self, forKey: key))

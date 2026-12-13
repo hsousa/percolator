@@ -1,0 +1,1 @@
+INTERNAL: Daemon mirrors each terminal with libghostty-vt and answers its queries while no client is attached. (#1385)

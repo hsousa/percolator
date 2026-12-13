@@ -921,6 +921,7 @@ public actor SessionManager {
     func stopTerminals(of id: SessionID) async {
         guard let current = await store.session(id) else { return }
         await terminals.stop(current.terminals.map(\.id))
+        await terminals.forgetTheme(of: id)
     }
 
     func setAfterConfigRefreshForTesting(_ hook: (@Sendable () async -> Void)?) { afterConfigRefresh = hook }

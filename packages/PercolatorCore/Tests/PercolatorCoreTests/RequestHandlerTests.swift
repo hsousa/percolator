@@ -350,6 +350,20 @@ import PercolatorProtocol
         #expect(gone.code == .notFound)
     }
 
+    /// `terminal.theme` (#1385): kept for the session's mirrors; an unknown session is `notFound`.
+    @Test func routesTerminalTheme() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let h = handler(f)
+        #expect(await h.handle(.terminalTheme(TerminalThemeParams(sessionID: session.id, scheme: .light))) == .accepted)
+        #expect(await f.terminals.themeForTesting(session.id)?.scheme == .light)
+        guard case let .failure(error) = await h.handle(.terminalTheme(TerminalThemeParams(sessionID: SessionID(host: session.id.host), scheme: .dark))) else {
+            Issue.record("expected failure"); return
+        }
+        #expect(error.code == .notFound)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func terminalOpenOnAnArchivedSessionFails() async throws {
         let f = try await ManagerFixture.make()

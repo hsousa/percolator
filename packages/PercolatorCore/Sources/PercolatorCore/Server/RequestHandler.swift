@@ -325,6 +325,7 @@ public struct RequestHandler: RequestHandling {
             case .terminalResize(let params):
                 try await terminals.resize(params.terminalID, cols: params.cols, rows: params.rows)
                 return .accepted
+            case .terminalTheme(let params): return try await terminalTheme(params)
             case .sessionMarkSeen(let target):
                 return .session(try await manager.markSeen(target))
             case .sessionRunSetup(let target):

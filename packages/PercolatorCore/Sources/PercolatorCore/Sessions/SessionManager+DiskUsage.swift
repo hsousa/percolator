@@ -86,10 +86,11 @@ extension SessionManager {
                     disposable: disposable.map { DiskSizer.allocatedBytes(of: $0) }.reduce(0, +)
                 )
             }
+            let terminalMemory = await terminals.mirrorMemory(of: Set(checkout.sessionIDs))
             measured.append(DiskCheckoutUsage(
                 path: checkout.path, sessionIDs: checkout.sessionIDs, slot: checkout.slot, worktreeBytes: sizes.worktree,
                 derivedDataBytes: sizes.derivedData, simulatorBytes: sizes.simulators, disposableBytes: sizes.disposable,
-                vmResultsNotIgnored: vmResultsNotIgnored ? true : nil
+                vmResultsNotIgnored: vmResultsNotIgnored ? true : nil, terminalMemoryBytes: terminalMemory > 0 ? terminalMemory : nil
             ))
             await store.publishNotice(.diskUsageProgress(DiskUsageProgress(projectID: id, done: index + 1, total: checkouts.count)))
         }

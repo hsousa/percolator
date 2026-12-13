@@ -113,12 +113,14 @@ final class TerminalOutputHub: Sendable {
         endAll(replaced?.subscribers, .closed)
     }
 
-    func append(_ bytes: Data, to id: TerminalID) {
-        guard !bytes.isEmpty else { return }
-        let toSignal: [TerminalSubscriber] = channels.withLock { channels in
-            guard var channel = channels.removeValue(forKey: id) else { return [] }
+    /// Appends `bytes` and offers them to every subscriber; returns how many took them (one that overflowed didn't), so
+    /// the caller knows whether any client got them live (the mirror answers queries only when none did, #1385).
+    @discardableResult func append(_ bytes: Data, to id: TerminalID) -> Int {
+        guard !bytes.isEmpty else { return 0 }
+        let (toSignal, delivered): ([TerminalSubscriber], Int) = channels.withLock { channels in
+            guard var channel = channels.removeValue(forKey: id) else { return ([], 0) }
             defer { channels[id] = channel }
-            guard channel.ended == nil else { return [] }
+            guard channel.ended == nil else { return ([], 0) }
             let offset = channel.ring.endOffset
             channel.ring.append(bytes)
             var woken: [TerminalSubscriber] = []
@@ -126,9 +128,15 @@ final class TerminalOutputHub: Sendable {
                 if subscriber.offer(bytes, at: offset) { channel.subscribers[key] = nil }
                 woken.append(subscriber)
             }
-            return woken
+            return (woken, channel.subscribers.count)
         }
         for subscriber in toSignal { subscriber.signal() }
+        return delivered
+    }
+
+    /// The offset just past `id`'s last byte; nil for an unknown terminal.
+    func endOffset(_ id: TerminalID) -> UInt64? {
+        channels.withLock { $0[id]?.ring.endOffset }
     }
 
     /// The scrollback so far plus a subscriber for every later byte; nil for an unknown terminal. On an
@@ -197,6 +205,7 @@ final class TerminalOutputHub: Sendable {
         }
     }
 
+    /// How many clients are attached to `id` right now; 0 for an unknown terminal.
     func subscriberCount(_ id: TerminalID) -> Int {
         channels.withLock { $0[id]?.subscribers.count ?? 0 }
     }

@@ -110,6 +110,7 @@ import Testing
         case .terminalClose: "terminal.close"
         case .terminalRestart: "terminal.restart"
         case .terminalResize: "terminal.resize"
+        case .terminalTheme: "terminal.theme"
         case .terminalSubscribe: "terminal.subscribe"
         case .terminalUnsubscribe: "terminal.unsubscribe"
         case .diffSubscribe: "diff.subscribe"
@@ -601,6 +602,7 @@ import Testing
         194: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         195: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         196: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        197: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -755,6 +757,7 @@ import Testing
         194: ["mac", "ios", "cli", "test", "tool"],
         195: ["mac", "ios", "cli", "test", "tool"],
         196: ["mac", "ios", "cli", "test", "tool"],
+        197: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -906,6 +909,7 @@ import Testing
         194: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         195: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         196: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        197: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -994,6 +998,7 @@ import Testing
             .terminalClose(terminalTarget),
             .terminalRestart(TerminalRestartParams(terminalID: terminal, cols: 80, rows: 24)),
             .terminalResize(TerminalResizeParams(terminalID: terminal, cols: 80, rows: 24)),
+            .terminalTheme(TerminalThemeParams(sessionID: session.id, scheme: .dark, foreground: "#FFFFFF", background: "#000000")),
             .terminalSubscribe(TerminalSubscribeParams(terminalID: terminal, streamID: 1)),
             .terminalUnsubscribe(terminalTarget),
             .diffSubscribe(DiffSubscribeParams(sessionID: session.id)),
@@ -1492,6 +1497,7 @@ import Testing
         194: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         195: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         196: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        197: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1714,5 +1720,6 @@ extension WireSurfaceTests {
         194: [64, 96, 96],
         195: [64, 96, 96],
         196: [64, 96, 96],
+        197: [64, 96, 96],
     ]
 }

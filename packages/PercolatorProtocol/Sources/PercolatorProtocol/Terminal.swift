@@ -99,6 +99,38 @@ public struct TerminalResizeParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `terminal.theme` (197, #1385): the appearance a client shows a session's terminals in. The daemon's terminal mirror
+/// reports it to programs (OSC 10/11/12, CSI ? 996 n, 997 pushes) while no client is attached; the last report for the
+/// session wins, never persisted. `scheme` is required (a value this build doesn't know fails the request); a colour
+/// that isn't `#RRGGBB` reads as nil (the daemon keeps its default for it).
+public struct TerminalThemeParams: Codable, Hashable, Sendable {
+    public enum Scheme: String, Codable, Hashable, Sendable {
+        case light, dark
+    }
+
+    public var sessionID: SessionID
+    public var scheme: Scheme
+    /// Default foreground, `#RRGGBB`.
+    public var foreground: String?
+    /// Default background, `#RRGGBB`.
+    public var background: String?
+
+    public init(sessionID: SessionID, scheme: Scheme, foreground: String? = nil, background: String? = nil) {
+        self.sessionID = sessionID
+        self.scheme = scheme
+        self.foreground = foreground
+        self.background = background
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        scheme = try container.decode(Scheme.self, forKey: .scheme)
+        foreground = ((try? container.decodeIfPresent(String.self, forKey: .foreground)) ?? nil).flatMap(TintHex.normalized)
+        background = ((try? container.decodeIfPresent(String.self, forKey: .background)) ?? nil).flatMap(TintHex.normalized)
+    }
+}
+
 public struct TerminalSubscribeParams: Codable, Hashable, Sendable {
     public var terminalID: TerminalID
     /// Client-chosen, unique per connection.
@@ -210,6 +242,7 @@ public enum TerminalModeReset {
         "\u{1B}[?1004l", // focus reports
         "\u{1B}[?2004l", // bracketed paste
         "\u{1B}[?2026l", // synchronized output
+        "\u{1B}[?2031l", "\u{1B}[?2048l", // colour scheme and in-band size reports (the daemon's mirror answers them, #1385)
         "\u{1B}[<99u", "\u{1B}[=0;1u", // kitty keyboard: pop the whole stack, no flags
         "\u{1B}[>4m", // modifyOtherKeys
         "\u{1B}[!p", // DECSTR: cursor shown, cursor keys and keypad normal, attributes and margins reset

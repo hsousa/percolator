@@ -1,1 +1,0 @@
-FIXED: Markdown tables no longer cut long cells off after two lines. (#1351)

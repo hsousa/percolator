@@ -1,1 +1,0 @@
-NEW: Settings: limit how many processor cores each build may use. (#1299)

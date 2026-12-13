@@ -1,1 +1,0 @@
-FIXED: The browser runs Chromium 158.0.8127.108 with its security fixes. (#1302)

@@ -1,1 +1,0 @@
-FIXED: A failed turn's error no longer shows twice in the transcript. (#1345)

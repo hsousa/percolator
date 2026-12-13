@@ -1,1 +1,0 @@
-INTERNAL: RealBrowserAgentToolsTests lists its tab so the page tools accept it again. (#1320)

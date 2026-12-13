@@ -1,1 +1,0 @@
-FIXED: Question card buttons no longer break their text when space is tight. (#1355)

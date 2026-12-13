@@ -1,1 +1,0 @@
-FIXED: The running time sits next to the chevron on the live line. (#1337)

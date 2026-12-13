@@ -1,1 +1,0 @@
-FIXED mac: Reopening the palette while a session starts no longer shows its prompt. (#1376)

@@ -1,1 +1,0 @@
-INTERNAL: Shared SwiftTerm renderer behind TerminalRenderer, TerminalTheme with OSC colour answers following it, conformance fixtures. (#336)

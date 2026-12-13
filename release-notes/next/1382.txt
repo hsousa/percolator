@@ -1,1 +1,0 @@
-NEW: Agents can show and change a project's settings, such as its worktree setup, files to copy or link, agent defaults and appearance, for this Mac or in the shared file you commit. A command an agent sets never runs until you trust it in the trust sheet, and the permission mode stays yours. (#1382)

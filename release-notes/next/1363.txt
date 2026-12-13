@@ -1,1 +1,0 @@
-NEW: Turning a service back on starts it in a running simulator at once. (#1363)

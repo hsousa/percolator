@@ -1,1 +1,0 @@
-FIXED: New Session's provider choices show each provider's name and logo. (#1301)

@@ -1,1 +1,0 @@
-FIXED: Build output can be selected across lines and scrolled sideways. (#1313)

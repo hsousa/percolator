@@ -1,1 +1,0 @@
-INTERNAL: ADR 0049 records the libghostty-vt spike: the daemon will mirror terminals in libghostty-vt while clients keep SwiftTerm. (#335)

@@ -1,1 +1,0 @@
-FIXED: Simulator: a folded iPhone Duo shows tight corners at the hinge. (#1312)

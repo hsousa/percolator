@@ -1,1 +1,0 @@
-FIXED: Codex can default to Full access, and its default settings show real values. (#1340)

@@ -1,1 +1,0 @@
-FIXED: A queued message no longer sits against the composer. (#1352)

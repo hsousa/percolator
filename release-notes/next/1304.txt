@@ -1,1 +1,0 @@
-INTERNAL: The daemon reports booted simulators and their CPU and memory. (#1304)

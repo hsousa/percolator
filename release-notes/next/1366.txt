@@ -1,1 +1,0 @@
-FIXED: Finished sessions turn green, and builds in progress no longer notify early. (#1366)

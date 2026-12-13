@@ -46,7 +46,7 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - Clicks: pure `LinkClickRoute` via `LinkOpener`; non-web, non-`mailto:` asks first; nothing reaches the system unasked. Links = native `.link` runs calling `openURL`, never a per-link view. Destination in a bubble, never `.help`. `.linkPreviews(_:files:item:)` once per SwiftUI row root. One stable `LinkPreviewer`/`TranscriptFiles` per surface (`!==`). Rules pure in `TranscriptFileLinks`; never rewrite streaming text. Read `docs/internals/links.md` before changing link hover/bubbles or bumping SwiftTerm.
 
 ## Terminal
-- Never assign SwiftTerm `font` after `configure()` (soft reset of a running TUI): use `setFontKeepingTerminalState`. `NerdFontGlyphFallback.table` = cmap of the bundled font: replacing it = regenerate. Read `docs/internals/terminal-output.md` before changing parsing/parking.
+- Hosts use only `TerminalRenderer`; SwiftTerm only in `SwiftTerm*.swift` (one class, both platforms). Keep `TerminalConformance` green. Never set SwiftTerm `font` (`setFontKeepingTerminalState`) or native colours (`apply(theme:)`). `NerdFontGlyphFallback.table` = cmap of the bundled font. Read `docs/internals/ui.md` Terminal before changing boundary/theme, `terminal-output.md` before parsing/parking.
 
 ## Composer
 - `text` = model string with `[Image #n]`/`[File #n]` tokens, display = one U+FFFC chip per token; selection via `ComposerSelection` (model UTF-16). Id `composer-field`: text view only. Focus = `Binding<Bool>` (`@State`, NOT `@FocusState`: hangs main).

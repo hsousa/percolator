@@ -77,6 +77,62 @@ import Testing
         #expect(SwiftTermHost.renderer(for: session) !== parked)
     }
 
+    /// Records the sizes a session sends; its stream stays open (live) until the test ends.
+    final class SizeSource: TerminalSource, @unchecked Sendable {
+        private let lock = NSLock()
+        private var recorded: [String] = []
+        private let stream = AsyncStream<TerminalEvent>.makeStream()
+        var resizes: [String] { lock.withLock { recorded } }
+
+        func attach(terminal: TerminalID) async throws -> (subscription: TerminalSubscription, events: AsyncStream<TerminalEvent>) {
+            let info = TerminalInfo(id: terminal, name: "zsh", command: nil, cwd: "/w", createdAt: Date(timeIntervalSince1970: 0))
+            return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: info), stream.stream)
+        }
+        func send(_ bytes: Data, to terminal: TerminalID) async throws {}
+        func resize(terminal: TerminalID, cols: UInt16, rows: UInt16) async throws { lock.withLock { recorded.append("\(cols)x\(rows)") } }
+        func detach(terminal: TerminalID) async throws {}
+        func isConnected() async -> Bool { true }
+    }
+
+    @Observable final class Current {
+        var session: TerminalSession
+        init(_ session: TerminalSession) { self.session = session }
+    }
+
+    struct SwitchingHarness: View {
+        let current: Current
+        var body: some View { TerminalSurfaceView(session: current.session) }
+    }
+
+    /// The same surface handed another session (a reused view) binds the renderer to it and tells it the grid's size,
+    /// which the renderer won't report itself (its size didn't change).
+    @Test func aSurfaceGivenAnotherSessionTellsItTheGridSize() async throws {
+        let firstSource = SizeSource()
+        let secondSource = SizeSource()
+        let first = TerminalSession(terminal: TerminalID(host: HostID(rawValue: "h"), local: "a"), source: { firstSource })
+        let second = TerminalSession(terminal: TerminalID(host: HostID(rawValue: "h"), local: "b"), source: { secondSource })
+        first.start()
+        second.start()
+        let current = Current(first)
+        let host = NSHostingView(rootView: SwitchingHarness(current: current).frame(width: 400, height: 300))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let view = try #require(renderer(in: host))
+        let grid = "\(view.gridSize.cols)x\(view.gridSize.rows)"
+
+        current.session = second
+        #expect(await waitFor {
+            host.layoutSubtreeIfNeeded()
+            return secondSource.resizes.last == grid
+        })
+        #expect(renderer(in: host) === view)
+        await first.stop()
+        await second.stop()
+    }
+
     /// A parked renderer still in its old host's container (torn down later) leaves it, so that teardown can't reach it.
     @Test func aParkedRendererLeavesItsOldContainer() async {
         let session = TerminalSession(terminal: TerminalID(host: HostID(rawValue: "h"), local: "t"), source: { nil })

@@ -1,6 +1,5 @@
 import CoreText
 import Foundation
-import SwiftTerm
 import Synchronization
 
 /// The bundled Symbols Nerd Font Mono (Nerd Fonts v3.5.1, SIL OFL 1.1, `Resources/Fonts/SymbolsNerdFontMono-LICENSE.txt`):
@@ -29,11 +28,12 @@ enum BundledNerdFont {
     }
 }
 
-/// SwiftTerm's glyph fallback (`TerminalView.glyphFallbackProvider`): Nerd Font icons and Powerline separators the
-/// chosen terminal font lacks are drawn from `BundledNerdFont`. SwiftTerm asks only for scalars this claims, and only
-/// after the chosen font was found to lack the glyph, so a patched font keeps priority. Thread-safe (the render thread
-/// calls it): the table is immutable, the per-size fonts sit behind a lock.
-final class NerdFontGlyphFallback: TerminalGlyphFallbackProvider {
+/// The terminal's glyph fallback: Nerd Font icons and Powerline separators the chosen terminal font lacks are drawn
+/// from `BundledNerdFont`. The engine asks only for scalars this claims (`kind(of:)`), and only after the chosen font
+/// was found to lack the glyph, so a patched font keeps priority; its engine conformance lives in the engine's file
+/// (`SwiftTermRenderer.swift`). Thread-safe (the render thread calls it): the table is immutable, the per-size fonts
+/// sit behind a lock.
+final class NerdFontGlyphFallback: Sendable {
     static let shared = NerdFontGlyphFallback(face: BundledNerdFont.face)
 
     enum Kind: Sendable {
@@ -84,9 +84,6 @@ final class NerdFontGlyphFallback: TerminalGlyphFallbackProvider {
         Entry(first: 0xF0001, last: 0xF1AF0, kind: .icon), // Material Design
     ]
 
-    private static let iconPolicy = TerminalGlyphPlacementPolicy(placement: .icon)
-    private static let stretchPolicy = TerminalGlyphPlacementPolicy(placement: .stretch)
-
     /// The data and font never change in a process.
     let generation: UInt64 = 1
 
@@ -101,14 +98,6 @@ final class NerdFontGlyphFallback: TerminalGlyphFallbackProvider {
     /// `face` nil (the font failed to load): no fallback fonts, so SwiftTerm draws as if there were no provider.
     init(face: BundledNerdFont.Face?) {
         self.face = face
-    }
-
-    func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
-        guard let kind = Self.kind(of: scalar.value) else { return nil }
-        switch kind {
-        case .icon: return Self.iconPolicy
-        case .stretch: return Self.stretchPolicy
-        }
     }
 
     /// One stable instance per size (SwiftTerm's caches key on font identity). Sizes come from the terminal font

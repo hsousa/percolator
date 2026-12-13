@@ -1,31 +1,46 @@
 #if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import PercolatorClient
 import SwiftTerm
 import Synchronization
 
-/// SwiftTerm's view behind `TerminalRenderer`. The daemon owns the PTY: this only paints bytes and reports keystrokes
-/// and its size.
+#if os(macOS)
+typealias SwiftTermFont = NSFont
+typealias SwiftTermColor = NSColor
+#else
+typealias SwiftTermFont = UIFont
+typealias SwiftTermColor = UIColor
+#endif
+
+/// SwiftTerm's view behind `TerminalRenderer`, one class for macOS (AppKit) and iOS (UIKit): SwiftTerm's `TerminalView`
+/// has the same hooks on both, so only font resolution, focus, link hit-testing and accessibility differ (`#if`). The
+/// daemon owns the PTY: this only paints bytes and reports keystrokes and its size. The only files importing SwiftTerm
+/// are `SwiftTerm*.swift` (`TerminalEngineGuardTests`).
 @MainActor
 final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRenderer {
     var onInput: ((Data) -> Void)?
     var onResize: ((_ cols: Int, _ rows: Int) -> Void)?
-    /// What's on screen changed: output drawn, scrolled or resized (the link bubble looks again, `TerminalLinkHover`).
     var onScreenChange: (() -> Void)?
-    /// Takes first responder when the view is added to a window (set before it is: read once there).
     var wantsFocus = false
-    /// Called when the view becomes first responder, however that came about (restore, click, ⌘T).
     var onFocusGained: (() -> Void)?
-    /// A clicked web link; unset: the system browser. SwiftTerm activates links only on ⌘-click (default
-    /// `linkHighlightMode` `.hoverWithModifier`), so ⌘ is the activation gesture here, never a flip: always
-    /// `commandDown: false` (the link setting's primary target).
+    /// SwiftTerm activates links only on ⌘-click on the Mac (default `linkHighlightMode` `.hoverWithModifier`), so ⌘ is
+    /// the activation gesture, never a flip: always `commandDown: false` (the link setting's primary target).
     var onOpenLink: ((URL, _ commandDown: Bool) -> Void)?
     /// Opens a link when `onOpenLink` is unset (a test seam).
+    #if os(macOS)
     var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
-    private var sizeFilter = TerminalSizeFilter()
-    private var bellLimiter = TerminalBell()
     /// Rings a program's BEL (a test seam).
     var ring: () -> Void = SystemBeep.play
+    #else
+    var openExternally: (URL) -> Void = { UIApplication.shared.open($0) }
+    /// Rings a program's BEL (a test seam). iOS: silent until the iOS terminal picks its feedback (#443).
+    var ring: () -> Void = {}
+    #endif
+    private var sizeFilter = TerminalSizeFilter()
+    private var bellLimiter = TerminalBell()
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
     /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously (on the feed worker).
     let replaying = ReplayFlag()
@@ -36,7 +51,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     final class ReplayFlag: Sendable {
         let value = Mutex(false)
     }
-    /// SwiftTerm's `Terminal` behind this view, for link lookups (`linkDestination(at:)`): the view doesn't expose it, so
+    /// SwiftTerm's `Terminal` behind this view, for link lookups and `screen()`: the view doesn't expose it, so
     /// `configure` primes it from the one callback that passes it (`send(source: Terminal, …)`, see `capture`).
     private let parser = Mutex(ParserRef())
 
@@ -76,13 +91,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         terminalDelegate = self
         font = Self.resolveFont(family: nil, size: TerminalFontSetting.defaultSize)
         glyphFallbackProvider = NerdFontGlyphFallback.shared
-        nativeBackgroundColor = .textBackgroundColor
-        nativeForegroundColor = .textColor
-        setAccessibilityElement(true)
-        setAccessibilityRole(.textArea)
-        setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
-        // On the element whose value is the screen text, so a query by identifier reads it (UI tests).
-        setAccessibilityIdentifier("terminal-surface")
+        // Until a host applies the window's theme: no program runs yet, so nobody is told.
+        apply(theme: currentTheme, notify: false)
+        configureAccessibility()
         notifyUpdateChanges = true
         capture()
     }
@@ -106,7 +117,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     /// the resolved font differs (name or size), so calling this on every SwiftUI update is free.
     func apply(fontFamily: String?, size: Double) {
         let setting = TerminalFontSetting(storedFamily: fontFamily, storedSize: size)
-        // Same normalized input as last time: skip the NSFontManager lookup (SwiftUI updates this on every pass).
+        // Same normalized input as last time: skip the font lookup (SwiftUI updates this on every pass).
         guard setting != lastAppliedSetting else { return }
         lastAppliedSetting = setting
         fontResolutions += 1
@@ -121,29 +132,97 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     /// SwiftTerm's `font` setter (`resetFont()`) resizes through `resize(cols:rows:)`, which also soft-resets the
     /// terminal (DECSTR: cursor-key/insert/origin modes, SGR, scroll region, colors) under a running vim/htop/tmux.
-    /// It skips that resize while `frame` is empty, so the setter runs with `frame` hidden, then `setFrameSize` (same
-    /// size) recomputes cols/rows with the new cell size via `processSizeChange`, the window-resize path (no reset).
-    private func setFontKeepingTerminalState(_ newFont: NSFont) {
+    /// It skips that resize while `frame` is empty, so the setter runs with `frame` hidden, then the same size is set
+    /// again, which recomputes cols/rows with the new cell size via `processSizeChange`, the window-resize path (no
+    /// reset). Pinned on macOS by `TerminalFontApplyTests` and the font conformance case (iOS: #443 runs it there).
+    private func setFontKeepingTerminalState(_ newFont: SwiftTermFont) {
         hidesFrameFromFontReset = true
         font = newFont
         hidesFrameFromFontReset = false
+        #if os(macOS)
         setFrameSize(frame.size)
+        #else
+        // SwiftTerm's iOS view re-grids only in `layoutSubviews`, and only for a new size: half a point taller and
+        // back, each laid out (a half point rarely changes the row count; if it does, the second pass restores it).
+        let original = frame
+        frame = CGRect(origin: original.origin, size: CGSize(width: original.width, height: original.height + 0.5))
+        layoutIfNeeded()
+        frame = original
+        layoutIfNeeded()
+        #endif
     }
 
-    override var frame: NSRect {
+    override var frame: CGRect {
         get { hidesFrameFromFontReset ? .zero : super.frame }
         set { super.frame = newValue }
     }
 
-    static func resolveFont(family: String?, size: Double) -> NSFont {
+    static func resolveFont(family: String?, size: Double) -> SwiftTermFont {
         let size = CGFloat(size)
+        #if os(macOS)
         if let family {
             if let font = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: size) { return font }
             if let font = NSFont(name: family, size: size) { return font }
         }
         return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        #else
+        if let family {
+            if let name = UIFont.fontNames(forFamilyName: family).first, let font = UIFont(name: name, size: size) { return font }
+            if let font = UIFont(name: family, size: size) { return font }
+        }
+        return UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        #endif
     }
 
+    // MARK: Theme
+
+    /// The theme last applied (a test seam), and how many times one was assigned (unchanged input must not).
+    private(set) var appliedTheme: TerminalTheme?
+    private(set) var themeAssignments = 0
+
+    /// Default colours and SwiftTerm's light/dark preference. SwiftTerm copies the native colours into its parser once
+    /// per assignment (what OSC 10/11 answer), so following the appearance means assigning them again: the host does
+    /// on every scheme change. A `CSI ? 2031` subscriber is told; nobody else gets anything.
+    func apply(theme: TerminalTheme) {
+        apply(theme: theme, notify: true)
+    }
+
+    private func apply(theme: TerminalTheme, notify: Bool) {
+        guard theme != appliedTheme else { return }
+        appliedTheme = theme
+        themeAssignments += 1
+        nativeForegroundColor = Self.nativeColor(theme.foreground)
+        nativeBackgroundColor = Self.nativeColor(theme.background)
+        updateColorScheme(theme.scheme == .dark ? .dark : .light, notify: notify)
+    }
+
+    /// SwiftTerm stores a native colour as `UInt16(component * 65535)` (truncating): half a step up lands it on exactly
+    /// `color`'s value, so a program reads back the theme's own colour.
+    static func nativeColor(_ color: TerminalColor) -> SwiftTermColor {
+        func unit(_ value: UInt16) -> CGFloat { min((CGFloat(value) + 0.5) / 65_535, 1) }
+        #if os(macOS)
+        return NSColor(srgbRed: unit(color.red), green: unit(color.green), blue: unit(color.blue), alpha: 1)
+        #else
+        return UIColor(red: unit(color.red), green: unit(color.green), blue: unit(color.blue), alpha: 1)
+        #endif
+    }
+
+    /// The system theme for the view's appearance now (the app's, before it is in a window).
+    private var currentTheme: TerminalTheme {
+        #if os(macOS)
+        let names: [NSAppearance.Name] = [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua]
+        let match = effectiveAppearance.bestMatch(from: names) ?? .aqua
+        let dark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+        let contrast = match == .accessibilityHighContrastAqua || match == .accessibilityHighContrastDarkAqua
+        return .system(dark ? .dark : .light, increasedContrast: contrast)
+        #else
+        return .system(traitCollection.userInterfaceStyle == .dark ? .dark : .light, increasedContrast: traitCollection.accessibilityContrast == .high)
+        #endif
+    }
+
+    // MARK: Focus
+
+    #if os(macOS)
     /// Typing goes to the terminal as soon as it appears, but only when it is the surface that had (or should get) focus.
     /// Every gain of first responder (restore, click, ⌘T) reports through `onFocusGained`: SwiftTerm's
     /// `becomeFirstResponder` is not open to override, so the window's `firstResponder` is observed.
@@ -168,6 +247,18 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         weak var view: SwiftTermRenderer?
         init(_ view: SwiftTermRenderer) { self.view = view }
     }
+    #else
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, wantsFocus { _ = becomeFirstResponder() }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became { onFocusGained?() }
+        return became
+    }
+    #endif
 
     // MARK: TerminalOutputSink
 
@@ -193,7 +284,6 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         await feedQueue.waitForRoom()
     }
 
-    /// Returns once everything fed so far is parsed (a test seam: the screen then shows it).
     func drained() async {
         await feedQueue.drained()
     }
@@ -213,12 +303,59 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         send(source: terminal, data: bytes[...])
     }
 
+    // MARK: Screen and selection
+
+    var gridSize: (cols: Int, rows: Int) {
+        let size = terminalDimensions
+        return (size.cols, size.rows)
+    }
+
+    var selectedText: String? {
+        guard selectionActive, let text = getSelection(), !text.isEmpty else { return nil }
+        return text
+    }
+
+    #if os(macOS)
+    /// iOS: SwiftTerm's own `clearSelection()` meets the requirement.
+    func clearSelection() {
+        selectNone()
+    }
+    #endif
+
+    /// The visible screen read under SwiftTerm's terminal lock (the feed worker parses under it).
+    func screen() -> TerminalScreenState {
+        guard let terminal = parser.withLock({ $0.terminal }) else { return .empty }
+        return terminal.terminalLock.withLock { SwiftTermScreen.state(of: terminal) }
+    }
+
     // MARK: Accessibility
+
+    #if os(macOS)
+    private func configureAccessibility() {
+        setAccessibilityElement(true)
+        setAccessibilityRole(.textArea)
+        setAccessibilityLabel(String(localized: "Terminal", bundle: .module))
+        // On the element whose value is the screen text, so a query by identifier reads it (UI tests).
+        setAccessibilityIdentifier("terminal-surface")
+    }
 
     /// The visible screen as text: VoiceOver reads it, and the UI tests assert on it.
     override func accessibilityValue() -> Any? {
         visibleRowsText(0 ..< terminalDimensions.rows).joined(separator: "\n")
     }
+    #else
+    private func configureAccessibility() {
+        isAccessibilityElement = true
+        accessibilityLabel = String(localized: "Terminal", bundle: .module)
+        accessibilityIdentifier = "terminal-surface"
+    }
+
+    /// The visible screen as text: VoiceOver reads it, and the UI tests assert on it.
+    override var accessibilityValue: String? {
+        get { visibleRowsText(0 ..< terminalDimensions.rows).joined(separator: "\n") }
+        set {}
+    }
+    #endif
 
     // MARK: TerminalViewDelegate
 
@@ -251,7 +388,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     /// The destination of the web link at `point` (top-left origin in `bounds`, SwiftUI's hover space), OSC 8 or found in
     /// the text, as `LinkDestination` shows it; nil off a link, outside the grid or for a link `TerminalLinks` refuses.
+    /// iOS: nil (no pointer hover; the iOS terminal decides its link gesture, #443).
     func linkDestination(at point: CGPoint) -> String? {
+        #if os(macOS)
         guard let terminal = parser.withLock({ $0.terminal }), bounds.contains(point) else { return nil }
         // SwiftTerm's own point-to-cell mapping (window coordinates, bottom-left origin) gives `row * cols + col` with the
         // column unclamped: the row's start (x = 0) tells a column past the last one, which would wrap onto the next row.
@@ -265,6 +404,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
             return terminal.link(at: .screen(position), mode: .explicitAndImplicit)
         }
         return link.flatMap(TerminalLinks.url(from:)).map(LinkDestination.text(for:))
+        #else
+        nil
+        #endif
     }
 
     func bell(source: TerminalView) {
@@ -300,4 +442,108 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
 }
+
+#if os(macOS)
+extension SwiftTermRenderer: TerminalRendererView {
+    static func make() -> SwiftTermRenderer { SwiftTermRenderer(frame: .zero) }
+}
 #endif
+
+/// SwiftTerm's `Terminal` read as a `TerminalScreenState`. Call under its `terminalLock`.
+enum SwiftTermScreen {
+    static func state(of terminal: Terminal) -> TerminalScreenState {
+        let cols = terminal.cols
+        let rows = terminal.rows
+        let top = liveTop(of: terminal)
+        let cells = (0 ..< rows).map { row in
+            let line = terminal.getScrollInvariantLine(row: top + row)
+            return (0 ..< cols).map { col -> TerminalScreenState.Cell in
+                guard let line, col < line.count else { return TerminalScreenState.Cell(text: "") }
+                let data = line[col]
+                let attribute = data.attribute
+                let text = data.getText()
+                return TerminalScreenState.Cell(
+                    text: text == "\u{0}" ? "" : text,
+                    width: Int(data.width),
+                    style: style(attribute.style),
+                    foreground: color(attribute.fg),
+                    background: color(attribute.bg, isBackground: true)
+                )
+            }
+        }
+        let cursor = terminal.getCursorLocation()
+        var modes = TerminalScreenState.Modes()
+        modes.alternateScreen = terminal.isCurrentBufferAlternate
+        modes.applicationCursor = terminal.applicationCursor
+        modes.bracketedPaste = terminal.bracketedPasteMode
+        modes.mouseReporting = mouse(terminal.mouseMode)
+        modes.kittyKeyboardFlags = terminal.keyboardEnhancementFlags.rawValue
+        modes.colorSchemeUpdates = terminal.colorSchemeUpdatesEnabled
+        return TerminalScreenState(
+            cols: cols, rows: rows, cells: cells, cursor: .init(col: cursor.x, row: cursor.y), modes: modes
+        )
+    }
+
+    /// The scroll-invariant row of the live screen's top: the program's screen is the buffer's last `rows` lines, whatever
+    /// the person scrolled to (`getCharData` reads the scrolled viewport, while the cursor is the live screen's).
+    /// SwiftTerm keeps the buffer's length internal: the first row past it is found by its bounds-checked line lookup.
+    static func liveTop(of terminal: Terminal) -> Int {
+        let first = terminal.buffer.totalLinesTrimmed
+        var low = first + terminal.rows
+        var high = low
+        while terminal.getScrollInvariantLine(row: high) != nil {
+            low = high + 1
+            high = first + 2 * (high - first + 1)
+        }
+        while low < high {
+            let mid = (low + high) / 2
+            if terminal.getScrollInvariantLine(row: mid) != nil { low = mid + 1 } else { high = mid }
+        }
+        return max(first, low - terminal.rows)
+    }
+
+    private static func style(_ style: CharacterStyle) -> TerminalScreenState.Style {
+        let pairs: [(CharacterStyle, TerminalScreenState.Style)] = [
+            (.bold, .bold), (.dim, .dim), (.italic, .italic), (.underline, .underline), (.inverse, .inverse),
+            (.invisible, .invisible), (.blink, .blink), (.crossedOut, .crossedOut),
+        ]
+        return pairs.reduce(into: []) { result, pair in if style.contains(pair.0) { result.insert(pair.1) } }
+    }
+
+    /// SwiftTerm's defaults are named for their role as a foreground: `defaultColor` is the foreground default and
+    /// `defaultInvertedColor` the background one, so as a background they swap.
+    private static func color(_ color: Attribute.Color, isBackground: Bool = false) -> TerminalScreenState.CellColor {
+        switch color {
+        case .defaultColor: isBackground ? .standardInverted : .standard
+        case .defaultInvertedColor: isBackground ? .standard : .standardInverted
+        case .ansi256(let code): .indexed(code)
+        case .trueColor(let red, let green, let blue): .rgb(red: red, green: green, blue: blue)
+        }
+    }
+
+    private static func mouse(_ mode: Terminal.MouseMode) -> TerminalScreenState.MouseReporting {
+        switch mode {
+        case .off: .off
+        case .x10: .clicks
+        case .vt200: .pressAndRelease
+        case .buttonEventTracking: .drag
+        case .anyEvent: .anyMotion
+        @unknown default: .off
+        }
+    }
+}
+
+/// SwiftTerm's glyph fallback (`TerminalView.glyphFallbackProvider`), backed by `NerdFontGlyphFallback`'s table and
+/// fonts: Nerd Font icons and Powerline separators the chosen terminal font lacks.
+extension NerdFontGlyphFallback: TerminalGlyphFallbackProvider {
+    private static let iconPolicy = TerminalGlyphPlacementPolicy(placement: .icon)
+    private static let stretchPolicy = TerminalGlyphPlacementPolicy(placement: .stretch)
+
+    func placementPolicy(for scalar: Unicode.Scalar) -> TerminalGlyphPlacementPolicy? {
+        guard let kind = Self.kind(of: scalar.value) else { return nil }
+        switch kind {
+        case .icon: return Self.iconPolicy
+        case .stretch: return Self.stretchPolicy
+        }
+    }
+}

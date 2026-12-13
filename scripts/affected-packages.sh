@@ -125,6 +125,7 @@ lanes() {
       apps/ios/*) lane_ios=1; [[ "$path" != *.xcodeproj/* ]] || add ProjectFormatCheck ;;
       helpers/browser-host/*) lane_host=1 ;;
       scripts/browser-host/*) lane_host=1; add_tests_naming "${path#scripts/}" ;;  # test-cef-check.sh: fetch-cef.sh
+      scripts/ghostty-vt/*) add PercolatorCore ;;  # GhosttyVtSmokeTests reads the pin
       # This repo's disk.disposable rules (#807): Core RepoDisposableRulesTests and test-gc.sh read both.
       .percolator.json|.gitignore)
         add PercolatorCore
@@ -179,7 +180,7 @@ dirs() {
     case "$path" in
       */AGENTS.md|*/CLAUDE.md) continue ;;
       .percolator.json|.gitignore) out="${out}packages/PercolatorCore " ;;
-      apps/mac/Scripts/*) out="${out}packages/PercolatorCore " ;;
+      apps/mac/Scripts/*|scripts/ghostty-vt/*) out="${out}packages/PercolatorCore " ;;
       apps/Percolator.xcworkspace/*|apps/*.xcodeproj/*) out="${out}tools/ProjectFormatCheck " ;;
     esac
     case "$path" in

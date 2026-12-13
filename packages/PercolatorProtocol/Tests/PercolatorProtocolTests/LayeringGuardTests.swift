@@ -47,8 +47,14 @@ import Testing
     static let storeTestsDirectory = "packages/PercolatorCore/Tests/PercolatorStoreTests"
     /// Core's only remote packages.
     static let coreRemotePackages: Set<String> = ["SwiftLintPlugins", "GRDB.swift"]
+    /// The daemon's terminal engine (ADR 0049, #1384): the `GhosttyVt` binary target (libghostty-vt) is declared in Core's
+    /// manifest only, and `PercolatorVT` is the only module importing it (its tests import `PercolatorVT` only). Core
+    /// imports `PercolatorVT`, never `GhosttyVt`; Protocol, Client, UI and the apps import neither.
+    static let vtTarget = "PercolatorVT"
+    static let vtBinaryTarget = "GhosttyVt"
+    static let vtTestsDirectory = "packages/PercolatorCore/Tests/PercolatorVTTests"
     /// Module names the import parser collects besides `Percolator*`.
-    static let otherGuardedModules: Set<String> = ["Slots", "SlotsClient", "GRDB"]
+    static let otherGuardedModules: Set<String> = ["Slots", "SlotsClient", "GRDB", vtBinaryTarget]
     /// The demo host (#485): `PercolatorDemo` is a second target of Client's package (a stand-in daemon on the real wire);
     /// it imports Protocol and Client only, and only the iOS app links it.
     static let demoTarget = "PercolatorDemo"
@@ -306,10 +312,10 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
         var skipped = package == "PercolatorCore"
-            ? (Self.coreToolTargets + Self.simWorkerTargets + [Self.storeTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
+            ? (Self.coreToolTargets + Self.simWorkerTargets + [Self.storeTarget, Self.vtTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
         if package == "PercolatorClient" { skipped.append("packages/PercolatorClient/Sources/\(Self.demoTarget)") }
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
-        if package == "PercolatorCore" { allowed.insert(Self.storeTarget) }
+        if package == "PercolatorCore" { allowed.formUnion([Self.storeTarget, Self.vtTarget]) }
         try Self.expectImports(in: "packages/\(package)/Sources", within: allowed, skipping: skipped)
     }
 
@@ -344,6 +350,44 @@ import Testing
         #expect(Self.importedModules(in: source).subtracting(allowed) == ["GRDB"])
     }
 
+    @Test func vtTargetImportsOnlyGhosttyVt() throws {
+        try Self.expectImports(in: "packages/PercolatorCore/Sources/\(Self.vtTarget)", within: [Self.vtBinaryTarget])
+    }
+
+    @Test func vtTestsImportOnlyTheWrapper() throws {
+        try Self.expectImports(in: Self.vtTestsDirectory, within: [Self.vtTarget])
+    }
+
+    @Test func coreMayNotImportGhosttyVt() {
+        let source = "import PercolatorVT\nimport GhosttyVt\n"
+        let allowed = (Self.allowedSourceImports["PercolatorCore"] ?? []).union(["PercolatorCore", Self.storeTarget, Self.vtTarget])
+        #expect(Self.importedModules(in: source).subtracting(allowed) == ["GhosttyVt"])
+    }
+
+    /// Binary targets: `GhosttyVt` in Core's manifest only, and nothing else anywhere.
+    @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
+    func binaryTargetsStayInCore(package: String) throws {
+        let manifest = try String(contentsOf: Self.repo.appending(path: "packages/\(package)/Package.swift"), encoding: .utf8)
+        #expect(Self.binaryTargetNames(in: manifest) == (package == "PercolatorCore" ? [Self.vtBinaryTarget] : []))
+    }
+
+    @Test func binaryTargetParserReadsNames() {
+        let manifest = """
+            .binaryTarget(name: "GhosttyVt", url: "https://example.com/a.zip", checksum: "00"),
+            .binaryTarget(
+                name: "Other",
+                path: "Other.xcframework"
+            ),
+            .target(name: "NotBinary"),
+        """
+        #expect(Self.binaryTargetNames(in: manifest) == ["GhosttyVt", "Other"])
+    }
+
+    /// The `name:` of every `.binaryTarget(...)`, however it is wrapped.
+    static func binaryTargetNames(in manifest: String) -> Set<String> {
+        Set(manifest.matches(of: #/\.binaryTarget\(\s*name:\s*"([^"]+)"/#).map { String($0.1) })
+    }
+
     /// Third-party packages: GRDB only in Core's manifest (for `PercolatorStore`), and Core takes nothing else but the
     /// lint plugin.
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
@@ -373,25 +417,30 @@ import Testing
         #expect(Self.remotePackageNames(in: split) == ["GRDB.swift"])
     }
 
-    /// `@_exported import GRDB` (or `public import GRDB`) would put GRDB's types and operators in every Core file.
-    @Test func storeNeverReexportsGRDB() throws {
-        for file in Self.swiftFiles(under: Self.repo.appending(path: "packages/PercolatorCore/Sources/\(Self.storeTarget)")) {
+    /// `@_exported import GRDB` (or `public import GRDB`) would put GRDB's types and operators in every Core file; the
+    /// same for `GhosttyVt` would hand Core the C API `PercolatorVT` wraps.
+    @Test(arguments: [(storeTarget, "GRDB"), (vtTarget, vtBinaryTarget)])
+    func wrapperNeverReexportsItsDependency(target: String, module: String) throws {
+        let files = Self.swiftFiles(under: Self.repo.appending(path: "packages/PercolatorCore/Sources/\(target)"))
+        #expect(!files.isEmpty, "\(target) has no Swift files")
+        for file in files {
             let source = try String(contentsOf: file, encoding: .utf8)
-            #expect(!Self.reexportsGRDB(source), "\(file.lastPathComponent) re-exports GRDB")
+            #expect(!Self.reexports(module, in: source), "\(file.lastPathComponent) re-exports \(module)")
         }
     }
 
     @Test func reexportCheckFindsExportedAndPublicImports() {
-        #expect(Self.reexportsGRDB("@_exported import GRDB\n"))
-        #expect(Self.reexportsGRDB("public import GRDB\n"))
-        #expect(!Self.reexportsGRDB("import GRDB\n// @_exported import GRDB\ninternal import GRDB\n"))
+        #expect(Self.reexports("GRDB", in: "@_exported import GRDB\n"))
+        #expect(Self.reexports("GRDB", in: "public import GRDB\n"))
+        #expect(!Self.reexports("GRDB", in: "import GRDB\n// @_exported import GRDB\ninternal import GRDB\n"))
+        #expect(!Self.reexports("GhosttyVt", in: "@_exported import GRDB\n"))
     }
 
-    static func reexportsGRDB(_ source: String) -> Bool {
+    static func reexports(_ module: String, in source: String) -> Bool {
         blankingCommentsAndStrings(in: source).split(separator: "\n").contains { line in
             let words = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
             guard let index = words.firstIndex(of: "import"), words.index(after: index) < words.endIndex,
-                  words[words.index(after: index)].split(separator: ".").first == "GRDB" else { return false }
+                  words[words.index(after: index)].split(separator: ".").first.map(String.init) == module else { return false }
             return words[..<index].contains { $0 == "@_exported" || $0 == "public" }
         }
     }
@@ -433,10 +482,11 @@ import Testing
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
         if package == "PercolatorClient" { allowed.insert(Self.demoTarget) }
         if package == "PercolatorCore" {
-            allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget])
+            allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget, Self.vtTarget])
         }
         try Self.expectImports(
-            in: "packages/\(package)/Tests", within: allowed, skipping: package == "PercolatorCore" ? [Self.storeTestsDirectory] : []
+            in: "packages/\(package)/Tests", within: allowed,
+            skipping: package == "PercolatorCore" ? [Self.storeTestsDirectory, Self.vtTestsDirectory] : []
         )
     }
 

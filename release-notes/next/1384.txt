@@ -1,0 +1,1 @@
+INTERNAL: The daemon links libghostty-vt 1.1.0, a pinned binary target built and published by scripts/ghostty-vt/build.sh, ready for the daemon-side terminal mirror. (#1384)

@@ -33,7 +33,7 @@ scripts/release.sh mac|ios|all [--version <v>] [--dry-run]   # docs/releasing.md
 
 - `PercolatorProtocol`: wire, frame codec, transport, Noise. No deps.
 - `PercolatorSlots`: `SlotsClient`, `xcslot` CLI. No deps; used by Core only.
-- `PercolatorCore`: daemon + `percolatord`. Deps: Protocol, SlotsClient, `PercolatorStore` (sole GRDB user, ADR 0026). `percolator-mcp`, `percolator-ui-harness` (+kits) = daemon clients: Protocol + Client only. `PercolatorSimWorkerKit`: Apple frameworks only; only Core's tests import it.
+- `PercolatorCore`: daemon + `percolatord`. Deps: Protocol, SlotsClient, `PercolatorStore` (sole GRDB user, ADR 0026), `PercolatorVT` (sole `GhosttyVt` binary-target user, ADR 0049; pin: `docs/internals/ghostty-vt.md`). `percolator-mcp`, `percolator-ui-harness` (+kits) = daemon clients: Protocol + Client only. `PercolatorSimWorkerKit`: Apple frameworks only; only Core's tests import it.
 - `PercolatorClient`: connection, `DaemonStore`, `TrustCenter`, `AgentSession`. Deps: Protocol. Core and Client never depend on each other (Core tests may use Client).
 - `PercolatorUI`: shared tokens + components; each AppKit host has a UIKit twin or is macOS-only. Deps: Client. Third-party (swift-markdown, SwiftTreeSitter, grammars, SwiftTerm) only here (Sparkle: Mac app).
 - `apps/mac`, `apps/ios`: Protocol, Client, UI; never Core/Slots. Platform-free logic lives in Client/UI.

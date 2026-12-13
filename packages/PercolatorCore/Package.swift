@@ -32,10 +32,24 @@ let package = Package(
             exclude: ["AGENTS.md", "CLAUDE.md"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
+        // libghostty-vt (ADR 0049, #1384): a macOS arm64 static xcframework that scripts/ghostty-vt/build.sh builds from
+        // the pin in scripts/ghostty-vt/pin and publishes as this repo's release asset. Bump: docs/internals/ghostty-vt.md.
+        .binaryTarget(
+            name: "GhosttyVt",
+            url: "https://github.com/hsousa/percolator/releases/download/deps/ghostty-vt-1.1.0/GhosttyVt.xcframework.zip",
+            checksum: "a7f7bbe858e643a0c97af9ebe5a49fdaeb4628169bfb4fcdfd044971d316de5b"
+        ),
+        // The daemon's terminal engine: the only GhosttyVt importer (LayeringGuardTests); never re-exports it.
+        .target(
+            name: "PercolatorVT",
+            dependencies: ["GhosttyVt"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         .target(
             name: "PercolatorCore",
             dependencies: [
                 "PercolatorStore",
+                "PercolatorVT",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),
                 // The xcslot JSON API only (ADR 0030): never the `Slots` store (LayeringGuardTests).
                 .product(name: "SlotsClient", package: "PercolatorSlots"),
@@ -129,6 +143,12 @@ let package = Package(
         .testTarget(
             name: "PercolatorStoreTests",
             dependencies: ["PercolatorStore", .product(name: "GRDB", package: "GRDB.swift")],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        // Its own module: links only the engine and its wrapper (fast to iterate on a pin bump).
+        .testTarget(
+            name: "PercolatorVTTests",
+            dependencies: ["PercolatorVT"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .testTarget(

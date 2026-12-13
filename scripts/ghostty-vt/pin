@@ -1,0 +1,6 @@
+# libghostty-vt pin (ADR 0049, #1384): the upstream `vt-<version>` tag, its commit, and the oldest zig that builds it
+# (upstream build.zig.zon `minimum_zig_version`). scripts/ghostty-vt/build.sh reads it; Package.swift's GhosttyVt
+# url and checksum come from its output. Bump: docs/internals/ghostty-vt.md. KEY=value lines, sourced by bash.
+GHOSTTY_VT_VERSION=1.1.0
+GHOSTTY_VT_COMMIT=58deb5fb92503433c9da25047f9e7932b0ef1a2c
+GHOSTTY_VT_ZIG=0.17.0

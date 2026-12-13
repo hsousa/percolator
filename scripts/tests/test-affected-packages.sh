@@ -87,6 +87,7 @@ expect "shared package lint config -> all, apps" "all --mac --ios" packages/swif
 expect "root lint config -> all, apps" "all --mac --ios" .swiftlint.yml
 expect "apps/mac -> --mac" "$g --mac" apps/mac/Sources/App.swift
 expect "apps/mac scripts -> --mac + Core (LaunchEffectsTests reads embed-daemon.sh)" "PercolatorCore $g --mac" apps/mac/Scripts/embed-daemon.sh
+expect "libghostty-vt pin -> Core (GhosttyVtSmokeTests reads it)" "PercolatorCore" scripts/ghostty-vt/pin
 expect "apps/mac project -> --mac + ProjectFormatCheck" "ProjectFormatCheck $g --mac" apps/mac/Percolator.xcodeproj/project.json
 expect "apps/ios -> --ios" "$g --ios" apps/ios/Sources/App.swift
 expect "apps/ios project -> --ios + ProjectFormatCheck" "ProjectFormatCheck $g --ios" apps/ios/PercolatorCompanion.xcodeproj/project.json
@@ -205,6 +206,8 @@ rebase_expect "main's Core tests vs branch's repo disk rules -> Core runs (RepoD
   "PercolatorCore" packages/PercolatorCore/Tests/T/RepoDisposableRulesTests.swift .percolator.json
 rebase_expect "both in embed-daemon.sh -> Core (LaunchEffectsTests) and --mac run" "PercolatorCore $g --mac" \
   apps/mac/Scripts/embed-daemon.sh apps/mac/Scripts/embed-daemon.sh
+rebase_expect "main's Core tests vs branch's libghostty-vt pin -> Core runs (GhosttyVtSmokeTests reads it)" \
+  "PercolatorCore" packages/PercolatorCore/Tests/T/GhosttyVtSmokeTests.swift scripts/ghostty-vt/pin
 rebase_expect "no lane in common -> nothing" "" "$C" scripts/a.sh
 rebase_expect "both in the website -> --website" "--website" website/src/site.ts release-notes/next/1.txt
 rebase_expect "main's website vs branch's Core -> nothing" "" website/src/site.ts "$C"

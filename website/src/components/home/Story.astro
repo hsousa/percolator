@@ -96,8 +96,7 @@ const checks = [
           />
         </div>
         <div class="overlays" aria-hidden="true">
-          <span class="ov live timer" data-on="1 2 3 4 5" data-timer>3m 1s</span>
-          <span class="ov live spin" data-on="1 2 3 4 5"></span>
+          <span class="ov live timer" data-on="1 2 3 4 5" data-timer>2m 57s</span>
 
           <div class="ov dim" data-on="1 2 3 4"></div>
 
@@ -256,7 +255,6 @@ const checks = [
     --cap-transcript: #fff;
     --cap-sidebar: #eeedec;
     --cap-dim: #bdbdbd;
-    --cap-run: #8a8a8a;
     /* The caption strip's height: the window gets the rest of the viewport. */
     --caption: 176px;
     --nav: 56px;
@@ -272,7 +270,6 @@ const checks = [
       --cap-transcript: #232222;
       --cap-sidebar: #292726;
       --cap-dim: #595959;
-      --cap-run: #9c9b9b;
     }
   }
 
@@ -559,10 +556,10 @@ const checks = [
       visibility 0s;
   }
 
-  /* Live: the running turn's timer and spinner, over the transcript's own colour. */
+  /* Live: the running turn's timer, over the transcript's own colour. */
   .timer {
-    left: calc(366 * var(--pt));
-    top: calc(434 * var(--pt));
+    left: calc(681 * var(--pt));
+    top: calc(366.5 * var(--pt));
     width: calc(64 * var(--pt));
     height: calc(20 * var(--pt));
     padding-left: calc(2.5 * var(--pt));
@@ -572,33 +569,6 @@ const checks = [
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.005em;
     transition: none;
-  }
-
-  .spin {
-    left: calc(281 * var(--pt));
-    top: calc(435.5 * var(--pt));
-    width: calc(16 * var(--pt));
-    height: calc(16 * var(--pt));
-    background: var(--cap-transcript);
-    display: grid;
-    place-items: center;
-    transition: none;
-  }
-
-  .spin::before {
-    content: '';
-    width: calc(10 * var(--pt));
-    height: calc(10 * var(--pt));
-    border-radius: 50%;
-    border: calc(1.7 * var(--pt)) solid var(--cap-run);
-    border-right-color: transparent;
-    animation: turn 1s linear infinite;
-  }
-
-  @keyframes turn {
-    to {
-      transform: rotate(1turn);
-    }
   }
 
   /* Everything but the sidebar dims while the story points at the sidebar. */
@@ -668,7 +638,7 @@ const checks = [
   }
 
   .t4 {
-    top: 24.4cqw;
+    top: 26.9cqw;
     transition-delay: 0.24s;
   }
 
@@ -853,10 +823,10 @@ const checks = [
   }
 
   /* 4: the host switcher (a cutout: the drop shadow follows its shape), where the app opens it: its captured frame
-     (screen 56,503 pt) less the window's origin (80,70), arrow over This Mac. A fade only, at the window's scale. */
+     (screen 56,503 pt) less the window's origin (80,40), arrow over This Mac. A fade only, at the window's scale. */
   .hosts {
     left: calc(-24 * var(--pt));
-    top: calc(433 * var(--pt));
+    top: calc(463 * var(--pt));
     width: calc(266 * var(--pt));
     filter: drop-shadow(0 1.2cqw 1.8cqw rgba(8, 40, 42, 0.3));
   }

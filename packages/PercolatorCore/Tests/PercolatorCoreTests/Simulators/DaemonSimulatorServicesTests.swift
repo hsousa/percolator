@@ -78,7 +78,7 @@ private struct BootedB2Simctl: SimctlRunning {
     @Test func aToolKeepsICloudForItsCheckoutAndRemovingItTurnsItOffAgain() async throws {
         try await run { rig in
             let tools = await rig.tools()
-            let kept = try await tools.simulatorServices(set: ["icloud": true], unset: [])
+            let kept = try await tools.simulatorServices(set: ["icloud": true], unset: [], requires: [])
             // Written to the shared file, as a merge-friendly map.
             let file = rig.repo.appending(path: ".percolator.json")
             let text = try String(contentsOf: file, encoding: .utf8)
@@ -102,14 +102,14 @@ private struct BootedB2Simctl: SimctlRunning {
             #expect(listed.ownedBySession == true)
             #expect(listed.servicesOff == rig.b2?.servicesOff)
 
-            let back = try await tools.simulatorServices(set: [:], unset: ["icloud"])
+            let back = try await tools.simulatorServices(set: [:], unset: ["icloud"], requires: [])
             #expect(back.changed == ["icloud", "icloud.cloudkit", "icloud.drive", "icloud.keychain"])
             #expect(rig.b2?.servicesOff == SlotsSimServices.defaultOff)
             // Turned off again: never stopped live, it reboots once free.
             #expect(back.devices.first?.rebootPending == true)
             #expect(await rig.daemon.simulatorServices.reboots.isPending("B2"))
             // A plain read writes nothing.
-            let read = try await tools.simulatorServices(set: [:], unset: [])
+            let read = try await tools.simulatorServices(set: [:], unset: [], requires: [])
             #expect(read.written == nil && read.changed.isEmpty)
         }
     }
@@ -121,14 +121,48 @@ private struct BootedB2Simctl: SimctlRunning {
                 SimulatorServicesParams(sessionID: rig.session, set: ["icloud.typo": true]),
                 SimulatorServicesParams(sessionID: rig.session, unset: ["nope"]),
                 SimulatorServicesParams(sessionID: rig.session, set: ["icloud": true], unset: ["icloud"]),
+                // #1365: an unknown feature refuses the whole request, the write included.
+                SimulatorServicesParams(sessionID: rig.session, set: ["icloud": true], requires: ["push", "telepathy"]),
+                SimulatorServicesParams(sessionID: rig.session, requires: ["connectivity.push"]),
             ] {
                 guard case .failure(let error) = try await rig.client.request(.simulatorServices(params)) else {
                     Issue.record("accepted \(params)")
                     continue
                 }
                 #expect(error.code == .invalidRequest)
+                if params.requires != nil {
+                    #expect(error.message.contains("isn't an app feature") && error.message.contains("universal-links"), "\(error.message)")
+                }
             }
             #expect(!FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    /// #1365: `requires` checks app features against the checkout's set: yes, or no plus the ids to keep; the answer
+    /// reflects a write in the same request; without it every known feature is listed.
+    @Test func requiredFeaturesSayWhatToKeep() async throws {
+        try await run { rig in
+            func ask(_ params: SimulatorServicesParams) async throws -> SimulatorServicesState {
+                guard case .simulatorServices(let state) = try await rig.client.request(.simulatorServices(params)) else {
+                    throw ProtocolError(code: .internalError, message: "no services answer")
+                }
+                return state
+            }
+            func summary(_ state: SimulatorServicesState) -> [String] {
+                (state.features ?? []).map { "\($0.id) \($0.supported) \($0.keep.joined(separator: ","))" }
+            }
+            let read = try await ask(SimulatorServicesParams(sessionID: rig.session, requires: ["push", "storekit", "universal-links", "push"]))
+            #expect(summary(read) == ["push false connectivity.push", "storekit true ", "universal-links true "])
+            #expect(read.features?.first?.name == SlotsSimServices.feature("push")?.name)
+            #expect(read.written == nil)
+
+            let kept = try await ask(SimulatorServicesParams(sessionID: rig.session, set: ["connectivity.push": true], requires: ["push"]))
+            #expect(summary(kept) == ["push true "])
+            #expect(kept.written != nil)
+
+            let all = try await ask(SimulatorServicesParams(sessionID: rig.session))
+            #expect(all.features?.map(\.id) == SlotsSimServices.featureIDs)
+            #expect(all.features?.first { $0.id == "cloudkit" }?.keep == ["icloud.cloudkit"])
         }
     }
 

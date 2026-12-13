@@ -108,7 +108,7 @@ public protocol ToolContext: Sendable {
     func keepSimulator(udid: String?, minutes: Int?) async throws -> SimulatorKept
     /// This session's checkout's slimmed simulator services, after writing `set`/`unset` into its `.percolator.json`
     /// (`simulator.services`).
-    func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState
+    func simulatorServices(set: [String: Bool], unset: [String], requires: [String]) async throws -> SimulatorServicesState
     func simulatorUITree(udid: String) async throws -> SimulatorUITree
     func simulatorControl(udid: String, setting: SimulatorSetting, value: String) async throws
     func simulatorApp(udid: String, action: SimulatorAppAction, value: String) async throws

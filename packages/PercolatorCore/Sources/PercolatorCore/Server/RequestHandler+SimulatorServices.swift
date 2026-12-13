@@ -13,7 +13,8 @@ extension RequestHandler {
             throw ProtocolError(code: .notFound, message: "No such session")
         }
         let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
-        return try await simulatorServicesState(worktree: worktree, project: project, set: params.set ?? [:], unset: params.unset ?? [])
+        return try await simulatorServicesState(
+            worktree: worktree, project: project, set: params.set ?? [:], unset: params.unset ?? [], requires: params.requires ?? [])
     }
 
     func projectSimulatorServicesState(_ params: ProjectSimulatorServicesParams) async throws -> SimulatorServicesState {
@@ -22,10 +23,11 @@ extension RequestHandler {
     }
 
     private func simulatorServicesState(
-        worktree: String, project: Project, set: [String: Bool], unset: [String]
+        worktree: String, project: Project, set: [String: Bool], unset: [String], requires: [String] = []
     ) async throws -> SimulatorServicesState {
         guard let simulatorServices else { throw ProtocolError(code: .simulatorUnavailable, message: "Simulators aren't available") }
         try Self.validateServiceChange(set: set, unset: unset)
+        try Self.validateFeatures(requires)
         let root = URL(fileURLWithPath: worktree, isDirectory: true)
         let loader = manager.configs.loader
         let layersRoot = project.isGitRepository ? root : nil
@@ -59,7 +61,27 @@ extension RequestHandler {
                     udid: $0.udid, name: $0.name, booted: $0.booted, rebootPending: $0.rebootPending, started: $0.started,
                     startsAtNextBoot: $0.startsAtNextBoot)
             },
-            changed: SimulatorServiceSettings.changed(from: before.off, to: off), written: written)
+            changed: SimulatorServiceSettings.changed(from: before.off, to: off), written: written,
+            features: Self.features(requires, off: off))
+    }
+
+    /// Known app feature ids only (#1365).
+    static func validateFeatures(_ requires: [String]) throws(ProtocolError) {
+        if let unknown = requires.first(where: { SlotsSimServices.feature($0) == nil }) {
+            throw ProtocolError(
+                code: .invalidRequest,
+                message: "\(unknown) isn't an app feature (\(SlotsSimServices.featureIDs.joined(separator: ", ")))")
+        }
+    }
+
+    /// `requires` (each once, in its order), else every known feature, checked against `off` (#1365).
+    static func features(_ requires: [String], off: [String]) -> [SimulatorServicesState.Feature] {
+        var seen: Set<String> = []
+        let ids = requires.isEmpty ? SlotsSimServices.featureIDs : requires.filter { seen.insert($0).inserted }
+        return ids.compactMap(SlotsSimServices.feature).map { feature in
+            let keep = SlotsSimServices.missing(feature, off: off)
+            return SimulatorServicesState.Feature(id: feature.id, name: feature.name, supported: keep.isEmpty, keep: keep)
+        }
     }
 
     /// Known ids only, none both set and unset.

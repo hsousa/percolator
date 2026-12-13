@@ -86,7 +86,13 @@ enum RemoteNames {
             var suggestion = suggestion
             suggestion.entitlement = DeviceName.cleaned(suggestion.entitlement)
             suggestion.file = DeviceName.cleaned(suggestion.file)
+            suggestion.feature = suggestion.feature.map(DeviceName.cleaned)
             return suggestion
+        }
+        state.features = state.features?.map { feature in
+            var feature = feature
+            feature.name = DeviceName.cleaned(feature.name)
+            return feature
         }
         return state
     }

@@ -27,7 +27,7 @@ import Testing
         let harness = MCPHarness(context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let tool = try #require(tools.first { $0["name"] == .string("simulator_services") })
-        for name in ["keep", "off", "default"] {
+        for name in ["keep", "off", "default", "requires"] {
             #expect(tool["inputSchema"]?["properties"]?[name]?["type"] == .string("array"))
         }
         #expect(tool["inputSchema"]?["required"] == nil)
@@ -104,6 +104,50 @@ import Testing
         await harness.finish()
     }
 
+    /// #1365: `requires` sends the feature ids; the answer leads with yes, or no plus the ids to keep, before the list.
+    @Test func requiresAnswersPerFeatureFirst() async {
+        let context = FakeToolContext()
+        var state = Self.state
+        state.written = nil
+        state.changed = []
+        state.features = [
+            .init(id: "push", name: "Remote notifications", supported: false, keep: ["connectivity.push"]),
+            .init(id: "storekit", name: "In-app purchases", supported: true),
+        ]
+        state.suggestions = [.init(id: "connectivity.push", entitlement: "aps-environment", file: "App.entitlements", feature: "push")]
+        await context.setServicesState(state)
+        let harness = MCPHarness(context: context)
+        let result = await harness.callTool(id: 1, "simulator_services", arguments: #"{"requires": ["push", "storekit"]}"#)
+        #expect(result.isError == false)
+        #expect(await context.simulatorCalls == [.services([:], [], ["push", "storekit"])])
+        let lines = (result.text ?? "").split(separator: "\n").map(String.init)
+        #expect(Array(lines.prefix(3)) == [
+            "App features on this session's own simulators:",
+            "push: no (Remote notifications): pass keep [connectivity.push]",
+            "storekit: yes (In-app purchases)",
+        ])
+        #expect(lines.contains("  connectivity.push (feature push): aps-environment in App.entitlements"))
+        await harness.finish()
+    }
+
+    /// #1365: a plain list names the feature ids `requires` takes; an older daemon (no features) adds nothing.
+    @Test func aPlainListNamesTheFeatureIDs() {
+        var state = Self.state
+        state.features = [
+            .init(id: "push", name: "Remote notifications", supported: false, keep: ["connectivity.push"]),
+            .init(id: "storekit", name: "In-app purchases", supported: true),
+        ]
+        let text = SimulatorFormat.services(state)
+        #expect(text.contains("\nApp features to check with requires: push (no), storekit (yes).\n"))
+        #expect(!SimulatorFormat.services(Self.state).contains("App features"))
+    }
+
+    /// #1365: `requires` answered by a daemon too old to check features says so first, never silence.
+    @Test func anOlderDaemonSaysItCantCheckFeatures() {
+        let lines = SimulatorFormat.services(Self.state, checked: true).split(separator: "\n").map(String.init)
+        #expect(lines.first == "This Percolator can't check app features yet: update it, or read the services below.")
+    }
+
     @Test func noDeviceSaysTheNextOneGetsIt() async {
         let context = FakeToolContext()
         await context.setServicesState(SimulatorServicesState(services: [], changed: [], written: "/w/.percolator.json"))
@@ -118,6 +162,8 @@ import Testing
         #"{"keep": "icloud"}"#, #"{"keep": [1]}"#, #"{"keep": ["iCloud"]}"#, #"{"keep": [""]}"#, #"{"off": ["a b"]}"#,
         #"{"keep": ["icloud"], "off": ["icloud"]}"#, #"{"default": ["siri", "siri"]}"#, #"{"other": []}"#,
         #"{"keep": ["icloud\n"]}"#,
+        #"{"requires": "push"}"#, #"{"requires": ["Push"]}"#, #"{"requires": ["connectivity.push"]}"#, #"{"requires": [""]}"#,
+        #"{"requires": ["push", "push"]}"#,
     ])
     func badArgumentsAreToolErrorsAndNothingIsSent(arguments: String) async {
         let context = FakeToolContext()

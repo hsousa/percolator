@@ -30,17 +30,35 @@ import Testing
         try write(try plist(["com.apple.developer.family-controls": true, "com.apple.developer.siri": false]), "Widget/Widget.entitlements", in: temp.url)
 
         let found = SimulatorEntitlementScan.suggestions(checkout: temp.url, off: SlotsSimServices.defaultOff)
-        #expect(found.map { "\($0.file) \($0.id) \($0.entitlement)" } == [
-            "App/App.entitlements icloud com.apple.developer.icloud-services",
-            "App/App.entitlements health com.apple.developer.healthkit",
-            "App/App.entitlements health.home com.apple.developer.homekit",
-            "App/App.entitlements connectivity.carplay com.apple.developer.carplay-audio",
-            "Widget/Widget.entitlements family.screentime com.apple.developer.family-controls",
+        // #1365: through the feature table, in its order, naming the feature; CloudKit needs its subgroup, not all of iCloud.
+        #expect(found.map { "\($0.file) \($0.id) \($0.entitlement) \($0.feature ?? "-")" } == [
+            "App/App.entitlements health com.apple.developer.healthkit healthkit",
+            "App/App.entitlements health.home com.apple.developer.homekit homekit",
+            "App/App.entitlements icloud.cloudkit com.apple.developer.icloud-services cloudkit",
+            "App/App.entitlements connectivity.carplay com.apple.developer.carplay-audio -",
+            "Widget/Widget.entitlements family.screentime com.apple.developer.family-controls screentime",
         ])
     }
 
-    /// #1364: push, Wallet and App Clip entitlements suggest the subgroups that joined the defaults.
-    @Test func pushWalletAndAppClipEntitlementsSuggestTheirSubgroups() throws {
+    /// #1365: every entitlement the feature table lists suggests that feature's services, and nothing else does.
+    @Test func everyFeatureEntitlementSuggestsItsServices() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        for feature in SlotsSimServices.features where !feature.entitlements.isEmpty {
+            for key in feature.entitlements {
+                let name = key.hasSuffix("-") ? key + "x" : key
+                try write(try plist([name: true]), "\(feature.id)/\(name).entitlements", in: temp.url)
+                let found = SimulatorEntitlementScan.suggestions(checkout: temp.url.appending(path: feature.id), off: SlotsSimServices.ids)
+                #expect(found.map(\.id) == feature.services, "\(key)")
+                #expect(found.allSatisfy { $0.feature == feature.id && $0.entitlement == name }, "\(key)")
+                try FileManager.default.removeItem(at: temp.url.appending(path: feature.id))
+            }
+        }
+    }
+
+    /// #1364: push and Wallet entitlements suggest the subgroups that joined the defaults; App Clips isn't a verified feature
+    /// (#1365) but its entitlement still suggests its subgroup, naming no feature.
+    @Test func pushAndWalletEntitlementsSuggestTheirSubgroups() throws {
         let temp = try TempDir()
         defer { temp.remove() }
         try write(try plist([
@@ -51,10 +69,10 @@ import Testing
         try write(try plist(["com.apple.developer.on-demand-install-capable": true]), "Clip/Clip.entitlements", in: temp.url)
 
         let found = SimulatorEntitlementScan.suggestions(checkout: temp.url, off: SlotsSimServices.defaultOff)
-        #expect(found.map { "\($0.file) \($0.id) \($0.entitlement)" } == [
-            "App/App.entitlements connectivity.push aps-environment",
-            "App/App.entitlements apps.wallet com.apple.developer.in-app-payments",
-            "Clip/Clip.entitlements apps.clips com.apple.developer.on-demand-install-capable",
+        #expect(found.map { "\($0.file) \($0.id) \($0.entitlement) \($0.feature ?? "-")" } == [
+            "App/App.entitlements connectivity.push aps-environment push",
+            "App/App.entitlements apps.wallet com.apple.developer.in-app-payments wallet",
+            "Clip/Clip.entitlements apps.clips com.apple.developer.on-demand-install-capable -",
         ])
     }
 

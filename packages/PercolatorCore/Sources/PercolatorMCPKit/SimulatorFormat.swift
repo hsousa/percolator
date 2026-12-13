@@ -42,10 +42,23 @@ enum SimulatorFormat {
         return " slimmed (\(count) group\(count == 1 ? "" : "s") off)"
     }
 
-    /// `simulator_services`' answer: one line per service (`<id> on|off (<layer>) <name>: <effect>`), then suggestions,
-    /// what changed and when it applies.
-    static func services(_ state: SimulatorServicesState) -> String {
-        var lines = ["Simulator services of this session's own simulators (off = not running on its private simulators):"]
+    /// `simulator_services`' answer: with `checked` (`requires` given, #1365) first one line per feature (`<id>: yes|no
+    /// (<name>)[: pass keep [ids]]`); then one line per service (`<id> on|off (<layer>) <name>: <effect>`), the feature
+    /// ids `requires` takes, suggestions, what changed and when it applies.
+    static func services(_ state: SimulatorServicesState, checked: Bool = false) -> String {
+        var lines: [String] = []
+        if checked, let features = state.features {
+            lines.append("App features on this session's own simulators:")
+            for feature in features {
+                let name = sanitized(feature.name, max: maxLabelLength)
+                lines.append(feature.supported
+                    ? "\(feature.id): yes (\(name))"
+                    : "\(feature.id): no (\(name)): pass keep [\(feature.keep.joined(separator: ", "))]")
+            }
+        } else if checked {
+            lines.append("This Percolator can't check app features yet: update it, or read the services below.")
+        }
+        lines.append("Simulator services of this session's own simulators (off = not running on its private simulators):")
         for service in state.services {
             var line = "\(service.id) \(service.running ? "on" : "off") (\(sourceName(service.source))) \(service.name): \(service.effect)"
             if let memory = service.memoryMB { line += " Off saves about \(memory) MB." }
@@ -54,10 +67,15 @@ enum SimulatorFormat {
             }
             lines.append(line)
         }
+        if !checked, let features = state.features, !features.isEmpty {
+            let list = features.map { "\($0.id) (\($0.supported ? "yes" : "no"))" }.joined(separator: ", ")
+            lines.append("App features to check with requires: \(list).")
+        }
         if !state.suggestions.isEmpty {
             lines.append("The checkout's entitlements suggest keeping (suggestions only; pass them to keep):")
             for suggestion in state.suggestions {
-                lines.append("  \(suggestion.id): \(suggestion.entitlement) in \(sanitized(suggestion.file, max: 200))")
+                let feature = suggestion.feature.map { " (feature \(sanitized($0, max: maxRoleLength)))" } ?? ""
+                lines.append("  \(suggestion.id)\(feature): \(suggestion.entitlement) in \(sanitized(suggestion.file, max: 200))")
             }
         }
         if let written = state.written {

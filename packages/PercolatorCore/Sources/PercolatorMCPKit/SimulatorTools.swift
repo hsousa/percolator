@@ -514,15 +514,28 @@ public enum SimulatorTools {
             ids: keep = keep running, off = turn off, default = back to the built-in default; they are written to the \
             checkout's shared .percolator.json (simulators.services; commit it to share it). The answer says what changed \
             and when it applies: a shut-down simulator at its next boot; on a booted one, services turned on start right away \
-            (any that can't start, and services turned off, wait for a reboot as soon as nothing uses it).
+            (any that can't start, and services turned off, wait for a reboot as soon as nothing uses it). To check what an \
+            app needs without knowing service ids, pass requires with app feature ids (push, storekit, cloudkit, healthkit, \
+            universal-links, ...; the plain list names them all): the answer says yes per feature, or no plus the service \
+            ids to pass to keep. It never changes anything by itself.
             """,
         inputSchema: schema([
             "keep": serviceIDsProperty("Service ids to keep running (such as icloud or icloud.cloudkit)."),
             "off": serviceIDsProperty("Service ids to turn off."),
             "default": serviceIDsProperty("Service ids to set back to the built-in default (removed from .percolator.json)."),
+            "requires": serviceIDsProperty("App feature ids to check (such as push or universal-links): yes, or the ids to keep."),
         ])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["keep", "off", "default"])
+        let args = try Arguments(arguments, allowed: ["keep", "off", "default", "requires"])
+        let requires = try args.optionalStrings("requires") ?? []
+        var named: Set<String> = []
+        for id in requires {
+            guard !id.isEmpty, id.utf8.count <= maxServiceIDLength,
+                  id.utf8.allSatisfy({ (0x61...0x7A).contains($0) || $0 == UInt8(ascii: "-") }) else {
+                throw ToolError("requires must list app feature ids, such as push or universal-links")
+            }
+            guard named.insert(id).inserted else { throw ToolError("\(id) is named twice: pass each feature id once") }
+        }
         var seen: Set<String> = []
         func ids(_ name: String) throws -> [String] {
             let list = try args.optionalStrings(name) ?? []
@@ -539,7 +552,8 @@ public enum SimulatorTools {
         for id in try ids("keep") { set[id] = true }
         for id in try ids("off") { set[id] = false }
         let unset = try ids("default")
-        return ToolResult(text: SimulatorFormat.services(try await context.simulatorServices(set: set, unset: unset)))
+        let state = try await context.simulatorServices(set: set, unset: unset, requires: requires)
+        return ToolResult(text: SimulatorFormat.services(state, checked: !requires.isEmpty))
     }
 
     static let maxServiceIDLength = 64

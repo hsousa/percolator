@@ -56,6 +56,42 @@ import Testing
         #expect(older.started == nil && older.startsAtNextBoot == nil)
     }
 
+    /// 194 (#1365): `requires`, `features` and a suggestion's `feature`, golden; omitted when unset.
+    @Test func featuresGolden() throws {
+        let request = Request.simulatorServices(SimulatorServicesParams(sessionID: session, requires: ["push", "mapkit"]))
+        #expect(try json(.request(id: 9, request))
+            == #"{"id":9,"method":"simulator.services","params":{"requires":["push","mapkit"],"sessionID":"h:s"},"type":"req"}"#)
+        #expect(try roundTrip(.request(id: 9, request)) == .request(id: 9, request))
+        let state = SimulatorServicesState(
+            services: [],
+            suggestions: [SimulatorServicesState.Suggestion(id: "connectivity.push", entitlement: "aps-environment", file: "A.entitlements", feature: "push")],
+            features: [
+                SimulatorServicesState.Feature(id: "push", name: "Push", supported: false, keep: ["connectivity.push"]),
+                SimulatorServicesState.Feature(id: "mapkit", name: "MapKit", supported: true),
+            ])
+        let expected = #"{"changed":[],"devices":[],"features":[{"id":"push","keep":["connectivity.push"],"name":"Push","supported":false},"#
+            + #"{"id":"mapkit","keep":[],"name":"MapKit","supported":true}],"services":[],"#
+            + #""suggestions":[{"entitlement":"aps-environment","feature":"push","file":"A.entitlements","id":"connectivity.push"}]}"#
+        let raw = String(decoding: try PercolatorJSON.encoder().encode(state), as: UTF8.self)
+        #expect(raw == expected)
+        #expect(try PercolatorJSON.decoder().decode(SimulatorServicesState.self, from: Data(raw.utf8)) == state)
+        let older = try PercolatorJSON.decoder().decode(
+            SimulatorServicesState.self, from: Data(#"{"changed":[],"devices":[],"services":[],"suggestions":[{"entitlement":"e","file":"f","id":"i"}]}"#.utf8))
+        #expect(older.features == nil && older.suggestions.first?.feature == nil)
+    }
+
+    /// Lossy: a bad feature entry is dropped, a non-list `features` reads nil, bad `keep` entries are dropped; the answer
+    /// always decodes.
+    @Test func featuresDecodeLossily() throws {
+        let base = #""changed":[],"devices":[],"services":[],"suggestions":[{"entitlement":"e","feature":7,"file":"f","id":"i"}]"#
+        let raw = #"{"# + base + #","features":[{"id":"a","name":"A","supported":false,"keep":["x",1,"y"]},{"id":"b"},5]}"#
+        let state = try PercolatorJSON.decoder().decode(SimulatorServicesState.self, from: Data(raw.utf8))
+        #expect(state.features == [SimulatorServicesState.Feature(id: "a", name: "A", supported: false, keep: ["x", "y"])])
+        #expect(state.suggestions.first?.feature == nil)
+        let notList = try PercolatorJSON.decoder().decode(SimulatorServicesState.self, from: Data((#"{"# + base + #","features":"x"}"#).utf8))
+        #expect(notList.features == nil)
+    }
+
     /// Lossy: a non-list reads nil, bad entries are dropped; the device always decodes.
     @Test func deviceLiveStartDecodesLossily() throws {
         let raw = #"{"booted":true,"name":"n","rebootPending":false,"udid":"U","started":["a",5,null,"b"],"startsAtNextBoot":"x"}"#

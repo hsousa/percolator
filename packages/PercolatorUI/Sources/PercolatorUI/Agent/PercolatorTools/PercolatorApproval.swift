@@ -236,7 +236,8 @@ struct PercolatorApproval {
         case .simulatorServices:
             [Field("keep", String(localized: "Keep running", bundle: #bundle), .strings),
              Field("off", String(localized: "Turn off", bundle: #bundle), .strings),
-             Field("default", String(localized: "Back to default", bundle: #bundle), .strings)]
+             Field("default", String(localized: "Back to default", bundle: #bundle), .strings),
+             Field("requires", String(localized: "Check app features", bundle: #bundle), .strings)]
         case .workspaceOpen:
             [Field("kind", String(localized: "Kind", bundle: #bundle)), path, region,
              Field("preset", String(localized: "Preset", bundle: #bundle)), reveal]

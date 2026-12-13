@@ -76,26 +76,14 @@ struct SimulatorServiceSettings: Sendable, Equatable {
 /// What a checkout's entitlements say it uses (#1322): suggestions only, never a change. Scans `*.entitlements` under the
 /// checkout (no hidden folders, build output or dependencies; bounded depth, count and size).
 enum SimulatorEntitlementScan {
-    /// Entitlement key (or key prefix ending in `-`) -> the service id it needs.
-    static let needs: [(key: String, id: String)] = [
-        ("com.apple.developer.icloud-services", "icloud"),
-        ("com.apple.developer.icloud-container-identifiers", "icloud"),
-        ("com.apple.developer.ubiquity-kvstore-identifier", "icloud"),
-        ("com.apple.developer.ubiquity-container-identifiers", "icloud"),
-        ("com.apple.developer.healthkit", "health"),
-        ("com.apple.developer.sensorkit.reader.allow", "health"),
-        ("com.apple.developer.homekit", "health.home"),
-        ("com.apple.developer.family-controls", "family.screentime"),
-        ("com.apple.developer.siri", "siri"),
-        ("com.apple.developer.game-center", "apps.gamecenter"),
-        ("com.apple.developer.weatherkit", "apps"),
-        ("com.apple.developer.carplay-", "connectivity.carplay"),
-        ("com.apple.developer.contacts.notes", "pim.contacts"),
-        ("com.apple.developer.foundation-model-adapter", "siri.models"),
-        ("aps-environment", "connectivity.push"),
-        ("com.apple.developer.in-app-payments", "apps.wallet"),
-        ("com.apple.developer.pass-type-identifiers", "apps.wallet"),
-        ("com.apple.developer.on-demand-install-capable", "apps.clips"),
+    /// Entitlement key (or key prefix ending in `-`) -> the service id it needs and the app feature it stands for, from the
+    /// feature table (#1365): one map for both. Then entitlements of features never checked on a slimmed device: they still
+    /// suggest their subgroup, naming no feature.
+    static let needs: [(key: String, id: String, feature: String?)] = SlotsSimServices.features.flatMap { feature in
+        feature.entitlements.flatMap { key in feature.services.map { (key: key, id: $0, feature: Optional(feature.id)) } }
+    } + [
+        (key: "com.apple.developer.carplay-", id: "connectivity.carplay", feature: nil),
+        (key: "com.apple.developer.on-demand-install-capable", id: "apps.clips", feature: nil),
     ]
 
     static let skippedFolders: Set<String> = ["DerivedData", "build", "Build", "node_modules", "Pods", "Carthage"]
@@ -111,11 +99,11 @@ enum SimulatorEntitlementScan {
             guard let keys = entitlementKeys(file) else { continue }
             let relative = String(file.path.dropFirst(checkout.path.count).drop { $0 == "/" })
             var seen: Set<String> = []
-            for (key, id) in needs where off.contains(id) && !seen.contains(id) {
+            for (key, id, feature) in needs where off.contains(id) && !seen.contains(id) {
                 let hit = key.hasSuffix("-") ? keys.first { $0.hasPrefix(key) } : keys.contains(key) ? key : nil
                 guard let hit else { continue }
                 seen.insert(id)
-                found.append(SimulatorServicesState.Suggestion(id: id, entitlement: hit, file: relative))
+                found.append(SimulatorServicesState.Suggestion(id: id, entitlement: hit, file: relative, feature: feature))
             }
         }
         return found

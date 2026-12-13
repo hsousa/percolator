@@ -194,8 +194,9 @@ extension ToolSummary {
             return String(localized: "Kept simulator booted", bundle: #bundle)
         case .simulatorServices:
             let changes = ["keep", "off", "default"].contains { arguments.input[$0]?.arrayValue?.isEmpty == false }
-            return changes
-                ? String(localized: "Changed simulator services", bundle: #bundle) : String(localized: "Listed simulator services", bundle: #bundle)
+            if changes { return String(localized: "Changed simulator services", bundle: #bundle) }
+            return arguments.input["requires"]?.arrayValue?.isEmpty == false
+                ? String(localized: "Checked simulator app features", bundle: #bundle) : String(localized: "Listed simulator services", bundle: #bundle)
         default: return tool.rawValue
         }
     }

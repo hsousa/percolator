@@ -690,9 +690,10 @@ public actor DaemonSession: ToolContext {
     }
 
     /// A read resends; a change doesn't (it writes a file): a lost answer says so.
-    public func simulatorServices(set: [String: Bool], unset: [String]) async throws -> SimulatorServicesState {
+    public func simulatorServices(set: [String: Bool], unset: [String], requires: [String]) async throws -> SimulatorServicesState {
         let changes = !set.isEmpty || !unset.isEmpty
-        let params = SimulatorServicesParams(sessionID: sessionID, set: set.isEmpty ? nil : set, unset: unset.isEmpty ? nil : unset)
+        let params = SimulatorServicesParams(
+            sessionID: sessionID, set: set.isEmpty ? nil : set, unset: unset.isEmpty ? nil : unset, requires: requires.isEmpty ? nil : requires)
         let response = try await send(.simulatorServices(params), resend: !changes, what: "simulator_services")
         guard case .simulatorServices(let state) = response else { throw Self.unexpected(response) }
         return state

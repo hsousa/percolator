@@ -193,8 +193,9 @@ import PercolatorProtocol
         let service = SimulatorServicesState.Service(id: "siri", name: Self.hostile, effect: Self.hostile, running: true, source: .builtIn)
         let state = SimulatorServicesState(
             services: [service],
-            suggestions: [SimulatorServicesState.Suggestion(id: "siri", entitlement: Self.hostile, file: Self.hostile)],
-            devices: [SimulatorServicesState.Device(udid: "U", name: Self.hostile, booted: true, rebootPending: false)])
+            suggestions: [SimulatorServicesState.Suggestion(id: "siri", entitlement: Self.hostile, file: Self.hostile, feature: Self.hostile)],
+            devices: [SimulatorServicesState.Device(udid: "U", name: Self.hostile, booted: true, rebootPending: false)],
+            features: [SimulatorServicesState.Feature(id: "siri", name: Self.hostile, supported: true)])
         guard case .simulatorServices(let clean) = RemoteNames.clean(.simulatorServices(state)) else {
             Issue.record("not a services answer")
             return
@@ -202,6 +203,7 @@ import PercolatorProtocol
         #expect(clean.services.map(\.name) == ["Evil"] && clean.services.map(\.effect) == ["Evil"])
         #expect(clean.devices.map(\.name) == ["Evil"])
         #expect(clean.suggestions.map(\.file) == ["Evil"] && clean.suggestions.map(\.entitlement) == ["Evil"])
+        #expect(clean.suggestions.map(\.feature) == ["Evil"] && clean.features?.map(\.name) == ["Evil"])
         let settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, simulatorServices: [service])
         #expect(RemoteNames.clean(settings).simulatorServices?.map(\.name) == ["Evil"])
     }

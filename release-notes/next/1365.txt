@@ -1,0 +1,1 @@
+NEW: Agents can ask simulator_services whether a project's simulators support an app feature (push, StoreKit, CloudKit, HealthKit, universal links, ...) and get yes, or the service to keep on. (#1365)

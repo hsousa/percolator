@@ -1,0 +1,177 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorMCPKit
+@testable import PercolatorCore
+
+/// `project_settings` (#1382) over `FakeToolContext`: arguments into changes, and the text the agent reads.
+@Suite(.timeLimit(.minutes(1))) struct ProjectToolsTests {
+    static let projectToolNames = ["project_settings"]
+
+    static func call(_ context: FakeToolContext, _ arguments: String = "{}") async -> (text: String?, isError: Bool?) {
+        let harness = MCPHarness(registry: .project(), context: context)
+        let result = await harness.callTool(id: 1, "project_settings", arguments: arguments)
+        await harness.finish()
+        return result
+    }
+
+    static func project(git: Bool = true, _ entries: [ProjectSettingKey: ProjectSettingEntry] = [:]) -> Project {
+        var project = Project(id: ProjectID(host: FakeToolContext.host, local: "p"), name: "snout", path: "/repo/snout", isGitRepository: git)
+        project.settings = ProjectSettings(entries: entries, sharedAvailable: git)
+        return project
+    }
+
+    @Test func theRegistryServesItWithAStrictSchema() async throws {
+        #expect(ToolRegistry.project().tools.map(\.name) == Self.projectToolNames)
+        let harness = MCPHarness(registry: .project(), context: FakeToolContext())
+        let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
+        let tool = try #require(tools.first)
+        #expect(tool["inputSchema"]?["additionalProperties"] == .bool(false))
+        #expect(tool["inputSchema"]?["properties"]?["scope"]?["enum"] == .array([.string("user"), .string("shared")]))
+        let description = tool["description"]?.stringValue ?? ""
+        #expect(description.contains("never runs until the person trusts it in the trust sheet"))
+        #expect(description.contains("agent.permissionMode is the person's"))
+        await harness.finish()
+    }
+
+    // MARK: Show
+
+    @Test func withoutArgumentsItReadsAndListsEveryKeyWithItsSource() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project([
+            .tint: ProjectSettingEntry(inherited: .string("#DC143C")),
+            .model: ProjectSettingEntry(user: .string("opus"), shared: .string("sonnet")),
+            .setupWait: ProjectSettingEntry(shared: .bool(true), inherited: .bool(false)),
+            .setupCopy: ProjectSettingEntry(user: .strings([".env", "a\"b"])),
+            .poolMaxFree: ProjectSettingEntry(inherited: .int(4)),
+            .icon: ProjectSettingEntry(shared: .icon(.symbol("leaf"))),
+        ]))
+        let result = await Self.call(context)
+        #expect(result.isError == false)
+        let text = result.text ?? ""
+        #expect(text.hasPrefix("Settings of snout (/repo/snout; user = .percolator.local.json, shared = .percolator.json"), "\(text)")
+        #expect(text.contains("\n- appearance.tint: \"#DC143C\" (global or built-in)"), "\(text)")
+        #expect(text.contains("\n- agent.model: \"opus\" (user); shared \"sonnet\" overridden"), "\(text)")
+        #expect(text.contains("\n- agent.effort: unset (the provider's default)"), "\(text)")
+        #expect(text.contains("\n- worktrees.setup.wait: true (shared)"), "\(text)")
+        #expect(text.contains("\n- worktrees.setup.copy: [\".env\", \"a\\\"b\"] (user)"), "\(text)")
+        #expect(text.contains("\n- worktrees.reuse.maxFree: 4 (global or built-in)"), "\(text)")
+        #expect(text.contains("\n- appearance.icon: {symbol: \"leaf\"} (shared)"), "\(text)")
+        #expect(text.contains("\n- worktrees.teardown.command: unset"), "\(text)")
+        #expect(!text.contains("Wrote") && !text.contains("Withheld"), "\(text)")
+        let calls = await context.projectSettingsCalls
+        #expect(calls.count == 1 && calls[0].changes.isEmpty && !calls[0].shared)
+    }
+
+    @Test func aNonGitProjectListsOnlyItsKeys() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project(git: false))
+        let text = await Self.call(context).text ?? ""
+        #expect(text.contains("not a git repository: user = this Mac's record"), "\(text)")
+        #expect(text.contains("- appearance.tint:") && !text.contains("worktrees."), "\(text)")
+    }
+
+    @Test func aCommandShowsItsLinesEscapedOnOneLine() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project([.setupCommand: ProjectSettingEntry(user: .string("npm ci\nmake\u{1B}[2J"))]))
+        let text = await Self.call(context).text ?? ""
+        #expect(text.contains("\n- worktrees.setup.command: \"npm ci\\nmake [2J\" (user)"), "\(text)")
+    }
+
+    // MARK: Set and unset
+
+    @Test func setAndUnsetBecomeChangesInTheUserScopeByDefault() async throws {
+        let context = FakeToolContext()
+        let result = await Self.call(context, #"""
+            {"set": {"worktrees.setup.command": "npm ci", "worktrees.setup.wait": true, "worktrees.reuse.maxFree": 3,
+             "worktrees.setup.copy": [".env"], "appearance.icon": {"image": "logo.png"}}, "unset": ["appearance.tint"]}
+            """#)
+        #expect(result.isError == false)
+        let call = try #require(await context.projectSettingsCalls.first)
+        #expect(!call.shared)
+        #expect(call.changes == [
+            .setupCommand: .set(.string("npm ci")), .setupWait: .set(.bool(true)), .poolMaxFree: .set(.int(3)),
+            .setupCopy: .set(.strings([".env"])), .icon: .set(.icon(.image("logo.png"))), .tint: .remove,
+        ])
+        let text = result.text ?? ""
+        #expect(text.hasPrefix(
+            "Wrote appearance.icon, appearance.tint, worktrees.reuse.maxFree, worktrees.setup.command, worktrees.setup.copy, worktrees.setup.wait to .percolator.local.json in /repo/snout."),
+            "\(text)")
+        #expect(!text.contains("Commit"), "\(text)")
+    }
+
+    @Test func theSharedScopeSaysToCommitTheFile() async throws {
+        let context = FakeToolContext()
+        let text = await Self.call(context, #"{"set": {"worktrees.setup.link": ["node_modules"]}, "scope": "shared"}"#).text ?? ""
+        #expect(try #require(await context.projectSettingsCalls.first).shared)
+        #expect(text.hasPrefix(
+            "Wrote worktrees.setup.link to .percolator.json in /repo/snout.\n/repo/snout now has an uncommitted .percolator.json change: "
+                + "it is the project folder, which may not be your checkout, so ask the person before committing there."), "\(text)")
+    }
+
+    @Test func aNullValueUnsets() async throws {
+        let context = FakeToolContext()
+        _ = await Self.call(context, #"{"set": {"agent.model": null, "agent.effort": "high"}}"#)
+        #expect(try #require(await context.projectSettingsCalls.first).changes == [.model: .remove, .effort: .set(.string("high"))])
+    }
+
+    @Test func aTrackedLocalFileIsSaidToBeShared() async {
+        let context = FakeToolContext()
+        var project = Self.project()
+        project.settings?.localFileTracked = true
+        await context.setProject(project)
+        let text = await Self.call(context, #"{"set": {"worktrees.setup.wait": true}}"#).text ?? ""
+        #expect(text.contains("\nGit tracks .percolator.local.json in this project, so this change will be committed and shared too."), "\(text)")
+        #expect(text.contains("user = .percolator.local.json (tracked by git), shared"), "\(text)")
+    }
+
+    @Test func aNonGitWriteNamesTheProjectRecord() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project(git: false))
+        let text = await Self.call(context, ##"{"set": {"appearance.tint": "#00FF00"}}"##).text ?? ""
+        #expect(text.hasPrefix("Wrote appearance.tint to this Mac's record of the project."), "\(text)")
+    }
+
+    @Test func withheldValuesAreNamedForThePerson() async {
+        let context = FakeToolContext()
+        await context.setProject(Self.project([
+            .setupCommand: ProjectSettingEntry(user: .string("make deps"), userApplied: false),
+            .teardownCommand: ProjectSettingEntry(shared: .string("make clean"), sharedApplied: false),
+        ]))
+        let text = await Self.call(context, #"{"set": {"worktrees.setup.command": "make deps"}}"#).text ?? ""
+        #expect(text.contains(
+            "\nWithheld until the person trusts them in the trust sheet (they don't run or apply yet): worktrees.setup.command, worktrees.teardown.command. Tell the person."),
+            "\(text)")
+        #expect(text.contains("\n- worktrees.setup.command: unset; user \"make deps\" withheld"), "\(text)")
+        #expect(text.contains("\n- worktrees.teardown.command: unset; shared \"make clean\" withheld"), "\(text)")
+    }
+
+    // MARK: Refusals (nothing sent)
+
+    @Test(arguments: [
+        (#"{"set": {"nope": 1}}"#, "nope isn't a project setting: project_settings without arguments lists them"),
+        (#"{"unset": ["nope"]}"#, "nope isn't a project setting: project_settings without arguments lists them"),
+        (#"{"set": {"worktrees.setup.wait": true}, "unset": ["worktrees.setup.wait"]}"#, "worktrees.setup.wait is both set and unset: name it once"),
+        (#"{"set": {"worktrees.reuse.maxFree": 1.5}}"#, "worktrees.reuse.maxFree takes a whole number"),
+        (#"{"set": {"worktrees.setup.copy": [1]}}"#, "worktrees.setup.copy takes a list of strings"),
+        (#"{"set": {"appearance.icon": {"symbol": "a", "image": "b"}}}"#, "appearance.icon: an icon is {\"symbol\": name} or {\"image\": repo path}"),
+        (#"{"set": {"appearance.tint": null}, "unset": ["appearance.tint"]}"#, "appearance.tint is both set and unset: name it once"),
+        (#"{"set": "x"}"#, "set must be an object"),
+        (#"{"scope": "team"}"#, "scope is user or shared"),
+        (#"{"other": 1}"#, "Unknown argument \"other\""),
+    ])
+    func badArgumentsAreRefusedBeforeAnythingIsSent(_ arguments: String, _ message: String) async {
+        let context = FakeToolContext()
+        let result = await Self.call(context, arguments)
+        #expect(result.isError == true)
+        #expect(result.text == message)
+        #expect(await context.projectSettingsCalls.isEmpty)
+    }
+
+    @Test func theDaemonsRefusalIsTheAnswer() async {
+        let context = FakeToolContext()
+        await context.fail(with: ProtocolError(code: .personRequired, message: "agent.permissionMode is the person's to change"))
+        let result = await Self.call(context, #"{"set": {"agent.permissionMode": "plan"}}"#)
+        #expect(result.isError == true && result.text == "agent.permissionMode is the person's to change")
+    }
+}

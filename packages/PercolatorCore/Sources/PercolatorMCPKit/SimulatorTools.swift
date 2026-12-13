@@ -813,6 +813,12 @@ struct Arguments {
         return bool
     }
 
+    func optionalObject(_ name: String) throws -> [String: JSONValue]? {
+        guard let value = values[name] else { return nil }
+        guard case .object(let object) = value else { throw ToolError("\(name) must be an object") }
+        return object
+    }
+
     func string(_ name: String) throws -> String {
         guard let string = try optionalString(name) else { throw ToolError("\(name) is required and must be a string") }
         return string

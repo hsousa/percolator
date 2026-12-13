@@ -59,6 +59,8 @@ struct PercolatorApproval {
             case sessions
             /// `simulator_run`'s steps: one line each, the action then every other key (#1368).
             case steps
+            /// `project_settings`' set (#1382): one line per config key and its value.
+            case settings
         }
 
         let key: String
@@ -84,6 +86,7 @@ struct PercolatorApproval {
                 } == true
             case .steps:
                 return value.arrayValue?.allSatisfy { $0.objectValue?["action"]?.stringValue != nil } == true
+            case .settings: return value.objectValue != nil
             }
         }
     }
@@ -104,6 +107,12 @@ struct PercolatorApproval {
                         .map { "\($0.key): \(shown($0.value))" }
                     let text = ([step["action"]?.stringValue ?? ""] + (rest.isEmpty ? [] : [rest.joined(separator: ", ")])).joined(separator: " — ")
                     return Line(depth: depth, label: String(localized: "Step \(index + 1)", bundle: #bundle), value: flat(text))
+                }
+            case .settings:
+                // A null value unsets the key (the tool reads it so).
+                return (value.objectValue ?? [:]).sorted { $0.key < $1.key }.map {
+                    Line(depth: depth, label: flat($0.key),
+                         value: $0.value == .null ? String(localized: "unset", bundle: #bundle) : flat(shown($0.value)))
                 }
             case .strings:
                 let joined = (value.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
@@ -278,6 +287,10 @@ struct PercolatorApproval {
              Field("conversation", String(localized: "Conversation", bundle: #bundle)),
              number("around", String(localized: "Around", bundle: #bundle)), number("before", String(localized: "Before", bundle: #bundle)),
              number("after", String(localized: "After", bundle: #bundle)), number("limit", String(localized: "Limit", bundle: #bundle))]
+        case .projectSettings:
+            [Field("set", String(localized: "Set", bundle: #bundle), .settings),
+             Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
+             Field("scope", String(localized: "Scope", bundle: #bundle))]
         case .editorSelect:
             [path, number("line", String(localized: "Line", bundle: #bundle)), number("column", String(localized: "Column", bundle: #bundle)),
              number("end_line", String(localized: "End line", bundle: #bundle)), number("end_column", String(localized: "End column", bundle: #bundle))]
@@ -340,6 +353,7 @@ struct PercolatorApproval {
         case .historySearch: (String(localized: "Search history", bundle: #bundle), String(localized: "Allow this Mac's conversation history to be searched?", bundle: #bundle))
         case .historyRead: (String(localized: "Read history", bundle: #bundle), String(localized: "Allow a stored conversation to be read?", bundle: #bundle))
         case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
+        case .projectSettings: (String(localized: "Change project settings", bundle: #bundle), String(localized: "Allow the project's settings to change?", bundle: #bundle))
         case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))
         }
     }

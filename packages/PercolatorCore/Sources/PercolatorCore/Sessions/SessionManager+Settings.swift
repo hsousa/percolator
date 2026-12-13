@@ -14,8 +14,9 @@ extension SessionManager {
     /// (`.percolator.json`, a tracked local file) re-pins the trust hash only when that gate was honoured before and
     /// nothing else gated changed (`repinAllowed`); writing one (or flushing a mode) into an untracked local file re-pins
     /// `trustedLocalHash` the same way (`localRepinAllowed`, #517).
-    /// Publishes at most one `project.upserted`, carrying the final settings.
-    public func updateProjectSetting(_ params: UpdateProjectSettingParams) async throws -> Project {
+    /// Publishes at most one `project.upserted`, carrying the final settings. `approvesTrust` false (an agent's write,
+    /// #1382): no pin follows, so a gated value it wrote stays withheld until the person trusts it.
+    public func updateProjectSetting(_ params: UpdateProjectSettingParams, approvesTrust: Bool = true) async throws -> Project {
         guard let before = await store.project(params.projectID) else {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
@@ -50,7 +51,7 @@ extension SessionManager {
         if user != nil, before.isGitRepository, snapshot.localTracked { gatedFiles.insert(ConfigLoader.localFileName) }
         // A value some layer holds unapproved (a scope move of a withheld command) is never approved by writing it again.
         let copiesWithheld = Self.copiesWithheld(user: user, shared: shared, entry: before.settings?[params.key])
-        if params.key.isTrustGated, !copiesWithheld, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
+        if approvesTrust, params.key.isTrustGated, !copiesWithheld, !gatedFiles.isEmpty, snapshot.trust.shared.honoured {
             let after = await configs.layers(for: before).trust.shared
             if Self.repinAllowed(before: snapshot.trust.shared.items, after: after.items, writtenFiles: gatedFiles, key: params.key) {
                 let hash = after.hash
@@ -58,7 +59,7 @@ extension SessionManager {
             }
         }
         // An untracked local file the daemon wrote a mode into: its own pin follows when nothing else changed (#517).
-        if user != nil, !writes.gated.isEmpty, !copiesWithheld, let repin = await localRepin(before, before: snapshot, wrote: writes.gated) {
+        if approvesTrust, user != nil, !writes.gated.isEmpty, !copiesWithheld, let repin = await localRepin(before, before: snapshot, wrote: writes.gated) {
             mutation = Self.combine(mutation, repin)
         }
         // One `project.upserted` with the stored changes and the settings computed for them.
@@ -79,6 +80,69 @@ extension SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         return stored
+    }
+
+    /// `project.settings` (#1382): an agent's read, or write of `changes` into one layer (User, or Shared when `shared`), of
+    /// the project `session` belongs to. Every change is validated before any is written; then each key goes through
+    /// `updateProjectSetting` in key order. A gated key's set never approves a trust gate (an agent can't approve its own
+    /// command); removing one may repin (it only narrows what runs). `agent.permissionMode` is refused here: the person's
+    /// (`RequestHandler` checks the agent's own mode first).
+    func agentProjectSettings(session: SessionID, changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project {
+        guard let caller = await store.session(session), let project = await store.project(caller.projectID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(session)")
+        }
+        guard !changes.isEmpty else { return project }
+        if changes[.permissionMode] != nil {
+            throw ProtocolError(
+                code: .personRequired,
+                message: "\(ProjectSettingKey.permissionMode.rawValue) is the person's to change: ask them to set it in the project's Settings")
+        }
+        if shared, !project.isGitRepository {
+            throw ProtocolError(code: .invalidRequest, message: "\(project.name) isn't a git repository, so it has no shared settings")
+        }
+        var validatedChanges: [(ProjectSettingKey, SettingChange)] = []
+        for key in changes.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            if !project.isGitRepository, let reason = Self.gitOnlyRefusal(key, project: project.name) {
+                throw ProtocolError(code: .invalidRequest, message: reason)
+            }
+            guard let change = try await validated(changes[key], key: key, project: project) else { continue }
+            validatedChanges.append((key, change))
+        }
+        let snapshot = await configs.layers(for: project)
+        for (key, change) in validatedChanges {
+            if let reason = Self.agentGatedRefusal(key, change, shared: shared, project: project, snapshot: snapshot) {
+                throw ProtocolError(code: .personRequired, message: reason)
+            }
+        }
+        var updated = project
+        for (key, change) in validatedChanges {
+            let params = UpdateProjectSettingParams(
+                projectID: project.id, key: key, user: shared ? nil : change, shared: shared ? change : nil)
+            updated = try await updateProjectSetting(params, approvesTrust: !key.isTrustGated || change == .remove)
+        }
+        return updated
+    }
+
+    /// Why an agent may not set gated `key` (#1382): each file's approval is one hash, so a new unapproved value would
+    /// withhold everything the person trusted under the same gate (their `agent.permissionMode` too, which may loosen running
+    /// agents). Refused while that gate is honoured and holds any other item, or (User layer) while a fallback mode waits in
+    /// `Project.userSettings` to be flushed into the file. Nil when nothing the person approved can stop applying: a
+    /// removal, an unchanged value, a gate already withheld or empty.
+    static func agentGatedRefusal(
+        _ key: ProjectSettingKey, _ change: SettingChange, shared: Bool, project: Project, snapshot: ProjectConfigs.Read
+    ) -> String? {
+        guard key.isTrustGated, case .set(let value) = change else { return nil }
+        let file = shared ? ConfigLoader.repositoryFileName : ConfigLoader.localFileName
+        let gate = shared || snapshot.localTracked ? snapshot.trust.shared : snapshot.trust.local
+        let written = gate.items.first { $0.file == file && $0.key == key.rawValue }
+        if let written, written.value == value.stringValue { return nil }
+        let others = gate.items.filter { !($0.file == file && $0.key == key.rawValue) }
+        let fallbackMode = !shared && project.userSettings?.permissionMode != nil
+        guard (gate.honoured && !others.isEmpty) || fallbackMode else { return nil }
+        let trusted = fallbackMode ? ProjectSettingKey.permissionMode.rawValue
+            : Array(Set(others.map(\.key))).sorted().joined(separator: ", ")
+        return "Setting \(key.rawValue) in \(file) would pause what the person already trusted there (\(trusted)) until they trust "
+            + "the file again: ask them to set it in the project's Settings"
     }
 
     /// Keeps `.git/info/exclude` in step with the icon: a User-layer `.image(".percolator/icon.*")` (an imported, personal

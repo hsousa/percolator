@@ -368,6 +368,8 @@ import PercolatorProtocol
             .projectIconCandidates(ProjectIconCandidatesParams(projectID: project)),
             .projectEmptyWorktreePool(ProjectTarget(projectID: project)),
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project, set: ["icloud": true])),
+            // #1382: allowed for its own session only (`toolProjectSettings`); another session's is denied.
+            .projectSettings(ProjectSettingsParams(sessionID: rig.other.id, changes: [.tint: .remove])),
             .diskUsage(DiskUsageParams(projectID: project)),
             .diskReclaim(DiskReclaimParams(projectID: project, dryRun: true)),
             .linkPreview(LinkPreviewParams(url: "https://example.com")),
@@ -560,7 +562,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 195
+    static let kindCount = 196
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -792,6 +794,7 @@ import PercolatorProtocol
         case .historySearch: 162
         case .historyRead: 178
         case .sessionRunSetup: 194
+        case .projectSettings: 195
         }
     }
 }

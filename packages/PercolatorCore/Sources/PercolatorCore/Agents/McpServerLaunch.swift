@@ -82,6 +82,12 @@ struct McpServerLaunch: Sendable, Hashable {
         lines, text): use it when they say "this" or "the selected code". `editor_select` opens a file's tab and selects \
         a range there to show them.
         """
+    /// The built-in hint for the project settings tool (#1382).
+    static let projectHint = """
+        `project_settings` shows and changes this project's Percolator settings (worktree setup and teardown commands, files \
+        to copy or link into new worktrees, agent defaults, appearance): user scope by default, `shared` to commit them. A \
+        command you set runs only after the person trusts it.
+        """
     /// The built-in hint for `session_report` (#698, #1366): its own paragraph, last, so it isn't lost among the tools.
     static let reportHint = """
         Reporting: `session_report` is what shows the person this session's outcome (green when `done`). When you finish \
@@ -90,9 +96,9 @@ struct McpServerLaunch: Sendable, Hashable {
         when they act next (commit, land, review, try it), report `handoff` naming that step; `blocked` or `failed` with the \
         reason. Not after a turn that asks, proposes or waits (a build or test still running is waiting).
         """
-    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, then reporting.
+    /// What an agent launch is told: browser, simulator, workspace, disk, history, the editor, project settings, then reporting.
     static let toolsHint = browserHint + "\n\n" + simulatorHint + "\n\n" + workspaceHint + "\n\n" + diskHint + "\n\n" + historyHint
-        + "\n\n" + editorHint + "\n\n" + reportHint
+        + "\n\n" + editorHint + "\n\n" + projectHint + "\n\n" + reportHint
 
     /// The path a percolator `workspace_open kind:file` or `editor_select` (#1174) call names (#478, ADR 0004: the call
     /// touches it), given the call's MCP server, tool and arguments (an object, or the JSON text of one); nil for any other

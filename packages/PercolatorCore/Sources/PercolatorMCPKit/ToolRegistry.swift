@@ -59,6 +59,11 @@ public protocol ToolContext: Sendable {
     /// `disk.reclaim` of the declared rules (`automatic`) over this session's checkout.
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult
 
+    // Project tools (#1382): this session's project only (the daemon refuses anything else).
+    /// `project.settings`: the project after writing `changes` (empty = read) into the User layer, or Shared when `shared`.
+    /// Resent after a lost connection: a set or unset written twice is written once.
+    func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project
+
     // History tools (#1150, ADR 0037): the host's stored conversations, as far as `agent.historyAccess` lets the daemon
     // answer. Both only read: resent after a lost connection.
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults
@@ -291,10 +296,15 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(EditorTools.all)
     }
 
+    public static func project() -> ToolRegistry {
+        ToolRegistry(ProjectTools.all)
+    }
+
     /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, the
-    /// history tools, then the editor tools.
+    /// history tools, the editor tools, then the project tools.
     public static func all() -> ToolRegistry {
-        ToolRegistry(BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all)
+        ToolRegistry(
+            BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all + ProjectTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

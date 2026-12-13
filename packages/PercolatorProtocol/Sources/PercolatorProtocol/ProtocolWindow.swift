@@ -59,6 +59,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "simulator.services", since: 185),
         ProtocolFeature(method: "project.simulatorServices", since: 186),
         ProtocolFeature(method: "session.runSetup", since: 191),
+        ProtocolFeature(method: "project.settings", since: 196),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

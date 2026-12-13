@@ -7,7 +7,7 @@ extension PercolatorTool {
     static let claudePrefix = "mcp__percolator__"
 
     /// The tools that act on one thing, sharing a row symbol and a group phrase.
-    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor }
+    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor, project }
 
     var family: Family {
         switch self {
@@ -29,6 +29,8 @@ extension PercolatorTool {
             .history
         case .editorSelection, .editorSelect:
             .editor
+        case .projectSettings:
+            .project
         }
     }
 }
@@ -59,6 +61,7 @@ extension ToolSummary {
         case .disk: "internaldrive"
         case .history: "clock.arrow.circlepath"
         case .editor: "text.cursor"
+        case .project: "gearshape"
         }
         return (symbol, percolatorTitle(name, arguments), expands)
     }
@@ -93,7 +96,14 @@ extension ToolSummary {
         case .disk: diskTitle(tool, arguments)
         case .history: historyTitle(tool, arguments)
         case .editor: editorTitle(tool, arguments)
+        case .project: projectTitle(arguments)
         }
+    }
+
+    /// `project_settings` (#1382): a call with a non-empty `set` or `unset` changed settings; any other only read them.
+    private static func projectTitle(_ arguments: PercolatorArguments) -> String {
+        let changes = arguments.input["set"]?.objectValue?.isEmpty == false || arguments.input["unset"]?.arrayValue?.isEmpty == false
+        return changes ? String(localized: "Changed project settings", bundle: #bundle) : String(localized: "Read project settings", bundle: #bundle)
     }
 
     private static func historyTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {

@@ -1,0 +1,48 @@
+import Foundation
+import Testing
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorMCPKit
+@testable import PercolatorCore
+
+/// `project_settings` (#1382) through `DaemonSession` against a real daemon (`ToolConnectionTests` rig): an agent reads and
+/// writes its own project's settings; a command it sets stays withheld; another session's id is refused by the daemon.
+@Suite(.timeLimit(.minutes(1))) struct ProjectToolsEndToEndTests {
+    private typealias Rig = ToolConnectionTests.Rig
+
+    private static func session(_ rig: Rig, claiming sessionID: SessionID? = nil) async throws -> DaemonSession {
+        let scope = try rig.scope(of: rig.mine)
+        let token = await rig.tokens.mint(scope: scope)
+        return DaemonSession(socket: rig.socket, token: token, sessionID: sessionID ?? rig.mine.id, agentID: scope.agentID)
+    }
+
+    @Test func anAgentReadsAndWritesItsProjectsSettings() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let harness = MCPHarness(context: try await Self.session(rig))
+
+        let read = await harness.callTool(id: 1, "project_settings")
+        #expect(read.isError == false, "\(read.text ?? "")")
+        #expect(read.text?.contains("\n- worktrees.setup.wait: false (global or built-in)") == true, "\(read.text ?? "")")
+
+        let wrote = await harness.callTool(
+            id: 2, "project_settings", arguments: #"{"set": {"worktrees.setup.wait": true, "worktrees.setup.command": "make deps"}}"#)
+        #expect(wrote.isError == false, "\(wrote.text ?? "")")
+        let text = wrote.text ?? ""
+        #expect(text.contains("\n- worktrees.setup.wait: true (user)"), "\(text)")
+        #expect(text.contains("Withheld until the person trusts them in the trust sheet") && text.contains(": worktrees.setup.command."), "\(text)")
+        let local = try String(contentsOf: rig.f.repo.appending(path: ".percolator.local.json"), encoding: .utf8)
+        #expect(local.contains("make deps"))
+        await harness.finish()
+    }
+
+    @Test func anotherSessionsSettingsAreRefusedByTheDaemon() async throws {
+        let rig = try await ToolConnectionTests.rig()
+        defer { Task { await rig.teardown() } }
+        let harness = MCPHarness(context: try await Self.session(rig, claiming: rig.other.id))
+        let result = await harness.callTool(id: 1, "project_settings")
+        #expect(result.isError == true)
+        #expect(result.text == "project.settings is not allowed for this tool", "\(result.text ?? "")")
+        await harness.finish()
+    }
+}

@@ -27,4 +27,6 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case historySearch = "history_search", historyRead = "history_read"
 
     case editorSelection = "editor_selection", editorSelect = "editor_select"
+
+    case projectSettings = "project_settings"
 }

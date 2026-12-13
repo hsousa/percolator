@@ -1,0 +1,191 @@
+import Foundation
+import PercolatorProtocol
+
+/// The project tools (#1382): `project_settings` shows and changes the settings of the project this session belongs to,
+/// through the same daemon write path as Settings. The daemon refuses another session, `agent.permissionMode`, and a
+/// read-only agent's writes, and never approves a command an agent wrote (`RequestHandler.toolProjectSettings`).
+public enum ProjectTools {
+    public static let all: [ToolDefinition] = [settings]
+
+    static let settings = ToolDefinition(
+        name: "project_settings",
+        description: """
+            Show or change the Percolator settings of the project this session belongs to: appearance (tint, icon), agent \
+            defaults (model, effort), attached image size and, in git projects, new-session workspace, compaction, the \
+            worktree pool, and worktree setup (worktrees.setup.command runs in each new worktree, .wait holds the first \
+            prompt until it ends, .copy / .link name root-relative files and folders copied or symlinked from the project \
+            folder, worktrees.teardown.command runs before a worktree is removed). Without arguments it lists every key with \
+            its effective value and where it comes from. set takes {config key: value} (a string, true/false, an integer, \
+            a list of strings, or an icon {"symbol": name} / {"image": repo path}, or null to unset); unset takes config keys. \
+            Changes go to the User scope (.percolator.local.json, this person's own, usually not committed) unless scope is \
+            "shared" (.percolator.json, meant to be committed so everyone gets them). Both files are in the project folder \
+            (its main checkout), which may not be the checkout you work in. All changes are checked \
+            before any is written. A command you write never runs until the person trusts it in the trust sheet; the \
+            answer says so. agent.permissionMode is the person's: ask them to change it in Settings.
+            """,
+        inputSchema: SimulatorTools.schema([
+            "set": .object([
+                "type": .string("object"),
+                "description": .string("Config keys to set, such as {\"worktrees.setup.command\": \"npm ci\", \"worktrees.setup.copy\": [\".env\"]}."),
+            ]),
+            "unset": .object([
+                "type": .string("array"), "items": .object(["type": .string("string")]),
+                "description": .string("Config keys to remove from the chosen scope."),
+            ]),
+            "scope": .object([
+                "type": .string("string"), "enum": .array([.string("user"), .string("shared")]),
+                "description": .string("Where changes go: user (default, .percolator.local.json) or shared (.percolator.json, to commit)."),
+            ]),
+        ])
+    ) { arguments, context in
+        let args = try Arguments(arguments, allowed: ["set", "unset", "scope"])
+        var changes: [ProjectSettingKey: SettingChange] = [:]
+        if let set = try args.optionalObject("set") {
+            // A null value unsets the key, as a null argument means omitted (`Arguments`).
+            for (name, raw) in set.sorted(by: { $0.key < $1.key }) {
+                changes[try key(name)] = raw == .null ? .remove : .set(try value(raw, for: name))
+            }
+        }
+        for name in try args.optionalStrings("unset") ?? [] {
+            let key = try key(name)
+            guard changes[key] == nil else { throw ToolError("\(name) is both set and unset: name it once") }
+            changes[key] = .remove
+        }
+        let shared: Bool
+        switch try args.optionalString("scope") {
+        case nil, "user": shared = false
+        case "shared": shared = true
+        default: throw ToolError("scope is user or shared")
+        }
+        let project = try await context.projectSettings(changes: changes, shared: shared)
+        return ToolResult(text: describe(project, changed: changes, shared: shared))
+    }
+
+    // MARK: Arguments
+
+    static func key(_ name: String) throws -> ProjectSettingKey {
+        guard let key = ProjectSettingKey(rawValue: name) else {
+            throw ToolError("\(SimulatorFormat.sanitized(name, max: 80)) isn't a project setting: project_settings without arguments lists them")
+        }
+        return key
+    }
+
+    static func value(_ raw: JSONValue, for name: String) throws -> ProjectSettingValue {
+        switch raw {
+        case .string(let text): return .string(text)
+        case .bool(let flag): return .bool(flag)
+        case .number(let number):
+            guard number.rounded() == number, let int = Int(exactly: number) else { throw ToolError("\(name) takes a whole number") }
+            return .int(int)
+        case .array(let items):
+            return .strings(try items.map {
+                guard case .string(let text) = $0 else { throw ToolError("\(name) takes a list of strings") }
+                return text
+            })
+        case .object(let fields):
+            switch (fields["symbol"], fields["image"], fields.count) {
+            case (.string(let symbol)?, nil, 1): return .icon(.symbol(symbol))
+            case (nil, .string(let path)?, 1): return .icon(.image(path))
+            default: throw ToolError("\(name): an icon is {\"symbol\": name} or {\"image\": repo path}")
+            }
+        default:
+            throw ToolError("\(name) takes a string, true/false, an integer, a list of strings or an icon")
+        }
+    }
+
+    // MARK: Text
+
+    /// The answer: what was written where, then one line per key (repo values are text from files: quoted, escaped).
+    static func describe(_ project: Project, changed: [ProjectSettingKey: SettingChange], shared: Bool) -> String {
+        let folder = SimulatorFormat.sanitized(project.path, max: 1000)
+        var lines: [String] = []
+        if !changed.isEmpty {
+            let names = changed.keys.map(\.rawValue).sorted().joined(separator: ", ")
+            let place = shared ? "\(ConfigLoaderNames.shared) in \(folder)"
+                : project.isGitRepository ? "\(ConfigLoaderNames.user) in \(folder)" : "this Mac's record of the project"
+            lines.append("Wrote \(names) to \(place).")
+            if shared {
+                lines.append(
+                    "\(folder) now has an uncommitted \(ConfigLoaderNames.shared) change: it is the project folder, which may not be "
+                        + "your checkout, so ask the person before committing there.")
+            } else if project.settings?.localFileTracked == true {
+                lines.append("Git tracks \(ConfigLoaderNames.user) in this project, so this change will be committed and shared too.")
+            }
+        }
+        let settings = project.settings ?? ProjectSettings()
+        let withheld = ProjectSettingKey.allCases.filter { key in
+            let entry = settings[key]
+            return (entry.user != nil && !entry.userApplied) || (entry.shared != nil && !entry.sharedApplied)
+        }
+        if !withheld.isEmpty {
+            lines.append(
+                "Withheld until the person trusts them in the trust sheet (they don't run or apply yet): "
+                    + withheld.map(\.rawValue).joined(separator: ", ") + ". Tell the person.")
+        }
+        let tracked = project.settings?.localFileTracked == true ? " (tracked by git)" : ""
+        let scopes = project.isGitRepository
+            ? "user = \(ConfigLoaderNames.user)\(tracked), shared = \(ConfigLoaderNames.shared), global = this Mac's config"
+            : "not a git repository: user = this Mac's record, global = this Mac's config"
+        lines.append("Settings of \(SimulatorFormat.sanitized(project.name, max: 200)) (\(folder); \(scopes)):")
+        for key in ProjectSettingKey.allCases where project.isGitRepository || !key.isGitOnly {
+            lines.append(line(key, settings[key]))
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func line(_ key: ProjectSettingKey, _ entry: ProjectSettingEntry) -> String {
+        var line = "- \(key.rawValue): "
+        if let user = entry.user, entry.userApplied {
+            line += "\(text(user)) (user)"
+        } else if let shared = entry.shared, entry.sharedApplied {
+            line += "\(text(shared)) (shared)"
+        } else if let inherited = entry.inherited {
+            line += "\(text(inherited)) (global or built-in)"
+        } else {
+            line += key == .permissionMode || key == .model || key == .effort ? "unset (the provider's default)" : "unset"
+        }
+        if let user = entry.user, !entry.userApplied { line += "; user \(text(user)) withheld" }
+        if let shared = entry.shared, !entry.sharedApplied { line += "; shared \(text(shared)) withheld" }
+        if let shared = entry.shared, entry.sharedApplied, entry.user != nil, entry.userApplied { line += "; shared \(text(shared)) overridden" }
+        return line
+    }
+
+    static func text(_ value: ProjectSettingValue) -> String {
+        switch value {
+        case .string(let string): quoted(string)
+        case .bool(let flag): flag ? "true" : "false"
+        case .int(let int): String(int)
+        case .strings(let list): "[" + list.prefix(50).map(quoted).joined(separator: ", ") + (list.count > 50 ? ", …" : "") + "]"
+        case .icon(.symbol(let name)): "{symbol: \(quoted(name))}"
+        case .icon(.image(let path)): "{image: \(quoted(path))}"
+        }
+    }
+
+    /// A value from a config file as one quoted line: `\n`/`\t` written as escapes, other control and format characters
+    /// as spaces, `\` and `"` escaped, at most 500 characters.
+    static func quoted(_ raw: String) -> String {
+        var out = ""
+        for scalar in raw.unicodeScalars {
+            switch scalar {
+            case "\n": out += "\\n"
+            case "\t": out += "\\t"
+            case "\\", "\"": out += "\\" + String(scalar)
+            default:
+                let category = scalar.properties.generalCategory
+                if category == .control || category == .format || category == .lineSeparator || category == .paragraphSeparator {
+                    out += " "
+                } else {
+                    out.unicodeScalars.append(scalar)
+                }
+            }
+        }
+        if out.count > 500 { out = String(out.prefix(500)) + "…" }
+        return "\"\(out)\""
+    }
+}
+
+/// The two repo config files' names (Core's `ConfigLoader` owns them; the kit can't import Core).
+enum ConfigLoaderNames {
+    static let shared = ".percolator.json"
+    static let user = ".percolator.local.json"
+}

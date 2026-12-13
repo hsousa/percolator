@@ -35,7 +35,7 @@ import PercolatorProtocol
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         let names = tools.compactMap { $0["name"]?.stringValue }
         let expected = MCPServerTests.browserToolNames + Self.simulatorToolNames + WorkspaceToolsTests.workspaceToolNames + DiskToolsTests.diskToolNames
-            + HistoryToolsTests.historyToolNames + EditorToolsTests.editorToolNames
+            + HistoryToolsTests.historyToolNames + EditorToolsTests.editorToolNames + ProjectToolsTests.projectToolNames
         #expect(names == expected)
         #expect(Set(names).count == expected.count)
         for tool in tools {
@@ -73,7 +73,7 @@ import PercolatorProtocol
         #expect(ToolRegistry.simulator().tools.map(\.name) == Self.simulatorToolNames)
         #expect(ToolRegistry.all().tools.count == ToolRegistry.browser().tools.count + ToolRegistry.simulator().tools.count
             + ToolRegistry.workspace().tools.count + ToolRegistry.disk().tools.count + ToolRegistry.history().tools.count
-            + ToolRegistry.editor().tools.count)
+            + ToolRegistry.editor().tools.count + ToolRegistry.project().tools.count)
         #expect(MCPLaunch.registry.tools.map(\.name) == ToolRegistry.all().tools.map(\.name))
     }
 

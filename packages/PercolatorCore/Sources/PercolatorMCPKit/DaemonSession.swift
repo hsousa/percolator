@@ -222,6 +222,15 @@ public actor DaemonSession: ToolContext {
         return result
     }
 
+    /// `project.settings` of this session's project (#1382). Resent after a lost connection: writing the same sets and
+    /// unsets again leaves the files as the first did.
+    public func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project {
+        let params = ProjectSettingsParams(sessionID: sessionID, changes: changes.isEmpty ? nil : changes, shared: shared ? true : nil)
+        let response = try await send(.projectSettings(params))
+        guard case .project(let project) = response else { throw Self.unexpected(response) }
+        return project
+    }
+
     /// `history.search` (#1150). Resent after a lost connection: it only reads.
     public func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults {
         let response = try await send(.historySearch(params))

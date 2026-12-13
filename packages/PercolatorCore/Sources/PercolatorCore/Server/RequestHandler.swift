@@ -170,6 +170,7 @@ public struct RequestHandler: RequestHandling {
 
     public func handle(_ request: Request, connection: UUID, isRemote: Bool, scope: ToolScope?, unverified: Bool) async -> Response {
         if let scope, let history = await toolHistory(request, scope: scope) { return history }
+        if let scope, let settings = await toolProjectSettings(request, scope: scope) { return settings }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
         return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil, unverified: unverified && scope == nil)
     }
@@ -209,6 +210,9 @@ public struct RequestHandler: RequestHandling {
                 return .worktreePool(try await manager.emptyWorktreePool(params.projectID))
             case .projectSimulatorServices(let params):
                 return .simulatorServices(try await projectSimulatorServicesState(params))
+            case .projectSettings:
+                // #1382: tool connections are answered by `toolProjectSettings`; the person writes with `project.updateSetting`.
+                return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) is for agent tools"))
             case .diskUsage(let params):
                 return .diskUsage(try await manager.diskUsage(params))
             case .diskReclaim(let params):

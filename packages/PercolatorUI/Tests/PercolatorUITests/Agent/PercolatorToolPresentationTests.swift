@@ -125,6 +125,26 @@ import Testing
         #expect(dry.question == "Allow disposable files to be listed?" && dry.body == "Dry run: yes")
     }
 
+    /// #1382: each key set shows on its own line with its value (a command is what the person allows), then the unsets
+    /// and the scope; a `set` that isn't an object keeps the raw card.
+    @Test func projectSettingsShowEachKeyItSets() {
+        let content = Self.card("project_settings", [
+            "set": .object(["worktrees.setup.wait": .bool(true), "worktrees.setup.command": .string("npm ci"), "agent.effort": .null]),
+            "unset": .array([.string("appearance.tint"), .string("agent.model")]), "scope": .string("shared"),
+        ])
+        #expect(content.eyebrow == "Change project settings")
+        #expect(content.question == "Allow the project's settings to change?")
+        #expect(content.body == """
+            agent.effort: unset
+            worktrees.setup.command: npm ci
+            worktrees.setup.wait: yes
+            Unset: appearance.tint, agent.model
+            Scope: shared
+            """)
+        let request = Self.request("mcp__percolator__project_settings", .object(["set": .string("x")]))
+        #expect(PercolatorApproval(request) == nil)
+    }
+
     @Test func numbersAndListsReadAsText() {
         #expect(Self.card("simulator_tap", ["x": .number(0.5), "y": .number(1)]).body == "X: 0.5\nY: 1")
         #expect(Self.card("simulator_type", ["text": .string("hi"), "keys": .array([.string("return"), .string("tab")])]).body
@@ -320,6 +340,10 @@ import Testing
         ("editor_selection", [:], "Read your editor selection"),
         ("editor_select", ["path": .string("Sources/App/main.swift"), "line": .number(3)], "Selected text in main.swift"),
         ("editor_select", [:], "Selected text"),
+        ("project_settings", [:], "Read project settings"),
+        ("project_settings", ["set": .object([:]), "scope": .string("shared")], "Read project settings"),
+        ("project_settings", ["set": .object(["worktrees.setup.wait": .bool(true)])], "Changed project settings"),
+        ("project_settings", ["unset": .array([.string("appearance.tint")])], "Changed project settings"),
     ]
 
     @Test func transcriptTitlesSayWhatTheArgumentsNamed() {

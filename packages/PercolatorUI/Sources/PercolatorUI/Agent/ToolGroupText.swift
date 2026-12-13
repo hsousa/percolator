@@ -8,7 +8,7 @@ public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
         case subagent, command, read, edit, search, fetch, skill, image, todos
-        case browser, simulator, workspace, sessions, disk, history, editor, other
+        case browser, simulator, workspace, sessions, disk, history, editor, project, other
     }
 
     /// One entry line: `verb` drawn secondary (nil when the subject is a sentence of its own), `subject` primary.
@@ -36,6 +36,7 @@ public enum ToolGroupText {
             case .disk: .disk
             case .history: .history
             case .editor: .editor
+            case .project: .project
             }
         }
         switch tool.kind {
@@ -118,7 +119,7 @@ public enum ToolGroupText {
         case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
         case .subagent: (String(localized: "Running subagent", bundle: #bundle), String(localized: "Ran subagent", bundle: #bundle))
-        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .other: nil
+        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .project, .other: nil
         }
         return running ? tenses?.present : tenses?.past
     }
@@ -184,6 +185,8 @@ public enum ToolGroupText {
         case (.history, true): return String(localized: "looking through history", bundle: #bundle)
         case (.editor, false): return String(localized: "used your editor", bundle: #bundle)
         case (.editor, true): return String(localized: "using your editor", bundle: #bundle)
+        case (.project, false): return String(localized: "used the project settings", bundle: #bundle)
+        case (.project, true): return String(localized: "using the project settings", bundle: #bundle)
         case (.other, false):
             return one ? String(localized: "used a tool", bundle: #bundle) : String(localized: "used \(count) tools", bundle: #bundle)
         case (.other, true):

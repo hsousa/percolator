@@ -47,6 +47,7 @@ actor HostToolContext: ToolContext {
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }
+    func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw Self.unused }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw Self.unused }
     func readHistory(_ params: HistoryReadParams) async throws -> HistoryReadPage { throw Self.unused }
     func simulators() async throws -> [SimulatorDevice] { throw Self.unused }

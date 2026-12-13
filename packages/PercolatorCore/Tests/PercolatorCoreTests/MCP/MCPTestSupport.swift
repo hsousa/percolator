@@ -305,6 +305,20 @@ actor FakeToolContext: ToolContext {
         if let prune { pruneAnswer = prune }
     }
 
+    // MARK: project (#1382)
+
+    var projectAnswer = Project(id: ProjectID(host: host, local: "p"), name: "snout", path: "/repo/snout", isGitRepository: true)
+    /// Each `project.settings` call's changes and scope.
+    var projectSettingsCalls: [(changes: [ProjectSettingKey: SettingChange], shared: Bool)] = []
+
+    func setProject(_ project: Project) { projectAnswer = project }
+
+    func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project {
+        projectSettingsCalls.append((changes, shared))
+        if let failure { throw failure }
+        return projectAnswer
+    }
+
     func diskUsage() async throws -> DiskUsage {
         diskUsageCalls += 1
         if let failure { throw failure }

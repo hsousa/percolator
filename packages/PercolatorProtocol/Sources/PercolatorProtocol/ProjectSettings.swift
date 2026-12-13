@@ -557,6 +557,21 @@ public struct UpdateProjectSettingParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `project.settings` (#1382): the settings of the project `sessionID` belongs to, after writing `changes` (nil or empty =
+/// read only) into the User layer, or the Shared one when `shared` is true. Every change is validated before any is
+/// written. Answered with the updated `Project`. Strict: an unknown key or a malformed change fails the request. Added in 196.
+public struct ProjectSettingsParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var changes: [ProjectSettingKey: SettingChange]?
+    public var shared: Bool?
+
+    public init(sessionID: SessionID, changes: [ProjectSettingKey: SettingChange]? = nil, shared: Bool? = nil) {
+        self.sessionID = sessionID
+        self.changes = changes
+        self.shared = shared
+    }
+}
+
 /// A project's worktree pool (#748): free slots (released, kept warm for the next worktree) and held ones (a session
 /// works in them). Added in 103 (#750).
 public struct WorktreePoolCounts: Codable, Hashable, Sendable {

@@ -197,6 +197,7 @@ import Testing
         case .simulatorKeep: "simulator.keep"
         case .simulatorServices: "simulator.services"
         case .projectSimulatorServices: "project.simulatorServices"
+        case .projectSettings: "project.settings"
         case .simulatorUITree: "simulator.uiTree"
         case .simulatorApp: "simulator.app"
         case .simulatorText: "simulator.text"
@@ -599,6 +600,7 @@ import Testing
         193: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         194: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         195: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        196: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -752,6 +754,7 @@ import Testing
         193: ["mac", "ios", "cli", "test", "tool"],
         194: ["mac", "ios", "cli", "test", "tool"],
         195: ["mac", "ios", "cli", "test", "tool"],
+        196: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -902,6 +905,7 @@ import Testing
         193: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         194: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         195: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        196: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1105,6 +1109,7 @@ import Testing
             .simulatorKeep(SimulatorKeepParams(sessionID: session.id, udid: "U", minutes: 30)),
             .simulatorServices(SimulatorServicesParams(sessionID: session.id, set: ["x": true], unset: ["y"])),
             .projectSimulatorServices(ProjectSimulatorServicesParams(projectID: project.id, set: ["x": true], unset: ["y"])),
+            .projectSettings(ProjectSettingsParams(sessionID: session.id, changes: [.setupWait: .set(.bool(true))], shared: true)),
         ]
     }
 
@@ -1486,6 +1491,7 @@ import Testing
         193: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         194: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         195: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        196: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1707,5 +1713,6 @@ extension WireSurfaceTests {
         193: [64, 96, 96],
         194: [64, 96, 96],
         195: [64, 96, 96],
+        196: [64, 96, 96],
     ]
 }

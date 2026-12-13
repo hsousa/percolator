@@ -277,7 +277,8 @@ public enum ProtocolVersion {
 ///      `SimulatorServicesState.Suggestion.feature` (optional): services checked by app feature (#1365)
 /// 195: `ProjectSettingKey.setupCommand|setupWait|setupCopy|setupLink|teardownCommand` (`worktrees.setup.*`,
 ///      `worktrees.teardown.command`) (#1375, ADR 0047)
-    public static let current = 195
+/// 196: `project.settings` (`ProjectSettingsParams`) -> `project`: an agent's own project's settings (#1382)
+    public static let current = 196
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

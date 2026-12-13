@@ -35,7 +35,10 @@ import Testing
 
     /// Any import of the module or one of its declarations, attributes and comments allowed.
     static func importsEngine(_ source: String) -> Bool {
-        source.split(separator: "\n").contains { line in
+        // Swift Regex over every line of every file is slow in debug (it blew the time limit on CI): only lines naming the module.
+        guard source.contains("SwiftTerm") else { return false }
+        return source.split(separator: "\n").contains { line in
+            line.contains("SwiftTerm") &&
             // A lookahead, not `\b`: Swift Regex's Unicode word boundary doesn't break inside `SwiftTerm.Position`.
             line.contains(/^\s*(@\w+\s+)*import\s+(\w+\s+)?SwiftTerm(?!\w)/)
         }

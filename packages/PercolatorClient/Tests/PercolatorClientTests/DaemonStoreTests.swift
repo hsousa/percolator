@@ -198,7 +198,8 @@ import PercolatorProtocol
         let gate = SleepGate()
         let store = makeStore(connector, gate: gate, onVersionMismatch: { _ in hookCalls.increment(); return true })
         store.start()
-        await waitUntil { store.connection == .versionMismatch }
+        // `connection` flips before the hook is awaited, so wait for the hook itself.
+        await waitUntil { store.connection == .versionMismatch && hookCalls.value == 1 }
         #expect(hookCalls.value == 1)
         gate.release()
         await waitUntil { store.connection == .connected(daemonVersion: "test") }

@@ -11,7 +11,11 @@ import Testing
         let repo = AgentsDocSizeGuardTests.repoRoot
         var found: [String] = []
         for root in roots {
-            guard let walker = FileManager.default.enumerator(at: repo.appending(path: root), includingPropertiesForKeys: nil) else { continue }
+            // Hidden dirs (`.build`, `.swiftpm`) and bundles hold no sources; walking them made a slow runner exceed the limit.
+            guard let walker = FileManager.default.enumerator(
+                at: repo.appending(path: root), includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]
+            ) else { continue }
             for case let url as URL in walker {
                 if skipped.contains(url.lastPathComponent) {
                     walker.skipDescendants()

@@ -1,0 +1,1 @@
+FIXED: A folded project's icon is no longer dimmed by a chevron. (#1391)

@@ -205,7 +205,7 @@ public struct SidebarProjectHeaderView: View {
             HStack(spacing: Spacing.xs) {
                 HeaderTitleLine(
                     title: projectName, leaf: leaf, rollup: collapsedRollup, showsAccessory: showsNewSession,
-                    newSession: onNewSession != nil
+                    newSession: onNewSession != nil, showsEmptyMark: collapsed && collapsePlacement == .tile
                 ) {
                     Button { onNewSession?() } label: {
                         Label { Text("New Session", bundle: #bundle) } icon: { SidebarAddIcon() }
@@ -244,8 +244,8 @@ public struct SidebarProjectHeaderView: View {
         geometry.collapsePlacement.shown(canToggle: onToggleCollapse != nil, hovering: hovering, collapsed: collapsed)
     }
 
-    /// The chevron on the tile: collapse while hovered, expand while collapsed (always there then, so a collapsed
-    /// project can be opened without hovering, by keyboard or VoiceOver).
+    /// The chevron on the tile, drawn only while hovered. Collapsed, it stays in the tree unseen so a collapsed
+    /// project can be opened by keyboard or VoiceOver.
     @ViewBuilder private var tileCollapseControl: some View {
         if let onToggleCollapse {
             Button(action: onToggleCollapse) {
@@ -257,6 +257,8 @@ public struct SidebarProjectHeaderView: View {
                 }
                 .frame(width: geometry.tile, height: geometry.tile)
                 .contentShape(Rectangle())
+                // Collapsed but not hovered: no dimmed tile; the control stays for keyboard and VoiceOver.
+                .opacity(hovering ? 1 : 0)
             }
             .buttonStyle(.plain)
             .sidebarAnchor(.collapse)
@@ -398,6 +400,8 @@ private struct HeaderTitleLine<Accessory: View>: View {
     let rollup: SidebarRollupStyle?
     let showsAccessory: Bool
     let newSession: Bool
+    /// A collapsed header without a rollup still has something trailing: a dash.
+    let showsEmptyMark: Bool
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -415,7 +419,16 @@ private struct HeaderTitleLine<Accessory: View>: View {
                     .anchorPreference(key: AccessorySlot.self, value: .bounds) { $0 }
                     .padding(.leading, Spacing.s)
             }
-            if let rollup { SidebarRollupBadge(style: rollup).padding(.leading, Spacing.s).transition(.opacity) }
+            if let rollup {
+                SidebarRollupBadge(style: rollup).padding(.leading, Spacing.s).transition(.opacity)
+            } else if showsEmptyMark {
+                Text(verbatim: "–")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, Spacing.s)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         .overlayPreferenceValue(AccessorySlot.self) { slot in
             GeometryReader { proxy in

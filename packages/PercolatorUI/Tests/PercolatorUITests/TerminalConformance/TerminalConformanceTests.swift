@@ -3,7 +3,7 @@ import AppKit
 import Testing
 @testable import PercolatorUI
 
-/// The conformance fixtures against the Mac SwiftTerm renderer (#336). The iOS renderer runs the same cases (#443).
+/// The conformance fixtures against the SwiftTerm renderer (#336), on macOS: the iOS app shares the class (#443), and package tests run on macOS only.
 @MainActor
 @Suite(.timeLimit(.minutes(1))) struct TerminalConformanceTests {
     @Test(arguments: TerminalFixtures.all)

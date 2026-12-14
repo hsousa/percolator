@@ -117,6 +117,18 @@ struct WorkspaceActions {
         }
     }
 
+    /// Restarts an exited terminal's shell (#443); true when the daemon did, else the workspace's alert says why.
+    @discardableResult
+    func restart(_ terminal: TerminalID) async -> Bool {
+        do {
+            _ = try await store.restartTerminal(terminal)
+            return true
+        } catch {
+            errorMessage = ErrorMessage.text(for: error)
+            return false
+        }
+    }
+
     /// Opens a new tab of `kind` where `SessionLayout.openingRegion` puts it (#1284: iOS never picks an area) and shows it.
     func open(_ kind: NewTabKind) async {
         await open(kind, in: kind.openingRegion(in: layout))

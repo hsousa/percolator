@@ -4,7 +4,7 @@ import Testing
 
 /// One conformance case (#336): steps fed to a renderer through `TerminalRenderer` only, with checkpoints on its
 /// `TerminalScreenState` and on what it sent to the program. Engine-neutral: every renderer (the Mac one now, the iOS
-/// one with #443) runs the same cases through its `TerminalConformanceDriver`.
+/// one) runs the same cases through its `TerminalConformanceDriver` (package tests run on macOS only).
 struct TerminalConformanceCase: Sendable, CustomTestStringConvertible {
     let name: String
     /// Where the bytes come from (the program and the sequences it emits): fixtures are synthetic, kept small and

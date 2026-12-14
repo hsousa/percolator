@@ -66,9 +66,8 @@ final class PaletteUITests: PercolatorCompanionUITestCase {
         let detail = element(app, "session.detail")
         XCTAssertTrue(detail.waitForExistence(timeout: 10))
         XCTAssertEqual(detail.label, "feature")
-        // The new terminal has focus: compact shows it (a placeholder until the iOS terminal).
-        let placeholder = element(app, "workspace.placeholder")
-        XCTAssertTrue(placeholder.waitForExistence(timeout: 10), app.debugDescription)
+        // The new terminal has focus: compact shows it (#443).
+        XCTAssertTrue(element(app, "terminal-surface").waitForExistence(timeout: 10), app.debugDescription)
     }
 
     func testAScopeChipNarrowsItAndASwipeDownClosesIt() async throws {

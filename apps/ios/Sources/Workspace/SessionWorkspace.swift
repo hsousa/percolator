@@ -192,8 +192,8 @@ struct SessionWorkspace: View {
         actions.setSplit(presentation.splitClosed(), focus: presentation.split?[pane])
     }
 
-    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173) and diff (#441) surfaces; every
-    /// other surface is a placeholder until its iOS twin lands (#437-#443).
+    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173), diff (#441) and terminal (#443)
+    /// surfaces; every other surface is a placeholder until its iOS twin lands (#437-#442).
     @ViewBuilder private func surface(
         _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some View {
@@ -238,6 +238,14 @@ struct SessionWorkspace: View {
                              revealAgent: { agent in actions.show(.agent(agent)) })
                     .id(SimulatorTabKey(scope: ObjectIdentifier(scope), tab: id))
                     .paneBarSurface(.simulator(id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .terminal(let id)? = surface {
+            if let scope, scope.store === host.store {
+                TerminalTab(terminalID: id, session: session, scope: scope, scene: $scene,
+                            restart: { [actions] terminal in await actions.restart(terminal) })
+                    .id(TerminalTabKey(scope: ObjectIdentifier(scope), terminal: id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -399,6 +407,11 @@ struct SessionWorkspace: View {
     private struct PreviewTabKey: Hashable {
         let scope: ObjectIdentifier
         let tab: PreviewTabID
+    }
+
+    private struct TerminalTabKey: Hashable {
+        let scope: ObjectIdentifier
+        let terminal: TerminalID
     }
 
     private struct BrowserTabKey: Hashable {

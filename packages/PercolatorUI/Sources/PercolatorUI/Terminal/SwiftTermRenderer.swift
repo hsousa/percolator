@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 #else
+import GameController
 import UIKit
 #endif
 import PercolatorClient
@@ -37,8 +38,8 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     var ring: () -> Void = SystemBeep.play
     #else
     var openExternally: (URL) -> Void = { UIApplication.shared.open($0) }
-    /// Rings a program's BEL (a test seam). iOS: silent until the iOS terminal picks its feedback (#443).
-    var ring: () -> Void = {}
+    /// Rings a program's BEL (a test seam): a warning haptic (#443), rate-limited like the Mac's beep.
+    var ring: () -> Void = { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     #endif
     private var sizeFilter = TerminalSizeFilter()
     private var bellLimiter = TerminalBell()
@@ -101,6 +102,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         apply(theme: currentTheme, notify: false)
         configureAccessibility()
         notifyUpdateChanges = true
+        #if os(iOS)
+        configureTouch()
+        #endif
         capture()
     }
 
@@ -140,7 +144,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     /// terminal (DECSTR: cursor-key/insert/origin modes, SGR, scroll region, colors) under a running vim/htop/tmux.
     /// It skips that resize while `frame` is empty, so the setter runs with `frame` hidden, then the same size is set
     /// again, which recomputes cols/rows with the new cell size via `processSizeChange`, the window-resize path (no
-    /// reset). Pinned on macOS by `TerminalFontApplyTests` and the font conformance case (iOS: #443 runs it there).
+    /// reset). Pinned on macOS by `TerminalFontApplyTests` and the font conformance case (package tests run on macOS only).
     private func setFontKeepingTerminalState(_ newFont: SwiftTermFont) {
         hidesFrameFromFontReset = true
         font = newFont
@@ -240,7 +244,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     /// Metal draws every surface (#572: it frees the main thread under busy TUIs and floods), turned on the first time
     /// the view is in a window (SwiftTerm needs one); SwiftTerm itself rebinds it when the view moves to another window
-    /// (a tab moved, park/unpark). A refusal logs and stays on CoreGraphics. iOS: #443 calls this from its window hook.
+    /// (a tab moved, park/unpark). A refusal logs and stays on CoreGraphics. Both platforms call it from their window hook.
     private func chooseRendererOnce() {
         guard !rendererChosen else { return }
         rendererChosen = true
@@ -274,22 +278,126 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     }
 
     private var responderObservation: NSKeyValueObservation?
-
-    /// Lets the KVO closure reach the view; only ever dereferenced on the main actor.
-    private struct WeakRenderer: @unchecked Sendable {
-        weak var view: SwiftTermRenderer?
-        init(_ view: SwiftTermRenderer) { self.view = view }
-    }
     #else
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, wantsFocus { _ = becomeFirstResponder() }
+        guard window != nil else { return }
+        chooseRendererOnce()
+        if wantsFocus { _ = becomeFirstResponder() }
     }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became { onFocusGained?() }
         return became
+    }
+    #endif
+
+    /// Lets an observer's closure (KVO, notifications) reach the view; only ever dereferenced on the main actor.
+    private struct WeakRenderer: @unchecked Sendable {
+        weak var view: SwiftTermRenderer?
+        init(_ view: SwiftTermRenderer) { self.view = view }
+    }
+
+    // MARK: Touch and keyboard (iOS)
+
+    #if os(iOS)
+    /// Opens the link under a tap at once (#443). SwiftTerm opens a found-in-text link only after a pointer hovered it,
+    /// which a finger never does.
+    let linkTap = UITapGestureRecognizer()
+    /// The keys over the software keyboard (#443), SwiftTerm's own accessory replaced.
+    let modifierBar = TerminalModifierBar()
+    /// A first guess before the keyboard shows (it may be wrong: the simulator always reports the Mac's keyboard); the
+    /// keyboard's frame then decides (`TerminalModifierBarModel.showsBar`).
+    var hasHardwareKeyboard: () -> Bool = { GCKeyboard.coalesced != nil }
+    private var keyboardObservers: [any NSObjectProtocol] = []
+
+    /// Block observers outlive their owner unless removed.
+    isolated deinit {
+        for observer in keyboardObservers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func configureTouch() {
+        linkTap.addTarget(self, action: #selector(openTappedLink(_:)))
+        addGestureRecognizer(linkTap)
+        modifierBar.send = { [weak self] bytes in self?.send(bytes) }
+        modifierBar.applicationCursor = { [weak self] in self?.applicationCursorMode ?? false }
+        modifierBar.onModifiersChange = { [weak self] control, alternate in self?.mirror(control: control, alternate: alternate) }
+        let center = NotificationCenter.default
+        let target = WeakRenderer(self)
+        // SwiftTerm spends its own modifiers on a typed key: the bar's armed ones go with them, locked ones come back.
+        for name in [Notification.Name.terminalViewControlModifierReset, .terminalViewMetaModifierReset] {
+            keyboardObservers.append(center.addObserver(forName: name, object: self, queue: .main) { _ in
+                MainActor.assumeIsolated { target.view?.modifierBar.keyboardTyped() }
+            })
+        }
+        // The keyboard area's height tells a software keyboard from a hardware one (the bar alone, or nothing).
+        keyboardObservers.append(center.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { note in
+            let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+            MainActor.assumeIsolated { target.view?.keyboardChanged(endFrame: end) }
+        })
+        inputAccessoryView = modifierBar
+        modifierBar.isCollapsed = hasHardwareKeyboard()
+    }
+
+    /// The keyboard area moved (screen coordinates): the bar shows only on a software keyboard. A change reloads the
+    /// input views, which sends one more frame change that settles it.
+    func keyboardChanged(endFrame: CGRect?) {
+        guard isFirstResponder, let endFrame, let screen = window?.windowScene?.screen else { return }
+        let height = max(0, screen.bounds.maxY - endFrame.minY)
+        let shows = TerminalModifierBarModel.showsBar(keyboardHeight: height, barHeight: modifierBar.currentHeight)
+        guard modifierBar.isCollapsed == shows else { return }
+        modifierBar.isCollapsed = !shows
+        reloadInputViews()
+    }
+
+    /// SwiftTerm applies ctrl/alt to keyboard letters itself: it holds what the bar's latches hold.
+    private func mirror(control: Bool, alternate: Bool) {
+        if controlModifier != control { controlModifier = control }
+        if metaModifier != alternate { metaModifier = alternate }
+    }
+
+    private var applicationCursorMode: Bool {
+        guard let terminal = parser.withLock({ $0.terminal }) else { return false }
+        return terminal.terminalLock.withLock { terminal.applicationCursor }
+    }
+
+    /// The cell size SwiftTerm lays the grid out with (`TerminalCellGeometry.cellSize`).
+    var cellSize: CGSize {
+        let advance = ("W" as NSString).size(withAttributes: [.font: font]).width
+        return TerminalCellGeometry.cellSize(
+            advance: advance, ascent: font.ascender, descent: -font.descender, leading: font.leading,
+            scale: traitCollection.displayScale
+        )
+    }
+
+    /// The web link a tap at `location` (the view's own, scrolled, coordinates) opens; nil off a link or while the
+    /// program tracks the mouse (the tap is its click).
+    func linkToOpen(at location: CGPoint) -> URL? {
+        guard let terminal = parser.withLock({ $0.terminal }) else { return nil }
+        let reporting = SwiftTermScreen.mouse(terminal.terminalLock.withLock { terminal.mouseMode })
+        guard TerminalCellGeometry.tapOpensLink(mouseReporting: reporting) else { return nil }
+        return webLink(at: CGPoint(x: location.x - bounds.minX, y: location.y - bounds.minY))
+    }
+
+    /// The link tap begins only over a link; SwiftTerm's own single tap (focus, cursor, selection) only off one.
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer === linkTap { return linkToOpen(at: recognizer.location(in: self)) != nil }
+        if let tap = recognizer as? UITapGestureRecognizer, tap.numberOfTapsRequired == 1,
+           linkToOpen(at: tap.location(in: self)) != nil {
+            return false
+        }
+        return super.gestureRecognizerShouldBegin(recognizer)
+    }
+
+    @objc private func openTappedLink(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended, let url = linkToOpen(at: recognizer.location(in: self)) else { return }
+        open(url)
+    }
+
+    /// A tapped link, as the Mac's ⌘-click: `onOpenLink` (plain click), else the system opener.
+    func open(_ url: URL) {
+        if let onOpenLink { onOpenLink(url, false) } else { openExternally(url) }
     }
     #endif
 
@@ -424,12 +532,18 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         if let onOpenLink { onOpenLink(url, false) } else { openExternally(url) }
     }
 
-    /// The destination of the web link at `point` (top-left origin in `bounds`, SwiftUI's hover space), OSC 8 or found in
-    /// the text, as `LinkDestination` shows it; nil off a link, outside the grid or for a link `TerminalLinks` refuses.
-    /// iOS: nil (no pointer hover; the iOS terminal decides its link gesture, #443).
+    /// The destination of the web link at `point` (top-left origin in the visible bounds, SwiftUI's hover space), OSC 8 or
+    /// found in the text, as `LinkDestination` shows it; nil off a link, outside the grid or for a link `TerminalLinks`
+    /// refuses.
     func linkDestination(at point: CGPoint) -> String? {
+        webLink(at: point).map(LinkDestination.text(for:))
+    }
+
+    /// The web link at `point` (top-left origin in the visible bounds); nil off a link or outside the grid.
+    func webLink(at point: CGPoint) -> URL? {
+        guard let terminal = parser.withLock({ $0.terminal }) else { return nil }
         #if os(macOS)
-        guard let terminal = parser.withLock({ $0.terminal }), bounds.contains(point) else { return nil }
+        guard bounds.contains(point) else { return nil }
         // SwiftTerm's own point-to-cell mapping (window coordinates, bottom-left origin) gives `row * cols + col` with the
         // column unclamped: the row's start (x = 0) tells a column past the last one, which would wrap onto the next row.
         let flippedY = bounds.height - point.y
@@ -441,10 +555,15 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
             guard cols > 0, rowStart >= 0, (0 ..< cols).contains(position.col), position.row < terminal.rows else { return nil }
             return terminal.link(at: .screen(position), mode: .explicitAndImplicit)
         }
-        return link.flatMap(TerminalLinks.url(from:)).map(LinkDestination.text(for:))
         #else
-        nil
+        // SwiftTerm keeps its cell size internal: the same computation from the font (`TerminalCellGeometry`).
+        let size = cellSize
+        let link = terminal.terminalLock.withLock { () -> String? in
+            guard let cell = TerminalCellGeometry.cell(at: point, cellSize: size, cols: terminal.cols, rows: terminal.rows) else { return nil }
+            return terminal.link(at: .screen(Position(col: cell.col, row: cell.row)), mode: .explicitAndImplicit)
+        }
         #endif
+        return link.flatMap(TerminalLinks.url(from:))
     }
 
     func bell(source: TerminalView) {
@@ -481,11 +600,9 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
 }
 
-#if os(macOS)
 extension SwiftTermRenderer: TerminalRendererView {
     static func make() -> SwiftTermRenderer { SwiftTermRenderer(frame: .zero) }
 }
-#endif
 
 /// SwiftTerm's `Terminal` read as a `TerminalScreenState`. Call under its `terminalLock`.
 enum SwiftTermScreen {
@@ -559,7 +676,7 @@ enum SwiftTermScreen {
         }
     }
 
-    private static func mouse(_ mode: Terminal.MouseMode) -> TerminalScreenState.MouseReporting {
+    static func mouse(_ mode: Terminal.MouseMode) -> TerminalScreenState.MouseReporting {
         switch mode {
         case .off: .off
         case .x10: .clicks

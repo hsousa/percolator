@@ -1,8 +1,8 @@
 import XCTest
 
 /// The session workspace (#435) against a fixture daemon: the title menu (#1262, trimmed in #1284) names the pane shown
-/// and lists the open tabs without area names, New Tab ▸ opens a tab where the layout's rule puts it, the agent tab shows
-/// its surface and the others their placeholder, and a tab closes through the daemon. A local split (#1263) starts from ◫
+/// and lists the open tabs without area names, New Tab ▸ opens a tab where the layout's rule puts it, the agent and
+/// terminal tabs show their surface and the others their placeholder, and a tab closes through the daemon. A local split (#1263) starts from ◫
 /// and closes from a half's Show Alone, leaving the daemon layout as it was. No captions: the transcript runs under the
 /// nav bar.
 final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
@@ -70,7 +70,8 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(tabsMenuItem(app, "Terminal").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(tabsMenuItem(app, "Files").exists, app.debugDescription)
         tabsMenuItem(app, "Terminal").tap()
-        XCTAssertTrue(waitForLabel(placeholder, containing: "Terminal tabs"), placeholder.label)
+        XCTAssertTrue(element(app, "terminal-surface").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
 
         // Tap a row: the agent's pane shows again.
         openTabsMenu(app)
@@ -147,6 +148,36 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(waitForLabel(element(app, "workspace.tabs"), containing: "Tabs, Files"), element(app, "workspace.tabs").label)
         let closed = try await harness.layoutChrome(fixture, session: feature.id)
         XCTAssertEqual(closed, before, "closing the split changed the daemon's layout")
+    }
+
+    /// A terminal tab (#443) draws the daemon's shell (the fixture's echoes lines back after `READY`), takes typed keys and,
+    /// over the software keyboard, the modifier bar's: `|` from the bar reaches the shell like a typed one.
+    func testATerminalTabShowsTheShellAndTakesKeysFromTheKeyboardAndTheBar() async throws {
+        let app = try await openFeature()
+        openTabsMenu(app)
+        openNewTab(app, "Terminal")
+        let surface = element(app, "terminal-surface")
+        XCTAssertTrue(surface.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(waitForValue(surface, containing: "READY"), String(describing: surface.value))
+
+        surface.tap()
+        surface.typeText("hello\n")
+        XCTAssertTrue(waitForValue(surface, containing: "hello"), String(describing: surface.value))
+
+        // The bar rides the software keyboard; none shows with a hardware keyboard (the simulator may have one).
+        if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+            let pipe = element(app, "terminal-key-|")
+            XCTAssertTrue(pipe.waitForExistence(timeout: 5), "a software keyboard without the bar: \(app.debugDescription)")
+            XCTAssertTrue(element(app, "terminal-key-esc").exists && element(app, "terminal-key-ctrl").exists)
+            pipe.tap()
+            surface.typeText("\n")
+            XCTAssertTrue(waitForValue(surface, containing: "|"), String(describing: surface.value))
+        }
+    }
+
+    private func waitForValue(_ element: XCUIElement, containing text: String) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: element)
+        return XCTWaiter.wait(for: [expectation], timeout: 10) == .completed
     }
 
     private func waitForLabel(_ element: XCUIElement, containing text: String) -> Bool {

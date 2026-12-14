@@ -1,0 +1,2 @@
+NEW ios: Terminal tabs work on iPhone and iPad, with esc, ctrl, alt, tab and arrow keys above the keyboard. (#443)
+INTERNAL mac: The Mac terminal host shares its binding with the new iOS one. (#443)

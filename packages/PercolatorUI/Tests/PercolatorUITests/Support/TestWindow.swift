@@ -76,5 +76,14 @@ extension Trait where Self == OverlayScrollers {
         setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
         orderFrontRegardless()
     }
+
+    /// ON the main screen (its display link ticks and a Metal layer presents) but invisible to the person: fully
+    /// transparent, click-through and behind every other window, so an opt-in benchmark runs while they work.
+    func showOnScreenHidden() {
+        alphaValue = 0
+        ignoresMouseEvents = true
+        setFrameOrigin(NSScreen.main?.visibleFrame.origin ?? .zero)
+        orderBack(nil)
+    }
 }
 #endif

@@ -1,0 +1,1 @@
+INTERNAL: Opt-in terminal renderer benchmark and CoreGraphics/Metal parity capture (TerminalRenderBenchmark, TerminalRenderParityCapture); Metal to become the default in #1390. (#572)

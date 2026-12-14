@@ -1,0 +1,1 @@
+INTERNAL: Daemon reports the program running in each terminal for upcoming tab and pane icons. (#1392)

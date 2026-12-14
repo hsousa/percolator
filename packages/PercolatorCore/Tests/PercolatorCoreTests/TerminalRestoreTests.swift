@@ -274,6 +274,43 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         #expect(!restarted.text.contains("RUN:"))
     }
 
+    /// A program left in the stored session (a crash before it cleared) never comes back: the restored shell runs none
+    /// yet, and an exited terminal runs nothing (#1392).
+    @Test(.timeLimit(.minutes(1)))
+    func aStoredProgramIsClearedOnRestore() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        let first = try await rig.start()
+        let (client, _) = try await rig.connect()
+        let session = try await rig.session(client)
+        let running = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        var (_, reader) = try await replay(client, running.id)
+        #expect(await reader.until("READY"))
+        let exited = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        var (_, ending) = try await replay(client, exited.id)
+        #expect(await ending.until("READY"))
+        try await client.sendInput(Data("exit 0\n".utf8), to: exited.id)
+        await ending.drain()
+        await client.close()
+        await first.daemon.stop()
+
+        try StateRows.editSession(rig.paths, session.id) { stored in
+            var terminals = stored["terminals"] as? [[String: Any]] ?? []
+            for index in terminals.indices { terminals[index]["program"] = ["nvim"] }
+            stored["terminals"] = terminals
+        }
+        #expect(try StateRows.sessions(rig.paths).first { $0.id == session.id }?.terminals.compactMap(\.program) == [["nvim"], ["nvim"]])
+
+        let second = try await rig.start()
+        let (client2, welcome) = try await rig.connect()
+        let restored = try #require(welcome.snapshot.sessions.first { $0.id == session.id })
+        #expect(restored.terminals.map(\.state) == [.running, .exited])
+        #expect(restored.terminals.map(\.program) == [nil, nil])
+        await client2.close()
+        await second.daemon.stop()
+        #expect(try StateRows.sessions(rig.paths).first { $0.id == session.id }?.terminals.allSatisfy { $0.program == nil } == true)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anExitedTerminalStaysExitedKeepsItsScrollbackAndIsNotRespawned() async throws {
         let rig = try await Rig.make()

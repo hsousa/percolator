@@ -76,6 +76,8 @@ actor TerminalSupervisor: TerminalAttaching {
         let scrollback: ScrollbackStore?
         /// Its libghostty-vt mirror (ADR 0049): fed everything the hub gets, kept across restarts; nil if it couldn't be made.
         let mirror: TerminalMirror?
+        /// Looks up the foreground program on output and input (#1392); per launch, cancelled when the process exits.
+        let probe: ForegroundProgramProbe?
     }
 
     nonisolated let hub = TerminalOutputHub()
@@ -98,6 +100,10 @@ actor TerminalSupervisor: TerminalAttaching {
     private let flushElapsed: @Sendable () -> Duration
     private let subscriberPendingLimit: Int
     private let now: @Sendable () -> Date
+    /// Times the foreground-program checks (#1392); separate from `flushClock` so flush tests count only their sleepers.
+    private let programClock: any Clock<Duration>
+    /// The names for a foreground process group (`ForegroundProgram.read`; tests substitute it).
+    private let programReader: @Sendable (pid_t) -> [String]?
     private var entries: [TerminalID: Entry] = [:]
     /// `waitForExit` callers, resumed by the exit, a close or shutdown.
     private var exitWaiters: [TerminalID: [CheckedContinuation<Int32?, Never>]] = [:]
@@ -139,6 +145,8 @@ actor TerminalSupervisor: TerminalAttaching {
         scrollbackCapacity: Int = TerminalOutputHub.defaultScrollbackCapacity,
         subscriberPendingLimit: Int = TerminalOutputHub.defaultPendingLimit,
         now: @escaping @Sendable () -> Date = { Date() },
+        programClock: any Clock<Duration> = ContinuousClock(),
+        programReader: @escaping @Sendable (pid_t) -> [String]? = { ForegroundProgram.read(group: $0) },
         alertLimiter: TerminalAlertRateLimiter = TerminalAlertRateLimiter(),
         typists: TerminalTypists = TerminalTypists()
     ) {
@@ -157,7 +165,12 @@ actor TerminalSupervisor: TerminalAttaching {
         self.scrollbackCapacity = scrollbackCapacity
         self.subscriberPendingLimit = subscriberPendingLimit
         self.now = now
+        self.programClock = programClock
+        self.programReader = programReader
     }
+
+    /// At most one foreground-program check per terminal per this, while it shows activity (#1392).
+    static let programCheckInterval: Duration = .milliseconds(500)
 
     // MARK: Open
 
@@ -325,17 +338,28 @@ actor TerminalSupervisor: TerminalAttaching {
         // A scanner per launch (#194): only the process's own bytes are scanned, never seeded scrollback or the
         // restored/restarted markers (those go straight to the hub), and a restart starts from a clean state.
         let scanner = OSCNotificationScanner()
-        let process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
-            // The hub feeds the mirror, which answers unless an older client that answers itself got the bytes (#1386).
-            hub.append(data, to: id, own: true, blocking: true)
-            alerts.route(scanner.feed(data), session: sessionID, terminal: id)
+        let probe = ForegroundProgramProbe(interval: Self.programCheckInterval, clock: programClock) { [weak self] in
+            await self?.refreshProgram(id)
+        }
+        let process: PTYProcess
+        do {
+            process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
+                // The hub feeds the mirror, which answers unless an older client that answers itself got the bytes (#1386).
+                hub.append(data, to: id, own: true, blocking: true)
+                alerts.route(scanner.feed(data), session: sessionID, terminal: id)
+                probe.poke()
+            }
+        } catch {
+            probe.cancel()
+            throw error
         }
         // Weak: the process's output closure holds the mirror.
         mirror?.setReplyTarget { [weak process] reply in _ = process?.send(reply) }
         entries[id] = Entry(
-            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID), mirror: mirror
+            process: process, sessionID: sessionID, info: info, size: configuration.size, scrollback: scrollbackStore(projectID), mirror: mirror,
+            probe: probe
         )
-        entries[id]?.watcher = Task { await self.watch(id, process, scanner: scanner) }
+        entries[id]?.watcher = Task { await self.watch(id, process, scanner: scanner, probe: probe) }
     }
 
     /// Clients only ever see typed errors: a store failure (a session that vanished, a failed write) becomes one.
@@ -462,8 +486,9 @@ actor TerminalSupervisor: TerminalAttaching {
 
     // MARK: Exit
 
-    private func watch(_ id: TerminalID, _ process: PTYProcess, scanner: OSCNotificationScanner) async {
+    private func watch(_ id: TerminalID, _ process: PTYProcess, scanner: OSCNotificationScanner, probe: ForegroundProgramProbe) async {
         let termination = await process.waitForExit()
+        probe.cancel()
         // A partial OSC left by the dead process must not outlive it.
         scanner.reset()
         await recordExit(of: id, termination)
@@ -481,6 +506,7 @@ actor TerminalSupervisor: TerminalAttaching {
         case let .signaled(signal): entry.info.signal = signal
         }
         entry.info.state = .exited
+        entry.info.program = nil
         entries[id] = entry
         entry.mirror?.setReplyTarget(nil)
         await flushNow()
@@ -491,6 +517,7 @@ actor TerminalSupervisor: TerminalAttaching {
                 session.terminals[index].state = .exited
                 session.terminals[index].exitCode = exitCode
                 session.terminals[index].signal = signal
+                session.terminals[index].program = nil
             }
         } catch {
             Self.logger.error("Couldn't record exit of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -647,6 +674,8 @@ actor TerminalSupervisor: TerminalAttaching {
         guard let entry = entries[id], !entry.closing, entry.info.state == .running else { return false }
         guard entry.process?.send(bytes) == true else { return false }
         typists.typed(id, by: typist)
+        // A program that ended without printing (or started silently) shows up once the person types.
+        entry.probe?.poke()
         return true
     }
 
@@ -660,6 +689,29 @@ actor TerminalSupervisor: TerminalAttaching {
             let runsJob = entry.info.command != nil || process.hasForegroundJob
             return runsJob ? entry.info : nil
         }
+    }
+
+    /// Looks up the terminal's foreground program and publishes it when it changed (#1392). A shell at its prompt names
+    /// nothing (`ForegroundProgram.names`); one that exec'd a program is that program. Only a still-running terminal in
+    /// its session is updated, so a late check can't outlive the exit; the entry follows the store, so a failed write is
+    /// retried by the next check.
+    private func refreshProgram(_ id: TerminalID) async {
+        guard let entry = entries[id], !entry.closing, entry.info.state == .running, let process = entry.process,
+              process.termination == nil
+        else { return }
+        let names = process.foregroundGroup.flatMap(programReader).flatMap(TerminalProgram.bounded)
+        guard names != entry.info.program else { return }
+        do {
+            try await store.updateSession(entry.sessionID) { session in
+                guard let index = session.terminals.firstIndex(where: { $0.id == id }), session.terminals[index].state == .running else { return }
+                session.terminals[index].program = names
+            }
+        } catch {
+            Self.logger.error("Couldn't record the program of terminal \(id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        guard let current = entries[id], !current.closing, current.info.state == .running else { return }
+        entries[id]?.info.program = names
     }
 
     /// Process roots of every session's running terminals for port attribution (#257): the shell pid, sourced to
@@ -862,8 +914,23 @@ extension TerminalSupervisor {
     func restoreAll() async {
         guard !shuttingDown else { return }
         var work: [(session: SessionID, terminal: TerminalID)] = []
+        var stalePrograms: [SessionID] = []
         for session in await store.snapshot.sessions where session.status != .archived {
             for terminal in session.terminals where entries[terminal.id] == nil { work.append((session.id, terminal.id)) }
+            if session.terminals.contains(where: { $0.program != nil && entries[$0.id] == nil }) { stalePrograms.append(session.id) }
+        }
+        // A program the previous daemon left behind (it never clears one on shutdown) is no longer running (#1392).
+        let live = Set(entries.keys)
+        for sessionID in stalePrograms {
+            do {
+                try await store.updateSession(sessionID) { session in
+                    for index in session.terminals.indices where !live.contains(session.terminals[index].id) {
+                        session.terminals[index].program = nil
+                    }
+                }
+            } catch {
+                Self.logger.error("Couldn't clear the programs of \(sessionID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
         pendingRestore.formUnion(work.map(\.terminal))
         #if DEBUG
@@ -908,6 +975,7 @@ extension TerminalSupervisor {
         var configuration: PTYConfiguration?
         var failure: String?
         var info = stored
+        info.program = nil
         let workspace = project.map { session.workspace(in: $0) }
         if info.state == .running {
             var isDirectory: ObjCBool = false
@@ -968,7 +1036,7 @@ extension TerminalSupervisor {
         }
         guard info.state == .running, let failure else {
             // Exited before the restart: keep the scrollback, run nothing.
-            entries[id] = Entry(process: nil, sessionID: session.id, info: info, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror)
+            entries[id] = Entry(process: nil, sessionID: session.id, info: info, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror, probe: nil)
             hub.finish(id, .exited)
             return
         }
@@ -978,7 +1046,7 @@ extension TerminalSupervisor {
         exited.exitCode = 127
         exited.signal = nil
         appendOwn(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id)
-        entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror)
+        entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror, probe: nil)
         hub.finish(id, .exited)
         do {
             try await store.updateSession(session.id) { session in

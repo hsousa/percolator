@@ -693,4 +693,75 @@ private func expectProtocolError(_ code: ProtocolError.Code, sourceLocation: Sou
         #expect(calls.withLock { $0 } == 1)
         await next.shutdown()
     }
+
+    /// The foreground program (#1392): looked up only after output or input, the interval after it; the shell's own group
+    /// is read too (at its prompt it names nothing, after an `exec` it is the program); a job is read, bounded and stored
+    /// on the running terminal; exit clears it.
+    @Test(.timeLimit(.minutes(1)))
+    func theForegroundProgramIsLookedUpAfterOutputAndClearedAtExit() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let project = try #require(await f.store.project(session.projectID))
+        let clock = ManualClock()
+        let reads = Mutex<[pid_t]>([])
+        let answer = Mutex<[String]?>(nil)
+        let supervisor = TerminalSupervisor(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: { CoverageEnvironment.adding(to: ["PATH": "/usr/bin:/bin"]) }, shell: f.shell.executable, registry: ProcessGroupRegistry(),
+            programClock: clock, programReader: { group in
+                reads.withLock { $0.append(group) }
+                return answer.withLock { $0 }
+            }
+        )
+        let info = try await supervisor.open(openParams(session), session: session, project: project)
+        let watch = Watch(try await supervisor.attach(info.id, answersQueries: false))
+        await watch.probe.waitFor("READY")
+        func program() async -> [String]? { await f.store.session(session.id)?.terminals.first?.program }
+
+        // At its prompt: checked after the interval, the shell's own group read; it names nothing.
+        await clock.waitForSleepers(1)
+        clock.advance(by: TerminalSupervisor.programCheckInterval)
+        #expect(await waitFor { reads.withLock { !$0.isEmpty } })
+        let shell = try #require(reads.withLock { $0 }.first)
+        #expect(reads.withLock { $0.count } == 1)
+        #expect(await program() == nil)
+
+        // The shell exec'd a program (`exec ssh host`): same group, now that program.
+        answer.withLock { $0 = ["ssh"] }
+        #expect(await supervisor.write(Data("echo hi\n".utf8), to: info.id, by: .person))
+        await watch.probe.waitFor("hi")
+        await clock.waitForSleepers(1)
+        clock.advance(by: TerminalSupervisor.programCheckInterval)
+        #expect(await waitFor { await program() == ["ssh"] })
+        #expect(reads.withLock { $0 }.last == shell)
+        #expect(await waitFor { clock.sleeperCount == 0 })
+
+        answer.withLock { $0 = ["vim", "\u{07}"] }
+        #expect(await supervisor.write(Data("fgjob\n".utf8), to: info.id, by: .person))
+        await watch.probe.waitFor("FG:")
+        await clock.waitForSleepers(1)
+        clock.advance(by: TerminalSupervisor.programCheckInterval)
+        // Read from the job's group, bounded before it is stored.
+        #expect(await waitFor { await program() == ["vim"] })
+        let job = try #require(reads.withLock { $0 }.last)
+        #expect(job != shell)
+
+        // Input alone (a job that ended or started without printing) makes it look again; a change is published.
+        answer.withLock { $0 = nil }
+        #expect(await supervisor.write(Data("x".utf8), to: info.id, by: .person))
+        await clock.waitForSleepers(1)
+        clock.advance(by: TerminalSupervisor.programCheckInterval)
+        #expect(await waitFor { await program() == nil })
+        #expect(reads.withLock { $0.count } == 4)
+
+        kill(job, SIGKILL)
+        await supervisor.halt([info.id])
+        #expect(await watch.end() == .exited)
+        let stored = try #require(await f.store.session(session.id)?.terminals.first)
+        #expect(stored.state == .exited)
+        #expect(stored.program == nil)
+        await supervisor.shutdown()
+    }
 }
+

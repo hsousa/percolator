@@ -16,6 +16,8 @@ private struct StreamReader {
 
     init(_ events: AsyncStream<TerminalEvent>) { iterator = events.makeAsyncIterator() }
 
+    var text: String { String(decoding: bytes, as: UTF8.self) }
+
     private mutating func pull() async -> Bool {
         switch await iterator.next() {
         case .output(let data)?: bytes.append(data); return true
@@ -34,6 +36,21 @@ private struct StreamReader {
             }
             if ended != nil { return false }
             if !(await pull()) { return false }
+        }
+    }
+
+    /// The rest of the line after `marker` (read until its line feed; bytes, since `\r\n` is one `Character`), trimmed;
+    /// nil when the stream ends first.
+    mutating func line(after marker: String) async -> String? {
+        guard await until(marker) else { return nil }
+        while true {
+            if let end = bytes[consumed...].firstIndex(of: 0x0A) {
+                let line = String(decoding: bytes[consumed..<end], as: UTF8.self)
+                consumed = end + 1
+                return line.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if ended != nil { return nil }
+            if !(await pull()) { return nil }
         }
     }
 
@@ -400,6 +417,48 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
         guard case let .session(archived) = response else { Issue.record("expected session, got \(response)"); return }
         #expect(archived.status == .archived)
         #expect(archived.terminals.isEmpty)
+    }
+
+    /// Reads `events` until the session's first terminal reports `expected` as its program; false if the stream ends.
+    private func until(_ expected: [String]?, in events: inout AsyncStream<SequencedEvent>.Iterator, session: SessionID) async -> Bool {
+        while let event = await events.next() {
+            if case let .sessionUpserted(upserted) = event.event, upserted.id == session, let terminal = upserted.terminals.first,
+               terminal.program == expected {
+                return true
+            }
+        }
+        return false
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    /// The real lookup (#1392): a foreground job is the terminal's program (macOS's perl runs as `perl5.x`), until the
+    /// terminal exits.
+    func aForegroundJobIsTheProgramUntilTheTerminalExits() async throws {
+        let rig = try await Rig.make()
+        defer { await rig.teardown() }
+        let (client, _) = try await rig.connect()
+        defer { Task { await client.close() } }
+        var published = client.events.makeAsyncIterator()
+        let session = try await rig.session(client)
+        let info = try await client.openTerminal(session: session.id, cols: 80, rows: 24)
+        let (_, events) = try await client.subscribe(terminal: info.id)
+        var reader = StreamReader(events)
+        #expect(await reader.until("READY"))
+        // The shell leads its own group (and session).
+        let shell = try #require(rig.registry.live.first)
+        try await client.sendInput(Data("fgjob\n".utf8), to: info.id)
+        let job = try #require(await reader.line(after: "FG:").flatMap { pid_t($0) })
+        defer { kill(job, SIGKILL) }
+        #expect(await until(["perl"], in: &published, session: session.id))
+
+        // The shell dies under its job: the exit clears the program.
+        kill(shell, SIGKILL)
+        kill(job, SIGKILL)
+        await reader.drain()
+        #expect(reader.ended == .exited)
+        let stored = try #require(try await rig.stored(session.id)?.terminals.first)
+        #expect(stored.state == .exited)
+        #expect(stored.program == nil)
     }
 
     @Test(.timeLimit(.minutes(1)))

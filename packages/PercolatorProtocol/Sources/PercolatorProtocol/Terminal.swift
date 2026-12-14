@@ -27,6 +27,10 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
     /// Set when the daemon brought this terminal back after a restart: a new shell in the same workspace, so the previous
     /// shell's working directory, environment and jobs are gone (the scrollback carries a marker line at that point).
     public var restoredAt: Date?
+    /// The foreground program, most specific name first (`["deploy.sh", "bash"]`); nil for a shell at its prompt or an
+    /// exited terminal. Live: stored with the session only as a write-behind copy, cleared on exit and at restore (#1392). Decoded lossily and bounded
+    /// (`TerminalProgram.bounded`): a malformed value reads as nil, bad entries are dropped.
+    public var program: [String]?
 
     public init(
         id: TerminalID,
@@ -38,7 +42,8 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         signal: Int32? = nil,
         createdAt: Date,
         preset: String? = nil,
-        restoredAt: Date? = nil
+        restoredAt: Date? = nil,
+        program: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -50,6 +55,53 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.preset = preset
         self.restoredAt = restoredAt
+        self.program = program
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, command, cwd, state, exitCode, signal, createdAt, preset, restoredAt, program
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(TerminalID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        command = try container.decodeIfPresent(String.self, forKey: .command)
+        cwd = try container.decode(String.self, forKey: .cwd)
+        state = try container.decode(TerminalState.self, forKey: .state)
+        exitCode = try container.decodeIfPresent(Int32.self, forKey: .exitCode)
+        signal = try container.decodeIfPresent(Int32.self, forKey: .signal)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        preset = try container.decodeIfPresent(String.self, forKey: .preset)
+        restoredAt = try container.decodeIfPresent(Date.self, forKey: .restoredAt)
+        let entries = (try? container.decodeIfPresent([LossyName].self, forKey: .program)) ?? nil
+        program = entries.flatMap { TerminalProgram.bounded($0.compactMap(\.value)) }
+    }
+
+    /// One `program` entry: a non-string reads as nil instead of failing the list.
+    private struct LossyName: Decodable {
+        let value: String?
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
+    }
+}
+
+/// THE bounds of `TerminalInfo.program` (#1392), applied by the daemon before publishing and by every decoder.
+public enum TerminalProgram {
+    public static let maxNames = 4
+    /// Characters per name.
+    public static let maxLength = 64
+
+    /// `names` cleaned (`DeviceName.cleaned`), each cut to `maxLength`, empties and repeats of the previous name dropped,
+    /// at most `maxNames`; nil when nothing is left.
+    public static func bounded(_ names: [String]) -> [String]? {
+        var result: [String] = []
+        for raw in names {
+            let name = String(DeviceName.cleaned(raw).prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name != result.last else { continue }
+            result.append(name)
+            if result.count == maxNames { break }
+        }
+        return result.isEmpty ? nil : result
     }
 }
 

@@ -397,6 +397,16 @@ final class PTYProcess: Sendable {
         }
     }
 
+    /// The terminal's foreground process group (`TIOCGPGRP` on the master); nil when the master is closed or the
+    /// group is unreadable or none (#1392).
+    var foregroundGroup: pid_t? {
+        master.withLock { fd in
+            guard fd >= 0 else { return nil }
+            let group = tcgetpgrp(fd)
+            return group > 0 ? group : nil
+        }
+    }
+
     /// Resolves when the child has exited and its output has drained (or 2 s after exit if a stray holder keeps the slave open).
     func waitForExit() async -> Termination {
         let termination = await group.waitForExit()

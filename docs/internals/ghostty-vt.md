@@ -17,7 +17,7 @@ Contributors and CI download it; nobody needs zig unless they bump the pin.
 - `PercolatorVT` (Core target): the only module importing `GhosttyVt` (`LayeringGuardTests`); `internal import`, never
   re-exported. Core uses its Swift API.
 - `VTTerminal` (`PercolatorVT`): the Swift API Core's `TerminalMirror` uses (write returning the PTY replies, resize,
-  colours and colour scheme, compression, resident memory, formatter). Options and callbacks go through
+  colours and colour scheme, compression, resident memory, formatter, the attach snapshot `snapshot(historyRows:)`). Options and callbacks go through
   `ghostty_terminal_set`; libghostty prunes scrollback in whole pages, so fewer lines than configured may survive.
 - `GhosttyVtSmokeTests` (`PercolatorVTTests`): writes a styled line and reads it back through the formatter; checks
   `ghostty_build_info`'s version and the manifest URL against the pin.
@@ -34,7 +34,7 @@ Contributors and CI download it; nobody needs zig unless they bump the pin.
 5. Check upstream's changelog for newly statically linked code: update `THIRD_PARTY_NOTICES.md`.
 6. `scripts/test.sh PercolatorCore`: the smoke tests prove the new archive links and reports the pinned version;
    `VTTerminalQueryTests` pin every query answer byte for byte (the library's DA defaults included), and
-   `TerminalMirrorTests` replay the #336 fixture streams through the mirror. Then `PercolatorUI --filter TerminalConformance`.
+   `TerminalMirrorTests` replay the #336 fixture streams through the mirror; `TerminalSnapshotFixtureTests` fails when the attach snapshots changed: rerun it with `PERCOLATOR_RECORD_SNAPSHOTS=1` and review the diff of `fixtures/terminal-snapshots.json`. Then `PercolatorUI --filter Terminal` (conformance and the snapshot round trip, `TerminalSnapshotRoundTripTests`).
 7. Note the release `percolatord` size change in the commit.
 
 The library's binary snapshot format is outside upstream's ABI promise: it never reaches disk or the wire (ADR 0049),

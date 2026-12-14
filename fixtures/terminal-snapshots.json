@@ -1,0 +1,100 @@
+[
+  {
+    "cols" : 40,
+    "input" : "\u001b[?2004h\u001b[?1004h\u001b[?25l\u001b[?2026h\u001b[38;2;215;119;87m✻\u001b[39m \u001b[1mWelcome\u001b[22m\r\n\u001b[2m> \u001b[22mhello\r\n\u001b[?2026l\u001b[?2026h\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[38;2;215;119;87m✻\u001b[39m \u001b[1mThinking…\u001b[22m\r\n\u001b[?2026la界b👍é!\r\n$ vim notes.txt\r\n\u001b[?1049h\u001b[?1h\u001b=\u001b[H\u001b[2Jhello vim\u001b[2;1H\u001b[94m~\u001b[39m\u001b[3;1H\u001b[94m~\u001b[39m\u001b[4;1H\u001b[94m~\u001b[39m\u001b[5;1H\u001b[94m~\u001b[39m\u001b[6;1H\u001b[94m~\u001b[39m\u001b[7;1H\u001b[94m~\u001b[39m\u001b[8;1H\u001b[94m~\u001b[39m\u001b[9;1H\u001b[94m~\u001b[39m\u001b[10;1H\u001b[7m\"notes.txt\" 1L, 10B\u001b[27m\u001b[1;1H",
+    "name" : "mirror-fixtures",
+    "rows" : 10,
+    "snapshot" : "\u001b[?25l\u001b[?1004h\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[33G\u001bH\u001b[H\u001b[0m\u001b[38;2;215;119;87m✻\u001b[0m \u001b[0m\u001b[1mWelcome\u001b[0m\r\n\u001b[0m\u001b[38;2;215;119;87m✻\u001b[0m \u001b[0m\u001b[1mThinking…\u001b[0m\r\na界b👍é!\r\n$ vim notes.txt\r\n\r\n\r\n\r\n\r\n\r\n\u001b[5;1H\u001b[0m\u001b[?1047l\u001b[?9l\u001b[?1000l\u001b[?1001l\u001b[?1002l\u001b[?1003l\u001b[?1005l\u001b[?1006l\u001b[?1015l\u001b[?1016l\u001b[?1004l\u001b[?2004l\u001b[?2026l\u001b[?2031l\u001b[?2048l\u001b[<99u\u001b[=0;1u\u001b[>4m\u001b[!p\u001b[?1h\u001b[?25l\u001b[?66h\u001b[?1004h\u001b[?1049h\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[33G\u001bH\u001b[Hhello vim\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\u001b[0m\u001b[7m\"notes.txt\" 1L, 10B\u001b[0m\u001b[1;1H\u001b[0m"
+  },
+  {
+    "cols" : 40,
+    "input" : "\u001b[?2004h\u001b[?1004h\u001b[?25l\u001b[?2026h\u001b[38;2;215;119;87m✻\u001b[39m \u001b[1mWelcome\u001b[22m\r\n\u001b[2m> \u001b[22mhello\r\n\u001b[?2026l\u001b[?2026h\u001b[2K\u001b[1A\u001b[2K\u001b[G\u001b[38;2;215;119;87m✻\u001b[39m \u001b[1mThinking…\u001b[22m\r\n\u001b[?2026l",
+    "name" : "ink-redraw",
+    "rows" : 8,
+    "snapshot" : "\u001b[?25l\u001b[?1004h\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[33G\u001bH\u001b[H\u001b[0m\u001b[38;2;215;119;87m✻\u001b[0m \u001b[0m\u001b[1mWelcome\u001b[0m\r\n\u001b[0m\u001b[38;2;215;119;87m✻\u001b[0m \u001b[0m\u001b[1mThinking…\u001b[0m\r\n\r\n\r\n\r\n\r\n\r\n\u001b[3;1H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "$ ls\r\nfile\r\n$ vim\r\n\u001b[?1049h\u001b[H\u001b[2Jhello vim\u001b[2;1H\u001b[94m~\u001b[39m\u001b[6;1Hstatus\u001b[1;6H",
+    "name" : "alternate-screen",
+    "rows" : 6,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[H$ ls\r\nfile\r\n$ vim\r\n\r\n\r\n\u001b[4;1H\u001b[0m\u001b[?1047l\u001b[?9l\u001b[?1000l\u001b[?1001l\u001b[?1002l\u001b[?1003l\u001b[?1005l\u001b[?1006l\u001b[?1015l\u001b[?1016l\u001b[?1004l\u001b[?2004l\u001b[?2026l\u001b[?2031l\u001b[?2048l\u001b[<99u\u001b[=0;1u\u001b[>4m\u001b[!p\u001b[?1049h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Hhello vim\r\n\u001b[0m\u001b[38;5;12m~\u001b[0m\r\n\r\n\r\n\r\nstatus\u001b[1;6H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[?1h\u001b=app keys",
+    "name" : "decckm-keypad",
+    "rows" : 4,
+    "snapshot" : "\u001b[?1h\u001b[?66h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Happ keys\r\n\r\n\r\n\u001b[1;9H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[>1u\u001b[>5ukitty",
+    "name" : "kitty-keyboard",
+    "rows" : 4,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Hkitty\r\n\r\n\r\n\u001b[1;6H\u001b[0m\u001b[=5;1u"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[?2004hpaste on",
+    "name" : "bracketed-paste",
+    "rows" : 4,
+    "snapshot" : "\u001b[?2004h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Hpaste on\r\n\r\n\r\n\u001b[1;9H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[?1002h\u001b[?1006hmouse",
+    "name" : "mouse-modes",
+    "rows" : 4,
+    "snapshot" : "\u001b[?1002h\u001b[?1006h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Hmouse\r\n\r\n\r\n\u001b[1;6H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[?1003h\u001b[?1006hmotion",
+    "name" : "mouse-any-motion",
+    "rows" : 4,
+    "snapshot" : "\u001b[?1003h\u001b[?1006h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[Hmotion\r\n\r\n\r\n\u001b[1;7H\u001b[0m"
+  },
+  {
+    "cols" : 20,
+    "input" : "a界b👍é!\r\n🇵🇹 flag\r\n👩‍💻 zwj",
+    "name" : "wide-and-emoji",
+    "rows" : 4,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[Ha界b👍é!\r\n🇵🇹 flag\r\n👩‍💻 zwj\r\n\u001b[3;7H\u001b[0m"
+  },
+  {
+    "cols" : 30,
+    "input" : "\u001b[38;2;215;119;87mfg\u001b[0m \u001b[48;2;10;20;30mbg\u001b[0m \u001b[1;3;4mstyled\u001b[0m \u001b[38;5;196mindexed\u001b[0m",
+    "name" : "truecolor",
+    "rows" : 4,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[25G\u001bH\u001b[H\u001b[0m\u001b[38;2;215;119;87mfg\u001b[0m \u001b[0m\u001b[48;2;10;20;30mbg\u001b[0m \u001b[0m\u001b[1m\u001b[3m\u001b[4mstyled\u001b[0m \u001b[0m\u001b[38;5;196mindexed\u001b[0m\r\n\r\n\r\n\u001b[1;21H\u001b[0m"
+  },
+  {
+    "cols" : 20,
+    "input" : "line 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8\r\nline 9\r\nline 10\r\nline 11\r\nline 12",
+    "name" : "scrollback",
+    "rows" : 4,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[Hline 1\r\nline 2\r\nline 3\r\nline 4\r\nline 5\r\nline 6\r\nline 7\r\nline 8\r\nline 9\r\nline 10\r\nline 11\r\nline 12\u001b[4;8H\u001b[0m"
+  },
+  {
+    "cols" : 10,
+    "input" : "abcdefghijklmnopqrstuvwxy\r\n$ ",
+    "name" : "soft-wrap",
+    "rows" : 4,
+    "snapshot" : "\u001b[3g\u001b[9G\u001bH\u001b[Habcdefghijklmnopqrstuvwxy\r\n$ \u001b[4;3H\u001b[0m"
+  },
+  {
+    "cols" : 20,
+    "input" : "\u001b[?25lno cursor\u001b[2;3H",
+    "name" : "hidden-cursor",
+    "rows" : 4,
+    "snapshot" : "\u001b[?25l\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[Hno cursor\r\n\r\n\r\n\u001b[2;3H\u001b[0m"
+  },
+  {
+    "cols" : 20,
+    "input" : "\u001b[?2031hscheme",
+    "name" : "color-scheme-updates",
+    "rows" : 4,
+    "snapshot" : "\u001b[?2031h\u001b[3g\u001b[9G\u001bH\u001b[17G\u001bH\u001b[Hscheme\r\n\r\n\r\n\u001b[1;7H\u001b[0m"
+  }
+]

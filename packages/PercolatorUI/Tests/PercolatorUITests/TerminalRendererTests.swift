@@ -138,6 +138,53 @@ import SwiftUI
         #expect(input == ["click"])
     }
 
+    /// With a 198+ daemon (#1386) its mirror answers: live queries get no answer from the renderer either.
+    @Test func whileTheDaemonAnswersLiveQueriesGetNoAnswerHere() async throws {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        await renderer.drained()
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        renderer.setDaemonAnswersQueries(true)
+        renderer.feed(Data("\u{1B}[c\u{1B}[>0q\u{1B}[?2026$p\u{1B}[5n\u{1B}[6n\u{1B}]11;?\u{7}".utf8))
+        await renderer.drained()
+        #expect(await staysFalse(for: .milliseconds(100)) { !input.isEmpty }, "sent \(input)")
+
+        // An older daemon again: the renderer answers.
+        renderer.setDaemonAnswersQueries(false)
+        renderer.feed(Data("\u{1B}[5n".utf8))
+        #expect(await waitFor { input.joined().contains("\u{1B}[0n") })
+    }
+
+    /// Only the worker's answers are dropped: mouse, focus and key reports made on main still go (#1386).
+    @Test func whileTheDaemonAnswersReportsFromMainStillGo() async {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        await renderer.drained()
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        renderer.setDaemonAnswersQueries(true)
+        renderer.sendAsTerminal(Array("click".utf8))
+        await SendFromThread(renderer).send("answer")
+        renderer.send(source: renderer, data: ArraySlice(Array("ls\r".utf8)))
+        _ = await waitFor { input.count >= 2 }
+        #expect(input == ["click", "ls\r"])
+    }
+
+    /// The daemon pushes colour scheme changes (997) itself on `terminal.theme`: the renderer stays silent.
+    @Test func whileTheDaemonAnswersThemeChangesPushNothing() async {
+        let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+        var input: [String] = []
+        renderer.onInput = { input.append(String(decoding: $0, as: UTF8.self)) }
+        renderer.setDaemonAnswersQueries(true)
+        renderer.feed(Data("\u{1B}[?2031h".utf8))
+        await renderer.drained()
+        renderer.apply(theme: .system(.light))
+        renderer.apply(theme: .system(.dark))
+        #expect(await staysFalse(for: .milliseconds(100)) { !input.isEmpty }, "sent \(input)")
+        renderer.setDaemonAnswersQueries(false)
+        renderer.apply(theme: .system(.light))
+        #expect(await waitFor { input.joined().contains("997;2") })
+    }
+
     /// Calls the renderer's nonisolated terminal `send` from a plain thread, as the feed worker's parse does.
     private struct SendFromThread: @unchecked Sendable {
         let renderer: SwiftTermRenderer

@@ -137,7 +137,7 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aSecondClientReattachesAndGetsTheSameBytesFromReplayStart() async throws {
+    func aSecondClientIsPaintedTheScreenTheFirstSaw() async throws {
         let rig = try await Rig.make()
         defer { await rig.teardown() }
         let (first, _) = try await rig.connect()
@@ -151,14 +151,19 @@ private func groupIsGone(_ group: pid_t) -> Bool { kill(-group, 0) != 0 && errno
 
         let (second, _) = try await rig.connect()
         let (subscription, secondEvents) = try await second.subscribe(terminal: info.id)
-        let replayLength = Int(subscription.replayEnd - subscription.replayStart)
+        // A current client gets the daemon mirror's snapshot (#1386): painted, it shows what the first client's bytes show.
+        #expect(subscription.isSnapshot)
+        #expect(subscription.replayStart == 0)
+        let replayLength = Int(subscription.replayEnd)
         #expect(replayLength > 0)
         var two = StreamReader(secondEvents)
         #expect(await two.atLeast(replayLength))
-        // The first client saw everything from the start; the second's replay is that same range.
-        #expect(subscription.replayStart == 0)
-        #expect(Data(two.bytes.prefix(replayLength)) == Data(one.bytes.prefix(replayLength)))
-        #expect(String(decoding: two.bytes.prefix(replayLength), as: UTF8.self).contains("alpha"))
+        let painted = try TerminalMirror(columns: 80, rows: 24, theme: .default)
+        painted.feed(Data(two.bytes.prefix(replayLength)), answering: false)
+        let direct = try TerminalMirror(columns: 80, rows: 24, theme: .default)
+        direct.feed(Data(one.bytes), answering: false)
+        #expect(await painted.screen() == direct.screen())
+        #expect(await painted.screen().contains("alpha"))
 
         await first.close(); await second.close()
     }

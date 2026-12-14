@@ -66,6 +66,9 @@ private final class ScriptedTransport: FrameTransport, Sendable {
     /// A request as if the client had sent it.
     func receive(_ id: UInt64, _ request: Request) throws { feed.yield(try Envelope.request(id: id, request).frame()) }
 
+    /// Every terminal data frame sent so far.
+    var terminalData: [TerminalData] { state.withLock { $0.sent.compactMap(TerminalData.init(frame:)) } }
+
     /// The client hangs up.
     func disconnect() { feed.finish() }
 
@@ -151,15 +154,34 @@ private struct NoticingHandler: RequestHandling {
     func pendingNotices(scope: ToolScope?) async -> [Event] { [.projectRemoved(ProjectRemoved(projectID: ProjectID(host: HostID(rawValue: "t"), local: "p")))] }
 }
 
+/// Attaches any terminal with a snapshot that comes when the test fulfils `ticket`; counts detaches.
+private final class PendingSnapshotTerminals: TerminalAttaching {
+    let ticket = TerminalSnapshotTicket()
+    private let detaches = Atomic<Int>(0)
+    var detached: Int { detaches.load(ordering: .relaxed) }
+
+    func startAttach(_ id: TerminalID, answersQueries: Bool) async throws -> TerminalAttachment {
+        let info = TerminalInfo(id: id, name: "t", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
+        return TerminalAttachment(
+            info: info, cols: 80, rows: 24, replayStart: 0, replay: Data(), replayEnd: 0, liveStart: 0, snapshot: true,
+            subscriber: TerminalSubscriber(start: 0, limit: 1024), detach: { [self] in detaches.add(1, ordering: .relaxed) },
+            pendingSnapshot: ticket
+        )
+    }
+
+    func write(_ bytes: Data, to id: TerminalID, by typist: Typist) async -> Bool { true }
+}
+
 @Suite(.timeLimit(.minutes(1))) struct DaemonServerConnectionTests {
     private static let archive = Request.sessionArchive(SessionArchiveParams(sessionID: SessionID(host: HostID(rawValue: "t"), local: "s"), removeWorktree: false, force: false))
 
     private static func serve(
-        _ transport: ScriptedTransport, handler: any RequestHandling, hub: EventHub = EventHub(), trace: LinkTrace? = nil
+        _ transport: ScriptedTransport, handler: any RequestHandling, hub: EventHub = EventHub(), trace: LinkTrace? = nil,
+        terminals: (any TerminalAttaching)? = nil
     ) -> Task<Void, Never> {
         Task {
             await DaemonServer.serve(
-                transport, handler: handler, hub: hub, conversations: nil,
+                transport, handler: handler, hub: hub, conversations: nil, terminals: terminals,
                 gate: VersionGate(daemonVersion: PercolatorCoreVersion.current, protocolVersion: ProtocolVersion.current), trace: trace
             )
         }
@@ -321,5 +343,79 @@ private struct NoticingHandler: RequestHandling {
         await handler.releaseAll()
         #expect(await untilCancelled(serving) != nil)
         #expect(await handler.log == ["closing", "exit", "exit", "exit", "ended"])
+    }
+
+    private static let terminal = TerminalID(host: HostID(rawValue: "t"), local: "term")
+
+    /// #1386: a snapshot attach waiting on its mirror doesn't hold up the connection: later requests are answered first,
+    /// and the subscribe is answered (before its stream's frames) once the snapshot comes.
+    @Test func aSnapshotAttachDoesNotHoldUpTheConnection() async throws {
+        let transport = ScriptedTransport()
+        let terminals = PendingSnapshotTerminals()
+        let serving = Self.serve(transport, handler: HoldingHandler(), terminals: terminals)
+        try await Self.welcome(transport)
+        try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminal, streamID: 1)))
+        let other = TerminalID(host: HostID(rawValue: "t"), local: "other")
+        try transport.receive(3, .terminalUnsubscribe(TerminalTarget(terminalID: other)))
+        #expect(await waitFor { transport.responses[3] == .accepted })
+        #expect(transport.responses[2] == nil)
+
+        terminals.ticket.fulfil(Array("snap".utf8))
+        #expect(await waitFor { transport.terminalData.count == 1 })
+        guard case .terminalStream(let subscription)? = transport.responses[2] else {
+            Issue.record("expected terminalStream, got \(String(describing: transport.responses[2]))")
+            return
+        }
+        #expect(subscription.snapshot == true)
+        #expect(subscription.replayStart == 0 && subscription.replayEnd == 4)
+        #expect(transport.terminalData.first?.offset == 0)
+        #expect(transport.terminalData.first?.bytes == Data("snap".utf8))
+        transport.disconnect()
+        #expect(await untilCancelled(serving) != nil)
+    }
+
+    /// An attach unsubscribed before its snapshot came is answered with a failure (its client isn't left waiting) and detached.
+    @Test func anAttachUnsubscribedBeforeItsSnapshotFails() async throws {
+        let transport = ScriptedTransport()
+        let terminals = PendingSnapshotTerminals()
+        let serving = Self.serve(transport, handler: HoldingHandler(), terminals: terminals)
+        try await Self.welcome(transport)
+        try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminal, streamID: 1)))
+        try transport.receive(3, .terminalUnsubscribe(TerminalTarget(terminalID: Self.terminal)))
+        #expect(await waitFor { transport.responses[3] == .accepted })
+        guard case .failure(let error)? = transport.responses[2] else {
+            Issue.record("expected a failure, got \(String(describing: transport.responses[2]))")
+            return
+        }
+        #expect(error.code == .invalidRequest)
+        #expect(terminals.detached == 1)
+        #expect(transport.terminalData.isEmpty)
+        transport.disconnect()
+        #expect(await untilCancelled(serving) != nil)
+    }
+
+    /// A subscribe response that can't be sent drops the connection and detaches.
+    @Test func aFailedSubscribeResponseDropsTheConnection() async throws {
+        let transport = ScriptedTransport(failing: { frame in
+            if case .response(2, _)? = try? Envelope(frame: frame) { return true }
+            return false
+        })
+        let terminals = PendingSnapshotTerminals()
+        let serving = Self.serve(transport, handler: HoldingHandler(), terminals: terminals)
+        try await Self.welcome(transport)
+        try transport.receive(2, .terminalSubscribe(TerminalSubscribeParams(terminalID: Self.terminal, streamID: 1)))
+        terminals.ticket.fulfil(Array("snap".utf8))
+        #expect(await untilCancelled(serving) != nil)
+        #expect(terminals.detached == 1)
+        #expect(transport.terminalData.isEmpty)
+    }
+
+    /// `attach` (`startAttach` with its snapshot in hand) cancelled while it waits throws and detaches.
+    @Test func aCancelledAttachDetaches() async throws {
+        let terminals = PendingSnapshotTerminals()
+        let attaching = Task { try await terminals.attach(Self.terminal, answersQueries: false) }
+        attaching.cancel()
+        await #expect(throws: CancellationError.self) { try await attaching.value }
+        #expect(terminals.detached == 1)
     }
 }

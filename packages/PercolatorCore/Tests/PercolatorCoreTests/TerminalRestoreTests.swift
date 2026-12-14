@@ -136,8 +136,10 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         try await client.sendInput(Data("echo before\n".utf8), to: info.id)
         #expect(await reader.until("before"))
         let oldPID = try #require(try await reader.pid(client, info.id))
-        let firstRunEnd = subscription.replayEnd + UInt64(reader.bytes.count) - UInt64(subscription.replayEnd - subscription.replayStart)
-        let firstStart = subscription.replayStart
+        // The client got the mirror's snapshot (stream-local offsets) then live bytes: the ring holds at least the live ones.
+        #expect(subscription.isSnapshot)
+        let firstRunEnd = UInt64(reader.bytes.count) - subscription.replayEnd
+        let firstStart: UInt64 = 0
         await client.close()
         await first.daemon.stop()
         let persisted = try #require(rig.scrollback(session).read(info.id))
@@ -152,23 +154,27 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         #expect(restored.state == .running)
         #expect(second.registry.live.count == 1)
 
-        var (resubscription, again) = try await replay(client2, info.id)
-        #expect(resubscription.replayEnd >= firstRunEnd)
-        // Exact stream arithmetic: the seed occupies replayStart ..< persisted.endOffset (no double count), then the
-        // marker, then whatever the new shell has printed so far.
+        // An older client's byte replay, exact stream arithmetic: the seed occupies replayStart ..< persisted.endOffset (no
+        // double count), then the marker, then whatever the new shell has printed so far.
+        let old = try await RawClient.connect(rig.paths.socket, protocolVersion: ProtocolVersion.terminalSnapshot - 1)
+        defer { old.close() }
+        let byteReplay = try await old.subscribe(info.id, stream: 9)
+        #expect(byteReplay.snapshot == nil)
+        #expect(byteReplay.replayEnd >= firstRunEnd)
         let marker = Data(TerminalSupervisor.restoredMarker.utf8)
         // It starts by turning off whatever modes the old program left on (the replay would otherwise keep them).
         #expect(marker.starts(with: Data(TerminalModeReset.sequence.utf8)))
-        #expect(resubscription.replayStart == firstStart)
-        #expect(resubscription.replayStart == persisted.endOffset - UInt64(persisted.data.count))
-        let replayLength = Int(resubscription.replayEnd - resubscription.replayStart)
-        #expect(replayLength >= persisted.data.count + marker.count)
-        #expect(await again.atLeast(replayLength))
-        let replayed = Data(again.bytes.prefix(replayLength))
+        #expect(byteReplay.replayStart == firstStart)
+        #expect(byteReplay.replayStart == persisted.endOffset - UInt64(persisted.data.count))
+        #expect(byteReplay.replayEnd >= persisted.endOffset + UInt64(marker.count))
+        let replayed = Data(await old.collect(stream: 9, until: "terminal restored]").frames.reduce(Data()) { $0 + $1.bytes })
         #expect(replayed.prefix(persisted.data.count) == persisted.data)
-        #expect(replayed.dropFirst(persisted.data.count).prefix(marker.count) == marker)
-        let fresh = replayed.dropFirst(persisted.data.count + marker.count)
-        #expect(resubscription.replayEnd == persisted.endOffset + UInt64(marker.count) + UInt64(fresh.count))
+        #expect(replayed.dropFirst(persisted.data.count).starts(with: marker.prefix(marker.count - 2)))
+
+        // A current client is painted from the restored mirror: the old output, the marker's text, the new shell.
+        var (resubscription, again) = try await replay(client2, info.id)
+        #expect(resubscription.isSnapshot)
+        #expect(resubscription.replayStart == 0)
         #expect(await again.until("before"))
         #expect(await again.until("terminal restored]"))
         #expect(await again.until("READY"))
@@ -190,20 +196,23 @@ private func replay(_ client: DaemonClient, _ id: TerminalID) async throws -> (T
         let session = try await rig.session(client)
         let params = TerminalOpenParams(sessionID: session.id, preset: "build", cols: 80, rows: 24)
         guard case let .terminal(info) = try await client.request(.terminalOpen(params)) else { Issue.record("no terminal"); return }
-        var (_, reader) = try await replay(client, info.id)
+        var (firstSubscription, reader) = try await replay(client, info.id)
         #expect(await reader.until("RUN:make all"))
         #expect(await reader.until("READY"))
         await client.close()
         await first.daemon.stop()
         let persisted = try #require(rig.scrollback(session).read(info.id))
-        #expect(persisted.endOffset >= UInt64(reader.bytes.count))
+        #expect(persisted.endOffset >= UInt64(reader.bytes.count) - firstSubscription.replayEnd)
 
         let second = try await rig.start()
         defer { Task { await second.daemon.stop() } }
         let (client2, _) = try await rig.connect()
         defer { Task { await client2.close() } }
-        var (subscription, again) = try await replay(client2, info.id)
-        #expect(subscription.replayEnd >= persisted.endOffset + UInt64(TerminalSupervisor.restoredMarker.utf8.count))
+        let old = try await RawClient.connect(rig.paths.socket, protocolVersion: ProtocolVersion.terminalSnapshot - 1)
+        defer { old.close() }
+        let byteReplay = try await old.subscribe(info.id, stream: 9)
+        #expect(byteReplay.replayEnd >= persisted.endOffset + UInt64(TerminalSupervisor.restoredMarker.utf8.count))
+        var (_, again) = try await replay(client2, info.id)
         #expect(await again.until("RUN:make all"))
         #expect(await again.until("terminal restored]"))
         // The command ran once more, after the marker.

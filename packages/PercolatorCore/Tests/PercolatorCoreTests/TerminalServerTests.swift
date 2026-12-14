@@ -17,10 +17,10 @@ final class RawClient: @unchecked Sendable {
     private var iterator: AsyncThrowingStream<Frame, any Error>.Iterator
     private var nextID: UInt64 = 1
 
-    static func connect(_ socket: URL) async throws -> RawClient {
+    static func connect(_ socket: URL, protocolVersion: Int = ProtocolVersion.current) async throws -> RawClient {
         let connection = try await SocketTransport.connect(unixPath: socket.path)
         let client = RawClient(connection)
-        let (response, _) = try await client.request(.hello(Hello(protocolVersion: ProtocolVersion.current, clientKind: .test)))
+        let (response, _) = try await client.request(.hello(Hello(protocolVersion: protocolVersion, clientKind: .test, minimumPeer: ProtocolVersion.minimumPeer)))
         guard case .welcome = response else { throw ProtocolError(code: .internalError, message: "no welcome: \(response)") }
         return client
     }
@@ -268,13 +268,13 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
     }
 }
 
-private struct Rig {
+struct TerminalRig {
     let f: ManagerFixture
     let server: DaemonServer
     let socket: URL
     let terminal: TerminalInfo
 
-    static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) async throws -> Rig {
+    static func make(pendingLimit: Int = TerminalOutputHub.defaultPendingLimit, streamStopTimeout: Duration = DaemonServer.streamStopTimeout) async throws -> TerminalRig {
         let f = try await ManagerFixture.make(subscriberPendingLimit: pendingLimit)
         let session = try await f.rootSession()
         let handler = RequestHandler(manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test)
@@ -282,11 +282,11 @@ private struct Rig {
         let server = DaemonServer(socketPath: socket, handler: handler, hub: f.hub, terminals: f.terminals, streamStopTimeout: streamStopTimeout)
         try await server.start()
         let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
-        return Rig(f: f, server: server, socket: socket, terminal: info)
+        return TerminalRig(f: f, server: server, socket: socket, terminal: info)
     }
 
     /// Runs `body`, then tears the rig down however it ends.
-    static func with(streamStopTimeout: Duration = DaemonServer.streamStopTimeout, _ body: (Rig) async throws -> Void) async throws {
+    static func with(streamStopTimeout: Duration = DaemonServer.streamStopTimeout, _ body: (TerminalRig) async throws -> Void) async throws {
         let rig = try await make(streamStopTimeout: streamStopTimeout)
         do { try await body(rig) } catch {
             await rig.teardown()
@@ -305,7 +305,7 @@ private struct Rig {
 @Suite(.timeLimit(.minutes(2))) struct TerminalServerTests {
     @Test(.timeLimit(.minutes(1)))
     func subscribeReplaysContiguouslyAndLiveContinuesAtReplayEnd() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let first = try await RawClient.connect(rig.socket)
         _ = try await first.subscribe(id, stream: 1)
@@ -313,7 +313,8 @@ private struct Rig {
         try await first.input("spew 8000\necho MARK1\n", stream: 1)
         _ = await first.collect(stream: 1, until: "MARK1")
 
-        let second = try await RawClient.connect(rig.socket)
+        // An older client: the byte replay (a current one gets the mirror's snapshot, `TerminalSnapshotServerTests`).
+        let second = try await RawClient.connect(rig.socket, protocolVersion: ProtocolVersion.terminalSnapshot - 1)
         let subscription = try await second.subscribe(id, stream: 7)
         #expect(subscription.terminalID == id)
         #expect(subscription.streamID == 7)
@@ -337,7 +338,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func inputFramesReachTheShellInOrder() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(rig.terminal.id, stream: 3)
         await client.waitUntilReady(stream: 3)
@@ -351,7 +352,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(2)))
     func aSlowSubscriberLosesOnlyItsOwnStream() async throws {
-        let rig = try await Rig.make(pendingLimit: 64 * 1024)
+        let rig = try await TerminalRig.make(pendingLimit: 64 * 1024)
         let id = rig.terminal.id
         let hub = rig.f.terminals.hub
         let healthy = try await RawClient.connect(rig.socket)
@@ -414,7 +415,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func exitSendsDataThenExitedAndLaterSubscribersReplayThenExited() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -436,7 +437,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func closingFromAnotherConnectionNotifiesSubscribers() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let watcher = try await RawClient.connect(rig.socket)
         _ = try await watcher.subscribe(id, stream: 4)
@@ -452,7 +453,7 @@ private struct Rig {
     @Test(.timeLimit(.minutes(1)))
     func resubscribingReplacesTheStreamWithoutStaleFrames() async throws {
         // Only `release()` may end the blocked stream-1 send: the resubscribe's stop timeout must outlast a loaded lane.
-        try await Rig.with(streamStopTimeout: .seconds(120)) { rig in
+        try await TerminalRig.with(streamStopTimeout: .seconds(120)) { rig in
             let id = rig.terminal.id
             let transport = GatedTransport()
             rig.server.adopt(transport)
@@ -484,7 +485,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func aStreamIDBoundToAnotherTerminalIsRejected() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let other = try await rig.f.manager.openTerminal(TerminalOpenParams(
             sessionID: rig.f.store.welcomeState().snapshot.sessions[0].id, preset: nil, cols: 80, rows: 24
         ))
@@ -503,7 +504,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func unsubscribeStopsTheStreamAndDetaches() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -518,7 +519,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func unknownStreamsAndShortFramesAreIgnored() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(rig.terminal.id, stream: 1)
         await client.waitUntilReady(stream: 1)
@@ -536,7 +537,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func inputToAnEndedTerminalSendsInputDropped() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -552,7 +553,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func closingTheConnectionDetaches() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -565,7 +566,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func inputQueuedOnAReplacedStreamStillReachesTheShell() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -582,7 +583,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func refusedInputOnAReplacedStreamIsReportedOnTheNewStream() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -599,7 +600,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func unsubscribingForgetsReplacedStreams() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -618,7 +619,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func resubscribingTheSameStreamKeepsInputFlowingWithOneSubscriber() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -635,7 +636,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func subscribingToAnUnknownTerminalIsNotFoundAndLeavesTheConnectionUsable() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(rig.terminal.id, stream: 1)
         await client.waitUntilReady(stream: 1)
@@ -652,7 +653,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func afterARefusedFrameLaterInputIsDroppedUntilResubscribe() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -680,7 +681,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func aRefusedPastesQueuedChunksOnTheOldStreamStayDroppedAfterAResubscribe() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -706,7 +707,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func aCancelledForwarderStopsSendingWhatIsStillQueued() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let attachment = try await rig.f.terminals.attach(id)
         let transport = GatedTransport()
@@ -729,7 +730,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func aClosedTerminalsStreamIsForgottenByTheConnection() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let id = rig.terminal.id
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(id, stream: 1)
@@ -747,7 +748,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func anInputFrameLargerThanAnyClientSendsDropsTheConnection() async throws {
-        let rig = try await Rig.make()
+        let rig = try await TerminalRig.make()
         let client = try await RawClient.connect(rig.socket)
         _ = try await client.subscribe(rig.terminal.id, stream: 1)
         let oversized = TerminalData(streamID: 1, offset: 0, bytes: Data(count: TerminalData.maxChunk + 1)).frame()
@@ -760,7 +761,7 @@ private struct Rig {
     /// Edge: a terminal.subscribe with a top-bit stream id is refused for the id (not for a missing terminals service).
     @Test(.timeLimit(.minutes(1)))
     func subscribeRefusesATopBitStreamID() async throws {
-        try await Rig.with { rig in
+        try await TerminalRig.with { rig in
             let client = try await RawClient.connect(rig.socket)
             let (answer, _) = try await client.request(.terminalSubscribe(TerminalSubscribeParams(terminalID: rig.terminal.id, streamID: TerminalData.reservedStreamFlag | 5)))
             guard case .failure(let error) = answer else { Issue.record("expected a refusal"); return }
@@ -773,7 +774,7 @@ private struct Rig {
     /// Edge: a top-bit data frame after the welcome is dropped: the connection lives and no terminal receives it.
     @Test(.timeLimit(.minutes(1)))
     func aTopBitDataFrameIsDroppedWithoutEndingTheConnection() async throws {
-        try await Rig.with { rig in
+        try await TerminalRig.with { rig in
             let client = try await RawClient.connect(rig.socket)
             _ = try await client.subscribe(rig.terminal.id, stream: 1)
             await client.waitUntilReady(stream: 1)
@@ -792,7 +793,7 @@ private struct Rig {
 
     @Test(.timeLimit(.minutes(1)))
     func anUnsubscribeStuckBehindAPeerThatStoppedReadingDropsTheConnection() async throws {
-        let rig = try await Rig.make(streamStopTimeout: .milliseconds(200))
+        let rig = try await TerminalRig.make(streamStopTimeout: .milliseconds(200))
         let id = rig.terminal.id
         let transport = GatedTransport()
         rig.server.adopt(transport)

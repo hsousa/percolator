@@ -4,22 +4,57 @@ import PercolatorProtocol
 
 /// Supplies terminal streams for `terminal.subscribe` and takes input; implemented by `TerminalSupervisor`.
 protocol TerminalAttaching: Sendable {
-    func attach(_ id: TerminalID) async throws -> TerminalAttachment
+    /// Subscribes at once; a snapshot attach's bytes come later (`TerminalAttachment.resolved()`), so a caller that must
+    /// not stall (the connection loop) awaits them elsewhere.
+    func startAttach(_ id: TerminalID, answersQueries: Bool) async throws -> TerminalAttachment
     /// `typist` is who sent it (typing provenance, #491).
     func write(_ bytes: Data, to id: TerminalID, by typist: Typist) async -> Bool
 }
 
-/// What a client gets when it attaches: the terminal's state, size, replay of the scrollback and a subscriber for
-/// every later byte. `detach` stops the subscription and is safe to call more than once.
+/// What a client gets when it attaches: the terminal's state, size, replay of the scrollback (or the mirror's VT
+/// snapshot) and a subscriber for every later byte. `detach` stops the subscription and is safe to call more than once.
 struct TerminalAttachment: Sendable {
     let info: TerminalInfo
     let cols: UInt16
     let rows: UInt16
+    /// The stream's offsets: the replay covers [replayStart, replayEnd), live bytes follow from replayEnd.
     let replayStart: UInt64
     let replay: Data
     let replayEnd: UInt64
+    /// The hub offset of the first live byte (= `replayEnd` for a byte replay). A snapshot's stream offsets are its own:
+    /// it covers [0, n) and live bytes are renumbered to follow it (a snapshot can be longer than everything ever written).
+    let liveStart: UInt64
+    let snapshot: Bool
     let subscriber: TerminalSubscriber
     let detach: @Sendable () -> Void
+    /// The snapshot still being formatted (`replay` is empty until `resolved()`).
+    var pendingSnapshot: TerminalSnapshotTicket?
+
+    /// A live chunk's hub offset as a stream offset.
+    func streamOffset(_ hubOffset: UInt64) -> UInt64 { hubOffset - liveStart + replayEnd }
+
+    /// With its snapshot in `replay` (live bytes queue in the subscriber meanwhile, bounded by its limit: an overflow
+    /// ends it like any slow client); nil if the task was cancelled first.
+    func resolved() async -> TerminalAttachment? {
+        guard let pendingSnapshot else { return self }
+        guard let bytes = await pendingSnapshot.value() else { return nil }
+        return TerminalAttachment(
+            info: info, cols: cols, rows: rows, replayStart: 0, replay: Data(bytes), replayEnd: UInt64(bytes.count),
+            liveStart: liveStart, snapshot: true, subscriber: subscriber, detach: detach
+        )
+    }
+}
+
+extension TerminalAttaching {
+    /// `startAttach` with its snapshot (if any) in hand.
+    func attach(_ id: TerminalID, answersQueries: Bool) async throws -> TerminalAttachment {
+        let pending = try await startAttach(id, answersQueries: answersQueries)
+        guard let attachment = await pending.resolved() else {
+            pending.detach()
+            throw CancellationError()
+        }
+        return attachment
+    }
 }
 
 /// Owns every terminal's `PTYProcess`: opens them in a session's workspace, keeps the session's `terminals` in step
@@ -257,10 +292,10 @@ actor TerminalSupervisor: TerminalAttaching {
             await unpersist(id, from: session.id)
             throw Self.shuttingDownError
         }
-        hub.open(id, capacity: scrollbackCapacity)
         let mirror = makeMirror(size, session: session.id)
+        hub.open(id, capacity: scrollbackCapacity, mirror: mirror)
         // Never scanned for notifications: it is the daemon's text, not the process's.
-        if let preamble { appendOwn(preamble, to: id, mirror) }
+        if let preamble { appendOwn(preamble, to: id) }
         do {
             try launch(info, in: session.id, projectID: session.projectID, configuration, mirror: mirror)
         } catch {
@@ -291,9 +326,8 @@ actor TerminalSupervisor: TerminalAttaching {
         // restored/restarted markers (those go straight to the hub), and a restart starts from a clean state.
         let scanner = OSCNotificationScanner()
         let process = try PTYProcess.launch(configuration, registry: registry) { [hub, alerts] data in
-            // The mirror answers only what no attached client got live (#1385; until #1386 a client answers its own).
-            let delivered = hub.append(data, to: id)
-            mirror?.feed(data, answering: delivered == 0, blocking: true)
+            // The hub feeds the mirror, which answers unless an older client that answers itself got the bytes (#1386).
+            hub.append(data, to: id, own: true, blocking: true)
             alerts.route(scanner.feed(data), session: sessionID, terminal: id)
         }
         // Weak: the process's output closure holds the mirror.
@@ -399,7 +433,7 @@ actor TerminalSupervisor: TerminalAttaching {
         // The new shell never got the old one's input (typing provenance, #491).
         typists.forget(id)
         current.mirror?.resize(columns: cols, rows: rows, answering: false)
-        appendOwn(Data(Self.restartedMarker.utf8), to: id, current.mirror)
+        appendOwn(Data(Self.restartedMarker.utf8), to: id)
         do {
             try launch(running, in: session.id, projectID: session.projectID, configuration, mirror: current.mirror)
         } catch {
@@ -588,16 +622,22 @@ actor TerminalSupervisor: TerminalAttaching {
             throw ProtocolError(code: .invalidRequest, message: "Couldn't resize \(entry.info.name): \(error)")
         }
         entries[id]?.size = size
-        entry.mirror?.resize(columns: cols, rows: rows, answering: hub.subscriberCount(id) == 0)
+        entry.mirror?.resize(columns: cols, rows: rows, answering: hub.answeringCount(id) == 0)
     }
 
-    func attach(_ id: TerminalID) throws -> TerminalAttachment {
-        guard let entry = entries[id], !entry.closing, let replay = hub.subscribe(id, pendingLimit: subscriberPendingLimit) else { throw Self.noSuchTerminal(id) }
+    /// `answersQueries`: the client is older than `ProtocolVersion.terminalSnapshot` (byte replay, answers its own
+    /// queries); else it gets the mirror's VT snapshot and the daemon answers (#1386).
+    func startAttach(_ id: TerminalID, answersQueries: Bool) throws -> TerminalAttachment {
+        guard let entry = entries[id], !entry.closing,
+              let replay = hub.subscribe(id, answersQueries: answersQueries, pendingLimit: subscriberPendingLimit)
+        else { throw Self.noSuchTerminal(id) }
         let hub = hub, subscriber = replay.subscriber
+        let detach: @Sendable () -> Void = { hub.unsubscribe(subscriber, from: id) }
+        let snapshot = replay.snapshot != nil
         return TerminalAttachment(
             info: entry.info, cols: entry.size.cols, rows: entry.size.rows,
-            replayStart: replay.replayStart, replay: replay.replay, replayEnd: replay.replayEnd,
-            subscriber: subscriber, detach: { hub.unsubscribe(subscriber, from: id) }
+            replayStart: snapshot ? 0 : replay.replayStart, replay: replay.replay, replayEnd: snapshot ? 0 : replay.replayEnd,
+            liveStart: replay.replayEnd, snapshot: snapshot, subscriber: subscriber, detach: detach, pendingSnapshot: replay.snapshot
         )
     }
 
@@ -652,9 +692,8 @@ actor TerminalSupervisor: TerminalAttaching {
     }
 
     /// The daemon's own text (preamble, markers, restore failures): shown and mirrored, never scanned, never answered.
-    private func appendOwn(_ data: Data, to id: TerminalID, _ mirror: TerminalMirror?) {
+    private func appendOwn(_ data: Data, to id: TerminalID) {
         hub.append(data, to: id)
-        mirror?.feed(data, answering: false)
     }
 
     /// The appearance `params.sessionID`'s terminals are shown in: its mirrors report it from now on, and a program that
@@ -663,7 +702,7 @@ actor TerminalSupervisor: TerminalAttaching {
         let theme = TerminalMirrorTheme(params)
         themes[params.sessionID] = theme
         for (id, entry) in entries where entry.sessionID == params.sessionID && !entry.closing {
-            entry.mirror?.apply(theme, answering: hub.subscriberCount(id) == 0)
+            entry.mirror?.apply(theme, answering: hub.answeringCount(id) == 0)
         }
     }
 
@@ -901,20 +940,21 @@ extension TerminalSupervisor {
         guard pendingRestore.remove(id) != nil, !shuttingDown else { return }
         let scrollback = scrollbackStore(session.projectID)
         let persisted = scrollback?.read(id)
+        // Rebuilt from the persisted bytes, at the size restored shells start at; its old queries are never answered.
+        // Fed before the channel opens, so an attach's snapshot is queued behind them.
+        let mirror = makeMirror(PTYSize(cols: 80, rows: 24), session: session.id)
         if let persisted {
             if persisted.data.count > scrollbackCapacity {
                 Self.logger.warning("Scrollback of \(id, privacy: .public) is \(persisted.data.count) bytes, over the \(self.scrollbackCapacity)-byte ring: keeping the newest")
             }
+            mirror?.feed(persisted.data, answering: false)
             // `open` takes the offset of the first seed byte; the persisted one is the end.
-            hub.open(id, capacity: scrollbackCapacity, endOffset: persisted.endOffset - UInt64(persisted.data.count), seed: persisted.data)
+            hub.open(id, capacity: scrollbackCapacity, endOffset: persisted.endOffset - UInt64(persisted.data.count), seed: persisted.data, mirror: mirror)
         } else {
-            hub.open(id, capacity: scrollbackCapacity)
+            hub.open(id, capacity: scrollbackCapacity, mirror: mirror)
         }
-        // Rebuilt from the persisted bytes, at the size restored shells start at; its old queries are never answered.
-        let mirror = makeMirror(PTYSize(cols: 80, rows: 24), session: session.id)
-        if let persisted { mirror?.feed(persisted.data, answering: false) }
         // Only a terminal that comes back to life is marked; an exited one would collect a marker per restart.
-        if info.state == .running { appendOwn(Data(Self.restoredMarker.utf8), to: id, mirror) }
+        if info.state == .running { appendOwn(Data(Self.restoredMarker.utf8), to: id) }
 
         if let configuration {
             do {
@@ -937,7 +977,7 @@ extension TerminalSupervisor {
         exited.state = .exited
         exited.exitCode = 127
         exited.signal = nil
-        appendOwn(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id, mirror)
+        appendOwn(Data("[percolator: terminal not restored: \(failure)]\r\n".utf8), to: id)
         entries[id] = Entry(process: nil, sessionID: session.id, info: exited, size: PTYSize(cols: 80, rows: 24), scrollback: scrollback, mirror: mirror)
         hub.finish(id, .exited)
         do {

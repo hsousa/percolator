@@ -43,11 +43,16 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     private var bellLimiter = TerminalBell()
     /// True while replayed scrollback is being parsed: SwiftTerm's answers to the queries in it are dropped. Read from
     /// SwiftTerm's nonisolated `send(source: Terminal, …)`, which the parse calls synchronously (on the feed worker).
+    /// Needed only with a daemon older than `ProtocolVersion.terminalSnapshot` (drop once the window's floor passes it).
     let replaying = ReplayFlag()
+    /// True with a 198+ daemon (#1386): its mirror answers every query, so every answer the feed worker's parse makes is
+    /// dropped, live or replayed.
+    let daemonAnswers = ReplayFlag()
     /// Parses off main (#642): bytes and resets in order on one worker, bursts merged. Lazy: it needs SwiftTerm's
     /// `feedSender`, which exists only after `super.init`.
     private lazy var feedQueue = makeFeedQueue()
 
+    /// A flag the feed worker reads (`send(source: Terminal, …)` runs on it).
     final class ReplayFlag: Sendable {
         let value = Mutex(false)
     }
@@ -182,9 +187,10 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
 
     /// Default colours and SwiftTerm's light/dark preference. SwiftTerm copies the native colours into its parser once
     /// per assignment (what OSC 10/11 answer), so following the appearance means assigning them again: the host does
-    /// on every scheme change. A `CSI ? 2031` subscriber is told; nobody else gets anything.
+    /// on every scheme change. A `CSI ? 2031` subscriber is told, unless the daemon answers (it pushes 997 itself on
+    /// `terminal.theme`, #1386); nobody else gets anything.
     func apply(theme: TerminalTheme) {
-        apply(theme: theme, notify: true)
+        apply(theme: theme, notify: !daemonAnswers.value.withLock { $0 })
     }
 
     private func apply(theme: TerminalTheme, notify: Bool) {
@@ -284,16 +290,21 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         await feedQueue.waitForRoom()
     }
 
+    /// The daemon answers queries (#1386): the parse's answers are dropped from now on, whatever it parses.
+    func setDaemonAnswersQueries(_ daemonAnswers: Bool) {
+        self.daemonAnswers.value.withLock { $0 = daemonAnswers }
+    }
+
     func drained() async {
         await feedQueue.drained()
     }
 
     /// Every byte SwiftTerm's terminal sends to the program (query answers, mouse and focus reports) passes here before it
-    /// is posted to the main queue; nothing passes while replaying.
+    /// is posted to the main queue; nothing from the feed worker passes while replaying or while the daemon answers.
     nonisolated override func send(source: Terminal, data: ArraySlice<UInt8>) {
         parser.withLock { if $0.terminal !== source { $0.terminal = source } }
-        // Only the worker's replay parse is muted: main keeps making mouse and focus reports meanwhile (they must go).
-        guard Thread.isMainThread || !replaying.value.withLock({ $0 }) else { return }
+        // Only the worker's parse is muted: main keeps making mouse, focus and key reports (they must go).
+        guard Thread.isMainThread || !(replaying.value.withLock { $0 } || daemonAnswers.value.withLock { $0 }) else { return }
         super.send(source: source, data: data)
     }
 

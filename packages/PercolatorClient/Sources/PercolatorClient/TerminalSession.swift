@@ -46,11 +46,15 @@ public protocol TerminalOutputSink: AnyObject {
     /// Returns once the renderer can take more: one that parses off main suspends here while its backlog is past its
     /// bound, so the session stops reading and a backlog waits (merged, bounded) in the client's stream buffer (#642).
     func waitForRoom() async
+    /// True (a 198+ daemon, #1386): the daemon's mirror answers every terminal query, so the renderer answers none, live
+    /// or replayed (mouse, focus and key input still go). False (an older daemon): it answers live queries itself.
+    func setDaemonAnswersQueries(_ daemonAnswers: Bool)
 }
 
 extension TerminalOutputSink {
     public func feedReplay(_ bytes: Data) { feed(bytes) }
     public func waitForRoom() async {}
+    public func setDaemonAnswersQueries(_ daemonAnswers: Bool) {}
 }
 
 /// One terminal's output and input as a view model: attaches to the daemon's stream (scrollback replay, then live bytes),
@@ -110,6 +114,8 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private let outgoingContinuation: AsyncStream<Outgoing>.Continuation
     @ObservationIgnored private let outgoingStream: AsyncStream<Outgoing>
     @ObservationIgnored private var lastSize: (cols: Int, rows: Int)?
+    /// The last attach came from a mirror snapshot (#1386): the daemon answers queries, renderers answer none.
+    @ObservationIgnored private(set) var daemonAnswersQueries = false
     /// The terminal's session topic, held from the first attach until `stop` (#226).
     @ObservationIgnored private let hold: TopicHold
 
@@ -139,6 +145,7 @@ public final class TerminalSession: FollowingSession {
     /// unparked, or the wait buffer overflowed) the session attaches again and every renderer repaints from the fresh replay.
     public func bind(_ sink: any TerminalOutputSink) {
         let returning = deltaOwner === sink
+        sink.setDaemonAnswersQueries(daemonAnswersQueries)
         // Another renderer taking the terminal: the parked one is never shown again.
         parked = nil
         sinks.removeAll { $0.sink == nil || $0.sink === sink }
@@ -205,6 +212,13 @@ public final class TerminalSession: FollowingSession {
         pendingBytes = 0
         pendingIsComplete = complete
         deltaOwner = nil
+    }
+
+    /// Who answers queries from this attach on (#1386): the daemon after a snapshot, else the renderers.
+    private func followAnswerRule(of subscription: TerminalSubscription) {
+        daemonAnswersQueries = subscription.isSnapshot
+        for sink in liveSinks { sink.setDaemonAnswersQueries(daemonAnswersQueries) }
+        parked?.setDaemonAnswersQueries(daemonAnswersQueries)
     }
 
     /// A replay begins: renderers clear, and with none bound the wait buffer starts over.
@@ -323,6 +337,8 @@ public final class TerminalSession: FollowingSession {
                     attempt = 0
                     phase = .live
                     failure = nil
+                    // Before the repaint: the snapshot and every later byte parse under the new daemon's rule.
+                    followAnswerRule(of: subscription)
                     repaint()
                     // The daemon may hold another client's size by now (or never got ours while disconnected).
                     if let lastSize { outgoingContinuation.yield(.resize(cols: UInt16(lastSize.cols), rows: UInt16(lastSize.rows))) }

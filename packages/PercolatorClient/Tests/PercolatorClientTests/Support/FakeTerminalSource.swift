@@ -8,6 +8,8 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
         case stream(AsyncStream<TerminalEvent>)
         /// A stream whose first `replayBytes` bytes are the daemon's scrollback replay.
         case replay(UInt64, AsyncStream<TerminalEvent>)
+        /// A 198+ daemon's attach (#1386): the first `bytes` are the mirror's VT snapshot, and the daemon answers queries.
+        case snapshot(UInt64, AsyncStream<TerminalEvent>)
         case failure(ProtocolError)
         case networkFailure
     }
@@ -51,6 +53,8 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
             return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: Self.info), events)
         case .replay(let bytes, let events)?:
             return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 100, replayEnd: 100 + bytes, cols: 80, rows: 24, info: Self.info), events)
+        case .snapshot(let bytes, let events)?:
+            return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: bytes, cols: 80, rows: 24, info: Self.info, snapshot: true), events)
         case .failure(let error)?: throw error
         case .networkFailure?, nil: throw ClientError.connectionClosed
         }
@@ -72,7 +76,10 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
 final class RecordingSink: TerminalOutputSink {
     private(set) var log: [String] = []
     private(set) var kinds: [String] = []
+    /// Each `setDaemonAnswersQueries` call, in order.
+    private(set) var daemonAnswers: [Bool] = []
     func reset() { log.append("<reset>") }
+    func setDaemonAnswersQueries(_ daemonAnswers: Bool) { self.daemonAnswers.append(daemonAnswers) }
     func feed(_ bytes: Data) {
         log.append(String(decoding: bytes, as: UTF8.self))
         kinds.append("live:" + String(decoding: bytes, as: UTF8.self))

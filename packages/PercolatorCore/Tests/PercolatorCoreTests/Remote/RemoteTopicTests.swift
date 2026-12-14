@@ -22,12 +22,12 @@ actor FakeTerminals: TerminalAttaching {
 
     init(known: Set<TerminalID>) { self.known = known }
 
-    func attach(_ id: TerminalID) async throws -> TerminalAttachment {
+    func startAttach(_ id: TerminalID, answersQueries: Bool) async throws -> TerminalAttachment {
         guard known.contains(id) else { throw ProtocolError(code: .notFound, message: "No such terminal \(id)") }
         attached += 1
         let info = TerminalInfo(id: id, name: "t", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))
         return TerminalAttachment(
-            info: info, cols: 80, rows: 24, replayStart: 0, replay: Data(), replayEnd: 0,
+            info: info, cols: 80, rows: 24, replayStart: 0, replay: Data(), replayEnd: 0, liveStart: 0, snapshot: false,
             subscriber: TerminalSubscriber(start: 0, limit: 1024), detach: { [weak self] in Task { await self?.didDetach() } }
         )
     }

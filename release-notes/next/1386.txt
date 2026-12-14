@@ -1,0 +1,1 @@
+FIXED: Reopening a terminal repaints it from the daemon's own copy of the screen: long histories and full-screen programs like vim come back intact, and terminal queries are answered once, by the daemon. (#1386)

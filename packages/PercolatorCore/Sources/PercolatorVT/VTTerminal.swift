@@ -209,21 +209,71 @@ public final class VTTerminal {
         return rows
     }
 
+    /// Whether the alternate screen is the active one.
+    public var isAlternateScreen: Bool {
+        var screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY
+        _ = ghostty_terminal_get(handle, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen)
+        return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+    }
+
     /// The active screen as text (`format` `.plain`) or as VT sequences (`.vt`), trailing blanks trimmed.
     public func formatted(_ format: Format) throws(VTError) -> String {
-        var formatter: GhosttyFormatter?
-        var result = ghostty_formatter_terminal_new(nil, &formatter, handle)
-        guard result == GHOSTTY_SUCCESS, let formatter else { throw VTError(code: result.rawValue) }
-        defer { ghostty_formatter_free(formatter) }
-        var emit = format == .plain ? GHOSTTY_FORMATTER_FORMAT_PLAIN : GHOSTTY_FORMATTER_FORMAT_VT
-        result = ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit)
+        let bytes = try formatBytes(emit: format == .plain ? GHOSTTY_FORMATTER_FORMAT_PLAIN : GHOSTTY_FORMATTER_FORMAT_VT, configure: { _ throws(VTError) in })
+        return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// VT sequences that recreate the active screen on a reset terminal of the same size (ADR 0049, #1386): its last
+    /// `historyRows` rows of scrollback, then the screen with its styles, modes, cursor, tab stops, keyboard flags,
+    /// charsets and hyperlinks. Never the library's binary snapshot. The palette is left out: libghostty writes all 256
+    /// entries, which would replace the viewer's theme colours. Wrapped lines come out joined, so a viewer of another
+    /// width wraps them itself.
+    public func snapshot(historyRows: Int) throws(VTError) -> [UInt8] {
+        let history = scrollbackRows
+        let rows = Int(dimension(GHOSTTY_TERMINAL_DATA_ROWS))
+        let columns = dimension(GHOSTTY_TERMINAL_DATA_COLS)
+        let first = UInt32(max(0, history - max(0, historyRows)))
+        let last = UInt32(max(0, history + rows - 1))
+        var selection = GhosttySelection()
+        try gridRef(GhosttyPoint(tag: GHOSTTY_POINT_TAG_SCREEN, value: GhosttyPointValue(coordinate: GhosttyPointCoordinate(x: 0, y: first))), into: &selection.start)
+        try gridRef(GhosttyPoint(tag: GHOSTTY_POINT_TAG_SCREEN, value: GhosttyPointValue(coordinate: GhosttyPointCoordinate(x: max(columns, 1) - 1, y: last))), into: &selection.end)
+        return try formatBytes(emit: GHOSTTY_FORMATTER_FORMAT_VT) { formatter throws(VTError) in
+            var trim = false
+            try Self.check(ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_TRIM, &trim))
+            var unwrap = true
+            try Self.check(ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap))
+            var extras = GhosttyFormatterExtras(GHOSTTY_FORMATTER_EXTRAS_ALL) & ~GhosttyFormatterExtras(GHOSTTY_FORMATTER_EXTRA_PALETTE)
+            try Self.check(ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras))
+            try Self.check(ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_SELECTION, &selection))
+        }
+    }
+
+    private func dimension(_ data: GhosttyTerminalData) -> UInt16 {
+        var value: UInt16 = 0
+        _ = ghostty_terminal_get(handle, data, &value)
+        return value
+    }
+
+    private func gridRef(_ point: GhosttyPoint, into ref: inout GhosttyGridRef) throws(VTError) {
+        try Self.check(ghostty_terminal_grid_ref(handle, point, &ref))
+    }
+
+    private static func check(_ result: GhosttyResult) throws(VTError) {
         guard result == GHOSTTY_SUCCESS else { throw VTError(code: result.rawValue) }
+    }
+
+    private func formatBytes(emit: GhosttyFormatterFormat, configure: (GhosttyFormatter) throws(VTError) -> Void) throws(VTError) -> [UInt8] {
+        var formatter: GhosttyFormatter?
+        try Self.check(ghostty_formatter_terminal_new(nil, &formatter, handle))
+        guard let formatter else { throw VTError(code: GHOSTTY_INVALID_VALUE.rawValue) }
+        defer { ghostty_formatter_free(formatter) }
+        var emit = emit
+        try Self.check(ghostty_formatter_set(formatter, GHOSTTY_FORMATTER_OPT_EMIT, &emit))
+        try configure(formatter)
         var buffer: UnsafeMutablePointer<UInt8>?
         var length = 0
-        result = ghostty_formatter_format_alloc(formatter, nil, &buffer, &length)
-        guard result == GHOSTTY_SUCCESS else { throw VTError(code: result.rawValue) }
-        guard let buffer else { return "" }
+        try Self.check(ghostty_formatter_format_alloc(formatter, nil, &buffer, &length))
+        guard let buffer else { return [] }
         defer { ghostty_free(nil, buffer, length) }
-        return String(decoding: UnsafeBufferPointer(start: buffer, count: length), as: UTF8.self)
+        return Array(UnsafeBufferPointer(start: buffer, count: length))
     }
 }

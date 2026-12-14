@@ -37,10 +37,87 @@ private final class WeakMirror: Sendable {
         #expect(try await Self.ask(f, info.id, #"\033[>q"#) == Self.hex("\u{1B}P>|Percolator \(PercolatorCoreVersion.current)\u{1B}\\"))
 
         let attachment = try await f.terminals.attach(info.id)
-        #expect(try await Self.ask(f, info.id, #"\033[c"#) == "", "an attached client answers, never both")
+        #expect(try await Self.ask(f, info.id, #"\033[c"#) == "", "an attached older client answers, never both")
         attachment.detach()
         #expect(try await Self.ask(f, info.id, #"\033[5n"#) == Self.hex("\u{1B}[0n"))
         await f.terminals.shutdown()
+    }
+
+    /// With only 198+ clients attached the daemon answers every query, exactly once (#1386).
+    @Test func answersWhileOnlyNewClientsAreAttached() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(Self.openParams(session))
+        let first = try await f.terminals.attach(info.id, answersQueries: false)
+        let second = try await f.terminals.attach(info.id, answersQueries: false)
+        #expect(first.snapshot && second.snapshot)
+        #expect(try await Self.ask(f, info.id, #"\033[c"#) == Self.hex("\u{1B}[?62;22c"))
+        #expect(try await Self.ask(f, info.id, #"\033[5n"#) == Self.hex("\u{1B}[0n"), "once: no client answers too")
+
+        // An older client joining silences the daemon until it leaves.
+        let old = try await f.terminals.attach(info.id)
+        #expect(!old.snapshot)
+        #expect(try await Self.ask(f, info.id, #"\033[c"#) == "")
+        old.detach()
+        #expect(try await Self.ask(f, info.id, #"\033[c"#) == Self.hex("\u{1B}[?62;22c"))
+        first.detach()
+        second.detach()
+        await f.terminals.shutdown()
+    }
+
+    /// A new client attaching to a restored terminal is painted from the persisted scrollback.
+    @Test func aRestoredTerminalAttachesFromItsSnapshot() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        #expect(await f.terminals.write(Data("exit 0\n".utf8), to: info.id))
+        #expect(await TerminalProbe.eventually { await f.store.session(session.id)?.terminals.first?.state == .exited })
+        await f.terminals.shutdown()
+
+        let persisted = Data("restored text\r\n".utf8)
+        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+        try store.write(info.id, endOffset: 1_000 + UInt64(persisted.count), data: persisted)
+        let next = TerminalSupervisor(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin"] }, shell: f.shell.executable, registry: ProcessGroupRegistry(), paths: f.paths
+        )
+        await next.restoreAll()
+        let attachment = try await next.attach(info.id, answersQueries: false)
+        #expect(attachment.snapshot)
+        #expect(attachment.replayStart == 0)
+        #expect(attachment.replayEnd == UInt64(attachment.replay.count))
+        #expect(attachment.liveStart == 1_000 + UInt64(persisted.count))
+        #expect(attachment.streamOffset(attachment.liveStart) == attachment.replayEnd)
+        #expect(String(decoding: attachment.replay, as: UTF8.self).contains("restored text"))
+        attachment.detach()
+        await next.shutdown()
+    }
+
+    /// A restored terminal whose scrollback file is gone still gets a mirror, and a new client its snapshot.
+    @Test func aRestoredTerminalWithoutScrollbackStillAttachesFromASnapshot() async throws {
+        let f = try await ManagerFixture.make()
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let info = try await f.manager.openTerminal(TerminalOpenParams(sessionID: session.id, preset: nil, cols: 80, rows: 24))
+        #expect(await f.terminals.write(Data("exit 0\n".utf8), to: info.id))
+        #expect(await TerminalProbe.eventually { await f.store.session(session.id)?.terminals.first?.state == .exited })
+        await f.terminals.shutdown()
+        let store = ScrollbackStore(directory: f.paths.projectDirectory(session.projectID).appending(path: "terminals", directoryHint: .isDirectory))
+        store.remove(info.id)
+
+        let next = TerminalSupervisor(
+            store: f.store, configs: ProjectConfigs(loader: ConfigLoader(paths: f.paths), worktrees: WorktreeService()),
+            environment: { ["PATH": "/usr/bin:/bin"] }, shell: f.shell.executable, registry: ProcessGroupRegistry(), paths: f.paths
+        )
+        await next.restoreAll()
+        #expect(await next.mirrorForTesting(info.id) != nil)
+        let attachment = try await next.attach(info.id, answersQueries: false)
+        #expect(attachment.snapshot)
+        #expect(attachment.liveStart == 0)
+        attachment.detach()
+        await next.shutdown()
     }
 
     @Test func reportsTheSessionsLastTheme() async throws {

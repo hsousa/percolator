@@ -151,8 +151,15 @@ public struct TerminalSubscription: Codable, Hashable, Sendable {
     public var cols: UInt16
     public var rows: UInt16
     public var info: TerminalInfo
+    /// true (198+, #1386): [replayStart, replayEnd) is the daemon mirror's VT snapshot (reset, then paint), not the
+    /// terminal's own bytes, and the daemon answers every terminal query: the client answers none. nil or false: the
+    /// byte replay of an older daemon; the client answers live queries itself.
+    public var snapshot: Bool?
 
-    public init(terminalID: TerminalID, streamID: UInt32, replayStart: UInt64, replayEnd: UInt64, cols: UInt16, rows: UInt16, info: TerminalInfo) {
+    public init(
+        terminalID: TerminalID, streamID: UInt32, replayStart: UInt64, replayEnd: UInt64, cols: UInt16, rows: UInt16, info: TerminalInfo,
+        snapshot: Bool? = nil
+    ) {
         self.terminalID = terminalID
         self.streamID = streamID
         self.replayStart = replayStart
@@ -160,7 +167,28 @@ public struct TerminalSubscription: Codable, Hashable, Sendable {
         self.cols = cols
         self.rows = rows
         self.info = info
+        self.snapshot = snapshot
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case terminalID, streamID, replayStart, replayEnd, cols, rows, info, snapshot
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        terminalID = try container.decode(TerminalID.self, forKey: .terminalID)
+        streamID = try container.decode(UInt32.self, forKey: .streamID)
+        replayStart = try container.decode(UInt64.self, forKey: .replayStart)
+        replayEnd = try container.decode(UInt64.self, forKey: .replayEnd)
+        cols = try container.decode(UInt16.self, forKey: .cols)
+        rows = try container.decode(UInt16.self, forKey: .rows)
+        info = try container.decode(TerminalInfo.self, forKey: .info)
+        // Tolerant: a malformed flag reads as an older daemon's byte replay (the client keeps answering).
+        snapshot = (try? container.decodeIfPresent(Bool.self, forKey: .snapshot)) ?? nil
+    }
+
+    /// Whether the client leaves terminal queries to the daemon and paints the replay as a snapshot.
+    public var isSnapshot: Bool { snapshot == true }
 }
 
 /// `inputDropped`: input was refused; the daemon then discards all further input to that terminal (on every stream

@@ -317,6 +317,32 @@ public final class DaemonServer: @unchecked Sendable {
     /// Live connections' peers, for tests.
     func livePeers() -> [PeerProcess] { lock.withLock { connections.values.compactMap(\.peer) } }
 
+    /// Answers a `terminal.subscribe` once the attachment's snapshot (if any) is formatted, then forwards the stream: the
+    /// response always precedes the stream's frames. Cancelled first (replaced, unsubscribed), it answers with a failure.
+    static func answerAndForward(
+        _ pending: TerminalAttachment, requestID: UInt64, terminal: TerminalID, streamID: UInt32, on connection: any FrameTransport,
+        closed: TerminalStreamClosed
+    ) async {
+        guard let attachment = await pending.resolved() else {
+            pending.detach()
+            let replaced = ProtocolError(code: .invalidRequest, message: "Stream \(streamID) was replaced before it attached")
+            if (try? await send(.failure(replaced), id: requestID, on: connection)) == nil { connection.cancel() }
+            return
+        }
+        let subscription = TerminalSubscription(
+            terminalID: terminal, streamID: streamID, replayStart: attachment.replayStart, replayEnd: attachment.replayEnd,
+            cols: attachment.cols, rows: attachment.rows, info: attachment.info, snapshot: attachment.snapshot ? true : nil
+        )
+        do {
+            try await send(.terminalStream(subscription), id: requestID, on: connection)
+        } catch {
+            attachment.detach()
+            connection.cancel()
+            return
+        }
+        await forward(attachment, terminal: terminal, streamID: streamID, on: connection, closed: closed)
+    }
+
     /// Feeds one terminal stream to the client: the replay as contiguous data frames, then live output, then the end
     /// notice. Always detaches. A transport failure drops the connection; a slow consumer only loses its own stream
     /// (the hub ends it with an `.overflow` notice).
@@ -340,7 +366,7 @@ public final class DaemonServer: @unchecked Sendable {
                 try Task.checkCancellation()
                 switch delivery {
                 case let .bytes(start, data):
-                    try await connection.send(TerminalData(streamID: streamID, offset: start, bytes: data).frame())
+                    try await connection.send(TerminalData(streamID: streamID, offset: attachment.streamOffset(start), bytes: data).frame())
                 case let .ended(kind):
                     // A closed terminal is gone for good: the connection loop forgets its stream (see `TerminalStreamClosed`).
                     if kind == .closed { closed.mark() }
@@ -847,7 +873,7 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         let attachment: TerminalAttachment
                         do {
-                            attachment = try await terminals.attach(target.terminalID)
+                            attachment = try await terminals.startAttach(target.terminalID, answersQueries: peerVersion < ProtocolVersion.terminalSnapshot)
                         } catch {
                             let failure = error as? ProtocolError ?? ProtocolError(code: .internalError, message: String(describing: error))
                             try await send(.failure(failure), id: id, on: connection)
@@ -868,22 +894,12 @@ public final class DaemonServer: @unchecked Sendable {
                         }
                         for stream in replaced.values { stream.task.cancel() }
                         for stream in replaced.values { _ = await settle(stream.task, within: streamStopTimeout, clock: clock, onTimeout: { connection.cancel() }) }
-                        let subscription = TerminalSubscription(
-                            terminalID: target.terminalID, streamID: target.streamID,
-                            replayStart: attachment.replayStart, replayEnd: attachment.replayEnd,
-                            cols: attachment.cols, rows: attachment.rows, info: attachment.info
-                        )
-                        do {
-                            try await send(.terminalStream(subscription), id: id, on: connection)
-                        } catch {
-                            attachment.detach()
-                            throw error
-                        }
                         terminalSessions[target.terminalID] = owner
-                        // The response goes out before forwarding starts, so it always precedes the stream's frames.
+                        // Answered from the stream's task: a snapshot can wait behind its mirror's backlog, which must not hold
+                        // up this loop (other terminals' input, every other request).
                         let closed = TerminalStreamClosed()
                         terminalStreams[target.streamID] = (target.terminalID, Task {
-                            await forward(attachment, terminal: target.terminalID, streamID: target.streamID, on: connection, closed: closed)
+                            await answerAndForward(attachment, requestID: id, terminal: target.terminalID, streamID: target.streamID, on: connection, closed: closed)
                         }, closed)
                         continue
                     case .terminalUnsubscribe(let target):

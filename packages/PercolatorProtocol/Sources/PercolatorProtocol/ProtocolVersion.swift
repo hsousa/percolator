@@ -280,7 +280,11 @@ public enum ProtocolVersion {
 /// 196: `project.settings` (`ProjectSettingsParams`) -> `project`: an agent's own project's settings (#1382)
 /// 197: `terminal.theme` (`TerminalThemeParams`) -> `accepted`; `DiskCheckoutUsage.terminalMemoryBytes` (optional): the
 ///      daemon's terminal mirrors (#1385, ADR 0049)
-    public static let current = 197
+/// 198: `TerminalSubscription.snapshot` (optional): a client at 198+ attaches from the mirror's VT snapshot instead of
+///      the byte replay and stops answering terminal queries; the daemon answers them (#1386, ADR 0049)
+    public static let current = 198
+    /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
+    public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never
     /// `current`; it rises only deliberately, to a version the other app shipped at least 90 days ago (ADR 0036,
     /// `scripts/release.sh`), with a `ProtocolFloorGoldens` set frozen for the new floor.

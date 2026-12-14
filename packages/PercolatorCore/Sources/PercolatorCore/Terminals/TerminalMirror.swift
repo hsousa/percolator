@@ -79,11 +79,20 @@ final class TerminalMirror: @unchecked Sendable {
     private let target = Mutex(Target())
     /// The compression activity token the last finished compression saw; queue only.
     private var compressedAt: UInt64?
+    /// Queue only: where the output switches to the alternate screen, and the primary screen formatted at that switch
+    /// (nil while the primary is active).
+    private var altEntries = AltScreenEntryScanner()
+    private var primary: [UInt8]?
     private let pending = Atomic<Int>(0)
     private let maxPendingBytes: Int
+    private let maxSnapshotBytes: Int
 
-    init(columns: UInt16, rows: UInt16, theme: TerminalMirrorTheme, maxPendingBytes: Int = TerminalMirror.defaultMaxPendingBytes) throws {
+    init(
+        columns: UInt16, rows: UInt16, theme: TerminalMirrorTheme, maxPendingBytes: Int = TerminalMirror.defaultMaxPendingBytes,
+        maxSnapshotBytes: Int = TerminalMirror.defaultMaxSnapshotBytes
+    ) throws {
         self.maxPendingBytes = maxPendingBytes
+        self.maxSnapshotBytes = maxSnapshotBytes
         terminal = try VTTerminal(
             columns: max(columns, 1), rows: max(rows, 1), scrollbackLines: Self.scrollbackLines,
             version: "Percolator \(PercolatorCoreVersion.current)"
@@ -116,18 +125,91 @@ final class TerminalMirror: @unchecked Sendable {
     /// Feeds `bytes`; with `answering`, the queries among them are answered. With `blocking` (the PTY reader thread, never
     /// an actor) a feed that would take the backlog past `maxPendingBytes` waits until the parser has caught up with it.
     func feed(_ bytes: Data, answering: Bool, blocking: Bool = false) {
-        guard !bytes.isEmpty else { return }
+        let backlog = enqueue(bytes, answering: answering)
+        if blocking { waitForParser(backlog: backlog) }
+    }
+
+    /// Queues `bytes` for the parser without ever blocking (safe under the hub's lock: the hub orders feeds and snapshots
+    /// by queueing them under it); returns the backlog after it.
+    @discardableResult func enqueue(_ bytes: Data, answering: Bool) -> Int {
+        guard !bytes.isEmpty else { return pending.load(ordering: .relaxed) }
         let backlog = pending.add(bytes.count, ordering: .relaxed).newValue
-        let parse: @Sendable () -> Void = { [self] in
-            let replies = terminal.write(bytes)
+        queue.async { [self] in
+            let replies = parse(bytes)
             pending.subtract(bytes.count, ordering: .relaxed)
             if answering { reply(replies) }
         }
-        if blocking, backlog > maxPendingBytes { queue.sync(execute: parse) } else { queue.async(execute: parse) }
+        return backlog
+    }
+
+    /// Past `maxPendingBytes` of `backlog`, waits until the parser has caught up (the PTY reader only: backpressure).
+    func waitForParser(backlog: Int) {
+        if backlog > maxPendingBytes { queue.sync {} }
     }
 
     /// Bytes fed and not yet parsed.
     var pendingBytes: Int { pending.load(ordering: .relaxed) }
+
+    /// Queue only: writes `bytes`, formatting the primary screen just before each switch to the alternate screen (the
+    /// formatter reads only the active screen); the cached primary goes once the primary is active again.
+    private func parse(_ bytes: Data) -> [UInt8] {
+        var replies: [UInt8] = []
+        var start = bytes.startIndex
+        for offset in altEntries.entries(in: bytes) {
+            let final = bytes.index(bytes.startIndex, offsetBy: offset)
+            replies += terminal.write(bytes[start..<final])
+            if !terminal.isAlternateScreen {
+                do throws(VTError) {
+                    primary = try boundedSnapshot()
+                } catch {
+                    primary = nil
+                    Self.logger.error("Couldn't format a terminal mirror's primary screen: code \(error.code)")
+                }
+            }
+            start = final
+        }
+        replies += terminal.write(bytes[start...])
+        if !terminal.isAlternateScreen { primary = nil }
+        return replies
+    }
+
+    /// Rows of scrollback an attach snapshot carries (#1386): the mirror keeps `scrollbackLines`.
+    static let snapshotHistoryRows = 5_000
+    /// Bytes past which a snapshot drops its oldest history rows: half a client's unread-output limit (8 MiB), so a
+    /// history of heavily styled rows can't make every attach overflow.
+    static let defaultMaxSnapshotBytes = 4 << 20
+
+    /// Queue only: the active screen with up to `snapshotHistoryRows` of history, fewer if it would pass `maxSnapshotBytes`
+    /// (the screen alone is always kept).
+    private func boundedSnapshot() throws(VTError) -> [UInt8] {
+        var rows = Self.snapshotHistoryRows
+        var bytes = try terminal.snapshot(historyRows: rows)
+        while bytes.count > maxSnapshotBytes, rows > 0 {
+            // Most of the bytes are history: scale it to fit, at least halving it each round.
+            rows = min(rows / 2, Int(Double(rows) * Double(maxSnapshotBytes) / Double(bytes.count) * 0.9))
+            bytes = try terminal.snapshot(historyRows: rows)
+        }
+        return bytes
+    }
+
+    /// Queues a VT snapshot of everything enqueued so far (the hub calls it under its lock, so it matches the subscriber's
+    /// start). In the alternate screen: the primary as it was at the switch, the mode reset, then the alternate screen.
+    func enqueueSnapshot() -> TerminalSnapshotTicket {
+        let ticket = TerminalSnapshotTicket()
+        queue.async { [self] in
+            do throws(VTError) {
+                guard terminal.isAlternateScreen else {
+                    ticket.fulfil(try boundedSnapshot())
+                    return
+                }
+                ticket.fulfil((primary ?? []) + Array(TerminalModeReset.sequence.utf8) + (try terminal.snapshot(historyRows: 0)))
+            } catch {
+                Self.logger.error("Couldn't snapshot a terminal mirror: code \(error.code)")
+                ticket.fulfil([])
+            }
+        }
+        return ticket
+    }
 
     func resize(columns: UInt16, rows: UInt16, answering: Bool) {
         queue.async { [self] in
@@ -175,7 +257,7 @@ final class TerminalMirror: @unchecked Sendable {
     }
 
     func residentBytes() async -> UInt64 {
-        await onQueue { [self] in terminal.residentBytes }
+        await onQueue { [self] in terminal.residentBytes + UInt64(primary?.count ?? 0) }
     }
 
     /// The active screen as plain text, after everything fed so far.
@@ -191,6 +273,49 @@ final class TerminalMirror: @unchecked Sendable {
     private func onQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume(returning: body()) }
+        }
+    }
+}
+
+/// One pending attach snapshot: fulfilled once on the mirror's queue, awaited by the attach.
+final class TerminalSnapshotTicket: Sendable {
+    private struct State {
+        var bytes: [UInt8]?
+        var nextWaiter = 0
+        var waiters: [Int: CheckedContinuation<[UInt8]?, Never>] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    func fulfil(_ bytes: [UInt8]) {
+        let waiters: [CheckedContinuation<[UInt8]?, Never>] = state.withLock { state in
+            guard state.bytes == nil else { return [] }
+            state.bytes = bytes
+            defer { state.waiters = [:] }
+            return Array(state.waiters.values)
+        }
+        for waiter in waiters { waiter.resume(returning: bytes) }
+    }
+
+    /// The snapshot; nil if the task is cancelled first.
+    func value() async -> [UInt8]? {
+        let id = state.withLock { state in
+            defer { state.nextWaiter += 1 }
+            return state.nextWaiter
+        }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<[UInt8]?, Never>) in
+                // Under the lock, so a cancellation either sees the waiter (and resumes it) or happened before it was added.
+                let ready: [UInt8]?? = state.withLock { state in
+                    if let bytes = state.bytes { return .some(bytes) }
+                    if Task.isCancelled { return .some(nil) }
+                    state.waiters[id] = continuation
+                    return nil
+                }
+                if let ready { continuation.resume(returning: ready) }
+            }
+        } onCancel: {
+            state.withLock { $0.waiters.removeValue(forKey: id) }?.resume(returning: nil)
         }
     }
 }

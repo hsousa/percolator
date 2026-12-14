@@ -245,7 +245,9 @@ private struct SlotJobEvents: View {
             }
             .padding(Spacing.l)
         }
-        .defaultScrollAnchor(.bottom)
+        // Opens at, and follows, the newest events; a log shorter than the pane stays at the top.
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.bottom, for: .sizeChanges)
         .accessibilityIdentifier("slot-job-events")
     }
 }

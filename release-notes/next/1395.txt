@@ -1,0 +1,1 @@
+FIXED: Short command output in the Tasks pane and short slot job logs start at the top instead of the bottom edge. (#1395)

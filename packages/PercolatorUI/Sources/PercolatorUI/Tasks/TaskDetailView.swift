@@ -144,7 +144,9 @@ struct TaskDetailView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .defaultScrollAnchor(.bottom)
+                // Opens at, and follows, the newest lines; output shorter than the pane stays at the top.
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
                 .accessibilityIdentifier("task-output")
             case .waiting:
                 ContentUnavailableView { Text("No output yet", bundle: .module) }

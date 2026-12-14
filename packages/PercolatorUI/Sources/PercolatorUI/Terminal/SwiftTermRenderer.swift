@@ -5,6 +5,7 @@ import UIKit
 #endif
 import PercolatorClient
 import SwiftTerm
+import os
 import Synchronization
 
 #if os(macOS)
@@ -226,6 +227,31 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         #endif
     }
 
+    // MARK: Renderer
+
+    /// The hidden `defaults` key (no settings UI) that keeps SwiftTerm's CoreGraphics renderer instead of Metal (#1390).
+    static let coreGraphicsDefaultsKey = "PercolatorTerminalCoreGraphics"
+    /// Where the key is read, once per surface (a test seam).
+    var rendererDefaults: UserDefaults = .standard
+    /// Turns Metal on (a test seam: a throwing one stands for a GPU that refuses).
+    var enableMetal: (SwiftTermRenderer) throws -> Void = { try $0.setUseMetal(true) }
+    private var rendererChosen = false
+    private static let log = Logger(subsystem: "dev.percolator.ui", category: "terminal")
+
+    /// Metal draws every surface (#572: it frees the main thread under busy TUIs and floods), turned on the first time
+    /// the view is in a window (SwiftTerm needs one); SwiftTerm itself rebinds it when the view moves to another window
+    /// (a tab moved, park/unpark). A refusal logs and stays on CoreGraphics. iOS: #443 calls this from its window hook.
+    private func chooseRendererOnce() {
+        guard !rendererChosen else { return }
+        rendererChosen = true
+        guard !rendererDefaults.bool(forKey: Self.coreGraphicsDefaultsKey) else { return }
+        do {
+            try enableMetal(self)
+        } catch {
+            Self.log.error("Metal renderer refused, drawing with CoreGraphics: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     // MARK: Focus
 
     #if os(macOS)
@@ -236,6 +262,7 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
         super.viewDidMoveToWindow()
         responderObservation = nil
         guard let window else { return }
+        chooseRendererOnce()
         let me = ObjectIdentifier(self)
         let target = WeakRenderer(self)
         responderObservation = window.observe(\.firstResponder, options: [.new]) { _, change in

@@ -221,6 +221,8 @@ struct TerminalRenderBenchmark {
     func makePane(_ renderer: Renderer, cols: Int?, rows: Int?) throws -> Pane {
         let screen = try #require(NSScreen.main).visibleFrame
         let view = SwiftTermRenderer(frame: CGRect(origin: .zero, size: screen.size))
+        // The benchmark picks the renderer, not the app's default (Metal once in a window, #1390).
+        view.enableMetal = { _ in }
         if let cols, let rows { view.resize(cols: cols, rows: rows) }
         let size = cols == nil ? screen.size : view.getOptimalFrameSize().size
         let window = TestWindow(size: size, styleMask: [.borderless])

@@ -1,0 +1,2 @@
+NEW mac: Terminals draw on the GPU and stay smooth under heavy output. (#1390)
+INTERNAL ios: SwiftTermRenderer gains the Metal default seam; iOS turns it on with #443. (#1390)

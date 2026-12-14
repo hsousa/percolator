@@ -78,6 +78,8 @@ struct TerminalRenderParityCapture {
     /// the caret ignores focus (unfocused draws a hollow block whatever the style).
     func makeView() -> (TestWindow, SwiftTermRenderer) {
         let view = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 900, height: 300))
+        // The live view stays on CoreGraphics (its caret view draws into the top copy); Metal renders its own copy.
+        view.enableMetal = { _ in }
         view.resize(cols: 90, rows: 14)
         let size = view.getOptimalFrameSize().size
         let window = TestWindow(size: size, styleMask: [.borderless])

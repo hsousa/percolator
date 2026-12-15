@@ -15,6 +15,7 @@ public struct AgentSurfaceView: View {
     let draft: String
     let onDraftChange: (String) -> Void
     let limitAccountName: String?
+    let limitAutoResumes: Bool
     let accountChoices: [AccountPickerEntry]
     let onSwitchAccount: ((AccountID?) -> Void)?
     let onOpenURL: (URL) -> Void
@@ -80,7 +81,7 @@ public struct AgentSurfaceView: View {
     @Environment(\.sessionSwitchProbe) private var switchProbe
 
     /// The usage limit banner: `limitAccountName` names the limited account when it isn't Default (see
-    /// `LimitBannerModel.accountName`), `accountChoices` are the accounts the session can switch to
+    /// `LimitBannerModel.accountName`), `limitAutoResumes` says it continues after the reset, `accountChoices` are the accounts the session can switch to
     /// (`LimitBannerModel.switchChoices`; a started session's switch asks first in the host; empty hides Switch account, as does a nil `onSwitchAccount`), and
     /// `onOpenURL` opens Get more usage's page (the app decides whether it really opens). `onOpenTasks` opens the Tasks
     /// tab, with a task selected when given a key (nil hides the tasks badge and "Open in Tasks").
@@ -113,7 +114,7 @@ public struct AgentSurfaceView: View {
         session: AgentSession, activity: AgentActivity,
         wantsFocus: Bool = false, hasSurfaceFocus: Bool = true, onFocusGained: (() -> Void)? = nil,
         draft: String = "", onDraftChange: @escaping (String) -> Void = { _ in },
-        limitAccountName: String? = nil, accountChoices: [AccountPickerEntry] = [],
+        limitAccountName: String? = nil, limitAutoResumes: Bool = false, accountChoices: [AccountPickerEntry] = [],
         onSwitchAccount: ((AccountID?) -> Void)? = nil, onOpenURL: @escaping (URL) -> Void = { _ in },
         onOpenTasks: ((String?) -> Void)? = nil,
         statusBar: StatusBarModel.Input? = nil, slot: (@MainActor () -> [SlotStatus])? = nil,
@@ -171,6 +172,7 @@ public struct AgentSurfaceView: View {
         self.onClear = onClear
         self.sessionHooks = sessionHooks
         self.limitAccountName = limitAccountName
+        self.limitAutoResumes = limitAutoResumes
         self.accountChoices = accountChoices
         self.onSwitchAccount = onSwitchAccount
         self.onOpenURL = onOpenURL
@@ -385,7 +387,7 @@ public struct AgentSurfaceView: View {
         VStack(spacing: 0) {
             if let limit {
                 LimitBanner(
-                    limit: limit, accountName: limitAccountName, accountChoices: accountChoices,
+                    limit: limit, accountName: limitAccountName, autoResumes: limitAutoResumes, accountChoices: accountChoices,
                     onSwitchAccount: onSwitchAccount, onOpenURL: onOpenURL,
                     usageURL: LimitBannerModel.usageURL(for: provider)
                 )

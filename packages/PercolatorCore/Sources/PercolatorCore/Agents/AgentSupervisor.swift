@@ -1003,12 +1003,23 @@ actor AgentSupervisor {
     /// How long a limit Claude gave no reset time for stays stored (unless the next turn or a restart clears it first).
     static let noResetLifetime: Duration = .seconds(5 * 60 * 60)
 
-    /// Replaces the agent's reset timer with one for `limit` (none when it is nil): at its `resetsAt`, or
+    /// How long past its reset a limit stays stored, and so when its agent is resumed (#1399): the provider's own reset
+    /// can lag its stated time, and a continue sent right at it may hit the same limit. Clients stop showing the limit at
+    /// its reset (`AgentLimit.isActive(at:)`); a turn started meanwhile clears it and its timer, so nothing resumes then,
+    /// and a restart meanwhile finds it still stored and re-arms it.
+    static let limitResumeGrace: Duration = .seconds(60)
+
+    /// When a limit's timer fires: `limitResumeGrace` past its `resetsAt`; nil for a limit without one.
+    static func expiry(of limit: AgentLimit) -> Date? {
+        limit.resetsAt?.addingTimeInterval(TimeInterval(limitResumeGrace.components.seconds))
+    }
+
+    /// Replaces the agent's reset timer with one for `limit` (none when it is nil): at its `expiry`, or
     /// `noResetLifetime` from now for one without (no `resetsAt` is invented for the wire).
     private func armLimitTimer(agent agentID: AgentID, session sessionID: SessionID, limit: AgentLimit?) {
         limitTimers.removeValue(forKey: agentID)?.task.cancel()
         guard !shuttingDown, let limit else { return }
-        let delay: Duration = limit.resetsAt.map { .seconds(max(0, $0.timeIntervalSince(now()))) } ?? Self.noResetLifetime
+        let delay: Duration = Self.expiry(of: limit).map { .seconds(max(0, $0.timeIntervalSince(now()))) } ?? Self.noResetLifetime
         let token = UUID()
         let clock = clock
         let task = Task { [weak self] in
@@ -1065,7 +1076,7 @@ actor AgentSupervisor {
         for session in await store.snapshot.sessions where session.status != .archived {
             for agent in session.agents {
                 guard let limit = agent.limit else { continue }
-                if limit.resetsAt != nil, limit.isActive(at: timestamp) {
+                if let expiry = Self.expiry(of: limit), expiry > timestamp {
                     armLimitTimer(agent: agent.id, session: session.id, limit: limit)
                 } else {
                     let cleared = await expireLimit(limit, agent: agent.id, session: session.id)

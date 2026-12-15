@@ -74,6 +74,9 @@ import PercolatorProtocol
         clock.advance(by: .seconds(3599))
         #expect(await storedLimit(f, session) == Self.sessionLimit)
         clock.advance(by: .seconds(1))
+        // #1399: kept through the resume grace (clients stop showing it at the reset).
+        #expect(await staysFalse(for: .milliseconds(100)) { await storedLimit(f, session) == nil })
+        clock.advance(by: AgentSupervisor.limitResumeGrace)
         var cleared = false
         while !cleared, let event = await events.next() {
             if case let .sessionUpserted(upserted) = event.event, upserted.id == session.id, upserted.agents[0].limit == nil { cleared = true }
@@ -101,7 +104,7 @@ import PercolatorProtocol
 
         clock.advance(by: .seconds(60))
         #expect(await storedLimit(f, session) == second)
-        clock.advance(by: .seconds(60))
+        clock.advance(by: .seconds(60) + AgentSupervisor.limitResumeGrace)
         #expect(await TerminalProbe.eventually { await storedLimit(f, session) == nil })
     }
 
@@ -184,7 +187,7 @@ import PercolatorProtocol
         let directory = f.paths.projectDirectory(session.projectID)
         #expect(chmod(directory.path, 0o500) == 0)
         defer { _ = chmod(directory.path, 0o700) }
-        clock.advance(by: .seconds(60))
+        clock.advance(by: .seconds(60) + AgentSupervisor.limitResumeGrace)
 
         #expect(await TerminalProbe.eventually { await storedLimit(f, session) == nil })
         #expect(await f.agents.limitTimerCount == 0, "nothing left to retry here")
@@ -251,7 +254,8 @@ import PercolatorProtocol
         let future = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "future", workspace: .root)).session
         let unknown = try await f.manager.createSession(SessionCreateParams(projectID: past.projectID, name: "unknown", workspace: .root)).session
         let ahead = AgentLimit(kind: .weekly, resetsAt: ManagerFixture.now.addingTimeInterval(90))
-        try await f.store.updateSession(past.id) { $0.agents[0].limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-1)) }
+        // Past its reset and the resume grace (#1399; one within the grace stays: `AutoResumeOnLimitTests`).
+        try await f.store.updateSession(past.id) { $0.agents[0].limit = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-61)) }
         try await f.store.updateSession(future.id) { $0.agents[0].limit = ahead }
         try await f.store.updateSession(unknown.id) { $0.agents[0].limit = AgentLimit(kind: .other) }
 
@@ -270,7 +274,7 @@ import PercolatorProtocol
         #expect(await reloaded.session(unknown.id)?.agents[0].limit == nil)
 
         await clock.waitForSleepers(1)
-        clock.advance(by: .seconds(90))
+        clock.advance(by: .seconds(90) + AgentSupervisor.limitResumeGrace)
         #expect(await TerminalProbe.eventually { await storedLimit(f, future) == nil })
     }
 

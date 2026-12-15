@@ -93,6 +93,7 @@ struct AgentTab: View {
                 scene.setFocus(.agent(agentID), in: current)
             },
             limitAccountName: inputs.limitAccountName,
+            limitAutoResumes: inputs.limitAutoResumes,
             // The usage page, in the browser; never from a UI test.
             onOpenURL: { [openURL, isUITesting = scope.isUITesting] url in
                 guard url.scheme == "https", !isUITesting else { return }

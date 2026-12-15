@@ -35,6 +35,15 @@ import Testing
         #expect(Self.plain(weekly.resetText) == "Resets in 3 d 2 h (Wed 3:00 PM)")
     }
 
+    /// #1399: with auto-resume on, the reset line says the agent carries on by itself.
+    @Test func anAutoResumingLimitSaysItContinues() {
+        let limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(3600))
+        let model = LimitBannerModel(
+            limit: limit, accountName: nil, canSwitchAccount: false, now: Self.now, autoResumes: true,
+            locale: Self.locale, timeZone: Self.utc)
+        #expect(Self.plain(model.resetText) == "Resets in 1 h (1:50 PM), then continues")
+    }
+
     @Test func aPastOrUnknownResetHasNoResetText() {
         #expect(Self.model(AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(-60))).resetText == nil)
         #expect(Self.model(AgentLimit(kind: .session, resetsAt: Self.now)).resetText == nil)

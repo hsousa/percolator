@@ -8,6 +8,8 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
     public let wantsFocus: Bool
     public let hasSurfaceFocus: Bool
     public let limitAccountName: String?
+    /// The session's agents continue on their own once the limit resets (#1399): the banner says so.
+    public let limitAutoResumes: Bool
     public let accountChoices: [AccountPickerEntry]
     /// The status bar's input from the host's store: the agent, its project's defaults, the catalog and the session's
     /// account's usage. Nil while the agent isn't in the session (it is being removed).
@@ -48,6 +50,9 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
         self.wantsFocus = wantsFocus
         self.hasSurfaceFocus = hasSurfaceFocus
         limitAccountName = LimitBannerModel.accountName(for: activity.limit, in: store.accounts)
+        // The daemon never resumes a missing or archived session (`SessionManager.resumeAfterLimit`).
+        limitAutoResumes = session.status != .missing && session.status != .archived
+            && LimitResumeSetting.applies(project: project, host: store.hostSettings)
         accountChoices = LimitBannerModel.switchChoices(
             accounts: ProviderAccounts.accounts(for: ProviderAccounts.provider(of: session), in: store.accounts),
             current: session.accountID)

@@ -30,6 +30,18 @@ struct CompactionSection: View {
         } footer: {
             Text("Agents compact their conversation when a turn ends with this much context; Off never does. An idle conversation is compacted just before its prompt cache expires.")
         }
+        let resume = LimitResumeSetting(project: project)
+        Section {
+            ScopedSettingRow(title: "Continue After Limit Resets", key: .autoResumeOnLimit, project: project, scene: scene, host: host) {
+                Toggle("Continue After Limit Resets", isOn: Binding(get: { resume.isOn }, set: { send(resume.write($0)) }))
+                    .toggleStyle(.switch)
+                    .accessibilityIdentifier("settings-limit-resume")
+            }
+        } header: {
+            Text("Usage Limits")
+        } footer: {
+            Text("When an agent stops at a usage limit with a known reset time, it is told to continue a minute after the reset.")
+        }
     }
 
     private func send(_ write: SettingWrite?) {

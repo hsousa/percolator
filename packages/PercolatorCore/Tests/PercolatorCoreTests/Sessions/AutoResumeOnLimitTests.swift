@@ -9,6 +9,8 @@ import PercolatorProtocol
 @Suite(.timeLimit(.minutes(1))) struct AutoResumeOnLimitTests {
     private static let resetEpoch = Int(ManagerFixture.now.timeIntervalSince1970) + 3600
     private static let reset = Date(timeIntervalSince1970: TimeInterval(resetEpoch))
+    /// From the limit turn to past its reset and the resume grace (#1399).
+    private static let pastExpiry: Duration = .seconds(3600) + AgentSupervisor.limitResumeGrace
 
     private struct Rig {
         let f: ManagerFixture
@@ -96,6 +98,11 @@ import PercolatorProtocol
         rig.clock.advance(by: .seconds(3599))
         #expect(Self.prompts(rig.f.fake) == ["go"], "not before the reset")
         rig.clock.advance(by: .seconds(1))
+        // #1399: the limit stays stored through the grace (clients stop showing it at the reset), then clears and resumes.
+        rig.clock.advance(by: AgentSupervisor.limitResumeGrace - .seconds(1))
+        #expect(await staysFalse(for: .milliseconds(100)) { Self.prompts(rig.f.fake).count > 1 }, "not within the grace")
+        #expect(await rig.f.store.session(rig.session.id)?.agents[0].limit != nil)
+        rig.clock.advance(by: .seconds(1))
         #expect(await TerminalProbe.eventually { Self.prompts(rig.f.fake).count == 2 })
         #expect(Self.prompts(rig.f.fake) == ["go", SessionManager.limitResumePrompt])
         #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
@@ -107,7 +114,7 @@ import PercolatorProtocol
         let rig = try await rig(enabled: explicit ? false : nil)
         defer { rig.f.temp.remove() }
         try await limited(rig)
-        rig.clock.advance(by: .seconds(3600))
+        rig.clock.advance(by: Self.pastExpiry)
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit == nil })
         #expect(Self.prompts(rig.f.fake) == ["go"])
     }
@@ -142,7 +149,7 @@ import PercolatorProtocol
         let stored = try #require(await rig.f.store.session(rig.session.id))
         try await rig.f.agents.enqueuePrompt("second", agent: rig.agent, in: stored)
         await rig.clock.waitForSleepers(1)
-        rig.clock.advance(by: .seconds(3600))
+        rig.clock.advance(by: Self.pastExpiry)
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit == nil })
         #expect(!Self.prompts(rig.f.fake).contains(SessionManager.limitResumePrompt))
     }
@@ -152,7 +159,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         try await limited(rig)
         try await rig.f.store.updateSession(rig.session.id) { $0.status = .archived }
-        rig.clock.advance(by: .seconds(3600))
+        rig.clock.advance(by: Self.pastExpiry)
         #expect(await staysFalse(for: .milliseconds(200)) { Self.prompts(rig.f.fake).count > 1 })
         #expect(Self.prompts(rig.f.fake) == ["go"])
     }
@@ -162,7 +169,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         try await limited(rig)
         await rig.f.manager.setDraining(true)
-        rig.clock.advance(by: .seconds(3600))
+        rig.clock.advance(by: Self.pastExpiry)
         #expect(await TerminalProbe.eventually { await rig.f.store.session(rig.session.id)?.agents[0].limit == nil })
         #expect(Self.prompts(rig.f.fake) == ["go"])
     }
@@ -173,7 +180,7 @@ import PercolatorProtocol
         try await limited(rig)
         let later = AgentLimit(kind: .weekly, resetsAt: Self.reset.addingTimeInterval(86_400))
         await rig.f.agents.recordForTesting(.limitReached(later), agent: rig.agent, session: rig.session.id)
-        rig.clock.advance(by: .seconds(3600))
+        rig.clock.advance(by: Self.pastExpiry)
         #expect(await rig.f.store.session(rig.session.id)?.agents[0].limit == later)
         #expect(Self.prompts(rig.f.fake) == ["go"])
     }
@@ -190,6 +197,36 @@ import PercolatorProtocol
         #expect(await rig.f.store.session(rig.session.id)?.agents[0].limit == nil)
         await rig.f.agents.restoreLimits()
         #expect(await staysFalse(for: .milliseconds(200)) { Self.prompts(rig.f.fake).count > 1 })
+    }
+
+    /// #1399: a restart within the grace keeps the limit and resumes at the grace's end.
+    @Test func aRestartWithinTheGraceResumesAtItsEnd() async throws {
+        let rig = try await rig(enabled: true)
+        defer { rig.f.temp.remove() }
+        let past = AgentLimit(kind: .session, resetsAt: ManagerFixture.now.addingTimeInterval(-20))
+        try await rig.f.store.updateSession(rig.session.id) { $0.agents[0].limit = past }
+        try rig.f.fake.enqueue(FakeLine.textTurn(reply: "Back"))
+        await rig.f.agents.restoreLimits()
+        #expect(await rig.f.store.session(rig.session.id)?.agents[0].limit == past)
+        await rig.clock.waitForSleepers(1)
+        rig.clock.advance(by: .seconds(39))
+        #expect(await staysFalse(for: .milliseconds(100)) { !Self.prompts(rig.f.fake).isEmpty })
+        rig.clock.advance(by: .seconds(1))
+        #expect(await TerminalProbe.eventually { Self.prompts(rig.f.fake) == [SessionManager.limitResumePrompt] })
+    }
+
+    /// #1399: a turn the person starts within the grace clears the limit and its timer: no extra "continue" after it.
+    @Test func aTurnWithinTheGraceCancelsTheResume() async throws {
+        let rig = try await rig(enabled: true)
+        defer { rig.f.temp.remove() }
+        try await limited(rig)
+        rig.clock.advance(by: .seconds(3600))
+        try await rig.f.manager.prompt(AgentPromptParams(agentID: rig.agent, text: "mine"))
+        #expect(await TerminalProbe.eventually { Self.prompts(rig.f.fake) == ["go", "mine"] })
+        #expect(await TerminalProbe.eventually { await !rig.f.agents.isInTurn(rig.agent) })
+        #expect(await rig.f.agents.limitTimerCount == 0)
+        rig.clock.advance(by: AgentSupervisor.limitResumeGrace)
+        #expect(await staysFalse(for: .milliseconds(200)) { Self.prompts(rig.f.fake).count > 2 })
     }
 
     @Test func aLimitAlreadyOverWhenReportedIsNeverStoredSoItNeverResumesAgain() async throws {

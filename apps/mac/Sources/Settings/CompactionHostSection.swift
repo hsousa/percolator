@@ -36,5 +36,21 @@ struct CompactionHostSection: View {
                 is compacted just before its prompt cache expires. Projects can override both.
                 """)
         }
+        Section {
+            Toggle("Continue After Limit Resets", isOn: Binding(
+                get: { LimitResumeSetting(host: host.store.hostSettings).isOn },
+                set: { on in Task { await editor.set(HostSettingKey.autoResumeOnLimit, .bool(on), readOnly: readOnly) } }
+            ))
+            .disabled(readOnly)
+            .toggleStyle(.switch)
+            .accessibilityIdentifier("agents-limit-resume")
+        } header: {
+            Text("Usage Limits")
+        } footer: {
+            Text("""
+                When an agent stops at a usage limit with a known reset time, it is told to continue a minute after the \
+                reset. Projects can override this.
+                """)
+        }
     }
 }

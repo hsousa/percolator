@@ -12,7 +12,7 @@ public struct LimitBannerModel: Equatable, Sendable {
     public static func usageURL(for provider: ProviderInfo?) -> URL? { ProviderInfo.effective(provider).usageURL }
 
     public let title: String
-    /// "Resets in 2 h 10 min (3:00 PM)"; nil when the reset time is unknown or already past.
+    /// "Resets in 2 h 10 min (3:00 PM)", "…, then continues" when the agents resume on their own; nil when the reset time is unknown or already past.
     public let resetText: String?
     /// The account that hit the limit, only when it isn't Default.
     public let accountName: String?
@@ -20,8 +20,11 @@ public struct LimitBannerModel: Equatable, Sendable {
     /// The limit is still in force at `now`: the banner shows only then.
     public let isActive: Bool
 
+    /// `autoResumes`: the session's agents continue on their own after the reset (#1399, `agent.autoResumeOnLimit`), so the
+    /// reset line says when it continues.
     public init(
         limit: AgentLimit, accountName: String?, canSwitchAccount: Bool, now: Date,
+        autoResumes: Bool = false,
         locale: Locale = .autoupdatingCurrent, timeZone: TimeZone = .autoupdatingCurrent
     ) {
         // `overageAvailable` deliberately doesn't change the wording: "Get more usage" covers both cases.
@@ -34,7 +37,9 @@ public struct LimitBannerModel: Equatable, Sendable {
         if let resetsAt = limit.resetsAt, resetsAt > now {
             let relative = Self.relative(resetsAt.timeIntervalSince(now))
             let absolute = Self.absolute(resetsAt, now: now, locale: locale, timeZone: timeZone)
-            resetText = String(localized: "Resets in \(relative) (\(absolute))", bundle: #bundle)
+            resetText = autoResumes
+                ? String(localized: "Resets in \(relative) (\(absolute)), then continues", bundle: #bundle)
+                : String(localized: "Resets in \(relative) (\(absolute))", bundle: #bundle)
         } else {
             resetText = nil
         }

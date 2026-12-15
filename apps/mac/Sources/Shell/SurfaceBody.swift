@@ -225,6 +225,7 @@ private struct AgentSurfaceHost: View, Equatable {
             draft: draft,
             onDraftChange: { scene.setDraft($0, for: agentID) },
             limitAccountName: inputs.limitAccountName,
+            limitAutoResumes: inputs.limitAutoResumes,
             accountChoices: inputs.accountChoices,
             // Same path as the sidebar's Account menu: a started session asks before the switch ends its conversation.
             onSwitchAccount: { id in SessionAccountMenu.setAccount(id, for: sessionID, store: store, scene: scene) },

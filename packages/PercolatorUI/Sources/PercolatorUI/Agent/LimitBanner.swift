@@ -10,6 +10,8 @@ import SwiftUI
 struct LimitBanner: View {
     let limit: AgentLimit
     let accountName: String?
+    /// The agents continue on their own after the reset (#1399).
+    var autoResumes = false
     /// The accounts the session can switch to; empty when it can't (locked, or no other account).
     let accountChoices: [AccountPickerEntry]
     let onSwitchAccount: ((AccountID?) -> Void)?
@@ -22,7 +24,7 @@ struct LimitBanner: View {
             let model = LimitBannerModel(
                 limit: limit, accountName: accountName,
                 canSwitchAccount: LimitBannerModel.canSwitchAccount(hasHandler: onSwitchAccount != nil, choices: accountChoices),
-                now: context.date
+                now: context.date, autoResumes: autoResumes
             )
             if model.isActive { content(model) }
         }

@@ -1,0 +1,1 @@
+NEW: Settings: agents can continue on their own after a usage limit resets. (#1399)

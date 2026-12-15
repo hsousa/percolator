@@ -100,7 +100,8 @@ public enum ToolGroupText {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .flatMap { $0.isEmpty ? nil : $0 }
         let titleSubject: String
-        if let lead = summary.lead, summary.title.hasPrefix(lead + " ") {
+        // A command's lead is its program (#1119), part of the subject; only a verb lead gives way to the kind's verb.
+        if tool.kind != .command, let lead = summary.lead, summary.title.hasPrefix(lead + " ") {
             titleSubject = String(summary.title.dropFirst(lead.count + 1))
         } else {
             titleSubject = summary.title

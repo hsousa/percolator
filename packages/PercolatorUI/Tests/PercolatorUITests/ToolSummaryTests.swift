@@ -79,8 +79,33 @@ import Testing
         #expect(unknown.title == "Mystery")
     }
 
-    /// The verb a title starts with is its lead, drawn stronger than the arguments (#660); commands, sentences and
-    /// percolator tools have none.
+    /// A command's lead is its program (#1119), so command lines read as one set with Read and Edit: the first word,
+    /// through any leading `NAME=value` assignments (the lead stays the title's prefix); `cd x && …` leads with `cd`, the
+    /// program that runs first. A one-word command is all lead; an empty one, or one starting with a space, has none.
+    @Test(arguments: [
+        ("git status --short", "git"),
+        ("swift build", "swift"),
+        ("ls", "ls"),
+        ("FOO=1 BAR=2 swift build", "FOO=1 BAR=2 swift"),
+        ("cd packages && swift test", "cd"),
+        ("FOO=1", nil),
+        ("=x ls", "=x"),
+        ("", nil),
+        ("  ls", nil),
+    ] as [(String, String?)])
+    func aCommandLeadIsItsProgram(_ command: String, _ lead: String?) {
+        let summary = ToolSummary(Self.tool("Bash", ["command": .string(command)]))
+        #expect(summary.lead == lead, "\(command)")
+        if let lead { #expect(summary.title.hasPrefix(lead)) }
+    }
+
+    /// A command with no command text titles itself with its tool name: no lead.
+    @Test func aCommandWithoutTextHasNoLead() {
+        #expect(ToolSummary(Self.tool("Bash", [:])).lead == nil)
+    }
+
+    /// The verb a title starts with is its lead, drawn stronger than the arguments (#660); sentences and percolator
+    /// tools have none.
     @Test func aTitleLeadIsTheVerbItStartsWith() {
         let leads: [(ToolRow, String?)] = [
             (Self.tool("Read", ["file_path": .string("/src/App.swift")]), "Read"),
@@ -93,7 +118,6 @@ import Testing
             (Self.tool("webSearch", ["query": .string("swift")]), "Web search"),
             (Self.tool("imageView", ["path": .string("/a.png")]), "View"),
             (Self.tool("fileChange", ["changes": .array([.object(["path": .string("/a.swift"), "kind": .string("add")])])]), "Write"),
-            (Self.tool("Bash", ["command": .string("Read me")]), nil),
             (Self.tool("TodoWrite", [:]), nil),
             (Self.tool("Mystery", [:]), nil),
             (Self.tool("mcp__percolator__browser_list", [:]), nil),

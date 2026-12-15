@@ -1,0 +1,1 @@
+FIXED: Command lines in the transcript match the style of Read and Edit lines. (#1119)

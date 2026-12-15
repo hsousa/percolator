@@ -8,8 +8,8 @@ public struct ToolSummary: Equatable, Sendable {
 
     public let symbol: String
     public let title: String
-    /// The verb `title` starts with ("Read", "Grep", ...), drawn stronger than the arguments after it (#660); nil when
-    /// the title is all arguments (a command) or a sentence.
+    /// The verb `title` starts with ("Read", "Grep", ...) or a command's program ("git", #1119), drawn stronger than the
+    /// arguments after it (#660); nil when the title is a sentence.
     public let lead: String?
     public let trailing: String?
     /// An edit's line counts when `trailing` is its "+N −M" (drawn green/red); nil otherwise.
@@ -39,6 +39,8 @@ public struct ToolSummary: Equatable, Sendable {
         var title = tool.name
         var trailing: String?
         var changeCounts: ChangeCounts?
+        // The title is a command line (not the tool's name standing in for a missing one).
+        var isCommandLine = false
         if let percolator = Self.percolatorSummary(tool) {
             (self.symbol, self.title, expandsByDefault) = (percolator.0, percolator.1, notRun != nil || percolator.2)
             self.lead = nil
@@ -53,8 +55,9 @@ public struct ToolSummary: Equatable, Sendable {
             // The parsed commands read better than Codex's shell wrapper (`/bin/zsh -lc '…'`).
             let actions = input["commandActions"]?.arrayValue?.compactMap(\.stringValue) ?? []
             let command = actions.isEmpty ? ToolInput.command(input) : actions.joined(separator: " && ")
-            title = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init)
-                ?? (tool.name == "commandExecution" ? "Command" : tool.name)
+            let firstLine = command?.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init)
+            isCommandLine = firstLine != nil
+            title = firstLine ?? (tool.name == "commandExecution" ? "Command" : tool.name)
             trailing = result.map { $0.isError ? String(localized: "failed", bundle: #bundle) : Self.lines($0.content) }
         case .read?:
             symbol = "doc.text"
@@ -98,7 +101,7 @@ public struct ToolSummary: Equatable, Sendable {
         }
         self.symbol = symbol
         self.title = title
-        self.lead = Self.lead(of: tool, title: title)
+        self.lead = Self.lead(of: tool, title: title, isCommand: isCommandLine)
         // An abandoned call may never have acted: no result words from its input either.
         (self.trailing, expandsByDefault) = (notRun ?? (tool.isAbandoned ? nil : trailing), Self.opensExpanded(tool))
         self.changes = notRun == nil && !tool.isAbandoned ? changeCounts : nil
@@ -190,8 +193,9 @@ public struct ToolSummary: Equatable, Sendable {
         return (String(localized: "+\(added) −\(removed)", bundle: #bundle), ChangeCounts(added: added, removed: removed))
     }
 
-    /// The verb a tool's title starts with, if its title has one.
-    static func lead(of tool: ToolRow, title: String) -> String? {
+    /// The verb a tool's title starts with, if its title has one; a command's program (`commandLead`).
+    static func lead(of tool: ToolRow, title: String, isCommand: Bool) -> String? {
+        if isCommand { return commandLead(title) }
         let verbs: [String] = switch tool.kind {
         case .read?: ["Read"]
         case .grep?: ["Grep"]
@@ -205,6 +209,27 @@ public struct ToolSummary: Equatable, Sendable {
         case .command?, .imageGeneration?, nil: []
         }
         return verbs.first { title.hasPrefix($0 + " ") }
+    }
+
+    /// A command line's program, as Read/Edit's verb (#1119): its first word, through any leading `NAME=value`
+    /// assignments so the lead stays the title's prefix. Nil when it starts with a space, is empty, or is all assignments.
+    static func commandLead(_ command: String) -> String? {
+        var end = command.startIndex
+        while end < command.endIndex, !command[end].isWhitespace {
+            let word = command[end...].prefix { !$0.isWhitespace }
+            end = word.endIndex
+            guard isAssignment(word) else { return String(command[..<end]) }
+            end = command[end...].firstIndex { !$0.isWhitespace } ?? command.endIndex
+        }
+        return nil
+    }
+
+    /// `NAME=value`, a shell variable name before the `=`.
+    private static func isAssignment(_ word: Substring) -> Bool {
+        guard let equals = word.firstIndex(of: "="), equals > word.startIndex else { return false }
+        let name = word[..<equals]
+        return name.first.map { $0 == "_" || $0.isASCII && $0.isLetter } == true
+            && name.allSatisfy { $0 == "_" || $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
 
     /// Whether expanding the row would show anything (`ToolBody`): a denial, a diff, a picture, result text, or the raw

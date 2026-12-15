@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 import ImageIO
 import PercolatorProtocol
@@ -80,6 +81,30 @@ import UniformTypeIdentifiers
         #expect(title.string.string.hasSuffix("file.swift"))
         let chevron = try #require(row.folds.first?.chevron)
         #expect(first.origin.x + first.width < chevron.minX)
+    }
+
+    /// A command and a Read line draw one title style (#1119): the lead (program or verb) primary and heavier, the rest
+    /// secondary and regular.
+    @Test(arguments: [
+        (tool(input: .object(["command": .string("git status --short")])), "git", " status --short"),
+        (tool("Read", input: .object(["file_path": .string("/src/App.swift")])), "Read", " App.swift"),
+    ] as [(ToolRow, String, String)])
+    func commandAndReadTitlesShareOneStyle(_ tool: ToolRow, _ lead: String, _ rest: String) throws {
+        let row = try #require(Self.layout(tool))
+        let title = try #require(row.pieces.first?.layout.texts.first?.layout)
+        let runs = try #require(title.lines.first?.runs)
+        let string = title.string.string as NSString
+        #expect(runs.map { string.substring(with: $0.range) } == [lead, rest])
+        try #require(runs.map(\.role) == [.primary, .secondary])
+        let weights = runs.map { Self.weight(title.string, at: $0.range.location) }
+        #expect(weights[0] > weights[1] + 0.1, "lead \(weights[0]), rest \(weights[1])")
+    }
+
+    private static func weight(_ string: NSAttributedString, at index: Int) -> Double {
+        guard let font = string.attribute(.font, at: index, effectiveRange: nil) else { return .nan }
+        // swiftlint:disable:next force_cast
+        let traits = CTFontCopyTraits(font as! CTFont) as NSDictionary
+        return (traits[kCTFontWeightTrait] as? NSNumber)?.doubleValue ?? .nan
     }
 
     /// Running: the activity's words then a spinner slot before the chevron; failed: "failed" in the error role behind a

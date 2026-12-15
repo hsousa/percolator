@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Compares every pinned dependency with its newest release (#715; policy: docs/internals/ci.md Dependencies).
 # Inventory, read from tracked files only: each `.package(url:, exact:)` in a Package.swift, each remote package of an
-# app's project.xcproj at its version in that project's Package.resolved (Sparkle), and CEF (`fetch-cef.sh --check`).
+# app's project.xcproj at its version in that project's Package.resolved (Sparkle), CEF (`fetch-cef.sh --check`), and
+# libghostty-vt (`scripts/ghostty-vt/pin` against upstream's `vt-X.Y.Z` tags; a binary target's url is no pin).
 # Newest = highest X.Y.Z tag of the URL (`git ls-remote`, a leading `v` dropped); a pin with a suffix (X.Y.Z-sfx) only
 # matches tags with the same suffix, a plain pin never a prerelease. Major = first number changed, or the second on 0.x.
 # Prints one line per dependency: `<Name> <pin> current`, `<Name> <pin> -> <latest>[ major][ security]`,
@@ -10,10 +11,12 @@
 # Exit 0 all current, 1 something behind, 2 an error (errors win).
 # --issues: also files issues (gh, $GH_REPO or the checkout's repo; run weekly by .github/workflows/deps-check.yml):
 #   security deps (CEF via browser-host/cef-update-issue.sh; `security` below) one "Update <Name> to <v>" issue each,
-#   retitling an open one for an older version; the rest one "Dependencies behind" issue whose body is rewritten each
+#   retitling an open one for an older version (libghostty-vt too, #1404: a bump by hand); the rest one "Dependencies behind"
+#   issue whose body is rewritten each
 #   run and which closes when nothing is behind and nothing failed. Never creates when open issues can't be listed.
 #   Exit 0, or 2 on any error (lookup or gh).
-# Env: PERCOLATOR_DEPS_ROOT (checkout to read, tests), PERCOLATOR_CEF_PIN (compare CEF with this, not the pin), and
+# Env: PERCOLATOR_DEPS_ROOT (checkout to read, tests), PERCOLATOR_CEF_PIN (compare CEF with this, not the pin),
+#   PERCOLATOR_GHOSTTY_VT_REMOTE (libghostty-vt's tag repo, tests), and
 #   fetch-cef.sh's PERCOLATOR_CEF_INDEX / PERCOLATOR_CEF_VERSION. Needs git, jq (+ curl for CEF, gh for --issues).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -42,7 +45,11 @@ inventory() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     sed -n -E 's/.*\.package\(url: "([^"]+)", exact: "([^"]+)"\).*/\1 \2/p' "$root/$f"
-    if grep -E 'url: *"[a-z]+://' "$root/$f" | grep -qvE '\.package\(url: "[^"]+", exact: "[^"]+"\)'; then
+    # A remote binary target's url (checksum on the same or the next line) is no package pin: libghostty-vt below.
+    if awk '
+        pending { if ($0 !~ /checksum:/) bad = 1; pending = 0 }
+        /url: *"[a-z]+:\/\// && !/\.package\(url: "[^"]+", exact: "[^"]+"\)/ && !/checksum:/ { pending = 1 }
+        END { exit !(bad || pending) }' "$root/$f"; then
       echo "! $f: a remote pin not written as .package(url: \"…\", exact: \"…\") on one line"
     fi
   done <<<"$swift"
@@ -57,12 +64,16 @@ inventory() {
   done <<<"$projects"
 }
 
-# "<maj> <min> <patch> <tag>" of the newest tag matching <suffix> (may be empty); nothing when none matches.
-newest_tag() { # url suffix
+# "<maj> <min> <patch> <tag>" of the newest tag matching <suffix> (may be empty); nothing when none matches. <prefix>:
+# only tags starting with it, stripped (default: an optional leading `v`).
+newest_tag() { # url suffix [prefix]
   local refs
   refs="$(git ls-remote --tags --refs "$1" </dev/null 2>/dev/null)" || return 1
-  sed -n 's|.*refs/tags/||p' <<<"$refs" | awk -v sfx="$2" '{
-      v = $0; sub(/^v/, "", v)
+  sed -n 's|.*refs/tags/||p' <<<"$refs" | awk -v sfx="$2" -v pfx="${3:-}" '{
+      v = $0
+      if (pfx == "") sub(/^v/, "", v)
+      else if (substr(v, 1, length(pfx)) == pfx) v = substr(v, length(pfx) + 1)
+      else next
       if (sfx != "") { if (length(v) <= length(sfx) || substr(v, length(v) - length(sfx) + 1) != sfx) next
                        v = substr(v, 1, length(v) - length(sfx)) }
       if (v !~ /^[0-9]+\.[0-9]+\.[0-9]+$/) next
@@ -127,9 +138,32 @@ case $cef_status in
   *) add_error "CEF: the CEF builds index check failed" ;;
 esac
 
+# libghostty-vt: the version in scripts/ghostty-vt/pin against upstream's newest `vt-X.Y.Z` tag. Package.swift's
+# binary target points at our own rebuilt zip, so the pin file is the version; the bump is by hand (zig + publish).
+ghostty_latest="" ghostty_major=0
+ghostty_remote="${PERCOLATOR_GHOSTTY_VT_REMOTE:-https://github.com/ghostty-org/ghostty}"
+ghostty_pin="$(sed -n 's/^GHOSTTY_VT_VERSION=//p' "$root/scripts/ghostty-vt/pin" 2>/dev/null || true)"
+if [[ ! "$ghostty_pin" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  add_error "libghostty-vt: no X.Y.Z GHOSTTY_VT_VERSION in scripts/ghostty-vt/pin"
+elif ! newest="$(newest_tag "$ghostty_remote" "" vt-)"; then
+  add_error "libghostty-vt: cannot list the tags of $ghostty_remote"
+elif [ -z "$newest" ]; then
+  add_error "libghostty-vt: no vt-X.Y.Z tag in $ghostty_remote"
+else
+  p1=${BASH_REMATCH[1]} p2=${BASH_REMATCH[2]} p3=${BASH_REMATCH[3]}
+  read -r l1 l2 l3 tag <<<"$newest"
+  if ((l1 < p1 || (l1 == p1 && (l2 < p2 || (l2 == p2 && l3 <= p3))))); then
+    echo "libghostty-vt $ghostty_pin current"
+  else
+    ghostty_latest="$l1.$l2.$l3"
+    ((l1 != p1 || (p1 == 0 && l2 != p2))) && ghostty_major=1
+    echo "libghostty-vt $ghostty_pin -> $ghostty_latest$( ((ghostty_major)) && echo " major")"
+  fi
+fi
+
 if ((issues == 0)); then
   [ -n "$errors" ] && exit 2
-  [ -n "$behind" ] || ((cef_status == 1)) && exit 1
+  [ -n "$behind" ] || ((cef_status == 1)) || [ -n "$ghostty_latest" ] && exit 1
   exit 0
 fi
 
@@ -199,6 +233,29 @@ while IFS='|' read -r name id url pin latest tag major sec; do
     gh issue create --title "$title" --body "$body" </dev/null || failed=1
   fi
 done <<<"$behind"
+
+ghostty_body() {
+  printf 'The terminal engine pins libghostty-vt `%s` (`scripts/ghostty-vt/pin`); upstream tagged `vt-%s`: %s/releases/tag/vt-%s.\n\n' \
+    "$ghostty_pin" "$ghostty_latest" "${ghostty_remote%.git}" "$ghostty_latest"
+  printf '## Bump\n\n'
+  ((ghostty_major)) && printf 'Major version: ADR 0049 covers 1.x only, a new major needs a new ADR first.\n\n'
+  printf 'By hand on a Mac with zig (`scripts/deps-bump.sh` cannot): the steps in `docs/internals/ghostty-vt.md` '
+  printf '"Bumping the pin": edit the pin, `scripts/ghostty-vt/build.sh --publish`, paste the printed `url:` and '
+  printf '`checksum:` into the `GhosttyVt` binary target in `packages/PercolatorCore/Package.swift`, update '
+  printf '`THIRD_PARTY_NOTICES.md` if needed, then the tests listed there.\n\n'
+  printf 'Opened by `.github/workflows/deps-check.yml` (#715).\n'
+}
+if [ -n "$ghostty_latest" ]; then
+  title="Update libghostty-vt to $ghostty_latest"
+  if [ -n "$(number_titled "$title")" ]; then
+    echo "already open: $title"
+  elif n="$(number_prefixed "Update libghostty-vt to ")" && [ -n "$n" ]; then
+    gh issue edit "$n" --title "$title" --body "$(ghostty_body)" </dev/null >/dev/null && echo "retitled #$n: $title" ||
+      failed=1
+  else
+    gh issue create --title "$title" --body "$(ghostty_body)" </dev/null || failed=1
+  fi
+fi
 
 minor_rows="$(rows 0)"
 major_rows="$(rows 1)"

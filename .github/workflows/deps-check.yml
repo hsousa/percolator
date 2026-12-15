@@ -1,4 +1,4 @@
-# Weekly: files issues for pinned dependencies behind their newest release (#715, CEF since #1144): one per
+# Weekly: files issues for pinned dependencies behind their newest release (#715, CEF #1144, libghostty-vt #1404): one per
 # security-relevant dependency, one rolling "Dependencies behind" for the rest. Policy: docs/internals/ci.md Dependencies.
 # Logic and tests: scripts/deps-check.sh, scripts/browser-host/cef-update-issue.sh, scripts/tests/test-deps-check.sh,
 # scripts/tests/test-cef-check.sh.

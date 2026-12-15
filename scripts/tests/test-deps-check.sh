@@ -28,13 +28,19 @@ repo tree-sitter-swift 0.7.3-with-generated-files 0.7.4 0.8.0 0.7.4-with-generat
 repo Bar 3.0.0
 repo Qux 0.23.0 0.25.0
 repo tree-sitter-go 0.23.4 0.25.0
+repo ghostty vt-1.0.2 vt-1.1.0 v9.9.9 3.0.0 vt-1.2.0-rc
+repo ghostty-major vt-1.1.0 vt-2.0.0
 url() { echo "file://$work/repos/$1.git"; }
+export PERCOLATOR_GHOSTTY_VT_REMOTE="file://$work/repos/ghostty.git"
 
 # Fixture checkout: two packages (Bar in both: one row), an app project with Sparkle (resolved version) and Bar.
-checkout() { # dir, then lines of "<package dir> <Name> <pin>"
+# Every fixture has a libghostty-vt pin, current unless $2 says otherwise.
+checkout() { # dir, lines of "<package dir> <Name> <pin>", [libghostty-vt pin]
   local root="$1"
-  shift
   git init -q "$root"
+  mkdir -p "$root/scripts/ghostty-vt"
+  printf '# pin\nGHOSTTY_VT_VERSION=%s\nGHOSTTY_VT_COMMIT=abc\n' "${3:-1.1.0}" > "$root/scripts/ghostty-vt/pin"
+  shift
   while read -r dir name pin; do
     [[ -n "$dir" ]] || continue
     mkdir -p "$root/$dir"
@@ -50,7 +56,7 @@ packages/A Bar 3.0.0
 packages/A Qux 0.23.0
 packages/A tree-sitter-go 0.23.4
 tools/T Bar 3.0.0
-tools/T Gone 1.0.0"
+tools/T Gone 1.0.0" 1.0.2
 proj="$root/apps/mac/App.xcodeproj"
 mkdir -p "$proj/project.xcworkspace/xcshareddata/swiftpm"
 cat > "$proj/project.xcproj" << EOF
@@ -108,6 +114,8 @@ check "report: CEF behind, security" '[[ "$out" == *"CEF 156.0.14+g4fa4ab5+chrom
 check "report: unreachable repo is an error" '[[ "$out" == *"error: Gone"* ]]'
 check "report: untracked manifest ignored" '[[ "$out" != *"0.0.1"* ]]'
 check "report: held dep says why (#92)" '[[ "$out" == *"tree-sitter-go 0.23.4 -> 0.25.0 held: #92"* ]]'
+check "report: libghostty-vt behind, only vt-X.Y.Z tags count" \
+  '[[ "$(grep "^libghostty-vt " <<< "$out")" == "libghostty-vt 1.0.2 -> 1.1.0" ]]'
 
 # Behind, no errors: exit 1.
 git -C "$root" rm -q -r tools && git -C "$root" commit -q -m "no Gone"
@@ -120,6 +128,37 @@ checkout "$root2" "packages/B Bar 3.0.0
 packages/B tree-sitter-go 0.23.4"
 PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" > /dev/null 2>&1
 check "report: all current = exit 0" '[[ $? -eq 0 ]]'
+
+# libghostty-vt: a new major says so; only libghostty-vt behind = exit 1; a missing pin file is an error.
+out=$(PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" \
+  PERCOLATOR_GHOSTTY_VT_REMOTE="$(url ghostty-major)" "$deps" 2>&1)
+status=$?
+check "libghostty-vt: behind only = exit 1" '[[ $status -eq 1 ]]'
+check "libghostty-vt: major" '[[ "$out" == *"libghostty-vt 1.1.0 -> 2.0.0 major"* ]]'
+root8="$work/root8"
+checkout "$root8" "packages/B Bar 3.0.0"
+git -C "$root8" rm -q scripts/ghostty-vt/pin && git -C "$root8" commit -q -m "no pin"
+PERCOLATOR_DEPS_ROOT="$root8" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" > "$work/out8" 2>&1
+check "libghostty-vt: no pin = exit 2" '[[ $? -eq 2 ]]'
+check "libghostty-vt: no pin named" 'grep -q "error: libghostty-vt: no X.Y.Z GHOSTTY_VT_VERSION" "$work/out8"'
+
+# A remote binary target (url, checksum on the next line) is no package pin; a bare remote url still is an error.
+root7="$work/root7"
+checkout "$root7" "packages/B Bar 3.0.0"
+printf '        .binaryTarget(\n            name: "X",\n            url: "https://example.com/X.zip",\n            checksum: "ab"\n        ),\n' \
+  >> "$root7/packages/B/Package.swift"
+git -C "$root7" commit -q -am binary
+PERCOLATOR_DEPS_ROOT="$root7" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" > "$work/out7" 2>&1
+check "binary target: exit 0" '[[ $? -eq 0 ]]'
+printf '        .binaryTarget(name: "Y", url: "https://example.com/Y.zip", checksum: "cd"),\n' \
+  >> "$root7/packages/B/Package.swift"
+git -C "$root7" commit -q -am "one-line binary"
+PERCOLATOR_DEPS_ROOT="$root7" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" > "$work/out7" 2>&1
+check "one-line binary target: exit 0" '[[ $? -eq 0 ]]'
+printf '        url: "https://example.com/Z.zip",\n        path: "z"\n' >> "$root7/packages/B/Package.swift"
+git -C "$root7" commit -q -am "bare url"
+PERCOLATOR_DEPS_ROOT="$root7" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" > "$work/out7" 2>&1
+check "url without checksum: exit 2" '[[ $? -eq 2 ]]'
 
 # A pin that is not X.Y.Z[-suffix]: error.
 root3="$work/root3"
@@ -195,10 +234,18 @@ echo '[{"number": 7, "title": "Some other issue"}, {"number": 8, "title": "Updat
   > "$GH_STUB/open.json"
 "$deps" --issues > "$work/out" 2>&1
 check "issues: exit 0" '[[ $? -eq 0 ]]'
-check "issues: four created" '[[ "$(calls create)" == 4 ]]'
+check "issues: five created" '[[ "$(calls create)" == 5 ]]'
 check "issues: SwiftTerm" '[[ -n "$(number "Update SwiftTerm to 2.0.0")" ]]'
 check "issues: Sparkle" '[[ -n "$(number "Update Sparkle to 2.11.0")" ]]'
 check "issues: CEF" '[[ -n "$(number "Update CEF to Chromium 158.0.8127.89")" ]]'
+ghostty=$(number "Update libghostty-vt to 1.1.0")
+check "issues: libghostty-vt" '[[ -n "$ghostty" ]]'
+ghostty_body=$(cat "$GH_STUB/body-$ghostty")
+check "libghostty-vt body: versions and release link" \
+  '[[ "$ghostty_body" == *1.0.2* && "$ghostty_body" == *"repos/ghostty/releases/tag/vt-1.1.0"* ]]'
+check "libghostty-vt body: manual bump steps" \
+  '[[ "$ghostty_body" == *docs/internals/ghostty-vt.md* && "$ghostty_body" == *"build.sh --publish"* ]]'
+check "libghostty-vt body: no ADR note on a minor" '[[ "$ghostty_body" != *ADR* ]]'
 rolling=$(number "Dependencies behind")
 check "issues: rolling" '[[ -n "$rolling" ]]'
 sparkle_body=$(cat "$GH_STUB/body-$(number "Update Sparkle to 2.11.0")")
@@ -212,6 +259,7 @@ check "rolling: minor rows" '[[ "$body" == *"| Foo | 1.2.0 | 1.10.0 |"* && "$bod
 check "rolling: major section with Qux" '[[ "$body" == *"## Major"* && "${body#*"## Major"}" == *"| Qux | 0.23.0 | 0.25.0 |"* ]]'
 check "rolling: Foo not under Major" '[[ "${body#*"## Major"}" != *Foo* ]]'
 check "rolling: no security deps" '[[ "$body" != *Sparkle* && "$body" != *SwiftTerm* && "$body" != *CEF* ]]'
+check "rolling: no libghostty-vt" '[[ "$body" != *ghostty* ]]'
 check "rolling: no current deps" '[[ "$body" != *"| Bar |"* ]]'
 check "rolling: no held deps" '[[ "$body" != *tree-sitter-go* ]]'
 check "rolling: bump command" '[[ "$body" == *"scripts/deps-bump.sh"* ]]'
@@ -219,7 +267,8 @@ check "rolling: bump command" '[[ "$body" == *"scripts/deps-bump.sh"* ]]'
 # Rerun: nothing new; the rolling issue's body is rewritten, security ones found open.
 "$deps" --issues > "$work/out" 2>&1
 check "rerun: exit 0" '[[ $? -eq 0 ]]'
-check "rerun: no new issue" '[[ "$(calls create)" == 4 ]]'
+check "rerun: no new issue" '[[ "$(calls create)" == 5 ]]'
+check "rerun: libghostty-vt already open" 'grep -q "already open: Update libghostty-vt to 1.1.0" "$work/out"'
 check "rerun: rolling body rewritten" '[[ "$(grep -c "^issue edit $rolling" "$GH_STUB/calls")" == 1 ]]'
 check "rerun: says already open" 'grep -q "already open: Update Sparkle to 2.11.0" "$work/out"'
 
@@ -227,9 +276,15 @@ check "rerun: says already open" 'grep -q "already open: Update Sparkle to 2.11.
 sparkle=$(number "Update Sparkle to 2.11.0")
 git -C "$work/repos/Sparkle.git" tag 2.12.0
 "$deps" --issues > /dev/null 2>&1
-check "newer: no new issue" '[[ "$(calls create)" == 4 ]]'
+check "newer: no new issue" '[[ "$(calls create)" == 5 ]]'
 check "newer: same issue retitled" '[[ "$(number "Update Sparkle to 2.12.0")" == "$sparkle" ]]'
 check "newer: body updated" 'grep -q 2.12.0 "$GH_STUB/body-$sparkle"'
+
+# A newer major libghostty-vt: its open issue retitled, the body asks for an ADR.
+PERCOLATOR_GHOSTTY_VT_REMOTE="$(url ghostty-major)" "$deps" --issues > /dev/null 2>&1
+check "libghostty-vt newer: no new issue" '[[ "$(calls create)" == 5 ]]'
+check "libghostty-vt newer: same issue retitled" '[[ "$(number "Update libghostty-vt to 2.0.0")" == "$ghostty" ]]'
+check "libghostty-vt major: body asks for an ADR" 'grep -q "new ADR" "$GH_STUB/body-$ghostty"'
 
 # A title that only starts like ours but names another dependency is left alone.
 check "other issue untouched" '[[ "$(number "Some other issue")" == 7 ]]'

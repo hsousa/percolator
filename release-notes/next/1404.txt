@@ -1,0 +1,1 @@
+INTERNAL: The weekly dependencies check no longer fails on the GhosttyVt binary target and opens an issue when upstream tags a newer libghostty-vt. (#1404)

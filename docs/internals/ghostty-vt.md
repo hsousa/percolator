@@ -25,6 +25,8 @@ Contributors and CI download it; nobody needs zig unless they bump the pin.
 
 ## Bumping the pin (within 1.x; a 2.x needs a new ADR)
 
+The weekly `deps-check.sh --issues` opens "Update libghostty-vt to <v>" when upstream tags a newer `vt-X.Y.Z`.
+
 1. Install zig at least upstream's `minimum_zig_version` for the new tag (`brew install zig`).
 2. Edit `scripts/ghostty-vt/pin`: `GHOSTTY_VT_VERSION`, `GHOSTTY_VT_COMMIT` (`git ls-remote
    https://github.com/ghostty-org/ghostty 'refs/tags/vt-<v>^{}'`), `GHOSTTY_VT_ZIG`. The script refuses a zig minimum

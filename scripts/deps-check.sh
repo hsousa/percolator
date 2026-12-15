@@ -25,9 +25,11 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${PERCOLATOR_DEPS_ROOT:-$(cd "$here/.." && pwd)}"
 security=" sparkle swiftterm "  # SwiftPM identities; CEF is always security-relevant
 # Held back on purpose: "<identity>:<issue>" (reported as `held: <issue>`, never filed). #92: later grammar templates
-# gate scanner.c on a relative `fileExists`, false under Xcode (PercolatorUI Package.swift).
+# gate scanner.c on a relative `fileExists`, false under Xcode (PercolatorUI Package.swift). #1410: SwiftTreeSitter's
+# `0.25.0` tag is older than 0.10.0 (no release); check its releases on each grammar bump.
 held=" tree-sitter-python:#92 tree-sitter-go:#92 tree-sitter-rust:#92 tree-sitter-ruby:#92 tree-sitter-yaml:#92
-  tree-sitter-toml:#92 tree-sitter-html:#92 tree-sitter-css:#92 tree-sitter-c:#92 tree-sitter-cpp:#92 tree-sitter-java:#92 "
+  tree-sitter-toml:#92 tree-sitter-html:#92 tree-sitter-css:#92 tree-sitter-c:#92 tree-sitter-cpp:#92 tree-sitter-java:#92
+  swifttreesitter:#1410 "
 rolling_title="Dependencies behind"
 export GIT_TERMINAL_PROMPT=0
 

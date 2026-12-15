@@ -1,0 +1,1 @@
+INTERNAL: The weekly dependency report holds SwiftTreeSitter at 0.10.0: its newer-looking `0.25.0` tag is an older commit. (#1410)

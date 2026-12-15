@@ -283,7 +283,8 @@ public enum ProtocolVersion {
 /// 198: `TerminalSubscription.snapshot` (optional): a client at 198+ attaches from the mirror's VT snapshot instead of
 ///      the byte replay and stops answering terminal queries; the daemon answers them (#1386, ADR 0049)
 /// 199: `TerminalInfo.program` (optional, lossy): the terminal's foreground program, most specific name first (#1392)
-    public static let current = 199
+/// 200: `HostSettings.keepAwake` (optional) + `HostSettingKey.keepAwake` (`host.keepAwake`, bool|unset, #714)
+    public static let current = 200
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

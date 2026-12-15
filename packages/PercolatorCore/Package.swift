@@ -73,6 +73,7 @@ let package = Package(
                 "Notifications/AGENTS.md", "Notifications/CLAUDE.md",
                 "Person/AGENTS.md", "Person/CLAUDE.md",
                 "Ports/AGENTS.md", "Ports/CLAUDE.md",
+                "Power/AGENTS.md", "Power/CLAUDE.md",
                 "Remote/AGENTS.md", "Remote/CLAUDE.md",
                 "Sessions/AGENTS.md", "Sessions/CLAUDE.md",
                 "Simulators/AGENTS.md", "Simulators/CLAUDE.md",

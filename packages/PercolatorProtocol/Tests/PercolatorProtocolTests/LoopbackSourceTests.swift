@@ -106,6 +106,8 @@ import Testing
                 let relative = String(String(file.path.dropFirst(LayeringGuardTests.repo.path.count)).trimmingPrefix("/"))
                 guard !relative.hasSuffix("/LoopbackSourceTests.swift") else { continue }
                 let source = try String(contentsOf: file, encoding: .utf8)
+                // The character scan is slow; most files never dial (this kept the guard under its time limit).
+                guard source.contains("NWConnection(") else { continue }
                 problems += Self.unpinnedLoopbackDials(in: source).map { "\(relative):\($0)" }
             }
         }

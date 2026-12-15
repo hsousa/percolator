@@ -386,6 +386,30 @@ func slotExited(_ process: Process) async -> Bool {
         #expect(await !monitor.hasLiveJob(of: rig.home.id))
     }
 
+    /// #714: any job, waiting or running, of any session, keeps the Mac awake past a turn; read fresh without a
+    /// subscriber and from the followed snapshot with one; none after shutdown.
+    @Test(.timeLimit(.minutes(1)))
+    func anyLiveJobIsSeenWaitingOrRunning() async throws {
+        let rig = try await SlotRig.make()
+        defer { rig.temp.remove() }
+        let monitor = SlotMonitor(store: rig.store, sessions: rig.state, environment: ["XCSLOT_BUDGET": "1"])
+        #expect(await !monitor.hasLiveJobs())
+        let holder = try rig.enqueue(in: rig.projectPath, label: "holder", admitted: true)
+        let waiter = try rig.enqueue(in: rig.worktreePath, label: "waiter")
+        #expect(await monitor.hasLiveJobs())
+        holder.release()
+        #expect(await monitor.hasLiveJobs(), "the waiter still waits")
+        waiter.release()
+        #expect(await !monitor.hasLiveJobs())
+        let again = try rig.enqueue(in: rig.worktreePath, label: "again", admitted: true)
+        let (_, events) = await monitor.subscribe()
+        #expect(await monitor.hasLiveJobs())
+        _ = events
+        again.release()
+        await monitor.shutdown()
+        #expect(await !monitor.hasLiveJobs())
+    }
+
     @Test func onlyADebugDaemonAskedToGetsPidLiveness() {
         #expect(SlotMonitor.queueEnvironment(["XCSLOT_LIVENESS": "pid", "PATH": "/bin"]) == ["PATH": "/bin"])
         #expect(SlotMonitor.queueEnvironment(["PERCOLATOR_SLOTS_PID_LIVENESS": "0"])["XCSLOT_LIVENESS"] == nil)

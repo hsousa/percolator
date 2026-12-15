@@ -183,7 +183,7 @@ import Testing
         attachments: AttachmentsConfig(imageSize: "medium"),
         disk: DiskConfig(disposable: [DisposableRule(glob: "results/*", keep: 2, olderThanDays: 7)], lowSpace: 80),
         browser: BrowserConfig(),
-        host: HostConfig(name: "Studio"),
+        host: HostConfig(name: "Studio", keepAwake: false),
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false),
         simulators: SimulatorsConfig(services: ["icloud": true])

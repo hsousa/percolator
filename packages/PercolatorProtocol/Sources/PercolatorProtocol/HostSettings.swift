@@ -101,6 +101,9 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// and global layers only (`source` `builtIn` or `global`, `global` = the exact value `config.json` sets), what a
     /// project without its own setting gets. Nil from an older daemon or when malformed. Added in 186.
     public var simulatorServices: [SimulatorServicesState.Service]?
+    /// The global config's `host.keepAwake` as resolved (default on): the Mac doesn't idle-sleep while an agent works
+    /// (#714). Nil from an older daemon or when malformed. Added in 200.
+    public var keepAwake: Bool?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -111,7 +114,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil,
         pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil,
         xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil,
-        simulatorServices: [SimulatorServicesState.Service]? = nil
+        simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -136,12 +139,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.xcslotSimBootCap = xcslotSimBootCap
         self.xcslotSimBootCapAuto = xcslotSimBootCapAuto
         self.simulatorServices = simulatorServices
+        self.keepAwake = keepAwake
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
-        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices
+        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake
     }
 
     public init(from decoder: any Decoder) throws {
@@ -169,6 +173,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         xcslotSimBootCap = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCap)) ?? nil
         xcslotSimBootCapAuto = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCapAuto)) ?? nil
         simulatorServices = (try? container.decodeIfPresent([SimulatorServicesState.Service].self, forKey: .simulatorServices)) ?? nil
+        keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -196,6 +201,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(xcslotSimBootCap, forKey: .xcslotSimBootCap)
         try container.encodeIfPresent(xcslotSimBootCapAuto, forKey: .xcslotSimBootCapAuto)
         try container.encodeIfPresent(simulatorServices, forKey: .simulatorServices)
+        try container.encodeIfPresent(keepAwake, forKey: .keepAwake)
     }
 }
 
@@ -288,6 +294,8 @@ public enum HostSettingKey {
     public static let historyAccess = "agent.historyAccess"
     /// `host.name`: a string (cleaned; blank removes it) or unset (the computer name). Added in 141 (#974).
     public static let hostName = "host.name"
+    /// `host.keepAwake`: a bool, or unset (on). Added in 200 (#714).
+    public static let keepAwake = "host.keepAwake"
     /// `push.awayAfterMinutes`: an int in `PushAwayRules.minutesRange`, or unset (2). Added in 161 (#1127).
     public static let pushAwayAfterMinutes = "push.awayAfterMinutes"
     /// `push.lockCountsAsAway`: a bool, or unset (on). Added in 161 (#1127).

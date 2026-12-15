@@ -1,0 +1,2 @@
+NEW mac: Your Mac stays awake while an agent is working, so a turn you started from your phone finishes; turn it off in Settings > Agents. (#714)
+NEW ios: A host's settings page has Stay awake while agents work. (#714)

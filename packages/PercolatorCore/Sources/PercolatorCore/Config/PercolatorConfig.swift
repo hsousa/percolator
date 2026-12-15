@@ -445,14 +445,20 @@ public struct DiskConfig: Codable, Sendable, Equatable {
 public struct HostConfig: Codable, Sendable, Equatable {
     /// Nil: the Mac's computer name. A value that isn't a string reads as unset.
     public var name: String?
+    /// Nil: on (`ResolvedConfig.defaultKeepAwake`). A value that isn't a bool reads as unset (#714).
+    public var keepAwake: Bool?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case name }
+    enum CodingKeys: String, CodingKey, CaseIterable { case name, keepAwake }
 
-    public init(name: String? = nil) { self.name = name }
+    public init(name: String? = nil, keepAwake: Bool? = nil) {
+        self.name = name
+        self.keepAwake = keepAwake
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         name = (try? container?.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        keepAwake = (try? container?.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
     }
 }
 
@@ -712,7 +718,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             attachments: AttachmentsConfig(imageSize: overlay.attachments?.imageSize ?? attachments?.imageSize),
             disk: DiskConfig(disposable: overlay.disk?.disposable ?? disk?.disposable, lowSpace: overlay.disk?.lowSpace ?? disk?.lowSpace),
             browser: overlay.browser ?? browser,
-            host: HostConfig(name: overlay.host?.name ?? host?.name),
+            host: HostConfig(name: overlay.host?.name ?? host?.name, keepAwake: overlay.host?.keepAwake ?? host?.keepAwake),
             push: PushConfig(
                 relays: overlay.push?.relays ?? push?.relays,
                 awayAfterMinutes: overlay.push?.awayAfterMinutes ?? push?.awayAfterMinutes,

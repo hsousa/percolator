@@ -213,6 +213,16 @@ actor SlotMonitor: SlotSubscribing {
         return await map(status).jobs.contains { $0.sessionID == session }
     }
 
+    /// Whether xcslot holds any job (waiting or running, any session or none) now (#714: keeps the Mac awake past an
+    /// agent's turn): the followed snapshot while a client subscribes, else a fresh `xcslot status`; false when that
+    /// can't be read, and after `shutdown`.
+    func hasLiveJobs() async -> Bool {
+        guard !shuttingDown else { return false }
+        if !subscribers.isEmpty { return !latest.jobs.isEmpty }
+        guard let status = await queueStatus(), !shuttingDown else { return false }
+        return status.pools.contains { !$0.running.isEmpty || !$0.waiting.isEmpty }
+    }
+
     /// Whether xcslot holds a waiting ticket for memory (#685) now: the followed snapshot while a client subscribes (the
     /// watch keeps it current), else a fresh `xcslot status` (the last snapshot may be stale then); false when that can't
     /// be read, and after `shutdown`.

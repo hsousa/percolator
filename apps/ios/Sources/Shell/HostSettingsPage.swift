@@ -49,6 +49,7 @@ struct HostSettingsPage: View {
                 }
                 // Feature sections (#808 disk, #1068 Xcode, VM images) go here, each its own `Section`: shown only while
                 // connected, no route of their own.
+                KeepAwakeSection(host: host)
                 if SimulatorServicesPresentation.hostGroups(host.store.hostSettings?.simulatorServices) != nil {
                     Section {
                         NavigationLink(value: IOSSettingsRoute.hostSimulatorServices(host.ref)) {

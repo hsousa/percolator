@@ -149,6 +149,8 @@ public final class Daemon: Sendable {
     let notifier: HostNotifier
     /// Host notifications to push-registered phones through their relay (#1126, ADR 0033).
     let pushSender: PushSender
+    /// Holds the idle-sleep assertion while agents work (#714); nil without a `powerAssertion`.
+    let keepAwake: KeepAwake?
     /// Always present: it listens nowhere while remote access is off (or has no host key), and `remote.configure`
     /// rebinds it live.
     let remoteListener: RemoteListener
@@ -225,7 +227,8 @@ public final class Daemon: Sendable {
         ledger: ProcessGroupLedger? = nil, terminalShell: URL? = nil, catalogProbe: Bool = false, autoName: Bool = false,
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
         gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
-        simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false
+        simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false,
+        keepAwake: Bool = false
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
@@ -233,7 +236,7 @@ public final class Daemon: Sendable {
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus, remoteAnyPort: remoteAnyPort,
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
             deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor,
-            trackBootedSimulators: trackBootedSimulators
+            trackBootedSimulators: trackBootedSimulators, powerAssertion: keepAwake ? IdleSleepAssertion() : nil
         )
     }
 
@@ -271,7 +274,9 @@ public final class Daemon: Sendable {
         simulatorRegistry: (any SimulatorRegistry)? = nil,
         /// Test seam: the browser host app (`BrowserHostLocation.locate()`; nil = not installed).
         browserApp: () -> URL? = { BrowserHostLocation.locate() },
-        lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false
+        lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false,
+        /// Keeps the Mac awake while agents work (#714, `KeepAwake`); nil = never (test daemons, fixture fleets).
+        powerAssertion: (any PowerAssertion)? = nil, keepAwakeClock: any Clock<Duration> = ContinuousClock()
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -425,9 +430,8 @@ public final class Daemon: Sendable {
             states: simulatorStates, loader: loader, clock: simulatorIdleClock, ownership: simulatorOwnership, notifier: notifier, manager: manager))
         let handler = RequestHandler(
             manager: manager, store: store, agents: agents, terminals: terminals, diffs: diffs, files: files, slots: slots,
-            accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews,
-            fullDiskAccess: fullDiskAccess, simulators: simulators,
-            simulatorOwnership: simulatorOwnership, hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
+            accounts: accountService, remote: remote, hostID: hostID, gate: gate, shutdown: shutdownRequests, linkPreviews: linkPreviews, fullDiskAccess: fullDiskAccess,
+            simulators: simulators, simulatorOwnership: simulatorOwnership, hostSettings: hostSettings, browser: browser, visibility: visibility, vmImages: vmImages,
             simulatorStreamID: { await lanes.allocateStreamID(connection: $0, udid: $1, sessionID: $2) },
             pushTest: { [weak pushSender, devices = remote.devices] params in
                 guard let pushSender else { return .failure(RequestHandler.pushUnavailable) }
@@ -476,6 +480,7 @@ public final class Daemon: Sendable {
         self.remote = remote
         self.notifier = notifier
         self.pushSender = pushSender
+        self.keepAwake = powerAssertion.map { Self.makeKeepAwake(assertion: $0, clock: keepAwakeClock, hub: hub, store: store, slots: slots) }
         let persons = PersonConnections(verifier: personTickets)
         self.persons = persons
         let server = DaemonServer(
@@ -621,6 +626,20 @@ public final class Daemon: Sendable {
             Task { await sender.viewed(ids) }
         }
         return sender
+    }
+
+    /// Keeps the Mac awake while agents work (#714), seeded from the store's sessions, host settings and the hub seq they
+    /// reflect; xcslot's jobs extend a hold past its grace.
+    private static func makeKeepAwake(
+        assertion: any PowerAssertion, clock: any Clock<Duration>, hub: EventHub, store: StateStore, slots: SlotMonitor
+    ) -> KeepAwake {
+        KeepAwake(
+            hub: hub,
+            seed: {
+                let state = await store.welcomeState()
+                return (state.snapshot.sessions, state.snapshot.hostSettings, state.seq)
+            },
+            assertion: assertion, clock: clock, liveSlotJobs: { [weak slots] in await slots?.hasLiveJobs() ?? false })
     }
 
     /// Host notifications (#177), seeded from the store's sessions and the hub seq they reflect (`welcomeState`), and the
@@ -1032,6 +1051,7 @@ public final class Daemon: Sendable {
             // notifier before this started it is caught by the check below, whose catch stops it again.
             await notifier.start()
             await pushSender.start()
+            await keepAwake?.start()
             // Before serving: an orphaned browser host is reaped and host events are followed before the first browser request.
             await browser.start()
             #if DEBUG
@@ -1249,6 +1269,8 @@ public final class Daemon: Sendable {
         )
         await drained
         await notifier.stop()
+        // Last of the agent work: held through the drain, so a turn finishing during shutdown isn't cut by sleep.
+        await keepAwake?.stop()
         heartbeat.withLock { $0?.cancel(); $0 = nil }
         sweeper.withLock { $0?.cancel(); $0 = nil }
         attachmentSweeper.withLock { $0?.cancel(); $0 = nil }

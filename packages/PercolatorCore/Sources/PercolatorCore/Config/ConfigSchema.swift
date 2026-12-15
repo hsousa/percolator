@@ -102,7 +102,7 @@ extension DisposableRule: ConfigTable {
 extension HostConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        case .name: .value
+        case .name, .keepAwake: .value
         }
     }
 }

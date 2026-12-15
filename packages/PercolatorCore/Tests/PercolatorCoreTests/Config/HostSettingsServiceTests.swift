@@ -182,6 +182,28 @@ final class HostSettingsPublished: Sendable {
         #expect(configText()?.contains("autoResumeOnLimit") != true)
     }
 
+    /// #714: on by default; global only, so a cloned repo can't turn it off (or on).
+    @Test func keepAwakeWritesPublishesAndRefusesNonBools() async throws {
+        #expect(await service.current().keepAwake == true)
+        try await set(HostSettingKey.keepAwake, .bool(false))
+        #expect(published.last?.keepAwake == false)
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: nil).config.keepAwake == false)
+        try await set(HostSettingKey.keepAwake, .unset)
+        #expect(published.last?.keepAwake == true)
+        #expect(configText()?.contains("keepAwake") != true)
+        for value: HostSettingValue in [.int(0), .string("false"), .strings(["1"])] { await expectInvalid(HostSettingKey.keepAwake, value) }
+        #expect(configText()?.contains("keepAwake") != true)
+    }
+
+    @Test func aHandWrittenKeepAwakeThatIsntABoolReadsAsOnAndARepoCantSetIt() async throws {
+        try Data(#"{"version":1,"host":{"keepAwake":"no"}}"#.utf8).write(to: paths.configFile)
+        #expect(await service.current().keepAwake == true)
+        let repo = temp.url.appending(path: "repo", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try Data(#"{"version":1,"host":{"keepAwake":false}}"#.utf8).write(to: repo.appending(path: ".percolator.json"))
+        #expect(ConfigLoader(paths: paths).load(repositoryRoot: repo).config.keepAwake == true)
+    }
+
     @Test func theLiveChildrenCapWritesPublishesAndRefusesOutOfRange() async throws {
         #expect(await service.current().maxLiveChildren == LiveChildrenCap.defaultValue)
         try await set(HostSettingKey.maxLiveChildren, .int(3))

@@ -153,6 +153,9 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var historyAccess: HistoryAccess
     /// `host.name` as written (#974); `HostName.resolve` cleans it.
     public var hostName: String?
+    /// `host.keepAwake` (#714, global only): no idle sleep while an agent works (`KeepAwake`). Default on.
+    public var keepAwake: Bool
+    public static let defaultKeepAwake = true
     /// `push.relays` (#1125, global only): canonical https origins (`PushRelay.origin`), deduplicated; default
     /// `[PushRelay.defaultOrigin]`, `[]` = none. Entries that aren't one were dropped by `ConfigLoader` with an issue.
     public var pushRelays: [String]
@@ -236,6 +239,7 @@ public struct ResolvedConfig: Sendable, Equatable {
         defaultWorkspace = config.sessions?.defaultWorkspace ?? Self.builtInDefaultWorkspace
         historyAccess = config.agent?.historyAccess?.effective ?? .host
         hostName = config.host?.name
+        keepAwake = config.host?.keepAwake ?? Self.defaultKeepAwake
         pushRelays = config.push?.relays.map(ConfigLoader.validatedRelays)?.kept ?? [PushRelay.defaultOrigin]
         pushAwayAfterMinutes = PushAwayRules.resolved(minutes: config.push?.awayAfterMinutes)
         pushLockCountsAsAway = config.push?.lockCountsAsAway ?? PushAwayRules.defaultLockCountsAsAway

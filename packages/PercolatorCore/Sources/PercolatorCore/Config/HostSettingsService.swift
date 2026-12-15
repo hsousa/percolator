@@ -125,7 +125,8 @@ actor HostSettingsService {
             pushAwayAfterMinutes: config.pushAwayAfterMinutes, pushLockCountsAsAway: config.pushLockCountsAsAway,
             xcslotSimBootCap: config.xcslot.simBootCap,
             xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory),
-            simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil)
+            simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
+            keepAwake: config.keepAwake
         )
     }
 
@@ -389,6 +390,10 @@ actor HostSettingsService {
             return .config(["host", "name"], HostName.cleaned(name).map { .string($0) })
         case (HostSettingKey.hostName, .unset):
             return .config(["host", "name"], nil)
+        case (HostSettingKey.keepAwake, .bool(let value)):
+            return .config(["host", "keepAwake"], .bool(value))
+        case (HostSettingKey.keepAwake, .unset):
+            return .config(["host", "keepAwake"], nil)
         case (HostSettingKey.xcslotShims, .bool(let value)):
             return .config(["xcslot", "shims"], .bool(value))
         case (HostSettingKey.xcslotCoresPerBuild, .unset):
@@ -484,7 +489,7 @@ actor HostSettingsService {
         HostSettingKey.autoNameReferences, HostSettingKey.xcslotShims, HostSettingKey.xcslotCoresPerBuild, HostSettingKey.autoCompactAfter,
         HostSettingKey.idleCompaction, HostSettingKey.autoResumeOnLimit, HostSettingKey.planApproval, HostSettingKey.maxLiveChildren, HostSettingKey.agentModel,
         HostSettingKey.historyAccess,
-        HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.xcslotSimIsolation,
+        HostSettingKey.browserPublicSites, HostSettingKey.hostName, HostSettingKey.keepAwake, HostSettingKey.xcslotSimIsolation,
         HostSettingKey.xcslotSimIdleShutdownMinutes, HostSettingKey.pushAwayAfterMinutes, HostSettingKey.pushLockCountsAsAway,
     ]).union(HostSettingKey.binaryPathProviders.map(HostSettingKey.binaryPath))
 

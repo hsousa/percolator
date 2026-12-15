@@ -202,6 +202,14 @@ open="$GH_STUB/open.json"
 [[ -f "$open" ]] || echo '[]' > "$open"
 arg() { local want="$1"; shift; while (($#)); do [[ "$1" == "$want" ]] && { printf '%s' "$2"; return; }; shift; done; }
 case "$1 $2" in
+  "api "*)
+    [[ "$*" == *dependabot/alerts* ]] || exit 64
+    [[ -n "${GH_STUB_FAIL_ALERTS:-}" ]] && exit 1
+    [[ -f "$GH_STUB/alerts.json" ]] || echo '[]' > "$GH_STUB/alerts.json"
+    jq -r "$(arg --jq "$@")" "$GH_STUB/alerts.json" ;;
+  "pr list")
+    [[ -f "$GH_STUB/prs.json" ]] || echo '[]' > "$GH_STUB/prs.json"
+    jq -r "$(arg --jq "$@")" "$GH_STUB/prs.json" ;;
   "issue list")
     [[ -n "${GH_STUB_FAIL_LIST:-}" ]] && exit 1
     jq_expr=$(arg --jq "$@")
@@ -311,6 +319,44 @@ reset_gh
 PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > /dev/null 2>&1
 check "quiet: exit 0" '[[ $? -eq 0 ]]'
 check "quiet: nothing created, edited or closed" '[[ "$(calls create)$(calls edit)$(calls close)" == 000 ]]'
+
+# Dependabot alerts (#1406): an issue per open alert no open Dependabot PR names; closed once the alert is gone.
+alert() { # number package
+  printf '{"number": %s, "html_url": "https://github.com/o/r/security/dependabot/%s",
+    "dependency": {"package": {"name": "%s", "ecosystem": "npm"}, "manifest_path": "website/package-lock.json",
+      "scope": "development", "relationship": "transitive"},
+    "security_advisory": {"severity": "medium", "summary": "bad selectors"},
+    "security_vulnerability": {"vulnerable_version_range": "< 8.1.0", "first_patched_version": null}}' "$1" "$1" "$2"
+}
+reset_gh
+echo "[$(alert 4 css-what), $(alert 5 ws), $(alert 6 lodash.merge)]" > "$GH_STUB/alerts.json"
+echo '[{"title": "chore(deps): bump ws from 8.18.0 to 8.23.0 in /website"},
+  {"title": "chore(deps): bump lodash from 4.17.20 to 4.17.21"}]' > "$GH_STUB/prs.json"
+echo '[{"number": 3, "title": "Fix Dependabot alert #2: old-pkg"}, {"number": 4, "title": "Fix Dependabot alerts in general"}]' \
+  > "$GH_STUB/open.json"
+PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > "$work/out" 2>&1
+check "alerts: exit 0" '[[ $? -eq 0 ]]'
+alert4=$(number "Fix Dependabot alert #4: css-what")
+check "alerts: issue for an alert with no PR" '[[ -n "$alert4" ]]'
+check "alerts: none when a Dependabot PR names the package" '[[ -z "$(number "Fix Dependabot alert #5: ws")" ]]'
+check "alerts: a PR for another package (prefix) does not count" '[[ -n "$(number "Fix Dependabot alert #6: lodash.merge")" ]]'
+check "alerts: body has the advisory and the link" \
+  'grep -q "bad selectors" "$GH_STUB/body-$alert4" && grep -q "security/dependabot/4" "$GH_STUB/body-$alert4"'
+check "alerts: a missing patched version reads unknown" 'grep -q "first patched: .unknown." "$GH_STUB/body-$alert4"'
+check "alerts: the issue of a gone alert closed" '[[ "$(grep -c "^issue close 3 " "$GH_STUB/calls")" == 1 ]]'
+check "alerts: a person's similar title untouched" '[[ "$(number "Fix Dependabot alerts in general")" == 4 ]]'
+PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > "$work/out" 2>&1
+check "alerts rerun: no duplicate" '[[ "$(calls create)" == 2 ]]'
+check "alerts rerun: says already open" 'grep -q "already open: Fix Dependabot alert #4: css-what" "$work/out"'
+echo "[$(alert 6 lodash.merge)]" > "$GH_STUB/alerts.json"
+PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > /dev/null 2>&1
+check "alerts fixed: its issue closed" '[[ -z "$(number "Fix Dependabot alert #4: css-what")" ]]'
+check "alerts fixed: the still-open one stays" '[[ -n "$(number "Fix Dependabot alert #6: lodash.merge")" ]]'
+GH_STUB_FAIL_ALERTS=1 PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues \
+  > "$work/out" 2>&1
+check "alerts unlistable: exit 2" '[[ $? -eq 2 ]]'
+check "alerts unlistable: says so" 'grep -q "error: Dependabot alerts: cannot list them" "$work/out"'
+check "alerts unlistable: nothing closed" '[[ -n "$(number "Fix Dependabot alert #6: lodash.merge")" ]]'
 
 # Listing fails: non-zero, never a blind create.
 reset_gh

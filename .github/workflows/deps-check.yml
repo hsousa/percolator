@@ -1,5 +1,6 @@
 # Weekly: files issues for pinned dependencies behind their newest release (#715, CEF #1144, libghostty-vt #1404): one per
-# security-relevant dependency, one rolling "Dependencies behind" for the rest. Policy: docs/internals/ci.md Dependencies.
+# security-relevant dependency, one rolling "Dependencies behind" for the rest, one per Dependabot alert with no fix PR
+# (#1406). Policy: docs/internals/ci.md Dependencies.
 # Logic and tests: scripts/deps-check.sh, scripts/browser-host/cef-update-issue.sh, scripts/tests/test-deps-check.sh,
 # scripts/tests/test-cef-check.sh.
 # Fork safety as ci.yml: no secrets beyond the run's own token, actions pinned by SHA, hosted runner only.
@@ -18,6 +19,8 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read  # open Dependabot PRs (#1406)
+  security-events: read  # Dependabot alerts (#1406)
 
 concurrency:
   group: deps-check

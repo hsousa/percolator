@@ -11,10 +11,11 @@
 # Exit 0 all current, 1 something behind, 2 an error (errors win).
 # --issues: also files issues (gh, $GH_REPO or the checkout's repo; run weekly by .github/workflows/deps-check.yml):
 #   security deps (CEF via browser-host/cef-update-issue.sh; `security` below) one "Update <Name> to <v>" issue each,
-#   retitling an open one for an older version (libghostty-vt too, #1404: a bump by hand); the rest one "Dependencies behind"
-#   issue whose body is rewritten each
-#   run and which closes when nothing is behind and nothing failed. Never creates when open issues can't be listed.
-#   Exit 0, or 2 on any error (lookup or gh).
+#   retitling an open one for an older version (libghostty-vt too, #1404: a bump by hand); the rest one "Dependencies
+#   behind" issue whose body is rewritten each run and which closes when nothing is behind and nothing failed. Also one
+#   "Fix Dependabot alert #<n>: <package>" issue per open Dependabot alert no open Dependabot PR title names (#1406:
+#   Dependabot found no fix path), closed once the alert is no longer open. Never creates when open issues can't be
+#   listed. Exit 0, or 2 on any error (lookup or gh).
 # Env: PERCOLATOR_DEPS_ROOT (checkout to read, tests), PERCOLATOR_CEF_PIN (compare CEF with this, not the pin),
 #   PERCOLATOR_GHOSTTY_VT_REMOTE (libghostty-vt's tag repo, tests), and
 #   fetch-cef.sh's PERCOLATOR_CEF_INDEX / PERCOLATOR_CEF_VERSION. Needs git, jq (+ curl for CEF, gh for --issues).
@@ -255,6 +256,53 @@ if [ -n "$ghostty_latest" ]; then
   else
     gh issue create --title "$title" --body "$(ghostty_body)" </dev/null || failed=1
   fi
+fi
+
+# Dependabot alerts (#1406): Dependabot opens a security-fix PR when it finds an update path; without one the alert only
+# sits in the Security tab. An open alert no open Dependabot PR title names (as a word) gets an issue.
+alert_body() { # number package ecosystem manifest scope relationship severity summary range patched url
+  printf 'Dependabot alert %s (%s): %s\n\n' "${11}" "$7" "$8"
+  printf -- '- Package: `%s` (%s), %s, %s scope, in `%s`\n' "$2" "$3" "$6" "$5" "$4"
+  printf -- '- Vulnerable: `%s`; first patched: `%s`\n\n' "$9" "${10}"
+  printf '## Fix\n\n'
+  printf 'No open Dependabot PR fixes it: usually its security update found no path (the failed Dependabot run in '
+  printf 'Actions says why). Bump the direct dependency that pulls it in to a version requiring the patched one, else '
+  printf 'pin it with an exact override/resolution and drop that once the parent catches up.\n\n'
+  printf 'Opened by `.github/workflows/deps-check.yml` (#1406), closed by it once the alert is no longer open.\n'
+}
+# Every field non-empty: `read` with a tab IFS collapses empty ones.
+alert_jq='.[] | [.number, .dependency.package.name, .dependency.package.ecosystem, .dependency.manifest_path,
+  .dependency.scope, .dependency.relationship, .security_advisory.severity, .security_advisory.summary,
+  .security_vulnerability.vulnerable_version_range, .security_vulnerability.first_patched_version.identifier,
+  .html_url] | map(if . == null or . == "" then "unknown" else tostring end) | @tsv'
+if ! alerts="$(gh api --paginate 'repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100' --jq "$alert_jq" \
+  </dev/null)"; then
+  add_error "Dependabot alerts: cannot list them (does the workflow token have access?)"
+elif ! prs="$(gh pr list --state open --author app/dependabot --limit 200 --json title --jq '.[].title' </dev/null)"; then
+  add_error "Dependabot alerts: cannot list the open Dependabot PRs"
+else
+  open_alerts=" "
+  while IFS=$'\t' read -r num pkg eco manifest scope rel sev summary range patched url; do
+    [ -n "$num" ] || continue
+    open_alerts="$open_alerts$num "
+    if awk -v p="$pkg" '{ for (i = 1; i <= NF; i++) if ($i == p) f = 1 } END { exit !f }' <<<"$prs"; then
+      echo "Dependabot alert #$num ($pkg): a Dependabot PR is open"
+      continue
+    fi
+    title="Fix Dependabot alert #$num: $pkg"
+    if [ -n "$(number_titled "$title")" ]; then
+      echo "already open: $title"
+    else
+      gh issue create --title "$title" --body "$(alert_body "$num" "$pkg" "$eco" "$manifest" "$scope" "$rel" "$sev" \
+        "$summary" "$range" "$patched" "$url")" </dev/null || failed=1
+    fi
+  done <<<"$alerts"
+  while IFS=$'\t' read -r n t; do
+    [[ "$t" =~ ^Fix\ Dependabot\ alert\ \#([0-9]+):\  ]] || continue
+    [[ "$open_alerts" == *" ${BASH_REMATCH[1]} "* ]] && continue
+    gh issue close "$n" --comment "Dependabot alert #${BASH_REMATCH[1]} is no longer open." </dev/null >/dev/null &&
+      echo "closed #$n: alert #${BASH_REMATCH[1]} no longer open" || failed=1
+  done < <(jq -r '.[] | [.number, .title] | @tsv' <<<"$open")
 fi
 
 minor_rows="$(rows 0)"

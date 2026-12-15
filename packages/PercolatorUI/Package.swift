@@ -13,11 +13,11 @@ let package = Package(
         // Parses agent Markdown for our own renderer (`AgentMarkdown`, ADR 0009).
         .package(url: "https://github.com/swiftlang/swift-markdown.git", exact: "0.9.0"),
         .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter.git", exact: "0.10.0"),
-        .package(url: "https://github.com/alex-pinkus/tree-sitter-swift.git", exact: "0.7.3-with-generated-files"),
+        .package(url: "https://github.com/alex-pinkus/tree-sitter-swift.git", exact: "0.7.4-with-generated-files"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-typescript.git", exact: "0.23.2"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-json.git", exact: "0.24.8"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-bash.git", exact: "0.25.1"),
-        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.3"),
+        .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown.git", exact: "0.5.4"),
         .package(url: "https://github.com/tree-sitter-grammars/tree-sitter-diff.git", exact: "0.2.0"),
         // #92: pinned to tags whose Package.swift lists scanner.c explicitly (later templates gate it on a relative
         // `fileExists`, false under Xcode, so the scanner isn't compiled and linking fails).

@@ -1,0 +1,1 @@
+INTERNAL: Dependencies updated: GRDB 7.12.1, tree-sitter-markdown 0.5.4 and tree-sitter-swift 0.7.4, whose highlights query also colours `unsafe` as a keyword in Swift code. (#1402)

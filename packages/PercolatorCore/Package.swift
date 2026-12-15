@@ -22,7 +22,7 @@ let package = Package(
         .package(path: "../PercolatorSlots"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
         // The daemon database (ADR 0026): only PercolatorStore imports it (LayeringGuardTests). Bump by hand, exact.
-        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.0"),
+        .package(url: "https://github.com/groue/GRDB.swift", exact: "7.12.1"),
     ],
     targets: [
         // The daemon database (ADR 0026, #998). The only GRDB importer; its public API never shows GRDB types.

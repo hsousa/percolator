@@ -1,0 +1,1 @@
+INTERNAL: The Mac app updates itself with Sparkle 2.11.0, which restricts what a sandboxed app may update, only opens release-note links the person clicks, and fixes a sandbox escape advisory. (#1400)

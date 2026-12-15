@@ -32,7 +32,7 @@ let package = Package(
         .package(url: "https://github.com/tree-sitter/tree-sitter-c.git", exact: "0.23.6"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-cpp.git", exact: "0.23.4"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-java.git", exact: "0.23.5"),
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.0"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.99.6"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
     ],
     targets: [

@@ -1,0 +1,1 @@
+FIXED: Terminals run on SwiftTerm 1.99.6: no crash when a link lookup lands inside a multi-scalar character, Korean input composes correctly on iPhone and iPad, IME marked text sits at the cursor on the Mac, and long wrapped output no longer slows search, selection and links. (#1401)

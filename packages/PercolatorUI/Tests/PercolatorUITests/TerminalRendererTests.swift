@@ -259,8 +259,8 @@ import SwiftUI
     }
 
     /// The pointer over a link shows where it goes (#535): an OSC 8 link's target, not its text, in ASCII; a link found in
-    /// plain text too; nothing over plain text or a link the terminal never opens. SwiftTerm makes no link of a raw
-    /// non-ASCII OSC 8 target (the spec allows only printable ASCII): nothing shows, and nothing opens on a click either.
+    /// plain text too; nothing over plain text or a link the terminal never opens. A raw non-ASCII OSC 8 target (SwiftTerm
+    /// links it since 1.99.6) shows encoded the same as its ASCII spelling: the homograph host as punycode, the RLO escaped.
     @Test func overAWebLinkTheDestinationShowsEncoded() async {
         let renderer = SwiftTermRenderer(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
         renderer.feed(Data((
@@ -270,7 +270,7 @@ import SwiftUI
                 + "\u{1B}]8;;https://аpple.com/\u{202E}x\u{1B}\\raw\u{1B}]8;;\u{1B}\\"
         ).utf8))
         await renderer.drained()
-        #expect(renderer.linkDestination(at: point(col: 1, row: 3, in: renderer)) == nil)
+        #expect(renderer.linkDestination(at: point(col: 1, row: 3, in: renderer)) == "https://xn--pple-43d.com/%E2%80%AEx")
         #expect(renderer.linkDestination(at: point(col: 2, row: 0, in: renderer)) == "https://xn--pple-43d.com/%E2%80%AEx")
         #expect(renderer.linkDestination(at: point(col: 12, row: 0, in: renderer)) == nil)
         #expect(renderer.linkDestination(at: point(col: 8, row: 1, in: renderer)) == "https://example.com/y")

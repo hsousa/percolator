@@ -8,7 +8,7 @@ let package = Package(
         .library(name: "PercolatorProtocol", targets: ["PercolatorProtocol"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.65.1"),
     ],
     targets: [
         .target(name: "PercolatorProtocol", plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]),

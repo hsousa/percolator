@@ -1,0 +1,1 @@
+INTERNAL: SwiftLint 0.65.1; images scale with `scaledToFit()`/`scaledToFill()` for its new `legacy_swiftui_aspect_ratio` rule. (#1409)

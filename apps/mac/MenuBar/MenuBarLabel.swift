@@ -13,7 +13,7 @@ struct MenuBarLabel: View {
             Image(MenuBarGlyph.assetName(waiting: waiting > 0))
                 .renderingMode(.template)
                 .resizable()
-                .aspectRatio(contentMode: .fit)
+                .scaledToFit()
                 .frame(width: 18, height: 18)
             if waiting > 0 {
                 Text("\(waiting)").monospacedDigit()

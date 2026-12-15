@@ -52,7 +52,7 @@ struct DiffImageCard: View {
                 Image(platformImage: image)
                     .resizable()
                     .interpolation(.medium)
-                    .aspectRatio(contentMode: .fit)
+                    .scaledToFit()
                     .padding(Spacing.xs)
                     .accessibilityLabel(Text(verbatim: DiffBlobPresentation.title(side)))
             } else {

@@ -178,7 +178,7 @@ public struct ProjectTile: View {
             Image(platformImage: image)
                 .resizable()
                 .interpolation(.high)
-                .aspectRatio(contentMode: .fill)
+                .scaledToFill()
                 .frame(width: geometry.tile, height: geometry.tile)
         } else if case .symbol(let name) = style.glyph {
             Image(systemName: name)

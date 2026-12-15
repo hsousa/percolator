@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS("27.0")],
     dependencies: [
         .package(url: "https://github.com/apple/xcode-project-format", exact: "0.1.0"),
-        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.65.1"),
     ],
     targets: [
         .target(

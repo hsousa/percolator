@@ -15,7 +15,7 @@
       "kind": "remote",
       "repository": "https://github.com/SimplyDanny/SwiftLintPlugins",
       "version": {
-        "up-to-next-major-version": "0.63.2",
+        "up-to-next-major-version": "0.65.1",
       },
     }, {
       "kind": "local",

@@ -10,7 +10,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../PercolatorProtocol"),
-        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.63.2"),
+        .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", exact: "0.65.1"),
     ],
     targets: [
         .target(

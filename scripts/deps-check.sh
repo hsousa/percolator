@@ -17,7 +17,8 @@
 #   Dependabot found no fix path), closed once the alert is no longer open. Never creates when open issues can't be
 #   listed. Exit 0, or 2 on any error (lookup or gh).
 # Env: PERCOLATOR_DEPS_ROOT (checkout to read, tests), PERCOLATOR_CEF_PIN (compare CEF with this, not the pin),
-#   PERCOLATOR_GHOSTTY_VT_REMOTE (libghostty-vt's tag repo, tests), and
+#   PERCOLATOR_GHOSTTY_VT_REMOTE (libghostty-vt's tag repo, tests), PERCOLATOR_ALERTS_TOKEN (gh token for the Dependabot
+#   alert listing only; default gh's own), and
 #   fetch-cef.sh's PERCOLATOR_CEF_INDEX / PERCOLATOR_CEF_VERSION. Needs git, jq (+ curl for CEF, gh for --issues).
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -275,9 +276,10 @@ alert_jq='.[] | [.number, .dependency.package.name, .dependency.package.ecosyste
   .dependency.scope, .dependency.relationship, .security_advisory.severity, .security_advisory.summary,
   .security_vulnerability.vulnerable_version_range, .security_vulnerability.first_patched_version.identifier,
   .html_url] | map(if . == null or . == "" then "unknown" else tostring end) | @tsv'
-if ! alerts="$(gh api --paginate 'repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100' --jq "$alert_jq" \
-  </dev/null)"; then
-  add_error "Dependabot alerts: cannot list them (does the workflow token have access?)"
+# GITHUB_TOKEN can't read alerts (HTTP 403): the workflow passes a read-only token in PERCOLATOR_ALERTS_TOKEN.
+if ! alerts="$(GH_TOKEN="${PERCOLATOR_ALERTS_TOKEN:-${GH_TOKEN:-}}" gh api --paginate \
+  'repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100' --jq "$alert_jq" </dev/null)"; then
+  add_error "Dependabot alerts: cannot list them (CI: is secret DEPENDABOT_ALERTS_TOKEN set and unexpired?)"
 elif ! prs="$(gh pr list --state open --author app/dependabot --limit 200 --json title --jq '.[].title' </dev/null)"; then
   add_error "Dependabot alerts: cannot list the open Dependabot PRs"
 else

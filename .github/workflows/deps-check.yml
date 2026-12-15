@@ -3,7 +3,9 @@
 # (#1406). Policy: docs/internals/ci.md Dependencies.
 # Logic and tests: scripts/deps-check.sh, scripts/browser-host/cef-update-issue.sh, scripts/tests/test-deps-check.sh,
 # scripts/tests/test-cef-check.sh.
-# Fork safety as ci.yml: no secrets beyond the run's own token, actions pinned by SHA, hosted runner only.
+# Fork safety as ci.yml: actions pinned by SHA, hosted runner only. One secret beyond the run's own token,
+# DEPENDABOT_ALERTS_TOKEN (#1406): GITHUB_TOKEN can't read Dependabot alerts (HTTP 403). A fine-grained token, this repo
+# only, "Dependabot alerts: read" only, used for that one call; safe here: schedule/dispatch only, never pull_request.
 name: Dependencies check
 
 on:
@@ -20,7 +22,6 @@ permissions:
   contents: read
   issues: write
   pull-requests: read  # open Dependabot PRs (#1406)
-  security-events: read  # Dependabot alerts (#1406)
 
 concurrency:
   group: deps-check
@@ -52,4 +53,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PERCOLATOR_CEF_PIN: ${{ inputs.cef_pin }}
+          PERCOLATOR_ALERTS_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN }}
         run: scripts/deps-check.sh --issues

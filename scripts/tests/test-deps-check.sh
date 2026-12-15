@@ -205,6 +205,7 @@ case "$1 $2" in
   "api "*)
     [[ "$*" == *dependabot/alerts* ]] || exit 64
     [[ -n "${GH_STUB_FAIL_ALERTS:-}" ]] && exit 1
+    [[ -n "${GH_STUB_ALERTS_TOKEN:-}" && "${GH_TOKEN:-}" != "$GH_STUB_ALERTS_TOKEN" ]] && exit 1
     [[ -f "$GH_STUB/alerts.json" ]] || echo '[]' > "$GH_STUB/alerts.json"
     jq -r "$(arg --jq "$@")" "$GH_STUB/alerts.json" ;;
   "pr list")
@@ -334,8 +335,9 @@ echo '[{"title": "chore(deps): bump ws from 8.18.0 to 8.23.0 in /website"},
   {"title": "chore(deps): bump lodash from 4.17.20 to 4.17.21"}]' > "$GH_STUB/prs.json"
 echo '[{"number": 3, "title": "Fix Dependabot alert #2: old-pkg"}, {"number": 4, "title": "Fix Dependabot alerts in general"}]' \
   > "$GH_STUB/open.json"
-PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > "$work/out" 2>&1
-check "alerts: exit 0" '[[ $? -eq 0 ]]'
+GH_TOKEN=run-token PERCOLATOR_ALERTS_TOKEN=alerts-token GH_STUB_ALERTS_TOKEN=alerts-token \
+  PERCOLATOR_DEPS_ROOT="$root2" PERCOLATOR_CEF_VERSION="$work/VERSION-current" "$deps" --issues > "$work/out" 2>&1
+check "alerts: exit 0, listed with PERCOLATOR_ALERTS_TOKEN" '[[ $? -eq 0 ]]'
 alert4=$(number "Fix Dependabot alert #4: css-what")
 check "alerts: issue for an alert with no PR" '[[ -n "$alert4" ]]'
 check "alerts: none when a Dependabot PR names the package" '[[ -z "$(number "Fix Dependabot alert #5: ws")" ]]'

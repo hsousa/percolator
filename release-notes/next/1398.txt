@@ -1,0 +1,1 @@
+FIXED: A usage limit shows a single Limit reset line once it clears. (#1398)

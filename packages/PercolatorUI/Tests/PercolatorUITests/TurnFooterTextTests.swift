@@ -112,6 +112,31 @@ import Testing
         #expect(Self.footers(items, AgentActivity(limit: AgentLimit(kind: .session, resetsAt: Self.now))) == ["Limit reset"])
     }
 
+    /// #1398: a woken turn (a background task finished) that ran into the same limit adds no second "Limit reset".
+    @Test func aRunOfLimitedTurnsShowsOneLimitReset() {
+        let notice = ConversationItem.notice(AgentNotice(level: .info, text: "Background command finished"))
+        let items: [ConversationItem] = [
+            .user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), .turnResult(Self.limited("x")),
+            notice, .turnResult(Self.limited("x")), notice, .turnResult(Self.limited("x")),
+        ]
+        #expect(Self.footers(items, AgentActivity()) == ["Limit reset"])
+        let limit = AgentLimit(kind: .session, resetsAt: Self.now.addingTimeInterval(600))
+        #expect(Self.footers(items, AgentActivity(limit: limit)) == [])
+        // A prompt between two limits: each is its own wait.
+        let prompted = items + [.user(UserMessage(id: "u2", text: "two", parentToolUseID: nil)), .turnResult(Self.limited("x"))]
+        #expect(Self.footers(prompted, AgentActivity()) == ["Limit reset", "Limit reset"])
+        #expect(Self.footers(prompted, AgentActivity(limit: limit)) == ["Limit reset"])
+        // A turn that ended otherwise between them breaks the run.
+        let broken = items + [Self.failed("Overloaded"), .turnResult(Self.limited("x"))]
+        #expect(Self.footers(broken, AgentActivity()) == ["Limit reset", "Overloaded", "Limit reset"])
+        // Another limit (its text names another reset) is its own wait, as is one after the process exited.
+        let another = items + [notice, .turnResult(Self.limited("resets 6pm"))]
+        #expect(Self.footers(another, AgentActivity()) == ["Limit reset", "Limit reset"])
+        #expect(Self.footers(another, AgentActivity(limit: limit)) == ["Limit reset"])
+        let exited = items + [.processExit(ProcessExit(status: 1, signaled: false, message: nil)), .turnResult(Self.limited("x"))]
+        #expect(Self.footers(exited, AgentActivity()) == ["Limit reset", "Limit reset"])
+    }
+
     // MARK: The provider's own limit reply (#1079)
 
     static func reply(_ text: String, id: String = "a1") -> ConversationItem {

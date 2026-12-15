@@ -295,7 +295,31 @@ public enum TranscriptBuilder {
             if offset <= last { break }
             if case .user(let message) = items[offset], message.parentToolUseID == nil { return nil }
         }
-        return last
+        // A run of limited turns is one limit (#1398): the banner speaks for its first result, the rest have no footer.
+        var first = last
+        while result.hitLimit == true, let earlier = previousLimitResult(before: first, in: items) { first = earlier }
+        return first
+    }
+
+    /// The hit-limit result just before the hit-limit result at `offset` in the same run (#1398): the same limit (equal,
+    /// non-empty result text: Claude's names the reset, so another limit reads differently; compared, never parsed), with
+    /// no top-level prompt, process exit or other turn result between them. A woken turn (a background task's
+    /// notification) that ran into the same limit makes one; its result gets no footer, so the run shows one "Limit
+    /// reset". Looks back only, within the loaded items (a prepended page is a full build).
+    static func previousLimitResult(before offset: Int, in items: [ConversationItem]) -> Int? {
+        guard case .turnResult(let later) = items[offset] else { return nil }
+        let key = errorTextKey(later.text ?? "")
+        guard !key.isEmpty else { return nil }
+        for index in stride(from: offset - 1, through: 0, by: -1) {
+            switch items[index] {
+            case .user(let message) where message.parentToolUseID == nil: return nil
+            case .processExit: return nil
+            case .turnResult(let result):
+                return result.hitLimit == true && errorTextKey(result.text ?? "") == key ? index : nil
+            default: continue
+            }
+        }
+        return nil
     }
 
     /// Whether the top-level reply at `offset` ends on the error text of the turn it ends (a usage limit #1079, a
@@ -385,7 +409,8 @@ public enum TranscriptBuilder {
                     }
                 }
             case .turnResult(let result):
-                if context.limitTurn != offset, TurnFooterText.isShown(result) {
+                let repeatsLimit = result.hitLimit == true && previousLimitResult(before: offset, in: context.items) != nil
+                if context.limitTurn != offset, !repeatsLimit, TurnFooterText.isShown(result) {
                     rows.append(.turn(id: "item-\(context.base + offset)", result, at: lastReplyTime(before: offset, context)))
                 }
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))

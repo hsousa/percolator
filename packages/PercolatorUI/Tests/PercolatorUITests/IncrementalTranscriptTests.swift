@@ -171,6 +171,10 @@ import Testing
         step(Self.start("m4b"), Self.final("m4b", [.text("You’ve hit your limit")]))
         step(.turnCompleted(TurnResult(isError: true, subtype: "error", text: "You've hit your limit", durationMs: 10, costUSD: nil, hitLimit: true)),
              activity: AgentActivity(limit: AgentLimit(kind: .session)))
+        // #1398: a woken turn hitting the same limit adds no footer, now or once it clears.
+        step(.notice(AgentNotice(level: .info, text: "task done")),
+             .turnCompleted(TurnResult(isError: true, subtype: "error", text: "You've hit your limit", durationMs: 5, costUSD: nil, hitLimit: true)),
+             activity: AgentActivity(limit: AgentLimit(kind: .session)))
         // Cleared: "Limit reset" replaces no footer.
         step(activity: AgentActivity())
         step(activity: AgentActivity(limit: AgentLimit(kind: .session)))

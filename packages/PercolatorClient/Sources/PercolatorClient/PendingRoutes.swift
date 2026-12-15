@@ -2,7 +2,7 @@ import Observation
 import PercolatorProtocol
 
 /// What the app was asked to show before a window could: a host and session (a notification click, a session link)
-/// and an opened invitation link for Add Host. App-wide, not per window: the first window able to take each wins
+/// a remote link (#1411) and an opened invitation link for Add Host. App-wide, not per window: the first window able to take each wins
 /// (one-shot). An invitation carries a bearer token, so it is dropped after `invitationLifetime` if nothing took it;
 /// it never connects by itself.
 @MainActor @Observable
@@ -21,9 +21,11 @@ public final class PendingRoutes {
 
     public init(
         clock: any Clock<Duration> = ContinuousClock(), invitationLifetime: Duration = .seconds(60),
-        selectionLifetime: Duration = .seconds(30)
+        selectionLifetime: Duration = .seconds(30), remoteWait: Duration = .seconds(10), remoteLifetime: Duration = .seconds(30)
     ) {
         self.clock = clock
+        self.remoteWait = remoteWait
+        self.remoteLifetime = max(remoteLifetime, remoteWait)
         self.invitationLifetime = invitationLifetime
         self.selectionLifetime = selectionLifetime
     }
@@ -94,6 +96,45 @@ public final class PendingRoutes {
         defer { hostSelection = nil }
         guard let hostSelection, isKnown(hostSelection) else { return nil }
         return hostSelection
+    }
+
+    /// A remote link to resolve (#1411, `<scheme>://open?remote=`). A later one replaces it.
+    public private(set) var remote: RemoteKey?
+    /// The hosts had `remoteWait` to settle: the remote resolves over whichever connected by then.
+    public private(set) var remoteWaitOver = false
+    /// How long a remote link waits for every host to connect or fail before it resolves over those that did (a link
+    /// opened at launch would otherwise always find nothing).
+    public let remoteWait: Duration
+    /// A remote link no window took by then (none active, a sheet up) is dropped: it never pops up out of nowhere later.
+    public let remoteLifetime: Duration
+    @ObservationIgnored private var remoteWaitTask: Task<Void, Never>?
+
+    public func requestRemote(_ key: RemoteKey) {
+        remote = key
+        remoteWaitOver = false
+        remoteWaitTask?.cancel()
+        let wait = remoteWait, rest = remoteLifetime - remoteWait
+        let clock = clock
+        remoteWaitTask = Task { [weak self] in
+            do { try await clock.sleep(for: wait) } catch { return }
+            guard let self, remote == key else { return }
+            remoteWaitOver = true
+            do { try await clock.sleep(for: rest) } catch { return }
+            guard remote == key else { return }
+            remote = nil
+            remoteWaitOver = false
+        }
+    }
+
+    /// One-shot: the remote once every host settled (`hostsSettled`: none still on its first connect) or `remoteWait`
+    /// ran out; nil (kept) before.
+    public func takeRemote(hostsSettled: Bool) -> RemoteKey? {
+        guard let remote, hostsSettled || remoteWaitOver else { return nil }
+        self.remote = nil
+        remoteWaitOver = false
+        remoteWaitTask?.cancel()
+        remoteWaitTask = nil
+        return remote
     }
 
     /// Holds `text` until a window (or Add Host in Settings) takes it, or its lifetime ends; a newer link replaces it

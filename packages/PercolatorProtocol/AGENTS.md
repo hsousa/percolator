@@ -22,7 +22,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 
 ## THE-rule types (one home each, never re-implement)
 
-`DeviceName` (every name/title from elsewhere; `isClean` for refusing validators), `ImageResizer`, `PushAwayRules`, `AutoCompactRules`, `AgentSettings.isDangerous(mode:for:)`, `TextOT` (daemon + clients), `SlashCommandUse.recorded/score(at:)`, `BrowserFavicon.isValid`, `DiffCommit.isValidSHA`, `Session.firstPendingRequest`/`activeLimit(at:)`.
+`DeviceName` (every name/title from elsewhere; `isClean` for refusing validators), `ImageResizer`, `PushAwayRules`, `AutoCompactRules`, `AgentSettings.isDangerous(mode:for:)`, `TextOT` (daemon + clients), `SlashCommandUse.recorded/score(at:)`, `BrowserFavicon.isValid`, `DiffCommit.isValidSHA`, `Session.firstPendingRequest`/`activeLimit(at:)`, `RemoteKey` (remote normalisation) + `ProjectResolver` (remote -> projects, #1411).
 
 ## Invariants by area (full notes: `docs/internals/protocol.md` Feature wire notes; read before changing the feature)
 

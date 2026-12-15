@@ -137,8 +137,13 @@ struct ShellView: View {
         }
         // The window's width (#1263): the split's 900 pt threshold names window widths (Duo, iPad landscape).
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width.window = $0 }
-        // A `percolator(-dev)://pair` link opened from elsewhere: the pairing sheet confirms it (never pairs by itself).
+        // A remote link (#1411) waits for the hosts; a `percolator(-dev)://pair` link (anything else) goes to the pairing
+        // sheet, which confirms it (never pairs by itself).
         .onOpenURL { url in
+            if case .openRemote(let key) = AppURLRoute.parse(url, localHost: nil, scheme: flavor.urlScheme) {
+                app.routes.requestRemote(key)
+                return
+            }
             showPairing()
             pairing?.open(url: url.absoluteString)
         }
@@ -198,12 +203,17 @@ struct ShellView: View {
         let selection: HostSession?
         let readiness: PendingRoutes.Readiness?
         let host: HostRef?
+        let remote: RemoteKey?
+        let remoteReady: Bool
+        /// Pairing holds a remote link: closing it takes the link.
+        let pairing: Bool
         let active: Bool
     }
 
     private var routeKey: RouteKey {
         RouteKey(
             selection: app.routes.selection, readiness: app.routes.selection.map(readiness), host: app.routes.hostSelection,
+            remote: app.routes.remote, remoteReady: app.routes.remoteWaitOver || hosts.hostsSettled, pairing: pairing != nil,
             active: scenePhase == .active)
     }
 
@@ -224,6 +234,36 @@ struct ShellView: View {
         if let host = app.routes.takeHost(isKnown: { ref in hosts.hosts.contains { $0.ref == ref } }) {
             scene.selectHost(host)
         }
+        // Pairing keeps the screen: the link waits for it.
+        if pairing == nil, let key = app.routes.takeRemote(hostsSettled: hosts.hostsSettled) { openRemote(key) }
+    }
+
+    /// A remote link (#1411) over every connected host: one project is shown; several open the picker; none opens Add
+    /// Project (with a host choice first when several hosts could add it). No connected host: the alert.
+    private func openRemote(_ key: RemoteKey) {
+        let actions = IOSPaletteActions(shell: paletteShell)
+        let name: (HostRef) -> String = { ref in hosts.connection(for: ref)?.name ?? ref.rawValue }
+        let show: @MainActor @Sendable (RemoteMatch) -> Void = { match in
+            palette?.model.close()
+            scene.selectHost(match.host)
+            scene.selectedProject = match.project.id
+        }
+        let page: PalettePage?
+        switch GitRemoteRoute.resolve(key, hosts: hosts.remoteRouteHosts) {
+        case .one(let match):
+            show(match)
+            return
+        case .several(let matches):
+            page = RemoteRoutePages.picker(key, matches: matches, hostName: name, open: show)
+        case .none(let refs) where refs.count == 1:
+            page = actions.addProject(on: refs[0])
+        case .none(let refs) where refs.isEmpty:
+            actionError = String(localized: "No connected host to open \(key.description) on.")
+            return
+        case .none(let refs):
+            page = RemoteRoutePages.hostChoice(key, hosts: refs, hostName: name) { actions.addProject(on: $0) }
+        }
+        if let page { openPalette(on: page) }
     }
 
     private var columns: Binding<NavigationSplitViewVisibility> {

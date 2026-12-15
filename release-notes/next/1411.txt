@@ -1,0 +1,1 @@
+NEW: A percolator://open?remote= link (owner/repo, a remote URL or a GitHub issue or pull request page) opens the project that holds that repository, asks which one when several do, and offers Add Project when none does. (#1411)

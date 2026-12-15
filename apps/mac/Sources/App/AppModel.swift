@@ -490,6 +490,9 @@ final class AppModel {
             bringAppForward()
         case .slotJob(let job):
             openSlotJob(SlotJobWindowID(host: .local, jobID: job))
+        case .openRemote(let key):
+            routes.requestRemote(key)
+            bringAppForward()
         case .addHost(let text):
             routes.offerInvitation(text)
         case .ignored:
@@ -525,6 +528,14 @@ final class AppModel {
 
     /// One-shot: the first active window (or Add Host in Settings) to take it shows the link.
     func takePendingInvitation() -> String? { routes.takeInvitation() }
+
+    /// A remote link waiting to resolve (#1411) and whether it may now: every host settled, or the wait ran out.
+    var pendingRemote: PendingRemote? {
+        routes.remote.map { PendingRemote(key: $0, ready: routes.remoteWaitOver || hosts.hostsSettled) }
+    }
+
+    /// One-shot: the remote once it may resolve (`PendingRoutes.takeRemote`).
+    func takePendingRemote() -> RemoteKey? { routes.takeRemote(hostsSettled: hosts.hostsSettled) }
 
     /// Re-runs `reconcileScopes()` whenever the remotes or one of their stores change, for the app's lifetime.
     private func followHosts() {
@@ -915,4 +926,10 @@ final class AppModel {
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable, CaseIterable {
     case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, simulators, sessionNaming
+}
+
+/// A remote link waiting in `AppModel.routes` (#1411) and whether a window may resolve it now.
+struct PendingRemote: Equatable {
+    let key: RemoteKey
+    let ready: Bool
 }

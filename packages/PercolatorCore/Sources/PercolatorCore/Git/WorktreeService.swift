@@ -1,4 +1,5 @@
 import Foundation
+import PercolatorProtocol
 
 public struct WorktreeInfo: Sendable, Equatable {
     public var path: String
@@ -38,6 +39,43 @@ public struct WorktreeService: Sendable {
     public func isRepository(_ directory: URL) async -> Bool {
         let output = try? await read(["rev-parse", "--is-inside-work-tree"], in: directory)
         return output?.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+    }
+
+    /// Every `remote.<name>.url` of the repository (#1411), in config order (a remote with several URLs lists each), within
+    /// `GitRemote`'s limits: out-of-bounds entries dropped, at most `GitRemote.maxPerProject`. None configured: `[]`.
+    func remotes(repository: URL) async throws -> [GitRemote] {
+        let output: String
+        do {
+            output = try await read(["config", "-z", "--get-regexp", #"^(remote\..*\.url|url\..*\.insteadof)$"#], in: repository)
+        } catch let error as GitError where error.status == 1 {
+            return []
+        }
+        // `-z`: each entry is `key\nvalue\0`; a key is `remote.<name>.url` (the name may hold dots) or
+        // `url.<base>.insteadof` (git lowercases the section and variable, never the name or base).
+        var urls: [(name: String, url: String)] = []
+        var rewrites: [(prefix: String, base: String)] = []
+        for entry in output.split(separator: "\0") {
+            guard let newline = entry.firstIndex(of: "\n") else { continue }
+            let key = entry[..<newline], value = String(entry[entry.index(after: newline)...])
+            if key.hasPrefix("remote."), key.hasSuffix(".url") {
+                urls.append((String(key.dropFirst("remote.".count).dropLast(".url".count)), value))
+            } else if key.hasPrefix("url."), key.hasSuffix(".insteadof"), !value.isEmpty {
+                rewrites.append((value, String(key.dropFirst("url.".count).dropLast(".insteadof".count))))
+            }
+        }
+        let remotes = urls.compactMap { name, url -> GitRemote? in
+            let url = GitRemote.withoutCredentials(Self.rewritten(url, by: rewrites))
+            return GitRemote.isAcceptable(name: name, url: url) ? GitRemote(name: name, url: url) : nil
+        }
+        return Array(remotes.prefix(GitRemote.maxPerProject))
+    }
+
+    /// `url` as git dials it: the longest matching `url.<base>.insteadOf` prefix replaced by its base.
+    static func rewritten(_ url: String, by rewrites: [(prefix: String, base: String)]) -> String {
+        guard let rule = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) else {
+            return url
+        }
+        return rule.base + url.dropFirst(rule.prefix.count)
     }
 
     public func repositoryRoot(_ directory: URL) async throws -> URL {

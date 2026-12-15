@@ -3,7 +3,7 @@ import os
 import PercolatorProtocol
 import Synchronization
 
-/// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`) and the resolved icon image
+/// Watches the two repo config files (`.percolator.json`, `.percolator.local.json`), `.git/config` (remotes, #1411) and the resolved icon image
 /// (`IconWatchPaths`) of every git project: one FSEvents stream per project root, filtered to those paths, debounced (each event restarts the window). `onChange` runs once
 /// per quiet window; it refreshes the project's settings (a no-op for the daemon's own writes). A non-git project is watched only for its `.git` appearing (`SessionManager.adoptGitIfNeeded`). A stream FSEvents refuses is logged and dropped: no polling fallback, settings still
 /// refresh on start and on requests.
@@ -46,7 +46,7 @@ actor ProjectConfigWatcher {
             isRelevant: {
                 // A non-git project only waits for its `.git` to appear (it then becomes a git project).
                 guard isGit else { return Self.isGitMarker($0, root: root) }
-                return Self.isConfigFile($0, root: root) || iconPaths.matches(id, eventPath: $0)
+                return Self.isConfigFile($0, root: root) || Self.isRemoteConfig($0, root: root) || iconPaths.matches(id, eventPath: $0)
             }, onChange: { debouncer.poke() })
         guard handle.isWatching else {
             handle.stop()
@@ -76,6 +76,15 @@ actor ProjectConfigWatcher {
         let url = URL(fileURLWithPath: path)
         guard url.lastPathComponent == ".git" else { return false }
         let parent = url.deletingLastPathComponent()
+        return parent.path == root || parent.canonicalized.path == root
+    }
+
+    /// True for `<root>/.git/config` (the repository's remotes, #1411).
+    static func isRemoteConfig(_ path: String, root: String) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        let gitDirectory = url.deletingLastPathComponent()
+        guard url.lastPathComponent == "config", gitDirectory.lastPathComponent == ".git" else { return false }
+        let parent = gitDirectory.deletingLastPathComponent()
         return parent.path == root || parent.canonicalized.path == root
     }
 

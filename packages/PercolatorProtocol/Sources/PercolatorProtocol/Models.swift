@@ -52,6 +52,10 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
     /// default (agents: VM only; the person's terminals: whatever the checkout's `.percolator.json` says). Host-local, set
     /// by `project.setUITestsScreen`. Malformed decodes nil. Added in 154 (#1011).
     public var uiTestsScreen: Bool?
+    /// The repository's remotes as git reads them (#1411), matched by `ProjectResolver`. Live: on the wire, never in the
+    /// project row; nil for a non-git project or before the daemon read them. Lossy: bad entries dropped, at most
+    /// `GitRemote.maxPerProject`; malformed decodes nil. Added in 201.
+    public var remotes: [GitRemote]?
 
     public init(
         id: ProjectID, name: String, path: String, isGitRepository: Bool, trustedConfigHash: String? = nil, tint: String? = nil,
@@ -59,7 +63,8 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         slashCommands: [ProviderID: [String]]? = nil, defaultProvider: ProviderID? = nil,
         settings: ProjectSettings? = nil, userSettings: ProjectUserSettings? = nil, createdAt: Date? = nil,
         trustedLocalHash: String? = nil, worktreePool: WorktreePoolCounts? = nil, xcode: String? = nil,
-        planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil
+        planApproval: PlanApproval? = nil, uiTestsScreen: Bool? = nil, trustedClaudeFiles: [TrustItem]? = nil,
+        remotes: [GitRemote]? = nil
     ) {
         self.id = id
         self.name = name
@@ -80,12 +85,13 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         self.planApproval = planApproval
         self.uiTestsScreen = uiTestsScreen
         self.trustedClaudeFiles = trustedClaudeFiles
+        self.remotes = remotes
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, path, isGitRepository, trustedConfigHash, tint, defaultAccountID, agentDefaults, slashCommands
         case defaultProvider, settings, userSettings, createdAt, trustedLocalHash, worktreePool, xcode, planApproval, uiTestsScreen
-        case trustedClaudeFiles
+        case trustedClaudeFiles, remotes
     }
 
     /// Tolerant of every optional field missing; a `slashCommands` array (a project stored before 39) is Claude's.
@@ -116,6 +122,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         uiTestsScreen = (try? container.decodeIfPresent(Bool.self, forKey: .uiTestsScreen)) ?? nil
         // Malformed reads nil: never approved (the safe reading).
         trustedClaudeFiles = (try? container.decodeIfPresent([TrustItem].self, forKey: .trustedClaudeFiles)) ?? nil
+        remotes = container.decodeLossyList(GitRemote.self, forKey: .remotes, limit: GitRemote.maxPerProject)
     }
 
     /// Omits the legacy `tint`/`agentDefaults` (never on the wire since 44, #248), `trustedLocalHash` (#517) and
@@ -145,6 +152,7 @@ public struct Project: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(uiTestsScreen, forKey: .uiTestsScreen)
         if encoder.userInfo[.persistsLegacyProjectSettings] as? Bool != true {
             try container.encodeIfPresent(worktreePool, forKey: .worktreePool)
+            try container.encodeIfPresent(remotes, forKey: .remotes)
         }
     }
 

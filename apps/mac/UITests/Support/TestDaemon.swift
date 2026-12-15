@@ -567,10 +567,11 @@ final class TestDaemon: @unchecked Sendable {
     /// `sessions[0]`, whatever `names[0]` says; `project.add` makes none, #893); the rest of `names` are new worktrees.
     /// `project` is read back after the sessions are made, so it is current. `committedConfig` is written to a committed
     /// `.percolator.json` first. `committedFiles` (repo-relative path → text) go into the same first commit: a root
-    /// session's diff counts commits made after it started, so files meant as unchanged must be committed here.
+    /// session's diff counts commits made after it started, so files meant as unchanged must be committed here. `remotes`
+    /// (name → URL) are added before the project, so it carries them (#1411).
     func seed(
         projectName: String = "demo", parent: String = "repos", sessions names: [String] = ["main"], committedConfig: String? = nil,
-        committedFiles: [String: String] = [:]
+        committedFiles: [String: String] = [:], remotes: KeyValuePairs<String, String> = [:]
     ) async throws -> Seed {
         let repo = home.appending(path: "\(parent)/\(projectName)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
@@ -589,6 +590,7 @@ final class TestDaemon: @unchecked Sendable {
         }
         try git(["add"] + files, in: repo)
         try git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "initial"], in: repo)
+        for (name, url) in remotes { try git(["remote", "add", name, url], in: repo) }
 
         let (added, rootID, worktrees) = try await withConnection { client, _ in
             guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: repo.path))) else {

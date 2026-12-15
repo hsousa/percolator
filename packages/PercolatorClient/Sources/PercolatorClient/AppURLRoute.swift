@@ -3,7 +3,8 @@ import PercolatorProtocol
 
 /// What a URL opened with the app asks for (#110): a session of this device's local host
 /// (`<scheme>://session?id=<host:local>`, the Mac menu bar helper's rows), a job window of its build queue
-/// (`<scheme>://slot-job?id=<pool>:<seq>`, #707), or anything else, which goes to Add Host (it
+/// (`<scheme>://slot-job?id=<pool>:<seq>`, #707), the project of a git remote (`<scheme>://open?remote=<remote>`, #1411),
+/// or anything else, which goes to Add Host (it
 /// shows a pairing link, or why the link can't be used). Pure. `scheme` is the app's own (`PairingLink.debugScheme` or
 /// `.releaseScheme`, chosen by the app's configuration).
 public enum AppURLRoute: Equatable, Sendable {
@@ -13,6 +14,9 @@ public enum AppURLRoute: Equatable, Sendable {
     /// A local session and one of its simulator tabs, by device (`<scheme>://session?id=…&simulator=<udid>`, the
     /// helper's Show in Session). Only ever selects a tab the session already has.
     case simulator(SessionID, udid: String)
+    /// The project(s) holding a git remote (`<scheme>://open?remote=<remote>`, #1411): a `host/owner/repo`, an `owner/repo`
+    /// (github.com), a remote URL or a repository web page, read by `RemoteKey`. Resolved by `GitRemoteRoute`.
+    case openRemote(RemoteKey)
     case addHost(String)
     case ignored
 
@@ -34,6 +38,15 @@ public enum AppURLRoute: Equatable, Sendable {
         return components.url!
     }
 
+    public static func openRemoteURL(_ remote: String, scheme: String) -> URL {
+        var components = URLComponents()
+        components.scheme = scheme
+        components.host = "open"
+        components.queryItems = [URLQueryItem(name: "remote", value: remote)]
+        // Every part is set; the value is percent-encoded: a URL always results.
+        return components.url!
+    }
+
     public static func slotJobURL(_ jobID: String, scheme: String) -> URL {
         var components = URLComponents()
         components.scheme = scheme
@@ -51,6 +64,11 @@ public enum AppURLRoute: Equatable, Sendable {
             guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
                   items[0].name == "id", let value = items[0].value, isJobID(value) else { return .ignored }
             return .slotJob(value)
+        }
+        if components.host?.lowercased() == "open" {
+            guard components.scheme?.lowercased() == scheme, let items = components.queryItems, items.count == 1,
+                  items[0].name == "remote", let value = items[0].value, let key = RemoteKey(parsing: value) else { return .ignored }
+            return .openRemote(key)
         }
         guard components.host?.lowercased() == "session" else { return .addHost(url.absoluteString) }
         guard components.scheme?.lowercased() == scheme, let items = components.queryItems, (1...2).contains(items.count),

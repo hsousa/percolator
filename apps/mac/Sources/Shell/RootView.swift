@@ -434,6 +434,7 @@ private struct SceneSideEffects: View {
                 consumePendingHostSelection()
                 consumeAddHostRequest()
                 consumePendingInvitation()
+                consumePendingRemote()
                 consumeProviderLoss()
             }
             .onChange(of: scene.selectedHost, initial: true) { _, selected in
@@ -443,8 +444,10 @@ private struct SceneSideEffects: View {
             .onChange(of: app.pendingHostSelection, initial: true) { consumePendingHostSelection() }
             .onChange(of: app.addHostRequest, initial: true) { consumeAddHostRequest() }
             .onChange(of: app.pendingInvitation, initial: true) { consumePendingInvitation() }
+            .onChange(of: app.pendingRemote, initial: true) { consumePendingRemote() }
             .onChange(of: scene.hasOtherPresentation) {
                 consumePendingInvitation()
+                consumePendingRemote()
                 consumeProviderLoss()
             }
             .onChange(of: app.providerLosses, initial: true) { consumeProviderLoss() }
@@ -560,6 +563,12 @@ private struct SceneSideEffects: View {
         if let simulator, let store = app.scope(for: target.host)?.store {
             scene.showSimulatorTab(on: simulator, session: target.session, in: store)
         }
+    }
+
+    /// A remote link (#1411): the active window with no sheet up resolves it once the hosts settled, on its palette.
+    private func consumePendingRemote() {
+        guard appearsActive, !scene.hasOtherPresentation, app.pendingRemote?.ready == true, let key = app.takePendingRemote() else { return }
+        PaletteLauncher.openRemote(key, app: app, scene: scene, window: nil)
     }
 
     /// A person approval notification's host (#492): the active window shows it, then presents its approval.

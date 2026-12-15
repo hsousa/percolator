@@ -181,6 +181,7 @@ extension SessionManager {
         for project in await store.projects {
             await adoptGitIfNeeded(project.id)
             await projectSettings.refresh(project.id)
+            await refreshRemotes(project.id)
         }
     }
 
@@ -207,6 +208,7 @@ extension SessionManager {
         await configWatcher?.unwatch(id)
         await configWatcher?.watch(adopted)
         await projectSettings.refresh(id)
+        await refreshRemotes(id)
     }
 
     func stopConfigWatcher() async {
@@ -220,6 +222,8 @@ extension SessionManager {
     func configFilesChanged(_ id: ProjectID) async {
         guard !shuttingDown, await store.project(id) != nil else { return }
         await adoptGitIfNeeded(id)
+        // `.git/config` (remotes) reports here too; reading them is one cheap git call.
+        await refreshRemotes(id)
         let sessions = await store.sessions(in: id)
         let result = await projectSettings.refreshReportingPrevious(id)
         // Not in `Project.settings`: compared on its own (#1322). Off this path: it runs xcslot per private simulator, and

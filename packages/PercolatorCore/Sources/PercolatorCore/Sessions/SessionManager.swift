@@ -108,6 +108,12 @@ public actor SessionManager {
     var beforeWorktreeAdd: (@Sendable (URL) async -> Void)?
     /// Projects being removed (`removeProject`): creates there are refused `notFound`, as is a second removal.
     var removingProjects: Set<ProjectID> = []
+    /// The latest remotes read started per project (`refreshRemotes`): an older read finishing later never applies.
+    var remoteReads: [ProjectID: Int] = [:]
+    /// Numbers every remotes read (never reused, so a cleared entry can't match an older read).
+    var remoteReadCount = 0
+    /// Test seam: runs after a remotes read, before it applies.
+    var afterRemotesRead: (@Sendable (ProjectID) async -> Void)?
     /// Creates in flight per project, from their project lookup to their end (`beginProjectCreate`): a removal waits them out.
     var projectCreates: [ProjectID: Int] = [:]
     var projectCreateWaiters: [ProjectID: [CheckedContinuation<Void, Never>]] = [:]
@@ -246,15 +252,17 @@ public actor SessionManager {
         let caseInsensitive = caseInsensitiveOverride ?? root.isOnCaseInsensitiveVolume
         let key = await store.projects.first { URL.pathsMatch($0.path, root.path, caseInsensitive: caseInsensitive) }?.path ?? root.path
         // Computed up front (one read, which also counts as the project's first refresh), so the first upsert of a new
-        // project already carries its settings.
-        let prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now())
+        // project already carries its settings (and its remotes, #1411: read after the watch starts, below).
+        var prototype = Project(id: ProjectID(host: hostID), name: root.lastPathComponent, path: root.path, isGitRepository: isGit, createdAt: now())
         // Watched before the read (as at daemon start), so an edit in between triggers a refresh instead of being missed.
         await configWatcher?.watch(prototype)
         let settings = await projectSettings.computeForNewProject(prototype)
+        if isGit { prototype.remotes = await readRemotes(of: root) }
         let project: Project
+        let made = prototype
         do {
             project = try await store.addProject(at: key) {
-                var project = prototype
+                var project = made
                 project.settings = settings
                 return project
             }
@@ -269,6 +277,7 @@ public actor SessionManager {
             await configWatcher?.watch(project)
             await projectSettings.forget(prototype.id)
             await projectSettings.refresh(project.id)
+            await refreshRemotes(project.id)
         }
         // The stored project of this folder is being removed: handing it back would hand back a project about to vanish.
         let beingRemoved = ProtocolError(code: .sessionBusy, message: "\(project.name) is being removed; add it again once it's gone")
@@ -512,6 +521,7 @@ public actor SessionManager {
 
     func setBeforeForkInsertForTesting(_ hook: (@Sendable () async -> Void)?) { beforeForkInsert = hook }
     func setBeforeWorktreeAddForTesting(_ hook: (@Sendable (URL) async -> Void)?) { beforeWorktreeAdd = hook }
+    func setAfterRemotesReadForTesting(_ hook: (@Sendable (ProjectID) async -> Void)?) { afterRemotesRead = hook }
 
     /// Waits for the project's create slot (FIFO-ish; a waiter re-checks once woken). Pair with `endCreate(in:)` in a `defer`.
     func beginCreate(in project: ProjectID) async {

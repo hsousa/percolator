@@ -572,6 +572,18 @@ public actor StateStore {
         return true
     }
 
+    /// Sets the project's live remotes (#1411) in memory and publishes the project when they changed (true). Never
+    /// writes the row (`Project.encode` leaves them out). Unknown project: false.
+    @discardableResult
+    public func setRemotes(_ id: ProjectID, _ remotes: [GitRemote]?) -> Bool {
+        guard var project = projectsByID[id], project.remotes != remotes else { return false }
+        let current = project
+        project.remotes = remotes
+        projectsByID[id] = project
+        publishProject(project, was: current)
+        return true
+    }
+
     /// The project already registered at `path`, or the one `make` builds, saved and published.
     /// Check and insert happen in one actor turn, so concurrent adds of a path can't duplicate it.
     @discardableResult
@@ -592,9 +604,10 @@ public actor StateStore {
         guard let current = projectsByID[id] else { throw StateError.unknownProject(id) }
         var updated = current
         mutate(&updated)
-        // Only `setSettings` changes the derived settings, only `setWorktreePool` the live counts.
+        // Only `setSettings` changes the derived settings, only `setWorktreePool` the live counts, only `setRemotes` the remotes.
         updated.settings = current.settings
         updated.worktreePool = current.worktreePool
+        updated.remotes = current.remotes
         guard updated != current else { return current }
         try save(updated)
         publishProject(updated, was: current)
@@ -667,6 +680,7 @@ public actor StateStore {
         mutate(&updated)
         updated.settings = current.settings
         updated.worktreePool = current.worktreePool
+        updated.remotes = current.remotes
         let persisted = updated != current
         if persisted { try save(updated) }
         updated.settings = settings

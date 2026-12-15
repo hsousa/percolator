@@ -97,6 +97,40 @@ import SwiftUI
         return AddProjectPage.make(draft)
     }
 
+    /// A remote link (#1411) over every connected host: one project is shown; several open the picker; none opens Add
+    /// Project (with a host choice first when several hosts could add it). No connected host: the window's alert.
+    static func openRemote(_ key: RemoteKey, app: AppModel, scene: SceneModel, window: NSWindow?) {
+        let name: (HostRef) -> String = { app.scope(for: $0)?.connection.name ?? $0.rawValue }
+        let show: @MainActor @Sendable (RemoteMatch) -> Void = { [weak app, weak scene] match in
+            guard let app, let scene, let store = app.scope(for: match.host)?.store else { return }
+            // Its host first (another host clears the window's transient state), then its page.
+            scene.selectHost(match.host)
+            scene.show(project: match.project, layout: store.sidebar, projects: store.projects)
+        }
+        let addPage: @MainActor @Sendable (HostRef) -> PalettePage? = { [weak app, weak scene] host in
+            guard let app, let scene, let scope = app.scope(for: host) else { return nil }
+            scene.selectHost(host)
+            return addProjectPage(group: nil, host: scope, scene: scene, window: paletteParent(window))
+        }
+        let page: PalettePage?
+        switch GitRemoteRoute.resolve(key, hosts: app.hosts.remoteRouteHosts) {
+        case .one(let match):
+            show(match)
+            return
+        case .several(let matches):
+            page = RemoteRoutePages.picker(key, matches: matches, hostName: name, open: show)
+        case .none(let hosts) where hosts.count == 1:
+            page = addPage(hosts[0])
+        case .none(let hosts) where hosts.isEmpty:
+            scene.errorMessage = String(localized: "No connected host to open \(key.description) on.")
+            return
+        case .none(let hosts):
+            page = RemoteRoutePages.hostChoice(key, hosts: hosts, hostName: name, add: addPage)
+        }
+        guard let page, let window = paletteParent(window) else { return }
+        open(page, app: app, scene: scene, window: window)
+    }
+
     /// A palette over `window` that starts on `page` (one already up closes first).
     private static func open(_ page: PalettePage, app: AppModel, scene: SceneModel, window: NSWindow) {
         let host = app.shownScope(for: scene.selectedHost)

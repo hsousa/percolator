@@ -66,6 +66,8 @@ struct LimitBanner: View {
         .padding(.horizontal, PendingCardStyle.horizontalPadding)
         .padding(.vertical, Spacing.m)
         .background(.statusWaiting.opacity(LimitBannerStyle.tint), in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
+        // Opaque under the card's shape only, so rows don't read through the tint but do around the card (#1397).
+        .background(Color.platformWindowBackground, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
         .overlay(RoundedRectangle(cornerRadius: PendingCardStyle.cornerRadius).strokeBorder(PendingCardStyle.hairline))
         // The card's edges line up with the composer bubble's below it.
         .padding(.horizontal, ComposerMetrics.capsulePadding)

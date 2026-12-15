@@ -346,8 +346,8 @@ public struct AgentSurfaceView: View {
         )
     }
 
-    /// What floats over the transcript's bottom (#1105): the banners (on the window's background: their tints alone
-    /// would let rows read through) above the glass composer.
+    /// What floats over the transcript's bottom (#1105): the banners (each on the window's background: their tints
+    /// alone would let rows read through; the limit card only under its own shape, #1397) above the glass composer.
     private func bottomStack(_ facts: AgentSurfaceFacts) -> some View {
         let limit = LimitBannerModel.bannerLimit(for: activity)
         let problem = onFixModel == nil ? nil : ModelProblemBannerModel.bannerProblem(for: activity)
@@ -357,7 +357,6 @@ public struct AgentSurfaceView: View {
         return VStack(spacing: 0) {
             if !meetsTranscript {
                 banners(limit: limit, problem: problem)
-                    .background(Color.platformWindowBackground)
                     .transition(.opacity)
             }
             Composer(
@@ -399,6 +398,7 @@ public struct AgentSurfaceView: View {
                     models: ProviderChoices(provider: provider).models(catalog: statusBar?.catalog ?? []), onFix: onFixModel
                 )
                 .contentColumn()
+                .background(Color.platformWindowBackground)
                 .transition(.opacity)
             }
             if let startError {
@@ -409,6 +409,7 @@ public struct AgentSurfaceView: View {
                     .agentBlockInset()
                     .padding(.vertical, Spacing.xs)
                     .contentColumn()
+                    .background(Color.platformWindowBackground)
                     .transition(.opacity)
                     .accessibilityIdentifier("composer-start-error")
             }

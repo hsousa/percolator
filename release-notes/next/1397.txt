@@ -1,0 +1,1 @@
+FIXED: The usage limit banner no longer covers the transcript with a white strip. (#1397)

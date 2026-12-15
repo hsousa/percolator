@@ -1,0 +1,96 @@
+import SwiftUI
+
+/// Every size a panel renderer draws with (ADR 0050): `.mac` for pointer, `.touch` for iPhone and iPad. Renderers read
+/// `\.panelGeometry`, never a literal. Spec, per component: `docs/internals/panels.md`.
+public struct PanelGeometry: Equatable, Sendable {
+    /// How a row's own actions show.
+    public enum RowActions: Equatable, Sendable {
+        /// Trailing buttons on hover and on the selected row, plus the context menu.
+        case hover
+        /// Trailing swipe (first action full-swipe unless destructive) plus the context menu.
+        case swipe
+    }
+
+    /// How a board lays out its columns.
+    public enum BoardLayout: Equatable, Sendable {
+        /// Side by side at `boardColumnWidth`, scrolling sideways.
+        case columns
+        /// One column per page, a column picker on top; moving a card is drag or "Move to…".
+        case pages
+    }
+
+    /// How a list row arranges its parts (`rowLayout(width:)`).
+    public enum RowLayout: Equatable, Sendable {
+        /// One line: icon, title/subtitle, badges, accessories, actions.
+        case inline
+        /// Title alone on the first line (a date accessory trailing it), subtitle under it, then badges and the other
+        /// accessories on their own line: a narrow row never squeezes its title.
+        case stacked
+    }
+
+    /// 0 = the row's own height.
+    public var rowMinHeight: CGFloat
+    /// The least row width that keeps a row on one line; narrower rows stack.
+    public var inlineRowMinWidth: CGFloat
+    public var rowHorizontalPadding: CGFloat
+    public var rowVerticalPadding: CGFloat
+    /// A row or card icon's square slot (the symbol centres in it at the body font).
+    public var iconSlot: CGFloat
+    /// Between a row's columns: icon, text, badges, accessories.
+    public var rowSpacing: CGFloat
+    public var badgeHorizontalPadding: CGFloat
+    public var badgeVerticalPadding: CGFloat
+    /// Badges drawn before a "+N" badge takes the rest.
+    public var maxBadges: Int
+    public var rowActions: RowActions
+    public var sectionHeaderTopPadding: CGFloat
+    public var toolbarSpacing: CGFloat
+    public var toolbarPadding: CGFloat
+    public var detailPadding: CGFloat
+    /// Width from which a list shows the selected row's detail beside it rather than pushed (touch) or below (Mac).
+    public var detailSplitMinWidth: CGFloat
+    public var gridTileMinWidth: CGFloat
+    public var gridSpacing: CGFloat
+    public var tileCornerRadius: CGFloat
+    public var boardLayout: BoardLayout
+    public var boardColumnWidth: CGFloat
+    public var boardColumnSpacing: CGFloat
+    public var cardSpacing: CGFloat
+    public var cardPadding: CGFloat
+    public var cardCornerRadius: CGFloat
+    /// A board column's tinted bar above its title.
+    public var columnAccentHeight: CGFloat
+    /// The least width and height of anything tappable (touch: 44 pt).
+    public var minHitTarget: CGFloat
+
+    public static let mac = PanelGeometry(
+        rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s, iconSlot: 20,
+        rowSpacing: Spacing.m, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 3,
+        rowActions: .hover, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, toolbarPadding: Spacing.m,
+        detailPadding: Spacing.xl, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
+        tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
+        cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: 8, columnAccentHeight: 3, minHitTarget: 0
+    )
+
+    public static let touch = PanelGeometry(
+        rowMinHeight: 44, inlineRowMinWidth: 560, rowHorizontalPadding: Spacing.xl, rowVerticalPadding: Spacing.m, iconSlot: 28,
+        rowSpacing: Spacing.l, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 2,
+        rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, toolbarPadding: Spacing.xl,
+        detailPadding: Spacing.xl, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
+        tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 0, boardColumnSpacing: Spacing.l,
+        cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: 12, columnAccentHeight: 3, minHitTarget: 44
+    )
+
+    /// The layout of a row `width` points wide.
+    public func rowLayout(width: CGFloat) -> RowLayout { width >= inlineRowMinWidth ? .inline : .stacked }
+
+    /// The badges a row draws and the count the trailing "+N" badge shows (0 = none).
+    public func visibleBadges(_ count: Int) -> (shown: Int, overflow: Int) {
+        guard count > maxBadges else { return (count, 0) }
+        return (maxBadges - 1, count - maxBadges + 1)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var panelGeometry: PanelGeometry = .mac
+}

@@ -1,0 +1,1 @@
+INTERNAL: Native panels design system: component spec (`docs/internals/panels.md`), the `PanelTint` contrast rule, `PanelGeometry` sizes and the panel gallery fixture renderers will draw. (#1415)

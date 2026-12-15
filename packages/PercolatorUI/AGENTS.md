@@ -64,6 +64,9 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - A11y: `SidebarRowLeaf` always `.ignore` with combined label/id/value/help; controls are siblings. `ProjectTile(accessibilityID:)` value element must be `.isStaticText`. Never `NSCache` for tile images.
 - Organize rules shared = `Sidebar/Organize/` (hosts keep only gestures); read `ui.md` Sidebar organize / Sidebar geometry before changing.
 
+## Panels (`Panels/`, ADR 0050)
+- Colours only via `PanelTint` (tint or `Role`), sizes only via `\.panelGeometry`; a new component or state adds a `PanelGallery.coverage` key + fixture page. Read `docs/internals/panels.md` before changing panel components, the tint rule or the gallery.
+
 ## Palette
 - Logic pure; renderer shared (`Palette/View/`); sizes only from `\.paletteGeometry`, never a host-differing literal; ids `palette-*` in views; host gaps via `PaletteActions.capabilities`. A list's current pick = `isChecked` (trailing check), never a "checkmark" symbol.
 

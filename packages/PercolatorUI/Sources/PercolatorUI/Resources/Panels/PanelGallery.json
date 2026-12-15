@@ -1,0 +1,267 @@
+{
+  "gallery": 1,
+  "pages": [
+    {
+      "id": "toolbar-list",
+      "title": "Toolbar and list",
+      "covers": [
+        "root.badge",
+        "toolbar.segmented", "toolbar.picker", "toolbar.search", "toolbar.button", "toolbar.button.primary",
+        "toolbar.button.disabled", "toolbar.toggle", "toolbar.toggle.on",
+        "list.selection.single", "list.section", "list.section.footer", "list.section.collapsible", "list.section.empty",
+        "list.row.title", "list.row.subtitle", "list.row.long", "list.row.icon.plain", "list.row.icon.tinted",
+        "list.row.badges", "list.row.badges.overflow", "list.row.badge.roles", "list.row.badge.tint",
+        "list.row.accessory.text", "list.row.accessory.date", "list.row.accessory.count", "list.row.accessory.symbol",
+        "list.row.accessory.progress", "list.row.actions", "list.row.action.destructive", "list.row.action.confirm",
+        "list.row.disabled", "list.detail.inline", "list.detail.lazy"
+      ],
+      "tree": {
+        "panelAPI": 1,
+        "badge": { "text": "12", "role": "attention" },
+        "toolbar": [
+          { "kind": "segmented", "id": "scope", "value": "mine",
+            "options": [ { "value": "mine", "title": "Mine" }, { "value": "review", "title": "Review" }, { "value": "all", "title": "All", "symbol": "tray.full" } ] },
+          { "kind": "picker", "id": "sort", "title": "Sort", "value": "updated",
+            "options": [ { "value": "updated", "title": "Recently updated" }, { "value": "created", "title": "Newest" } ] },
+          { "kind": "search", "id": "query", "placeholder": "Filter pull requests", "value": "" },
+          { "kind": "toggle", "id": "drafts", "title": "Drafts", "symbol": "pencil.circle", "value": true },
+          { "kind": "toggle", "id": "bots", "title": "Bots", "symbol": "gearshape.2", "value": false },
+          { "kind": "button", "title": "Refresh", "symbol": "arrow.clockwise", "action": { "verb": "refresh" } },
+          { "kind": "button", "title": "Merge All", "symbol": "arrow.triangle.merge", "disabled": true, "action": { "verb": "callback", "id": "merge-all" } },
+          { "kind": "button", "title": "New Pull Request", "symbol": "plus", "style": "primary", "action": { "verb": "callback", "id": "new" } }
+        ],
+        "body": {
+          "kind": "list",
+          "selection": "single",
+          "sections": [
+            {
+              "id": "attention", "title": "Needs your review", "footer": "Oldest first.",
+              "rows": [
+                {
+                  "id": "pr-1412", "title": "Panels: view tree wire types", "subtitle": "#1412 · opened 2 days ago by hsousa",
+                  "icon": { "symbol": "arrow.triangle.pull", "tint": "#2F9E44" },
+                  "badges": [ { "text": "Ready", "role": "success" }, { "text": "panels", "tint": "#7048E8" } ],
+                  "accessories": [ { "kind": "date", "value": "2026-12-14T09:30:00.000Z" }, { "kind": "count", "value": 3, "symbol": "bubble.left" } ],
+                  "actions": [
+                    { "title": "Open", "symbol": "safari", "action": { "verb": "open.url", "url": "https://example.com/pull/1412" } },
+                    { "title": "Check Out", "symbol": "arrow.down.circle", "action": { "verb": "session.create", "remote": "https://example.com/repo.git", "branch": "panels-wire" } }
+                  ],
+                  "detail": {
+                    "kind": "detail", "title": "Panels: view tree wire types",
+                    "fields": [ { "label": "Author", "value": "hsousa" }, { "label": "Checks", "value": "4 passed", "role": "success" } ],
+                    "text": "Adds the typed view tree to PercolatorProtocol.",
+                    "actions": [ { "title": "Approve", "symbol": "checkmark", "style": "primary", "action": { "verb": "callback", "id": "approve-1412" } } ]
+                  }
+                },
+                {
+                  "id": "pr-1388", "title": "A very long pull request title that never fits on one line in a narrow pane, so it truncates at the end and shows the whole title in its tooltip and accessibility label",
+                  "subtitle": "#1388 · a subtitle that is also far too long for one line and truncates the same way",
+                  "icon": { "symbol": "arrow.triangle.pull" },
+                  "badges": [
+                    { "text": "Changes requested", "role": "error" }, { "text": "Draft", "role": "neutral" },
+                    { "text": "Merged", "role": "merged" }, { "text": "Waiting", "role": "attention" },
+                    { "text": "Info", "role": "info" }, { "text": "#FFFF00 tint", "tint": "#FFFF00" }
+                  ],
+                  "accessories": [ { "kind": "progress", "value": 0.6 }, { "kind": "symbol", "symbol": "lock.fill", "label": "Locked" } ],
+                  "lazyDetail": true,
+                  "actions": [
+                    { "title": "Close", "symbol": "xmark.circle", "style": "destructive",
+                      "confirm": { "title": "Close #1388?", "message": "Its branch stays.", "button": "Close Pull Request" },
+                      "action": { "verb": "callback", "id": "close-1388" } }
+                  ]
+                },
+                {
+                  "id": "pr-1301", "title": "Archived pull request", "subtitle": "Read only", "disabled": true,
+                  "icon": { "symbol": "archivebox", "tint": "nope" },
+                  "accessories": [ { "kind": "text", "value": "archived" } ]
+                }
+              ]
+            },
+            { "id": "snoozed", "title": "Snoozed", "collapsible": true, "collapsed": true,
+              "rows": [ { "id": "pr-1200", "title": "Snoozed pull request" } ] },
+            { "id": "none", "title": "Yours", "rows": [], "emptyText": "Nothing of yours is open." }
+          ]
+        }
+      }
+    },
+    {
+      "id": "multi-select",
+      "title": "Multiple selection",
+      "covers": [ "list.selection.multi" ],
+      "tree": {
+        "panelAPI": 1,
+        "toolbar": [ { "kind": "button", "title": "Label Selected", "symbol": "tag", "action": { "verb": "callback", "id": "label" } } ],
+        "body": {
+          "kind": "list", "selection": "multi",
+          "sections": [ { "id": "issues", "rows": [
+            { "id": "i-1", "title": "First issue", "icon": { "symbol": "circle", "tint": "#2F9E44" } },
+            { "id": "i-2", "title": "Second issue", "icon": { "symbol": "circle", "tint": "#2F9E44" } },
+            { "id": "i-3", "title": "Closed issue", "icon": { "symbol": "checkmark.circle", "tint": "#7048E8" } }
+          ] } ]
+        }
+      }
+    },
+    {
+      "id": "checklist-threads",
+      "title": "Checklist and threads",
+      "covers": [
+        "list.header.detail", "list.header.form", "list.row.body", "list.row.icon.role", "list.row.check",
+        "list.row.check.on", "list.row.accessory.spinner", "list.detail.form", "detail.text.monospaced"
+      ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "list",
+          "header": [
+            { "kind": "detail", "title": "Release 0.42", "subtitle": "3 of 5 steps done",
+              "fields": [ { "label": "CI", "value": "Running", "role": "info" } ] },
+            { "kind": "form", "id": "add-step", "fields": [ { "kind": "text", "id": "title", "label": "New step", "placeholder": "Add a step", "value": "", "required": true } ],
+              "submit": { "title": "Add", "action": { "verb": "callback", "id": "add-step" } } }
+          ],
+          "sections": [
+            { "id": "steps", "title": "Steps", "rows": [
+              { "id": "s-1", "title": "Bump the version", "check": { "value": true, "action": { "verb": "callback", "id": "toggle-s-1" } } },
+              { "id": "s-2", "title": "Build the release", "subtitle": "scripts/release.sh mac",
+                "check": { "value": false, "action": { "verb": "callback", "id": "toggle-s-2" } },
+                "accessories": [ { "kind": "progress" } ],
+                "actions": [ { "title": "Run", "symbol": "play", "action": { "verb": "terminal.run", "command": "scripts/release.sh mac" } } ] }
+            ] },
+            { "id": "thread-1", "title": "Sources/Config.swift:88", "rows": [
+              { "id": "c-1", "title": "alice", "icon": { "symbol": "exclamationmark.bubble", "role": "attention" },
+                "body": "This force unwrap crashes when the cache is empty on first launch, which happens every time a project is added from a remote before its first fetch finishes. Could we fall back to the default settings here and log instead?",
+                "accessories": [ { "kind": "date", "value": "2026-12-14T09:00:00.000Z" } ],
+                "actions": [
+                  { "title": "Open", "symbol": "doc", "action": { "verb": "open.file", "path": "Sources/Config.swift", "line": 88, "column": 17 } },
+                  { "title": "Resolve", "symbol": "checkmark.circle", "action": { "verb": "callback", "id": "resolve-1" } }
+                ],
+                "detail": { "kind": "form", "id": "reply-1", "fields": [ { "kind": "textarea", "id": "text", "label": "Reply", "value": "", "required": true } ],
+                  "submit": { "title": "Reply", "action": { "verb": "callback", "id": "reply-1" } } } },
+              { "id": "c-2", "title": "Test failure: parsesEmpty", "icon": { "symbol": "xmark.circle", "role": "error" },
+                "body": "Expectation failed: (settings.count → 0) == 1",
+                "detail": { "kind": "detail", "title": "parsesEmpty", "monospaced": true,
+                  "text": "ConfigTests.swift:42: Expectation failed: (settings.count → 0) == 1\n  at ConfigTests.parsesEmpty() (ConfigTests.swift:42)\n  at Testing.Test.run() (Runner.swift:310)" } }
+            ] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "detail",
+      "title": "Detail",
+      "covers": [ "detail.fields", "detail.text", "detail.actions" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "detail", "title": "Branch panels-wire", "subtitle": "3 commits ahead of main",
+          "fields": [
+            { "label": "Worktree", "value": "~/.percolator/worktrees/percolator/ptr-05", "monospaced": true },
+            { "label": "Status", "value": "Clean", "role": "success" },
+            { "label": "Last commit", "value": "2026-12-15T08:00:00.000Z", "format": "date" }
+          ],
+          "text": "A detail shows a title, label/value fields, a paragraph of plain text and its actions.",
+          "actions": [
+            { "title": "Open Session", "symbol": "arrow.up.forward.app", "style": "primary", "action": { "verb": "session.open", "branch": "panels-wire" } },
+            { "title": "Copy Branch", "symbol": "doc.on.doc", "action": { "verb": "copy", "text": "panels-wire" } },
+            { "title": "Delete Branch", "symbol": "trash", "style": "destructive",
+              "confirm": { "title": "Delete panels-wire?", "button": "Delete" }, "action": { "verb": "callback", "id": "delete" } }
+          ]
+        }
+      }
+    },
+    {
+      "id": "form",
+      "title": "Form",
+      "covers": [ "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",
+                  "form.disabled", "form.help", "form.submit", "form.cancel" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "form", "id": "new-worktree", "title": "New worktree",
+          "fields": [
+            { "kind": "text", "id": "branch", "label": "Branch", "placeholder": "feature/name", "value": "", "required": true },
+            { "kind": "text", "id": "base", "label": "Base", "value": "mian", "error": "No branch named mian." },
+            { "kind": "picker", "id": "provider", "label": "Agent", "value": "claude",
+              "options": [ { "value": "claude", "title": "Claude" }, { "value": "codex", "title": "Codex" } ] },
+            { "kind": "segmented", "id": "place", "label": "Open in", "value": "tab",
+              "options": [ { "value": "tab", "title": "Tab" }, { "value": "side", "title": "Side" }, { "value": "bottom", "title": "Bottom" } ] },
+            { "kind": "toggle", "id": "start", "label": "Start the agent", "value": true, "help": "Sends the prompt below once the worktree is ready." },
+            { "kind": "textarea", "id": "prompt", "label": "Prompt", "placeholder": "What should the agent do?", "value": "" },
+            { "kind": "text", "id": "remote", "label": "Remote", "value": "origin", "disabled": true }
+          ],
+          "submit": { "title": "Create", "action": { "verb": "callback", "id": "create" } },
+          "cancel": { "title": "Clear" }
+        }
+      }
+    },
+    {
+      "id": "grid",
+      "title": "Grid",
+      "covers": [ "grid.tile", "grid.tile.tinted", "grid.tile.badges", "grid.tile.long", "grid.tile.actions" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "grid",
+          "tiles": [
+            { "id": "t-1", "title": "Percolator", "subtitle": "12 sessions", "icon": { "symbol": "folder", "tint": "#B3122E" },
+              "badges": [ { "text": "3 waiting", "role": "attention" } ],
+              "actions": [ { "title": "Open", "action": { "verb": "panel.open", "panel": "my-issues" } } ] },
+            { "id": "t-2", "title": "Website", "subtitle": "No sessions", "icon": { "symbol": "globe" } },
+            { "id": "t-3", "title": "A project with a name long enough to wrap onto two lines and then truncate", "subtitle": "Long subtitle that truncates after one line",
+              "icon": { "symbol": "shippingbox", "tint": "#000080" } }
+          ]
+        }
+      }
+    },
+    {
+      "id": "board",
+      "title": "Board",
+      "covers": [ "board.column", "board.column.tinted", "board.column.empty", "board.column.limit", "board.column.locked",
+                  "board.card", "board.card.badges", "board.card.long", "board.move" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "board", "move": "move-card",
+          "columns": [
+            { "id": "todo", "title": "Todo", "tint": "#495057", "cards": [
+              { "id": "c-1415", "title": "Panels: design system", "subtitle": "#1415", "icon": { "symbol": "circle" },
+                "badges": [ { "text": "P1", "tint": "#E8590C" }, { "text": "panels", "tint": "#7048E8" } ] },
+              { "id": "c-1416", "title": "A card whose title runs on for long enough to wrap onto three lines before it truncates with an ellipsis at the end", "subtitle": "#1416" }
+            ] },
+            { "id": "doing", "title": "In progress", "tint": "#1C7ED6", "limit": 2, "cards": [
+              { "id": "c-1", "title": "First" }, { "id": "c-2", "title": "Second" }, { "id": "c-3", "title": "Over the limit" }
+            ] },
+            { "id": "review", "title": "In review", "tint": "#F59F00", "cards": [], "emptyText": "Nothing in review." },
+            { "id": "done", "title": "Done", "tint": "#2F9E44", "droppable": false, "cards": [ { "id": "c-0", "title": "Shipped" } ] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "states",
+      "title": "Empty, loading, error",
+      "covers": [ "state.empty", "state.empty.action", "state.loading", "state.error", "state.error.retry" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "list",
+          "sections": [
+            { "id": "e", "title": "Empty", "rows": [ { "id": "empty", "title": "Empty", "detail": { "kind": "empty", "symbol": "tray", "title": "No pull requests", "message": "Nothing needs your review." } } ] },
+            { "id": "ea", "title": "Empty with action", "rows": [ { "id": "empty-action", "title": "Empty with action", "detail": { "kind": "empty", "symbol": "magnifyingglass", "title": "No matches", "message": "Nothing matches “panels”.", "action": { "title": "Clear Filter", "action": { "verb": "callback", "id": "clear" } } } } ] },
+            { "id": "l", "title": "Loading", "rows": [ { "id": "loading", "title": "Loading", "detail": { "kind": "loading", "title": "Fetching pull requests…" } } ] },
+            { "id": "x", "title": "Error", "rows": [ { "id": "error", "title": "Error", "detail": { "kind": "error", "title": "Couldn’t reach GitHub", "message": "gh: authentication required" } } ] },
+            { "id": "xr", "title": "Error with retry", "rows": [ { "id": "error-retry", "title": "Error with retry", "detail": { "kind": "error", "title": "Couldn’t reach GitHub", "message": "The request timed out.", "retry": true } } ] }
+          ]
+        }
+      }
+    },
+    {
+      "id": "unknown",
+      "title": "Unknown node",
+      "covers": [ "unknown.node" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": { "kind": "chart", "series": [ 1, 2, 3 ] }
+      }
+    }
+  ]
+}

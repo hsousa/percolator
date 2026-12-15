@@ -234,6 +234,32 @@ import Testing
         #expect(conversation.lastPrompt == "[Image #1] what is this")
     }
 
+    /// The composer's ↑/↓ history (#613): top-level prompts newest first, slash commands kept, synthetic lines and
+    /// subagent prompts left out, a repeat of the one before it collapsed (not one further back).
+    @Test func promptHistoryIsTheTopLevelPromptsNewestFirst() {
+        let id = AttachmentID(hashing: Data([1]))
+        var conversation = Conversation()
+        #expect(conversation.promptHistory.isEmpty)
+        conversation.apply(Self.user("u1", "first"))
+        conversation.apply(.userMessage(UserMessage(id: "u2", text: "inner", parentToolUseID: "tool")))
+        conversation.apply(Self.user("u3", "/review"))
+        conversation.apply(Self.user("u4", "/review"))
+        conversation.apply(.userMessage(UserMessage(id: "u5", text: "[Request interrupted by user]", parentToolUseID: nil)))
+        conversation.apply(.userMessage(UserMessage(
+            id: "u6", text: "[Image #1] look", parentToolUseID: nil, attachments: [PromptAttachment(number: 1, id: id)])))
+        conversation.apply(.userMessage(UserMessage(
+            id: "u7", text: "[Image #2]", parentToolUseID: nil, attachments: [PromptAttachment(number: 2, id: id)])))
+        conversation.apply(Self.user("u8", "first"))
+        conversation.apply(Self.user("u9", "[bug] login fails"))
+        conversation.apply(.userMessage(UserMessage(
+            id: "u10", text: "compare [Image #1] with [Image #2]\n[File #3]\nplease", parentToolUseID: nil,
+            attachments: [PromptAttachment(number: 1, id: id)])))
+        // Text only: a sent prompt's attachment tokens are dropped with the space before them (no chip without its
+        // attachment; a line left empty goes), and a prompt that was only attachments has no entry. A typed prompt
+        // starting with "[" is a prompt; only the interrupt marker isn't.
+        #expect(conversation.promptHistory == ["compare with\nplease", "[bug] login fails", "first", "look", "/review", "first"])
+    }
+
     @Test func conversationHelpersIgnoreNotices() {
         var conversation = Conversation()
         conversation.apply(Self.user("u", "hi"))

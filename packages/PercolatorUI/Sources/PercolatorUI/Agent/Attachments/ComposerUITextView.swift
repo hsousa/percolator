@@ -295,6 +295,17 @@ final class ComposerUITextView: UITextView {
             return true
         case .reindent(let outdent): return reindentMarkdownList(outdent: outdent)
         case .offer(let key, let otherwise): return onKey?(key) == true || perform(otherwise)
+        case .history(let older): return onKey?(.history(older: older, caret: caretEdge)) == true
+        }
+    }
+
+    /// Where the caret is for the prompt history (#613): visual lines by the caret rectangles of the text's ends.
+    private var caretEdge: ComposerCaretEdge {
+        let length = textStorage.length
+        let range = selectedRange
+        return ComposerCaretEdge.measure(selection: range.location..<(range.location + range.length), length: length) { [self] offset in
+            guard let position = position(from: beginningOfDocument, offset: offset) else { return nil }
+            return caretRect(for: position).midY
         }
     }
 

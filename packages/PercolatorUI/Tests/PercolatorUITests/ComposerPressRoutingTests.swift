@@ -9,8 +9,8 @@ import Testing
 
     @Test func bareKeysGoToOnKeyFirst() {
         #expect(Routing.action(for: .returnKey, modifiers: [], composing: false) == .offer(.returnKey, otherwise: .submit))
-        #expect(Routing.action(for: .up, modifiers: [], composing: false) == .offer(.up, otherwise: .system))
-        #expect(Routing.action(for: .down, modifiers: [], composing: false) == .offer(.down, otherwise: .system))
+        #expect(Routing.action(for: .up, modifiers: [], composing: false) == .offer(.up, otherwise: .history(older: true)))
+        #expect(Routing.action(for: .down, modifiers: [], composing: false) == .offer(.down, otherwise: .history(older: false)))
         #expect(Routing.action(for: .tab, modifiers: [], composing: false) == .offer(.tab, otherwise: .reindent(outdent: false)))
         #expect(Routing.action(for: .escape, modifiers: [], composing: false) == .offer(.escape, otherwise: .system))
     }

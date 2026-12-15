@@ -97,10 +97,13 @@ import Testing
         defer { stand.close() }
         stand.window.makeFirstResponder(stand.field)
         stand.field.doCommand(by: #selector(NSResponder.moveUp(_:)))
-        #expect(stand.keys == [.up])
+        // Left by the popover, then by the prompt history (#613), with the caret's edge.
+        let end = ComposerCaretEdge(onFirstLine: false, onLastLine: true, atStart: false, atEnd: true)
+        #expect(stand.keys == [.up, .history(older: true, caret: end)])
         #expect(stand.field.modelSelection == ComposerSelection(range: 2..<2))
         stand.field.doCommand(by: #selector(NSResponder.moveDown(_:)))
-        #expect(stand.keys == [.up, .down])
+        let first = ComposerCaretEdge(onFirstLine: true, onLastLine: false, atStart: false, atEnd: false)
+        #expect(stand.keys == [.up, .history(older: true, caret: end), .down, .history(older: false, caret: first)])
         #expect(stand.field.modelSelection == ComposerSelection(range: 5..<5))
     }
 
@@ -239,6 +242,41 @@ import Testing
         try stand.key("\u{1B}", code: 53)
         #expect(stand.keys == [.up, .escape])
         #expect(stand.submits == 0)
+    }
+
+    /// ↑/↓ the popover leaves go to the prompt history with the caret's visual-line edge (#613); one it leaves too moves
+    /// the caret.
+    @Test func arrowsThePopoverLeavesGoToTheHistoryWithTheCaretsEdge() {
+        let stand = ComposerBehaviourStand("ab\ncd")
+        defer { stand.close() }
+        stand.window.makeFirstResponder(stand.field)
+        stand.field.setSelectedRange(NSRange(location: 4, length: 0))
+        stand.field.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        let second = ComposerCaretEdge(onFirstLine: false, onLastLine: true, atStart: false, atEnd: false)
+        #expect(stand.keys == [.down, .history(older: false, caret: second)])
+        stand.keys = []
+        stand.field.setSelectedRange(NSRange(location: 1, length: 0))
+        stand.field.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        let first = ComposerCaretEdge(onFirstLine: true, onLastLine: false, atStart: false, atEnd: false)
+        #expect(stand.keys == [.up, .history(older: true, caret: first)])
+        #expect(stand.field.selectedRange().location == 0, "left by the history too: the caret moved")
+        // Taken by the history: the caret stays.
+        stand.keys = []
+        stand.handles = [.history(older: false, caret: ComposerCaretEdge(onFirstLine: true, onLastLine: false, atStart: true, atEnd: false))]
+        stand.field.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(stand.keys.count == 2)
+        #expect(stand.field.selectedRange().location == 0)
+    }
+
+    /// A caret on the empty line after a trailing newline is on the last line, not the first.
+    @Test func aCaretAfterATrailingNewlineIsOnTheLastLine() {
+        let stand = ComposerBehaviourStand("ab\n")
+        defer { stand.close() }
+        stand.window.makeFirstResponder(stand.field)
+        stand.field.setSelectedRange(NSRange(location: 3, length: 0))
+        stand.field.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        let end = ComposerCaretEdge(onFirstLine: false, onLastLine: true, atStart: false, atEnd: true)
+        #expect(stand.keys == [.up, .history(older: true, caret: end)])
     }
 
     @Test(arguments: ["moveUp:", "moveDown:", "insertTab:", "cancelOperation:", "insertNewline:"])

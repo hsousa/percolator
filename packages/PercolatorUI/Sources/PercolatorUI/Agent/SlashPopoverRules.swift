@@ -216,8 +216,8 @@ extension SlashPopoverRules {
         // The on-screen Return only ever completes: on iOS nothing but the Send button sends.
         case .softReturn: .complete(current)
         case .escape: .dismiss
-        // ⇧⇥ is the composer's (the mode cycle), popover or not.
-        case .backTab: .ignore
+        // ⇧⇥ is the composer's (the mode cycle), popover or not; history keys come only after ↑/↓ were left.
+        case .backTab, .history: .ignore
         }
     }
 

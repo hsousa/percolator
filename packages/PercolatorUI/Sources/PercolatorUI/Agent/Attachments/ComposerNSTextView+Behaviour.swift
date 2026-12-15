@@ -31,7 +31,10 @@ extension ComposerNSTextView {
             if bare, onKey?(.returnKey) == true { return }
             onSubmit?()
         case #selector(moveUp(_:)), #selector(moveDown(_:)):
-            if bare, onKey?(selector == #selector(moveUp(_:)) ? .up : .down) == true { return }
+            let older = selector == #selector(moveUp(_:))
+            if bare, onKey?(older ? .up : .down) == true { return }
+            // What the popover left goes to the prompt history at the caret's edge (#613).
+            if bare, onKey?(.history(older: older, caret: caretEdge)) == true { return }
             super.doCommand(by: selector)
         case #selector(insertTab(_:)):
             if bare, onKey?(.tab) == true { return }
@@ -48,6 +51,16 @@ extension ComposerNSTextView {
             escape(bare: bare)
         default:
             super.doCommand(by: selector)
+        }
+    }
+
+    /// Where the caret is for the prompt history (#613): visual lines by the line rectangles of the text's ends.
+    private var caretEdge: ComposerCaretEdge {
+        let length = (string as NSString).length
+        let range = selectedRange()
+        return ComposerCaretEdge.measure(selection: range.location..<NSMaxRange(range), length: length) { [self] offset in
+            let rect = firstRect(forCharacterRange: NSRange(location: offset, length: 0), actualRange: nil)
+            return rect == .zero ? nil : rect.midY
         }
     }
 

@@ -63,6 +63,25 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         )
     }
 
+    /// ↑ on an empty composer recalls the last sent prompt, ↓ past it brings the empty draft back (#613).
+    func testArrowsRecallTheSentPrompt() async throws {
+        try installFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("hello")
+        element("composer-send").click()
+        XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForValue(field, "", timeout: 10), "the send emptied the composer")
+        field.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(waitForValue(field, "hello", timeout: 10), "↑ recalls the sent prompt")
+        field.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(waitForValue(field, "", timeout: 10), "↓ past the newest restores the draft")
+    }
+
     /// The transcript runs behind the glass composer (#1105): its scroll view reaches below the field's top, while the
     /// newest row, at the bottom, rests above the bubble.
     func testTheTranscriptScrollsBehindTheComposer() async throws {

@@ -311,4 +311,67 @@ import Testing
             in: agent.target)
         #expect(agent.model.notice == .attachment("1 attachment didn't fit"))
     }
+
+    // MARK: Prompt history (#613)
+
+    /// A recalled prompt lands with the caret at its end and no slash popover over a `/command`; ↓ past the newest
+    /// brings the draft back.
+    @Test func aHistoryStepFillsTheFieldWithTheCaretAtTheEnd() {
+        let agent = Agent()
+        let source = ComposerHistorySource(prompts: { ["/review", "older"] })
+        agent.model.setText("draft", in: agent.target)
+        #expect(Composer.stepHistory(older: true, caret: .end, source: source, model: agent.model, target: agent.target))
+        #expect(agent.text == "/review")
+        #expect(agent.model.selection(in: agent.text) == .end(of: "/review"))
+        #expect(agent.model.slashDismissed != nil, "the arrows go on through the history")
+        #expect(Composer.stepHistory(older: false, caret: .end, source: source, model: agent.model, target: agent.target))
+        #expect(agent.text == "draft")
+        #expect(!Composer.stepHistory(older: false, caret: .end, source: source, model: agent.model, target: agent.target))
+    }
+
+    /// ↑ on an empty composer with a queued prompt hands it to the queue row's Edit.
+    @Test func aHistoryStepTakesTheQueuedPromptThroughEdit() {
+        let agent = Agent()
+        var taken: [String] = []
+        let source = ComposerHistorySource(prompts: { ["sent"] }, newestQueued: { "q" }, takeQueued: { taken.append($0) })
+        let empty = ComposerCaretEdge(onFirstLine: true, onLastLine: true, atStart: true, atEnd: true)
+        #expect(Composer.stepHistory(older: true, caret: empty, source: source, model: agent.model, target: agent.target))
+        #expect(taken == ["q"])
+        #expect(agent.text == "")
+    }
+
+    /// Past the oldest loaded prompt it loads older conversation and steps on, unless the text changed meanwhile.
+    @Test func aHistoryStepLoadsOlderThenStepsOn() async {
+        let agent = Agent()
+        var prompts = ["new"]
+        var loads = 0
+        let source = ComposerHistorySource(
+            prompts: { prompts }, hasOlder: { true },
+            loadOlder: {
+                loads += 1
+                prompts = ["new", "old"]
+                return true
+            })
+        #expect(Composer.stepHistory(older: true, caret: .end, source: source, model: agent.model, target: agent.target))
+        #expect(agent.text == "new")
+        #expect(Composer.stepHistory(older: true, caret: .end, source: source, model: agent.model, target: agent.target))
+        #expect(await waitFor { agent.text == "old" })
+        #expect(loads == 1)
+    }
+
+    /// A send starts the history over: edits kept for entries are forgotten.
+    @Test func aSendResetsTheHistory() async {
+        let agent = Agent()
+        let source = ComposerHistorySource(prompts: { ["one"] })
+        let session = AgentSession(agent: Self.agent, source: { nil })
+        Composer.stepHistory(older: true, caret: .end, source: source, model: agent.model, target: agent.target)
+        agent.model.setText("one!", in: agent.target)
+        #expect(Composer.stepHistory(older: false, caret: .end, source: source, model: agent.model, target: agent.target))
+        agent.model.send("x", attachments: [], session: session, in: agent.target)
+        #expect(!agent.model.history.isNavigating)
+        #expect(await waitFor { !agent.model.isSending })
+        agent.model.setText("", in: agent.target)
+        Composer.stepHistory(older: true, caret: .end, source: source, model: agent.model, target: agent.target)
+        #expect(agent.text == "one", "the edit was forgotten")
+    }
 }

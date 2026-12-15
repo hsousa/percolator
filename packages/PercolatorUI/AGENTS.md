@@ -53,7 +53,8 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - Only composer sends and notification Reply decline a pending request. Edits via `ComposerModel.Target`, never `onChange`; field text IS `draft.text`. Max 20 attachments.
 - Drop: Mac `ComposerDropTarget` overlay, never `dropDestination`; iOS `ComposerDropDelegate` on the capsule, never an overlay. `ComposerDisabledReason` disables send/slash/attach/queue Edit+Send now; Interrupt stays.
 - New slash command: `SlashCommandPlan`/`SlashCommandRouter` (pure), `SlashNativeDetails`, closure via `AgentSurfaceView`; nil closure -> sent as prompt. Popover picks NEVER run.
-- Read `docs/internals/composer.md` before changing composer state, undo, key routing, size menu, slash popover, typed Markdown, drop/paste.
+- ↑/↓ history (#613): rules only in `ComposerHistory` (per agent on `ComposerModel`); fields only report `ComposerCaretEdge`; queue take only via `QueueActions.edit`.
+- Read `docs/internals/composer.md` before changing composer state, undo, key routing, prompt history, size menu, slash popover, typed Markdown, drop/paste.
 
 ## Capability-driven UI
 - Provider facts only via `DaemonStore.providerInfo(for:)` + `ProviderInfo.effective(_:)`. New provider-specific UI: capability flag on `ProviderInfo` (wire addition), gate in UI, fallback for nil; never branch on provider id.

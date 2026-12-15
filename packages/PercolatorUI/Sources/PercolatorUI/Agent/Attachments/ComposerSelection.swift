@@ -35,8 +35,12 @@ extension ComposerSelection {
 }
 
 /// Keys the field hands to `onKey` before acting on them (slash popover); `true` = handled.
-/// `softReturn`: the iOS on-screen keyboard's Return (no modifiers, never sends: Send is the button).
-enum ComposerKey: Equatable { case up, down, tab, backTab, escape, returnKey, softReturn }
+/// `softReturn`: the iOS on-screen keyboard's Return (no modifiers, never sends: Send is the button). `history`: a bare
+/// ↑ (`older`) or ↓ the popover left, with where the caret is (#613, `ComposerHistory`).
+enum ComposerKey: Hashable {
+    case up, down, tab, backTab, escape, returnKey, softReturn
+    case history(older: Bool, caret: ComposerCaretEdge)
+}
 
 extension ComposerAttachmentFlow.Attached {
     /// The caret after the inserted tokens; nil when nothing was inserted (the selection stays).

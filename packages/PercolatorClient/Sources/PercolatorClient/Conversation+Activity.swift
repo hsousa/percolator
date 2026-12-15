@@ -81,6 +81,32 @@ extension Conversation {
         return nil
     }
 
+    /// The loaded top-level prompts' text, newest first, for the composer's ↑/↓ history (#613): every typed prompt (only
+    /// the interrupt marker isn't), slash commands included, a repeat of the one before it collapsed. Text only: a
+    /// sent prompt's attachment tokens are dropped (its attachments don't come back), and one that was only attachments
+    /// has no entry.
+    public var promptHistory: [String] {
+        var history: [String] = []
+        for item in items.reversed() {
+            guard case let .user(message) = item, message.parentToolUseID == nil else { continue }
+            guard !message.isInterruptMarker else { continue }
+            let text = (message.attachments ?? []).isEmpty ? message.text : Self.droppingTokens(message.text)
+            guard !text.isEmpty, history.last != text else { continue }
+            history.append(text)
+        }
+        return history
+    }
+
+    /// Each line holding tokens loses them and the spaces they leave doubled (a line left empty goes); others stay as typed.
+    private static func droppingTokens(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line -> Substring? in
+            guard line.contains(ComposerAttachments.tokenRegex) else { return line }
+            let words = line.replacing(ComposerAttachments.tokenRegex, with: "").split(separator: " ")
+            return words.isEmpty ? nil : Substring(words.joined(separator: " "))
+        }
+        .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// The last item that isn't output this build can't read (`unrecognized`) or a provider's informational line
     /// (`notice`), so neither can change what the transcript appears to end with.
     public var lastRecognizedItem: (offset: Int, item: ConversationItem)? {

@@ -373,7 +373,7 @@ public struct AgentSurfaceView: View {
                 typeAheadKeptDigits: PendingShortcuts.keptDigits(pending: facts.pendingRequests, surfaceHasFocus: hasSurfaceFocus),
                 typeAheadClaimsClicks: PendingShortcuts.claimsClicks(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
                 surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
-                meetsTranscript: meetsTranscript
+                meetsTranscript: meetsTranscript, history: composerHistory
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
             // responder while this surface wasn't the chosen one).
@@ -443,6 +443,24 @@ public struct AgentSurfaceView: View {
     /// Where this agent's composer text lives and is written (`ComposerModel.Target`).
     private var composerTarget: ComposerModel.Target {
         ComposerModel.Target(draft: attachments?.draft, initialText: draft, write: onDraftChange)
+    }
+
+    /// ↑/↓ in the composer (#613): the agent's sent prompts (older pages loaded on demand) and its newest queued prompt,
+    /// taken through the queue row's Edit. Read at the key press, never in this body.
+    private var composerHistory: ComposerHistorySource {
+        let surface = self.surface
+        let edit = queueActions.edit
+        return ComposerHistorySource(
+            prompts: { [session] in session.conversation.promptHistory },
+            // A page already loading (the transcript scrolled up): ↑ stays put until it lands.
+            hasOlder: { [session] in session.hasMore && !session.isLoadingOlder },
+            loadOlder: { [session] in await session.loadOlder() },
+            newestQueued: { [session, providerBlock] in
+                AgentSurfaceRules.queuedForHistory(
+                    session.conversation.queue, composerEmpty: surface.composer.isEmpty,
+                    locked: AgentSurfaceRules.composerDisabled(block: providerBlock))
+            },
+            takeQueued: { edit($0) })
     }
 
     /// A queued message's Edit, Cancel and Send now, on this surface's agent. Edit puts the taken text in the composer
@@ -544,6 +562,13 @@ enum AgentSurfaceRules {
         case nil: 0
         }
         return (composerEmpty && locked == nil, (composerEmpty ? 1 : 0) | lockBits)
+    }
+
+    /// The queued prompt ↑ on an empty composer takes first (#613): the newest, through the queue row's Edit and its gates
+    /// (`queueEditState`); nil when there is none or Edit isn't offered.
+    static func queuedForHistory(_ queue: PromptQueue?, composerEmpty: Bool, locked: ComposerDisabledReason?) -> String? {
+        guard queueEditState(composerEmpty: composerEmpty, locked: locked).canEdit else { return nil }
+        return queue?.items.last?.id
     }
 
     /// What a queued message's Edit hands the composer once the daemon answers the take: nil (nothing changes, no focus)

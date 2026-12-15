@@ -52,6 +52,8 @@ final class ComposerModel {
     /// written elsewhere while no composer showed it (a stored draft, a simulator attach) counts once a composer shows
     /// the agent, in that update; an Edit taken before puts its text after it (`ComposerState.text(afterTaking:)`).
     private(set) var isEmpty = true
+    /// ↑/↓ through the agent's sent prompts (#613); a send or command starts it over.
+    @ObservationIgnored var history = ComposerHistory()
 
     /// The text shown for this model is (not) empty: assigned only on a change, so an observer wakes only then.
     func noteEmpty(_ empty: Bool) {
@@ -186,6 +188,7 @@ final class ComposerModel {
     ) {
         isSending = true
         sendingText = prompt
+        history.reset()
         // Read at the press: a request that appears while this is on its way was never seen (#930).
         let declining = session.pendingRequestID
         // A draft empties and restores its own text.
@@ -216,6 +219,7 @@ final class ComposerModel {
     /// still holds `typed`; a throw is shown as the notice.
     func run(typed: String, in target: Target, _ command: @escaping @MainActor () async throws -> Void) {
         notice = nil
+        history.reset()
         isSending = true
         Task {
             do {
@@ -230,6 +234,7 @@ final class ComposerModel {
 
     /// Empties the text (written at once), but only while it still holds `typed`: the person may have typed on meanwhile.
     func clear(ifStill typed: String, in target: Target) {
+        history.reset()
         guard let next = ComposerState.draftAfterCommand(current: text(in: target), ranWith: typed) else { return }
         setText(next, in: target)
     }

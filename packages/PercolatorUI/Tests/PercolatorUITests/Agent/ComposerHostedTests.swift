@@ -67,6 +67,18 @@ import Testing
         hosted.window.contentView?.layoutSubtreeIfNeeded()
     }
 
+    /// ↑ in the empty field recalls the agent's sent prompt through the surface's history source (#613; nothing queued),
+    /// ↓ past it brings the empty draft back.
+    @Test func arrowsRecallTheAgentsPromptThroughTheSurface() async throws {
+        let hosted = try await host(draft: nil, record: Record())
+        hosted.field.doCommand(by: #selector(NSResponder.moveUp(_:)))
+        #expect(await waitUntil { hosted.field.modelText == "go" })
+        #expect(hosted.state.composer.history.isNavigating)
+        hosted.field.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(await waitUntil { hosted.field.modelText == "" })
+        await hosted.close()
+    }
+
     @Test func returnSendsTheTypedTextThroughTheAgentsDraft() async throws {
         let draftHost = DraftHost()
         let draft = ComposerModelTests.draft(hooks: draftHost.hooks)

@@ -117,6 +117,21 @@ enum ComposerState {
 
 extension AgentSession: ComposerAgent {}
 
+/// What ↑/↓ read and do for the prompt history (#613), from the host: read at the key press, never in a body (the
+/// surface body never reads the conversation).
+struct ComposerHistorySource {
+    /// The agent's sent prompts, newest first (`Conversation.promptHistory`).
+    var prompts: @MainActor () -> [String]
+    /// The daemon holds older conversation than is loaded.
+    var hasOlder: @MainActor () -> Bool = { false }
+    /// Loads an older page; true when it did.
+    var loadOlder: @MainActor () async -> Bool = { false }
+    /// The queued prompt ↑ on an empty composer takes first (`AgentSurfaceRules.queuedForHistory`); nil: none.
+    var newestQueued: @MainActor () -> String? = { nil }
+    /// The queue row's Edit of a queued prompt.
+    var takeQueued: @MainActor (String) -> Void = { _ in }
+}
+
 /// Text the host puts into the composer (a queued message's Edit), applied once by `ComposerModel.restore`.
 struct ComposerInsertion: Equatable {
     var text: String
@@ -185,6 +200,8 @@ struct Composer: View {
     var surfaceHasFocus = false
     /// The transcript scrolls right above the field, nothing stacked between (`ComposerMetrics.topPadding`).
     var meetsTranscript = false
+    /// ↑/↓ through the agent's prompts and queue (#613); nil: the arrows only move the caret.
+    var history: ComposerHistorySource?
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     // Only state that is the same for every agent (ADR 0016); per-agent state is `model`'s.
@@ -213,9 +230,10 @@ struct Composer: View {
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, typeAheadKeptDigits: Int = 0,
         typeAheadClaimsClicks: Bool = true, surfaceHasFocus: Bool = false,
         commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
-        meetsTranscript: Bool = false
+        meetsTranscript: Bool = false, history: ComposerHistorySource? = nil
     ) {
         self.meetsTranscript = meetsTranscript
+        self.history = history
         self.commandDetails = commandDetails
         self.commandUsage = commandUsage
         self.onSlashCommandUsed = onSlashCommandUsed
@@ -547,6 +565,47 @@ struct Composer: View {
         case .complete(let index): pickSlash(rows[index])
         case .send: send()
         case .dismiss: if state != nil { model.dismissSlash(in: target) }
+        }
+        return true
+    }
+
+    /// A history key (#613) the popover left: steps through the agent's prompts (`ComposerHistory`), else false (the caret
+    /// moves).
+    func handleHistoryKey(_ key: ComposerKey) -> Bool {
+        guard case let .history(older, caret) = key, let history, !isDisabled else { return false }
+        return Self.stepHistory(
+            older: older, caret: caret, source: history, model: model, target: target, pickerOpen: slashRows != nil,
+            holdsAttachments: !attachments.isEmpty)
+    }
+
+    /// One history step on `model`; `.loadOlder` loads a page and steps again while the text is unchanged.
+    @discardableResult
+    static func stepHistory(
+        older: Bool, caret: ComposerCaretEdge, source: ComposerHistorySource, model: ComposerModel, target: ComposerModel.Target,
+        pickerOpen: Bool = false, holdsAttachments: Bool = false, loads: Bool = true
+    ) -> Bool {
+        let current = model.text(in: target)
+        let step = if older {
+            model.history.older(
+                current: current, caret: caret, entries: source.prompts(), newestQueued: source.newestQueued(),
+                hasOlder: loads && source.hasOlder(), pickerOpen: pickerOpen, holdsAttachments: holdsAttachments)
+        } else {
+            model.history.newer(current: current, caret: caret, pickerOpen: pickerOpen, holdsAttachments: holdsAttachments)
+        }
+        switch step {
+        case .ignore: return false
+        case .stay: return true
+        case .show(let text):
+            model.setText(text, in: target)
+            model.setSelection(.end(of: text), in: target)
+            // A recalled `/command` doesn't open the popover over it: the arrows go on through the history.
+            model.dismissSlash(in: target)
+        case .takeQueued(let id): source.takeQueued(id)
+        case .loadOlder:
+            Task {
+                guard await source.loadOlder(), model.text(in: target) == current else { return }
+                stepHistory(older: true, caret: caret, source: source, model: model, target: target, loads: false)
+            }
         }
         return true
     }

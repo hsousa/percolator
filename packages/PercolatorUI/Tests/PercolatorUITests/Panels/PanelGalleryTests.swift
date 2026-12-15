@@ -43,6 +43,39 @@ import PercolatorProtocol
         #expect(kinds.contains("chart"), "the unknown-node page needs a kind no Percolator knows")
     }
 
+    /// The fixture is the wire format (#1416): every page decodes as `PanelTree` with nothing read as a placeholder but the
+    /// unknown-node page's body, and the wire's colour roles are exactly `PanelTint`'s.
+    @Test func everyPageDecodesAsTheWireTreeWithOnlyTheIntendedPlaceholder() throws {
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            let unknown = Self.unknownKinds(tree)
+            #expect(unknown == (page.id == "unknown" ? ["chart"] : []), "\(page.id): \(unknown)")
+        }
+        #expect(Set(PanelRole.allCases.map(\.rawValue)) == Set(PanelTint.Role.allCases.map(\.rawValue)))
+    }
+
+    private static func unknownKinds(_ tree: PanelTree) -> [String] {
+        let toolbar = (tree.toolbar ?? []).compactMap { item -> String? in if case .unknown(let kind, _) = item { kind } else { nil } }
+        return toolbar + unknownKinds(tree.body)
+    }
+
+    private static func unknownKinds(_ node: PanelNode) -> [String] {
+        func accessories(_ list: [PanelAccessory]?) -> [String] {
+            (list ?? []).compactMap { if case .unknown(let kind, _) = $0 { kind } else { nil } }
+        }
+        switch node {
+        case .unknown(let kind, _): return [kind]
+        case .list(let list):
+            return (list.header ?? []).flatMap(unknownKinds) + list.sections.flatMap(\.rows).flatMap { row in
+                (row.detail.map(unknownKinds) ?? []) + accessories(row.accessories)
+            }
+        case .form(let form): return form.fields.compactMap { if case .unknown(let kind, _) = $0 { kind } else { nil } }
+        case .board(let board): return board.columns.flatMap(\.cards).flatMap { accessories($0.accessories) }
+        case .grid(let grid): return grid.tiles.flatMap { accessories($0.accessories) }
+        case .detail, .empty, .loading, .error: return []
+        }
+    }
+
     /// Tints are `#RRGGBB`, but one deliberately invalid one shows the neutral fallback.
     @Test func tintsAreValidButForTheOneShowingTheFallback() throws {
         var invalid: [String] = []

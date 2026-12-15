@@ -461,6 +461,14 @@ import PercolatorProtocol
             .editorSelection(SessionTarget(sessionID: rig.other.id)),
             // #475: allowed in its own session only (`PreviewTabRequestTests`).
             .previewOpen(PreviewOpenParams(sessionID: rig.other.id, path: "a")),
+            // #1416 (ADR 0050): panels are the person's until the agent tools (#1426); `panel.act` never comes from a tool,
+            // even in its own session (a program's output or a prompt injection must never reach a verb).
+            .panelOpen(PanelOpenParams(sessionID: rig.mine.id, panel: "prs")),
+            .panelSetState(PanelSetStateParams(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"), state: [:])),
+            .panelView(PanelTabTarget(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"))),
+            .panelAct(PanelActParams(
+                sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"),
+                input: .action(PanelVerb(verb: "session.create"), rows: nil))),
             .accountList,
             .accountCreate(AccountCreateParams(label: "l")),
             .accountRename(AccountRenameParams(accountID: "a", label: "l")),
@@ -563,7 +571,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 197
+    static let kindCount = 201
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -759,6 +767,10 @@ import PercolatorProtocol
         case .editorSelection: 186
         case .personApprovalAnswer: 136
         case .previewOpen: 137
+        case .panelOpen: 197
+        case .panelSetState: 198
+        case .panelAct: 199
+        case .panelView: 200
         case .daemonCancelDrain: 138
         case .slotsFollow: 139
         case .slotsUnfollow: 140

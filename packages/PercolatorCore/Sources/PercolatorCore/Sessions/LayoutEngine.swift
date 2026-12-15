@@ -55,6 +55,10 @@ enum LayoutEngine {
             guard session.previewTabs?.contains(where: { $0.id == id }) == true else {
                 throw ProtocolError(code: .notFound, message: "No such file preview \(id) in this session")
             }
+        case .panel(let id):
+            guard session.panelTabs?.contains(where: { $0.id == id }) == true else {
+                throw ProtocolError(code: .notFound, message: "No such panel \(id) in this session")
+            }
         case .diff, .files, .settings:
             break
         case .unknown(let kind, _, _):

@@ -66,6 +66,18 @@ import Testing
         #expect(TabPresentation(surface: .preview(PreviewTabID(host: Self.host, local: "gone")), session: session).title == "Preview")
     }
 
+    /// #1416: a panel tab is named after its panel until its renderer reads the manifest (#1419).
+    @Test func aPanelTabIsNamedAfterItsPanel() {
+        var session = Self.session()
+        let id = PanelTabID(host: Self.host, local: "pn")
+        session.panelTabs = [PanelTab(id: id, panel: "pr-queue")]
+        let panel = TabPresentation(surface: .panel(id), session: session)
+        #expect(panel.title == "pr-queue")
+        #expect(panel.symbol == "rectangle.stack")
+        #expect(!panel.isExited)
+        #expect(TabPresentation(surface: .panel(PanelTabID(host: Self.host, local: "gone")), session: session).title == "Panel")
+    }
+
     @Test func filesTabIsNamedFiles() {
         let presentation = TabPresentation(surface: .files, session: Self.session())
         #expect(presentation.title == "Files")

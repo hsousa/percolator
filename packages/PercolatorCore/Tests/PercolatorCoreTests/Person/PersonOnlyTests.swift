@@ -14,6 +14,18 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.personApprovalAnswer(PersonApprovalAnswerParams(id: "r", allow: true))) == .answer)
     }
 
+    /// #1416 (ADR 0050): a panel click may run a verb (start a session, run a command), so it is the person's own, never
+    /// approvable; opening, reading and the toolbar's state stay open.
+    @Test func aPanelClickIsThePersonsAlone() {
+        let session = SessionID(host: Self.agent.host, local: "s")
+        let tab = PanelTabID(host: Self.agent.host, local: "pn")
+        let input = PanelUserInput.action(PanelVerb(verb: "terminal.run"), rows: nil)
+        #expect(PersonOnly.candidate(.panelAct(PanelActParams(sessionID: session, tabID: tab, input: input))) == .answer)
+        #expect(PersonOnly.candidate(.panelOpen(PanelOpenParams(sessionID: session, panel: "prs"))) == nil)
+        #expect(PersonOnly.candidate(.panelView(PanelTabTarget(sessionID: session, tabID: tab))) == nil)
+        #expect(PersonOnly.candidate(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: [:]))) == nil)
+    }
+
     @Test func everyListedKindIsApprovableWithoutState() {
         let approvable: [Request] = [
             .pairingApprove(id: "d"), .invitationCreate, .remoteConfigure(RemoteConfigureParams(enabled: false)),

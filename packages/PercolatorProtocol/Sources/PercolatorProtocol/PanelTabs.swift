@@ -1,0 +1,254 @@
+import Foundation
+
+/// A panel tab of a session (ADR 0050): `Surface.panel(id)` shows it. The daemon stores it with the session; closing its
+/// surface (`layout.apply` `closeTab`) removes it. Added in 202 (#1416).
+public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
+    /// At most this many panel tabs per session.
+    public static let maxTabs = 32
+    /// `props` and `state` each encode to at most this many bytes of JSON.
+    public static let maxJSONBytes = 16 * 1024
+
+    public var id: PanelTabID
+    /// The panel's name (its folder's name); the session's scope decides which definition it runs.
+    public var panel: String
+    /// What the opener passed in (`panel.open`), handed to every run.
+    public var props: [String: JSONValue]?
+    /// The toolbar's values by control id (`panel.setState`); nil until one changes.
+    public var state: [String: JSONValue]?
+
+    public init(id: PanelTabID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil) {
+        self.id = id
+        self.panel = panel
+        self.props = props
+        self.state = state
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, panel, props, state }
+
+    /// Tolerant: malformed `props` or `state` read nil; an empty `panel` fails the tab.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(PanelTabID.self, forKey: .id)
+        panel = try container.decode(String.self, forKey: .panel)
+        guard !panel.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .panel, in: container, debugDescription: "A panel tab needs a panel")
+        }
+        props = container.lossy(forKey: .props)
+        state = container.lossy(forKey: .state)
+    }
+
+    /// Whether `value` fits `maxJSONBytes` once encoded.
+    public static func fits(_ value: [String: JSONValue]) -> Bool {
+        ((try? JSONEncoder().encode(value))?.count ?? .max) <= maxJSONBytes
+    }
+}
+
+/// `panel.open`'s params; answered `.panelTab`. `region` nil = `SessionLayout.openingRegion`'s choice. Added in 202 (#1416).
+public struct PanelOpenParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var panel: String
+    public var props: [String: JSONValue]?
+    public var region: LayoutRegion?
+
+    public init(sessionID: SessionID, panel: String, props: [String: JSONValue]? = nil, region: LayoutRegion? = nil) {
+        self.sessionID = sessionID
+        self.panel = panel
+        self.props = props
+        self.region = region
+    }
+}
+
+/// One panel tab of a session: `panel.view`'s params. Added in 202 (#1416).
+public struct PanelTabTarget: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var tabID: PanelTabID
+
+    public init(sessionID: SessionID, tabID: PanelTabID) {
+        self.sessionID = sessionID
+        self.tabID = tabID
+    }
+}
+
+/// `panel.setState`: replace a panel tab's toolbar values (`PanelTab.state`); answered `.accepted`, then the session's
+/// upsert and a rerun. Added in 202 (#1416).
+public struct PanelSetStateParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var tabID: PanelTabID
+    public var state: [String: JSONValue]
+
+    public init(sessionID: SessionID, tabID: PanelTabID, state: [String: JSONValue]) {
+        self.sessionID = sessionID
+        self.tabID = tabID
+        self.state = state
+    }
+}
+
+/// `panel.act`: what a person did in a panel; answered `.accepted`, then `panel.view` events. Person only: never from a
+/// tool connection. Added in 202 (#1416).
+public struct PanelActParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var tabID: PanelTabID
+    public var input: PanelUserInput
+
+    public init(sessionID: SessionID, tabID: PanelTabID, input: PanelUserInput) {
+        self.sessionID = sessionID
+        self.tabID = tabID
+        self.input = input
+    }
+}
+
+/// A card dragged to a column (`PanelBoard.move`).
+public struct PanelMove: Codable, Hashable, Sendable {
+    /// The board's `move` callback id.
+    public var callback: String
+    public var card: String
+    public var from: String
+    public var to: String
+    /// The card's position in `to`.
+    public var index: Int
+
+    public init(callback: String, card: String, from: String, to: String, index: Int) {
+        self.callback = callback
+        self.card = card
+        self.from = from
+        self.to = to
+        self.index = index
+    }
+}
+
+/// What a person did in a panel, as a client reports it. The daemon runs a verb only from one of these (ADR 0050), never
+/// because a program printed it. Strict: a kind this daemon doesn't know fails the request. Added in 202 (#1416).
+public enum PanelUserInput: Hashable, Sendable {
+    /// A click on an action (toolbar, row, tile, card, detail, empty state). `rows`: the row (or tile/card) it belongs to,
+    /// or the selection a toolbar button acts on.
+    case action(PanelVerb, rows: [String]?)
+    /// A form's submit with its values by field id.
+    case submit(form: String, action: PanelVerb, values: [String: JSONValue])
+    /// A row's checkbox flipped to `value`.
+    case check(row: String, value: Bool, action: PanelVerb)
+    case move(PanelMove)
+    /// A `lazyDetail` row was selected.
+    case detail(row: String)
+}
+
+extension PanelUserInput: Codable {
+    private enum CodingKeys: String, CodingKey { case kind, action, rows, form, values, row, value, move }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(String.self, forKey: .kind)
+        switch kind {
+        case "action":
+            self = .action(
+                try container.decode(PanelVerb.self, forKey: .action), rows: try container.decodeIfPresent([String].self, forKey: .rows))
+        case "submit":
+            self = .submit(
+                form: try container.decode(String.self, forKey: .form), action: try container.decode(PanelVerb.self, forKey: .action),
+                values: try container.decode([String: JSONValue].self, forKey: .values))
+        case "check":
+            self = .check(
+                row: try container.decode(String.self, forKey: .row), value: try container.decode(Bool.self, forKey: .value),
+                action: try container.decode(PanelVerb.self, forKey: .action))
+        case "move":
+            self = .move(try container.decode(PanelMove.self, forKey: .move))
+        case "detail":
+            self = .detail(row: try container.decode(String.self, forKey: .row))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown panel input \(kind)")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .action(let action, let rows):
+            try container.encode("action", forKey: .kind)
+            try container.encode(action, forKey: .action)
+            try container.encodeIfPresent(rows, forKey: .rows)
+        case .submit(let form, let action, let values):
+            try container.encode("submit", forKey: .kind)
+            try container.encode(form, forKey: .form)
+            try container.encode(action, forKey: .action)
+            try container.encode(values, forKey: .values)
+        case .check(let row, let value, let action):
+            try container.encode("check", forKey: .kind)
+            try container.encode(row, forKey: .row)
+            try container.encode(value, forKey: .value)
+            try container.encode(action, forKey: .action)
+        case .move(let move):
+            try container.encode("move", forKey: .kind)
+            try container.encode(move, forKey: .move)
+        case .detail(let row):
+            try container.encode("detail", forKey: .kind)
+            try container.encode(row, forKey: .row)
+        }
+    }
+}
+
+/// What a panel tab shows: its last good tree, whether a run is going, and the last run's failure. `panel.view`'s answer
+/// and event (full replacement, newest wins per tab). Added in 202 (#1416).
+public struct PanelView: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var tabID: PanelTabID
+    /// The last tree a run printed; nil before the first good run. A failed run keeps it.
+    public var tree: PanelTree?
+    /// A run is going.
+    public var running: Bool
+    /// The last run failed; nil once one succeeds.
+    public var error: PanelRunError?
+    /// When `tree` was printed.
+    public var updatedAt: Date?
+
+    public init(
+        sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
+        updatedAt: Date? = nil
+    ) {
+        self.sessionID = sessionID
+        self.tabID = tabID
+        self.tree = tree
+        self.running = running
+        self.error = error
+        self.updatedAt = updatedAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt }
+
+    /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        tabID = try container.decode(PanelTabID.self, forKey: .tabID)
+        tree = container.lossy(forKey: .tree)
+        running = container.lossy(forKey: .running) ?? false
+        error = container.lossy(forKey: .error)
+        updatedAt = container.lossy(forKey: .updatedAt)
+    }
+}
+
+/// Why a panel run failed: shown as a banner over the last good tree.
+public struct PanelRunError: Codable, Hashable, Sendable {
+    public var message: String
+    /// The tail of the program's standard error.
+    public var stderr: String?
+    /// The program's exit status; nil when it didn't exit (timeout, output cap, a tree that didn't validate).
+    public var exitCode: Int32?
+    public var at: Date
+
+    public init(message: String, stderr: String? = nil, exitCode: Int32? = nil, at: Date) {
+        self.message = message
+        self.stderr = stderr
+        self.exitCode = exitCode
+        self.at = at
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// `Session.panelTabs`, tolerantly: bad entries dropped, a repeated id keeps the first; nil when absent, not a list, or
+    /// nothing is left.
+    func decodeLossyPanelTabs(forKey key: Key) -> [PanelTab]? {
+        guard let all = decodeLossyList(PanelTab.self, forKey: key) else { return nil }
+        var seen = Set<PanelTabID>()
+        let kept = all.filter { seen.insert($0.id).inserted }
+        return kept.isEmpty ? nil : kept
+    }
+}

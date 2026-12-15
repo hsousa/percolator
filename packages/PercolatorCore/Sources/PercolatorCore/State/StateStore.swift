@@ -233,7 +233,8 @@ public actor StateStore {
             }
             // #475: a preview tab the layout doesn't place, or a preview surface without its tab, is dropped.
             // #893 (ADR 0020): a retired Home tab (an older daemon's project home) is dropped.
-            var loaded = PreviewTabs.loaded(session)
+            // #1416: likewise a panel tab.
+            var loaded = PanelTabs.loaded(PreviewTabs.loaded(session))
             loaded.layout = loaded.layout?.droppingRetiredHome()
             sessionsByID[session.id] = loaded
         }
@@ -769,6 +770,8 @@ public actor StateStore {
         updated.simulatorTabs = SimulatorTabs.removingClosed(by: ops, from: current, layout: layout)
         // Closing a preview tab's surface removes its record in this same write (#475).
         updated.previewTabs = PreviewTabs.removingClosed(by: ops, from: current, layout: layout)
+        // Closing a panel tab's surface removes its record in this same write (#1416).
+        updated.panelTabs = PanelTabs.removingClosed(by: ops, from: current, layout: layout)
         guard updated != current else { return current }
         try persist(updated, from: current)
         publishUpsert(updated, cause: "applyLayout")
@@ -916,6 +919,46 @@ public actor StateStore {
             publishUpsert(updated, cause: "openPreviewTab")
         }
         return tab
+    }
+
+    /// `panel.open` (#1416): adds the tab (or reuses the session's tab already on that panel with the same props), places
+    /// and shows it, then persists and publishes the session once. Unknown session `notFound`; archived `invalidRequest`.
+    public func openPanelTab(
+        panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in id: SessionID, newID: PanelTabID
+    ) throws -> PanelTab {
+        guard let current = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let (updated, tab) = try PanelTabs.open(panel: panel, props: props, region: region, in: current, newID: newID)
+        if updated != current {
+            try persist(updated, from: current)
+            publishUpsert(updated, cause: "openPanelTab")
+        }
+        return tab
+    }
+
+    /// `panel.setState` (#1416): stores a panel tab's toolbar values; nothing is published when nothing changed. Unknown
+    /// session or tab `notFound`; archived session `invalidRequest`.
+    @discardableResult
+    public func setPanelState(_ params: PanelSetStateParams) throws -> PanelTab {
+        guard let current = sessionsByID[params.sessionID] else {
+            throw ProtocolError(code: .notFound, message: "No such session \(params.sessionID)")
+        }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let (updated, tab) = try PanelTabs.setState(params.state, of: params.tabID, in: current)
+        if updated != current {
+            try persist(updated, from: current)
+            publishUpsert(updated, cause: "setPanelState")
+        }
+        return tab
+    }
+
+    /// The session's panel tab `tab`; `notFound` for an unknown session or tab.
+    public func panelTab(_ tab: PanelTabID, in id: SessionID) throws -> PanelTab {
+        guard let session = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }
+        guard let found = session.panelTabs?.first(where: { $0.id == tab }) else {
+            throw ProtocolError(code: .notFound, message: "No such panel \(tab) in \(session.name)")
+        }
+        return found
     }
 
     /// `simulator.setTabDevice` (#290): stores the device a tab shows; nothing is published when nothing changed. Unknown
@@ -1197,6 +1240,7 @@ public actor StateStore {
         case .agentContext(let update): [update.sessionID]
         case .sessionRemoved(let removed): [removed.sessionID]
         case .browserTabState(let state): [state.sessionID]
+        case .panelView(let view): [view.sessionID]
         case .layoutRevealed(let reveal): [reveal.sessionID]
         case .projectRemoved(let removed): windows.filter { $0.value.edge.projectID == removed.projectID }.map(\.key)
         default: []
@@ -1232,7 +1276,7 @@ public actor StateStore {
 
     /// The session without its quiet fields. A change to anything left (status, unread, agents but their context,
     /// layout, name, account, workspace…) is what notifications, services and a person's clicks wait on: never held.
-    /// Quiet: activity time, git, terminals, browser/simulator/preview tabs (opening or closing one changes the layout),
+    /// Quiet: activity time, git, terminals, browser/simulator/preview/panel tabs (opening or closing one changes the layout),
     /// the retitle countdown, context usage (`agent.context`).
     static func edge(of session: Session) -> Session {
         var edge = session
@@ -1242,6 +1286,7 @@ public actor StateStore {
         edge.browserTabs = nil
         edge.simulatorTabs = nil
         edge.previewTabs = nil
+        edge.panelTabs = nil
         edge.retitle = nil
         for index in edge.agents.indices { edge.agents[index].context = nil }
         return edge

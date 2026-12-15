@@ -482,7 +482,11 @@ public final class DaemonServer: @unchecked Sendable {
         var timelineStreams = TimelineStreams()
         // A remote connection's topics (`sub`/`unsub`) and the session each of its agent and terminal streams was
         // admitted under, so `unsub` can stop them. Local connections keep none: they receive everything.
-        var topics: Set<SessionID> = []
+        var topics: Set<SessionID> = [] {
+            didSet { heldTopics.withLock { $0 = topics } }
+        }
+        // `topics` as the event forwarder reads it: a session's hub events (panel views) reach a remote only under its topic.
+        let heldTopics = Mutex<Set<SessionID>>([])
         var agentSessions: [AgentID: SessionID] = [:]
         var terminalSessions: [TerminalID: SessionID] = [:]
         // Keyed by the client's stream ID. A finished forwarder (its terminal ended) stays until replaced or unsubscribed,
@@ -699,6 +703,9 @@ public final class DaemonServer: @unchecked Sendable {
                                     let event = shared.sequenced.event
                                     // The stopping notice is for people at the host only.
                                     if kind.isRemote, Self.isLocalOnly(event) { continue }
+                                    if kind.isRemote, let owner = Self.topicOwner(of: event), !heldTopics.withLock({ $0.contains(owner) }) {
+                                        continue
+                                    }
                                     if let scope {
                                         guard scope.admits(event) else { continue }
                                         // Revoked: stop (the connection is cancelled below).
@@ -996,6 +1003,12 @@ public final class DaemonServer: @unchecked Sendable {
                         // #475: a remote opens a session's preview only once it holds that session's topic.
                         if kind.isRemote, !topics.contains(params.sessionID) {
                             try await send(.failure(Self.notSubscribed(params.sessionID)), id: id, on: connection)
+                            continue
+                        }
+                    case _ where request.panelSessionID != nil:
+                        // #1416: a remote reaches a session's panels only once it holds that session's topic.
+                        if kind.isRemote, let session = request.panelSessionID, !topics.contains(session) {
+                            try await send(.failure(Self.notSubscribed(session)), id: id, on: connection)
                             continue
                         }
                     case _ where request.method.hasPrefix("browser."):

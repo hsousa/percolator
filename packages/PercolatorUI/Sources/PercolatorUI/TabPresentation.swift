@@ -77,6 +77,12 @@ public struct TabPresentation: Equatable, Sendable {
             title = name.isEmpty ? String(localized: "Preview", bundle: #bundle) : name
             symbol = FilePreviewPresentation.symbol(forPath: path)
             isExited = false
+        case .panel(let id):
+            // #1416: the panel's name until its renderer reads the manifest's title and symbol (#1419).
+            let name = session.panelTabs?.first { $0.id == id }?.panel ?? ""
+            title = name.isEmpty ? String(localized: "Panel", bundle: #bundle) : name
+            symbol = "rectangle.stack"
+            isExited = false
         case .unknown(let kind, _, _):
             title = kind
             symbol = "questionmark.square.dashed"

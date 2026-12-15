@@ -2149,6 +2149,19 @@ extension WireSurfaceTests {
             "BranchInfo": ["checkedOutIn", "name"],
             "SetAccountParams": ["accountID", "restart", "sessionID"],
         ],
+        202: [
+            "Session": [
+                "accountID", "agents", "browserTabs", "createdAt", "git", "id", "lastActivityAt", "layout", "name", "namePending", "panelTabs", "previewTabs", "projectID",
+                "retitle", "simulatorTabs", "status", "terminals", "unread", "workspace", "xcode",
+            ],
+            "SessionCreateParams": ["accountID", "agentID", "attachments", "autoName", "name", "projectID", "prompt", "provider", "settings", "workspace"],
+            "SessionPreviewParams": ["name", "projectID", "prompt", "workspace"],
+            "WorkspacePreview": ["autoNamed", "branch", "directoryName", "kind", "name"],
+            "SessionRenameParams": ["branch", "name", "sessionID"],
+            "ProjectBranches": ["branches", "defaultBase"],
+            "BranchInfo": ["checkedOutIn", "name"],
+            "SetAccountParams": ["accountID", "restart", "sessionID"],
+        ],
     ]
 
     static let existingBranchEncodings: [Int: String] = [
@@ -2317,6 +2330,7 @@ extension WireSurfaceTests {
         199: #"{"existingBranch":{"name":"x"}}"#,
         200: #"{"existingBranch":{"name":"x"}}"#,
         201: #"{"existingBranch":{"name":"x"}}"#,
+        202: #"{"existingBranch":{"name":"x"}}"#,
     ]
 
     @Test func currentVersionMatchesItsPinnedPromptFirstFields() throws {
@@ -2336,6 +2350,7 @@ extension WireSurfaceTests {
         session.browserTabs = [BrowserTab(id: BrowserTabID(host: host, local: "b"), url: "https://example.com", title: "t")]
         session.simulatorTabs = [SimulatorTab(id: SimulatorTabID(host: host, local: "sim"), udid: "U")]
         session.previewTabs = [PreviewTab(id: PreviewTabID(host: host, local: "pv"), path: "a.md")]
+        session.panelTabs = [PanelTab(id: PanelTabID(host: host, local: "pn"), panel: "prs")]
         session.xcode = "27C5050"
         let current = try [
             "Session": keys(session),

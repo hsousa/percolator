@@ -97,6 +97,26 @@ import PercolatorProtocol
         #expect(await context.workspaceCalls == [.closeTab(.preview(preview), [.closeTab(.preview(preview)), .setCollapsed(.side, true), .setFraction(.side, 0.5)])])
     }
 
+    /// #1416: a panel tab is listed by its sanitized name and parses back from its reference; closing or moving it is the
+    /// person's (refused here, as the daemon's `toolMayApply` would), so nothing is sent.
+    @Test func aPanelIsListedByItsNameAndStaysThePersons() async throws {
+        let context = FakeToolContext()
+        let panel = PanelTabID(host: Self.host, local: "pn1")
+        var session = try await context.session()
+        session.panelTabs = [PanelTab(id: panel, panel: "pr\"queue\"\nx")]
+        await context.setSession(session)
+        try await context.place([.panel(panel)], in: .main)
+        let text = await run(context, "workspace_layout").text ?? ""
+        #expect(text.contains(#"panel:pn1 - panel "pr\"queue\" x""#), "\(text)")
+        #expect(try WorkspaceTab.parse("panel:pn1", in: try await context.session()) == .panel(panel))
+        let closed = await run(context, "workspace_close", #"{"tab": "panel:pn1"}"#)
+        #expect(closed.isError == true)
+        #expect(closed.text?.contains("panel tabs are the person's") == true, "\(closed.text ?? "")")
+        let moved = await run(context, "workspace_move", #"{"tab": "panel:pn1", "region": "side"}"#)
+        #expect(moved.isError == true)
+        #expect(await context.workspaceCalls.isEmpty)
+    }
+
     // MARK: workspace_open
 
     /// Diff and files default to the side region (next to the conversation, not over it); a named region is honoured.

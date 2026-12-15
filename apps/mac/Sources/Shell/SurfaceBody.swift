@@ -57,13 +57,20 @@ struct SurfaceBody: View {
             SimulatorTab(tabID: id, session: session, scene: scene, host: host).id(id)
         case .preview(let id)?:
             PreviewTab(tabID: id, session: session, scene: scene, host: host).id(id)
+        case .panel?:
+            // #1416: the renderer is #1419; until then a panel tab reads like any tab this build can't draw.
+            unsupported("panel")
         case .unknown(let kind, _, _)?:
-            ContentUnavailableView(
-                "Unsupported Tab", systemImage: "questionmark.square.dashed",
-                description: Text("This version of Percolator can't show a \(kind) tab.")
-            )
-            .emptyStateFill()
+            unsupported(kind)
         }
+    }
+
+    private func unsupported(_ kind: String) -> some View {
+        ContentUnavailableView(
+            "Unsupported Tab", systemImage: "questionmark.square.dashed",
+            description: Text("This version of Percolator can't show a \(kind) tab.")
+        )
+        .emptyStateFill()
     }
 
     @ViewBuilder

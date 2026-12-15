@@ -98,6 +98,13 @@ extension DaemonServer {
     /// its kind shares comes from `shared` (encoded once); only a per-connection one (a device's own `devices` list, an
     /// invitation removed) is encoded here. `unverifiedLocal` matters only for `showsBrowserPage` events,
     /// `hidesInvitation` only for one `withoutInvitation` strips (callers ask the async gates for those alone).
+    /// The session whose topic a hub event needs on a remote connection, nil for one every connection gets: a panel's
+    /// view is a per-session stream (#1416) like an agent's or a terminal's.
+    static func topicOwner(of event: Event) -> SessionID? {
+        if case .panelView(let view) = event { return view.sessionID }
+        return nil
+    }
+
     static func eventFrame(
         _ shared: SharedEvent, remote: Bool, scoped: Bool, unverifiedLocal: Bool, hidesInvitation: Bool, deviceID: () -> String?
     ) throws -> Frame? {
@@ -417,6 +424,17 @@ extension DaemonServer {
 }
 
 extension Request {
+    /// The session a `panel.*` request names (#1416); nil for any other request. A remote connection needs its topic.
+    var panelSessionID: SessionID? {
+        switch self {
+        case .panelOpen(let params): params.sessionID
+        case .panelSetState(let params): params.sessionID
+        case .panelAct(let params): params.sessionID
+        case .panelView(let target): target.sessionID
+        default: nil
+        }
+    }
+
     /// The session a `simulator.*` request names; nil for any other request.
     var simulatorSessionID: SessionID? {
         switch self {

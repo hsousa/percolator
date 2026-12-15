@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+import PercolatorProtocol
+@testable import PercolatorClient
+
+/// #1416 (ADR 0050): `DaemonStore`'s panel requests (topic held around each on a remote store) and `panelViews()`.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DaemonStorePanelTests {
+    nonisolated static let tab = PanelTab(id: PanelTabID(host: Fixtures.host, local: "pn"), panel: "prs")
+
+    private func store(_ link: ScriptedLink, joinsTopics: Bool) async -> DaemonStore {
+        let connector = ScriptedConnector()
+        connector.enqueue(link)
+        let store = DaemonStore(connector: connector, sleep: SleepGate().sleeper, joinsTopics: joinsTopics)
+        store.start()
+        await waitUntil { store.connection == .connected(daemonVersion: "test") }
+        return store
+    }
+
+    @Test func everyPanelRequestHoldsTheSessionsTopicAndReadsItsAnswer() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let view = PanelView(sessionID: session.id, tabID: Self.tab.id, running: true)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
+            switch request {
+            case .panelOpen: .panelTab(Self.tab)
+            case .panelView: .panelView(view)
+            default: .accepted
+            }
+        })
+        let store = await store(link, joinsTopics: true)
+        #expect(try await store.openPanel(session: session.id, panel: "prs", props: ["a": .bool(true)], region: .side) == Self.tab)
+        #expect(try await store.panelView(session: session.id, tab: Self.tab.id) == view)
+        try await store.setPanelState(session: session.id, tab: Self.tab.id, state: ["q": .string("x")])
+        let input = PanelUserInput.detail(row: "r")
+        try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input)
+        let sub = Request.sub(.session(session.id))
+        let unsub = Request.unsub(.session(session.id))
+        #expect(link.intents == [
+            sub, .panelOpen(PanelOpenParams(sessionID: session.id, panel: "prs", props: ["a": .bool(true)], region: .side)), unsub,
+            sub, .panelView(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
+            sub, .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: Self.tab.id, state: ["q": .string("x")])), unsub,
+            sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input)), unsub,
+        ])
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    @Test func refusalsAndWrongAnswersThrowAndReleaseTheTopic() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let refusal = ProtocolError(code: .panelNotFound, message: "No panel prs")
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
+            switch request {
+            case .panelOpen, .panelAct: .failure(refusal)
+            case .panelView: .panelTab(Self.tab)
+            default: .panelTab(Self.tab)
+            }
+        })
+        let store = await store(link, joinsTopics: true)
+        await #expect(throws: refusal) { _ = try await store.openPanel(session: session.id, panel: "prs") }
+        await #expect(throws: refusal) { try await store.actInPanel(session: session.id, tab: Self.tab.id, input: .detail(row: "r")) }
+        await #expect(throws: ClientError.unexpectedResponse) { _ = try await store.panelView(session: session.id, tab: Self.tab.id) }
+        await #expect(throws: ClientError.unexpectedResponse) { try await store.setPanelState(session: session.id, tab: Self.tab.id, state: [:]) }
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    @Test func viewEventsReachEveryStreamAndAreNotMirrored() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { _ in .accepted })
+        let store = await store(link, joinsTopics: false)
+        let sessionsBefore = store.sessions
+        var first = store.panelViews().makeAsyncIterator()
+        var second = store.panelViews().makeAsyncIterator()
+        #expect(store.panelViewStreamCount == 2)
+        let view = PanelView(sessionID: session.id, tabID: Self.tab.id, running: true)
+        link.emit(1, .panelView(view))
+        #expect(await first.next() == view)
+        #expect(await second.next() == view)
+        #expect(store.sessions == sessionsBefore)
+
+        let task = Task { for await _ in store.panelViews() {} }
+        #expect(await waitFor { store.panelViewStreamCount == 3 })
+        task.cancel()
+        await task.value
+        #expect(await waitFor { store.panelViewStreamCount == 2 })
+        await store.stop()
+    }
+}

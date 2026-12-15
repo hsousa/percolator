@@ -562,6 +562,11 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         /// Added in 175 (#1268): `children: archive` where some child would lose work (an unmerged branch, uncommitted
         /// changes); `ProtocolError.children` lists them with their losses. `forceChildren` archives them anyway.
         case childrenWouldLoseWork
+        /// Added in 202 (#1416, ADR 0050): no panel of that name is defined in the session's scope (bundled, host or its
+        /// project), or it was removed.
+        case panelNotFound
+        /// Added in 202 (#1416, ADR 0050): a project panel whose folder the person hasn't approved, or changed since.
+        case panelUntrusted
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

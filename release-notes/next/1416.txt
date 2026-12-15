@@ -1,0 +1,1 @@
+INTERNAL: Native panels wire: typed view-tree nodes with tolerant decode, `Surface.panel` and session panel tabs, `panel.open`/`setState`/`view`/`act` (act person-only) and the `panel.view` event, protocol 202. (#1416)

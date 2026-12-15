@@ -1,0 +1,50 @@
+import Foundation
+import PercolatorProtocol
+
+extension DaemonStore {
+    /// `panel.view` events (#1416, ADR 0050): a panel tab's tree, run state and last failure, full replacement, newest wins
+    /// per tab. Not part of the mirror (trees can be large and only a shown tab needs one): a panel model reads the current
+    /// view with `panelView(session:tab:)` and follows this stream (`EventFanOut`, newest 64 buffered) while it is shown.
+    public func panelViews() -> AsyncStream<PanelView> { panelViewFanOut.stream() }
+
+    /// Test seam: live `panelViews()` streams.
+    var panelViewStreamCount: Int { panelViewFanOut.count }
+
+    /// `panel.open`: a tab of `panel` with `props` in `session` (the session's tab already on that panel with the same
+    /// props, if any), in `region` (nil: `SessionLayout.openingRegion`'s choice). The tab arrives with `session.upserted`.
+    public func openPanel(session: SessionID, panel: String, props: [String: JSONValue]? = nil, region: LayoutRegion? = nil) async throws -> PanelTab {
+        let request = Request.panelOpen(PanelOpenParams(sessionID: session, panel: panel, props: props, region: region))
+        switch try await send(request, holdingTopicOf: session) {
+        case .panelTab(let tab): return tab
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.view`: the tab's current view.
+    public func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView {
+        switch try await send(.panelView(PanelTabTarget(sessionID: session, tabID: tab)), holdingTopicOf: session) {
+        case .panelView(let view): return view
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.setState`: the tab's toolbar values; the stored tab arrives with `session.upserted`.
+    public func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws {
+        try await sendAccepted(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: state)), session: session)
+    }
+
+    /// `panel.act`: what the person did in the tab. Only ever from the person's own click or tap (ADR 0050).
+    public func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws {
+        try await sendAccepted(.panelAct(PanelActParams(sessionID: session, tabID: tab, input: input)), session: session)
+    }
+
+    private func sendAccepted(_ request: Request, session: SessionID) async throws {
+        switch try await send(request, holdingTopicOf: session) {
+        case .accepted: return
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+}

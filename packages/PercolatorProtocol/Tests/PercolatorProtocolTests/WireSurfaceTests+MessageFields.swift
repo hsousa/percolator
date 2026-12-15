@@ -1453,6 +1453,7 @@ extension WireSurfaceTests {
         199: messageFieldSurfaces199,
         200: messageFieldSurfaces200,
         201: messageFieldSurfaces201,
+        202: messageFieldSurfaces202,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1588,6 +1589,7 @@ extension WireSurfaceTests {
             Self.messageFields131(), Self.messageFields132(), Self.messageFields133(), Self.messageFields134(), Self.messageFields135(), Self.messageFields136(), Self.messageFields137(), Self.messageFields138(), Self.messageFields139(), Self.messageFields140(), Self.messageFields141(), Self.messageFields143(), Self.messageFields144(), Self.messageFields145(), Self.messageFields146(), Self.messageFields148(), Self.messageFields149(), Self.messageFields150(), Self.messageFields151(), Self.messageFields152(), Self.messageFields153(), Self.messageFields154(), Self.messageFields155(), Self.messageFields156(), Self.messageFields158(), Self.messageFields159(), Self.messageFields160(), Self.messageFields161(), Self.messageFields162(), Self.messageFields163(), Self.messageFields164(),
             Self.messageFields165(), Self.messageFields166(), Self.messageFields167(), Self.messageFields169(), Self.messageFields170(), Self.messageFields171(), Self.messageFields172(), Self.messageFields173(), Self.messageFields174(), Self.messageFields175(), Self.messageFields176(), Self.messageFields178(), Self.messageFields180(), Self.messageFields181(), Self.messageFields182(), Self.messageFields183(), Self.messageFields184(), Self.messageFields185(), Self.messageFields186(), Self.messageFields187(), Self.messageFields188(), Self.messageFields189(), Self.messageFields190(), Self.messageFields192(), Self.messageFields193(), Self.messageFields194(), Self.messageFields196(), Self.messageFields197(), Self.messageFields198(), Self.messageFields199(),
             Self.messageFields200(), Self.messageFields201(),
+            Self.messageFields202(),
         ]
         #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == added.reduce(current) { $0.merging($1) { _, new in new } })
     }

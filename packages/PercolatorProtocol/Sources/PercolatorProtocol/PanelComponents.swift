@@ -1,0 +1,544 @@
+import Foundation
+
+// The components of a panel view tree (`PanelTree`, ADR 0050), one per section of `docs/internals/panels.md`. Required
+// fields fail the value (its list drops it, or its node reads `.unknown`); optional ones read nil when malformed.
+// Added in 202 (#1416).
+
+// MARK: - Toolbar
+
+/// A control in the panel's toolbar. Values of segmented, picker, search and toggle controls are the tab's state
+/// (`PanelTab.state`, keyed by control id); a kind this build doesn't know is `.unknown`.
+public enum PanelToolbarItem: Hashable, Sendable {
+    case segmented(PanelChoice)
+    case picker(PanelChoice)
+    case search(PanelSearch)
+    case toggle(PanelToggle)
+    case button(PanelAction)
+    case unknown(kind: String, raw: JSONValue)
+
+    public var kind: String {
+        switch self {
+        case .segmented: "segmented"
+        case .picker: "picker"
+        case .search: "search"
+        case .toggle: "toggle"
+        case .button: "button"
+        case .unknown(let kind, _): kind
+        }
+    }
+}
+
+extension PanelToolbarItem: Codable {
+    public init(from decoder: any Decoder) throws {
+        let (kind, raw) = try PanelKinded.read(decoder)
+        let item: PanelToolbarItem? = switch kind {
+        case "segmented": (try? PanelChoice(from: decoder)).map(PanelToolbarItem.segmented)
+        case "picker": (try? PanelChoice(from: decoder)).map(PanelToolbarItem.picker)
+        case "search": (try? PanelSearch(from: decoder)).map(PanelToolbarItem.search)
+        case "toggle": (try? PanelToggle(from: decoder)).map(PanelToolbarItem.toggle)
+        case "button": (try? PanelAction(from: decoder)).map(PanelToolbarItem.button)
+        default: nil
+        }
+        self = item ?? .unknown(kind: kind, raw: raw)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .segmented(let value), .picker(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .search(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .toggle(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .button(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .unknown(_, let raw): try raw.encode(to: encoder)
+        }
+    }
+}
+
+/// A segmented control or a menu picker.
+public struct PanelChoice: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String?
+    public var value: String?
+    public var options: [PanelOption]
+
+    private enum CodingKeys: String, CodingKey { case id, title, value, options }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = container.lossy(forKey: .title)
+        value = container.lossy(forKey: .value)
+        options = container.decodeLossyList(PanelOption.self, forKey: .options) ?? []
+    }
+}
+
+public struct PanelSearch: Codable, Hashable, Sendable {
+    public var id: String
+    public var placeholder: String?
+    public var value: String?
+
+    private enum CodingKeys: String, CodingKey { case id, placeholder, value }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        placeholder = container.lossy(forKey: .placeholder)
+        value = container.lossy(forKey: .value)
+    }
+}
+
+public struct PanelToggle: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var symbol: String?
+    public var value: Bool
+
+    private enum CodingKeys: String, CodingKey { case id, title, symbol, value }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        symbol = container.lossy(forKey: .symbol)
+        value = container.lossy(forKey: .value) ?? false
+    }
+}
+
+// MARK: - List
+
+public enum PanelSelection: String, Codable, Hashable, Sendable, CaseIterable {
+    case none, single, multi
+}
+
+public struct PanelList: Codable, Hashable, Sendable {
+    /// Nil (or unknown) = `none`.
+    public var selection: PanelSelection?
+    /// Up to two detail or form nodes above the first section.
+    public var header: [PanelNode]?
+    public var sections: [PanelSection]
+
+    private enum CodingKeys: String, CodingKey { case selection, header, sections }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        selection = container.lossy(forKey: .selection)
+        header = container.decodeLossyList(PanelNode.self, forKey: .header)
+        sections = try container.decode([LossyElement<PanelSection>].self, forKey: .sections).compactMap(\.value)
+    }
+}
+
+public struct PanelSection: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String?
+    public var footer: String?
+    public var collapsible: Bool?
+    /// The initial state; the client keeps it after that.
+    public var collapsed: Bool?
+    /// Shown on one row when `rows` is empty; without it an empty section hides.
+    public var emptyText: String?
+    public var rows: [PanelRow]
+
+    private enum CodingKeys: String, CodingKey { case id, title, footer, collapsible, collapsed, emptyText, rows }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = container.lossy(forKey: .title)
+        footer = container.lossy(forKey: .footer)
+        collapsible = container.lossy(forKey: .collapsible)
+        collapsed = container.lossy(forKey: .collapsed)
+        emptyText = container.lossy(forKey: .emptyText)
+        rows = container.decodeLossyList(PanelRow.self, forKey: .rows) ?? []
+    }
+}
+
+public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var subtitle: String?
+    /// Plain text under the title, up to 4 lines.
+    public var body: String?
+    public var icon: PanelIcon?
+    public var badges: [PanelBadge]?
+    public var accessories: [PanelAccessory]?
+    public var actions: [PanelAction]?
+    public var check: PanelCheck?
+    public var disabled: Bool?
+    /// One of detail, form, empty, loading or error.
+    public var detail: PanelNode?
+    /// The program draws the detail when the row is selected (a `detail` input).
+    public var lazyDetail: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, subtitle, body, icon, badges, accessories, actions, check, disabled, detail, lazyDetail
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = container.lossy(forKey: .subtitle)
+        body = container.lossy(forKey: .body)
+        icon = container.lossy(forKey: .icon)
+        badges = container.decodeLossyList(PanelBadge.self, forKey: .badges)
+        accessories = container.decodeLossyList(PanelAccessory.self, forKey: .accessories)
+        actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
+        check = container.lossy(forKey: .check)
+        disabled = container.lossy(forKey: .disabled)
+        detail = container.lossy(forKey: .detail)
+        lazyDetail = container.lossy(forKey: .lazyDetail)
+    }
+}
+
+/// A leading checkbox; clicking it runs `action` with the row id and the new value.
+public struct PanelCheck: Codable, Hashable, Sendable {
+    public var value: Bool
+    public var action: PanelVerb
+}
+
+/// A trailing accessory of a row or card.
+public enum PanelAccessory: Hashable, Sendable {
+    case text(String)
+    /// An ISO 8601 date as written (`PanelDate.parse`).
+    case date(String)
+    case count(Int, symbol: String?)
+    case symbol(String, label: String)
+    /// 0...1; nil = a spinner.
+    case progress(Double?)
+    case unknown(kind: String, raw: JSONValue)
+}
+
+extension PanelAccessory: Codable {
+    private enum CodingKeys: String, CodingKey { case kind, value, symbol, label }
+
+    public init(from decoder: any Decoder) throws {
+        let (kind, raw) = try PanelKinded.read(decoder)
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let accessory: PanelAccessory? = switch kind {
+        case "text": (container.lossy(forKey: .value) as String?).map(PanelAccessory.text)
+        case "date": (container.lossy(forKey: .value) as String?).map(PanelAccessory.date)
+        case "count": (container.lossy(forKey: .value) as Int?).map { .count($0, symbol: container.lossy(forKey: .symbol)) }
+        case "symbol":
+            if let symbol: String = container.lossy(forKey: .symbol), let label: String = container.lossy(forKey: .label) {
+                .symbol(symbol, label: label)
+            } else {
+                nil
+            }
+        case "progress": .progress((container.lossy(forKey: .value) as Double?).map { min(max($0, 0), 1) })
+        default: nil
+        }
+        self = accessory ?? .unknown(kind: kind, raw: raw)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        if case .unknown(_, let raw) = self { return try raw.encode(to: encoder) }
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .text(let value):
+            try container.encode("text", forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case .date(let value):
+            try container.encode("date", forKey: .kind)
+            try container.encode(value, forKey: .value)
+        case .count(let value, let symbol):
+            try container.encode("count", forKey: .kind)
+            try container.encode(value, forKey: .value)
+            try container.encodeIfPresent(symbol, forKey: .symbol)
+        case .symbol(let symbol, let label):
+            try container.encode("symbol", forKey: .kind)
+            try container.encode(symbol, forKey: .symbol)
+            try container.encode(label, forKey: .label)
+        case .progress(let value):
+            try container.encode("progress", forKey: .kind)
+            try container.encodeIfPresent(value, forKey: .value)
+        case .unknown:
+            break
+        }
+    }
+}
+
+// MARK: - Detail
+
+public struct PanelDetail: Codable, Hashable, Sendable {
+    public var title: String?
+    public var subtitle: String?
+    public var fields: [PanelField]?
+    /// A plain-text paragraph.
+    public var text: String?
+    /// `text` in the monospaced font, scrolling sideways.
+    public var monospaced: Bool?
+    public var actions: [PanelAction]?
+
+    private enum CodingKeys: String, CodingKey { case title, subtitle, fields, text, monospaced, actions }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = container.lossy(forKey: .title)
+        subtitle = container.lossy(forKey: .subtitle)
+        fields = container.decodeLossyList(PanelField.self, forKey: .fields)
+        text = container.lossy(forKey: .text)
+        monospaced = container.lossy(forKey: .monospaced)
+        actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
+    }
+}
+
+public enum PanelFieldFormat: String, Codable, Hashable, Sendable, CaseIterable {
+    /// `value` is an ISO 8601 date.
+    case date
+}
+
+/// A label/value line of a detail.
+public struct PanelField: Codable, Hashable, Sendable {
+    public var label: String
+    public var value: String
+    public var role: PanelRole?
+    public var monospaced: Bool?
+    public var format: PanelFieldFormat?
+
+    private enum CodingKeys: String, CodingKey { case label, value, role, monospaced, format }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        label = try container.decode(String.self, forKey: .label)
+        value = try container.decode(String.self, forKey: .value)
+        role = container.lossy(forKey: .role)
+        monospaced = container.lossy(forKey: .monospaced)
+        format = container.lossy(forKey: .format)
+    }
+}
+
+// MARK: - Form
+
+public struct PanelForm: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String?
+    public var fields: [PanelFormField]
+    public var submit: PanelAction
+    public var cancel: PanelCancel?
+
+    private enum CodingKeys: String, CodingKey { case id, title, fields, submit, cancel }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = container.lossy(forKey: .title)
+        fields = container.decodeLossyList(PanelFormField.self, forKey: .fields) ?? []
+        submit = try container.decode(PanelAction.self, forKey: .submit)
+        cancel = container.lossy(forKey: .cancel)
+    }
+}
+
+/// Clears a form back to the tree's values.
+public struct PanelCancel: Codable, Hashable, Sendable {
+    public var title: String
+}
+
+public enum PanelInputKind: String, Codable, Hashable, Sendable, CaseIterable {
+    case text, textarea, picker, segmented, toggle
+}
+
+/// A form field; a kind this build doesn't know is `.unknown`.
+public enum PanelFormField: Hashable, Sendable {
+    case input(PanelInput)
+    case unknown(kind: String, raw: JSONValue)
+}
+
+extension PanelFormField: Codable {
+    public init(from decoder: any Decoder) throws {
+        let (kind, raw) = try PanelKinded.read(decoder)
+        if let kind = PanelInputKind(rawValue: kind), let input = try? PanelInput(kind: kind, from: decoder) {
+            self = .input(input)
+        } else {
+            self = .unknown(kind: kind, raw: raw)
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        switch self {
+        case .input(let input): try input.encode(to: encoder)
+        case .unknown(_, let raw): try raw.encode(to: encoder)
+        }
+    }
+}
+
+/// One input of a form. `value`: a string for every kind but toggle, a bool for toggle.
+public struct PanelInput: Codable, Hashable, Sendable, Identifiable {
+    public var kind: PanelInputKind
+    public var id: String
+    public var label: String
+    public var placeholder: String?
+    public var value: JSONValue?
+    /// Picker and segmented choices.
+    public var options: [PanelOption]?
+    public var required: Bool?
+    public var disabled: Bool?
+    /// A footnote under the field.
+    public var help: String?
+    /// A validation message under the field.
+    public var error: String?
+
+    private enum CodingKeys: String, CodingKey { case kind, id, label, placeholder, value, options, required, disabled, help, error }
+
+    init(kind: PanelInputKind, from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = kind
+        id = try container.decode(String.self, forKey: .id)
+        label = try container.decode(String.self, forKey: .label)
+        placeholder = container.lossy(forKey: .placeholder)
+        let raw: JSONValue? = container.lossy(forKey: .value)
+        value = switch kind {
+        case .toggle: raw?.boolValue.map(JSONValue.bool)
+        case .text, .textarea, .picker, .segmented: raw?.stringValue.map(JSONValue.string)
+        }
+        options = container.decodeLossyList(PanelOption.self, forKey: .options)
+        required = container.lossy(forKey: .required)
+        disabled = container.lossy(forKey: .disabled)
+        help = container.lossy(forKey: .help)
+        error = container.lossy(forKey: .error)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let (kind, _) = try PanelKinded.read(decoder)
+        guard let kind = PanelInputKind(rawValue: kind) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown field kind \(kind)"))
+        }
+        try self.init(kind: kind, from: decoder)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(id, forKey: .id)
+        try container.encode(label, forKey: .label)
+        try container.encodeIfPresent(placeholder, forKey: .placeholder)
+        try container.encodeIfPresent(value, forKey: .value)
+        try container.encodeIfPresent(options, forKey: .options)
+        try container.encodeIfPresent(required, forKey: .required)
+        try container.encodeIfPresent(disabled, forKey: .disabled)
+        try container.encodeIfPresent(help, forKey: .help)
+        try container.encodeIfPresent(error, forKey: .error)
+    }
+}
+
+// MARK: - Grid and board
+
+public struct PanelGrid: Codable, Hashable, Sendable {
+    public var tiles: [PanelTile]
+
+    private enum CodingKeys: String, CodingKey { case tiles }
+
+    public init(from decoder: any Decoder) throws {
+        tiles = try decoder.container(keyedBy: CodingKeys.self).decodeLossyList(PanelTile.self, forKey: .tiles) ?? []
+    }
+}
+
+/// A grid tile or a board card.
+public struct PanelTile: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var subtitle: String?
+    public var icon: PanelIcon?
+    public var badges: [PanelBadge]?
+    /// Cards only.
+    public var accessories: [PanelAccessory]?
+    public var actions: [PanelAction]?
+    public var disabled: Bool?
+
+    private enum CodingKeys: String, CodingKey { case id, title, subtitle, icon, badges, accessories, actions, disabled }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = container.lossy(forKey: .subtitle)
+        icon = container.lossy(forKey: .icon)
+        badges = container.decodeLossyList(PanelBadge.self, forKey: .badges)
+        accessories = container.decodeLossyList(PanelAccessory.self, forKey: .accessories)
+        actions = container.decodeLossyList(PanelAction.self, forKey: .actions)
+        disabled = container.lossy(forKey: .disabled)
+    }
+}
+
+public struct PanelBoard: Codable, Hashable, Sendable {
+    /// The callback id a card move runs (`PanelUserInput.move`); nil = cards don't move.
+    public var move: String?
+    public var columns: [PanelColumn]
+
+    private enum CodingKeys: String, CodingKey { case move, columns }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        move = container.lossy(forKey: .move)
+        columns = container.decodeLossyList(PanelColumn.self, forKey: .columns) ?? []
+    }
+}
+
+public struct PanelColumn: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var tint: String?
+    /// Shown as "count/limit", in `attention` when over.
+    public var limit: Int?
+    /// False refuses drops; nil = true.
+    public var droppable: Bool?
+    public var emptyText: String?
+    public var cards: [PanelTile]
+
+    private enum CodingKeys: String, CodingKey { case id, title, tint, limit, droppable, emptyText, cards }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        tint = container.lossyTint(forKey: .tint)
+        limit = container.lossy(forKey: .limit)
+        droppable = container.lossy(forKey: .droppable)
+        emptyText = container.lossy(forKey: .emptyText)
+        cards = container.decodeLossyList(PanelTile.self, forKey: .cards) ?? []
+    }
+}
+
+// MARK: - Empty, loading, error
+
+public struct PanelEmpty: Codable, Hashable, Sendable {
+    public var symbol: String?
+    public var title: String
+    public var message: String?
+    public var action: PanelAction?
+
+    private enum CodingKeys: String, CodingKey { case symbol, title, message, action }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        symbol = container.lossy(forKey: .symbol)
+        title = try container.decode(String.self, forKey: .title)
+        message = container.lossy(forKey: .message)
+        action = container.lossy(forKey: .action)
+    }
+}
+
+public struct PanelLoading: Codable, Hashable, Sendable {
+    public var title: String?
+
+    private enum CodingKeys: String, CodingKey { case title }
+
+    public init(from decoder: any Decoder) throws {
+        title = try decoder.container(keyedBy: CodingKeys.self).lossy(forKey: .title)
+    }
+}
+
+/// An error the program drew (not a failed run: that is `PanelView.error`).
+public struct PanelErrorState: Codable, Hashable, Sendable {
+    public var title: String
+    public var message: String?
+    /// Shows Retry, which reruns the last input.
+    public var retry: Bool?
+
+    private enum CodingKeys: String, CodingKey { case title, message, retry }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        title = try container.decode(String.self, forKey: .title)
+        message = container.lossy(forKey: .message)
+        retry = container.lossy(forKey: .retry)
+    }
+}

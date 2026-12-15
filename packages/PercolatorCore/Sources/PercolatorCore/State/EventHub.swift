@@ -32,6 +32,8 @@ public final class EventHub: Sendable {
         case agentContext(AgentID)
         /// `browser.tabState` carries the whole tab.
         case browserTab(BrowserTabID)
+        /// `panel.view` carries the tab's whole view (#1416).
+        case panelView(PanelTabID)
     }
 
     static func coalescingKey(_ event: Event) -> CoalescingKey? {
@@ -39,6 +41,7 @@ public final class EventHub: Sendable {
         case let .sessionUpserted(session): .session(session.id)
         case let .agentContext(update): .agentContext(update.agentID)
         case let .browserTabState(state): .browserTab(state.tab.id)
+        case let .panelView(view): .panelView(view.tabID)
         default: nil
         }
     }
@@ -49,6 +52,7 @@ public final class EventHub: Sendable {
         switch event {
         case let .agentContext(update): .keys([CoalescingKey.session(update.sessionID)])
         case let .browserTabState(state): .keys([CoalescingKey.session(state.sessionID)])
+        case let .panelView(view): .keys([CoalescingKey.session(view.sessionID)])
         case let .layoutRevealed(reveal): .keys([CoalescingKey.session(reveal.sessionID)])
         case let .sessionRemoved(removed): .keys([CoalescingKey.session(removed.sessionID)])
         case let .browserViewer(viewer): .keys([CoalescingKey.session(viewer.sessionID)])

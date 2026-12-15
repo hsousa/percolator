@@ -6,6 +6,23 @@ design spec renderers implement; the wire types (#1416), runner (#1417) and refr
 Homes: tint rule `PercolatorUI/Panels/PanelTint.swift`, sizes `PanelGeometry` (`\.panelGeometry`: `.mac`, `.touch`),
 fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Renderers never use a literal size or colour.
 
+## Wire (#1416)
+
+- The tree is `PanelTree` (PercolatorProtocol `PanelTree.swift`, `PanelComponents.swift`): one Swift type per component
+  below, field names as this spec and the gallery write them. Decode is tolerant: a node, toolbar item, form field or
+  accessory of an unknown kind, or a known one missing a required field, decodes as `.unknown(kind:raw:)` (the
+  placeholder, re-encoded unchanged); a bad list entry is dropped; a bad optional field, unknown role or style, or a tint
+  that isn't `#RRGGBB` reads nil. `PanelGalleryTests` decodes every gallery page with only the unknown page's body a
+  placeholder.
+- A tab is `Surface.panel(PanelTabID)` with its `PanelTab` (panel name, opener's props, toolbar state, each <= 16 KiB of
+  JSON, <= 32 tabs) in `Session.panelTabs`; `panel.open` reuses the tab with the same panel and props. Opens in main
+  (siblings join each other, `SessionLayout.openingRegion`); `layout.apply` `closeTab` removes it; a load drops tabs the
+  layout doesn't place.
+- `panel.view` (request and event, full replacement, coalesced per tab) carries the last good tree, `running` and the last
+  run's `PanelRunError`. Clients don't mirror it: `DaemonStore.panelViews()` streams it.
+- `panel.act` carries a `PanelUserInput` (action with rows, submit, check, move, lazy detail): person only (`PersonOnly`
+  `.answer`, tools denied). All `panel.*` need `sub session:<id>` on a remote connection.
+
 ## Rules for every component
 
 - Semantic only: a panel names roles, never fonts, sizes, spacing or free colours. Fonts are system text styles

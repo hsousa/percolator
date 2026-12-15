@@ -106,6 +106,12 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.filesSubscribe(SessionTarget(sessionID: Self.sessionA))))
         expectRefused(try await peer.request(.filesWatch(FilePathParams(sessionID: Self.sessionA, path: "a.md"))))
         expectRefused(try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))))
+        // #1416: and every panel request.
+        let panel = PanelTabID(host: Self.sessionA.host, local: "pn")
+        expectRefused(try await peer.request(.panelOpen(PanelOpenParams(sessionID: Self.sessionA, panel: "prs"))))
+        expectRefused(try await peer.request(.panelSetState(PanelSetStateParams(sessionID: Self.sessionA, tabID: panel, state: [:]))))
+        expectRefused(try await peer.request(.panelView(PanelTabTarget(sessionID: Self.sessionA, tabID: panel))))
+        expectRefused(try await peer.request(.panelAct(PanelActParams(sessionID: Self.sessionA, tabID: panel, input: .detail(row: "r")))))
         expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .base))))
         expectRefused(try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionA, sha: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.diffFile(DiffFileParams(sessionID: Self.sessionA, path: "a", commit: String(repeating: "a", count: 40)))))
@@ -149,6 +155,10 @@ actor FakeTerminals: TerminalAttaching {
         // #475: past the topic gate, `preview.open` reaches the rig's handler.
         if case .failure(let previewError) = try await peer.request(.previewOpen(PreviewOpenParams(sessionID: Self.sessionA, path: "a.md"))) {
             #expect(previewError.code != .notSubscribed)
+        }
+        // #1416: past the topic gate, panel requests reach the rig's handler.
+        if case .failure(let panelError) = try await peer.request(.panelView(PanelTabTarget(sessionID: Self.sessionA, tabID: PanelTabID(host: Self.sessionA.host, local: "pn")))) {
+            #expect(panelError.code != .notSubscribed)
         }
         // #1153: past the topic gate, `diff.blob` reaches the rig's handler.
         if case .failure(let blobError) = try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .current))) {
@@ -244,6 +254,20 @@ actor FakeTerminals: TerminalAttaching {
         guard case .diffSummary = try await again.request(.diffSubscribe(DiffSubscribeParams(sessionID: Self.sessionA))) else {
             Issue.record("expected diffSummary"); return
         }
+        await rig.f.finish()
+    }
+
+    /// #1416: a panel's view is a per-session stream, so a remote connection gets it only under the session's topic.
+    @Test func aRemoteGetsPanelViewsOnlyForItsTopics() async throws {
+        let rig = try await Rig.make()
+        let peer = try await rig.remote()
+        #expect(try await peer.request(.sub(.session(Self.sessionB))) == .accepted)
+        let unsubscribed = PanelView(sessionID: Self.sessionA, tabID: PanelTabID(host: Self.host, local: "pa"), running: true)
+        let subscribed = PanelView(sessionID: Self.sessionB, tabID: PanelTabID(host: Self.host, local: "pb"), running: true)
+        rig.f.hub.publish(.panelView(unsubscribed))
+        rig.f.hub.publish(.panelView(subscribed))
+        guard case .event(let first)? = await peer.next() else { Issue.record("expected an event"); return }
+        #expect(first.event == .panelView(subscribed))
         await rig.f.finish()
     }
 

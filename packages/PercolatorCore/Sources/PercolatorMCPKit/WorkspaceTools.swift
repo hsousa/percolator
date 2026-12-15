@@ -682,6 +682,7 @@ public enum WorkspaceTools {
     private static func refuseAgentTabs(_ surface: Surface, _ verb: String) throws {
         switch surface {
         case .agent, .tasks: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): agent and tasks tabs stay where the person put them")
+        case .panel: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): panel tabs are the person's")
         default: return
         }
     }
@@ -715,6 +716,7 @@ enum WorkspaceTab {
         case .browser(let id): "browser:\(id.local)"
         case .simulator(let id): "simulator:\(id.local)"
         case .preview(let id): "preview:\(id.local)"
+        case .panel(let id): "panel:\(id.local)"
         case .unknown(let kind, _, _): "unknown:\(SimulatorFormat.sanitized(kind, max: 40))"
         }
     }
@@ -758,6 +760,7 @@ enum WorkspaceTab {
         case "browser": return id().map(Surface.browser)
         case "simulator": return id().map(Surface.simulator)
         case "preview": return id().map(Surface.preview)
+        case "panel": return id().map(Surface.panel)
         default: return nil
         }
     }
@@ -806,6 +809,9 @@ enum WorkspaceTab {
         case .preview(let id):
             guard let path = session.previewTabs?.first(where: { $0.id == id })?.path else { return "file preview" }
             return "file preview of \"\(SimulatorFormat.sanitized(path, max: 200))\""
+        case .panel(let id):
+            guard let name = session.panelTabs?.first(where: { $0.id == id })?.panel else { return "panel" }
+            return "panel \"\(SimulatorFormat.sanitized(name, max: 128))\""
         case .diff: return "the session's changes"
         case .files: return "the session's files"
         case .settings: return "session settings (the person's)"

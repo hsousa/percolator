@@ -14,6 +14,18 @@ extension SessionManager {
         try await store.openPreviewTab(path: path, region: region, in: session, newID: PreviewTabID(host: hostID))
     }
 
+    /// `panel.open` (#1416): the session's tab of `panel` with `props`, placed and shown.
+    public func openPanelTab(_ params: PanelOpenParams) async throws -> PanelTab {
+        try await store.openPanelTab(
+            panel: params.panel, props: params.props, region: params.region, in: params.sessionID, newID: PanelTabID(host: hostID))
+    }
+
+    /// `panel.setState` (#1416): a panel tab's toolbar values.
+    @discardableResult
+    public func setPanelState(_ params: PanelSetStateParams) async throws -> PanelTab {
+        try await store.setPanelState(params)
+    }
+
     /// `simulator.setTabDevice` (#290): the device a tab shows.
     public func setSimulatorTabDevice(_ params: SimulatorTabDeviceParams) async throws {
         try await store.setSimulatorTabDevice(params)

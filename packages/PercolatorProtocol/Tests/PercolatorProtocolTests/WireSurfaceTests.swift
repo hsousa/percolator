@@ -133,6 +133,10 @@ import Testing
         case .editorSelect: "editor.select"
         case .editorSelection: "editor.selection"
         case .previewOpen: "preview.open"
+        case .panelOpen: "panel.open"
+        case .panelSetState: "panel.setState"
+        case .panelAct: "panel.act"
+        case .panelView: "panel.view"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
         case .clientActivity: "client.activity"
@@ -290,6 +294,8 @@ import Testing
         case .editorEdited: "editorEdited"
         case .editorSelections: "editorSelections"
         case .previewTab: "previewTab"
+        case .panelTab: "panelTab"
+        case .panelView: "panelView"
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
@@ -350,6 +356,7 @@ import Testing
         case .diskLowSpace: "disk.lowSpace"
         case .diskLowSpaceState: "disk.lowSpaceState"
         case .diskUsageProgress: "disk.usageProgress"
+        case .panelView: "panel.view"
         }
     }
 
@@ -607,6 +614,7 @@ import Testing
         199: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         200: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         201: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        202: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -766,6 +774,7 @@ import Testing
         199: ["mac", "ios", "cli", "test", "tool"],
         200: ["mac", "ios", "cli", "test", "tool"],
         201: ["mac", "ios", "cli", "test", "tool"],
+        202: ["mac", "ios", "cli", "test", "tool"],
     ]
 
     @Test func currentVersionMatchesItsPinnedClientKinds() throws {
@@ -922,6 +931,7 @@ import Testing
         199: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         200: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         201: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        202: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1033,6 +1043,10 @@ import Testing
             .editorSelect(EditorSelectParams(sessionID: session.id, bufferID: "b", epoch: "e", revision: 1, location: 0, length: 0)),
             .editorSelection(SessionTarget(sessionID: session.id)),
             .previewOpen(PreviewOpenParams(sessionID: session.id, path: "a")),
+            .panelOpen(PanelOpenParams(sessionID: session.id, panel: "p")),
+            .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), state: [:])),
+            .panelAct(PanelActParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), input: .detail(row: "r"))),
+            .panelView(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
@@ -1196,6 +1210,8 @@ import Testing
             .editorEdited(EditorEdited(revision: 1)),
             .editorSelections(EditorSelections(selections: [])),
             .previewTab(PreviewTab(id: PreviewTabID(host: session.id.host, local: "p"), path: "a")),
+            .panelTab(PanelTab(id: PanelTabID(host: session.id.host, local: "pn"), panel: "p")),
+            .panelView(PanelView(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
@@ -1241,6 +1257,7 @@ import Testing
             .personApprovalResolved("r"),
             .diskLowSpace(DiskLowSpaceWireTests.report), .diskLowSpaceState(DiskLowSpaceStateWireTests.state),
             .diskUsageProgress(DiskUsageProgress(projectID: project.id, done: 1, total: 2)),
+            .panelView(PanelView(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
         ]
     }
 
@@ -1327,25 +1344,6 @@ import Testing
             let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(envelope)) as? [String: Any]
             #expect(json?["type"] as? String == Self.type(envelope))
         }
-    }
-
-    static func surfaceKind(_ surface: Surface) -> String {
-        switch surface {
-        case .agent: "agent"
-        case .diff: "diff"
-        case .terminal: "terminal"
-        case .tasks: "tasks"
-        case .settings: "settings"
-        case .files: "files"
-        case .browser: "browser"
-        case .simulator: "simulator"
-        case .preview: "preview"
-        case .unknown(let kind, _, _): kind
-        }
-    }
-
-    static func allSurfaces() -> [Surface] {
-        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .files, .browser(browserTab), .simulator(simulatorTab), .preview(PreviewTabID(host: agent.host, local: "p"))]
     }
 
     /// Layout surface kinds; pinned from version 24 (a kind a peer doesn't know is kept as `.unknown`).
@@ -1514,6 +1512,7 @@ import Testing
         199: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         200: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
         201: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview"],
+        202: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1741,5 +1740,28 @@ extension WireSurfaceTests {
         199: [64, 96, 96],
         200: [64, 96, 96],
         201: [64, 96, 96],
+        202: [64, 96, 96],
     ]
+}
+
+extension WireSurfaceTests {
+    static func allSurfaces() -> [Surface] {
+        [.agent(agent), .diff, .terminal(terminal), .tasks(agent), .settings, .files, .browser(browserTab), .simulator(simulatorTab), .preview(PreviewTabID(host: agent.host, local: "p")), .panel(PanelTabID(host: agent.host, local: "pn"))]
+    }
+
+    static func surfaceKind(_ surface: Surface) -> String {
+        switch surface {
+        case .agent: "agent"
+        case .diff: "diff"
+        case .terminal: "terminal"
+        case .tasks: "tasks"
+        case .settings: "settings"
+        case .files: "files"
+        case .browser: "browser"
+        case .simulator: "simulator"
+        case .preview: "preview"
+        case .panel: "panel"
+        case .unknown(let kind, _, _): kind
+        }
+    }
 }

@@ -307,14 +307,14 @@ public struct RequestHandler: RequestHandling {
                 .simulatorErase, .simulatorUITree, .simulatorApp, .simulatorText, .simulatorFold, .simulatorFrameImage, .simulatorEnsure,
                 .simulatorKeep, .simulatorServices:
                 return try await handleSimulator(request, connection: connection, isRemote: isRemote, isTool: isTool)
-            case .simulatorOpenTab, .simulatorSetTabDevice:
-                return try await handleSimulatorTab(request)
+            case .simulatorOpenTab, .simulatorSetTabDevice: return try await handleSimulatorTab(request)
             case .previewOpen(let params):
                 // #475: the read scope decides, and answers the stored form (one file, one tab). A tool's own open touches
                 // its path (#478, ADR 0004).
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
+            case .panelOpen, .panelSetState, .panelView, .panelAct: return try await handlePanel(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -598,7 +598,7 @@ public struct RequestHandler: RequestHandling {
             case .browser(let id): (session.browserTabs ?? []).contains { $0.id == id }
             case .simulator(let id): (session.simulatorTabs ?? []).contains { $0.id == id }
             case .preview(let id): (session.previewTabs ?? []).contains { $0.id == id }
-            case .agent, .terminal, .settings, .unknown: false
+            case .agent, .terminal, .settings, .panel, .unknown: false  // panel tabs: the agent tools are #1426's
             }
         }
         switch op {

@@ -195,6 +195,13 @@ public enum Request: Sendable, Equatable {
     case editorSelection(SessionTarget)
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
+    /// Panel tabs (ADR 0050), added in 201 (#1416). `panel.open` answers `.panelTab` (a new tab of the panel, or the
+    /// session's tab already on that panel with the same props); `panel.view` answers `.panelView`; `panel.setState` and
+    /// `panel.act` answer `.accepted`. `panel.act` is person only, like every request tools aren't allowed.
+    case panelOpen(PanelOpenParams)
+    case panelSetState(PanelSetStateParams)
+    case panelAct(PanelActParams)
+    case panelView(PanelTabTarget)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -463,6 +470,10 @@ public enum Request: Sendable, Equatable {
         case .editorSelect: "editor.select"
         case .editorSelection: "editor.selection"
         case .previewOpen: "preview.open"
+        case .panelOpen: "panel.open"
+        case .panelSetState: "panel.setState"
+        case .panelAct: "panel.act"
+        case .panelView: "panel.view"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -661,6 +672,10 @@ public enum Request: Sendable, Equatable {
         case .editorSelect(let params): try container.encode(params, forKey: key)
         case .editorSelection(let params): try container.encode(params, forKey: key)
         case .previewOpen(let params): try container.encode(params, forKey: key)
+        case .panelOpen(let params): try container.encode(params, forKey: key)
+        case .panelSetState(let params): try container.encode(params, forKey: key)
+        case .panelAct(let params): try container.encode(params, forKey: key)
+        case .panelView(let target): try container.encode(target, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .clientActivity(let params): try container.encode(params, forKey: key)
@@ -840,6 +855,10 @@ public enum Request: Sendable, Equatable {
         case "editor.select": .editorSelect(try container.decode(EditorSelectParams.self, forKey: key))
         case "editor.selection": .editorSelection(try container.decode(SessionTarget.self, forKey: key))
         case "preview.open": .previewOpen(try container.decode(PreviewOpenParams.self, forKey: key))
+        case "panel.open": .panelOpen(try container.decode(PanelOpenParams.self, forKey: key))
+        case "panel.setState": .panelSetState(try container.decode(PanelSetStateParams.self, forKey: key))
+        case "panel.act": .panelAct(try container.decode(PanelActParams.self, forKey: key))
+        case "panel.view": .panelView(try container.decode(PanelTabTarget.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
@@ -1051,6 +1070,10 @@ public enum Response: Sendable, Equatable {
     case editorSelections(EditorSelections)
     /// preview.open's answer: the tab showing the file. Added in 88 (#475).
     case previewTab(PreviewTab)
+    /// `panel.open`'s answer. Added in 202 (#1416).
+    case panelTab(PanelTab)
+    /// `panel.view`'s answer. Added in 202 (#1416).
+    case panelView(PanelView)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -1155,6 +1178,8 @@ public enum Response: Sendable, Equatable {
         case .editorEdited(let value): try put("editorEdited", value)
         case .editorSelections(let value): try put("editorSelections", value)
         case .previewTab(let value): try put("previewTab", value)
+        case .panelTab(let value): try put("panelTab", value)
+        case .panelView(let value): try put("panelView", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -1245,6 +1270,8 @@ public enum Response: Sendable, Equatable {
         case "editorEdited": .editorEdited(try container.decode(EditorEdited.self, forKey: key))
         case "editorSelections": .editorSelections(try container.decode(EditorSelections.self, forKey: key))
         case "previewTab": .previewTab(try container.decode(PreviewTab.self, forKey: key))
+        case "panelTab": .panelTab(try container.decode(PanelTab.self, forKey: key))
+        case "panelView": .panelView(try container.decode(PanelView.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))
@@ -1349,6 +1376,9 @@ public enum Event: Sendable, Equatable {
     case diskLowSpaceState(DiskLowSpaceState)
     /// A `disk.usage` scan of a project advanced by one checkout. Added in 109 (#804).
     case diskUsageProgress(DiskUsageProgress)
+    /// A panel tab's view changed (a run started, printed a tree or failed). Full replacement, newest wins per tab.
+    /// Added in 202 (#1416).
+    case panelView(PanelView)
 
     public var name: String {
         switch self {
@@ -1389,6 +1419,7 @@ public enum Event: Sendable, Equatable {
         case .diskLowSpace: "disk.lowSpace"
         case .diskLowSpaceState: "disk.lowSpaceState"
         case .diskUsageProgress: "disk.usageProgress"
+        case .panelView: "panel.view"
         }
     }
 
@@ -1433,6 +1464,7 @@ public enum Event: Sendable, Equatable {
         case .diskLowSpace(let report): try container.encode(report, forKey: key)
         case .diskLowSpaceState(let state): try container.encode(state, forKey: key)
         case .diskUsageProgress(let progress): try container.encode(progress, forKey: key)
+        case .panelView(let view): try container.encode(view, forKey: key)
         }
     }
 
@@ -1475,6 +1507,7 @@ public enum Event: Sendable, Equatable {
         case "disk.lowSpace": .diskLowSpace(try container.decode(DiskLowSpace.self, forKey: key))
         case "disk.lowSpaceState": .diskLowSpaceState(try container.decode(DiskLowSpaceState.self, forKey: key))
         case "disk.usageProgress": .diskUsageProgress(try container.decode(DiskUsageProgress.self, forKey: key))
+        case "panel.view": .panelView(try container.decode(PanelView.self, forKey: key))
         default: throw DecodingError.dataCorruptedError(forKey: key, in: container, debugDescription: "Unknown event \(name)")
         }
     }

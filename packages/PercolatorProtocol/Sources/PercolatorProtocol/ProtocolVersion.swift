@@ -285,7 +285,11 @@ public enum ProtocolVersion {
 /// 199: `TerminalInfo.program` (optional, lossy): the terminal's foreground program, most specific name first (#1392)
 /// 200: `HostSettings.keepAwake` (optional) + `HostSettingKey.keepAwake` (`host.keepAwake`, bool|unset, #714)
 /// 201: `Project.remotes` (`[GitRemote]`, optional, lossy, live): the repository's git remotes, matched by `ProjectResolver` (#1411)
-    public static let current = 201
+/// 202: panels (ADR 0050): `panel.open` (`PanelOpenParams`) -> `panelTab`, `panel.setState` (`PanelSetStateParams`) ->
+///      `accepted`, `panel.act` (`PanelActParams`, person only) -> `accepted`, `panel.view` (`PanelTabTarget`) -> `panelView`;
+///      the `panel.view` event; `Surface.panel`, `Session.panelTabs` (optional, lossy), the `PanelTree` view tree; error codes
+///      `panelNotFound`, `panelUntrusted` (#1416)
+    public static let current = 202
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

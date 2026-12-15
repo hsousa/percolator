@@ -486,6 +486,8 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
     public var simulatorTabs: [SimulatorTab]?
     /// The session's file preview tabs; nil when it has none. Added in 88 (#475).
     public var previewTabs: [PreviewTab]?
+    /// The session's panel tabs (ADR 0050); nil when it has none. Malformed entries are dropped. Added in 202 (#1416).
+    public var panelTabs: [PanelTab]?
     /// What the session's agent reported (`session.report`); nil until it does and after the next turn starts. Added in 122 (#698).
     public var outcome: SessionOutcome?
     /// The session that spawned this one (`session.spawn`); nil for every other session, and after a detach. Added in 123 (#699).
@@ -522,6 +524,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         browserTabs: [BrowserTab]? = nil,
         simulatorTabs: [SimulatorTab]? = nil,
         previewTabs: [PreviewTab]? = nil,
+        panelTabs: [PanelTab]? = nil,
         outcome: SessionOutcome? = nil,
         parentID: SessionID? = nil,
         xcode: String? = nil,
@@ -547,6 +550,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         self.browserTabs = browserTabs
         self.simulatorTabs = simulatorTabs
         self.previewTabs = previewTabs
+        self.panelTabs = panelTabs
         self.outcome = outcome
         self.parentID = parentID
         self.xcode = xcode
@@ -557,7 +561,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectID, name, workspace, status, agents, terminals, createdAt, lastActivityAt, layout, unread, accountID, namePending, retitle, git, browserTabs,
-            simulatorTabs, previewTabs, outcome, parentID, xcode, plan, spawnGrant, startHead
+            simulatorTabs, previewTabs, panelTabs, outcome, parentID, xcode, plan, spawnGrant, startHead
     }
 
     /// Tolerant: state files and peers that predate `terminals` decode it as empty.
@@ -581,6 +585,7 @@ public struct Session: Codable, Hashable, Sendable, Identifiable {
         browserTabs = (try? container.decodeIfPresent([BrowserTab].self, forKey: .browserTabs)) ?? nil
         simulatorTabs = (try? container.decodeIfPresent([SimulatorTab].self, forKey: .simulatorTabs)) ?? nil
         previewTabs = container.decodeLossyPreviewTabs(forKey: .previewTabs)
+        panelTabs = container.decodeLossyPanelTabs(forKey: .panelTabs)
         outcome = (try? container.decodeIfPresent(SessionOutcome.self, forKey: .outcome)) ?? nil
         parentID = (try? container.decodeIfPresent(SessionID.self, forKey: .parentID)) ?? nil
         xcode = (try? container.decodeIfPresent(String.self, forKey: .xcode)) ?? nil

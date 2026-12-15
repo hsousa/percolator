@@ -233,6 +233,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     @ObservationIgnored let layoutRevealFanOut = EventFanOut<LayoutRevealParams>(buffer: 16)
     /// Backs `lowSpaceReports()` (`DaemonStore+LowSpace.swift`, #806).
     @ObservationIgnored let lowSpaceReportFanOut = EventFanOut<DiskLowSpace>(buffer: 8)
+    /// Backs `panelViews()` (`DaemonStore+Panels.swift`, #1416).
+    @ObservationIgnored let panelViewFanOut = EventFanOut<PanelView>(buffer: 64)
     /// Each session's topic requests in flight, chained so they reach the daemon in order.
     @ObservationIgnored var topicTails: [SessionID: Task<Void, Never>] = [:]
     /// False for a daemon that gates no stream on a topic (This Mac's): holds are counted, nothing is sent.
@@ -816,6 +818,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         case .diskLowSpace(let report): lowSpaceReportFanOut.yield(report)  // one-shot; the menu bar helper notifies from it
         case .diskLowSpaceState(let state): lowSpaceVolumes = state.volumes
         case .diskUsageProgress(let progress): diskScanProgress[progress.projectID] = progress
+        case .panelView(let view): panelViewFanOut.yield(view)  // not mirrored: panel models follow `panelViews()`
         case .daemonStopping(let notice):
             // A quit: the daemon won't come back by itself, so the loop ends once the link does. A restart takes the
             // ordinary reconnect path.

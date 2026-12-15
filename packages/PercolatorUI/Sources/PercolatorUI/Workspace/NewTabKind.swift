@@ -101,6 +101,7 @@ public struct SurfacePlaceholder: Equatable, Sendable {
         case .browser: String(localized: "Browser", bundle: #bundle)
         case .simulator: String(localized: "Simulator", bundle: #bundle)
         case .preview: String(localized: "Preview", bundle: #bundle)
+        case .panel: String(localized: "Panel", bundle: #bundle)
         case .unknown(let kind, _, _): kind
         }
     }

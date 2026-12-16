@@ -15,6 +15,12 @@ struct TranscriptLayoutContext: Hashable, Sendable {
     var nested = false
     /// The session's folder (Mac, with Open in Diff Pane wired): a diff block's file under it offers Open in Diff Pane.
     var diffRoot: String?
+    /// The style rows draw with, at its design size (`TranscriptStyle.current`): part of every layout's cache key, so a
+    /// style change lays rows out again. Rows read `rowStyle`.
+    var style: TranscriptStyle = .current
+
+    /// `style` at this context's body size.
+    var rowStyle: TranscriptStyle { style.scaled(bodySize: bodySize) }
 }
 
 /// A file image's place in a reply (#477): the cell fetches the thumbnail (`TranscriptFiles`) and draws it fitted in

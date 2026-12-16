@@ -38,4 +38,14 @@ import Testing
         #expect(geometry.visibleBadges(max + 1) == (max - 1, 2))
         #expect(geometry.visibleBadges(max + 5) == (max - 1, 6))
     }
+
+    /// Panels and the transcript share the base tokens (#1438): the Mac icon slot is the transcript's mark slot, and
+    /// cards on both take the one card radius. Tiles keep their own.
+    @Test func readsTheBaseTokens() {
+        #expect(PanelGeometry.mac.iconSlot == BaseTokens.markSlot)
+        #expect(PanelGeometry.mac.cardCornerRadius == BaseTokens.cardCornerRadius)
+        #expect(PanelGeometry.touch.cardCornerRadius == BaseTokens.cardCornerRadius)
+        #expect(PanelGeometry.mac.tileCornerRadius == 10)
+        #expect(PanelGeometry.touch.tileCornerRadius == 12)
+    }
 }

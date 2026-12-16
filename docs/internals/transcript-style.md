@@ -1,0 +1,85 @@
+# Transcript style
+
+One style source for transcript rows (epic #1025, #1438): `TranscriptStyle` in
+`packages/PercolatorUI/Sources/PercolatorUI/Agent/TranscriptStyle.swift`. A row picks an **archetype**, never a number.
+Prose (Markdown replies) and the prompt bubble keep their own shape (`TranscriptType`, `PromptBubbleMetrics`).
+
+## Base tokens
+
+`BaseTokens` (`Tokens.swift`) holds only what the transcript and panels both draw with, so the two never drift:
+
+| Token | Value | Read by |
+|---|---|---|
+| `markSlot` | 20 pt | `TranscriptStyle.line.markSlot`, `PanelGeometry.mac.iconSlot` |
+| `cardCornerRadius` | 12 pt | transcript cards, request cards, content blocks, `PanelGeometry` cards (Mac was 8), `PendingCardStyle` |
+| `hairlineOpacity` | 10 % label colour | card and content-block outlines, `PendingCardStyle.hairline` |
+| `bandOpacity` | 4 % label colour | card header band, `PendingCardStyle.band` |
+| `tintedFillOpacity` | 14 % status colour | request-card band and "Needs you" pill |
+
+Status colours are the `status*` colours in `Tokens.swift` (`statusWaiting`, `statusWaitingText`, `statusError`,
+`statusSuccess`, `statusMerged`); `PanelTint.Role` names the same system colours. Panel tiles keep their own radius
+(10 Mac, 12 touch); a panel's touch icon slot stays 28.
+
+## Shape
+
+`TranscriptStyle` is a `Hashable`, `Sendable` struct with two values:
+
+- `.mac`: designed at 15 pt prose. Request-card buttons take their own size.
+- `.touch` (iPhone, iPad): designed at 17 pt (`.body` at the default text size). Request-card buttons at least 44 pt.
+
+Both are the same geometry; only the glyph's design size (15 / 17, the platform's body size) and the hit target differ.
+`.current` is the platform's.
+
+`scaled(bodySize:)` multiplies sizes and insets (mark slot, glyph, gaps, paddings) by `bodySize / designBodySize`.
+Radii, opacities and hit targets never scale: radii are base tokens panels share, a hit target is a finger.
+
+### Where rows read it
+
+- Drawn rows (ADR 0014): `TranscriptLayoutContext.style` holds the unscaled style (`.current` by default), so it is part
+  of every layout's cache key (`TranscriptLayoutStore` slot, `TranscriptPieceCache.Key`); layouts read
+  `context.rowStyle` (scaled to the context's body size). A different style lays rows out again.
+- SwiftUI rows: `\.transcriptStyle`, set scaled to `@ScaledMetric(relativeTo: .body)` by `transcriptStyleEnvironment()`
+  on `AgentSurfaceView` and on the Mac pending-question hosting root.
+
+## Archetypes
+
+### Line
+
+A one-line row: tool line, activity mark, task row, compact notice.
+
+- Anatomy: mark slot (`line.markSlot`, 20) | gap (`line.gap`, 8) | text. The glyph (`line.glyphSize`: 15 Mac, 17
+  iPhone) centres in the slot; a spinner draws at glyph size.
+- States: idle, running (spinner), done, failed (`statusError` glyph), waiting (`statusWaiting` glyph).
+- One slot for every line, task row and activity mark, so marks line up down the transcript and inside cards.
+
+### Card
+
+Outlined: task, compaction, subagent cards.
+
+- Anatomy: frame (no fill, `card.hairlineOpacity` outline, `card.cornerRadius` 12); header band
+  (`card.bandOpacity`) when the card has a header; rows inset by `card.padding`, each a Line (same slot, glyph, gap).
+- States: collapsed, expanded, live (rows updating), finished.
+
+### Request card
+
+A card that needs the person: tool approvals, questions, spawn plans, held messages.
+
+- Anatomy: a Card frame (`requestCard.card`); header band tinted `requestCard.tint` (`.attention` = `statusWaiting`)
+  at `tintOpacity`; a "Needs you" pill in the header (same tint, `pillHorizontalPadding`/`pillVerticalPadding`, text
+  `statusWaitingText`). Always has a header.
+- Buttons at least `requestCard.minHitTarget` (touch 44).
+- States: waiting, answering (buttons disabled), answered (leaves a decision mark on the row, never a card).
+
+### Content block
+
+Code, diff, table, raw output.
+
+- Anatomy: `contentBlock.cornerRadius` 12, `contentBlock.hairlineOpacity` outline, the code fill (`SyntaxPalette.fill`).
+- States: folded, unfolded, scrolled (nested scroller), streaming.
+
+## A new row needs
+
+1. An archetype (or prose / prompt bubble); no new numbers. A value both transcript and panels need goes in
+   `BaseTokens`; one only the transcript needs goes in `TranscriptStyle`, with a test.
+2. Its states listed above.
+3. Its events in Core `DemoTranscriptSeed` (transcript gallery).

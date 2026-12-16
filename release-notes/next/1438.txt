@@ -1,0 +1,1 @@
+INTERNAL: Transcript style source: `BaseTokens` shared with panels (mark slot 20, card radius 12, hairline, band), `TranscriptStyle` `.mac`/`.touch` in the layout cache key and the SwiftUI environment; panel Mac cards go to radius 12. (#1438)

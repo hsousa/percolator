@@ -3,11 +3,11 @@ import SwiftUI
 /// The pending-card chrome (#939): what the question card is made of, and what approvals, spawn approvals and held
 /// messages adopt next. Colours are the label colour at fixed opacities, so light and dark follow the appearance.
 enum PendingCardStyle {
-    static let cornerRadius = 12.0
+    static let cornerRadius = BaseTokens.cardCornerRadius
     /// Hairlines between the card's sections and around it.
-    static let hairline = Color.primary.opacity(0.1)
+    static let hairline = BaseTokens.hairline
     /// The header band's and the preview pane's fill.
-    static let band = Color.primary.opacity(0.04)
+    static let band = BaseTokens.band
     static let hover = Color.primary.opacity(0.03)
     static let buttonFill = Color.primary.opacity(0.07)
     static let horizontalPadding = 18.0
@@ -25,7 +25,7 @@ struct PendingChip: View {
                 .foregroundStyle(.statusWaitingText)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
-                .background(Color.statusWaiting.opacity(0.14), in: .capsule)
+                .background(Color.statusWaiting.opacity(BaseTokens.tintedFillOpacity), in: .capsule)
         }
         .padding(.leading, 2)
         .accessibilityElement(children: .combine)

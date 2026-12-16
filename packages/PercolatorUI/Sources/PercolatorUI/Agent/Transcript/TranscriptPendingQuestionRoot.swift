@@ -16,6 +16,7 @@ struct TranscriptPendingQuestionRoot: View {
                 .onGeometryChange(for: Double.self) { $0.size.height } action: { report($0) }
         }
         .environment(\.questionPointer, pointer)
+        .transcriptStyleEnvironment()
     }
 }
 

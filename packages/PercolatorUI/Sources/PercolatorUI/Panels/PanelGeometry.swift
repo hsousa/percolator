@@ -34,7 +34,8 @@ public struct PanelGeometry: Equatable, Sendable {
     public var inlineRowMinWidth: CGFloat
     public var rowHorizontalPadding: CGFloat
     public var rowVerticalPadding: CGFloat
-    /// A row or card icon's square slot (the symbol centres in it at the body font).
+    /// A row or card icon's square slot (the symbol centres in it at the body font). Mac: the transcript's mark slot
+    /// (`BaseTokens.markSlot`); touch: larger for a finger.
     public var iconSlot: CGFloat
     /// Between a row's columns: icon, text, badges, accessories.
     public var rowSpacing: CGFloat
@@ -57,6 +58,7 @@ public struct PanelGeometry: Equatable, Sendable {
     public var boardColumnSpacing: CGFloat
     public var cardSpacing: CGFloat
     public var cardPadding: CGFloat
+    /// `BaseTokens.cardCornerRadius` on both, the transcript cards' radius.
     public var cardCornerRadius: CGFloat
     /// A board column's tinted bar above its title.
     public var columnAccentHeight: CGFloat
@@ -64,12 +66,13 @@ public struct PanelGeometry: Equatable, Sendable {
     public var minHitTarget: CGFloat
 
     public static let mac = PanelGeometry(
-        rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s, iconSlot: 20,
+        rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s,
+        iconSlot: BaseTokens.markSlot,
         rowSpacing: Spacing.m, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 3,
         rowActions: .hover, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, toolbarPadding: Spacing.m,
         detailPadding: Spacing.xl, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
         tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
-        cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: 8, columnAccentHeight: 3, minHitTarget: 0
+        cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3, minHitTarget: 0
     )
 
     public static let touch = PanelGeometry(
@@ -78,7 +81,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, toolbarPadding: Spacing.xl,
         detailPadding: Spacing.xl, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 0, boardColumnSpacing: Spacing.l,
-        cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: 12, columnAccentHeight: 3, minHitTarget: 44
+        cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3, minHitTarget: 44
     )
 
     /// The layout of a row `width` points wide.

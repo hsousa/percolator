@@ -303,6 +303,7 @@ public struct AgentSurfaceView: View {
             if facts.phase == .loading && !facts.hasItems { DelayedProgressView() }
         }
         .environment(\.providerInfo, provider)
+        .transcriptStyleEnvironment()
         #if os(macOS)
         .environment(\.composerTypeAheadLink, typeAheadLink)
         #endif

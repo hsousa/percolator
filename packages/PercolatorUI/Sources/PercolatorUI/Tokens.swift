@@ -30,3 +30,24 @@ extension ShapeStyle where Self == Color {
     /// never tinted.
     public static var statusMerged: Color { .purple }
 }
+
+/// The base tokens (#1438): the values the transcript (`TranscriptStyle`) and panels (`PanelGeometry`, `PanelTint`)
+/// both draw with, so the two never drift. Only what both really use lives here; status colours are the `status*`
+/// colours above. Spec: `docs/internals/transcript-style.md`.
+public enum BaseTokens {
+    /// The square slot a mark (a transcript line's or card row's glyph, a panel row's or card's icon) centres in.
+    public static let markSlot: CGFloat = 20
+    /// Every card's and content block's corner radius (transcript cards, request cards, code blocks, panel Mac cards).
+    public static let cardCornerRadius: CGFloat = 12
+    /// A card's or content block's outline: the label colour at this opacity.
+    public static let hairlineOpacity = 0.1
+    /// A card's header band: the label colour at this opacity.
+    public static let bandOpacity = 0.04
+    /// A tinted (status) band's or pill's fill: the status colour at this opacity.
+    public static let tintedFillOpacity = 0.14
+
+    /// `hairlineOpacity` of the label colour.
+    public static var hairline: Color { .primary.opacity(hairlineOpacity) }
+    /// `bandOpacity` of the label colour.
+    public static var band: Color { .primary.opacity(bandOpacity) }
+}

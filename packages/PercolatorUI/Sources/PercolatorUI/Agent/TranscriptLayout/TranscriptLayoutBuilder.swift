@@ -20,6 +20,7 @@ final class TranscriptPieceCache: Sendable {
         let source: Source
         let width: Double
         let bodySize: Double
+        let style: TranscriptStyle
     }
 
     /// A streaming reply's blocks (`StreamingMarkdown`) and whether its last block is a code block whose fence closed.
@@ -183,7 +184,8 @@ enum TranscriptLayoutBuilder {
         var regions: [AccessibleRegion] = []
         var folds: [Fold] = []
         func cached(_ source: TranscriptPieceCache.Source, width: Double? = nil, make: () -> PieceLayout) -> PieceLayout {
-            let key = TranscriptPieceCache.Key(source: source, width: width ?? context.width, bodySize: context.bodySize)
+            let key = TranscriptPieceCache.Key(source: source, width: width ?? context.width, bodySize: context.bodySize,
+                                                style: context.style)
             keys.append(key)
             return pieces.piece(key, make: make)
         }

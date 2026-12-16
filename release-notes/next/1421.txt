@@ -1,0 +1,2 @@
+NEW mac: Panel tabs draw grids of tiles and boards: drag cards between columns or reorder them, move the selected card with Option-Command-Left/Right Arrow or Move to… in its menu; a move shows at once and snaps back if the panel refuses it. (#1421)
+INTERNAL ios: The shared panel grid and board code builds into iOS; its board drag and column pages come with #1423. (#1421)

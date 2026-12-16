@@ -36,6 +36,9 @@ public enum PanelIDs {
     public static func section(_ id: String) -> String { "panel-section-\(id)" }
     public static func row(_ id: String) -> String { "panel-row-\(id)" }
     public static func check(_ rowID: String) -> String { "panel-check-\(rowID)" }
+    public static func tile(_ id: String) -> String { "panel-tile-\(id)" }
+    public static func column(_ id: String) -> String { "panel-column-\(id)" }
+    public static func card(_ id: String) -> String { "panel-card-\(id)" }
     public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
     public static let detail = "panel-detail"
     /// `summary`: a list header's summary, apart from the selected row's detail.

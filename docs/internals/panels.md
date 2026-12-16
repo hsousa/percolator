@@ -105,7 +105,13 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `PanelBodyState` (pure) decides the body: loading, unavailable, Approve to run (`panel-approve`), problem placeholder
   with Remove (`panel-remove`, closes the tab; never automatic), first run failed (error + Retry), tree + run-error
   banner (`panel-run-error`, stderr tail on demand, Retry).
-- Grid and board nodes draw a "not drawn here yet" placeholder until #1421.
+- Grid and board (#1421): selection holds tiles and cards like rows (pruned to ids in the tree). Card moves live in
+  `PanelTabModel+Board` over pure `PanelBoardMoves`: the board as shown = the tree's with waiting moves on top; one move
+  per card in flight; a failed act removes it (notice), an answered one waits for the next newer tree or the run's end.
+  A move's `index` counts `to` without the card (a reorder within a column too). Drag = one `reorderContainer(for:in:)`
+  over all columns keyed by `PanelCardDrag` (tab + card, UTType `com.butitworks.percolator.panel-card`, Mac
+  `Info.plist`): another tab's card is ignored; an empty column's dashed area is its own drop destination. A locked
+  column can't stop the system's drop highlight: the drop is refused by the model (the card stays).
 - A row is one accessibility element (`.combine`): its action buttons aren't separate elements; UI tests run them by
   double-click (the first action) or the context menu.
 
@@ -259,7 +265,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 
 - Tiles in an adaptive grid (`gridTileMinWidth`, `gridSpacing`), each a rounded card (`tileCornerRadius`, secondary
   system fill): icon (accent, large symbol) top-leading, badges top-trailing, title (two lines, then truncates),
-  subtitle (one line). Click, double-click and tap follow the row rule (List: Click and tap); all actions are in the
+  subtitle (one line). Every line keeps its space when empty, so a grid's tiles share one height. Click, double-click
+  and tap follow the row rule (List: Click and tap); all actions are in the
   context menu.
 - States: hover (lifted fill), selected (accent border), pressed, disabled.
 - Keyboard: arrows move, ↵ first action. Ids `panel-tile-<id>`.
@@ -272,7 +279,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Card: like a tile but full column width, `cardPadding`, `cardCornerRadius`: icon, title (three lines), subtitle,
   badges, accessories.
 - Moving: drag a card onto a column (or between cards) sends the board's `move` callback with card, from, to and index;
-  the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (no highlight).
+  the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (the card stays; a lock in the header).
   Keyboard: arrows between cards, ⌥⌘←/→ move to the next droppable column; every card has "Move to…" in its menu.
 - iOS (`boardLayout: .pages`): one column per page with a column picker on top (segmented up to 4, menu beyond);
   drag works within the page and onto the picker's segments; "Move to…" always.

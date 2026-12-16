@@ -204,7 +204,7 @@
     {
       "id": "grid",
       "title": "Grid",
-      "covers": [ "grid.tile", "grid.tile.tinted", "grid.tile.badges", "grid.tile.long", "grid.tile.actions" ],
+      "covers": [ "grid.tile", "grid.tile.tinted", "grid.tile.badges", "grid.tile.long", "grid.tile.actions", "grid.tile.bare" ],
       "tree": {
         "panelAPI": 1,
         "body": {
@@ -215,7 +215,8 @@
               "actions": [ { "title": "Open", "action": { "verb": "panel.open", "panel": "my-issues" } } ] },
             { "id": "t-2", "title": "Website", "subtitle": "No sessions", "icon": { "symbol": "globe" } },
             { "id": "t-3", "title": "A project with a name long enough to wrap onto two lines and then truncate", "subtitle": "Long subtitle that truncates after one line",
-              "icon": { "symbol": "shippingbox", "tint": "#000080" } }
+              "icon": { "symbol": "shippingbox", "tint": "#000080" } },
+            { "id": "t-4", "title": "Bare" }
           ]
         }
       }

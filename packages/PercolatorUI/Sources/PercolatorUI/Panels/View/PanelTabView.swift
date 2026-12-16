@@ -91,8 +91,8 @@ struct PanelBody: View {
         case .detail: PanelDetailNode(node: node, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
         case .form(let form): PanelFormView(form: form, runner: runner)
-        case .grid: PanelNotYetDrawn(kind: "grid")
-        case .board: PanelNotYetDrawn(kind: "board")
+        case .grid(let grid): PanelGridView(grid: grid, runner: runner)
+        case .board: PanelBoardView(runner: runner)
         case .unknown: PanelUnknownPlaceholder()
         }
     }

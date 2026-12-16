@@ -184,19 +184,6 @@ struct PanelUnknownMark: View {
     }
 }
 
-/// A node this renderer doesn't draw yet (grid and board #1421): a neutral placeholder naming it.
-struct PanelNotYetDrawn: View {
-    let kind: String
-
-    var body: some View {
-        ContentUnavailableView(
-            String(localized: "Not drawn here yet", bundle: #bundle), systemImage: "hammer",
-            description: Text(String(localized: "This Percolator can't draw a panel \(kind) yet.", bundle: #bundle)))
-            .emptyStateFill()
-            .accessibilityIdentifier(PanelIDs.unknown)
-    }
-}
-
 /// A button for a panel action: symbol + title (or icon only), primary prominent, destructive role; busy shows a small
 /// progress view in the symbol's place and ignores clicks (spec "Busy").
 struct PanelActionButton: View {

@@ -36,7 +36,8 @@ extension DaemonStore: PanelTabSource {}
 /// Everything else is this client's alone: row selection (pruned to rows still in the tree), collapsed sections (seeded
 /// from the tree's `collapsed`, then the person's), busy actions (a second click while one runs is ignored), flipped
 /// checks (shown at once, snapped back when the run fails, the next tree decides after it answers), lazy details
-/// (asked once on selection, `failed` with Retry when the act fails or the next tree still lacks it) and toolbar edits
+/// (asked once on selection, `failed` with Retry when the act fails or the next tree still lacks it), card moves (shown at
+/// once, snapped back when the run fails, `PanelTabModel+Board`) and toolbar edits
 /// (shown at once; search debounced by `searchDebounce`; sent as the tab's stored state with the edits on top).
 /// Every act here comes from the person's own click (ADR 0050): nothing in a tree calls these by itself.
 @MainActor @Observable
@@ -75,6 +76,11 @@ public final class PanelTabModel {
     private var checks: [String: Bool] = [:]
     private var checksInFlight: Set<String> = []
     private var details: [String: DetailLoad] = [:]
+    /// Card moves shown before the tree has them (`PanelTabModel+Board`), oldest first.
+    var pendingMoves: [PendingMove] = []
+    @ObservationIgnored var nextMoveID = 0
+    /// +1 per new tree or run end `apply` settled on: a move answered after one already came settles at once.
+    @ObservationIgnored var viewSettles = 0
     /// Rows whose detail act answered: the next newer tree resolves them.
     @ObservationIgnored private var detailsAnswered: [String: Date?] = [:]
     private var edits: [String: JSONValue] = [:]
@@ -246,8 +252,10 @@ public final class PanelTabModel {
         runSeen = view.running
         guard view.updatedAt != previous || runEnded else { return }
         let rows = Set((sections ?? []).flatMap { $0.rows.map(\.id) })
-        selection.formIntersection(rows)
+        viewSettles += 1
+        selection.formIntersection(selectableIDs)
         for id in checks.keys where !checksInFlight.contains(id) { checks[id] = nil }
+        settleMoves()
         for (id, answeredAt) in detailsAnswered where !view.running && (runEnded || view.updatedAt != answeredAt) {
             detailsAnswered[id] = nil
             details[id] = row(id)?.detail == nil && rows.contains(id) ? .failed(Self.missingDetailMessage) : nil

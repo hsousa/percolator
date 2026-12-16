@@ -4,7 +4,8 @@ import XCTest
 
 /// Panel tabs (#1419, ADR 0050): a host panel's list draws with its title and badge on the tab, a row shows its detail,
 /// a row action reaches the daemon (refused until the verbs land, #1424: the notice says so), a folder change redraws,
-/// a failed run keeps the tree under a banner, and a removed panel offers Remove.
+/// a failed run keeps the tree under a banner, and a removed panel offers Remove. Grid and board (#1421): tiles select,
+/// a card dragged or moved by menu snaps back when the daemon refuses the move.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
     private func installPanel(tree: String) throws -> URL {
@@ -157,5 +158,73 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(element("panel-field-branch").exists)
         sheet.descendants(matching: .any).matching(identifier: "panel-cancel").firstMatch.click()
         XCTAssertTrue(waitGone(sheet), "Cancel didn't close the sheet")
+    }
+
+    /// A grid (#1421): tiles draw and a click selects one.
+    private static let gridTree = #"""
+        {"panelAPI":1,"body":{"kind":"grid","tiles":[
+          {"id":"t1","title":"Release notes","icon":{"symbol":"doc.text","tint":"#1E88E5"},"badges":[{"text":"new","role":"info"}]},
+          {"id":"t2","title":"Changelog"}]}}
+        """#
+
+    /// A board (#1421): to do (c1, c2), doing (d1), a locked done, an empty later.
+    private static let boardTree = #"""
+        {"panelAPI":1,"body":{"kind":"board","move":"move","columns":[
+          {"id":"todo","title":"To do","tint":"#8E24AA","cards":[{"id":"c1","title":"Write the spec"},{"id":"c2","title":"Review"}]},
+          {"id":"doing","title":"Doing","limit":1,"cards":[{"id":"d1","title":"Ship it"}]},
+          {"id":"done","title":"Done","droppable":false,"cards":[]},
+          {"id":"later","title":"Later","emptyText":"Nothing yet","cards":[]}]}}
+        """#
+
+    func testAGridSelectsATileAndABoardCardMovesAndSnapsBackWhenRefused() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let folder = try installPanel(tree: Self.gridTree)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        // The grid draws its tiles; a click selects one.
+        let tile = element("panel-tile-t1")
+        XCTAssertTrue(tile.waitForExistence(timeout: 15), "the grid never drew")
+        XCTAssertTrue(element("panel-tile-t2").exists)
+        tile.click()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Selected"), object: tile)
+        XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: 5), .completed, "a click didn't select the tile")
+        // The click gave the grid keyboard focus: → selects the next tile.
+        app.typeKey(.rightArrow, modifierFlags: [])
+        let next = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Selected"), object: element("panel-tile-t2"))
+        XCTAssertEqual(XCTWaiter().wait(for: [next], timeout: 5), .completed, "→ didn't move the selection after a click")
+
+        // The board draws its columns and cards.
+        try Self.boardTree.write(to: folder.appending(path: "tree.json"), atomically: true, encoding: .utf8)
+        let card = element("panel-card-c1")
+        XCTAssertTrue(card.waitForExistence(timeout: 15), "the board never drew")
+        let todo = element("panel-column-todo")
+        XCTAssertTrue(todo.exists && element("panel-column-doing").exists && element("panel-column-later").exists)
+        XCTAssertTrue(text("Nothing yet", in: element("panel-column-later")).exists, "the empty column's text is missing")
+
+        // A drag onto another column sends the move; the daemon can't run callbacks yet (#1424): the notice says so and
+        // the card snaps back.
+        card.click(forDuration: 0.5, thenDragTo: element("panel-card-d1"), withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertTrue(element("panel-notice").waitForExistence(timeout: 10), "the refused move said nothing")
+        let backHome = todo.descendants(matching: .any).matching(identifier: "panel-card-c1").firstMatch
+        XCTAssertTrue(backHome.waitForExistence(timeout: 10), "the refused move didn't snap the card back")
+
+        // "Move to…" offers the droppable columns but the card's own and the locked one.
+        backHome.rightClick()
+        let moveTo = app.menuItems["Move to…"]
+        XCTAssertTrue(moveTo.waitForExistence(timeout: 5), "the card's menu has no Move to…")
+        moveTo.hover()
+        XCTAssertTrue(app.menuItems["Later"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.menuItems["Doing"].exists)
+        XCTAssertFalse(app.menuItems["Done"].exists, "Move to… offered the locked column")
+        XCTAssertFalse(app.menuItems["To do"].exists, "Move to… offered the card's own column")
+        app.menuItems["Later"].click()
+        XCTAssertTrue(todo.descendants(matching: .any).matching(identifier: "panel-card-c1").firstMatch.waitForExistence(timeout: 10),
+                      "the refused menu move didn't snap the card back")
     }
 }

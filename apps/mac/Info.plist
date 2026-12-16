@@ -64,6 +64,16 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.butitworks.percolator.sidebar-item</string>
 		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Percolator Panel Card</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.butitworks.percolator.panel-card</string>
+		</dict>
 	</array>
 </dict>
 </plist>

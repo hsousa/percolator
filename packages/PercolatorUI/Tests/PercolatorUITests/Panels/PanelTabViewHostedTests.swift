@@ -8,7 +8,8 @@ import Testing
 @testable import PercolatorUI
 
 /// `PanelTabView` hosted in a window (#1419): every gallery page and every body state lays out and draws, wide (detail
-/// beside) and narrow (stacked rows, detail below), with a row selected, sections toggled and toolbar edits made. Ids and
+/// beside) and narrow (stacked rows, detail below), with a row, tile or card selected, a card moving, sections toggled and
+/// toolbar edits made. Ids and
 /// structure need the app UI test (`PanelTabUITests`): in-process hosting builds no accessibility tree.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct PanelTabViewHostedTests {
     static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
@@ -55,6 +56,11 @@ import Testing
         for page in try PanelGallery.pages() {
             let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
             await host(view { $0.tree = tree; $0.error = failure }, width: width) { model in
+                if let tile = model.grid?.tiles.first { model.select([tile.id]) }
+                if let card = model.board?.columns.flatMap(\.cards).first(where: { model.canMove(card: $0.id) }) {
+                    model.select([card.id])
+                    model.moveCard(card.id, .next)
+                }
                 guard let sections = model.sections else { return }
                 if let row = sections.flatMap(\.rows).first(where: { $0.detail != nil || $0.lazyDetail == true }) {
                     model.select([row.id])
@@ -64,6 +70,25 @@ import Testing
                 model.setValue(.string("q"), for: "q", debounced: false)
             }
         }
+    }
+
+    /// Grid tiles (#1421) share one height whatever they hold: icon, badges, a long title and a subtitle, or none of them.
+    @Test func gridTilesShareOneHeightWhateverTheyHold() async throws {
+        let tiles = try PercolatorJSON.decoder().decode([PanelTile].self, from: Data(#"""
+        [{"id":"full","title":"A title long enough to wrap onto a second line in a narrow tile","subtitle":"Sub",
+          "icon":{"symbol":"folder","tint":"#B3122E"},"badges":[{"text":"3 waiting","role":"attention"}]},
+         {"id":"bare","title":"Bare"},
+         {"id":"badge","title":"Badge only","badges":[{"text":"new"}]}]
+        """#.utf8))
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        var heights: [CGFloat] = []
+        for tile in tiles {
+            let hosting = NSHostingView(rootView: PanelTileView(tile: tile, style: .tile, selected: false, runner: runner)
+                .frame(width: 180).environment(\.panelGeometry, .mac))
+            heights.append(hosting.fittingSize.height)
+        }
+        #expect(Set(heights).count == 1, "tile heights differ: \(heights)")
     }
 
     /// A form (#1420) with symbols, an unknown field and set dates draws submitting, and a button's form draws in a sheet.

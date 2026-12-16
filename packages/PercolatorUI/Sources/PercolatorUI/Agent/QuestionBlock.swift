@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// `AskUserQuestion` (#939): the waiting chip over a card (`PendingCard`): tabs when there are several questions (✓ once
+/// `AskUserQuestion` (#939): a request card (`PendingCard`, #1442: the needs-you band carries the pill): tabs when there are several questions (✓ once
 /// answered), a header band with the question in full, option rows (radio or check, "Recommended" pill, description),
 /// Other as the last row (a text field once picked), a preview pane when options carry previews (beside the options in a
 /// wide column, below them otherwise; the hovered option's, else the chosen one's), a note behind "Add note", and a footer
@@ -35,6 +35,7 @@ struct QuestionBlock: View {
     @State private var typedInField = false
     @FocusState private var focus: Field?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.transcriptStyle) private var style
 
     init(
         request: PermissionRequest, draft: Binding<QuestionDraft>, isResponding: Bool, bindsShortcuts: Bool,
@@ -49,29 +50,27 @@ struct QuestionBlock: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PendingChip()
-            PendingCard {
-                if draft.questions.indices.contains(draft.page) {
-                    let question = draft.questions[draft.page]
-                    if draft.questions.count > 1 {
-                        QuestionTabs(questions: draft.questions, current: draft.page,
-                                     isAnswered: { draft.isAnswered(question: $0) },
-                                     choose: { index in page { $0.show(page: index) } })
-                        PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
-                    } else {
-                        PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)")
-                    }
-                    PendingCardHairline()
-                    CappedScroll(maxHeight: bodyMaxHeight) {
-                        questionBody(question, index: draft.page)
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
-                    }
+        PendingCard {
+            if draft.questions.indices.contains(draft.page) {
+                let question = draft.questions[draft.page]
+                if draft.questions.count > 1 {
+                    // The tabs ride on the needs-you band, under its pill; the question opens below them.
+                    QuestionTabs(questions: draft.questions, current: draft.page,
+                                 isAnswered: { draft.isAnswered(question: $0) },
+                                 choose: { index in page { $0.show(page: index) } })
+                    PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
+                } else {
+                    PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)",
+                                      needsYou: true)
                 }
-                footer
+                PendingCardHairline()
+                CappedScroll(maxHeight: bodyMaxHeight) {
+                    questionBody(question, index: draft.page)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+                }
             }
-            .background(.background, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
+            footer
         }
         .onHover { inside in if !inside, questionPointer == nil { hover.leftCard() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(QuestionPointer.space)) } action: { cardFrame = $0; followPointer() }
@@ -159,7 +158,7 @@ struct QuestionBlock: View {
         } label: {
             QuestionOptionRowContent(option: option, selected: selected, multi: multi, keycap: keycap(row: optionIndex),
                                      showsKeycap: showsKeycap(row: optionIndex))
-                .background(hover.pointer == optionIndex ? PendingCardStyle.hover : .clear)
+                .background(hover.pointer == optionIndex ? Color.primary.opacity(style.requestCard.hoverOpacity) : .clear)
         }
         .buttonStyle(.plain)
         .focusable(!cardKeys, interactions: .activate)
@@ -193,8 +192,8 @@ struct QuestionBlock: View {
                         // The element is the mark itself (its frame is where a click lands), then placed over it.
                         .accessibilityLabel(Text("Other", bundle: .module))
                         .accessibilityIdentifier("question-other-row-\(index)")
-                        .padding(.leading, PendingCardStyle.horizontalPadding)
-                        .padding(.top, PendingCardStyle.rowVerticalPadding + 1)
+                        .padding(.leading, style.requestCard.card.padding)
+                        .padding(.top, style.requestCard.card.padding + 1)
                 }
             }
             .transition(.opacity)
@@ -204,7 +203,7 @@ struct QuestionBlock: View {
                                          showsKeycap: showsKeycap(row: row)) {
                     Text("Other", bundle: .module).font(TranscriptType.prose)
                 }
-                .background(hover.pointer == row ? PendingCardStyle.hover : .clear)
+                .background(hover.pointer == row ? Color.primary.opacity(style.requestCard.hoverOpacity) : .clear)
             }
             .buttonStyle(.plain)
             .focusable(!cardKeys, interactions: .activate)
@@ -250,8 +249,7 @@ struct QuestionBlock: View {
                     .accessibilityIdentifier("question-notes-\(index)")
                 }
             }
-            .padding(.horizontal, PendingCardStyle.horizontalPadding)
-            .padding(.vertical, PendingCardStyle.rowVerticalPadding)
+            .padding(style.requestCard.card.padding)
         }
     }
 

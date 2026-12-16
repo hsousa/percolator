@@ -38,6 +38,15 @@ import Testing
         #expect(style.requestCard.tintOpacity == BaseTokens.tintedFillOpacity)
         #expect(style.contentBlock.cornerRadius == BaseTokens.cardCornerRadius)
         #expect(style.contentBlock.hairlineOpacity == BaseTokens.hairlineOpacity)
+        // #1442: the old pending-card values live here now.
+        #expect(style.requestCard.hoverOpacity == 0.03)
+        #expect(style.requestCard.buttonFillOpacity == 0.07)
+    }
+
+    /// #1442: a request card's band carries the needs-you tint only while it waits; answered, the plain card band.
+    @Test(arguments: [TranscriptStyle.mac, .touch]) func theNeedsYouBandOnlyWhilePending(style: TranscriptStyle) {
+        #expect(style.requestCard.band(pending: true) == .needsYou(.attention, opacity: BaseTokens.tintedFillOpacity))
+        #expect(style.requestCard.band(pending: false) == .plain(opacity: style.card.bandOpacity))
     }
 
     @Test func scalesSizesWithTheTextButNotRadiiOpacitiesOrHitTargets() {

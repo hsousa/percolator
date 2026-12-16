@@ -14,6 +14,8 @@ struct QuestionOptionRowContent<Label: View>: View {
     var showsKeycap = false
     @ViewBuilder let label: Label
 
+    @Environment(\.transcriptStyle) private var style
+
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
             PendingChoiceMark(selected: selected, multi: multi).padding(.top, 1)
@@ -31,8 +33,7 @@ struct QuestionOptionRowContent<Label: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, PendingCardStyle.horizontalPadding)
-        .padding(.vertical, PendingCardStyle.rowVerticalPadding)
+        .padding(style.requestCard.card.padding)
         .contentShape(Rectangle())
     }
 }
@@ -57,6 +58,8 @@ struct QuestionPreviewPane: View {
     let options: [QuestionOption]
     /// The option whose preview shows; nil = the placeholder.
     let shown: Int?
+
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         let placeholder = Text("Hover or pick an option to see its preview", bundle: .module)
@@ -84,7 +87,7 @@ struct QuestionPreviewPane: View {
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // An explicit rectangle: the bare style fill rounds its corners to a container shape, inside the card's frame.
-        .background(PendingCardStyle.band, in: Rectangle())
+        .background(Color.primary.opacity(style.requestCard.card.bandOpacity), in: Rectangle())
         // One element whose label is what the pane shows (selectable preview text would expose it as a value instead).
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(shown.flatMap { options.indices.contains($0) ? options[$0].preview : nil }.map { Text(verbatim: QuestionDraft.previewText($0)) } ?? placeholder)
@@ -101,6 +104,8 @@ struct QuestionOptionsLayout<Rows: View>: View {
     let shownPreview: Int?
     @ViewBuilder let rows: Rows
 
+    @Environment(\.transcriptStyle) private var style
+
     var body: some View {
         if !hasPreviews {
             VStack(alignment: .leading, spacing: 0) { rows }
@@ -108,7 +113,7 @@ struct QuestionOptionsLayout<Rows: View>: View {
             let column = max((width - 1) / 2, 0)
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) { rows }.frame(width: column, alignment: .leading)
-                Rectangle().fill(PendingCardStyle.hairline).frame(width: 1).accessibilityHidden(true)
+                Rectangle().fill(Color.primary.opacity(style.requestCard.card.hairlineOpacity)).frame(width: 1).accessibilityHidden(true)
                 QuestionPreviewPane(options: options, shown: shownPreview).frame(width: column)
             }
             .fixedSize(horizontal: false, vertical: true)

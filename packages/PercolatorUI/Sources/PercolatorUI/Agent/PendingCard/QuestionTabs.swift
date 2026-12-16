@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The question card's tabs (#939): one per question (its header, else "Question N"), ✓ once answered. Never wraps or
 /// collapses: past the column the strip scrolls sideways with edge fades and keeps the current tab in view
-/// (`QuestionTabStrip`).
+/// (`QuestionTabStrip`). They sit on the needs-you band under its pill (#1442): the card's header.
 struct QuestionTabs: View {
     let questions: [UserQuestion]
     let current: Int
@@ -16,6 +16,7 @@ struct QuestionTabs: View {
     @State private var offset = 0.0
     @State private var position = ScrollPosition(x: 0)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.transcriptStyle) private var style
 
     private static let spacing = 6.0
     /// How far the strip's clip reaches below the tabs, so the current tab's fill covers the band's hairline in full
@@ -23,10 +24,21 @@ struct QuestionTabs: View {
     static let overhang = 2.0
 
     var body: some View {
+        let padding = style.requestCard.card.padding
+        VStack(alignment: .leading, spacing: Spacing.s) {
+            NeedsYouPill().padding(.horizontal, padding).padding(.top, padding)
+            strip
+        }
+        .background(alignment: .bottom) {
+            RequestCardBand.color(style.requestCard.band(pending: true)).overlay(alignment: .bottom) { PendingCardHairline() }
+        }
+    }
+
+    private var strip: some View {
         let tabWidths = questions.indices.map { widths[$0] ?? 0 }
         let content = QuestionTabStrip.contentWidth(widths: tabWidths, spacing: Self.spacing)
         let fades = QuestionTabStrip.fades(offset: offset, contentWidth: content, viewport: viewport)
-        ScrollView(.horizontal) {
+        return ScrollView(.horizontal) {
             HStack(alignment: .bottom, spacing: Self.spacing) {
                 ForEach(questions.indices, id: \.self) { index in
                     tab(index)
@@ -41,11 +53,7 @@ struct QuestionTabs: View {
         .onGeometryChange(for: Double.self) { $0.size.width } action: { viewport = $0 }
         .mask(fadeMask(fades))
         .padding(.bottom, -Self.overhang)
-        .padding(.horizontal, 14)
-        .padding(.top, 10)
-        .background(alignment: .bottom) {
-            PendingCardStyle.band.overlay(alignment: .bottom) { PendingCardHairline() }
-        }
+        .padding(.horizontal, style.requestCard.card.padding)
         .onChange(of: current) { _, page in reveal(page) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question-tabs")
@@ -73,7 +81,7 @@ struct QuestionTabs: View {
             .background {
                 if selected {
                     OpenBottomTab(overhang: Self.overhang).fill(.background)
-                    OpenBottomTab().stroke(PendingCardStyle.hairline)
+                    OpenBottomTab().stroke(Color.primary.opacity(style.requestCard.card.hairlineOpacity))
                 }
             }
             .contentShape(Rectangle())

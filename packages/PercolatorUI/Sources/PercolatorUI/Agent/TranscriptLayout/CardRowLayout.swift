@@ -49,8 +49,8 @@ enum CardRowLayout {
 
     // MARK: Question records (#939)
 
-    /// A finished `AskUserQuestion` (`QuestionRecord`) on a half-quaternary tile (`QuestionRecordMetrics`): its status
-    /// symbol and title (metadata, secondary) with Show/Hide question(s) (metadata, accent) trailing. Collapsed (the
+    /// A finished `AskUserQuestion` (`QuestionRecord`) in the plain card frame (`CardFrame`, #1442): on the band its
+    /// status symbol and title (metadata, secondary) with Show/Hide question(s) (metadata, accent) trailing. Collapsed (the
     /// row's own key, an inverted band): per entry its question (callout, secondary), ↳ the shown answer (prose) and the
     /// note. Expanded (a normal band): each question as its card, read-only (`readOnlyCard`).
     static func record(_ tool: ToolRow, record: QuestionRecord, version: Int, context: TranscriptLayoutContext) -> RowLayout {
@@ -58,8 +58,9 @@ enum CardRowLayout {
         let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
         let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
         let prose = context.bodySize
-        let left = Metrics.paddingH
-        let inner = max(context.width - 2 * Metrics.paddingH, 1)
+        let frame = CardFrame(context: context)
+        let left = frame.padding
+        let inner = max(context.width - 2 * frame.padding, 1)
         let textX = left + Metrics.textInset
         let textWidth = max(inner - Metrics.textInset, 1)
         var build = ToolLayout.Build(top: 0)
@@ -69,8 +70,8 @@ enum CardRowLayout {
                       at: origin, opacity: opacity, shownWhen: shownWhen)
         }
 
-        // Header line: symbol, title, toggle.
-        var y = Metrics.paddingTop
+        // Header line on the band: symbol, title, toggle.
+        var y = frame.padding
         let titleString = QuestionRecord.title(record.outcome, count: record.entries.count)
         let title = plain(titleString, size: meta, width: textWidth)
         let show = plain(QuestionRecord.toggleTitle(expanded: false, count: record.entries.count), size: meta, role: .link,
@@ -101,11 +102,13 @@ enum CardRowLayout {
                                               text: hide.string.string, kind: .toggle,
                                               collapsedText: show.string.string, key: tool.id))
         y += lineHeight
+        let band = frame.bandHeight(header: lineHeight)
+        y = band + frame.padding
 
         // Collapsed: the compact entries.
         let compactStart = y
         for (index, entry) in record.entries.enumerated() {
-            y += Metrics.entrySpacing
+            if index > 0 { y += Metrics.entrySpacing }
             let question = inline(entry.question, size: callout, role: .secondary, width: textWidth)
             text(question, at: CGPoint(x: textX, y: y))
             build.regions.append(AccessibleRegion(id: "answered-question-\(tool.id)-\(index)",
@@ -143,7 +146,6 @@ enum CardRowLayout {
 
         // Expanded: the cards.
         let cardsStart = y
-        y += Metrics.cardsTop
         for (index, entry) in record.entries.enumerated() {
             if index > 0 { y += Metrics.cardSpacing }
             y = readOnlyCard(entry, key: "\(tool.id)-\(index)", dims: record.outcome == .answered, x: left, top: y,
@@ -155,10 +157,9 @@ enum CardRowLayout {
         build.folds.append(Fold(key: tool.id, expandsByDefault: false, start: cardsStart, end: cardsEnd, toggle: toggle,
                                 chevron: chevron))
 
-        let bottom = y + Metrics.paddingBottom
+        let bottom = y + frame.padding
         let tile = CGRect(x: 0, y: 0, width: context.width, height: bottom)
-        build.backdrops.append(.init(rect: tile, radius: Metrics.cornerRadius, kind: .fill(.quaternaryHalf)))
-        build.backdrops.append(.init(rect: tile, radius: Metrics.cornerRadius, kind: .border(.quaternary)))
+        build.backdrops.append(contentsOf: frame.backdrops(box: tile, band: band))
         build.regions.insert(AccessibleRegion(id: "question-record-\(tool.id)", rect: tile, text: titleString,
                                               kind: .container, textRect: titleRect), at: 0)
         return build.row(id: tool.id, version: version, context: context, height: bottom)
@@ -166,13 +167,14 @@ enum CardRowLayout {
 
     /// One question as the live card draws it, read-only (`QuestionRecordBlock`'s twin): eyebrow (caption semibold,
     /// uppercase) and question (prose) over hairline-separated option rows (mark, label, Recommended, description), the
-    /// typed answer as a chosen Other row, the note and the sent preview. Answered, the options not chosen dim.
-    /// Returns the bottom.
+    /// typed answer as a chosen Other row, the note and the sent preview, in the plain card frame (the header on the
+    /// band, every section inset by the card padding). Answered, the options not chosen dim. Returns the bottom.
     private static func readOnlyCard(_ entry: QuestionRecord.Entry, key: String, dims: Bool, x: Double,
                                      top: Double, width: Double, context: TranscriptLayoutContext,
                                      into build: inout ToolLayout.Build) -> Double {
         typealias Metrics = QuestionRecordMetrics
-        let pad = Metrics.cardPaddingH
+        let frame = CardFrame(context: context)
+        let pad = frame.padding
         let prose = context.bodySize
         let callout = TranscriptType.size(.callout, bodySize: context.bodySize)
         let caption = TranscriptType.size(.caption, bodySize: context.bodySize)
@@ -188,7 +190,7 @@ enum CardRowLayout {
         }
 
         // Header band.
-        y += Metrics.cardHeaderPaddingV
+        y += pad
         if let header = entry.header, !header.isEmpty {
             let eyebrow = TextLayout(TranscriptText.plain(header.uppercased(), font: TranscriptFonts.semibold(size: caption),
                                                           role: .secondary), x: 0, width: contentWidth, lineSpacing: 0)
@@ -200,14 +202,15 @@ enum CardRowLayout {
         build.regions.append(AccessibleRegion(id: "record-question-\(key)",
                                               rect: CGRect(x: x + pad, y: y, width: contentWidth, height: question.height),
                                               text: InlineMarkdown.plainText(entry.question)))
-        y += question.height + Metrics.cardHeaderPaddingV
+        y += question.height + pad
+        let band = y - top
 
         // Option rows, then Other.
         let labelX = x + pad + Metrics.markSize + Metrics.markGap
         let labelWidth = max(width - pad - (labelX - x), 1)
         func optionRow(label: String, recommended: Bool, detail: String?, chosen: Bool, regionID: String) {
             rule()
-            y += 1 + Metrics.rowPaddingV
+            y += 1 + pad
             let opacity = dims && !chosen ? Metrics.dimmedOpacity : 1
             let mark = Metrics.markSymbol(selected: chosen, multi: entry.multiSelect)
             build.add(PieceLayout(texts: [], quoteBar: nil, height: Metrics.markSize, decorations: [
@@ -238,7 +241,7 @@ enum CardRowLayout {
                 place(layout, at: CGPoint(x: labelX, y: bottom + Double(Spacing.xs)), opacity: opacity)
                 bottom += Double(Spacing.xs) + layout.height
             }
-            y = max(bottom, y + Metrics.markSize) + Metrics.rowPaddingV
+            y = max(bottom, y + Metrics.markSize) + pad
         }
         for (optionIndex, option) in entry.options.enumerated() {
             optionRow(label: QuestionDraft.displayLabel(option.label), recommended: QuestionDraft.isRecommended(option.label),
@@ -253,7 +256,7 @@ enum CardRowLayout {
         // The note.
         if let notes = entry.notes {
             rule()
-            y += 1 + Metrics.rowPaddingV
+            y += 1 + pad
             let label = TextLayout(TranscriptText.plain(String(localized: "Note", bundle: .module).uppercased(),
                                                         font: TranscriptFonts.semibold(size: caption), role: .secondary),
                                    x: 0, width: contentWidth, lineSpacing: 0)
@@ -264,18 +267,17 @@ enum CardRowLayout {
             build.regions.append(AccessibleRegion(id: "record-notes-\(key)",
                                                   rect: CGRect(x: x + pad, y: y, width: contentWidth, height: layout.height),
                                                   text: notes))
-            y += layout.height + Metrics.rowPaddingV
+            y += layout.height + pad
         }
 
         // The preview that was sent.
         if let preview = entry.preview {
             rule()
-            y += 1 + Metrics.rowPaddingV
+            y += 1 + pad
             y = previewBox(preview, regionID: "answered-preview-\(key)", x: x + pad, top: y, width: contentWidth,
-                           context: context, into: &build) + Metrics.rowPaddingV
+                           context: context, into: &build) + pad
         }
-        build.backdrops.append(.init(rect: CGRect(x: x, y: top, width: width, height: y - top), radius: Metrics.cardRadius,
-                                     kind: .border(.quaternary)))
+        build.backdrops.append(contentsOf: frame.backdrops(box: CGRect(x: x, y: top, width: width, height: y - top), band: band))
         return y
     }
 

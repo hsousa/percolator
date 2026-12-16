@@ -120,7 +120,37 @@ import Testing
         #expect(row.regions.first { $0.id == "answered-notes-k-1" } == nil)
         let check = try #require(Self.symbols(row).first { $0.name == "checkmark.circle.fill" })
         #expect(check.tint == .success)
-        #expect(row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) && $0.rect.minY == 0 })
+        #expect(!row.backdrops.contains { $0.kind == .fill(.quaternaryHalf) && $0.rect.minY == 0 }, "no fill (#1442)")
+    }
+
+    /// #1442: the record and its read-only cards take the plain card frame from the style (`CardFrame`): no fill, the
+    /// hairline at the card radius, the plain band over the header (never the needs-you tint), content inset by the
+    /// card padding.
+    @Test(arguments: [TranscriptStyle.mac, CardFrameLayoutTests.odd]) func theRecordTakesThePlainCardFrame(
+        style: TranscriptStyle
+    ) throws {
+        let card = style.card
+        let entries = try #require(QuestionRecord.make(for: Self.answered)).entries.count
+        let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false,
+                                              style: style)
+        let row = TranscriptLayoutBuilder.layout(.tool(Self.answered), version: 1, context: context,
+                                                 pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 10))
+        let hairline = RowLayout.Backdrop.Kind.border(.label(opacity: card.hairlineOpacity))
+        let band = RowLayout.Backdrop.Kind.fill(.label(opacity: card.bandOpacity))
+        let frames = row.backdrops.filter { $0.kind == hairline }
+        let outer = try #require(frames.first { $0.rect.minY == 0 && $0.rect.minX == 0 })
+        #expect(outer.rect.width == 600 && outer.radius == Double(card.cornerRadius))
+        #expect(frames.count == 1 + entries, "the record and each read-only card")
+        #expect(row.backdrops.filter { $0.kind == band }.count == 1 + entries, "a band over every header")
+        // Besides the frames and bands only the sent preview's box (its own fill, never a tint).
+        let others = row.backdrops.filter { $0.kind != hairline && $0.kind != band }
+        #expect(others.allSatisfy { $0.kind == .fill(.quaternaryHalf) && $0.radius < Double(card.cornerRadius) },
+                "\(others.map(\.kind))")
+        let title = try #require(try Self.region(row, "question-record-k").textRect)
+        let headerBand = try #require(row.backdrops.first { $0.kind == band && $0.rect.minY == 0 })
+        #expect(title.minY >= Double(context.rowStyle.card.padding) - 0.5 && title.maxY <= headerBand.rect.maxY)
+        let question = try Self.region(row, "answered-question-k-0")
+        #expect(question.rect.minY >= headerBand.rect.maxY + Double(context.rowStyle.card.padding) - 0.5)
     }
 
     /// The toggle expands the record (the row's own key, collapsed by default) into the full cards read-only: the compact

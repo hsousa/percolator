@@ -105,7 +105,7 @@ final class AgentQuestionUITests: PercolatorUITestCase {
         // The card is a transcript row now, not pinned over the composer.
         let stacked = inTranscript("question-option-0-0")
         XCTAssertTrue(stacked.waitForExistence(timeout: 20), "no question card in the transcript")
-        XCTAssertTrue(inTranscript("pending-chip").exists, "no Needs your input chip")
+        XCTAssertTrue(inTranscript("request-needs-you").exists, "no Needs you pill")
         waitForText(inTranscript("question-text-0"), containing: "Which card layout")
         let pane = element("question-preview")
         XCTAssertTrue(pane.exists, "no preview pane")

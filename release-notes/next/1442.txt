@@ -1,0 +1,1 @@
+NEW: Approvals, questions, spawn plans and held messages share one card look: an outlined card whose orange header band carries a "Needs you" pill while it waits; answered questions and the usage limit banner use the plain card. (#1442)

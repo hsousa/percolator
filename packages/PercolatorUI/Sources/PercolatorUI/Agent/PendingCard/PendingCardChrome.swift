@@ -1,71 +1,94 @@
 import SwiftUI
 
-/// The pending-card chrome (#939): what the question card is made of, and what approvals, spawn approvals and held
-/// messages adopt next. Colours are the label colour at fixed opacities, so light and dark follow the appearance.
-enum PendingCardStyle {
-    static let cornerRadius = BaseTokens.cardCornerRadius
-    /// Hairlines between the card's sections and around it.
-    static let hairline = BaseTokens.hairline
-    /// The header band's and the preview pane's fill.
-    static let band = BaseTokens.band
-    static let hover = Color.primary.opacity(0.03)
-    static let buttonFill = Color.primary.opacity(0.07)
-    static let horizontalPadding = 18.0
-    static let rowVerticalPadding = 12.0
+/// The request-card chrome (#939, #1442): what approvals, spawn plans, held messages and questions are made of, read
+/// from `\.transcriptStyle.requestCard`: the card frame (no fill, hairline at the card radius), a header band tinted
+/// with the needs-you colour and a "Needs you" pill while the card waits, every section inset by the card padding.
+/// A question record's read-only cards use the same pieces without the emphasis (the plain card band).
+extension PanelTint.Role {
+    /// The matching `status*` colour (the band's and the pill's tint) and the colour of text on it.
+    var statusColors: (tint: Color, text: Color) {
+        switch self {
+        case .attention: (.statusWaiting, .statusWaitingText)
+        case .error: (.statusError, .statusError)
+        case .success: (.statusSuccess, .statusSuccess)
+        case .merged: (.statusMerged, .statusMerged)
+        case .info: (.accentColor, .accentColor)
+        case .neutral: (.secondary, .secondary)
+        }
+    }
 }
 
-/// Above a pending card: the waiting glyph and a "Needs your input" pill. Nothing beside it.
-struct PendingChip: View {
+/// The emphasis in a waiting card's header: "Needs you" on the tint.
+struct NeedsYouPill: View {
+    @Environment(\.transcriptStyle) private var style
+
     var body: some View {
-        HStack(spacing: Spacing.s) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.statusWaiting).font(.title3)
-                .accessibilityHidden(true)
-            Text("Needs your input", bundle: .module)
-                .font(TranscriptType.metadata.weight(.medium))
-                .foregroundStyle(.statusWaitingText)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(Color.statusWaiting.opacity(BaseTokens.tintedFillOpacity), in: .capsule)
-        }
-        .padding(.leading, 2)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("pending-chip")
+        let request = style.requestCard
+        let colors = request.tint.statusColors
+        Text("Needs you", bundle: .module)
+            .font(TranscriptType.metadata.weight(.medium))
+            .foregroundStyle(colors.text)
+            .padding(.horizontal, request.pillHorizontalPadding)
+            .padding(.vertical, request.pillVerticalPadding)
+            .background(colors.tint.opacity(request.tintOpacity), in: .capsule)
+            .fixedSize()
+            .accessibilityIdentifier("request-needs-you")
     }
 }
 
 /// A card's frame: hairline border, rounded, sections stacked with nothing between them (each draws its own hairline).
+/// No tint: its body is the surface's own background (`.background`), which the current question tab fills with too,
+/// so the tab opens into the card.
 struct PendingCard<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
+        let card = style.requestCard.card
         VStack(alignment: .leading, spacing: 0) { content }
-            .clipShape(.rect(cornerRadius: PendingCardStyle.cornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: PendingCardStyle.cornerRadius).strokeBorder(PendingCardStyle.hairline))
+            .background(.background)
+            .clipShape(.rect(cornerRadius: card.cornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: card.cornerRadius).strokeBorder(Color.primary.opacity(card.hairlineOpacity)))
     }
 }
 
 /// A 1 pt line between sections.
 struct PendingCardHairline: View {
+    @Environment(\.transcriptStyle) private var style
+
     var body: some View {
-        Rectangle().fill(PendingCardStyle.hairline).frame(height: 1).accessibilityHidden(true)
+        Rectangle().fill(Color.primary.opacity(style.requestCard.card.hairlineOpacity)).frame(height: 1)
+            .accessibilityHidden(true)
     }
 }
 
-/// The header band: an uppercase eyebrow and the text in full (never truncated, #583).
+/// The header band: the "Needs you" pill (`needsYou`: the card waits on the person) with an uppercase eyebrow, then the
+/// text in full (never truncated, #583), inset by the card padding. The band: the needs-you tint while waiting, else
+/// the plain card band (`filled`) or none (under tabs, which carry the band).
 struct PendingCardHeader: View {
     let eyebrow: String?
     let text: String
     var textID: String?
-    /// False under tabs: the band then takes the card's own background (the current tab opens into it).
+    /// False under tabs: no band, the card's own background shows (the current tab, filled with it, opens into it).
     var filled = true
+    /// The card waits on the person: the tinted band and the pill.
+    var needsYou = false
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
+        let padding = style.requestCard.card.padding
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            if let eyebrow, !eyebrow.isEmpty {
-                Text(verbatim: eyebrow.uppercased())
-                    .font(.subheadline.weight(.semibold)).kerning(0.3)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            let eyebrow = eyebrow.flatMap { $0.isEmpty ? nil : $0 }
+            if needsYou || eyebrow != nil {
+                HStack(alignment: .center, spacing: Spacing.m) {
+                    if needsYou { NeedsYouPill() }
+                    if let eyebrow {
+                        Text(verbatim: eyebrow.uppercased())
+                            .font(.subheadline.weight(.semibold)).kerning(0.3)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             InlineMarkdownText(text).font(TranscriptType.prose)
                 .lineSpacing(3)
@@ -74,9 +97,23 @@ struct PendingCardHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier(textID ?? "")
         }
-        .padding(.horizontal, PendingCardStyle.horizontalPadding)
-        .padding(.vertical, 14)
-        .background(filled ? PendingCardStyle.band : .clear, in: Rectangle())
+        .padding(padding)
+        .background(band, in: Rectangle())
+    }
+
+    private var band: Color {
+        if needsYou { return RequestCardBand.color(style.requestCard.band(pending: true)) }
+        return filled ? RequestCardBand.color(style.requestCard.band(pending: false)) : .clear
+    }
+}
+
+/// A request card's band as a colour.
+enum RequestCardBand {
+    static func color(_ band: TranscriptStyle.RequestCard.Band) -> Color {
+        switch band {
+        case .needsYou(let role, let opacity): role.statusColors.tint.opacity(opacity)
+        case .plain(let opacity): Color.primary.opacity(opacity)
+        }
     }
 }
 
@@ -84,6 +121,7 @@ struct PendingCardHeader: View {
 struct Keycap: View {
     let key: String
     var onAccent = false
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         Text(verbatim: key)
@@ -92,7 +130,7 @@ struct Keycap: View {
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
             .background(onAccent ? Color.white.opacity(0.2) : Color.primary.opacity(0.06), in: .rect(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(onAccent ? Color.white.opacity(0.25) : PendingCardStyle.hairline))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(onAccent ? Color.white.opacity(0.25) : Color.primary.opacity(style.requestCard.card.hairlineOpacity)))
             .accessibilityHidden(true)
     }
 }
@@ -102,6 +140,7 @@ struct PendingCardButtonStyle: ButtonStyle {
     var prominent = false
     var destructive = false
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.transcriptStyle) private var style
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -109,9 +148,12 @@ struct PendingCardButtonStyle: ButtonStyle {
             .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : destructive ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.primary))
             .padding(.horizontal, 13)
             .padding(.vertical, 6)
-            .background(prominent ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(PendingCardStyle.buttonFill), in: .rect(cornerRadius: 8))
+            .background(prominent ? AnyShapeStyle(Color.accentColor)
+                : AnyShapeStyle(Color.primary.opacity(style.requestCard.buttonFillOpacity)), in: .rect(cornerRadius: 8))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
-            .contentShape(.rect(cornerRadius: 8))
+            // Touch: a finger-sized hit area around the pill (the pill keeps its size).
+            .frame(minWidth: style.requestCard.minHitTarget, minHeight: style.requestCard.minHitTarget)
+            .contentShape(.rect)
     }
 }
 
@@ -151,6 +193,7 @@ extension EnvironmentValues {
 struct PendingCardFooter<Leading: View, Trailing: View>: View {
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         VStack(spacing: 0) {
@@ -159,9 +202,7 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
                 row
                 row.environment(\.pendingCardHidesKeys, true)
             }
-            .padding(.leading, PendingCardStyle.horizontalPadding)
-            .padding(.trailing, 14)
-            .padding(.vertical, 12)
+            .padding(style.requestCard.card.padding)
         }
     }
 

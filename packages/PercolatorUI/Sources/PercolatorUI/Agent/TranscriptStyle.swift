@@ -42,6 +42,23 @@ public struct TranscriptStyle: Hashable, Sendable {
         public var pillVerticalPadding: CGFloat
         /// The least width and height of a button (touch: 44 pt; 0 = the button's own size). Never scales.
         public var minHitTarget: CGFloat
+        /// An option row under the pointer: the label colour at this opacity.
+        public var hoverOpacity: Double
+        /// A footer button that isn't the prominent one: the label colour at this opacity.
+        public var buttonFillOpacity: Double
+
+        /// What a request card's header band is filled with.
+        public enum Band: Hashable, Sendable {
+            /// Waiting on the person: the tint at this opacity, with the "Needs you" pill.
+            case needsYou(PanelTint.Role, opacity: Double)
+            /// Answered (a record's read-only card): the plain card band.
+            case plain(opacity: Double)
+        }
+
+        /// The band while the card is `pending`, else the plain card band.
+        public func band(pending: Bool) -> Band {
+            pending ? .needsYou(tint, opacity: tintOpacity) : .plain(opacity: card.bandOpacity)
+        }
     }
 
     /// Code, diff, table, raw output: rounded, outlined, on the code fill (`SyntaxPalette.fill`).
@@ -66,7 +83,7 @@ public struct TranscriptStyle: Hashable, Sendable {
             card: card,
             requestCard: RequestCard(card: card, tint: .attention, tintOpacity: BaseTokens.tintedFillOpacity,
                                      pillHorizontalPadding: Spacing.m, pillVerticalPadding: Spacing.xxs,
-                                     minHitTarget: minHitTarget),
+                                     minHitTarget: minHitTarget, hoverOpacity: 0.03, buttonFillOpacity: 0.07),
             contentBlock: ContentBlock(cornerRadius: BaseTokens.cardCornerRadius, hairlineOpacity: BaseTokens.hairlineOpacity),
             designBodySize: designBodySize
         )

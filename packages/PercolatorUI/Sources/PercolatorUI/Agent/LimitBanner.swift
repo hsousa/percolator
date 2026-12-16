@@ -3,8 +3,8 @@ import PercolatorProtocol
 import SwiftUI
 
 /// Above the composer while the agent's account is at a usage limit: which limit, when it resets, and what the person
-/// can do. A wait, not a failure, so it uses the waiting tone. A card lined up with the composer bubble (#1079: rounded,
-/// inset, a quiet tint, standard buttons), never a full-width band. It re-reads the clock every 30 s, so a limit that
+/// can do. A wait, not a failure, so its glyph uses the waiting tone. A card lined up with the composer bubble (#1079,
+/// #1442: the plain card frame, inset, standard buttons), never a full-width band. It re-reads the clock every 30 s, so a limit that
 /// passes its reset disappears without waiting for the daemon to clear it. While it shows, the turn it speaks for has
 /// no footer (`TranscriptBuilder.limitTurn`).
 struct LimitBanner: View {
@@ -18,6 +18,7 @@ struct LimitBanner: View {
     let onOpenURL: (URL) -> Void
     /// Where Get more usage goes; nil (a provider with no usage page) hides the button.
     var usageURL: URL? = LimitBannerModel.claudeUsageURL
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -65,12 +66,12 @@ struct LimitBanner: View {
             }
         }
         .controlSize(.small)
-        .padding(.horizontal, PendingCardStyle.horizontalPadding)
-        .padding(.vertical, Spacing.m)
-        .background(.statusWaiting.opacity(LimitBannerStyle.tint), in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
-        // Opaque under the card's shape only, so rows don't read through the tint but do around the card (#1397).
-        .background(Color.platformWindowBackground, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
-        .overlay(RoundedRectangle(cornerRadius: PendingCardStyle.cornerRadius).strokeBorder(PendingCardStyle.hairline))
+        // The plain card frame (#1442): the clock glyph carries the waiting colour.
+        .padding(style.card.padding)
+        // Opaque under the card's shape only, so rows don't read through it but do around the card (#1397).
+        .background(Color.platformWindowBackground, in: .rect(cornerRadius: style.card.cornerRadius))
+        .overlay(RoundedRectangle(cornerRadius: style.card.cornerRadius)
+            .strokeBorder(Color.primary.opacity(style.card.hairlineOpacity)))
         // The card's edges line up with the composer bubble's below it.
         .padding(.horizontal, ComposerMetrics.capsulePadding)
         .padding(.top, Spacing.s)
@@ -83,9 +84,4 @@ struct LimitBanner: View {
         let parts = [model.resetText, model.accountName].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
-}
-
-enum LimitBannerStyle {
-    /// The waiting tone's fill under the card: quiet, the clock glyph carries the colour.
-    static let tint = 0.06
 }

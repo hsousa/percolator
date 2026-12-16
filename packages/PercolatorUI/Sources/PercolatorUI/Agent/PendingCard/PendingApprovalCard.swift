@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A tool approval, spawn approval or held message as a pending card (#941): the chip over a `PendingCard` of header
-/// (eyebrow + question), the request in full (scrolling past the cap), then Deny | Allow. Ids come from the content.
+/// A tool approval, spawn approval or held message as a request card (#941, #1442): a `PendingCard` of header (the
+/// needs-you band: pill, eyebrow, question), the request in full (scrolling past the cap), then Deny | Allow. Ids come
+/// from the content.
 struct PendingApprovalCard: View {
     let content: PendingApprovalContent
     /// The buttons work (not answering, armed, not refused).
@@ -13,41 +14,40 @@ struct PendingApprovalCard: View {
     var bodyMaxHeight: Double?
     let deny: () -> Void
     let allow: () -> Void
+    @Environment(\.transcriptStyle) private var style
+
+    private var padding: CGFloat { style.requestCard.card.padding }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            PendingChip()
-            PendingCard {
-                PendingCardHeader(eyebrow: content.eyebrow, text: content.question, textID: content.cardID + "-question")
-                if let meta = content.meta {
-                    PendingCardHairline()
-                    Text(verbatim: meta).font(.callout).foregroundStyle(.secondary)
-                        .padding(.horizontal, PendingCardStyle.horizontalPadding).padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+        PendingCard {
+            PendingCardHeader(eyebrow: content.eyebrow, text: content.question, textID: content.cardID + "-question",
+                              needsYou: true)
+            if let meta = content.meta {
                 PendingCardHairline()
-                CappedScroll(maxHeight: PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: bodyMaxHeight)) {
-                    VStack(alignment: .leading, spacing: Spacing.s) {
-                        if let secondary = content.secondary, !secondary.isEmpty {
-                            Text(verbatim: secondary).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                        }
-                        requestText
-                        if let line = content.footnote {
-                            Text(verbatim: line).font(.callout).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, PendingCardStyle.horizontalPadding)
-                    .padding(.vertical, PendingCardStyle.rowVerticalPadding)
+                Text(verbatim: meta).font(.callout).foregroundStyle(.secondary)
+                    .padding(.horizontal, padding).padding(.vertical, Spacing.m)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if let notice {
-                    Text(verbatim: notice).font(.callout).foregroundStyle(.statusError)
-                        .padding(.horizontal, PendingCardStyle.horizontalPadding).padding(.bottom, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                footer
             }
-            .background(.background, in: .rect(cornerRadius: PendingCardStyle.cornerRadius))
+            PendingCardHairline()
+            CappedScroll(maxHeight: PendingRequestLayout.approvalMaxHeight(bodyMaxHeight: bodyMaxHeight)) {
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    if let secondary = content.secondary, !secondary.isEmpty {
+                        Text(verbatim: secondary).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    requestText
+                    if let line = content.footnote {
+                        Text(verbatim: line).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(padding)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let notice {
+                Text(verbatim: notice).font(.callout).foregroundStyle(.statusError)
+                    .padding(.horizontal, padding).padding(.bottom, Spacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            footer
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(content.cardID)
@@ -74,7 +74,7 @@ struct PendingApprovalCard: View {
                 .accessibilityIdentifier("approval-command")
         } else {
             HStack(alignment: .top, spacing: Spacing.m) {
-                Rectangle().fill(PendingCardStyle.hairline).frame(width: 3)
+                Rectangle().fill(Color.primary.opacity(style.requestCard.card.hairlineOpacity)).frame(width: 3)
                 Text(verbatim: content.body).font(TranscriptType.prose).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

@@ -190,7 +190,8 @@ public struct PanelConfirm: Codable, Hashable, Sendable {
     }
 }
 
-/// A button: a toolbar button, a row/tile/card/detail action, an empty state's action, a form's submit.
+/// A button: a toolbar button, a row/tile/card/detail action, an empty state's action, a form's submit. It runs its
+/// `action`, or (206, #1420) opens its `form` in a sheet: then `action` may be absent and the form's submit runs instead.
 public struct PanelAction: Codable, Hashable, Sendable {
     /// Toolbar buttons only (`panel-toolbar-<id>`); other actions are addressed by position.
     public var id: String?
@@ -199,9 +200,18 @@ public struct PanelAction: Codable, Hashable, Sendable {
     public var style: PanelActionStyle?
     public var disabled: Bool?
     public var confirm: PanelConfirm?
-    public var action: PanelVerb
+    /// The verb a click runs; nil only on a button that opens `form`.
+    public var action: PanelVerb?
+    /// A form this button opens in a sheet (ignored on a form's own submit). Stored in a one-element list: a struct can't
+    /// hold itself (a form's submit is an action).
+    public var form: PanelForm? {
+        get { sheet?.first }
+        set { sheet = newValue.map { [$0] } }
+    }
 
-    private enum CodingKeys: String, CodingKey { case id, title, symbol, style, disabled, confirm, action }
+    private var sheet: [PanelForm]?
+
+    private enum CodingKeys: String, CodingKey { case id, title, symbol, style, disabled, confirm, action, form }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -211,7 +221,21 @@ public struct PanelAction: Codable, Hashable, Sendable {
         style = container.lossy(forKey: .style)
         disabled = container.lossy(forKey: .disabled)
         confirm = container.lossy(forKey: .confirm)
-        action = try container.decode(PanelVerb.self, forKey: .action)
+        let form: PanelForm? = container.lossy(forKey: .form)
+        sheet = form.map { [$0] }
+        action = form == nil ? try container.decode(PanelVerb.self, forKey: .action) : container.lossy(forKey: .action)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encodeIfPresent(symbol, forKey: .symbol)
+        try container.encodeIfPresent(style, forKey: .style)
+        try container.encodeIfPresent(disabled, forKey: .disabled)
+        try container.encodeIfPresent(confirm, forKey: .confirm)
+        try container.encodeIfPresent(action, forKey: .action)
+        try container.encodeIfPresent(form, forKey: .form)
     }
 }
 

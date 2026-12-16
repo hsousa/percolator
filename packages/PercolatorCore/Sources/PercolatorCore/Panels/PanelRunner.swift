@@ -175,10 +175,15 @@ struct PanelRunner: Sendable {
 
 /// Validation of a decoded tree against the API it names.
 enum PanelTreeCheck {
-    /// The first thing that decoded as a placeholder: `node "x"`, `toolbar item "x"`, `form field "x"`, `accessory "x"`.
+    /// The first thing that decoded as a placeholder: `node "x"`, `toolbar item "x"`, `form field "x"`, `accessory "x"`,
+    /// including the fields of a form a button opens (206, #1420).
     static func firstUnknown(in tree: PanelTree) -> String? {
         for item in tree.toolbar ?? [] {
-            if case .unknown(let kind, _) = item { return "toolbar item \"\(kind)\"" }
+            switch item {
+            case .unknown(let kind, _): return "toolbar item \"\(kind)\""
+            case .button(let button): if let found = firstUnknown(in: [button]) { return found }
+            default: break
+            }
         }
         return firstUnknown(in: tree.body)
     }
@@ -192,23 +197,38 @@ enum PanelTreeCheck {
                 if let found = firstUnknown(in: header) { return found }
             }
             for row in list.sections.flatMap(\.rows) {
-                if let found = firstUnknown(in: row.accessories) { return found }
+                if let found = firstUnknown(in: row.accessories) ?? firstUnknown(in: row.actions) { return found }
                 if let detail = row.detail, let found = firstUnknown(in: detail) { return found }
             }
             return nil
         case .form(let form):
-            for field in form.fields {
-                if case .unknown(let kind, _) = field { return "form field \"\(kind)\"" }
-            }
-            return nil
+            return firstUnknown(in: form)
         case .board(let board):
             for card in board.columns.flatMap(\.cards) {
-                if let found = firstUnknown(in: card.accessories) { return found }
+                if let found = firstUnknown(in: card.accessories) ?? firstUnknown(in: card.actions) { return found }
             }
             return nil
-        case .detail, .grid, .empty, .loading, .error:
+        case .grid(let grid):
+            return grid.tiles.lazy.compactMap { firstUnknown(in: $0.actions) }.first
+        case .detail(let detail):
+            return firstUnknown(in: detail.actions)
+        case .empty(let empty):
+            return firstUnknown(in: empty.action.map { [$0] })
+        case .loading, .error:
             return nil
         }
+    }
+
+    private static func firstUnknown(in form: PanelForm) -> String? {
+        for field in form.fields {
+            if case .unknown(let kind, _) = field { return "form field \"\(kind)\"" }
+        }
+        return nil
+    }
+
+    /// The forms buttons open.
+    private static func firstUnknown(in actions: [PanelAction]?) -> String? {
+        (actions ?? []).lazy.compactMap { $0.form.flatMap(firstUnknown(in:)) }.first
     }
 
     private static func firstUnknown(in accessories: [PanelAccessory]?) -> String? {

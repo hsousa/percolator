@@ -184,7 +184,7 @@ struct PanelUnknownMark: View {
     }
 }
 
-/// A node this renderer doesn't draw yet (form #1420, grid and board #1421): a neutral placeholder naming it.
+/// A node this renderer doesn't draw yet (grid and board #1421): a neutral placeholder naming it.
 struct PanelNotYetDrawn: View {
     let kind: String
 

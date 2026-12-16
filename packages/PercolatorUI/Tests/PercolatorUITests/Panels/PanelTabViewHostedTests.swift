@@ -66,6 +66,25 @@ import Testing
         }
     }
 
+    /// A form (#1420) with symbols, an unknown field and set dates draws submitting, and a button's form draws in a sheet.
+    @Test func aFormDrawsSubmittingAndInASheet() async throws {
+        let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""
+        {"panelAPI":1,"toolbar":[{"kind":"button","id":"new","title":"New",
+           "form":{"id":"s","fields":[{"kind":"text","id":"t","label":"T"}],"submit":{"title":"Go","action":{"verb":"refresh"}}}}],
+         "body":{"kind":"form","id":"f","fields":[
+           {"kind":"segmented","id":"k","label":"K","value":"a","options":[{"value":"a","title":"A","symbol":"star"}]},
+           {"kind":"date","id":"d","label":"D","value":"2026-12-16"},
+           {"kind":"date","id":"w","label":"W","value":"2026-12-16T09:30:00Z","time":true,"required":true},
+           {"kind":"slider","id":"x","label":"X"}],
+          "submit":{"title":"Save","symbol":"checkmark","action":{"verb":"refresh"}}}}
+        """#.utf8))
+        await host(view { $0.tree = tree }, width: 700) { model in
+            guard case .form(let form)? = model.tree?.body, case .button(let button)? = model.tree?.toolbar?.first else { return }
+            model.submit(form)
+            model.run(button, id: "panel-toolbar-new", rows: nil)
+        }
+    }
+
     @Test func everyBodyStateDraws() async throws {
         let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
         await host(view { $0.updatedAt = nil }, width: 600)

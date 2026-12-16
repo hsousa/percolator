@@ -172,9 +172,15 @@
       "id": "form",
       "title": "Form",
       "covers": [ "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",
-                  "form.disabled", "form.help", "form.submit", "form.cancel" ],
+                  "form.disabled", "form.help", "form.submit", "form.cancel", "form.date", "form.date.time", "form.sheet" ],
       "tree": {
         "panelAPI": 1,
+        "toolbar": [
+          { "kind": "button", "id": "new-branch", "title": "New Branch", "symbol": "plus",
+            "form": { "id": "new-branch", "title": "New branch",
+                      "fields": [ { "kind": "text", "id": "name", "label": "Name", "required": true, "placeholder": "feature/name" } ],
+                      "submit": { "title": "Create", "action": { "verb": "callback", "id": "new-branch" } } } }
+        ],
         "body": {
           "kind": "form", "id": "new-worktree", "title": "New worktree",
           "fields": [
@@ -186,7 +192,9 @@
               "options": [ { "value": "tab", "title": "Tab" }, { "value": "side", "title": "Side" }, { "value": "bottom", "title": "Bottom" } ] },
             { "kind": "toggle", "id": "start", "label": "Start the agent", "value": true, "help": "Sends the prompt below once the worktree is ready." },
             { "kind": "textarea", "id": "prompt", "label": "Prompt", "placeholder": "What should the agent do?", "value": "" },
-            { "kind": "text", "id": "remote", "label": "Remote", "value": "origin", "disabled": true }
+            { "kind": "text", "id": "remote", "label": "Remote", "value": "origin", "disabled": true },
+            { "kind": "date", "id": "due", "label": "Due", "value": "2026-12-18" },
+            { "kind": "date", "id": "remind", "label": "Remind me", "time": true, "placeholder": "Add Reminder" }
           ],
           "submit": { "title": "Create", "action": { "verb": "callback", "id": "create" } },
           "cancel": { "title": "Clear" }

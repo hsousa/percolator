@@ -238,7 +238,7 @@ import PercolatorProtocol
         source.actResult = .failure(ProtocolError(code: .unsupported, message: "Can't yet"))
         source.resumeActs()
         await waitUntil { !model.isBusy("panel-action-b-0") }
-        #expect(source.acts == [.action(action.action, rows: ["b"])])
+        #expect(source.acts == [.action(try #require(action.action), rows: ["b"])])
         #expect(model.actionError == "Can't yet")
         model.dismissActionError()
         #expect(model.actionError == nil)

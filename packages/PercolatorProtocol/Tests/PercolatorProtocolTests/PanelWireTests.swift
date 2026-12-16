@@ -22,7 +22,10 @@ import Testing
         { "kind": "search", "id": "query", "placeholder": "Filter", "value": "" },
         { "kind": "toggle", "id": "drafts", "title": "Drafts", "symbol": "pencil.circle", "value": true },
         { "kind": "button", "id": "new", "title": "New", "symbol": "plus", "style": "primary", "disabled": false,
-          "confirm": { "title": "Sure?", "message": "Really.", "button": "Go" }, "action": { "verb": "callback", "id": "new" } }
+          "confirm": { "title": "Sure?", "message": "Really.", "button": "Go" }, "action": { "verb": "callback", "id": "new" } },
+        { "kind": "button", "id": "branch", "title": "New Branch",
+          "form": { "id": "branch", "title": "New Branch", "fields": [ { "kind": "text", "id": "name", "label": "Name", "required": true } ],
+                    "submit": { "title": "Create", "action": { "verb": "callback", "id": "branch" } } } }
       ],
       "body": {
         "kind": "list", "selection": "multi",
@@ -50,7 +53,9 @@ import Testing
                   { "kind": "textarea", "id": "b", "label": "B", "value": "" },
                   { "kind": "picker", "id": "c", "label": "C", "value": "x", "options": [ { "value": "x", "title": "X" } ] },
                   { "kind": "segmented", "id": "d", "label": "D", "value": "y", "options": [ { "value": "y", "title": "Y" } ] },
-                  { "kind": "toggle", "id": "e", "label": "E", "value": true }
+                  { "kind": "toggle", "id": "e", "label": "E", "value": true },
+                  { "kind": "date", "id": "f", "label": "F", "value": "2026-12-16" },
+                  { "kind": "date", "id": "g", "label": "G", "value": "2026-12-16T09:30:00Z", "time": true }
                 ],
                 "submit": { "title": "Save", "action": { "verb": "callback", "id": "save" } },
                 "cancel": { "title": "Clear" }
@@ -100,7 +105,7 @@ import Testing
         let tree = try decode(PanelTree.self, Self.everyKind)
         #expect(try JSONValue.decoded(json(tree)) == JSONValue.decoded(Self.everyKind))
         #expect(!Self.containsUnknown(tree))
-        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "button"])
+        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "button", "button"])
         guard case .list(let list) = tree.body else { Issue.record("body \(tree.body.kind)"); return }
         #expect(list.selection == .multi)
         #expect(list.header?.map(\.kind) == ["detail", "form"])
@@ -192,6 +197,37 @@ import Testing
         #expect(text.value == nil)
         #expect(throws: DecodingError.self) { try decode(PanelInput.self, #"{"kind":"color","id":"c","label":"C"}"#) }
         #expect(try json(on) == #"{"id":"t","kind":"toggle","label":"T","value":true}"#)
+    }
+
+    @Test func aDateFieldKeepsItsValueAsWrittenAndItsTimeFlag() throws {
+        let day = try decode(PanelInput.self, #"{"kind":"date","id":"d","label":"Due","value":"2026-12-16"}"#)
+        #expect(day.kind == .date && day.value == .string("2026-12-16") && day.time == nil)
+        let stamp = try decode(PanelInput.self, #"{"kind":"date","id":"d","label":"At","value":"2026-12-16T09:30:00Z","time":true}"#)
+        #expect(stamp.time == true)
+        #expect(try json(stamp) == #"{"id":"d","kind":"date","label":"At","time":true,"value":"2026-12-16T09:30:00Z"}"#)
+        let bad = try decode(PanelInput.self, #"{"kind":"date","id":"d","label":"D","value":false,"time":"yes"}"#)
+        #expect(bad.value == nil && bad.time == nil)
+    }
+
+    @Test func aButtonMayOpenAFormInsteadOfRunningAVerb() throws {
+        let form = #"{"id":"f","fields":[],"submit":{"title":"Go","action":{"verb":"callback","id":"f"}}}"#
+        let sheet = try decode(PanelAction.self, #"{"title":"New","form":\#(form)}"#)
+        #expect(sheet.action == nil && sheet.form?.id == "f")
+        #expect(try json(sheet) == #"{"form":{"fields":[],"id":"f","submit":{"action":{"id":"f","verb":"callback"},"title":"Go"}},"title":"New"}"#)
+        #expect(try roundTrip(sheet) == sheet)
+        // Neither a verb nor a form: not a button.
+        #expect(throws: DecodingError.self) { try decode(PanelAction.self, #"{"title":"New"}"#) }
+        // A malformed form doesn't excuse the missing verb.
+        #expect(throws: DecodingError.self) { try decode(PanelAction.self, #"{"title":"New","form":{"id":"f"}}"#) }
+        // Both: the form opens, the verb is kept.
+        let both = try decode(PanelAction.self, #"{"title":"New","action":{"verb":"refresh"},"form":\#(form)}"#)
+        #expect(both.action == PanelVerb(verb: "refresh") && both.form != nil)
+    }
+
+    @Test func aFormWhoseSubmitOnlyOpensAFormIsAPlaceholder() throws {
+        let node = try decode(PanelNode.self, #"{"kind":"form","id":"f","fields":[],"submit":{"title":"Go","form":{"id":"g","fields":[],"submit":{"title":"Go","action":{"verb":"refresh"}}}}}"#)
+        #expect(node.kind == "form")
+        guard case .unknown = node else { Issue.record("decoded \(node)"); return }
     }
 
     @Test func aTreeNeedsItsAPIVersionAndABody() throws {

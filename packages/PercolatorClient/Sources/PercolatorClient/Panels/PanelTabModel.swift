@@ -62,9 +62,13 @@ public final class PanelTabModel {
     public private(set) var phase: Phase = .loading
     public private(set) var selection: Set<String> = []
     /// The last failed act or state change, until dismissed or the next one.
-    public private(set) var actionError: String?
+    public internal(set) var actionError: String?
     /// +1 per ⌘F on this tab (`focusSearch()`): the toolbar's search field takes focus on each change.
     public private(set) var searchFocusRequests = 0
+    /// The form a button opened in a sheet (`PanelAction.form`), kept current with the tree's copy of it (#1420).
+    public internal(set) var sheet: PanelForm?
+    /// The field a submit's answer asked to focus (its first error).
+    public internal(set) var fieldFocus: PanelFieldFocus?
 
     private var collapsed: [String: Bool] = [:]
     private var busy: Set<String> = []
@@ -74,6 +78,14 @@ public final class PanelTabModel {
     /// Rows whose detail act answered: the next newer tree resolves them.
     @ObservationIgnored private var detailsAnswered: [String: Date?] = [:]
     private var edits: [String: JSONValue] = [:]
+    /// Form values typed here, by form then field id (`.null`: cleared), until a submit's answer or cancel.
+    var formEdits: [PanelFormKey: [String: JSONValue]] = [:]
+    /// Forms whose submit is in flight.
+    var submitting: Set<PanelFormKey> = []
+    /// Forms whose submit answered, with the tree's time when sent: the next newer tree (or the run's end) resolves them.
+    @ObservationIgnored var submitsAnswered: [PanelFormKey: Date?] = [:]
+    /// The form whose field has keyboard focus (set by the view): list keys leave typing alone.
+    @ObservationIgnored public var editingForm: PanelFormKey?
 
     @ObservationIgnored private let source: any PanelTabSource
     @ObservationIgnored private let clock: any Clock<Duration>
@@ -241,6 +253,7 @@ public final class PanelTabModel {
             details[id] = row(id)?.detail == nil && rows.contains(id) ? .failed(Self.missingDetailMessage) : nil
         }
         for (id, load) in details where load == .loading && row(id)?.detail != nil { details[id] = nil }
+        settleForms(runEnded: runEnded)
     }
 
     // MARK: Person's actions
@@ -289,10 +302,13 @@ public final class PanelTabModel {
     }
 
     /// Runs `action` (a click on it; `id` is its a11y id and busy key) for `rows`; ignored while it runs or disabled.
+    /// A button with a `form` opens it in a sheet instead (fresh values, nothing runs).
     public func run(_ action: PanelAction, id: String, rows: [String]?) {
         guard action.disabled != true, !busy.contains(id) else { return }
+        if let form = action.form { return openSheet(form) }
+        guard let verb = action.action else { return }
         busy.insert(id)
-        send(.action(action.action, rows: rows)) { [weak self] error in
+        send(.action(verb, rows: rows)) { [weak self] error in
             self?.busy.remove(id)
             if let error { self?.actionError = Self.message(error) }
         }
@@ -360,7 +376,7 @@ public final class PanelTabModel {
         }
     }
 
-    private func send(_ input: PanelUserInput, then done: @escaping @MainActor ((any Error)?) -> Void) {
+    func send(_ input: PanelUserInput, then done: @escaping @MainActor ((any Error)?) -> Void) {
         actsInFlight += 1
         Task { [weak self, source, key] in
             var failure: (any Error)?

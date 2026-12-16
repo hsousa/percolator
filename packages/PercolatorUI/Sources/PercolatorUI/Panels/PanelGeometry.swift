@@ -67,6 +67,10 @@ public struct PanelGeometry: Equatable, Sendable {
     public var cardCornerRadius: CGFloat
     /// A board column's tinted bar above its title.
     public var columnAccentHeight: CGFloat
+    /// A form field's error border (#1420): its corner radius, matching the platform's text field.
+    public var fieldCornerRadius: CGFloat
+    /// The widest a form draws (wider panes leave the rest empty).
+    public var formMaxWidth: CGFloat
     /// The least width and height of anything tappable (touch: 44 pt).
     public var minHitTarget: CGFloat
 
@@ -78,7 +82,8 @@ public struct PanelGeometry: Equatable, Sendable {
         toolbarPadding: Spacing.m,
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 160, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
         tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
-        cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3, minHitTarget: 0
+        cardSpacing: Spacing.m, cardPadding: Spacing.m, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
+        fieldCornerRadius: 5, formMaxWidth: ContentWidth.statePanel * 2, minHitTarget: 0
     )
 
     public static let touch = PanelGeometry(
@@ -88,7 +93,8 @@ public struct PanelGeometry: Equatable, Sendable {
         toolbarPadding: Spacing.xl,
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 200, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 0, boardColumnSpacing: Spacing.l,
-        cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3, minHitTarget: 44
+        cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
+        fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44
     )
 
     /// The layout of a row `width` points wide.

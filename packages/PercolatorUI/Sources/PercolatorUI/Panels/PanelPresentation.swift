@@ -51,6 +51,12 @@ public enum PanelIDs {
     public static let banner = "panel-run-error"
     public static let approve = "panel-approve"
     public static let remove = "panel-remove"
+    public static func form(_ id: String) -> String { "panel-form-\(id)" }
+    public static func field(_ id: String) -> String { "panel-field-\(id)" }
+    public static let submit = "panel-submit"
+    public static let cancel = "panel-cancel"
+    /// A date field's Clear button.
+    public static func clearField(_ id: String) -> String { "panel-field-clear-\(id)" }
 
     /// A toolbar button's id: its own, else by position among the toolbar's items.
     public static func toolbarItem(_ action: PanelAction, at index: Int) -> String {

@@ -79,7 +79,8 @@ struct PanelListView: View {
             runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
         }
         .onKeyPress(.space) {
-            guard let row = PanelListRules.detailRow(selection: model.selection, in: rows) else { return .ignored }
+            // A header form's field holds focus: the space is typing.
+            guard model.editingForm == nil, let row = PanelListRules.detailRow(selection: model.selection, in: rows) else { return .ignored }
             if row.detail == nil, row.lazyDetail != true, row.check != nil {
                 model.flipCheck(row)
             } else {
@@ -300,7 +301,7 @@ private struct PanelRowSwipe: ViewModifier {
     }
 }
 
-/// A list header node: a detail summary strip or a form (#1420 draws forms).
+/// A list header node: a detail summary strip or a form (an inline add).
 struct PanelHeaderNode: View {
     let node: PanelNode
     let runner: PanelActionRunner
@@ -308,7 +309,7 @@ struct PanelHeaderNode: View {
     var body: some View {
         switch node {
         case .detail(let detail): PanelDetailContent(detail: detail, runner: runner, summary: true)
-        case .form: PanelNotYetDrawn(kind: "form")
+        case .form(let form): PanelFormView(form: form, runner: runner, layout: PanelFormRules.layout(inHeader: true))
         default: PanelUnknownPlaceholder()
         }
     }

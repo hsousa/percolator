@@ -1,0 +1,2 @@
+NEW mac: Panel forms draw on the Mac: text, multi-line, picker, segmented, toggle and date fields, required fields, field errors from the panel, submit and clear, inline in a list header, and in a sheet when a panel button opens one. (#1420)
+INTERNAL ios: Protocol 206 adds the panel date field and buttons that open a form; iOS draws forms in #1422. (#1420)

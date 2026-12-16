@@ -19,6 +19,7 @@ public struct PanelTabView: View {
 
     public var body: some View {
         content
+            .modifier(PanelFormSheet(runner: runner))
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = model.actionError {
                     PanelNotice(message: message) { model.dismissActionError() }
@@ -89,7 +90,7 @@ struct PanelBody: View {
         case .list(let list): PanelListView(list: list, runner: runner)
         case .detail: PanelDetailNode(node: node, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
-        case .form: PanelNotYetDrawn(kind: "form")
+        case .form(let form): PanelFormView(form: form, runner: runner)
         case .grid: PanelNotYetDrawn(kind: "grid")
         case .board: PanelNotYetDrawn(kind: "board")
         case .unknown: PanelUnknownPlaceholder()

@@ -45,7 +45,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   panel's own writable folder, `<home>/panel-cache/host|project-<id>/<name>`, 0700). A program never writes into its
   own folder: every change there reruns its tabs (a program that does loops) and changes a project panel's hash.
 - Output: exit 0 and one `PanelTree` on stdout (<= 1 MiB) whose `panelAPI` equals the manifest's and that holds no node,
-  toolbar item, form field or accessory that API doesn't define. Anything else is a `PanelRunError` (message, last 4 KB
+  toolbar item, form field (a button's sheet form included) or accessory that API doesn't define. Anything else is a `PanelRunError` (message, last 4 KB
   of stderr, exit status) over the last good tree. Timeout or cancel kills the process group.
 - Trust: a project panel's folder is hashed (`PanelFolderHash`: SHA-256 over every entry's kind, path, mode and bytes
   or symlink target, never following links, `.DS_Store` skipped, <= 2000 entries and 32 MiB). Not equal to
@@ -105,7 +105,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `PanelBodyState` (pure) decides the body: loading, unavailable, Approve to run (`panel-approve`), problem placeholder
   with Remove (`panel-remove`, closes the tab; never automatic), first run failed (error + Retry), tree + run-error
   banner (`panel-run-error`, stderr tail on demand, Retry).
-- Form, grid and board nodes draw a "not drawn here yet" placeholder until #1420 and #1421.
+- Grid and board nodes draw a "not drawn here yet" placeholder until #1421.
 - A row is one accessibility element (`.combine`): its action buttons aren't separate elements; UI tests run them by
   double-click (the first action) or the context menu.
 
@@ -230,14 +230,29 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Form
 
 - Anatomy: optional title, fields in order, a submit button (prominent, trailing) and optional cancel (clears to the
-  tree's values). Mac `Form` grouped style; touch inset grouped.
-- Fields: text (one line), textarea (grows to 6 lines, then scrolls), picker (menu), segmented, toggle. Each: label,
-  placeholder, `help` (footnote under it), `required` (label gets a trailing `*`, accessibility "required"; submit is
-  disabled until every required field has text), `disabled`, `error` (red footnote under the field, field gets an
-  error border and accessibility hint; the first errored field takes focus after a submit).
-- States: editing, submitting (submit shows progress, fields disabled until the answer), submitted (the new tree).
-  Values live in the client until submit; a redraw keeps typed values for fields whose id stays.
-- Keyboard: Tab/⇧Tab between fields, ↵ submits from a text field, ⌘↵ from a textarea, Esc cancels.
+  tree's values). Mac `Form` grouped style, capped at `formMaxWidth`; touch inset grouped. A list header's form is an
+  inline add (`PanelFormRules.layout`): fields and submit in one row.
+- Fields: text (one line), textarea (grows to 6 lines, then scrolls), picker (menu), segmented, toggle, date (206: value
+  `yyyy-MM-dd`, Gregorian, as that local day; with `time: true` an ISO 8601 date and time written with the local offset;
+  either form reads in both kinds, `PanelFormDates`). A value that doesn't read counts as empty (and is sent as `null`).
+  An empty date shows a button (its `placeholder`, else "Add Date") that sets today/now; a set optional date has a Clear button
+  (`panel-field-clear-<id>`). Each field: label, placeholder, `help` (footnote under it), `required` (label gets a
+  trailing `*`, accessibility "required"; submit is disabled until every required field has a value), `disabled`,
+  `error` (red footnote under the field, an error border (`fieldCornerRadius`) and accessibility hint; the first errored
+  field takes focus after a submit's answer).
+- Sheet (206): a button (toolbar, row, detail, empty state) may carry `form` instead of (or beside) `action`: a click
+  opens that form in a sheet with fresh values and runs nothing; Cancel or Esc closes it. A form's own submit must have
+  an `action` (else the form is the placeholder) and its `form` is ignored.
+- Values (`PanelTabModel+Forms`): typed values live in the client by form (`PanelFormKey`: id plus the submit's action,
+  so rows sharing a form id keep their own) and field id until a submit; a redraw keeps them for fields whose id stays. Submit sends every known field (text kinds `""` when empty, toggle `false`, date
+  `null`) as `panel.act` `submit` under the person's click, with the submit's `confirm` first. While it runs the fields
+  are disabled and submit shows progress. Then the next newer tree decides: a field with `error` keeps the values (and
+  the sheet open, drawn from the tree's copy of the form) and takes focus; a clean tree, or the form gone, clears the
+  values and closes the sheet (also when the run's tree arrives before the act's answer). A refused act or a failed run
+  keeps everything (the notice or banner says why). A sheet can't be swiped away while its submit runs.
+- Keyboard: Tab/⇧Tab between fields, ↵ submits from a one-line field, ⌘↵ from anywhere in the form, Esc cancels; ⌘↵
+  and Esc belong to a sheet's form or the form holding focus only. Space in a focused field types (the list's Space
+  toggle waits, `PanelTabModel.editingForm`).
 - Ids `panel-form-<id>`, `panel-field-<id>`, `panel-submit`, `panel-cancel`.
 
 ## Grid

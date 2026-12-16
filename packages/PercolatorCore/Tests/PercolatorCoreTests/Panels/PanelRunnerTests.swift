@@ -139,6 +139,14 @@ import PercolatorProtocol
         }
     }
 
+    static let sheetButton = #"{"title":"New","form":{"id":"f","fields":[{"kind":"slider","id":"x","label":"X"}],"submit":{"title":"Go","action":{"verb":"refresh"}}}}"#
+
+    @Test func aToolbarButtonsSheetFormIsChecked() throws {
+        let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
+            #"{"panelAPI":1,"toolbar":[{"kind":"button",\#(Self.sheetButton.dropFirst())],"body":{"kind":"loading"}}"#.utf8))
+        #expect(PanelTreeCheck.firstUnknown(in: tree) == #"form field "slider""#)
+    }
+
     @Test func anUnknownKindAnywhereInTheTreeIsNamed() throws {
         let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
         let cases: [(String, String?)] = [
@@ -151,6 +159,13 @@ import PercolatorProtocol
             (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","accessories":[{"kind":"gauge"}]}]}]}"#,
              #"accessory "gauge""#),
             (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K"}]}]}"#, nil),
+            // A form a button opens in a sheet (206, #1420): its fields are checked wherever the button is.
+            (#"{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","actions":[\#(Self.sheetButton)]}]}]}"#, #"form field "slider""#),
+            (#"{"kind":"detail","actions":[\#(Self.sheetButton)]}"#, #"form field "slider""#),
+            (#"{"kind":"empty","title":"E","action":\#(Self.sheetButton)}"#, #"form field "slider""#),
+            (#"{"kind":"grid","tiles":[{"id":"t","title":"T","actions":[\#(Self.sheetButton)]}]}"#, #"form field "slider""#),
+            (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","actions":[\#(Self.sheetButton)]}]}]}"#,
+             #"form field "slider""#),
         ]
         for (body, unknown) in cases {
             let output = Data(#"{"panelAPI":1,"body":\#(body)}"#.utf8)

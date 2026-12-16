@@ -323,6 +323,9 @@ public struct PanelForm: Codable, Hashable, Sendable {
         title = container.lossy(forKey: .title)
         fields = container.decodeLossyList(PanelFormField.self, forKey: .fields) ?? []
         submit = try container.decode(PanelAction.self, forKey: .submit)
+        guard submit.action != nil else {
+            throw DecodingError.dataCorruptedError(forKey: .submit, in: container, debugDescription: "A form's submit needs an action")
+        }
         cancel = container.lossy(forKey: .cancel)
     }
 }
@@ -334,6 +337,8 @@ public struct PanelCancel: Codable, Hashable, Sendable {
 
 public enum PanelInputKind: String, Codable, Hashable, Sendable, CaseIterable {
     case text, textarea, picker, segmented, toggle
+    /// A date, or a date and time with `time` (206, #1420).
+    case date
 }
 
 /// A form field; a kind this build doesn't know is `.unknown`.
@@ -360,7 +365,8 @@ extension PanelFormField: Codable {
     }
 }
 
-/// One input of a form. `value`: a string for every kind but toggle, a bool for toggle.
+/// One input of a form. `value`: a string for every kind but toggle, a bool for toggle. A date's value is `yyyy-MM-dd`, or
+/// with `time` an ISO 8601 date and time (`PanelDate`); either reads as written.
 public struct PanelInput: Codable, Hashable, Sendable, Identifiable {
     public var kind: PanelInputKind
     public var id: String
@@ -375,8 +381,10 @@ public struct PanelInput: Codable, Hashable, Sendable, Identifiable {
     public var help: String?
     /// A validation message under the field.
     public var error: String?
+    /// Date fields: pick a time too (206, #1420).
+    public var time: Bool?
 
-    private enum CodingKeys: String, CodingKey { case kind, id, label, placeholder, value, options, required, disabled, help, error }
+    private enum CodingKeys: String, CodingKey { case kind, id, label, placeholder, value, options, required, disabled, help, error, time }
 
     init(kind: PanelInputKind, from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -387,13 +395,14 @@ public struct PanelInput: Codable, Hashable, Sendable, Identifiable {
         let raw: JSONValue? = container.lossy(forKey: .value)
         value = switch kind {
         case .toggle: raw?.boolValue.map(JSONValue.bool)
-        case .text, .textarea, .picker, .segmented: raw?.stringValue.map(JSONValue.string)
+        case .text, .textarea, .picker, .segmented, .date: raw?.stringValue.map(JSONValue.string)
         }
         options = container.decodeLossyList(PanelOption.self, forKey: .options)
         required = container.lossy(forKey: .required)
         disabled = container.lossy(forKey: .disabled)
         help = container.lossy(forKey: .help)
         error = container.lossy(forKey: .error)
+        time = container.lossy(forKey: .time)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -416,6 +425,7 @@ public struct PanelInput: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(disabled, forKey: .disabled)
         try container.encodeIfPresent(help, forKey: .help)
         try container.encodeIfPresent(error, forKey: .error)
+        try container.encodeIfPresent(time, forKey: .time)
     }
 }
 

@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A row's detail or a body detail: one of detail, form (#1420), empty, loading or error (spec "Detail").
+/// A row's detail or a body detail: one of detail, form, empty, loading or error (spec "Detail").
 struct PanelDetailNode: View {
     let node: PanelNode
     let runner: PanelActionRunner
@@ -16,7 +16,7 @@ struct PanelDetailNode: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityIdentifier(PanelIDs.detail)
-        case .form: PanelNotYetDrawn(kind: "form")
+        case .form(let form): PanelFormView(form: form, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
         case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
         }

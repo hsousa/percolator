@@ -106,4 +106,56 @@ final class PanelTabUITests: PercolatorUITestCase {
             try await daemon.sessions().first { $0.id == home }?.panelTabs?.isEmpty ?? true ? true : nil
         }
     }
+
+    /// A body form and a toolbar button that opens a form in a sheet (#1420).
+    private static let formTree = #"""
+        {"panelAPI":1,
+         "toolbar":[{"kind":"button","id":"new","title":"New Branch","symbol":"plus",
+           "form":{"id":"sheet","title":"New branch","fields":[{"kind":"text","id":"branch","label":"Branch","required":true}],
+                   "submit":{"title":"Create","action":{"verb":"callback","id":"branch"}}}}],
+         "body":{"kind":"form","id":"f","title":"New worktree","fields":[
+           {"kind":"text","id":"name","label":"Name","required":true,"placeholder":"feature/name"},
+           {"kind":"toggle","id":"start","label":"Start the agent","value":true},
+           {"kind":"date","id":"due","label":"Due"}],
+          "submit":{"title":"Create","action":{"verb":"callback","id":"create"}},"cancel":{"title":"Clear"}}}
+        """#
+
+    func testAFormWaitsForItsRequiredFieldSubmitsAndAButtonOpensOneInASheet() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: Self.formTree)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        // The form draws with its fields; submit waits for the required name.
+        XCTAssertTrue(element("panel-form-f").waitForExistence(timeout: 15), "the form never drew")
+        let name = element("panel-field-name")
+        XCTAssertTrue(name.exists && element("panel-field-start").exists && element("panel-field-due").exists)
+        let submit = element("panel-submit")
+        XCTAssertFalse(submit.isEnabled, "submit is live with a required field empty")
+        name.click()
+        name.typeText("feature/forms")
+        XCTAssertTrue(submit.isEnabled, "submit stayed disabled with every required field set")
+
+        // Submit reaches the daemon, which can't run callbacks yet (#1424): the notice says so, the value stays.
+        submit.click()
+        XCTAssertTrue(element("panel-notice").waitForExistence(timeout: 10), "the refused submit said nothing")
+        XCTAssertEqual(name.value as? String, "feature/forms", "a refused submit lost the typed value")
+
+        // Clear restores the tree's values.
+        element("panel-cancel").click()
+        XCTAssertNotEqual(name.value as? String, "feature/forms", "Clear kept the typed value")
+
+        // The toolbar button opens its form in a sheet; Cancel closes it without running anything.
+        element("panel-toolbar-new").click()
+        let sheet = element("panel-form-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10), "the button's form didn't open in a sheet")
+        XCTAssertTrue(element("panel-field-branch").exists)
+        sheet.descendants(matching: .any).matching(identifier: "panel-cancel").firstMatch.click()
+        XCTAssertTrue(waitGone(sheet), "Cancel didn't close the sheet")
+    }
 }

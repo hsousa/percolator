@@ -1,0 +1,1 @@
+FIXED: The transcript shows when a conversation is being compacted. (#1446)

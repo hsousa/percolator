@@ -106,6 +106,16 @@ import Testing
         #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .working, startedAt: Self.started)))
     }
 
+    /// A requested compaction's turn has no prompt row: the transcript still ends on the previous turn's footer.
+    @Test func theCompactingCardShowsUnderThePreviousTurnsFooter() {
+        var conversation = Conversation(items: [Builder.user("u", "go")])
+        conversation.items.append(Builder.done)
+        // Without a compaction the finished footer keeps the line away (the status stream can lag).
+        #expect(Self.rows(conversation).last?.id != TurnActivity.rowID)
+        conversation.compaction = CompactionActivity(active: true, startedAt: Self.started)
+        #expect(Self.rows(conversation).last == .activity(TurnActivity(status: .compacting, startedAt: Self.started)))
+    }
+
     /// A stale state never draws a card: only a running turn shows the row, and the fold clears it at the turn's end.
     @Test func noCardWhenTheTurnIsOverOrWaitingOnThePerson() {
         var conversation = Conversation(items: [Builder.user("u", "/compact")])

@@ -475,7 +475,7 @@ import Testing
         let card = try Self.layout(.activity(TurnActivity(status: .compacting, startedAt: start)))
         let working = try Self.layout(.activity(TurnActivity(status: .working, startedAt: start)))
         #expect(card.height > working.height)
-        #expect(card.backdrops.count == 2)
+        #expect(card.backdrops.count == 1, "#1441: an Outlined frame, no fill and no band")
         let decorations = card.pieces.flatMap(\.layout.decorations)
         #expect(decorations.contains { if case .indeterminateBar = $0 { true } else { false } })
         #expect(!decorations.contains { if case .spinner = $0 { true } else { false } })
@@ -507,7 +507,7 @@ import Testing
         let box = try #require(card.backdrops.first?.rect)
         #expect(box.width <= context.width)
         // The 280pt minimum cut the subtitle ("Summarizing earlier mes…"): the card is wider than it now.
-        #expect(box.width > TodoCardLayout.minWidth)
+        #expect(box.width > TranscriptStyle.mac.card.minWidth)
         #expect(detail.lines.count == 1 && PromptLayout.inkWidth(detail) + 2 * Double(Spacing.m) < box.width)
     }
 

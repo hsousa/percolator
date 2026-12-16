@@ -1,0 +1,1 @@
+INTERNAL: Transcript card archetype: CardFrame/TranscriptCard (Outlined frame, band, padding, min/max widths) for task, compaction and subagent cards. (#1441)

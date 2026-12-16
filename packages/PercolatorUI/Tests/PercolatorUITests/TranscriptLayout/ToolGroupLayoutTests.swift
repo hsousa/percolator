@@ -127,7 +127,7 @@ import Testing
         let group = TranscriptRow.toolGroup(ToolGroup(tools: Self.two))
         let row = try #require(Rows.layout(Rows.subagent([group])))
         let fold = try Rows.fold(row, "group-a")
-        #expect(abs(fold.toggle.minX - Double(Spacing.xl)) < 0.001)
+        #expect(abs(fold.toggle.minX - Double(TranscriptStyle.current.card.padding)) < 0.001)
         #expect(row.regions.contains { $0.id == "tool-group-a" && $0.kind == .toggle && $0.key == "group-a" })
         let a = try Rows.fold(row, "a")
         #expect(a.start > fold.start && a.end <= fold.end)

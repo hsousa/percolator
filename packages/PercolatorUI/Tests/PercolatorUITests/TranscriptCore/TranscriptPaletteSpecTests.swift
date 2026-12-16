@@ -22,6 +22,7 @@ import Testing
         (.fill(.diffAdded), Spec(base: .diffAdded, opacity: DiffLayout.washOpacity)),
         (.fill(.diffRemoved), Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)),
         (.fill(.code), Spec(base: .syntax(SyntaxPalette.fill))),
+        (.fill(.label(opacity: 0.1)), Spec(base: .label, opacity: 0.1)),
         (.text(.waiting), Spec(base: .waitingText)),
         (.rule, Spec(base: .separator)), (.bubble, Spec(base: .secondarySystemFill)),
         (.chip, Spec(base: .label, opacity: ChipRects.opacity)),

@@ -113,7 +113,18 @@ import Foundation
         for backdrop in layout.backdrops {
             let rect = geometry.rect(backdrop.rect).offsetBy(dx: x, dy: 0)
             guard rect.height > 0.5, rect.intersects(dirty), pass.touches(top: rect.minY, bottom: rect.maxY) else { continue }
-            paint(backdrop, in: rect, palette: palette, context: context)
+            guard let clip = backdrop.clip else {
+                paint(backdrop, in: rect, palette: palette, context: context)
+                continue
+            }
+            // A card's band: square, cut to the frame's rounded inside (its top corners, or all four collapsed).
+            context.saveGState()
+            clipInside(geometry.rect(clip).offsetBy(dx: x, dy: 0), radius: backdrop.radius, in: context)
+            var square = backdrop
+            square.clip = nil
+            paint(RowLayout.Backdrop(rect: square.rect, radius: 0, kind: square.kind), in: rect, palette: palette,
+                  context: context)
+            context.restoreGState()
         }
         for placed in layout.pieces where row.isShown(placed) {
             let top = placed.origin.y

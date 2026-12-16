@@ -254,9 +254,12 @@ import Testing
         let collapsed = row.height(["todo-card": false])
         #expect(collapsed < row.height([:]))
         #expect(row.height([:]) == row.height)
-        // A rounded bordered card behind it all.
-        #expect(row.backdrops.contains { $0.kind == .border(.quaternary) && $0.radius == ToolLayout.cornerRadius })
-        #expect(row.backdrops.contains { if case .fill = $0.kind { true } else { false } })
+        // An Outlined card behind it all (#1441), its header on the band.
+        let card = TranscriptStyle.current.card
+        #expect(row.backdrops.contains {
+            $0.kind == .border(.label(opacity: card.hairlineOpacity)) && $0.radius == Double(card.cornerRadius)
+        })
+        #expect(row.backdrops.contains { $0.kind == .fill(.label(opacity: card.bandOpacity)) && $0.clip != nil })
         let header = try #require(row.regions.first)
         #expect(header.id == "todo-card")
         #expect(header.kind == .toggle)
@@ -295,11 +298,11 @@ import Testing
             try #require(Self.layout(TodoCard(items: items, isLive: false)).backdrops.first).rect
         }
         let short = try box([TodoPlacementTests.item("Fix it", .pending)])
-        #expect(abs(short.width - TodoCardLayout.minWidth) < 0.5)
+        #expect(abs(short.width - TranscriptStyle.mac.card.minWidth) < 0.5)
         let long = try box([TodoPlacementTests.item(String(repeating: "word ", count: 80), .pending)])
-        #expect(abs(long.width - TodoCardLayout.maxWidth) < 0.5, "\(long.width - TodoCardLayout.maxWidth)")
+        #expect(abs(long.width - TranscriptStyle.mac.card.maxWidth) < 0.5, "\(long.width - TranscriptStyle.mac.card.maxWidth)")
         let middle = try box([TodoPlacementTests.item(String(repeating: "word ", count: 9), .pending)])
-        #expect(middle.width > TodoCardLayout.minWidth && middle.width < TodoCardLayout.maxWidth)
+        #expect(middle.width > TranscriptStyle.mac.card.minWidth && middle.width < TranscriptStyle.mac.card.maxWidth)
         // A narrow column caps it.
         var narrow = Self.context
         narrow.width = 200
@@ -339,7 +342,7 @@ import Testing
 extension TodoCardLayoutTests {
     @Test func theCardStartsAtZeroAndEndsAtItsBottom() throws {
         let row = Self.layout(TodoCard(items: Self.open, isLive: true))
-        let box = try #require(row.backdrops.first)
+        let box = try #require(row.backdrops.first { if case .border = $0.kind { true } else { false } })
         #expect(box.rect.minY == 0 && abs(box.rect.maxY - row.height) < 0.001)
         let header = try #require(row.regions.first)
         #expect(header.rect.minY == 0)

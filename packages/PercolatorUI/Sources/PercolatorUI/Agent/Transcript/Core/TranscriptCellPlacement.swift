@@ -88,7 +88,7 @@ struct TranscriptCellPlacement: Equatable {
     }
 
     /// What a long-press lifts off a row (iOS' context menu preview), in cell coordinates: a prompt's bubble and
-    /// attachment row, never the row around them (nor a queued one's caption); any other row's content with a margin,
+    /// attachment row, never the row around them (nor a queued one's caption); a card, its frame; any other row's content with a margin,
     /// without its insets and action strip. Empty: the row shows nothing.
     static func lift(_ layout: RowLayout, expansion: Expansion, width: Double) -> [Lift] {
         let x = TranscriptRowPainter.contentX(width: width)
@@ -103,6 +103,9 @@ struct TranscriptCellPlacement: Equatable {
         }
         if !prompt.isEmpty { return prompt }
         let geometry = FoldGeometry(folds: layout.folds, expansion: expansion)
+        if let frame = cardFrame(layout) {
+            return [Lift(rect: geometry.rect(frame.rect).offsetBy(dx: x, dy: 0), radius: frame.radius)]
+        }
         let spans = layout.pieces
             .filter { TranscriptRowPainter.isShown($0, in: layout, expansion: expansion) }
             .map { (top: geometry.y($0.origin.y), bottom: geometry.y($0.origin.y + ($0.clipHeight ?? $0.layout.height))) }
@@ -111,6 +114,14 @@ struct TranscriptCellPlacement: Equatable {
         let margin = Double(Spacing.s)
         let rect = CGRect(x: x, y: top, width: layout.context.width, height: bottom - top).insetBy(dx: -margin, dy: -margin)
         return [Lift(rect: rect, radius: PromptBubbleMetrics.cornerRadius)]
+    }
+
+    /// A card row's frame (`CardFrame`): the border at the row's top left, outside every nested card's.
+    static func cardFrame(_ layout: RowLayout) -> RowLayout.Backdrop? {
+        layout.backdrops.first { backdrop in
+            guard case .border = backdrop.kind else { return false }
+            return backdrop.rect.origin == .zero
+        }
     }
 
     /// A shown piece's decoration with its piece's opacity.

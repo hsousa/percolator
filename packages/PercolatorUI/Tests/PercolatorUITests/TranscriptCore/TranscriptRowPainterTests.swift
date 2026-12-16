@@ -29,11 +29,13 @@ import Testing
     static let bash = TranscriptRow.tool(Layouts.tool(id: "u", result: Layouts.result(
         (1 ... 60).map { "line \($0)" }.joined(separator: "\n"), id: "u")))
 
+    static let todos = TranscriptRow.todos(TodoCard(items: TodoCardLayoutTests.open, isLive: false))
+
     /// Each case: a row and whether its folds are open.
-    nonisolated static let names = ["prose", "code", "edit-closed", "edit-open", "bash-open"]
+    nonisolated static let names = ["prose", "code", "edit-closed", "edit-open", "bash-open", "todos-open", "todos-closed"]
     static let cases: [(name: String, row: TranscriptRow, open: Bool)] = [
         ("prose", prose, false), ("code", code, false), ("edit-closed", edit, false), ("edit-open", edit, true),
-        ("bash-open", bash, true),
+        ("bash-open", bash, true), ("todos-open", todos, true), ("todos-closed", todos, false),
     ]
 
     static func layout(_ row: TranscriptRow) -> RowLayout {
@@ -117,6 +119,29 @@ import Testing
             }
         }
         #expect(alpha(box.midX, box.maxY - 2) != 0, "the last line's wash still draws")
+    }
+
+    /// #1441: a card's band is cut to the frame's rounded corners: its top ones open, all four collapsed to the band.
+    @Test(arguments: [true, false]) func aCardsBandStaysInsideItsCorners(open: Bool) throws {
+        let layout = Self.layout(Self.todos)
+        let cell = Self.cell(layout, open: open)
+        let pixels = try Self.cellPixels(cell)
+        let x = TranscriptRowPainter.contentX(width: Self.width)
+        let frame = try #require(layout.backdrops.first { if case .border = $0.kind { true } else { false } }).rect
+        let band = try #require(layout.backdrops.first { $0.clip != nil }).rect
+        let bottom = open ? frame.maxY : band.maxY
+        let pixelsWide = Int(cell.bounds.width * Self.scale)
+        func alpha(_ px: Double, _ py: Double) -> UInt8 {
+            pixels[(Int(py * Self.scale) * pixelsWide + Int((px + x) * Self.scale)) * 4 + 3]
+        }
+        for px in [frame.minX, frame.maxX - 0.5] {
+            for py in [frame.minY, bottom - 0.5] {
+                #expect(alpha(px, py) == 0, "painted outside the corner at \(px), \(py)")
+            }
+        }
+        // The band paints inside (beside the header's text), the area under it doesn't.
+        #expect(alpha(frame.midX, band.minY + 3) != 0, "the band draws")
+        if open { #expect(alpha(frame.midX, band.maxY + 3) == 0, "no fill under the band") }
     }
 
     /// A row painted with nothing selected and no thumbnails: no highlight, every file image a loading card.

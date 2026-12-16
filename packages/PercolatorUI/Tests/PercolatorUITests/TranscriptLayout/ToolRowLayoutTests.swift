@@ -315,7 +315,7 @@ import UniformTypeIdentifiers
     }
 
     /// A subagent starts collapsed (`<id>#subagent`); expanded, its rows sit `Spacing.xl` in,
-    /// `TranscriptGap.work` apart (the first `Spacing.m` under Open in Tasks), behind a 1 pt bar; each nested call keeps its own fold.
+    /// `TranscriptGap.work` apart (the first `Spacing.m` under Open in Tasks), inset by the card padding (#1441); each nested call keeps its own fold.
     @Test func aSubagentNestsItsRowsWithTheirFolds() throws {
         let inner = Self.tool(id: "c", result: Self.result("x", id: "c"))
         let reply = TranscriptRow.text(id: "r", text: "Found it.", isStreaming: false)
@@ -326,15 +326,20 @@ import UniformTypeIdentifiers
         #expect(row.regions.first?.id == "tool-line-s" && row.regions.first?.key == "s#subagent")
         let nested = try Self.fold(row, "c")
         #expect(nested.start > fold.start && nested.end <= fold.end)
-        #expect(nested.toggle.minX == Double(Spacing.xl) && nested.toggle.width == Self.width - Double(Spacing.xl))
+        // #1441: nested rows are inset by the card padding on both sides.
+        let padding = Double(TranscriptStyle.current.card.padding)
+        #expect(nested.toggle.minX == padding && nested.toggle.width == Self.width - 2 * padding)
         #expect(row.regions.contains { $0.id == "tool-line-c" && $0.key == "c" })
         let open = try #require(row.pieces.first { piece in
             piece.layout.decorations.contains { if case .openInTasks(_, "s") = $0 { true } else { false } }
         })
-        #expect(Double(open.origin.y) == fold.start + Double(Spacing.s))
+        #expect(Double(open.origin.y) == fold.start + padding)
         #expect(abs(Double(nested.toggle.minY) - (Double(open.origin.y) + open.layout.height + Double(Spacing.m))) < 0.001)
-        let bar = try #require(row.backdrops.first { $0.kind == .fill(.quaternary) })
-        #expect(bar.rect.minX == 0 && bar.rect.width == 1 && bar.rect.minY == open.origin.y && bar.rect.maxY == fold.end)
+        // The card's frame holds it all; the band is its header (the fold starts under it).
+        let frame = try #require(row.backdrops.first { if case .border = $0.kind { true } else { false } })
+        #expect(frame.rect == CGRect(x: 0, y: 0, width: Self.width, height: fold.end) && fold.end == row.height)
+        let band = try #require(row.backdrops.first { $0.clip == frame.rect })
+        #expect(Double(band.rect.maxY) == fold.start)
         // The inner call expanding grows the block by its body only, and only while the block is open.
         let open1 = row.height(["s#subagent": true, "c": false]), open2 = row.height(["s#subagent": true, "c": true])
         #expect(open2 - open1 == nested.height)
@@ -436,7 +441,8 @@ extension ToolRowLayoutTests {
         let fold = try Self.fold(row, "s#subagent")
         let a = try Self.fold(row, "c1"), b = try Self.fold(row, "c2")
         #expect(abs(b.toggle.minY - a.end - TranscriptGap.work) < 0.001)
-        #expect(row.pieces.first?.origin.y == 0 && fold.toggle.minY == 0)
+        // #1441: the header sits in the card's band, the padding in; the toggle is the whole band.
+        #expect(row.pieces.first?.origin.y == TranscriptStyle.current.card.padding && fold.toggle.minY == 0)
         #expect(row.height == fold.end)
     }
 }

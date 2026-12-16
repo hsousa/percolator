@@ -16,41 +16,45 @@ struct TurnActivityRow: View {
         }
     }
 
-    /// The compacting card (#910), the SwiftUI twin of `StatusRowLayout.compacting`: title, the indeterminate bar (Claude
-    /// reports no progress) and what happens with the time. The words are one element, the time never read.
+    /// The compacting card (#910), the SwiftUI twin of `StatusRowLayout.compacting`: a card without a header (#1441)
+    /// holding its line: the mark, the title and, under the title, the indeterminate bar (Claude reports no progress)
+    /// and what happens with the time. The words are one element, the time never read.
     private var compactingCard: some View {
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            Text(verbatim: TurnActivityRules.text(.compacting))
-                .font(TranscriptType.prose)
-                .lineLimit(1)
-            CompactionBar()
-                .frame(height: TurnActivityMetrics.barHeight)
-                .accessibilityHidden(true)
-            HStack(spacing: Spacing.s) {
-                Text("Summarizing earlier messages", bundle: #bundle)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if let start = activity.startedAt {
-                    TimelineView(.periodic(from: start, by: 1)) { context in
-                        if let elapsed = TurnActivityRules.elapsed(since: start, now: context.date) {
-                            // The slot is as wide as the longest time, so the card never changes width as it ticks.
-                            Text(verbatim: StatusRowLayout.elapsedSample)
-                                .hidden()
-                                .overlay(alignment: .leading) { Text(verbatim: elapsed) }
-                                .monospacedDigit()
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .fixedSize()
+        TranscriptCard {
+            LineStack(alignment: .top) {
+                RowIcon(symbol: "rectangle.compress.vertical")
+            } content: {
+                VStack(alignment: .leading, spacing: Spacing.s) {
+                    Text(verbatim: TurnActivityRules.text(.compacting))
+                        .lineLimit(1)
+                        .frame(minHeight: style.line.markSlot)
+                    CompactionBar()
+                        .frame(height: TurnActivityMetrics.barHeight)
+                        .accessibilityHidden(true)
+                    HStack(spacing: Spacing.s) {
+                        Text("Summarizing earlier messages", bundle: #bundle)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        if let start = activity.startedAt {
+                            TimelineView(.periodic(from: start, by: 1)) { context in
+                                if let elapsed = TurnActivityRules.elapsed(since: start, now: context.date) {
+                                    // The slot is as wide as the longest time, so the card never changes width as it ticks.
+                                    Text(verbatim: StatusRowLayout.elapsedSample)
+                                        .hidden()
+                                        .overlay(alignment: .leading) { Text(verbatim: elapsed) }
+                                        .monospacedDigit()
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
                         }
                     }
                 }
+                .font(TranscriptType.prose)
             }
-            .font(TranscriptType.prose)
         }
-        .padding(Spacing.m)
-        .modifier(CompactingCardWidth())
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: ToolLayout.cornerRadius))
-        .overlay(RoundedRectangle(cornerRadius: ToolLayout.cornerRadius).strokeBorder(.quaternary))
+        .modifier(TranscriptCardHuggingWidth())
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: TurnActivityRules.text(.compacting)))
@@ -101,17 +105,6 @@ struct TurnActivityRow: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-        }
-    }
-}
-
-/// The card's width as the drawn card has it: at least `TodoCardLayout.minWidth`, wider when the words need it, never
-/// wider than the row (then the words truncate).
-private struct CompactingCardWidth: ViewModifier {
-    func body(content: Content) -> some View {
-        ViewThatFits(in: .horizontal) {
-            content.frame(minWidth: TodoCardLayout.minWidth, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-            content.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

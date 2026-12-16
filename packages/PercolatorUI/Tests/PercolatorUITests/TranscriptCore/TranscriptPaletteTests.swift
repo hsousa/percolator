@@ -14,7 +14,7 @@ import Testing
     static let colours: [TranscriptPalette.Colour] =
         roles.map { .text($0) }
         + ([.primary, .secondary, .tertiary, .error, .waiting, .success, .accent] as [SymbolSlot.Tint]).map { .tint($0) }
-        + ([.quaternary, .quaternaryHalf, .diffAdded, .diffRemoved, .code] as [PieceLayout.FillStyle]).map { .fill($0) }
+        + ([.quaternary, .quaternaryHalf, .diffAdded, .diffRemoved, .code, .label(opacity: 0.1)] as [PieceLayout.FillStyle]).map { .fill($0) }
         + [.rule, .bubble, .chip, .token, .quoteBar, .thoughtBar, .imagePlaceholder, .selection(emphasized: true),
            .selection(emphasized: false)]
 

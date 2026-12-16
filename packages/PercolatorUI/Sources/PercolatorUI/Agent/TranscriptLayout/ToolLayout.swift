@@ -219,51 +219,54 @@ enum ToolLayout {
 
     // MARK: Subagent
 
-    /// `◇ Subagent name · 3 tools · done` over its rows (`SubagentBlock`): Open in Tasks, then each nested row
-    /// `TranscriptGap.work` apart, `Spacing.xl` in behind a 1 pt bar.
+    /// A card (`CardFrame`, #1441) the column wide: `◇ Subagent name · 3 tools · done` in its band (`SubagentBlock`),
+    /// folding Open in Tasks (at the header's text) and each nested row `TranscriptGap.work` apart, inset by the card
+    /// padding.
     private static func subagent(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                                  markdown: MarkdownBlockCache) -> RowLayout {
         let key = tool.id + TranscriptRowState.subagentSuffix
-        let indent = Double(Spacing.xl)
+        let frame = CardFrame(context: context)
+        let padding = frame.padding
+        let width = context.width
         var nested = context
-        nested.width = max(context.width - indent, 1)
+        nested.width = max(width - 2 * padding, 1)
         nested.nested = true
         // A nested row's own toggle becomes a fold; one that can't (a clamped queued prompt) is placed collapsed.
         let children = tool.children.map { child in
             let layout = TranscriptLayoutBuilder.layout(child, version: version, context: nested, pieces: pieces, markdown: markdown)
             return (child, layout.foldable() ?? layout.settledCollapsed())
         }
-        let header = Header.subagent(tool, context: context)
+        let header = Header.subagent(tool, context: nested)
         var build = Build(top: 0)
-        build.add(header.piece, at: CGPoint(x: 0, y: 0))
-        let headerBottom = header.height
-        let stackTop = headerBottom + Double(Spacing.s)
-        var y = stackTop
+        build.add(header.piece, at: CGPoint(x: padding, y: padding))
+        let band = frame.bandHeight(header: header.height)
+        var y = band + padding
         // Open in Tasks (caption, borderless): reserved whether or not the surface offers it for this call.
         let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
         let open = TextLayout(TranscriptText.plain(String(localized: "Open in Tasks", bundle: .module), font: caption,
                                                    role: .link),
                               x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-        let openRect = CGRect(x: indent, y: y, width: open.lines.first?.width ?? 0, height: open.height)
+        let openRect = CGRect(x: frame.textX, y: y, width: open.lines.first?.width ?? 0, height: open.height)
         build.add(PieceLayout(texts: [], quoteBar: nil, height: open.height,
                               decorations: [.openInTasks(CGRect(origin: .zero, size: openRect.size), toolID: tool.id)]),
                   at: openRect.origin)
         y += open.height
         for (index, (_, layout)) in children.enumerated() {
             y += index == 0 ? Double(Spacing.m) : TranscriptGap.work
-            build.embed(layout, at: CGPoint(x: indent, y: y))
+            build.embed(layout, at: CGPoint(x: padding, y: y))
             y += layout.height
         }
-        let stackEnd = y
-        build.backdrops.append(.init(rect: CGRect(x: 0, y: stackTop, width: 1, height: stackEnd - stackTop), radius: 0,
-                                     kind: .fill(.quaternary)))
-        let fold = Fold(key: key, expandsByDefault: false, start: headerBottom, end: stackEnd,
-                        toggle: CGRect(x: 0, y: 0, width: context.width, height: header.height),
-                        chevron: header.chevron)
+        let cardBottom = y + padding
+        // The card's backdrops first: drawn under the nested rows' own.
+        build.backdrops.insert(contentsOf: frame.backdrops(box: CGRect(x: 0, y: 0, width: width, height: cardBottom), band: band),
+                               at: 0)
+        let fold = Fold(key: key, expandsByDefault: false, start: band, end: cardBottom,
+                        toggle: CGRect(x: 0, y: 0, width: width, height: band),
+                        chevron: header.chevron.offsetBy(dx: padding, dy: padding))
         build.folds.insert(fold, at: 0)
         build.regions.insert(AccessibleRegion(id: "tool-line-\(tool.id)", rect: fold.toggle, text: header.label, kind: .toggle,
                                               key: key), at: 0)
-        return build.row(id: tool.id, version: version, context: context, height: stackEnd)
+        return build.row(id: tool.id, version: version, context: context, height: cardBottom)
     }
 
     // MARK: Building
@@ -292,11 +295,7 @@ enum ToolLayout {
         mutating func embed(_ layout: RowLayout, at origin: CGPoint) {
             pieces += layout.pieces.map { $0.offsetBy(origin) }
             folds += layout.folds.map { $0.offsetBy(origin) }
-            backdrops += layout.backdrops.map { backdrop in
-                var moved = backdrop
-                moved.rect = backdrop.rect.offsetBy(dx: origin.x, dy: origin.y)
-                return moved
-            }
+            backdrops += layout.backdrops.map { $0.offsetBy(dx: origin.x, dy: origin.y) }
             pieceKeys += layout.pieceKeys
             streams += layout.streams
             let own = layout.regions.isEmpty ? layout.textRegions() : layout.regions

@@ -31,7 +31,7 @@ enum TranscriptGallery {
         "line.exit", "line.agentExit",
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
-        "card.todos", "card.todos.live",
+        "card.todos", "card.todos.live", "card.todos.done",
         "request.approval", "request.question", "request.spawn", "request.held",
         "content.code", "content.table", "content.diff", "content.raw",
     ]
@@ -69,7 +69,7 @@ enum TranscriptGallery {
             case .writing: ["line.activity.writing"]
             case .compacting: ["card.compaction"]
             }
-        case .todos(let card): [card.isLive ? "card.todos.live" : "card.todos"]
+        case .todos(let card): [card.allDone ? "card.todos.done" : card.isLive ? "card.todos.live" : "card.todos"]
         case .pendingQuestion(let pending):
             switch pending.payload {
             case .request(let request): [request.questions == nil ? "request.approval" : "request.question"]

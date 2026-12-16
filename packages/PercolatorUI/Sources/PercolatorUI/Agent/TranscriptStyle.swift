@@ -25,6 +25,10 @@ public struct TranscriptStyle: Hashable, Sendable {
         public var hairlineOpacity: Double
         /// The header band's fill: the label colour at this opacity.
         public var bandOpacity: Double
+        /// A card that hugs its rows (task, compaction) is at least this wide and at most `maxWidth` (or the column);
+        /// a card holding transcript rows (subagent) takes the column. Never scales: longer words wrap inside it.
+        public var minWidth: CGFloat
+        public var maxWidth: CGFloat
     }
 
     /// A card that needs the person: a card frame, a status-tinted header band and a "Needs you" pill.
@@ -55,7 +59,8 @@ public struct TranscriptStyle: Hashable, Sendable {
 
     private static func make(glyphSize: CGFloat, minHitTarget: CGFloat, designBodySize: CGFloat) -> TranscriptStyle {
         let card = Card(cornerRadius: BaseTokens.cardCornerRadius, padding: Spacing.l,
-                        hairlineOpacity: BaseTokens.hairlineOpacity, bandOpacity: BaseTokens.bandOpacity)
+                        hairlineOpacity: BaseTokens.hairlineOpacity, bandOpacity: BaseTokens.bandOpacity, minWidth: 280,
+                        maxWidth: 520)
         return TranscriptStyle(
             line: Line(markSlot: BaseTokens.markSlot, glyphSize: glyphSize, gap: Spacing.m),
             card: card,

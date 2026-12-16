@@ -98,7 +98,7 @@ struct PieceLayout: Sendable {
 
     /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.
     enum FillStyle: Equatable, Sendable {
-        /// SwiftUI `.quaternary`: a tool's symbol tile, a subagent's bar, a diff's border.
+        /// SwiftUI `.quaternary`: a tool's symbol tile, a group's bar, a diff's border.
         case quaternary
         /// `.quaternary.opacity(0.5)`: a raw JSON tile.
         case quaternaryHalf
@@ -106,6 +106,8 @@ struct PieceLayout: Sendable {
         case diffAdded, diffRemoved
         /// A code block's fill (`SyntaxPalette.fill`).
         case code
+        /// The label colour at `opacity`: a card's hairline and header band (`TranscriptStyle.Card`).
+        case label(opacity: Double)
     }
 
     enum Role: Sendable {
@@ -176,7 +178,7 @@ struct RowLayout: Sendable {
     }
 
     /// A backdrop under the pieces whose top and bottom follow the folds (a raw JSON tile shrinking with its clamped
-    /// output, a subagent's bar beside its rows, a diff's border): drawn first; a collapse it spans shortens it.
+    /// output, a group's bar beside its entries, a card's frame and band, a diff's border): drawn first; a collapse it spans shortens it.
     struct Backdrop: Equatable, Sendable {
         enum Kind: Equatable, Sendable {
             case fill(PieceLayout.FillStyle)
@@ -189,6 +191,17 @@ struct RowLayout: Sendable {
         let kind: Kind
         /// The pieces starting inside it are cut to its rounded inside (a diff's square header and washes).
         var clipsPieces = false
+        /// Painted inside this rect's 1 pt border, rounded at `radius` (a card's header band takes the card's corners:
+        /// its top ones, all four when the card is collapsed to it); the backdrop itself is then square. Follows folds.
+        var clip: CGRect?
+
+        /// Moved by `dx`, `dy` (its clip too): a nested row placed in its parent.
+        func offsetBy(dx: Double, dy: Double) -> Backdrop {
+            var moved = self
+            moved.rect = rect.offsetBy(dx: dx, dy: dy)
+            moved.clip = clip?.offsetBy(dx: dx, dy: dy)
+            return moved
+        }
     }
 
     let id: String

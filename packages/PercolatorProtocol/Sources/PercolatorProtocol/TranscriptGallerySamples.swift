@@ -75,6 +75,15 @@ public enum TranscriptGallerySamples {
                 ])]))),
                 result("a", "Todos updated."),
             ]),
+            // Every task done: the card collapses to its header until the next prompt.
+            Sample(name: "done: task list", events: [
+                prompt("p", "Tidy the cards.", now),
+                use("m1", ToolUse(id: "a", name: "TodoWrite", input: .object(["todos": .array([
+                    todo("Outline the cards", "completed"), todo("Inset the rows", "completed"),
+                ])]))),
+                result("a", "Todos updated."),
+                .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 41_000, costUSD: 0.03)),
+            ]),
         ]
     }
 

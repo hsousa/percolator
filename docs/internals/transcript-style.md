@@ -60,8 +60,19 @@ A one-line row: tool line, activity mark, task row, compact notice.
 Outlined: task, compaction, subagent cards.
 
 - Anatomy: frame (no fill, `card.hairlineOpacity` outline, `card.cornerRadius` 12); header band
-  (`card.bandOpacity`) when the card has a header; rows inset by `card.padding`, each a Line (same slot, glyph, gap).
-- States: collapsed, expanded, live (rows updating), finished.
+  (`card.bandOpacity`) when the card has a header; rows inset by `card.padding`, each a Line (same slot, glyph, gap), so
+  a card row's text starts at padding + slot + gap.
+- Built by `CardFrame` (drawn: `backdrops(box:band:)`, `bandHeight`, `hugging`, `textX`) and its SwiftUI twin
+  `TranscriptCard` (+ `TranscriptCardHuggingWidth`). The band is a backdrop clipped to the frame (`Backdrop.clip`): the
+  card's top corners, all four when the card is collapsed. A collapsible card's fold starts under the band, so collapsed
+  it is the band alone; the toggle is the band.
+- Width: a card that hugs its rows (task, compaction) is `card.minWidth` (280) to `card.maxWidth` (520), never past the
+  column; a card holding transcript rows (subagent) takes the column. Widths never scale.
+- Cards: task (`TodoCardLayout`; header "n of m tasks done" on the band, one line per task, the running task's spinner
+  at glyph size), compaction (`StatusRowLayout.compacting` / `TurnActivityRow`; no header: one line, the bar and the
+  detail hanging at its text), subagent (`ToolLayout.subagent` / `SubagentBlock`; the column wide, header line on the
+  band, Open in Tasks at the header's text, nested rows inset by the padding).
+- States: collapsed, expanded, live (rows updating), finished; the task card also all done (collapsed by default).
 
 ### Request card
 

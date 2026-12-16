@@ -121,6 +121,8 @@ struct TranscriptPalette {
         case .diffRemoved: Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)
         // `SyntaxPalette.fill`.
         case .code: Spec(base: .syntax(SyntaxPalette.fill))
+        // `Color.primary.opacity(_:)`: a card's hairline and header band.
+        case .label(let opacity): Spec(base: .label, opacity: opacity)
         }
     }
 }

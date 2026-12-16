@@ -186,7 +186,8 @@ import Testing
         host: HostConfig(name: "Studio", keepAwake: false),
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false),
-        simulators: SimulatorsConfig(services: ["icloud": true])
+        simulators: SimulatorsConfig(services: ["icloud": true]),
+        panels: PanelsConfig(refresh: ["prs": .always])
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

@@ -378,7 +378,7 @@ public final class Daemon: Sendable {
             diffs: diffSummaries, gate: gitGate
         )
         // A removed project's sessions: their diff streams end and their git watches stop (#242).
-        let panels = Self.makePanels(store: store, paths: paths, environment: base, hostID: hostID)
+        let panels = await Self.makePanels(store: store, paths: paths, environment: base, hostID: hostID, visibility: visibility, hub: hub)
         await manager.setSessionsRemovedHook { ids in
             await diffs.forget(ids)
             await gitStatusService.forget(ids)
@@ -696,13 +696,17 @@ public final class Daemon: Sendable {
     /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
     /// is on (read per call; off → removed, `DaemonShims`). An inherited checkout is cleared too: only a session's own
     /// launches get one (`CheckoutEnvironment`). Every launch runs `xcslot` in this home's store (`XcslotHome`).
-    /// Panel tabs' runner (#1417, ADR 0050): host panels in the home, no bundled ones yet (#1432).
+    /// Panel tabs' runner (#1417, ADR 0050): host panels in the home, no bundled ones yet (#1432), following the shown
+    /// tabs, the host's refresh overrides and session changes for background refresh (#1418).
     private static func makePanels(
-        store: StateStore, paths: PercolatorPaths, environment: @escaping @Sendable () async -> [String: String], hostID: HostID
-    ) -> PanelService {
-        PanelService(
+        store: StateStore, paths: PercolatorPaths, environment: @escaping @Sendable () async -> [String: String], hostID: HostID,
+        visibility: SessionVisibility, hub: EventHub
+    ) async -> PanelService {
+        let panels = PanelService(
             store: store, catalog: PanelCatalog(bundled: nil, host: paths.panels),
             runner: PanelRunner(cacheRoot: paths.panelCache, environment: environment), hostID: hostID)
+        await panels.start(visibility: visibility, hub: hub)
+        return panels
     }
 
     private static func baseEnvironments(
@@ -1043,6 +1047,8 @@ public final class Daemon: Sendable {
             if let fullDiskAccess { await manager.store.restoreFullDiskAccess(fullDiskAccess.check()) }
             // Before the first Welcome, without an event: `Snapshot.hostSettings` is never nil once serving.
             await hostSettings.seed { [store = manager.store] in await store.restoreHostSettings($0) }
+            // Seeding publishes no event: the panels' refresh overrides (#1418) take it from here.
+            await panels.setOverrides(await manager.store.hostSettings?.panelRefresh ?? [:])
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)

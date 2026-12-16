@@ -314,6 +314,19 @@ public struct ConfigLoader: Sendable {
         return issues
     }
 
+    /// What `PanelsConfig` drops from a raw global `panels.refresh` value: one issue per entry that isn't a known mode, or
+    /// one for a value that isn't a map at all (#1418).
+    static func panelRefreshIssues(_ refresh: Any, file: String) -> [ConfigIssue] {
+        let modes = PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")
+        guard let map = refresh as? [String: Any] else {
+            return refresh is NSNull ? [] : [ConfigIssue(file: file, message: #""panels.refresh" isn't a map of panel names to \#(modes); ignored"#)]
+        }
+        return map.sorted { $0.key < $1.key }.compactMap { name, value in
+            (value as? String).flatMap(PanelRefreshMode.init(rawValue:)) != nil
+                ? nil : ConfigIssue(file: file, message: #""panels.refresh.\#(name)" isn't one of \#(modes); ignored"#)
+        }
+    }
+
     /// `JSONSerialization` reads a bool as an `NSNumber` backed by `CFBoolean`.
     private static func isJSONBool(_ value: Any) -> Bool {
         guard let number = value as? NSNumber else { return false }
@@ -386,6 +399,10 @@ public struct ConfigLoader: Sendable {
                 }
                 if isGlobal, let access = config.agent?.historyAccess, access.value == nil {
                     issues.append(ConfigIssue(file: url.path, message: Self.historyAccessInvalid))
+                }
+                // `PanelsConfig` drops a mode it doesn't know (#1418); say so where `panels` applies (a repo layer's is dropped whole).
+                if isGlobal, let refresh = (object["panels"] as? [String: Any])?["refresh"] {
+                    issues += Self.panelRefreshIssues(refresh, file: url.path)
                 }
                 // `SimulatorsConfig` drops an unknown service id or a value that isn't a bool (#1322); say so.
                 if let services = (object["simulators"] as? [String: Any])?["services"] {

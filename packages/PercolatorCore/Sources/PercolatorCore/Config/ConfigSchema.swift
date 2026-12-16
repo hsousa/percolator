@@ -78,6 +78,7 @@ extension PercolatorConfig: ConfigTable {
         case .push: PushConfig.schema
         case .uiTests: UITestsConfig.schema
         case .simulators: SimulatorsConfig.schema
+        case .panels: PanelsConfig.schema
         }
     }
 }
@@ -120,6 +121,15 @@ extension SimulatorsConfig: ConfigTable {
         switch key {
         // Service ids, checked by `ConfigLoader` (an unknown one is reported as such, not as an unknown key).
         case .services: .userKeyed
+        }
+    }
+}
+
+extension PanelsConfig: ConfigTable {
+    static func schema(of key: CodingKeys) -> ConfigSchema {
+        switch key {
+        // Panel names, each value checked by `ConfigLoader` (a mode it doesn't know is reported as such).
+        case .refresh: .userKeyed
         }
     }
 }

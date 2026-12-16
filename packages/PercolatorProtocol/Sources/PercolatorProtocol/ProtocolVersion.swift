@@ -291,7 +291,10 @@ public enum ProtocolVersion {
 ///      `panelNotFound`, `panelUntrusted` (#1416)
 /// 203: `panel.trust` (`PanelTrustParams`, person only) -> `accepted`; `PanelView.approval` (`PanelApproval`, optional,
 ///      lossy): a project panel waiting for approval (#1417)
-    public static let current = 203
+/// 204: `SessionVisibleParams.panelTabIDs` (optional, malformed nil): the panel tabs a connection shows;
+///      `HostSettings.panelRefresh` (`[String: PanelRefreshMode]`, optional, lossy) + host setting key
+///      `panels.refresh.<name>` (`backoff|always|paused`|unset) (#1418)
+    public static let current = 204
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

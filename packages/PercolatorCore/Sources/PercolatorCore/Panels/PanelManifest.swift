@@ -18,8 +18,8 @@ struct PanelManifest: Sendable, Equatable {
     /// The program and its arguments, never a shell line. A first element holding a `/` is a path inside the panel's
     /// folder (`./panel.py`); a bare name is looked up on `PATH` (`python3`).
     var run: [String]
-    /// The refresh triggers, kept as written for the scheduler (#1418).
-    var refresh: JSONValue?
+    /// When the tab reruns on its own (#1418): interval, hidden mode, watched paths, session events.
+    var refresh: PanelRefreshSpec = .none
     var timeout: Duration
     /// Declared props with their defaults: a tab's own props replace them by key.
     var props: [String: JSONValue]?
@@ -41,7 +41,7 @@ struct PanelManifest: Sendable, Equatable {
         let run = try parseRun(object["run"])
         var manifest = PanelManifest(panelAPI: Int(api), title: title, run: run, timeout: defaultTimeout)
         if case .string(let symbol)? = object["symbol"] { manifest.symbol = clean(symbol, limit: 100) }
-        manifest.refresh = object["refresh"]
+        manifest.refresh = try PanelRefreshSpec.parse(object["refresh"])
         if let timeout = object["timeout"] {
             guard case .number(let seconds) = timeout, seconds.isFinite, seconds > 0 else {
                 throw .invalid("panel.json's timeout is a number of seconds above 0")

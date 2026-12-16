@@ -224,10 +224,13 @@ public struct ResolvedConfig: Sendable, Equatable {
     /// `simulators.services` merged per id over every layer (#1322, ADR 0045): the overrides of the built-in defaults the
     /// checkout's private simulators run with (`SimulatorServiceSettings`).
     public var simulatorServices: [String: Bool]
+    /// `panels.refresh` (#1418, global only): each panel's hidden-refresh override by name.
+    public var panelRefresh: [String: PanelRefreshMode]
 
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
+        panelRefresh = config.panels?.refresh ?? [:]
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(

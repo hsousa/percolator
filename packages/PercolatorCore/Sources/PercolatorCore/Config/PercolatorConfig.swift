@@ -523,6 +523,33 @@ public struct SimulatorsConfig: Codable, Sendable, Equatable {
     }
 }
 
+/// `panels` (ADR 0050, #1418, global only): `refresh` maps a panel name to how its tabs refresh while hidden
+/// (`backoff`, `always`, `paused`), overriding the panel's manifest. An entry that isn't a known mode is dropped
+/// (`ConfigLoader` reports it).
+public struct PanelsConfig: Codable, Sendable, Equatable {
+    public var refresh: [String: PanelRefreshMode]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable { case refresh }
+
+    public init(refresh: [String: PanelRefreshMode]? = nil) { self.refresh = refresh }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        guard let entries = try? container?.decodeIfPresent([String: LenientMode].self, forKey: .refresh) else {
+            refresh = nil
+            return
+        }
+        refresh = entries.compactMapValues(\.value)
+    }
+
+    /// A map value that may not be a mode (nil then).
+    struct LenientMode: Decodable {
+        var value: PanelRefreshMode?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelRefreshMode.self) }
+    }
+}
+
 /// One config layer as written on disk; every field optional.
 public struct PercolatorConfig: Codable, Sendable, Equatable {
     public var version: Int?
@@ -545,10 +572,11 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
     /// Read by xcslot's shims, not the daemon (#1043, #1011): known here so it is no "Unknown key".
     public var uiTests: UITestsConfig?
     public var simulators: SimulatorsConfig?
+    public var panels: PanelsConfig?
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case version, sessions, worktrees, agent, terminals, env, appearance, claude, codex, remote, linkPreviews, xcslot, attachments, disk, browser, host,
-            push, uiTests, simulators
+            push, uiTests, simulators, panels
     }
 
     /// Drops keys that only trusted layers may set. They let a cloned repo run code once an agent or
@@ -725,7 +753,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
                 lockCountsAsAway: overlay.push?.lockCountsAsAway ?? push?.lockCountsAsAway
             ),
             simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
-                services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new })
+                services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new }),
+            panels: panels == nil && overlay.panels == nil ? nil : PanelsConfig(
+                refresh: (panels?.refresh ?? [:]).merging(overlay.panels?.refresh ?? [:]) { _, new in new })
         )
     }
 }
@@ -741,7 +771,7 @@ extension PercolatorConfig {
     }
 
     /// Drops what only the global config may set (a repo file's `claude`, `codex`, `remote`, `linkPreviews`,
-    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`), reporting each.
+    /// `xcslot`, `browser`, `host`, `push`, `sessions.autoName.instructions`, `agent.historyAccess`, `disk.lowSpace`, `panels`), reporting each.
     func removingGlobalOnlyKeys(file: String, issues: inout [ConfigIssue]) -> PercolatorConfig {
         var copy = self
         func report(_ key: String) {
@@ -802,6 +832,10 @@ extension PercolatorConfig {
         if disk?.lowSpace != nil {
             report("disk.lowSpace")
             copy.disk?.lowSpace = nil
+        }
+        if panels != nil {
+            report("panels")
+            copy.panels = nil
         }
         return copy
     }

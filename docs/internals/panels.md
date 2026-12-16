@@ -31,14 +31,14 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `O_NOFOLLOW`, at most 64 KB. `panel.open` of a name not in scope fails `panelNotFound`.
 - `panel.json`: `panelAPI` (1 ... `PanelTree.currentAPI`, else "needs a newer Percolator"), `title`, `run` (list of
   strings, or one string), optional `symbol`, `timeout` (seconds, default 30, capped at 120), `props` (defaults; a tab's
-  props replace them by key), `refresh` (kept for #1418), `words` (palette, #1428). Unknown keys are ignored. A bad
+  props replace them by key), `refresh` (below), `words` (palette, #1428). Unknown keys are ignored. A bad
   manifest shows as the tab's run error.
 - `run[0]`: a bare name runs through `/usr/bin/env` (PATH); an absolute path as is; anything else inside the panel's
   folder (`..` escaping it is refused). Arguments are passed as written; the working directory is the session's
   checkout, so programs find their own files through `PERCOLATOR_PANEL_DIR`.
 - Stdin: one JSON object `{event: {kind}, state, props, context}`; `kind` is `open` (first view or open), `state`
-  (`panel.setState` changed the values) or `reload` (a file changed under a watched panels folder, or the person approved
-  the panel). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
+  (`panel.setState` changed the values), `reload` (a file changed under a watched panels folder, or the person approved
+  the panel) or `refresh` (the panel's own `refresh`: timer, watched path, session event). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
   `repo` (the `origin` remote's URL, else the first). Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
   `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`, `PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`,
   `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`, `PERCOLATOR_PANEL`, `PERCOLATOR_PANEL_DIR`, `PERCOLATOR_PANEL_CACHE` (the
@@ -62,6 +62,27 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`layout.apply` `closeTab`), archiving its session (children too) or removing its project cancels its run and drops
   its view and unused watches; daemon stop waits for every program to go and refuses new runs. Views are memory-only: after a
   restart a tab runs again on its next `panel.view`.
+
+## Refresh (#1418)
+
+- `refresh` in `panel.json`: a number (the interval, seconds) or `{every, hidden, watch, on}`. `every` is clamped to
+  10 s ... 1 day; `hidden` is `backoff` (default), `always` or `paused`; `watch` is <= 16 checkout-relative paths (no
+  `..`, not absolute; `.` = the checkout; a folder covers everything under it); `on` lists session events: `git` (the
+  session's `GitSummary` changed) and `agent` (an agent's turn left `running`); unknown event names are ignored. Any
+  other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
+- Mode in force: the host setting `panels.refresh.<name>` (global `config.json` `panels.refresh`, `HostSettings
+  .panelRefresh`, by panel name across scopes), else the manifest's `hidden`. A change re-plans open tabs from their
+  last run.
+- Shown = some connection lists the tab in `session.visible` `panelTabIDs` (`SessionVisibility`; dropped when the
+  connection ends). Clients that send none: every tab is hidden.
+- `PanelRefreshScheduler` (injected clock): after each run (any outcome; a failure keeps the tree and the timer), the
+  next timer is the interval when shown or `always`; hidden `backoff` doubles it per timer run up to 30 min (an
+  interval above that stays); `paused` or no interval: none. Watched paths and session events are coalesced over 1 s;
+  on a hidden `backoff` tab they only mark it stale; `paused` ignores them. Showing a tab resets the backoff and runs
+  it at once when stale or its last run is an interval old, else re-arms for the rest of the interval.
+- A background refresh never cancels a run in flight (unlike open, state, reload): it marks the tab and one more run
+  follows when that run is over. A project panel waiting for approval, a missing panel or a bad manifest has no timer
+  or path watch. Closing the tab, archiving or removing its session, and daemon stop end its timer and path watch.
 
 ## Rules for every component
 

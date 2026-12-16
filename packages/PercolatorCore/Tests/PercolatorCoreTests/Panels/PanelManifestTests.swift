@@ -26,7 +26,7 @@ import PercolatorProtocol
         """#)
         #expect(manifest == PanelManifest(
             panelAPI: 1, title: "PR queue", symbol: "arrow.triangle.pull", run: ["./panel.py", "--fast"],
-            refresh: .object(["every": .number(60)]), timeout: .milliseconds(2500),
+            refresh: PanelRefreshSpec(every: .seconds(60)), timeout: .milliseconds(2500),
             props: ["repo": .string("a/b"), "limit": .number(20)], words: ["pulls", "reviews"]))
     }
 
@@ -34,7 +34,7 @@ import PercolatorProtocol
         let manifest = try parse(#"{"panelAPI":1,"title":"T","run":"./run"}"#)
         #expect(manifest.run == ["./run"])
         #expect(manifest.timeout == PanelManifest.defaultTimeout)
-        #expect(manifest.symbol == nil && manifest.props == nil && manifest.words == nil && manifest.refresh == nil)
+        #expect(manifest.symbol == nil && manifest.props == nil && manifest.words == nil && manifest.refresh == .none)
     }
 
     @Test func aLongTimeoutIsCapped() throws {

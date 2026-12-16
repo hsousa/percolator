@@ -6,6 +6,8 @@ import PercolatorProtocol
 /// approves its folder's hash (`Project.trustedPanels`), runs the program (`PanelRunner`) and publishes the tab's
 /// `PanelView` (`panel.view` event). One run per tab at a time: a newer one cancels the older (its result is dropped).
 /// A failed run keeps the last good tree. A change in a watched panels folder reruns the tabs it may affect.
+/// Background refreshes (#1418: the manifest's `refresh` timer, watched paths, session events) are timed by
+/// `PanelRefreshScheduler`; one arriving while a run is in flight reruns once that run is over (`dirty`), never cancels it.
 /// Views live in memory only: a restart starts each tab over on its next `panel.view`.
 actor PanelService {
     /// What a run is for; the program reads it as `event.kind`.
@@ -16,6 +18,8 @@ actor PanelService {
         case state
         /// A file in a panels folder changed, or the person approved the panel.
         case reload
+        /// The panel's own `refresh`: its timer, a watched path or a session event (#1418).
+        case refresh
     }
 
     private struct Entry {
@@ -24,6 +28,16 @@ actor PanelService {
         var generation = 0
         /// The panels folders this tab's panel was looked up in at its last run (watched for changes).
         var roots: Set<String> = []
+        /// A run of this tab hasn't answered yet.
+        var inFlight = false
+        /// A background refresh came while a run was in flight: one more run once it is over.
+        var dirty = false
+        /// The panel's name and `refresh` at its last run that got as far as running the program.
+        var panel: String?
+        var refresh: PanelRefreshSpec?
+        /// The watch on the manifest's `refresh.watch` paths, and what it covers (canonical checkout + paths).
+        var pathWatch: (any FileWatchHandle)?
+        var pathWatchKey: [String] = []
     }
 
     private let store: StateStore
@@ -32,7 +46,13 @@ actor PanelService {
     private let hostID: HostID
     private let watching: any FileWatching
     private let now: @Sendable () -> Date
+    private let scheduler: PanelRefreshScheduler
     private var entries: [PanelTabID: Entry] = [:]
+    /// `HostSettings.panelRefresh`: the host's mode per panel name, over the manifest's `refresh.hidden`.
+    private var overrides: [String: PanelRefreshMode] = [:]
+    /// Each followed session's git summary and running agents, to tell its `git` and `agent` events.
+    private var lastSeen: [SessionID: (git: GitSummary?, running: Set<AgentID>)] = [:]
+    private var followers: [Task<Void, Never>] = []
     private var watches: [String: any FileWatchHandle] = [:]
     /// Set by `stop()`: nothing runs or is watched after it.
     private var stopped = false
@@ -40,7 +60,8 @@ actor PanelService {
 
     init(
         store: StateStore, catalog: PanelCatalog, runner: PanelRunner, hostID: HostID,
-        watching: any FileWatching = FSEventsWatching(latency: 0.2, youthRescans: nil), now: @escaping @Sendable () -> Date = Date.init
+        watching: any FileWatching = FSEventsWatching(latency: 0.2, youthRescans: nil), now: @escaping @Sendable () -> Date = Date.init,
+        clock: any Clock<Duration> = ContinuousClock(), coalesce: Duration = PanelRefreshScheduler.defaultCoalesce
     ) {
         self.store = store
         self.catalog = catalog
@@ -48,6 +69,35 @@ actor PanelService {
         self.hostID = hostID
         self.watching = watching
         self.now = now
+        scheduler = PanelRefreshScheduler(clock: clock, coalesce: coalesce)
+        scheduler.onFire { [weak self] tab in await self?.refreshInBackground(tab) }
+    }
+
+    /// Follows the shown panel tabs, changes of the host's refresh overrides and session changes (git, agent turns).
+    /// The overrides in force at start come from `setOverrides` (the daemon seeds them without an event). Tests drive
+    /// `setVisible`, `setOverrides` and `sessionChanged` directly.
+    func start(visibility: SessionVisibility, hub: EventHub) {
+        guard !stopped, followers.isEmpty else { return }
+        let shown = visibility.panelTabUpdates()
+        followers.append(Task { [weak self] in
+            for await tabs in shown { await self?.setVisible(tabs) }
+        })
+        let first = hub.subscribe()
+        followers.append(Task { [weak self] in
+            var events = first
+            while !Task.isCancelled {
+                for await sequenced in events {
+                    switch sequenced.event {
+                    case .sessionUpserted(let session): await self?.sessionChanged(session)
+                    case .hostSettingsUpdated(let settings): await self?.setOverrides(settings.panelRefresh ?? [:])
+                    default: break
+                    }
+                }
+                // The hub cut this stream off (fell behind): a missed event only delays a refresh until the next one.
+                guard !Task.isCancelled else { return }
+                events = hub.subscribe()
+            }
+        })
     }
 
     /// `panel.open`'s check, before the tab is made: `panelNotFound` unless a panel of that name is in the session's scope.
@@ -106,7 +156,7 @@ actor PanelService {
     func forget(_ tabs: [PanelTabID]) {
         for tab in tabs {
             entries[tab]?.task?.cancel()
-            entries[tab] = nil
+            drop(tab)
         }
         releaseUnusedWatches()
     }
@@ -138,9 +188,14 @@ actor PanelService {
     /// Stops every run (returning once each program is gone) and watch, and refuses new ones (daemon stop).
     func stop() async {
         stopped = true
+        scheduler.stop()
+        for follower in followers { follower.cancel() }
+        followers.removeAll()
         let tasks = entries.values.compactMap(\.task)
         for task in tasks { task.cancel() }
+        for entry in entries.values { entry.pathWatch?.stop() }
         entries.removeAll()
+        lastSeen.removeAll()
         for watch in watches.values { watch.stop() }
         watches.removeAll()
         for task in tasks { await task.value }
@@ -153,12 +208,29 @@ actor PanelService {
         var entry = entries[target.tabID] ?? Entry(view: PanelView(sessionID: target.sessionID, tabID: target.tabID))
         entry.task?.cancel()
         entry.generation += 1
+        entry.inFlight = true
+        entry.dirty = false
         let generation = entry.generation
         entry.task = Task { await self.perform(target, trigger: trigger, generation: generation) }
         entries[target.tabID] = entry
     }
 
     private func perform(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
+        scheduler.started(target.tabID)
+        await run(target, trigger: trigger, generation: generation)
+        guard isCurrent(target.tabID, generation), var entry = entries[target.tabID] else { return }
+        entry.inFlight = false
+        let again = entry.dirty
+        entry.dirty = false
+        entries[target.tabID] = entry
+        // Read now, not when the run began: an override set during the run holds.
+        let plan = entry.panel.flatMap { panel in entry.refresh.map { plan(panel: panel, spec: $0) } } ?? .none
+        scheduler.ran(target.tabID, plan: plan)
+        if again { schedule(target, trigger: .refresh) }
+    }
+
+    /// One run of the tab. It records the panel's `refresh` (`setRefresh`; nil when it can't run or waits for approval).
+    private func run(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
         let tab: PanelTab
         let place: (Session, Project, URL)
         do {
@@ -168,6 +240,7 @@ actor PanelService {
             return forget(target.tabID, generation: generation)
         }
         let (session, project, checkout) = place
+        follow(session)
         let catalog = catalog
         let lookup = await BlockingIO.runToCompletion { () -> (PanelDefinition?, String?) in
             guard let definition = catalog.definition(named: tab.panel, checkout: checkout) else { return (nil, nil) }
@@ -177,23 +250,29 @@ actor PanelService {
         guard isCurrent(target.tabID, generation) else { return }
         watch(roots: catalog.roots(checkout: checkout).map(\.0), for: target.tabID)
         guard let definition = lookup.0 else {
+            setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
             return await finish(target.tabID, generation, failure: PanelRunFailure(message: "There's no panel named \(tab.panel) here"))
         }
         let manifest: PanelManifest
         switch definition.manifest {
         case .success(let parsed): manifest = parsed
-        case .failure(let error): return await finish(target.tabID, generation, failure: PanelRunFailure(message: error.message))
+        case .failure(let error):
+            setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
+            return await finish(target.tabID, generation, failure: PanelRunFailure(message: error.message))
         }
         if definition.source == .project {
             guard let hash = lookup.1 else {
+                setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
                 return await finish(target.tabID, generation, failure: PanelRunFailure(message: "Couldn't read the panel's folder"))
             }
             let approved = project.trustedPanels?[definition.name]
             guard approved == hash else {
+                setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
                 let approval = PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil)
                 return await update(target.tabID) { $0.approval = approval; $0.running = false }
             }
         }
+        setRefresh(target.tabID, panel: definition.name, spec: manifest.refresh, checkout: checkout)
         await update(target.tabID) { $0.approval = nil; $0.running = true }
         let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
         let event: JSONValue = .object(["kind": .string(trigger.rawValue)])
@@ -234,8 +313,17 @@ actor PanelService {
     /// The tab is gone (closed, its session archived or removed): its entry and the watches only it needed go.
     private func forget(_ tab: PanelTabID, generation: Int) {
         guard entries[tab]?.generation == generation else { return }
-        entries[tab] = nil
+        drop(tab)
         releaseUnusedWatches()
+    }
+
+    /// The tab's entry, refresh timer and path watch go (and its session's followed state with its last tab).
+    private func drop(_ tab: PanelTabID) {
+        guard let entry = entries.removeValue(forKey: tab) else { return }
+        entry.pathWatch?.stop()
+        scheduler.forget(tab)
+        let session = entry.view.sessionID
+        if !entries.values.contains(where: { $0.view.sessionID == session }) { lastSeen[session] = nil }
     }
 
     /// The session (not archived), its project and its checkout.
@@ -256,6 +344,95 @@ actor PanelService {
     static func notFound(_ name: String) -> ProtocolError {
         ProtocolError(code: .panelNotFound, message: "There's no panel named \(name) here")
     }
+
+    // MARK: - Background refresh (#1418)
+
+    /// The panel tabs some client shows now.
+    func setVisible(_ tabs: Set<PanelTabID>) {
+        scheduler.setVisible(tabs)
+    }
+
+    /// The host's refresh overrides changed: every tab of a panel whose mode in force changed is re-planned.
+    func setOverrides(_ map: [String: PanelRefreshMode]) {
+        guard map != overrides else { return }
+        overrides = map
+        for (id, entry) in entries {
+            guard let panel = entry.panel, let spec = entry.refresh else { continue }
+            scheduler.replan(id, plan: plan(panel: panel, spec: spec))
+        }
+    }
+
+    /// A session changed: its tabs listening to `git` rerun when its git summary did, those listening to `agent` when one
+    /// of its agents finished a turn. Only sessions with a panel tab are followed; the first sight only records one.
+    func sessionChanged(_ session: Session) {
+        let running = Set(session.agents.filter { $0.turn == .running }.map(\.id))
+        let last = lastSeen[session.id]
+        let followed = session.status != .archived && entries.values.contains { $0.view.sessionID == session.id }
+        lastSeen[session.id] = followed ? (session.git, running) : nil
+        guard let last, followed else { return }
+        var events: Set<PanelRefreshSpec.Event> = []
+        if last.git != session.git { events.insert(.git) }
+        if !last.running.subtracting(running).isEmpty { events.insert(.agent) }
+        guard !events.isEmpty else { return }
+        for (id, entry) in entries where entry.view.sessionID == session.id {
+            if let spec = entry.refresh, !spec.on.isDisjoint(with: events) { scheduler.trigger(id) }
+        }
+    }
+
+    /// Starts following `session` (its tab runs): its next upsert is compared with what it is now.
+    private func follow(_ session: Session) {
+        guard lastSeen[session.id] == nil else { return }
+        lastSeen[session.id] = (session.git, Set(session.agents.filter { $0.turn == .running }.map(\.id)))
+    }
+
+    /// The scheduler asks for a run: now, or once the run in flight is over.
+    private func refreshInBackground(_ tab: PanelTabID) {
+        guard !stopped, var entry = entries[tab] else { return }
+        guard !entry.inFlight else {
+            entry.dirty = true
+            entries[tab] = entry
+            return
+        }
+        schedule(PanelTabTarget(sessionID: entry.view.sessionID, tabID: tab), trigger: .refresh)
+    }
+
+    /// The mode in force for `panel`: the host's override, else the manifest's.
+    private func plan(panel: String, spec: PanelRefreshSpec) -> PanelRefreshScheduler.Plan {
+        PanelRefreshScheduler.Plan(every: spec.every, mode: overrides[panel] ?? spec.hidden)
+    }
+
+    /// Records the tab's panel and `refresh` (nil: it can't run) and watches its `refresh.watch` paths in `checkout`.
+    private func setRefresh(_ tab: PanelTabID, panel: String?, spec: PanelRefreshSpec?, checkout: URL) {
+        guard var entry = entries[tab] else { return }
+        entry.panel = panel
+        entry.refresh = spec
+        let paths = spec?.watch ?? []
+        // FSEvents reports canonical paths (`/private/var/…`): `realpath`, as `resolvingSymlinksInPath` drops `/private`.
+        let root = paths.isEmpty ? "" : (realpath(checkout.path, nil).map { defer { free($0) }; return String(cString: $0) } ?? checkout.path)
+        let key = paths.isEmpty ? [] : [root] + paths
+        if key != entry.pathWatchKey {
+            entry.pathWatch?.stop()
+            entry.pathWatch = nil
+            entry.pathWatchKey = key
+            if !paths.isEmpty, !stopped {
+                let covered = paths.map { $0 == "." ? root : "\(root)/\($0)" }
+                entry.pathWatch = watching.watch(
+                    URL(fileURLWithPath: root, isDirectory: true),
+                    isRelevant: { path in covered.contains { path == $0 || path.hasPrefix($0 + "/") } },
+                    onChange: { [scheduler] in scheduler.trigger(tab) })
+            }
+        }
+        entries[tab] = entry
+    }
+
+    /// Whether the tab watches its `refresh.watch` paths (tests).
+    func watchesPaths(of tab: PanelTabID) -> Bool { entries[tab]?.pathWatch != nil }
+
+    /// The gap the tab's refresh timer waits, nil without one (tests).
+    func armedGap(of tab: PanelTabID) -> Duration? { scheduler.armedGap(tab) }
+
+    /// The host's refresh overrides in force (tests).
+    var overridesInForce: [String: PanelRefreshMode] { overrides }
 
     // MARK: - Hot reload
 

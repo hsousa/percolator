@@ -2167,6 +2167,25 @@ extension WireSurfaceTests {
             "BrowserFileMode": ["open", "multiple", "folder", "save"],
             "BrowserMediaEndReason": ["detached", "unsubscribed", "tabGone", "hostUnavailable", "stalled", "stopped"],
         ],
+        204: [
+            "SimulatorSetting": [
+                "appearance", "contentSize", "increaseContrast", "reduceMotion", "reduceTransparency", "buttonShapes", "voiceOver",
+                "colorFilter", "liquidGlass", "locationSet", "locationClear",
+            ],
+            "SimulatorOrientation": ["portrait", "landscapeRight", "portraitUpsideDown", "landscapeLeft"],
+            "SimulatorRotateDirection": ["left", "right"],
+            "BootedSimulatorReason": ["live", "test", "agent", "held", "kept", "idle", "outside", "unknown"],
+            "SimulatorBootState": ["Shutdown", "Booting", "Booted", "Shutting Down", "unknown"],
+            "SimulatorTouch.Phase": ["down", "move", "up"],
+            "SimulatorButton": ["home", "lock", "volumeUp", "volumeDown"],
+            "SimulatorAppAction": ["launch", "terminate", "openURL"],
+            "SimulatorFrameScreen": ["main", "cover", "inner"],
+            "SimulatorWorkerStatus": ["running", "restarting", "fused", "stopped"],
+            "BrowserMenuKind": ["context", "select"],
+            "BrowserFileMode": ["open", "multiple", "folder", "save"],
+            "BrowserMediaEndReason": ["detached", "unsubscribed", "tabGone", "hostUnavailable", "stalled", "stopped"],
+            "PanelRefreshMode": ["backoff", "always", "paused"],
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {
@@ -2184,6 +2203,7 @@ extension WireSurfaceTests {
             "BrowserMenuKind": BrowserMenuKind.allCases.map(\.rawValue),
             "BrowserFileMode": BrowserFileMode.allCases.map(\.rawValue),
             "BrowserMediaEndReason": BrowserMediaEndReason.allCases.map(\.rawValue),
+            "PanelRefreshMode": PanelRefreshMode.allCases.map(\.rawValue),
         ]
         #expect(Self.simulatorRawValueSurfaces[ProtocolVersion.current] == current)
     }

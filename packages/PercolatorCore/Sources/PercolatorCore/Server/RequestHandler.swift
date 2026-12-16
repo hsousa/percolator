@@ -335,7 +335,7 @@ public struct RequestHandler: RequestHandling {
                 return .session(try await manager.runSetup(target))
             case .sessionVisible(let params):
                 // Unknown ids are harmless (nothing refreshes for them); a remote peer needs no `sub`: it only orders git work.
-                if let connection { visibility?.set(params.sessionIDs, for: connection) }
+                if let connection { visibility?.set(params.sessionIDs, panelTabs: params.panelTabIDs ?? [], for: connection) }
                 return .accepted
             case .diffFile(let params):
                 guard let diffs else { return .failure(ProtocolError(code: .invalidRequest, message: "Diffs aren't available")) }

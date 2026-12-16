@@ -64,6 +64,17 @@ final class FakeWatching: FileWatching, Sendable {
         return callbacks.count
     }
 
+    /// Reports `path` only to the live watches of `root` whose `isRelevant` filter passes it. Returns how many it reached.
+    @discardableResult
+    func fire(path: String, in root: URL) -> Int {
+        let rootPath = root.standardizedFileURL.path
+        let callbacks = state.withLock { state in
+            state.callbacks.filter { id, _ in state.roots[id] == rootPath && (state.filters[id]?(path) ?? true) }.map(\.value)
+        }
+        for callback in callbacks { callback(FileEvents(paths: [path])) }
+        return callbacks.count
+    }
+
     /// Reports a change to every live watch, or (`root`) only to the watches of that folder.
     func fire(_ paths: [String] = [], rescan: Bool = false, in root: URL? = nil) {
         let path = root?.standardizedFileURL.path

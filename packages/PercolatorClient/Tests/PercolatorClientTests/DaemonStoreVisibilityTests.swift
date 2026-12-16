@@ -41,6 +41,24 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test func shownPanelTabsGoOutWithTheSessionsAndOnlyChangesFollow() async {
+        let link = ScriptedLink(welcome: Self.welcome())
+        let store = await connected(link)
+        let tab = PanelTabID(host: Self.main.id.host, local: "p")
+        store.setVisiblePanelTabs([tab])
+        await store.visibilitySettled()
+        let params = link.requests.compactMap { if case .sessionVisible(let params) = $0 { params } else { nil } }
+        #expect(params == [SessionVisibleParams(sessionIDs: [], panelTabIDs: [tab])])
+        #expect(store.visiblePanelTabs == [tab])
+        store.setVisiblePanelTabs([tab]) // unchanged: nothing sent
+        store.setVisibleSessions([Self.main.id])
+        store.setVisiblePanelTabs([])
+        await store.visibilitySettled()
+        let last = link.requests.compactMap { if case .sessionVisible(let params) = $0 { params } else { nil } }.last
+        #expect(last == SessionVisibleParams(sessionIDs: [Self.main.id]))
+        await store.stop()
+    }
+
     /// No report means nothing shown: a fresh link with nothing shown sends nothing.
     @Test func nothingShownSendsNothingOnAFreshLink() async {
         let link = ScriptedLink(welcome: Self.welcome())

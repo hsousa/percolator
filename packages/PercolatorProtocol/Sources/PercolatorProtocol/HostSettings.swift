@@ -104,6 +104,10 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `host.keepAwake` as resolved (default on): the Mac doesn't idle-sleep while an agent works
     /// (#714). Nil from an older daemon or when malformed. Added in 200.
     public var keepAwake: Bool?
+    /// The global config's `panels.refresh`: each panel's refresh override by panel name (#1418, ADR 0050), only the set
+    /// ones; a panel without one follows its manifest's `refresh.hidden`. Nil from an older daemon or when none is set;
+    /// lossy (an unknown mode drops its entry). Added in 204.
+    public var panelRefresh: [String: PanelRefreshMode]?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -114,7 +118,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         name: String? = nil, xcslotSimIsolation: Bool? = nil, xcslotSimIdleShutdownMinutes: Int? = nil,
         pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil,
         xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil,
-        simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil
+        simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
+        panelRefresh: [String: PanelRefreshMode]? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -140,12 +145,13 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.xcslotSimBootCapAuto = xcslotSimBootCapAuto
         self.simulatorServices = simulatorServices
         self.keepAwake = keepAwake
+        self.panelRefresh = panelRefresh
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
-        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake
+        case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
     }
 
     public init(from decoder: any Decoder) throws {
@@ -174,6 +180,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         xcslotSimBootCapAuto = (try? container.decodeIfPresent(Int.self, forKey: .xcslotSimBootCapAuto)) ?? nil
         simulatorServices = (try? container.decodeIfPresent([SimulatorServicesState.Service].self, forKey: .simulatorServices)) ?? nil
         keepAwake = (try? container.decodeIfPresent(Bool.self, forKey: .keepAwake)) ?? nil
+        let refresh = (try? container.decodeIfPresent([String: LossyRefreshMode].self, forKey: .panelRefresh)) ?? nil
+        panelRefresh = refresh.map { $0.compactMapValues(\.mode) }
+    }
+
+    /// A `panelRefresh` value that may be a mode this build doesn't know (nil then).
+    private struct LossyRefreshMode: Decodable {
+        var mode: PanelRefreshMode?
+        init(from decoder: any Decoder) throws { mode = try? decoder.singleValueContainer().decode(PanelRefreshMode.self) }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -202,6 +216,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(xcslotSimBootCapAuto, forKey: .xcslotSimBootCapAuto)
         try container.encodeIfPresent(simulatorServices, forKey: .simulatorServices)
         try container.encodeIfPresent(keepAwake, forKey: .keepAwake)
+        try container.encodeIfPresent(panelRefresh, forKey: .panelRefresh)
     }
 }
 
@@ -346,6 +361,15 @@ public enum HostSettingKey {
         return String(key.dropFirst(simulatorServicesPrefix.count))
     }
     private static let simulatorServicesPrefix = "simulators.services."
+    /// `panels.refresh.<name>` (#1418, ADR 0050): the string `backoff`, `always` or `paused` (`PanelRefreshMode`), or unset
+    /// (the panel's manifest decides), for a valid panel name (the daemon checks). Added in 204.
+    public static func panelRefresh(_ panel: String) -> String { "\(panelRefreshPrefix)\(panel)" }
+    /// The panel a `panels.refresh.<name>` key names (unvalidated), else nil.
+    public static func panelRefresh(fromKey key: String) -> String? {
+        guard key.hasPrefix(panelRefreshPrefix), key.count > panelRefreshPrefix.count else { return nil }
+        return String(key.dropFirst(panelRefreshPrefix.count))
+    }
+    private static let panelRefreshPrefix = "panels.refresh."
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.

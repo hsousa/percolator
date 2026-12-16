@@ -126,7 +126,7 @@ actor HostSettingsService {
             xcslotSimBootCap: config.xcslot.simBootCap,
             xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory),
             simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
-            keepAwake: config.keepAwake
+            keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh
         )
     }
 
@@ -332,6 +332,19 @@ actor HostSettingsService {
             switch params.value {
             case .bool(let keep): return .config(["simulators", "services", id], .bool(keep))
             case .unset: return .config(["simulators", "services", id], nil)
+            default: throw invalid("\(key) doesn't take \(describe(params.value))")
+            }
+        }
+        if let panel = HostSettingKey.panelRefresh(fromKey: key) {
+            // #1418: the global `panels.refresh`; unset = the panel's manifest decides.
+            guard (try? PanelTabs.validate(name: panel)) != nil else { throw invalid("\(panel) isn't a panel name") }
+            switch params.value {
+            case .string(let text):
+                guard let mode = PanelRefreshMode(rawValue: text) else {
+                    throw invalid("\(key) is \(PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")) or unset")
+                }
+                return .config(["panels", "refresh", panel], .string(mode.rawValue))
+            case .unset: return .config(["panels", "refresh", panel], nil)
             default: throw invalid("\(key) doesn't take \(describe(params.value))")
             }
         }

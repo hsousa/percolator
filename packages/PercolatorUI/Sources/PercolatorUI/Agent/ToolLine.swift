@@ -3,13 +3,12 @@ import SwiftUI
 
 /// A tool call as a one-liner (icon, monospaced summary, trailing result) that expands to its body.
 public struct ToolLine: View {
-    /// The icon column's width, and the line's height.
-    nonisolated static let tileSize = 20.0
     let tool: ToolRow
     /// Used where no `TranscriptRowState` is in the environment.
     @State private var localExpanded: Bool
     @Environment(\.transcriptRowState) private var rowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.transcriptStyle) private var style
 
     public init(tool: ToolRow) {
         self.tool = tool
@@ -72,19 +71,23 @@ public struct ToolLine: View {
             .foregroundStyle(job.isWaiting ? AnyShapeStyle(Color.statusWaitingText) : AnyShapeStyle(.secondary))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, Self.tileSize + Spacing.m)
+            .padding(.leading, style.line.markSlot + style.line.gap)
             .padding(.top, ToolJobMetrics.gap - Spacing.s)
             .accessibilityIdentifier("tool-job-\(tool.id)")
     }
 
     private func header(_ summary: ToolSummary, chevron: Bool) -> some View {
-        HStack(spacing: Spacing.m) {
+        LineStack {
             RowIcon(symbol: summary.symbol)
-            Self.title(summary).font(TranscriptType.prose.monospaced()).lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: Spacing.m)
-            trailing(summary)
-            if chevron {
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0))
+        } content: {
+            HStack(spacing: Spacing.m) {
+                Self.title(summary).font(TranscriptType.prose.monospaced()).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: Spacing.m)
+                trailing(summary)
+                if chevron {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
             }
         }
         .contentShape(.rect)

@@ -409,7 +409,7 @@ import Testing
         cell.now = { start.addingTimeInterval(75) }
         cell.show(layout)
         let bubbles = try #require(cell.bubbleMark)
-        #expect(!bubbles.isHidden && bubbles.frame.width == TurnActivityMetrics.markSize(bodySize: TranscriptType.designBodySize))
+        #expect(!bubbles.isHidden && bubbles.frame.width == LineGeometry(context: Self.context).glyph)
         #expect(bubbles.mark.isAnimating)
         #expect(bubbles.hitTest(NSPoint(x: 2, y: 2)) == nil, "clicks belong to the row")
         #expect(cell.spinner == nil)

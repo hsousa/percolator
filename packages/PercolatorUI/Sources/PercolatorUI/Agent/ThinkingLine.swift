@@ -13,6 +13,7 @@ public struct ThinkingLine: View {
     @State private var localExpanded = false
     @Environment(\.transcriptRowState) private var rowState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.transcriptStyle) private var style
 
     public init(text: String, isStreaming: Bool, id: String = "", showsTile: Bool = true) {
         self.text = text
@@ -41,8 +42,9 @@ public struct ThinkingLine: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: Spacing.m) {
-            if showsTile { RowIcon(symbol: "brain") }
+        if showsTile {
+            LineStack(alignment: .top) { RowIcon(symbol: "brain") } content: { thought }
+        } else {
             thought
         }
     }
@@ -72,7 +74,7 @@ public struct ThinkingLine: View {
                     .overlay(alignment: .leading) {
                         // With a tile the bar hangs under its middle, left of the words.
                         Rectangle().fill(.quaternary).frame(width: 2)
-                            .offset(x: showsTile ? -(Spacing.m + ToolLine.tileSize / 2 + 1) : 0)
+                            .offset(x: showsTile ? -(style.line.gap + style.line.markSlot / 2 + 1) : 0)
                     }
                     .transition(.opacity)
             }

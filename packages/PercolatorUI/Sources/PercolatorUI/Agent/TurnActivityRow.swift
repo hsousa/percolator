@@ -6,8 +6,7 @@ import SwiftUI
 struct TurnActivityRow: View {
     let activity: TurnActivity
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The bubbles follow the text size (`TurnActivityMetrics.markSize` at the default body size, scaled with it).
-    @ScaledMetric(relativeTo: .body) private var markSize = TurnActivityMetrics.markSize(bodySize: TranscriptType.defaultBodySize)
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         if activity.status == .compacting {
@@ -62,11 +61,10 @@ struct TurnActivityRow: View {
     /// The drawn row's twin (#654, `StatusRowLayout.activity`): the bubbles, the turn's word in the brand colour at body
     /// size and its time at the trailing edge; a new word crossfades in each `TurnActivityWords.period`. No start: the first word, still.
     private var line: some View {
-        HStack(spacing: Spacing.m) {
-            BubbleMarkView(color: .brand)
-                .frame(width: markSize, height: markSize)
-                .frame(width: ToolLine.tileSize)
-                .accessibilityHidden(true)
+        LineStack {
+            // The tool mark's glyph square (#1440), in the same slot.
+            LineGlyph { BubbleMarkView(color: .brand) }
+        } content: {
             if let start = activity.startedAt {
                 // Once a second, from the turn's start so the seconds change on the second.
                 TimelineView(.periodic(from: start, by: 1)) { context in
@@ -77,7 +75,7 @@ struct TurnActivityRow: View {
             }
         }
         .font(TranscriptType.prose)
-        .frame(maxWidth: .infinity, minHeight: ToolLine.tileSize, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: style.line.markSlot, alignment: .leading)
         // Plain words: a pun or a time that changes would make VoiceOver repeat the row.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: TurnActivityRules.text(.working)))

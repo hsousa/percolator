@@ -51,6 +51,9 @@ A one-line row: tool line, activity mark, task row, compact notice.
   iPhone) centres in the slot; a spinner draws at glyph size.
 - States: idle, running (spinner), done, failed (`statusError` glyph), waiting (`statusWaiting` glyph).
 - One slot for every line, task row and activity mark, so marks line up down the transcript and inside cards.
+- Built by `LineGeometry` (drawn: `mark`, `glyphRect`, `textX`, `textTop`) and its SwiftUI twin `LineStack` + `RowIcon` /
+  `LineGlyph`. Lines: tool, tool group (its live entry and job lines hang at `textX`), subagent header, activity (the
+  bubbles are the glyph square), thinking (its bar under the slot's middle), notice, exit, turn footer mark.
 
 ### Card
 

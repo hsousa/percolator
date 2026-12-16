@@ -5,7 +5,8 @@ import PercolatorProtocol
 
 /// The transcript's one-line status rows as layouts (ADR 0014): a turn's footer (`TurnFooter`), an exit (`ExitRow`), a
 /// provider notice (`AgentNoticeRow`) and the live activity line (`TurnActivityRow`). A glyph is a tinted symbol slot;
-/// Retry, the bubbles and the ticking word and time are the cell's own, in slots laid out here.
+/// Retry, the bubbles and the ticking word and time are the cell's own, in slots laid out here. Each is a line
+/// (`LineGeometry`): its mark in the slot, its text at `textX`.
 enum StatusRowLayout {
     /// A symbol's slot is this many times its point size wide (SF Symbols run about 1.1-1.25 times).
     static let symbolWidthRatio = 1.25
@@ -14,20 +15,6 @@ enum StatusRowLayout {
     static let retryHeight = 22.0
     /// The activity time's widest common text (`TurnActivityRules.elapsed`), reserved so the words truncate before it.
     static let elapsedSample = "00m 00s"
-
-    // MARK: Icon
-
-    /// A row's icon, unframed, centred in the icon column on a line `midY` down: every row with an icon uses it, so
-    /// icons and text line up down the transcript (text at `tileTextX`). Work reads in `.secondary`; a status in a
-    /// solid circle of its colour.
-    static func icon(_ symbol: String, tint: SymbolSlot.Tint = .secondary, midY: Double,
-                     context: TranscriptLayoutContext) -> PieceLayout.Decoration {
-        let rect = CGRect(x: 0, y: midY - ToolLine.tileSize / 2, width: ToolLine.tileSize, height: ToolLine.tileSize)
-        return .symbol(SymbolSlot(name: symbol, rect: rect, tint: tint,
-                                  pointSize: TranscriptType.size(.body, bodySize: context.bodySize)))
-    }
-
-    static var tileTextX: Double { ToolLine.tileSize + Double(Spacing.m) }
 
     // MARK: Turn footer
 
@@ -66,16 +53,17 @@ enum StatusRowLayout {
     /// Wrapped text, behind an icon centred on its first line when it has a symbol.
     private static func line(id: String, version: Int, context: TranscriptLayoutContext, symbol: (String, SymbolSlot.Tint)?,
                              text string: NSAttributedString, region: (id: String?, label: String)) -> RowLayout {
-        let x = symbol == nil ? 0 : tileTextX
+        let geometry = LineGeometry(context: context)
+        let x = symbol == nil ? 0 : geometry.textX
         let text = TextLayout(string, x: 0, width: max(context.width - x, 1), lineSpacing: 0)
         let lineHeight = text.lines.first.map { $0.bottom - $0.top } ?? text.height
-        let textY = symbol == nil ? 0 : max((ToolLine.tileSize - lineHeight) / 2, 0)
+        let textY = symbol == nil ? 0 : geometry.textTop(lineHeight: lineHeight)
         var height = textY + text.height
         var decorations: [PieceLayout.Decoration] = []
         if let symbol {
             let midY = textY + lineHeight / 2
-            decorations = [icon(symbol.0, tint: symbol.1, midY: midY, context: context)]
-            height = max(height, midY + ToolLine.tileSize / 2)
+            decorations = [geometry.mark(symbol.0, tint: symbol.1, midY: midY)]
+            height = max(height, midY + geometry.slot / 2)
         }
         let piece = PieceLayout(texts: [.init(layout: text, origin: CGPoint(x: x, y: textY), role: .body)], quoteBar: nil,
                                 height: height, decorations: decorations)
@@ -99,12 +87,13 @@ enum StatusRowLayout {
                                                          font: TranscriptFonts.system(size: glyphSize)),
                                     x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
         let retryWidth = (retryTitle.lines.first?.width ?? 0) + retryBezelWidth
-        let textX = tileTextX
+        let geometry = LineGeometry(context: context)
+        let textX = geometry.textX
         let columnWidth = max(context.width - textX - 2 * Double(Spacing.m) - retryWidth, 1)
         let titleText = TextLayout(TranscriptText.plain(title, font: titleFont), x: 0, width: columnWidth, lineSpacing: 0)
         let titleLine = titleText.lines.first.map { $0.bottom - $0.top } ?? glyphSize
         // Retry and the tile, centred on the title's first line, may reach above it: the content moves down by that much.
-        let shift = max((max(retryHeight, ToolLine.tileSize) - titleLine) / 2, 0)
+        let shift = max((max(retryHeight, geometry.slot) - titleLine) / 2, 0)
         var texts: [PieceLayout.PlacedText] = [.init(layout: titleText, origin: CGPoint(x: textX, y: shift), role: .body)]
         var bottom = shift + titleText.height
         var label = title
@@ -120,7 +109,7 @@ enum StatusRowLayout {
         let retry = CGRect(x: context.width - retryWidth, y: shift + titleLine / 2 - retryHeight / 2, width: retryWidth,
                            height: retryHeight)
         let height = max(bottom, retry.maxY)
-        let glyph = icon("exclamationmark.circle.fill", tint: .error, midY: shift + titleLine / 2, context: context)
+        let glyph = geometry.mark("exclamationmark.circle.fill", tint: .error, midY: shift + titleLine / 2)
         let piece = PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: [glyph, .retry(retry)])
         return RowLayout(id: id, version: version, context: context,
                          pieces: [.init(layout: piece, origin: CGPoint(x: 0, y: 0), quoteBarAbove: 0)],
@@ -131,29 +120,27 @@ enum StatusRowLayout {
 
     // MARK: Activity
 
-    /// The activity line's metrics, shared with the live slot (`ToolLayout.liveSlot`): as tall as a tool header, the
-    /// bubbles centred in the tool rows' tile column, the text where their titles start.
+    /// The activity line's metrics, shared with the live slot (`ToolLayout.liveSlot`): a line (`LineGeometry`) as tall
+    /// as a tool header, the bubbles the tool mark's glyph square, the text where tool titles start.
     struct ActivityLine {
-        let mark: Double
+        let geometry: LineGeometry
         let height: Double
         let baseline: Double
 
-        var bubbles: CGRect {
-            CGRect(x: (ToolLine.tileSize - mark) / 2, y: (height - mark) / 2, width: mark, height: mark)
-        }
+        var bubbles: CGRect { geometry.glyphRect(midY: height / 2) }
 
-        var textX: Double { ToolLine.tileSize + Double(Spacing.m) }
+        var textX: Double { geometry.textX }
     }
 
     static func activityLine(context: TranscriptLayoutContext) -> ActivityLine {
         let size = context.bodySize
-        let mark = TurnActivityMetrics.markSize(bodySize: size)
+        let geometry = LineGeometry(context: context)
         let probe = TextLayout(TranscriptText.plain(TurnActivityWords.all[0], font: TranscriptFonts.system(size: size)), x: 0,
                                width: .greatestFiniteMagnitude, lineSpacing: 0)
         let line = probe.lines.first
-        let height = max(line.map { $0.bottom - $0.top } ?? size, ToolLine.tileSize)
+        let height = max(line.map { $0.bottom - $0.top } ?? size, geometry.slot)
         let baseline = (height - (line.map { $0.bottom - $0.top } ?? 0)) / 2 + (line.map { $0.origin.y - $0.top } ?? size)
-        return ActivityLine(mark: mark, height: height, baseline: baseline)
+        return ActivityLine(geometry: geometry, height: height, baseline: baseline)
     }
 
     /// The live line while the agent works (#654): the rising bubbles, then a word (body size, the brand colour) and,

@@ -42,23 +42,27 @@ struct SubagentBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Button { toggle() } label: {
-                HStack(spacing: Spacing.m) {
+                LineStack {
                     RowIcon(symbol: "diamond")
-                    Text("Subagent", bundle: .module).font(TranscriptType.prose).fontWeight(.medium)
-                    Text(verbatim: SubagentSummary.text(for: tool)).font(TranscriptType.prose).monospacedDigit().foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: Spacing.m)
-                    if tool.isRunning {
-                        if let label = ToolActivityText.label(tool.activity) {
-                            Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
-                                .lineLimit(1)
+                } content: {
+                    HStack(spacing: Spacing.m) {
+                        Text("Subagent", bundle: .module).font(TranscriptType.prose).fontWeight(.medium)
+                        Text(verbatim: SubagentSummary.text(for: tool)).font(TranscriptType.prose).monospacedDigit()
+                            .foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: Spacing.m)
+                        if tool.isRunning {
+                            if let label = ToolActivityText.label(tool.activity) {
+                                Text(verbatim: label).font(TranscriptType.metadata).monospacedDigit().foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            ProgressView().controlSize(.small)
+                        } else if tool.isFailed {
+                            Image(systemName: "exclamationmark.triangle.fill").font(TranscriptType.metadata)
+                                .foregroundStyle(.statusError).accessibilityLabel(Text("failed", bundle: .module))
                         }
-                        ProgressView().controlSize(.small)
-                    } else if tool.isFailed {
-                        Image(systemName: "exclamationmark.triangle.fill").font(TranscriptType.metadata).foregroundStyle(.statusError)
-                            .accessibilityLabel(Text("failed", bundle: .module))
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
                     }
-                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .contentShape(.rect)
             }

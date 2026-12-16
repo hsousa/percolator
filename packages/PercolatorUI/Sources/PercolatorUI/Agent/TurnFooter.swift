@@ -100,29 +100,19 @@ struct TurnFooter: View {
         let mark = TurnFooterText.mark(for: result)
         let text = Text(verbatim: TurnFooterText.text(for: result, showsCost: ProviderInfo.showsCost(provider), at: at))
             .monospacedDigit()
-        HStack(spacing: Spacing.m) {
+        Group {
             if let mark {
                 let style = mark.isError ? AnyShapeStyle(Color.statusError) : AnyShapeStyle(.secondary)
-                RowIcon(symbol: mark.symbol, style: style)
-                text.font(TranscriptType.prose).foregroundStyle(style)
+                LineStack {
+                    RowIcon(symbol: mark.symbol, style: style)
+                } content: {
+                    text.font(TranscriptType.prose).foregroundStyle(style)
+                }
             } else {
                 text.font(TranscriptType.metadata).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A row's unframed icon in the icon column (`StatusRowLayout.icon`'s twin).
-struct RowIcon: View {
-    let symbol: String
-    var style = AnyShapeStyle(.secondary)
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.body).foregroundStyle(style)
-            .frame(width: ToolLine.tileSize, height: ToolLine.tileSize)
-            .accessibilityHidden(true)
     }
 }
 
@@ -146,16 +136,20 @@ struct ExitRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: Spacing.m) {
+        LineStack(alignment: .top) {
             RowIcon(symbol: "exclamationmark.circle.fill", style: AnyShapeStyle(Color.statusError))
-            VStack(alignment: .leading, spacing: Spacing.xs) {
-                Text(verbatim: title).font(TranscriptType.prose)
-                if let message, !message.isEmpty {
-                    Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(ExitRowText.messageLineLimit)
+        } content: {
+            HStack(alignment: .top, spacing: Spacing.m) {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text(verbatim: title).font(TranscriptType.prose)
+                    if let message, !message.isEmpty {
+                        Text(verbatim: message).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(ExitRowText.messageLineLimit)
+                    }
                 }
+                Spacer()
+                if let retry { Button(action: retry) { Text("Retry", bundle: .module) }.accessibilityIdentifier("agent-retry") }
             }
-            Spacer()
-            if let retry { Button(action: retry) { Text("Retry", bundle: .module) }.accessibilityIdentifier("agent-retry") }
         }
     }
 }

@@ -102,9 +102,9 @@ import AppKit
         #expect(Double(body.origin.y) == Self.bottom(label) + Double(Spacing.s))
         let thought = try #require(body.layout.texts.first)
         #expect(thought.layout.string.string == "I should read the file first.\n\nThen edit it.")
-        #expect(Double(thought.origin.x) == StatusRowLayout.tileTextX, "the thought sits under its label, every line")
+        #expect(Double(thought.origin.x) == LineGeometry(context: Self.context).textX, "the thought sits under its label, every line")
         #expect(thought.layout.lines.allSatisfy { $0.origin.x == 0 })
-        #expect(body.layout.decorations == [.thoughtBar(CGRect(x: (ToolLine.tileSize - 2) / 2, y: 0, width: 2,
+        #expect(body.layout.decorations == [.thoughtBar(CGRect(x: (LineGeometry(context: Self.context).slot - 2) / 2, y: 0, width: 2,
                                                               height: body.layout.height))])
         #expect(row.height == Self.bottom(body))
         #expect(row.height(expanded: true) == row.height)
@@ -113,7 +113,7 @@ import AppKit
         let chevron = try #require(label.layout.decorations.compactMap { if case .chevron(let rect) = $0 { rect } else { nil } }.first)
         #expect(toggle.contains(CGPoint(x: 1, y: Double(label.origin.y) + 1)))
         #expect(toggle.contains(CGPoint(x: Double(chevron.midX), y: Double(label.origin.y) + Double(chevron.midY))))
-        #expect(Double(chevron.minX) == StatusRowLayout.tileTextX + labelText.layout.lines[0].width + Double(Spacing.s))
+        #expect(Double(chevron.minX) == LineGeometry(context: Self.context).textX + labelText.layout.lines[0].width + Double(Spacing.s))
         #expect(!toggle.contains(CGPoint(x: 1, y: Double(body.origin.y) + 1)), "the thought itself selects, it doesn't toggle")
     }
 
@@ -126,7 +126,7 @@ import AppKit
         try #require(thought.lines.count > 1)
         // Inked width: a wrapped line's trailing space hangs past the edge, as it does in any text view.
         let widest = thought.lines.map { $0.width - CTLineGetTrailingWhitespaceWidth($0.line) }.max() ?? 0
-        #expect(widest <= 1000 - StatusRowLayout.tileTextX + 0.5)
+        #expect(widest <= 1000 - LineGeometry(context: Self.context).textX + 0.5)
         #expect(widest > TranscriptType.proseWidth(bodySize: TranscriptType.designBodySize), "not capped at the prose width")
     }
 

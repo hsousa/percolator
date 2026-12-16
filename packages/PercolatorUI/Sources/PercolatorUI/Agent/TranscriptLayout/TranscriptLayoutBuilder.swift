@@ -268,14 +268,14 @@ enum ThinkingLayout {
     static func make(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let labelSize = TranscriptType.thinkingLabelSize(bodySize: context.bodySize)
         let labelFont = TranscriptFonts.system(size: labelSize)
-        // A top-level thought's tile, centred on its first line; `x` is where its words start.
-        let x = context.nested ? 0 : StatusRowLayout.tileTextX
+        // A top-level thought is a line (`LineGeometry`): its mark centred on its first line; `x` is where its words start.
+        let geometry = LineGeometry(context: context)
+        let x = context.nested ? 0 : geometry.textX
         func lead(_ text: TextLayout) -> (y: Double, height: Double, tile: [PieceLayout.Decoration]) {
             guard !context.nested else { return (0, text.height, []) }
             let line = text.lines.first.map { $0.bottom - $0.top } ?? text.height
-            let y = max((ToolLine.tileSize - line) / 2, 0)
-            return (y, max(y + text.height, ToolLine.tileSize),
-                    [StatusRowLayout.icon("brain", midY: y + line / 2, context: context)])
+            let y = geometry.textTop(lineHeight: line)
+            return (y, max(y + text.height, geometry.slot), [geometry.mark("brain", midY: y + line / 2)])
         }
         // A brief thought (#1291: headlines, Claude's summaries once ended) is its words in the label's place, no toggle.
         if ThoughtText.showsWords(text, isStreaming: isStreaming) {
@@ -312,7 +312,7 @@ enum ThinkingLayout {
                                      quoteBar: nil, height: placed.height, decorations: placed.tile + [.chevron(chevron)])
         // The expanded thought hangs under its words, its bar under the middle of the tile.
         let indent = context.nested ? Double(Spacing.l) : x
-        let barX = context.nested ? 0 : (ToolLine.tileSize - barWidth) / 2
+        let barX = context.nested ? 0 : (geometry.slot - barWidth) / 2
         let styled = ThoughtText.styled(text)
         let thought = TextLayout(thoughtString(styled, size: TranscriptType.thinkingSize(bodySize: context.bodySize)), x: 0,
                                  width: context.width - indent, lineSpacing: TranscriptType.thinkingLineSpacing)

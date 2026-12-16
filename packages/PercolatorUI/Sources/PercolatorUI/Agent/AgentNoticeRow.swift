@@ -30,8 +30,9 @@ struct AgentNoticeRow: View {
     let notice: AgentNotice
 
     var body: some View {
-        HStack(alignment: .top, spacing: Spacing.m) {
+        LineStack(alignment: .top) {
             RowIcon(symbol: AgentNoticeStyle.symbol(for: notice.level), style: glyphStyle)
+        } content: {
             Text(verbatim: notice.text)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

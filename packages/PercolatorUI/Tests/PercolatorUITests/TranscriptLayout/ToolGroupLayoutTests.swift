@@ -72,7 +72,7 @@ import Testing
         let long = String(repeating: "word ", count: 80)
         let row = Self.layout([Self.call("a", description: long), Self.call("b")])
         let a = try Rows.fold(row, "a")
-        #expect(a.toggle.height < 2 * ToolLine.tileSize, "one line")
+        #expect(a.toggle.height < 2 * LineGeometry(context: Rows.context).slot, "one line")
         #expect(Rows.texts(row).contains("Ran ls b"))
     }
 

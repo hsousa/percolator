@@ -30,8 +30,6 @@ public struct TurnActivity: Equatable, Hashable, Sendable {
 
 /// The row's sizes: one line of body text, so its word changing never moves the transcript end.
 enum TurnActivityMetrics {
-    /// The bubbles' square beside body text of `bodySize`.
-    static func markSize(bodySize: Double) -> Double { bodySize - 1 }
     /// The compacting card's indeterminate bar (#910).
     static let barHeight = 4.0
 }

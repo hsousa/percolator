@@ -60,7 +60,7 @@ import UniformTypeIdentifiers
         let collapsed = row.height(["u": false])
         #expect(abs(collapsed - fold.toggle.height) < 0.001)
         #expect(fold.toggle == CGRect(x: 0, y: 0, width: Self.width, height: fold.toggle.height))
-        #expect(fold.toggle.height >= ToolLine.tileSize)
+        #expect(fold.toggle.height >= LineGeometry(context: Self.context).slot)
         let chevron = try #require(fold.chevron)
         #expect(abs(chevron.maxX - Self.width) < 0.5 && chevron.midY == fold.toggle.midY)
         #expect(Self.texts(row).prefix(2) == ["ls", "3 lines"])

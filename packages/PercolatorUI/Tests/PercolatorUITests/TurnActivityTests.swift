@@ -285,7 +285,7 @@ import Testing
         let slot = try #require(words)
         #expect(slot.fontSize == context.bodySize)
         #expect(slot.start == Self.started)
-        #expect(Double(mark.width) == TurnActivityMetrics.markSize(bodySize: context.bodySize))
+        #expect(Double(mark.width) == LineGeometry(context: context).glyph)
         #expect(slot.x > mark.maxX)
         #expect(row.regions.first?.text == "Working…")
         // One fixed height whatever the word, no vertical insets (#654, #1338).

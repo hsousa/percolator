@@ -112,7 +112,8 @@ enum ToolLayout {
         let headerBottom = header.height
         var bandStart = headerBottom
         if let running = ToolJobRules.liveMember(of: group) {
-            let live = Header.entry(running, context: context, indent: ToolLine.tileSize + Double(Spacing.m))
+            let textX = LineGeometry(context: context).textX
+            let live = Header.entry(running, context: context, indent: textX)
             let top = headerBottom + Double(Spacing.s)
             build.add(live.piece, at: CGPoint(x: 0, y: top))
             let rect = CGRect(x: 0, y: top, width: context.width, height: live.height)
@@ -120,7 +121,7 @@ enum ToolLayout {
             bandStart = rect.maxY
             // The member's job line (#1100) rides in the band under it.
             if let job = running.job {
-                bandStart = addJobLine(job, into: &build, top: bandStart, indent: ToolLine.tileSize + Double(Spacing.m),
+                bandStart = addJobLine(job, into: &build, top: bandStart, indent: textX,
                                        context: context, id: "tool-group-live-job-\(running.id)")
             }
             build.folds.append(Fold(key: key, expandsByDefault: false, start: headerBottom, end: bandStart, toggle: rect, inverted: true))
@@ -174,7 +175,7 @@ enum ToolLayout {
         var headerBottom = header.height
         // The session's slot job (#1100), under the title, outside the fold: shown open or closed.
         if let job = tool.job {
-            headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: entry ? 0 : ToolLine.tileSize + Double(Spacing.m),
+            headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: entry ? 0 : LineGeometry(context: context).textX,
                                       context: context, id: "tool-job-\(tool.id)")
         }
         build.y = headerBottom
@@ -328,22 +329,20 @@ enum ToolLayout {
         let chevron: CGRect
         let label: String
 
-        /// `ToolLine`'s: tile, title (verb medium primary, arguments secondary, truncated in the middle), trailing
+        /// `ToolLine`'s: a line (`LineGeometry`): mark, title (verb medium primary, arguments secondary, truncated in the middle), trailing
         /// (result, failed, or the running activity and a spinner), chevron; `Spacing.m` apart.
         static func tool(_ summary: ToolSummary, tool: ToolRow, context: TranscriptLayoutContext) -> Header {
             let body = context.bodySize
             let gap = Double(Spacing.m)
-            let tile = ToolLine.tileSize
+            let line = LineGeometry(context: context)
             var spoken = summary.title
             let trailing = Self.trailing(summary, tool: tool, context: context, spoken: &spoken)
-            let titleX = tile + gap
+            let titleX = line.textX
             let titleWidth = max(trailing.left - gap - titleX, 1)
             let title = TextLayout(titleString(summary, size: body), x: 0, width: titleWidth, lineSpacing: 0, maxLines: 1,
                                    truncation: .middle)
-            let height = max(tile, title.height, trailing.height)
-            var decorations: [PieceLayout.Decoration] = [
-                StatusRowLayout.icon(summary.symbol, midY: height / 2, context: context),
-            ]
+            let height = max(line.slot, title.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [line.mark(summary.symbol, midY: height / 2)]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
                                                          role: .body)]
             trailing.place(height: height, texts: &texts, decorations: &decorations)
@@ -399,7 +398,7 @@ enum ToolLayout {
             let body = context.bodySize
             let meta = TranscriptType.size(.metadata, bodySize: context.bodySize)
             let gap = Double(Spacing.m)
-            let tile = ToolLine.tileSize
+            let line = LineGeometry(context: context)
             var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
             let summary = ToolGroupText.title(group)
             var spoken = summary
@@ -415,13 +414,11 @@ enum ToolLayout {
                 trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: Double(Spacing.xs))
                 spoken += ", " + text
             }
-            let titleX = tile + gap
+            let titleX = line.textX
             let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: body)), x: 0,
                                    width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
-            let height = max(tile, title.height, trailing.height)
-            var decorations: [PieceLayout.Decoration] = [
-                StatusRowLayout.icon("square.stack", midY: height / 2, context: context),
-            ]
+            let height = max(line.slot, title.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [line.mark("square.stack", midY: height / 2)]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),
                                                          role: .body)]
             trailing.place(height: height, texts: &texts, decorations: &decorations)
@@ -472,19 +469,17 @@ enum ToolLayout {
                 trailing.symbol("exclamationmark.triangle.fill", size: meta, tint: .error, spacing: 0)
                 spoken += ", " + String(localized: "failed", bundle: .module)
             }
-            let tile = ToolLine.tileSize
+            let line = LineGeometry(context: context)
             let nameText = TextLayout(TranscriptText.plain(name, font: TranscriptFonts.weighted(size: body, weight: 0.23)),
                                       x: 0, width: .greatestFiniteMagnitude, lineSpacing: 0)
-            let nameX = tile + gap
+            let nameX = line.textX
             let summaryX = nameX + (nameText.lines.first?.width ?? 0) + gap
             let summaryText = TextLayout(
                 TranscriptText.plain(summary, font: TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: body)),
                                      role: .secondary),
                 x: 0, width: max(trailing.left - gap - summaryX, 1), lineSpacing: 0, maxLines: 1)
-            let height = max(tile, nameText.height, summaryText.height, trailing.height)
-            var decorations: [PieceLayout.Decoration] = [
-                StatusRowLayout.icon("diamond", midY: height / 2, context: context),
-            ]
+            let height = max(line.slot, nameText.height, summaryText.height, trailing.height)
+            var decorations: [PieceLayout.Decoration] = [line.mark("diamond", midY: height / 2)]
             var texts: [PieceLayout.PlacedText] = [
                 .init(layout: nameText, origin: CGPoint(x: nameX, y: (height - nameText.height) / 2), role: .body),
                 .init(layout: summaryText, origin: CGPoint(x: summaryX, y: (height - summaryText.height) / 2), role: .body),

@@ -41,10 +41,10 @@ public struct CommandShortcut: Hashable, Sendable {
 /// When a command's shortcut is live: ⌘T is New Terminal, or New Browser Tab while a browser tab has focus; ⌘L is Open
 /// Location in a browser tab, Go to Line in a text preview (#1171).
 public enum ShortcutScope: Hashable, Sendable {
-    case always, browserFocused, notBrowserFocused, agentFocused, editorFocused
+    case always, browserFocused, notBrowserFocused, agentFocused, editorFocused, panelSearchFocused
 
     /// What can have focus in a window: one at a time.
-    private enum Focus: CaseIterable { case browser, agent, editor, other }
+    private enum Focus: CaseIterable { case browser, agent, editor, panelSearch, other }
 
     public func applies(in context: CommandContext) -> Bool {
         switch self {
@@ -53,6 +53,7 @@ public enum ShortcutScope: Hashable, Sendable {
         case .notBrowserFocused: !context.browserFocused
         case .agentFocused: context.agentFocused
         case .editorFocused: context.editorFocused
+        case .panelSearchFocused: context.panelSearchFocused
         }
     }
 
@@ -60,9 +61,10 @@ public enum ShortcutScope: Hashable, Sendable {
         switch self {
         case .always: Set(Focus.allCases)
         case .browserFocused: [.browser]
-        case .notBrowserFocused: [.agent, .editor, .other]
+        case .notBrowserFocused: [.agent, .editor, .panelSearch, .other]
         case .agentFocused: [.agent]
         case .editorFocused: [.editor]
+        case .panelSearchFocused: [.panelSearch]
         }
     }
 
@@ -81,6 +83,8 @@ public struct CommandContext: Hashable, Sendable {
     public var agentFocused: Bool
     /// A text preview's editor tab has focus (⌘L goes to a line, ⌘F is its find bar).
     public var editorFocused: Bool
+    /// A panel tab whose toolbar has a search field has focus (⌘F focuses that field, #1419).
+    public var panelSearchFocused = false
     /// A text preview tab has focus: whether it wraps its lines (View ▸ Wrap Lines, #1172); nil = none has.
     public var previewWraps: Bool?
     public var canOpenPageExternally: Bool
@@ -141,6 +145,8 @@ public struct CommandContext: Hashable, Sendable {
     func runSetup()
     /// Opens the palette scoped to the focused agent's transcript.
     func searchTranscript()
+    /// Focuses the focused panel tab's search field (#1419).
+    func searchPanel()
     /// Opens the palette on `:` for the focused text preview (#1171).
     func goToLine()
     /// Drives the focused text preview's find bar (#1171).

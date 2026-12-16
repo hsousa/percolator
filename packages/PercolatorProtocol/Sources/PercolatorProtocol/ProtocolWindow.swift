@@ -66,6 +66,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "panel.act", since: 202),
         ProtocolFeature(method: "panel.view", since: 202),
         ProtocolFeature(method: "panel.trust", since: 203),
+        ProtocolFeature(method: "panel.refresh", since: 205),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

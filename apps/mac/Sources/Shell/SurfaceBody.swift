@@ -57,9 +57,8 @@ struct SurfaceBody: View {
             SimulatorTab(tabID: id, session: session, scene: scene, host: host).id(id)
         case .preview(let id)?:
             PreviewTab(tabID: id, session: session, scene: scene, host: host).id(id)
-        case .panel?:
-            // #1416: the renderer is #1419; until then a panel tab reads like any tab this build can't draw.
-            unsupported("panel")
+        case .panel(let id)?:
+            PanelTabSurface(tabID: id, session: session, scene: scene, host: host).id(id)
         case .unknown(let kind, _, _)?:
             unsupported(kind)
         }

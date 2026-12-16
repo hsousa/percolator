@@ -107,6 +107,7 @@ import UIKit
     // Unsupported on iOS (`supported`): never called. Run Setup Again is the palette's "This Session" row there.
     func runSetup() {}
     func searchTranscript() {}
+    func searchPanel() {}
     func find(_ action: EditorFindAction) {}
     func toggleWrapLines() {}
     func openLocation() {}

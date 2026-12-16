@@ -129,6 +129,8 @@ enum RemoteNames {
             session.terminals[index].name = DeviceName.cleaned(session.terminals[index].name)
         }
         session.browserTabs = session.browserTabs?.map(clean)
+        // #1419: a panel tab's title and badge come from a remote panel program.
+        session.panelTabs = session.panelTabs?.map(clean)
         // #698: the agent's one-line report is shown in the sidebar tooltip.
         if var outcome = session.outcome {
             outcome.summary = DeviceName.cleaned(outcome.summary)
@@ -140,6 +142,16 @@ enum RemoteNames {
     static func clean(_ tab: BrowserTab) -> BrowserTab {
         var tab = tab
         tab.title = tab.title.map(DeviceName.cleaned)
+        return tab
+    }
+
+    static func clean(_ tab: PanelTab) -> PanelTab {
+        var tab = tab
+        tab.title = tab.title.map(DeviceName.cleaned)
+        if var badge = tab.badge {
+            badge.text = DeviceName.cleaned(badge.text)
+            tab.badge = badge
+        }
         return tab
     }
 

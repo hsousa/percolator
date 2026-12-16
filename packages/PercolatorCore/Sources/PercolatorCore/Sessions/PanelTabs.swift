@@ -60,6 +60,22 @@ enum PanelTabs {
         return (result, tabs[index])
     }
 
+    /// The session with tab `id`'s manifest title and symbol, and (when `setsBadge`) its tree's badge (#1419). Unknown tab
+    /// `notFound`.
+    static func setFacets(
+        of id: PanelTabID, in session: Session, title: String?, symbol: String?, badge: PanelBadge?, setsBadge: Bool
+    ) throws -> Session {
+        guard var tabs = session.panelTabs, let index = tabs.firstIndex(where: { $0.id == id }) else {
+            throw ProtocolError(code: .notFound, message: "No such panel \(id) in this session")
+        }
+        tabs[index].title = title
+        tabs[index].symbol = symbol
+        if setsBadge { tabs[index].badge = badge }
+        var result = session
+        result.panelTabs = tabs
+        return result
+    }
+
     /// The tabs left after `ops`: one a `closeTab` closed is removed unless the batch's resulting `layout` shows it again.
     /// Nil when none is left.
     static func removingClosed(by ops: [LayoutOp], from session: Session, layout: SessionLayout) -> [PanelTab]? {

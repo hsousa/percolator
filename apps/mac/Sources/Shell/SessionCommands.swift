@@ -17,6 +17,7 @@ struct SessionCommands: Commands {
                 if !app.options.isUITesting { NSWorkspace.shared.open(url) }
             }
             actions.previewTextOptions = app.previewTextOptions
+            actions.panelTabs = scope.panelTabs
             return actions
         }
     }

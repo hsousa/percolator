@@ -21,6 +21,7 @@ extension FilesSession: FollowingSession {}
 extension PortsSession: FollowingSession {}
 extension SimulatorSession: FollowingSession {}
 extension BrowserTabModel: FollowingSession {}
+extension PanelTabModel: FollowingSession {}
 
 /// One session object per key, shared by every view showing it (two windows on one session): a connection holds one stream
 /// per key, so separate objects would replace each other's subscription. Reference-counted: the first `acquire` starts the
@@ -206,6 +207,16 @@ extension RefCountedSessions where Key == AgentID, Session == AgentSession {
                 agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }),
                 checkLink: { await store.checkLink() })
         }
+    }
+}
+
+public typealias PanelTabModelRegistry = RefCountedSessions<PanelTabKey, PanelTabModel>
+
+extension RefCountedSessions where Key == PanelTabKey, Session == PanelTabModel {
+    /// One model per panel tab over `store` (#1419), holding its session's topic while it runs. A few stay warm: going back
+    /// to a panel tab keeps its selection, collapsed sections and tree without a loading state.
+    public convenience init(store: DaemonStore) {
+        self.init(warmCapacity: 4) { key in PanelTabModel(key: key, source: store, topic: SessionTopic(store, session: key.session)) }
     }
 }
 

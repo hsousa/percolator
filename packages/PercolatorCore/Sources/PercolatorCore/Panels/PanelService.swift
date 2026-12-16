@@ -251,13 +251,20 @@ actor PanelService {
         watch(roots: catalog.roots(checkout: checkout).map(\.0), for: target.tabID)
         guard let definition = lookup.0 else {
             setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
+            describe(target.tabID, folder: nil, problem: .notFound)
             return await finish(target.tabID, generation, failure: PanelRunFailure(message: "There's no panel named \(tab.panel) here"))
         }
         let manifest: PanelManifest
         switch definition.manifest {
-        case .success(let parsed): manifest = parsed
+        case .success(let parsed):
+            manifest = parsed
+            describe(target.tabID, folder: definition.folder.path, problem: nil)
+            await setFacets(target, manifest: parsed, badge: nil, setsBadge: false)
+            // `setFacets` suspends: a newer run may have started meanwhile.
+            guard isCurrent(target.tabID, generation) else { return }
         case .failure(let error):
             setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
+            describe(target.tabID, folder: definition.folder.path, problem: error.isNewerAPI ? .needsNewer : nil)
             return await finish(target.tabID, generation, failure: PanelRunFailure(message: error.message))
         }
         if definition.source == .project {
@@ -281,6 +288,8 @@ actor PanelService {
             guard isCurrent(target.tabID, generation) else { return }
             let at = now()
             await update(target.tabID) { $0.tree = tree; $0.error = nil; $0.updatedAt = at; $0.running = false }
+            guard isCurrent(target.tabID, generation) else { return }
+            await setFacets(target, manifest: manifest, badge: tree.badge, setsBadge: true)
         } catch is CancellationError {
             return
         } catch let failure as PanelRunFailure {
@@ -294,6 +303,19 @@ actor PanelService {
         guard isCurrent(tab, generation) else { return }
         let error = PanelRunError(message: failure.message, stderr: failure.stderr, exitCode: failure.exitCode, at: now())
         await update(tab) { $0.error = error; $0.running = false; $0.approval = nil }
+    }
+
+    /// The view's folder and problem as this run's lookup found them; published with the run's next update.
+    private func describe(_ tab: PanelTabID, folder: String?, problem: PanelProblem?) {
+        entries[tab]?.view.folder = folder
+        entries[tab]?.view.problem = problem
+    }
+
+    /// The tab's stored title, symbol and (when `setsBadge`) badge (#1419): a hidden tab draws them without its tree. A tab
+    /// or session gone meanwhile has nothing to name.
+    private func setFacets(_ target: PanelTabTarget, manifest: PanelManifest, badge: PanelBadge?, setsBadge: Bool) async {
+        try? await store.setPanelFacets(
+            of: target.tabID, in: target.sessionID, title: manifest.title, symbol: manifest.symbol, badge: badge, setsBadge: setsBadge)
     }
 
     private func isCurrent(_ tab: PanelTabID, _ generation: Int) -> Bool {

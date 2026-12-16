@@ -76,6 +76,18 @@ import Testing
         #expect(panel.symbol == "rectangle.stack")
         #expect(!panel.isExited)
         #expect(TabPresentation(surface: .panel(PanelTabID(host: Self.host, local: "gone")), session: session).title == "Panel")
+        #expect(panel.badge == nil)
+    }
+
+    /// #1419: once a run read the manifest, its title and symbol, and the tree's badge.
+    @Test func aPanelTabShowsItsManifestTitleSymbolAndBadge() {
+        var session = Self.session()
+        let id = PanelTabID(host: Self.host, local: "pn")
+        session.panelTabs = [PanelTab(id: id, panel: "pr-queue", title: "Pull requests", symbol: "arrow.triangle.pull", badge: PanelBadge(text: "4"))]
+        let panel = TabPresentation(surface: .panel(id), session: session)
+        #expect(panel.title == "Pull requests")
+        #expect(panel.symbol == "arrow.triangle.pull")
+        #expect(panel.badge == PanelBadge(text: "4"))
     }
 
     @Test func filesTabIsNamedFiles() {

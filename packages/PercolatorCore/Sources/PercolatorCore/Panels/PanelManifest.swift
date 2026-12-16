@@ -92,6 +92,11 @@ enum PanelManifestError: Error, Sendable, Equatable {
     /// The manifest asks for a view tree API this daemon doesn't know.
     case newerAPI(Int)
 
+    var isNewerAPI: Bool {
+        if case .newerAPI = self { return true }
+        return false
+    }
+
     var message: String {
         switch self {
         case .missing: "The panel's folder has no panel.json"

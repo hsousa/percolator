@@ -47,6 +47,12 @@ extension DaemonStore {
         try await sendAccepted(.panelTrust(PanelTrustParams(sessionID: session, panel: panel, hash: hash)), session: session)
     }
 
+    /// `panel.refresh` (#1419): rerun the tab now (the panel menu's Refresh, the error banner's Retry). Only ever from the
+    /// person's own click or tap.
+    public func refreshPanel(session: SessionID, tab: PanelTabID) async throws {
+        try await sendAccepted(.panelRefresh(PanelTabTarget(sessionID: session, tabID: tab)), session: session)
+    }
+
     private func sendAccepted(_ request: Request, session: SessionID) async throws {
         switch try await send(request, holdingTopicOf: session) {
         case .accepted: return

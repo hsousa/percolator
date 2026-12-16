@@ -952,6 +952,19 @@ public actor StateStore {
         return tab
     }
 
+    /// A panel run's facets of tab `id` (#1419): the manifest's title and symbol, and (when `setsBadge`) the tree's badge.
+    /// Published only when something changed. Unknown session or tab `notFound`; archived session `invalidRequest`.
+    public func setPanelFacets(
+        of id: PanelTabID, in sessionID: SessionID, title: String?, symbol: String?, badge: PanelBadge?, setsBadge: Bool
+    ) throws {
+        guard let current = sessionsByID[sessionID] else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
+        guard current.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(current.name) is archived") }
+        let updated = try PanelTabs.setFacets(of: id, in: current, title: title, symbol: symbol, badge: badge, setsBadge: setsBadge)
+        guard updated != current else { return }
+        try persist(updated, from: current)
+        publishUpsert(updated, cause: "setPanelFacets")
+    }
+
     /// The session's panel tab `tab`; `notFound` for an unknown session or tab.
     public func panelTab(_ tab: PanelTabID, in id: SessionID) throws -> PanelTab {
         guard let session = sessionsByID[id] else { throw ProtocolError(code: .notFound, message: "No such session \(id)") }

@@ -471,6 +471,8 @@ import PercolatorProtocol
                 input: .action(PanelVerb(verb: "session.create"), rows: nil))),
             // #1417: approving a project panel lets its program run: never a tool's to give.
             .panelTrust(PanelTrustParams(sessionID: rig.mine.id, panel: "prs", hash: "h")),
+            // #1419: a rerun is the person's menu item or Retry; the agent tools (#1426) check panels their own way.
+            .panelRefresh(PanelTabTarget(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"))),
             .accountList,
             .accountCreate(AccountCreateParams(label: "l")),
             .accountRename(AccountRenameParams(accountID: "a", label: "l")),
@@ -573,7 +575,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 202
+    static let kindCount = 203
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -774,6 +776,7 @@ import PercolatorProtocol
         case .panelAct: 199
         case .panelView: 200
         case .panelTrust: 201
+        case .panelRefresh: 202
         case .daemonCancelDrain: 138
         case .slotsFollow: 139
         case .slotsUnfollow: 140

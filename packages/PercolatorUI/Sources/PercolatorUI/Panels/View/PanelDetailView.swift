@@ -1,0 +1,142 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// A row's detail or a body detail: one of detail, form (#1420), empty, loading or error (spec "Detail").
+struct PanelDetailNode: View {
+    let node: PanelNode
+    let runner: PanelActionRunner
+
+    var body: some View {
+        switch node {
+        case .detail(let detail):
+            ScrollView {
+                PanelDetailContent(detail: detail, runner: runner, summary: false)
+                    .frame(maxWidth: ContentWidth.statePanel * 2, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityIdentifier(PanelIDs.detail)
+        case .form: PanelNotYetDrawn(kind: "form")
+        case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
+        case .list, .grid, .board, .unknown: PanelUnknownPlaceholder()
+        }
+    }
+}
+
+/// A centred spinner (a lazy detail being fetched).
+struct PanelLoadingContent: View {
+    var body: some View {
+        DelayedProgressView()
+            .emptyStateFill()
+            .accessibilityIdentifier(PanelIDs.loading)
+    }
+}
+
+/// A detail's content: title, subtitle, label/value fields, a plain paragraph (monospaced scrolls sideways on a fill),
+/// actions wrapping onto lines. `summary` (a list header): no paragraph.
+struct PanelDetailContent: View {
+    let detail: PanelDetail
+    let runner: PanelActionRunner
+    let summary: Bool
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.m) {
+            if let title = detail.title { Text(title).font(.title3).textSelection(.enabled) }
+            if let subtitle = detail.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+            if let fields = detail.fields, !fields.isEmpty { fieldGrid(fields) }
+            if !summary, let text = detail.text, !text.isEmpty { paragraph(text) }
+            if let actions = detail.actions, !actions.isEmpty {
+                PanelWrap(spacing: Spacing.m) {
+                    ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                        PanelActionButton(action: action, id: PanelIDs.detailAction(index, summary: summary),
+                                          rows: PanelListRules.detailActionRows(selection: runner.model.selection, summary: summary),
+                                          runner: runner)
+                    }
+                }
+            }
+        }
+        .padding(summary ? 0 : geometry.detailPadding)
+    }
+
+    private func fieldGrid(_ fields: [PanelField]) -> some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l, verticalSpacing: Spacing.xs) {
+            ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
+                GridRow {
+                    Text(field.label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                    value(field)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(PanelIDs.detailField(index, summary: summary))
+            }
+        }
+    }
+
+    @ViewBuilder private func value(_ field: PanelField) -> some View {
+        let text = field.format == .date ? PanelText.absolute(field.value) : field.value
+        Text(text)
+            .font(field.monospaced == true ? .body.monospaced() : .body)
+            .foregroundStyle(field.role.map { AnyShapeStyle(PanelTint.colors(role: $0, tint: nil).text) } ?? AnyShapeStyle(.primary))
+            .textSelection(.enabled)
+    }
+
+    @ViewBuilder private func paragraph(_ text: String) -> some View {
+        if detail.monospaced == true {
+            ScrollView(.horizontal) {
+                Text(text).font(.body.monospaced()).fixedSize().textSelection(.enabled).padding(Spacing.m)
+            }
+            .background(.quinary, in: RoundedRectangle(cornerRadius: geometry.cardCornerRadius))
+        } else {
+            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Lays children out in lines, wrapping when the next doesn't fit (detail actions).
+struct PanelWrap: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = lines(subviews, width: proposal.width ?? .infinity)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in lines(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in line.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += line.height + spacing
+        }
+    }
+
+    private struct Line {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func lines(_ subviews: Subviews, width: CGFloat) -> [Line] {
+        var lines: [Line] = []
+        var current = Line()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if needed > width, !current.indices.isEmpty {
+                lines.append(current)
+                current = Line()
+            }
+            current.width = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            current.height = max(current.height, size.height)
+            current.indices.append(index)
+        }
+        if !current.indices.isEmpty { lines.append(current) }
+        return lines
+    }
+}

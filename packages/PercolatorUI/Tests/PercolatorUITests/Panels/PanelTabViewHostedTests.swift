@@ -1,0 +1,79 @@
+#if os(macOS)
+import AppKit
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// `PanelTabView` hosted in a window (#1419): every gallery page and every body state lays out and draws, wide (detail
+/// beside) and narrow (stacked rows, detail below), with a row selected, sections toggled and toolbar edits made. Ids and
+/// structure need the app UI test (`PanelTabUITests`): in-process hosting builds no accessibility tree.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PanelTabViewHostedTests {
+    static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+    static let tab = PanelTabID(host: HostID(rawValue: "h"), local: "pn")
+
+    @MainActor final class Source: PanelTabSource {
+        var view: PanelView
+        init(_ view: PanelView) { self.view = view }
+        var linkGeneration: Int { 0 }
+        func supports(method: String) -> Bool { true }
+        func session(_ id: SessionID) -> Session? { nil }
+        func panelViews() -> AsyncStream<PanelView> { AsyncStream { _ in } }
+        func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView { view }
+        func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws {}
+        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws {
+            throw ProtocolError(code: .unsupported, message: "Not yet")
+        }
+        func trustPanel(session: SessionID, panel: String, hash: String) async throws {}
+        func refreshPanel(session: SessionID, tab: PanelTabID) async throws {}
+    }
+
+    private func host(_ view: PanelView, width: CGFloat, poke: (PanelTabModel) -> Void = { _ in }) async {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view))
+        model.start()
+        let window = TestWindow(width: width, height: 600)
+        window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac))
+        window.show()
+        await runMainLoop(for: 0.1)
+        poke(model)
+        await runMainLoop(for: 0.1)
+        #expect(window.contentView?.fittingSize != nil)
+        window.close()
+        await model.stop()
+    }
+
+    private func view(_ change: (inout PanelView) -> Void) -> PanelView {
+        var view = PanelView(sessionID: Self.session, tabID: Self.tab, updatedAt: Date(timeIntervalSince1970: 1))
+        change(&view)
+        return view
+    }
+
+    @Test(arguments: [900.0, 360.0]) func everyGalleryPageDraws(width: Double) async throws {
+        let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            await host(view { $0.tree = tree; $0.error = failure }, width: width) { model in
+                guard let sections = model.sections else { return }
+                if let row = sections.flatMap(\.rows).first(where: { $0.detail != nil || $0.lazyDetail == true }) {
+                    model.select([row.id])
+                }
+                for section in sections where section.collapsible == true { model.toggleCollapsed(section) }
+                if let row = sections.flatMap(\.rows).first(where: { $0.check != nil }) { model.flipCheck(row) }
+                model.setValue(.string("q"), for: "q", debounced: false)
+            }
+        }
+    }
+
+    @Test func everyBodyStateDraws() async throws {
+        let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
+        await host(view { $0.updatedAt = nil }, width: 600)
+        await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h", changed: true) }, width: 600)
+        await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h") }, width: 600)
+        await host(view { $0.problem = .notFound; $0.error = failure }, width: 600)
+        await host(view { $0.problem = .needsNewer; $0.error = failure }, width: 600)
+        await host(view { $0.error = failure }, width: 600)
+    }
+}
+#endif

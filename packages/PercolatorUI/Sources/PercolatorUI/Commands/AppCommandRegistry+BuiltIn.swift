@@ -39,6 +39,11 @@ extension AppCommandRegistry {
                 id: "search-transcript", title: text("Search Transcript…"), symbol: "text.magnifyingglass",
                 shortcut: CommandShortcut("f"), shortcutScope: .agentFocused, menu: menu(0), inPalette: false,
                 accessibilityID: "menu-search-transcript", isEnabled: { $0.agentFocused }, run: { $0.searchTranscript() }),
+            // Not a palette row: it focuses the focused panel tab's own search field (#1419).
+            AppCommand(
+                id: "search-panel", title: text("Search Panel"), symbol: "magnifyingglass",
+                shortcut: CommandShortcut("f"), shortcutScope: .panelSearchFocused, menu: menu(0), inPalette: false,
+                accessibilityID: "menu-search-panel", isEnabled: { $0.panelSearchFocused }, run: { $0.searchPanel() }),
             // Not a palette row: typing `:` there is (#1171). ⌘L is Open Location's in a browser tab.
             AppCommand(
                 id: "go-to-line", title: text("Go to Line…"), keywords: ["line", "jump"], symbol: "arrow.right.to.line",

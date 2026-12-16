@@ -2,7 +2,7 @@ import Foundation
 import PercolatorProtocol
 
 extension RequestHandler {
-    /// Panel tabs (#1416, ADR 0050). `panel.act` and `panel.trust` are person only: tools are denied by `allows`'s default,
+    /// Panel tabs (#1416, ADR 0050). `panel.act`, `panel.trust` and `panel.refresh` are person only: tools are denied by `allows`'s default,
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
     /// (#1417, `PanelService`) runs a tab on its first view and on each state change; an act is `unsupported` until the
     /// verbs and callbacks arrive (#1424).
@@ -27,6 +27,10 @@ extension RequestHandler {
         case .panelTrust(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             try await panels.trust(params)
+            return .accepted
+        case .panelRefresh(let target):
+            _ = try await store.panelTab(target.tabID, in: target.sessionID)
+            await panels?.rerun(target, trigger: .reload)
             return .accepted
         case .panelAct(let params):
             _ = try await store.panelTab(params.tabID, in: params.sessionID)

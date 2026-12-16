@@ -34,6 +34,7 @@ import PercolatorProtocol
         let input = PanelUserInput.detail(row: "r")
         try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input)
         try await store.trustPanel(session: session.id, panel: "prs", hash: "h")
+        try await store.refreshPanel(session: session.id, tab: Self.tab.id)
         let sub = Request.sub(.session(session.id))
         let unsub = Request.unsub(.session(session.id))
         #expect(link.intents == [
@@ -42,6 +43,7 @@ import PercolatorProtocol
             sub, .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: Self.tab.id, state: ["q": .string("x")])), unsub,
             sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input)), unsub,
             sub, .panelTrust(PanelTrustParams(sessionID: session.id, panel: "prs", hash: "h")), unsub,
+            sub, .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
         ])
         #expect(store.topicHolds.isEmpty)
         await store.stop()
@@ -53,7 +55,7 @@ import PercolatorProtocol
         let refusal = ProtocolError(code: .panelNotFound, message: "No panel prs")
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
             switch request {
-            case .panelOpen, .panelAct, .panelTrust: .failure(refusal)
+            case .panelOpen, .panelAct, .panelTrust, .panelRefresh: .failure(refusal)
             case .panelView: .panelTab(Self.tab)
             default: .panelTab(Self.tab)
             }
@@ -62,6 +64,7 @@ import PercolatorProtocol
         await #expect(throws: refusal) { _ = try await store.openPanel(session: session.id, panel: "prs") }
         await #expect(throws: refusal) { try await store.actInPanel(session: session.id, tab: Self.tab.id, input: .detail(row: "r")) }
         await #expect(throws: refusal) { try await store.trustPanel(session: session.id, panel: "prs", hash: "h") }
+        await #expect(throws: refusal) { try await store.refreshPanel(session: session.id, tab: Self.tab.id) }
         await #expect(throws: ClientError.unexpectedResponse) { _ = try await store.panelView(session: session.id, tab: Self.tab.id) }
         await #expect(throws: ClientError.unexpectedResponse) { try await store.setPanelState(session: session.id, tab: Self.tab.id, state: [:]) }
         #expect(store.topicHolds.isEmpty)
@@ -88,6 +91,20 @@ import PercolatorProtocol
         task.cancel()
         await task.value
         #expect(await waitFor { store.panelViewStreamCount == 2 })
+        await store.stop()
+    }
+
+    /// #1419: one model per panel tab over the store, shared by every view on it.
+    @Test func theRegistrySharesOneModelPerTab() async throws {
+        let link = ScriptedLink(welcome: Fixtures.welcome(), responder: { _ in .accepted })
+        let store = await store(link, joinsTopics: false)
+        let registry = PanelTabModelRegistry(store: store)
+        let key = PanelTabKey(session: SessionID(host: Fixtures.host, local: "s"), tab: Self.tab.id)
+        let first = registry.acquire(key)
+        #expect(registry.acquire(key) === first && first.key == key)
+        registry.release(key)
+        registry.release(key)
+        registry.stopWarm()
         await store.stop()
     }
 }

@@ -1,0 +1,146 @@
+import Foundation
+import Testing
+import PercolatorClient
+import PercolatorProtocol
+@testable import PercolatorUI
+
+/// The pure rules a panel renderer draws from (#1419; spec `docs/internals/panels.md`).
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PanelPresentationTests {
+    static let session = SessionID(host: HostID(rawValue: "h"), local: "s")
+    static let tab = PanelTabID(host: HostID(rawValue: "h"), local: "pn")
+
+    static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try PercolatorJSON.decoder().decode(type, from: Data(json.utf8))
+    }
+
+    static func tree() throws -> PanelTree { try decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"loading"}}"#) }
+
+    @Test func theBodyStateFollowsPhaseApprovalProblemTreeAndError() throws {
+        let error = PanelRunError(message: "boom", at: Date(timeIntervalSince1970: 0))
+        let tree = try Self.tree()
+        func view(_ change: (inout PanelView) -> Void) -> PanelView {
+            var view = PanelView(sessionID: Self.session, tabID: Self.tab)
+            change(&view)
+            return view
+        }
+        #expect(PanelBodyState.of(phase: .loading, view: nil) == .loading)
+        #expect(PanelBodyState.of(phase: .unavailable("gone"), view: view { $0.tree = tree }) == .unavailable("gone"))
+        let approval = PanelApproval(panel: "p", path: "/p", hash: "h")
+        #expect(PanelBodyState.of(phase: .live, view: view { $0.approval = approval; $0.tree = tree }) == .approval(approval))
+        #expect(PanelBodyState.of(phase: .live, view: view { $0.problem = .notFound; $0.error = error; $0.tree = tree })
+            == .problem(.notFound, message: "boom"))
+        #expect(PanelBodyState.of(phase: .live, view: view { $0.tree = tree; $0.error = error }) == .tree(tree, banner: error))
+        #expect(PanelBodyState.of(phase: .live, view: view { $0.error = error }) == .failed(error))
+        #expect(PanelBodyState.of(phase: .live, view: view { $0.running = true }) == .loading)
+    }
+
+    @Test func shortRelativeDatesStepThroughUnits() {
+        let now = Date(timeIntervalSince1970: 400 * 86_400)
+        func ago(_ seconds: TimeInterval) -> String? {
+            PanelText.shortRelative(now.addingTimeInterval(-seconds).formatted(.iso8601), now: now)
+        }
+        #expect(ago(10) == "now")
+        #expect(ago(5 * 60) == "5 m")
+        #expect(ago(2 * 3600) == "2 h")
+        #expect(ago(3 * 86_400) == "3 d")
+        #expect(ago(15 * 86_400) == "2 w")
+        #expect(ago(100 * 86_400) == "3 mo")
+        #expect(ago(399 * 86_400) == "1 y")
+        #expect(PanelText.shortRelative("yesterday", now: now) == nil)
+        #expect(PanelText.shortRelative(now.addingTimeInterval(3600).formatted(.iso8601), now: now) == "now")
+    }
+
+    @Test func aRowReadsAsOneLabelInDrawnOrder() throws {
+        let row = try Self.decode(PanelRow.self, #"""
+        {"id":"r","title":"Fix crash","subtitle":"#12","badges":[{"text":"bug"},{"text":"p1","role":"error"}],
+         "accessories":[{"kind":"count","value":3,"symbol":"bubble.left"},{"kind":"symbol","symbol":"lock","label":"Locked"},
+         {"kind":"progress","value":0.5},{"kind":"progress"},{"kind":"wobble"}]}
+        """#)
+        let label = PanelText.rowLabel(row, now: Date())
+        #expect(label.hasPrefix("Fix crash, #12, bug, p1, 3, Locked, 50"))
+        #expect(label.hasSuffix(", In progress"))
+    }
+
+    @Test func toolbarFoldsFromTheEndKeepingSearchAndPrimaryLast() throws {
+        let items = try Self.decode([PanelToolbarItem].self, #"""
+        [{"kind":"search","id":"q"},{"kind":"segmented","id":"s","options":[{"value":"a","title":"A"}]},
+         {"kind":"button","title":"New","style":"primary","action":{"verb":"refresh"}},
+         {"kind":"toggle","id":"t","title":"T"},{"kind":"button","title":"Other","action":{"verb":"refresh"}}]
+        """#)
+        #expect(PanelToolbarFold.foldOrder(items) == [4, 3, 1, 2, 0])
+        let split = PanelToolbarFold.split(items, folding: 3)
+        #expect(split.shown == [0, 2] && split.menu == [1, 3, 4])
+        #expect(PanelToolbarFold.split(items, folding: 0).menu.isEmpty)
+        #expect(PanelToolbarFold.split(items, folding: 99).shown.isEmpty)
+        #expect(PanelToolbarFold.isPrimary(items[2]) && !PanelToolbarFold.isPrimary(items[4]))
+    }
+
+    @Test func idsComeFromNodeIdsAndToolbarButtonsWithoutOneByPosition() throws {
+        let buttons = try Self.decode([PanelAction].self, #"[{"id":"new","title":"N","action":{"verb":"refresh"}},{"title":"R","action":{"verb":"refresh"}}]"#)
+        #expect(PanelIDs.toolbarItem(buttons[0], at: 0) == "panel-toolbar-new")
+        #expect(PanelIDs.toolbarItem(buttons[1], at: 3) == "panel-toolbar-button-3")
+        #expect(PanelIDs.action("r1", 2) == "panel-action-r1-2")
+        #expect(PanelIDs.detailAction(0) == "panel-action-detail-0")
+        #expect(PanelIDs.detailAction(0, summary: true) == "panel-action-header-0")
+    }
+
+    @Test func aDetailsActionsActOnItsOneRowAndAHeadersOnNone() {
+        #expect(PanelListRules.detailActionRows(selection: ["r1"], summary: false) == ["r1"])
+        #expect(PanelListRules.detailActionRows(selection: ["r1", "r2"], summary: false) == nil)
+        #expect(PanelListRules.detailActionRows(selection: ["r1"], summary: true) == nil)
+    }
+
+    @Test func listRulesPickTheDetailRowFirstActionAndDestructiveOne() throws {
+        let sections = try Self.decode([PanelSection].self, #"""
+        [{"id":"a","collapsible":true,"collapsed":true,"rows":[{"id":"1","title":"One"}]},
+         {"id":"b","rows":[{"id":"2","title":"Two","actions":[{"title":"Off","disabled":true,"action":{"verb":"refresh"}},
+           {"title":"Open","action":{"verb":"refresh"}},{"title":"Delete","style":"destructive","action":{"verb":"refresh"}}]},
+           {"id":"3","title":"Three","disabled":true,"actions":[{"title":"Open","action":{"verb":"refresh"}}]}]}]
+        """#)
+        let rows = PanelListRules.visibleRows(sections) { $0.collapsed == true }
+        #expect(rows.map(\.id) == ["2", "3"])
+        #expect(PanelListRules.detailRow(selection: ["2"], in: rows)?.id == "2")
+        #expect(PanelListRules.detailRow(selection: ["2", "3"], in: rows) == nil)
+        #expect(PanelListRules.primaryAction(of: rows[0])?.index == 1)
+        #expect(PanelListRules.destructiveAction(of: rows[0])?.index == 2)
+        #expect(PanelListRules.primaryAction(of: rows[1]) == nil)
+    }
+
+    @Test func rowsStackWhenNarrowOrWithABodyAndTheDateLeadsTheFirstLine() throws {
+        let plain = try Self.decode(PanelRow.self, #"{"id":"r","title":"T"}"#)
+        let withBody = try Self.decode(PanelRow.self, #"{"id":"r","title":"T","body":"text"}"#)
+        #expect(PanelListRules.layout(of: plain, width: 800, geometry: .mac) == .inline)
+        #expect(PanelListRules.layout(of: plain, width: 300, geometry: .mac) == .stacked)
+        #expect(PanelListRules.layout(of: withBody, width: 800, geometry: .mac) == .stacked)
+        let split = PanelListRules.stackedAccessories([.text("a"), .date("2026-01-01T00:00:00Z"), .count(1, symbol: nil)])
+        #expect(split.date == .date("2026-01-01T00:00:00Z") && split.rest == [.text("a"), .count(1, symbol: nil)])
+        #expect(PanelListRules.stackedAccessories([.text("a")]).date == nil)
+    }
+
+    @Test func multiSelectionCountsInToolbarTitlesAndTheTabBadgeCapsAt99() {
+        #expect(PanelText.toolbarTitle("Close", selected: 3, multi: true) == "Close 3")
+        #expect(PanelText.toolbarTitle("Close", selected: 0, multi: true) == "Close")
+        #expect(PanelText.toolbarTitle("Close", selected: 3, multi: false) == "Close")
+        #expect(PanelTabBadge.text(PanelBadge(text: "150")) == "99+")
+        #expect(PanelTabBadge.text(PanelBadge(text: "99")) == "99")
+        #expect(PanelTabBadge.text(PanelBadge(text: "new")) == "new")
+        #expect(PanelText.overflowHelp([PanelBadge(text: "a"), PanelBadge(text: "b"), PanelBadge(text: "c")], shown: 1) == "b, c")
+    }
+
+    /// Every gallery page draws as a tree; every row reads its title first; every toolbar folds each item exactly once.
+    @Test func everyGalleryPageDrawsThroughThePresentationRules() throws {
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            var view = PanelView(sessionID: Self.session, tabID: Self.tab)
+            view.tree = tree
+            #expect(PanelBodyState.of(phase: .live, view: view) == .tree(tree, banner: nil), "\(page.id)")
+            if let items = tree.toolbar {
+                #expect(PanelToolbarFold.foldOrder(items).sorted() == Array(items.indices), "\(page.id)")
+            }
+            guard case .list(let list) = tree.body else { continue }
+            for row in list.sections.flatMap(\.rows) {
+                #expect(PanelText.rowLabel(row, now: Date()).hasPrefix(row.title), "\(page.id) \(row.id)")
+            }
+        }
+    }
+}

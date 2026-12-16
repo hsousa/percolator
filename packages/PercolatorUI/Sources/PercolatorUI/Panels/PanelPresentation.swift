@@ -1,0 +1,199 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// What a panel tab's body shows (#1419; spec `docs/internals/panels.md`): pure, both apps draw from it.
+public enum PanelBodyState: Equatable, Sendable {
+    /// No view yet, or nothing printed and nothing wrong yet.
+    case loading
+    /// The daemon refused the tab (gone with its session): its message.
+    case unavailable(String)
+    /// A project panel waiting for the person's approval ("Approve to run").
+    case approval(PanelApproval)
+    /// Nothing can run: no such panel here, or it needs a newer Percolator.
+    case problem(PanelProblem, message: String)
+    /// The first run failed: nothing to keep.
+    case failed(PanelRunError)
+    /// The last good tree, with the last run's failure as a banner over it.
+    case tree(PanelTree, banner: PanelRunError?)
+
+    public static func of(phase: PanelTabModel.Phase, view: PanelView?) -> PanelBodyState {
+        if case .unavailable(let message) = phase { return .unavailable(message) }
+        guard let view else { return .loading }
+        if let approval = view.approval { return .approval(approval) }
+        if let problem = view.problem { return .problem(problem, message: view.error?.message ?? "") }
+        if let tree = view.tree { return .tree(tree, banner: view.error) }
+        if let error = view.error { return .failed(error) }
+        return .loading
+    }
+}
+
+/// Accessibility ids of panel views (spec "Ids"): from node ids, never titles; actions by position.
+public enum PanelIDs {
+    public static func toolbar(_ id: String) -> String { "panel-toolbar-\(id)" }
+    public static func toolbarButton(_ index: Int) -> String { "panel-toolbar-button-\(index)" }
+    public static func header(_ index: Int) -> String { "panel-header-\(index)" }
+    public static func section(_ id: String) -> String { "panel-section-\(id)" }
+    public static func row(_ id: String) -> String { "panel-row-\(id)" }
+    public static func check(_ rowID: String) -> String { "panel-check-\(rowID)" }
+    public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
+    public static let detail = "panel-detail"
+    /// `summary`: a list header's summary, apart from the selected row's detail.
+    public static func detailField(_ index: Int, summary: Bool = false) -> String {
+        summary ? "panel-header-field-\(index)" : "panel-detail-field-\(index)"
+    }
+    public static func detailAction(_ index: Int, summary: Bool = false) -> String { action(summary ? "header" : "detail", index) }
+    public static let empty = "panel-empty"
+    public static let loading = "panel-loading"
+    public static let error = "panel-error"
+    public static let retry = "panel-retry"
+    public static let unknown = "panel-unknown"
+    public static let banner = "panel-run-error"
+    public static let approve = "panel-approve"
+    public static let remove = "panel-remove"
+
+    /// A toolbar button's id: its own, else by position among the toolbar's items.
+    public static func toolbarItem(_ action: PanelAction, at index: Int) -> String {
+        action.id.map(toolbar) ?? toolbarButton(index)
+    }
+}
+
+/// Words of panel rows and accessories: what is drawn and read aloud.
+public enum PanelText {
+    /// A date accessory's short relative text ("now", "5 m", "2 h", "3 d", "2 w", "4 mo", "1 y"); nil when unparseable.
+    public static func shortRelative(_ iso: String, now: Date) -> String? {
+        guard let date = PanelDate.parse(iso) else { return nil }
+        let seconds = max(0, now.timeIntervalSince(date))
+        let minute = 60.0, hour = 3600.0, day = 86_400.0
+        switch seconds {
+        case ..<minute: return String(localized: "now", bundle: #bundle)
+        case ..<hour: return String(localized: "\(Int(seconds / minute)) m", bundle: #bundle)
+        case ..<day: return String(localized: "\(Int(seconds / hour)) h", bundle: #bundle)
+        case ..<(7 * day): return String(localized: "\(Int(seconds / day)) d", bundle: #bundle)
+        case ..<(30 * day): return String(localized: "\(Int(seconds / (7 * day))) w", bundle: #bundle)
+        case ..<(365 * day): return String(localized: "\(Int(seconds / (30 * day))) mo", bundle: #bundle)
+        default: return String(localized: "\(Int(seconds / (365 * day))) y", bundle: #bundle)
+        }
+    }
+
+    /// A date's absolute text (help, detail fields with `format: date`); the raw text when unparseable.
+    public static func absolute(_ iso: String) -> String {
+        PanelDate.parse(iso).map { $0.formatted(date: .abbreviated, time: .shortened) } ?? iso
+    }
+
+    /// An accessory as text (drawn for text/date/count, spoken for all); nil for an unknown kind.
+    public static func accessory(_ accessory: PanelAccessory, now: Date) -> String? {
+        switch accessory {
+        case .text(let text): text
+        case .date(let iso): shortRelative(iso, now: now) ?? iso
+        case .count(let count, _): "\(count)"
+        case .symbol(_, let label): label
+        case .progress(let value?): value.formatted(.percent.precision(.fractionLength(0)))
+        case .progress(nil): String(localized: "In progress", bundle: #bundle)
+        case .unknown: nil
+        }
+    }
+
+    /// A row's accessibility label: title, subtitle, badges, accessories in order (spec "Accessibility").
+    public static func rowLabel(_ row: PanelRow, now: Date) -> String {
+        var parts = [row.title]
+        if let subtitle = row.subtitle, !subtitle.isEmpty { parts.append(subtitle) }
+        if let body = row.body, !body.isEmpty { parts.append(body) }
+        parts += (row.badges ?? []).map(\.text)
+        parts += (row.accessories ?? []).compactMap { accessory($0, now: now) }
+        return parts.joined(separator: ", ")
+    }
+
+    /// A toolbar button's title acting on a multi selection: "Label 3" (spec "Multi selection").
+    public static func toolbarTitle(_ title: String, selected: Int, multi: Bool) -> String {
+        guard multi, selected > 0 else { return title }
+        return "\(title) \(selected)"
+    }
+
+    /// The "+N" overflow badge's help: the folded badges' texts.
+    public static func overflowHelp(_ badges: [PanelBadge], shown: Int) -> String {
+        badges.dropFirst(shown).map(\.text).joined(separator: ", ")
+    }
+}
+
+/// Which toolbar items fold into the trailing "…" menu when the bar is narrow (spec "Toolbar"): from the end, the primary
+/// button and search last.
+public enum PanelToolbarFold {
+    /// The order items fold in: indices of `items`, first folded first.
+    public static func foldOrder(_ items: [PanelToolbarItem]) -> [Int] {
+        let late = items.indices.filter { isLate(items[$0]) }
+        let early = items.indices.filter { !isLate(items[$0]) }
+        return early.reversed() + late.reversed()
+    }
+
+    /// The items kept in the bar when `folded` of them fold, and those in the menu (both in toolbar order).
+    public static func split(_ items: [PanelToolbarItem], folding folded: Int) -> (shown: [Int], menu: [Int]) {
+        let gone = Set(foldOrder(items).prefix(max(0, folded)))
+        return (items.indices.filter { !gone.contains($0) }, items.indices.filter { gone.contains($0) })
+    }
+
+    /// The trailing primary button: drawn last in the bar whatever its position.
+    public static func isPrimary(_ item: PanelToolbarItem) -> Bool {
+        if case .button(let action) = item { return action.style == .primary }
+        return false
+    }
+
+    private static func isLate(_ item: PanelToolbarItem) -> Bool {
+        if case .search = item { return true }
+        return isPrimary(item)
+    }
+}
+
+/// List rules a renderer follows: the row a click or keyboard acts on (spec "Click and tap", "Keyboard").
+public enum PanelListRules {
+    /// The rows a detail's action acts on: the one row it shows; none for a list header's summary or a multi-selection.
+    public static func detailActionRows(selection: Set<String>, summary: Bool) -> [String]? {
+        !summary && selection.count == 1 ? Array(selection) : nil
+    }
+
+    /// The rows in drawn order (collapsed sections' rows left out).
+    public static func visibleRows(_ sections: [PanelSection], isCollapsed: (PanelSection) -> Bool) -> [PanelRow] {
+        sections.filter { !isCollapsed($0) }.flatMap(\.rows)
+    }
+
+    /// The row whose detail shows: the one selected row (single or multi with one), else none.
+    public static func detailRow(selection: Set<String>, in rows: [PanelRow]) -> PanelRow? {
+        guard selection.count == 1, let id = selection.first else { return nil }
+        return rows.first { $0.id == id }
+    }
+
+    /// The first action ↵ or a double-click runs: the row's first enabled one.
+    public static func primaryAction(of row: PanelRow) -> (action: PanelAction, index: Int)? {
+        guard row.disabled != true, let actions = row.actions,
+              let index = actions.firstIndex(where: { $0.disabled != true }) else { return nil }
+        return (actions[index], index)
+    }
+
+    /// The destructive action ⌘⌫ asks for (always through its confirmation).
+    public static func destructiveAction(of row: PanelRow) -> (action: PanelAction, index: Int)? {
+        guard row.disabled != true, let actions = row.actions,
+              let index = actions.firstIndex(where: { $0.style == .destructive && $0.disabled != true }) else { return nil }
+        return (actions[index], index)
+    }
+
+    /// Whether a row draws stacked: narrow, or it has a body.
+    public static func layout(of row: PanelRow, width: CGFloat, geometry: PanelGeometry) -> PanelGeometry.RowLayout {
+        row.body?.isEmpty == false ? .stacked : geometry.rowLayout(width: width)
+    }
+
+    /// A stacked row's first-line date accessory and the rest (spec "Layout by row width").
+    public static func stackedAccessories(_ accessories: [PanelAccessory]) -> (date: PanelAccessory?, rest: [PanelAccessory]) {
+        guard let index = accessories.firstIndex(where: { if case .date = $0 { true } else { false } }) else { return (nil, accessories) }
+        var rest = accessories
+        let date = rest.remove(at: index)
+        return (date, rest)
+    }
+}
+
+/// How the tab's badge reads on its tab (spec "Root badge"): count style, capped at "99+".
+public enum PanelTabBadge {
+    public static func text(_ badge: PanelBadge) -> String {
+        guard let count = Int(badge.text), count > 99 else { return badge.text }
+        return "99+"
+    }
+}

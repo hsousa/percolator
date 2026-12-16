@@ -294,7 +294,9 @@ public enum ProtocolVersion {
 /// 204: `SessionVisibleParams.panelTabIDs` (optional, malformed nil): the panel tabs a connection shows;
 ///      `HostSettings.panelRefresh` (`[String: PanelRefreshMode]`, optional, lossy) + host setting key
 ///      `panels.refresh.<name>` (`backoff|always|paused`|unset) (#1418)
-    public static let current = 204
+/// 205: `panel.refresh` (`PanelTabTarget`, person only) -> `accepted`; `PanelTab.title|symbol|badge` and
+///      `PanelView.folder|problem` (`PanelProblem`) (optional, lossy): what a client draws a panel tab with (#1419)
+    public static let current = 205
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

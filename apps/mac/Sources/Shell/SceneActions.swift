@@ -19,6 +19,8 @@ struct SceneActions {
     var pasteboard: NSPasteboard = .general
     /// Each preview tab's language and wrap (#1172, the app's); nil: View ▸ Wrap Lines is off.
     var previewTextOptions: PreviewTextOptions?
+    /// The host's panel tab models (#1419); nil: Search Panel is off.
+    var panelTabs: PanelTabModelRegistry?
 
     var hasSession: Bool { scene.selectedSessionID != nil }
 
@@ -185,7 +187,14 @@ struct SceneActions {
                 focusedTextPreview.map { options.wraps(tab: $0.tab.description, path: $0.path) }
             })
         context.canRunSetup = canRunSetup
+        context.panelSearchFocused = focusedPanel?.hasSearch ?? false
         return context
+    }
+
+    /// The panel tab that has focus, while it is on screen (its model held by `PanelTabSurface`).
+    var focusedPanel: PanelTabModel? {
+        guard let session = current, case .panel(let id)? = scene.focusedSurface(in: session) else { return nil }
+        return panelTabs?.existing(PanelTabKey(session: session.id, tab: id))
     }
 
     /// The text preview whose tab has focus and shows its lines (#1172: View ▸ Wrap Lines): its editor view is attached,
@@ -264,6 +273,9 @@ struct SceneActions {
         PaletteLauncher.toggle(
             app: app, scene: actions.scene, window: NSApp.keyWindow, target: self, scope: TranscriptsPalettePlugin.agentScope)
     }
+
+    /// ⌘F in a panel tab with a search field (#1419).
+    func searchPanel() { actions?.focusedPanel?.focusSearch() }
 
     /// ⌘L in a text preview (#1171): the palette on `:` (its Go to line row acts on that editor).
     func goToLine() {

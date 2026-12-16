@@ -15,15 +15,28 @@ public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
     public var props: [String: JSONValue]?
     /// The toolbar's values by control id (`panel.setState`); nil until one changes.
     public var state: [String: JSONValue]?
+    /// The manifest's title as the last run read it; nil before one (clients show `panel`). Malformed reads nil. Added in
+    /// 204 (#1419).
+    public var title: String?
+    /// The manifest's SF Symbol as the last run read it. Added in 204 (#1419).
+    public var symbol: String?
+    /// The last good tree's badge (`PanelTree.badge`), drawn on the tab even while it is hidden. Added in 204 (#1419).
+    public var badge: PanelBadge?
 
-    public init(id: PanelTabID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil) {
+    public init(
+        id: PanelTabID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil,
+        title: String? = nil, symbol: String? = nil, badge: PanelBadge? = nil
+    ) {
         self.id = id
         self.panel = panel
         self.props = props
         self.state = state
+        self.title = title
+        self.symbol = symbol
+        self.badge = badge
     }
 
-    private enum CodingKeys: String, CodingKey { case id, panel, props, state }
+    private enum CodingKeys: String, CodingKey { case id, panel, props, state, title, symbol, badge }
 
     /// Tolerant: malformed `props` or `state` read nil; an empty `panel` fails the tab.
     public init(from decoder: any Decoder) throws {
@@ -35,6 +48,9 @@ public struct PanelTab: Codable, Hashable, Sendable, Identifiable {
         }
         props = container.lossy(forKey: .props)
         state = container.lossy(forKey: .state)
+        title = container.lossy(forKey: .title)
+        symbol = container.lossy(forKey: .symbol)
+        badge = container.lossy(forKey: .badge)
     }
 
     /// Whether `value` fits `maxJSONBytes` once encoded.
@@ -58,7 +74,7 @@ public struct PanelOpenParams: Codable, Hashable, Sendable {
     }
 }
 
-/// One panel tab of a session: `panel.view`'s params. Added in 202 (#1416).
+/// One panel tab of a session: `panel.view`'s and `panel.refresh`'s params. Added in 202 (#1416).
 public struct PanelTabTarget: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var tabID: PanelTabID
@@ -245,10 +261,15 @@ public struct PanelView: Codable, Hashable, Sendable {
     /// The panel is a project panel the person hasn't approved at its folder's current hash: it doesn't run until
     /// `panel.trust`. Malformed reads nil. Added in 203 (#1417).
     public var approval: PanelApproval?
+    /// The panel's folder on its host, absolute (Reveal Source); nil while no definition was found. Added in 204 (#1419).
+    public var folder: String?
+    /// Why nothing can run at all, beyond `error`'s text: clients draw a placeholder instead of the tree. Unknown or
+    /// malformed reads nil (the plain error banner). Added in 204 (#1419).
+    public var problem: PanelProblem?
 
     public init(
         sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
-        updatedAt: Date? = nil, approval: PanelApproval? = nil
+        updatedAt: Date? = nil, approval: PanelApproval? = nil, folder: String? = nil, problem: PanelProblem? = nil
     ) {
         self.sessionID = sessionID
         self.tabID = tabID
@@ -257,9 +278,11 @@ public struct PanelView: Codable, Hashable, Sendable {
         self.error = error
         self.updatedAt = updatedAt
         self.approval = approval
+        self.folder = folder
+        self.problem = problem
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem }
 
     /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
     public init(from decoder: any Decoder) throws {
@@ -271,7 +294,15 @@ public struct PanelView: Codable, Hashable, Sendable {
         error = container.lossy(forKey: .error)
         updatedAt = container.lossy(forKey: .updatedAt)
         approval = container.lossy(forKey: .approval)
+        folder = container.lossy(forKey: .folder)
+        problem = container.lossy(forKey: .problem)
     }
+}
+
+/// A panel tab that can't run: the session's scope holds no panel of that name, or its manifest wants a newer
+/// `panelAPI` than this daemon's (`PanelTree.currentAPI`). Added in 204 (#1419).
+public enum PanelProblem: String, Codable, Hashable, Sendable, CaseIterable {
+    case notFound, needsNewer
 }
 
 /// Why a panel run failed: shown as a banner over the last good tree.

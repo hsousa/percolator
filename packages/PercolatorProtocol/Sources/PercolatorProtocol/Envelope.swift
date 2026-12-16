@@ -205,6 +205,9 @@ public enum Request: Sendable, Equatable {
     /// The person approves a project panel's folder at the hash its view showed. Person only. Added in 203 (#1417).
     /// Result: .accepted.
     case panelTrust(PanelTrustParams)
+    /// `panel.refresh` (204, #1419): rerun the tab now (the panel menu's Refresh, the error banner's Retry); answers
+    /// `.accepted`, then `panel.view` events. Person only.
+    case panelRefresh(PanelTabTarget)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -478,6 +481,7 @@ public enum Request: Sendable, Equatable {
         case .panelAct: "panel.act"
         case .panelView: "panel.view"
         case .panelTrust: "panel.trust"
+        case .panelRefresh: "panel.refresh"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -681,6 +685,7 @@ public enum Request: Sendable, Equatable {
         case .panelAct(let params): try container.encode(params, forKey: key)
         case .panelView(let target): try container.encode(target, forKey: key)
         case .panelTrust(let params): try container.encode(params, forKey: key)
+        case .panelRefresh(let target): try container.encode(target, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .clientActivity(let params): try container.encode(params, forKey: key)
@@ -865,6 +870,7 @@ public enum Request: Sendable, Equatable {
         case "panel.act": .panelAct(try container.decode(PanelActParams.self, forKey: key))
         case "panel.view": .panelView(try container.decode(PanelTabTarget.self, forKey: key))
         case "panel.trust": .panelTrust(try container.decode(PanelTrustParams.self, forKey: key))
+        case "panel.refresh": .panelRefresh(try container.decode(PanelTabTarget.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))

@@ -113,6 +113,7 @@ actor FakeTerminals: TerminalAttaching {
         expectRefused(try await peer.request(.panelView(PanelTabTarget(sessionID: Self.sessionA, tabID: panel))))
         expectRefused(try await peer.request(.panelAct(PanelActParams(sessionID: Self.sessionA, tabID: panel, input: .detail(row: "r")))))
         expectRefused(try await peer.request(.panelTrust(PanelTrustParams(sessionID: Self.sessionA, panel: "prs", hash: "h"))))
+        expectRefused(try await peer.request(.panelRefresh(PanelTabTarget(sessionID: Self.sessionA, tabID: panel))))
         expectRefused(try await peer.request(.diffBlob(DiffBlobParams(sessionID: Self.sessionA, path: "a.png", side: .base))))
         expectRefused(try await peer.request(.diffCommit(DiffCommitParams(sessionID: Self.sessionA, sha: String(repeating: "a", count: 40)))))
         expectRefused(try await peer.request(.diffFile(DiffFileParams(sessionID: Self.sessionA, path: "a", commit: String(repeating: "a", count: 40)))))

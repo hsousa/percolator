@@ -138,6 +138,7 @@ import Testing
         case .panelAct: "panel.act"
         case .panelView: "panel.view"
         case .panelTrust: "panel.trust"
+        case .panelRefresh: "panel.refresh"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
         case .clientActivity: "client.activity"
@@ -618,6 +619,7 @@ import Testing
         202: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         203: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         204: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        205: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -785,6 +787,7 @@ import Testing
         202: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         203: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         204: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        205: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -901,6 +904,7 @@ import Testing
             .panelAct(PanelActParams(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"), input: .detail(row: "r"))),
             .panelView(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .panelTrust(PanelTrustParams(sessionID: session.id, panel: "p", hash: "h")),
+            .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
@@ -1369,6 +1373,7 @@ import Testing
         202: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         203: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         204: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        205: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1599,6 +1604,7 @@ extension WireSurfaceTests {
         202: [64, 96, 96],
         203: [64, 96, 96],
         204: [64, 96, 96],
+        205: [64, 96, 96],
     ]
 }
 
@@ -1778,5 +1784,6 @@ extension WireSurfaceTests {
         202: ["mac", "ios", "cli", "test", "tool"],
         203: ["mac", "ios", "cli", "test", "tool"],
         204: ["mac", "ios", "cli", "test", "tool"],
+        205: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

@@ -16,6 +16,7 @@ import Testing
     func renameSession() { entries.append("renameSession") }
     func runSetup() { entries.append("runSetup") }
     func searchTranscript() { entries.append("searchTranscript") }
+    func searchPanel() { entries.append("searchPanel") }
     func goToLine() { entries.append("goToLine") }
     func find(_ action: EditorFindAction) { entries.append("find \(action)") }
     func toggleWrapLines() { entries.append("toggleWrapLines") }
@@ -71,7 +72,7 @@ extension CommandContext {
     @Test func theSessionMenuKeepsItsItemsShortcutsAndDividers() {
         let groups = registry.menu(.session).map { $0.map { "\($0.title(.session)) \($0.shortcut?.displayText ?? "-")" } }
         #expect(groups == [
-            ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Go to Line… ⌘L"],
+            ["Command Palette… ⌘K", "Search Transcript… ⌘F", "Search Panel ⌘F", "Go to Line… ⌘L"],
             ["Rename Session… -", "Run Setup Again -", "New Terminal ⌘T", "New Browser Tab ⌘T", "New Simulator Tab -", "Show Diff ⌘D",
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
@@ -105,6 +106,24 @@ extension CommandContext {
         let log = CommandLog()
         command.run(log)
         #expect(log.entries == ["searchTranscript"])
+    }
+
+    /// ⌘F in a focused panel tab with a search field (#1419): its search, never Find or Search Transcript; nowhere else.
+    @Test func searchPanelIsLiveOnlyOnAPanelWithASearchField() throws {
+        let command = try command("search-panel")
+        var panel = CommandContext.session
+        panel.panelSearchFocused = true
+        #expect(command.isEnabled(panel))
+        #expect(registry.activeShortcut(for: command, in: panel)?.displayText == "⌘F")
+        for other in [CommandContext.session, .agent, .editor, .browser] {
+            #expect(!command.isEnabled(other) && registry.activeShortcut(for: command, in: other) == nil)
+        }
+        #expect(try registry.activeShortcut(for: self.command("find"), in: panel) == nil)
+        #expect(try registry.activeShortcut(for: self.command("search-transcript"), in: panel) == nil)
+        #expect(!command.inPalette)
+        let log = CommandLog()
+        command.run(log)
+        #expect(log.entries == ["searchPanel"])
     }
 
     /// ⌘L (#1171): Go to Line in a focused text preview, Open Location in a focused browser tab, neither elsewhere.

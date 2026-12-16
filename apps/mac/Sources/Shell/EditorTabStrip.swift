@@ -183,7 +183,8 @@ struct EditorTabStrip: View {
             isSelected: surface == selected, isCloseable: entry.isCloseable, moveTargets: entry.moveTargets,
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
-            move: { region in move(surface, to: region) }
+            move: { region in move(surface, to: region) },
+            panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene)
         )
         .modifier(TabDragSourceDim(scene: scene, surface: surface))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [stripFrames] in
@@ -227,6 +228,8 @@ struct TabItem: View {
     let select: () -> Void
     let close: () -> Void
     let move: (LayoutRegion) -> Void
+    /// A panel tab's Refresh and Reveal Source (#1419); nil for other tabs.
+    var panelMenu: PanelTabMenu?
 
     var body: some View {
         CappedWidth(limit: Self.maxWidth - 2 * Spacing.m) {
@@ -240,6 +243,11 @@ struct TabItem: View {
         .onTapGesture(perform: select)
         .onMiddleClick { if isCloseable { close() } }
         .contextMenu {
+            if let panelMenu, panelMenu.refresh != nil || panelMenu.revealSource != nil {
+                if let refresh = panelMenu.refresh { Button("Refresh", action: refresh) }
+                if let reveal = panelMenu.revealSource { Button("Reveal Source in Finder", action: reveal) }
+                Divider()
+            }
             ForEach(moveTargets, id: \.self) { region in
                 Button(Self.moveTitle(region)) { move(region) }
                     .accessibilityIdentifier("tab-move-\(region.rawValue)")
@@ -270,6 +278,9 @@ struct TabItem: View {
                 .font(.callout)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if let badge = presentation.badge {
+                PanelTabBadgeView(badge: badge)
+            }
             if isCloseable {
                 Button("Close Tab", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)

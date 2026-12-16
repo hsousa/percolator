@@ -1,0 +1,175 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// A panel's toolbar (spec "Toolbar"): leading controls in order, the primary button trailing; controls that don't fit
+/// fold into a trailing "…" menu from the end (search and primary last). Values reach the daemon through the model
+/// (search debounced). Buttons act on a multi selection ("Label 3").
+struct PanelToolbarView: View {
+    let items: [PanelToolbarItem]
+    let runner: PanelActionRunner
+    /// The rows toolbar buttons act on (a multi list's selection), nil otherwise.
+    let selectedRows: [String]?
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(folding: 0, iconOnly: false)
+            ForEach(0...items.count, id: \.self) { folded in
+                bar(folding: folded, iconOnly: true)
+            }
+        }
+        .padding(geometry.toolbarPadding)
+    }
+
+    private func bar(folding folded: Int, iconOnly: Bool) -> some View {
+        let split = PanelToolbarFold.split(items, folding: folded)
+        let leading = split.shown.filter { !PanelToolbarFold.isPrimary(items[$0]) }
+        let primary = split.shown.filter { PanelToolbarFold.isPrimary(items[$0]) }
+        return HStack(spacing: geometry.toolbarSpacing) {
+            ForEach(leading, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
+            Spacer(minLength: 0)
+            if !split.menu.isEmpty {
+                Menu {
+                    ForEach(split.menu, id: \.self) { index in menuEntry(at: index) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(String(localized: "More", bundle: #bundle))
+                .accessibilityLabel(String(localized: "More", bundle: #bundle))
+                .accessibilityIdentifier("panel-toolbar-more")
+            }
+            ForEach(primary, id: \.self) { index in control(at: index, iconOnly: false) }
+        }
+    }
+
+    private var multi: Bool { selectedRows != nil }
+
+    @ViewBuilder private func control(at index: Int, iconOnly: Bool) -> some View {
+        switch items[index] {
+        case .segmented(let choice):
+            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
+                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .accessibilityIdentifier(PanelIDs.toolbar(choice.id))
+        case .picker(let choice):
+            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
+                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
+            }
+            .pickerStyle(.menu)
+            .fixedSize()
+            .accessibilityIdentifier(PanelIDs.toolbar(choice.id))
+        case .search(let search):
+            PanelSearchField(search: search, model: runner.model)
+        case .toggle(let toggle):
+            Toggle(isOn: boolBinding(toggle.id)) {
+                if let symbol = toggle.symbol {
+                    Label(toggle.title, systemImage: symbol).labelStyle(iconOnly ? AnyLabelStyle(.iconOnly) : AnyLabelStyle(.titleAndIcon))
+                } else {
+                    Text(toggle.title)
+                }
+            }
+            .toggleStyle(.button)
+            .fixedSize()
+            .help(toggle.title)
+            .accessibilityIdentifier(PanelIDs.toolbar(toggle.id))
+        case .button(let action):
+            let id = PanelIDs.toolbarItem(action, at: index)
+            PanelActionButton(
+                action: action, id: id, rows: selectedRows,
+                title: PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: multi),
+                iconOnly: iconOnly, runner: runner)
+            .fixedSize()
+        case .unknown:
+            PanelUnknownMark()
+        }
+    }
+
+    @ViewBuilder private func menuEntry(at index: Int) -> some View {
+        switch items[index] {
+        case .segmented(let choice), .picker(let choice):
+            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
+                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
+            }
+            .pickerStyle(.inline)
+        case .search(let search):
+            Button(String(localized: "Search", bundle: #bundle)) {}
+                .disabled(true)
+                .help(search.placeholder ?? "")
+        case .toggle(let toggle):
+            Toggle(toggle.title, isOn: boolBinding(toggle.id))
+        case .button(let action):
+            Button(PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: multi)) {
+                runner.perform(action, id: PanelIDs.toolbarItem(action, at: index), rows: selectedRows)
+            }
+            .disabled(action.disabled == true || runner.model.isBusy(PanelIDs.toolbarItem(action, at: index)))
+        case .unknown:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder private func optionLabel(_ option: PanelOption) -> some View {
+        if let symbol = option.symbol { Label(option.title, systemImage: symbol) } else { Text(option.title) }
+    }
+
+    private func stringBinding(_ id: String) -> Binding<String> {
+        Binding(
+            get: { runner.model.value(of: id)?.stringValue ?? "" },
+            set: { runner.model.setValue(.string($0), for: id, debounced: false) })
+    }
+
+    private func boolBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { runner.model.value(of: id)?.boolValue ?? false },
+            set: { runner.model.setValue(.bool($0), for: id, debounced: false) })
+    }
+}
+
+/// The toolbar's search field: ⌘F focuses it, Esc clears it, then leaves it (spec "Keyboard").
+struct PanelSearchField: View {
+    let search: PanelSearch
+    let model: PanelTabModel
+    @FocusState private var focused: Bool
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        HStack(spacing: Spacing.xs) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(search.placeholder ?? String(localized: "Search", bundle: #bundle), text: text)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onKeyPress(.escape) {
+                    if !(model.value(of: search.id)?.stringValue ?? "").isEmpty {
+                        model.setValue(.string(""), for: search.id, debounced: false)
+                    } else {
+                        focused = false
+                    }
+                    return .handled
+                }
+                .accessibilityIdentifier(PanelIDs.toolbar(search.id))
+        }
+        .frame(minWidth: geometry.searchMinWidth, maxWidth: geometry.searchMaxWidth)
+        // ⌘F reaches here only through the app's Search Panel command, live while this tab has focus.
+        .onChange(of: model.searchFocusRequests) { focused = true }
+    }
+
+    private var text: Binding<String> {
+        Binding(
+            get: { model.value(of: search.id)?.stringValue ?? "" },
+            set: { model.setValue(.string($0), for: search.id, debounced: true) })
+    }
+}
+
+/// A type-erased label style (toolbar toggles switch between icon-only and title).
+struct AnyLabelStyle: LabelStyle {
+    private let make: (Configuration) -> AnyView
+
+    init(_ style: some LabelStyle) { make = { AnyView(style.makeBody(configuration: $0)) } }
+
+    func makeBody(configuration: Configuration) -> some View { make(configuration) }
+}

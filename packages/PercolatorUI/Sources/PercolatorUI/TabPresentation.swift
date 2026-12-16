@@ -9,6 +9,8 @@ public struct TabPresentation: Equatable, Sendable {
     public let isExited: Bool
     /// A browser tab's favicon (#398, PNG); the strip shows it in place of `symbol` when it decodes. Nil elsewhere.
     public private(set) var favicon: Data?
+    /// A panel tab's badge (#1419, the tree's root badge): drawn after the title, count style. Nil elsewhere.
+    public private(set) var badge: PanelBadge?
 
     /// A browser tab's title: the page's, else the URL's host:port (a local file page's file name), else "New Tab"
     /// (nothing loaded yet).
@@ -78,11 +80,13 @@ public struct TabPresentation: Equatable, Sendable {
             symbol = FilePreviewPresentation.symbol(forPath: path)
             isExited = false
         case .panel(let id):
-            // #1416: the panel's name until its renderer reads the manifest's title and symbol (#1419).
-            let name = session.panelTabs?.first { $0.id == id }?.panel ?? ""
+            // #1419: the manifest's title and symbol once a run read them, else the panel's name.
+            let tab = session.panelTabs?.first { $0.id == id }
+            let name = tab?.title ?? tab?.panel ?? ""
             title = name.isEmpty ? String(localized: "Panel", bundle: #bundle) : name
-            symbol = "rectangle.stack"
+            symbol = tab?.symbol ?? "rectangle.stack"
             isExited = false
+            badge = tab?.badge
         case .unknown(let kind, _, _):
             title = kind
             symbol = "questionmark.square.dashed"

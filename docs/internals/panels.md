@@ -1,7 +1,7 @@
 # Panels
 
 Native panels (ADR 0050): a program prints a view tree; Mac and iOS draw it with these components. This part is the
-design spec renderers implement; the wire types (#1416), runner (#1417) and refresh (#1418) add their own parts.
+design spec renderers implement; the wire types (#1416), runner (#1417), Mac renderer (#1419) and refresh (#1418) add their own parts.
 
 Homes: tint rule `PercolatorUI/Panels/PanelTint.swift`, sizes `PanelGeometry` (`\.panelGeometry`: `.mac`, `.touch`),
 fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Renderers never use a literal size or colour.
@@ -83,6 +83,31 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - A background refresh never cancels a run in flight (unlike open, state, reload): it marks the tab and one more run
   follows when that run is over. A project panel waiting for approval, a missing panel or a bad manifest has no timer
   or path watch. Closing the tab, archiving or removing its session, and daemon stop end its timer and path watch.
+
+## Renderer (#1419)
+
+- Wire it needs (205): a run stores the manifest's `title`/`symbol` and the tree's `badge` on `PanelTab` (published only
+  when changed; a failed run keeps the badge), so a hidden tab and the tab strip draw them; `PanelView.folder` (Reveal
+  Source) and `problem` (`notFound`: no such panel in scope, `needsNewer`: manifest `panelAPI` too new; a broken manifest
+  is a plain error). `panel.refresh` reruns a tab as `reload` (panel menu Refresh, banner Retry), person only; a daemon
+  older than 205 lacks it, so Refresh and Retry are hidden there (`PanelTabModel.canRefresh`).
+- `PanelTabModel` (Client, one per tab via `HostScope.panelTabs`, 4 warm): a `panel.view` answer on start and on every
+  new link (`linkGeneration`: views live in daemon memory and a tab runs on its next `panel.view`), then this tab's
+  events (one arriving after the ask wins over its answer). `notFound`/`invalidRequest` -> unavailable; any other
+  failure retries with `Backoff.standard`. Client-only state: selection (pruned to rows in the new tree), collapsed
+  sections (seeded from `collapsed`), busy action ids, flipped checks, lazy details (one `detail` act per selection;
+  failed when the act fails or the next tree still lacks it; Retry), toolbar edits (search debounced 300 ms; sent as the
+  stored state with the edits on top). A new tree or the end of a run (even a failed one keeping the tree) settles
+  flipped checks and answered details. Refusals show as a dismissible notice (`panel-notice`).
+- ⌘F is the app's Search Panel command (`panelSearchFocused`: a focused panel tab whose toolbar has a search), never a
+  window-wide shortcut: Find and Search Transcript keep ⌘F in their tabs. A list header's summary actions act on no row
+  (`panel-action-header-<i>`).
+- `PanelBodyState` (pure) decides the body: loading, unavailable, Approve to run (`panel-approve`), problem placeholder
+  with Remove (`panel-remove`, closes the tab; never automatic), first run failed (error + Retry), tree + run-error
+  banner (`panel-run-error`, stderr tail on demand, Retry).
+- Form, grid and board nodes draw a "not drawn here yet" placeholder until #1420 and #1421.
+- A row is one accessibility element (`.combine`): its action buttons aren't separate elements; UI tests run them by
+  double-click (the first action) or the context menu.
 
 ## Rules for every component
 
@@ -244,8 +269,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   `emptyStateFill()`, capped at `ContentWidth.statePanel`. Loading: a centred `DelayedProgressView` with an optional
   title. Error: `exclamationmark.triangle` in `statusError`, title, message (selectable), Retry when `retry` is set
   (reruns the last event).
-- A failed run of the program is not this node: the daemon keeps the last tree and the renderer shows a banner above it
-  (#1418).
+- A failed run of the program is not this node: the daemon keeps the last tree and the renderer shows a banner above it.
 - Ids `panel-empty`, `panel-loading`, `panel-error`, `panel-retry`.
 
 ## Root badge

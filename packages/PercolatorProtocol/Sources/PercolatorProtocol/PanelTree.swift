@@ -105,6 +105,12 @@ public struct PanelBadge: Codable, Hashable, Sendable {
     /// `#RRGGBB` (uppercased), else nil.
     public var tint: String?
 
+    public init(text: String, role: PanelRole? = nil, tint: String? = nil) {
+        self.text = text
+        self.role = role
+        self.tint = tint.flatMap(TintHex.normalized)
+    }
+
     private enum CodingKeys: String, CodingKey { case text, role, tint }
 
     public init(from decoder: any Decoder) throws {
@@ -167,6 +173,12 @@ public struct PanelConfirm: Codable, Hashable, Sendable {
     public var message: String?
     /// The confirming button's title; nil = the action's.
     public var button: String?
+
+    public init(title: String, message: String? = nil, button: String? = nil) {
+        self.title = title
+        self.message = message
+        self.button = button
+    }
 
     private enum CodingKeys: String, CodingKey { case title, message, button }
 

@@ -1,0 +1,2 @@
+NEW mac: Panel tabs draw on the Mac: the panel's toolbar, list and row details, its title and badge on the tab, Approve to Run for project panels, a banner with Retry when a run fails, and Remove when the panel is gone or needs a newer Percolator. Refresh and Reveal Source are in the tab's menu. (#1419)
+INTERNAL ios: iOS ignores the Mac-only Search Panel command; protocol 204. (#1419)

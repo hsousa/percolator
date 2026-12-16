@@ -1,0 +1,387 @@
+import Foundation
+import Observation
+import PercolatorProtocol
+
+/// Which panel tab a `PanelTabModel` shows.
+public struct PanelTabKey: Hashable, Sendable {
+    public let session: SessionID
+    public let tab: PanelTabID
+
+    public init(session: SessionID, tab: PanelTabID) {
+        self.session = session
+        self.tab = tab
+    }
+}
+
+/// What a `PanelTabModel` asks of its daemon (`DaemonStore`; a fake in tests).
+@MainActor
+public protocol PanelTabSource: AnyObject {
+    /// +1 per adopted link (observed: a new link asks for the view again).
+    var linkGeneration: Int { get }
+    func supports(method: String) -> Bool
+    func session(_ id: SessionID) -> Session?
+    func panelViews() -> AsyncStream<PanelView>
+    func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView
+    func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws
+    func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws
+    func trustPanel(session: SessionID, panel: String, hash: String) async throws
+    func refreshPanel(session: SessionID, tab: PanelTabID) async throws
+}
+
+extension DaemonStore: PanelTabSource {}
+
+/// One panel tab as this client shows it (#1419, ADR 0050; spec `docs/internals/panels.md`). The view is the daemon's
+/// (a `panel.view` answer on start and on every new link, then `panel.view` events for this tab; an event that arrived
+/// after the ask wins over its answer). A run that ends (failed or not) settles flipped checks and answered details.
+/// Everything else is this client's alone: row selection (pruned to rows still in the tree), collapsed sections (seeded
+/// from the tree's `collapsed`, then the person's), busy actions (a second click while one runs is ignored), flipped
+/// checks (shown at once, snapped back when the run fails, the next tree decides after it answers), lazy details
+/// (asked once on selection, `failed` with Retry when the act fails or the next tree still lacks it) and toolbar edits
+/// (shown at once; search debounced by `searchDebounce`; sent as the tab's stored state with the edits on top).
+/// Every act here comes from the person's own click (ADR 0050): nothing in a tree calls these by itself.
+@MainActor @Observable
+public final class PanelTabModel {
+    public enum Phase: Equatable, Sendable {
+        case loading
+        case live
+        /// The daemon refused the first view (tab or session gone): its message.
+        case unavailable(String)
+    }
+
+    /// A lazy detail being fetched or that failed (its message).
+    public enum DetailLoad: Equatable, Sendable {
+        case loading
+        case failed(String)
+    }
+
+    public static let searchDebounce: Duration = .milliseconds(300)
+    public static let missingDetailMessage = String(localized: "The panel didn't draw this row's detail.")
+
+    public let key: PanelTabKey
+    public private(set) var view: PanelView?
+    public private(set) var phase: Phase = .loading
+    public private(set) var selection: Set<String> = []
+    /// The last failed act or state change, until dismissed or the next one.
+    public private(set) var actionError: String?
+    /// +1 per ⌘F on this tab (`focusSearch()`): the toolbar's search field takes focus on each change.
+    public private(set) var searchFocusRequests = 0
+
+    private var collapsed: [String: Bool] = [:]
+    private var busy: Set<String> = []
+    private var checks: [String: Bool] = [:]
+    private var checksInFlight: Set<String> = []
+    private var details: [String: DetailLoad] = [:]
+    /// Rows whose detail act answered: the next newer tree resolves them.
+    @ObservationIgnored private var detailsAnswered: [String: Date?] = [:]
+    private var edits: [String: JSONValue] = [:]
+
+    @ObservationIgnored private let source: any PanelTabSource
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let hold: TopicHold
+    @ObservationIgnored private var follow: Task<Void, Never>?
+    @ObservationIgnored private var linkWatch: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var stopped = false
+    /// Views of this tab that arrived by event: an answer asked before the latest one is older than it.
+    @ObservationIgnored private var events = 0
+    /// The newest `panel.view` asked: only its answer applies.
+    @ObservationIgnored private var asks = 0
+    /// A running view was seen since the last finished one: the next finished view ends that run (even one that failed
+    /// and kept the tree and its `updatedAt`).
+    @ObservationIgnored private var runSeen = false
+    /// Test seam: acts sent and not answered yet.
+    private(set) var actsInFlight = 0
+
+    public init(key: PanelTabKey, source: any PanelTabSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock()) {
+        self.key = key
+        self.source = source
+        self.clock = clock
+        hold = TopicHold(topic)
+    }
+
+    isolated deinit {
+        follow?.cancel()
+        linkWatch?.cancel()
+        retryTask?.cancel()
+        searchTask?.cancel()
+    }
+
+    // MARK: Reads
+
+    /// The tab as the mirror has it (title, symbol, badge, stored toolbar state).
+    public var tab: PanelTab? { source.session(key.session)?.panelTabs?.first { $0.id == key.tab } }
+    public var tree: PanelTree? { view?.tree }
+    var hasActInFlight: Bool { actsInFlight > 0 }
+
+    /// Whether the daemon knows `panel.refresh` (an older one in the window doesn't): Refresh and Retry show only then.
+    public var canRefresh: Bool { source.supports(method: "panel.refresh") }
+
+    /// The list's sections, when the body is a list.
+    public var sections: [PanelSection]? {
+        guard case .list(let list)? = tree?.body else { return nil }
+        return list.sections
+    }
+
+    public func row(_ id: String) -> PanelRow? {
+        sections?.lazy.flatMap(\.rows).first { $0.id == id }
+    }
+
+    public func isCollapsed(_ section: PanelSection) -> Bool {
+        guard section.collapsible == true else { return false }
+        return collapsed[section.id] ?? (section.collapsed ?? false)
+    }
+
+    public func isBusy(_ id: String) -> Bool { busy.contains(id) }
+
+    /// The row's check as shown: a flip waiting for its answer, else the tree's.
+    public func checkValue(_ row: PanelRow) -> Bool? {
+        guard let check = row.check else { return nil }
+        return checks[row.id] ?? check.value
+    }
+
+    public func detailLoad(row: String) -> DetailLoad? { details[row] }
+
+    /// A toolbar control's value as shown: this client's edit, else the tab's stored state, else the tree's.
+    public func value(of id: String) -> JSONValue? {
+        if let edit = edits[id] { return edit }
+        if let stored = tab?.state?[id] { return stored }
+        return tree?.toolbar?.lazy.compactMap { Self.treeValue(of: $0, id: id) }.first
+    }
+
+    // MARK: Lifecycle
+
+    /// Follows the tab's views, after `previous` (a predecessor's teardown) is done. The view is asked again on every new
+    /// link (the daemon keeps views in memory and runs a tab on its next `panel.view`), and after a passing failure with
+    /// `Backoff.standard`; `notFound`/`invalidRequest` make the tab unavailable.
+    public func start(after previous: Task<Void, Never>? = nil) {
+        guard !started, !stopped else { return }
+        started = true
+        let views = source.panelViews()
+        let source = source
+        let links = Observations { @MainActor in source.linkGeneration }
+        // The generation at start is the baseline, read here (a bump before the watcher's first turn must count).
+        var seen = source.linkGeneration
+        follow = Task { [weak self] in
+            await previous?.value
+            await self?.hold.join()
+            self?.ask()
+            for await view in views {
+                guard let self, !self.stopped else { return }
+                guard view.tabID == self.key.tab else { continue }
+                self.events += 1
+                self.apply(view)
+            }
+        }
+        linkWatch = Task { [weak self] in
+            for await generation in links {
+                guard let self, !self.stopped else { return }
+                guard generation != seen else { continue }
+                seen = generation
+                self.ask()
+            }
+        }
+    }
+
+    public func stop() async {
+        guard !stopped else { return }
+        stopped = true
+        follow?.cancel()
+        linkWatch?.cancel()
+        retryTask?.cancel()
+        searchTask?.cancel()
+        await hold.leave()
+    }
+
+    /// Asks for the view; `failures` = passing failures in a row before this ask.
+    private func ask(failures: Int = 0) {
+        retryTask?.cancel()
+        asks += 1
+        let ask = asks
+        let eventsBefore = events
+        Task { [weak self, source, key] in
+            do {
+                let view = try await source.panelView(session: key.session, tab: key.tab)
+                guard let self, !self.stopped, ask == self.asks else { return }
+                if self.events == eventsBefore { self.apply(view) }
+                self.phase = .live
+            } catch {
+                guard let self, !self.stopped, ask == self.asks else { return }
+                switch (error as? ProtocolError)?.code {
+                case .notFound?, .invalidRequest?:
+                    if self.events == eventsBefore { self.phase = .unavailable(Self.message(error)) }
+                default:
+                    self.retry(after: failures + 1)
+                }
+            }
+        }
+    }
+
+    private func retry(after failures: Int) {
+        retryTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Backoff.standard.delay(forAttempt: failures)) } catch { return }
+            guard let self, !self.stopped else { return }
+            self.ask(failures: failures)
+        }
+    }
+
+    private func apply(_ view: PanelView) {
+        let previous = self.view?.updatedAt
+        self.view = view
+        if phase != .live { phase = .live }
+        let runEnded = runSeen && !view.running
+        runSeen = view.running
+        guard view.updatedAt != previous || runEnded else { return }
+        let rows = Set((sections ?? []).flatMap { $0.rows.map(\.id) })
+        selection.formIntersection(rows)
+        for id in checks.keys where !checksInFlight.contains(id) { checks[id] = nil }
+        for (id, answeredAt) in detailsAnswered where !view.running && (runEnded || view.updatedAt != answeredAt) {
+            detailsAnswered[id] = nil
+            details[id] = row(id)?.detail == nil && rows.contains(id) ? .failed(Self.missingDetailMessage) : nil
+        }
+        for (id, load) in details where load == .loading && row(id)?.detail != nil { details[id] = nil }
+    }
+
+    // MARK: Person's actions
+
+    public func dismissActionError() { actionError = nil }
+
+    /// Whether the tree's toolbar has a search field (⌘F is live on this tab only then).
+    public var hasSearch: Bool {
+        tree?.toolbar?.contains { if case .search = $0 { true } else { false } } ?? false
+    }
+
+    /// ⌘F: asks the toolbar's search field to take focus.
+    public func focusSearch() {
+        guard hasSearch else { return }
+        searchFocusRequests += 1
+    }
+
+    public func toggleCollapsed(_ section: PanelSection) {
+        collapsed[section.id] = !isCollapsed(section)
+    }
+
+    /// Selects `rows`; one lazy-detail row without its detail asks the program for it (once until Retry).
+    public func select(_ rows: Set<String>) {
+        selection = rows
+        guard rows.count == 1, let id = rows.first, let row = row(id), row.lazyDetail == true, row.detail == nil,
+              details[id] == nil else { return }
+        askDetail(id)
+    }
+
+    public func retryDetail(row id: String) {
+        details[id] = nil
+        askDetail(id)
+    }
+
+    private func askDetail(_ id: String) {
+        details[id] = .loading
+        let sentAt = view?.updatedAt
+        send(.detail(row: id)) { [weak self] error in
+            guard let self, self.details[id] == .loading else { return }
+            if let error {
+                self.details[id] = .failed(Self.message(error))
+            } else {
+                self.detailsAnswered[id] = sentAt
+            }
+        }
+    }
+
+    /// Runs `action` (a click on it; `id` is its a11y id and busy key) for `rows`; ignored while it runs or disabled.
+    public func run(_ action: PanelAction, id: String, rows: [String]?) {
+        guard action.disabled != true, !busy.contains(id) else { return }
+        busy.insert(id)
+        send(.action(action.action, rows: rows)) { [weak self] error in
+            self?.busy.remove(id)
+            if let error { self?.actionError = Self.message(error) }
+        }
+    }
+
+    public func flipCheck(_ row: PanelRow) {
+        guard let check = row.check, row.disabled != true, !checksInFlight.contains(row.id) else { return }
+        let value = !(checks[row.id] ?? check.value)
+        checks[row.id] = value
+        checksInFlight.insert(row.id)
+        send(.check(row: row.id, value: value, action: check.action)) { [weak self] error in
+            self?.checksInFlight.remove(row.id)
+            if let error {
+                self?.checks[row.id] = nil
+                self?.actionError = Self.message(error)
+            }
+        }
+    }
+
+    /// A toolbar control changed. `debounced` (search) waits `searchDebounce` after the last change.
+    public func setValue(_ value: JSONValue, for id: String, debounced: Bool) {
+        edits[id] = value
+        searchTask?.cancel()
+        guard debounced else { return sendState() }
+        searchTask = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.searchDebounce) } catch { return }
+            self?.sendState()
+        }
+    }
+
+    private func sendState() {
+        let sent = edits
+        let state = (tab?.state ?? [:]).merging(sent) { _, edit in edit }
+        Task { [weak self, source, key] in
+            do {
+                try await source.setPanelState(session: key.session, tab: key.tab, state: state)
+                self?.dropEdits(sent)
+            } catch {
+                self?.dropEdits(sent)
+                self?.actionError = Self.message(error)
+            }
+        }
+    }
+
+    /// Edits sent are dropped once answered (the stored state shows them) unless a newer edit replaced them.
+    private func dropEdits(_ sent: [String: JSONValue]) {
+        for (id, value) in sent where edits[id] == value { edits[id] = nil }
+    }
+
+    public func refresh() {
+        Task { [weak self, source, key] in
+            do { try await source.refreshPanel(session: key.session, tab: key.tab) } catch { self?.actionError = Self.message(error) }
+        }
+    }
+
+    /// Approves the project panel at the hash its view showed ("Approve to run").
+    public func approve() {
+        guard let approval = view?.approval else { return }
+        Task { [weak self, source, key] in
+            do {
+                try await source.trustPanel(session: key.session, panel: approval.panel, hash: approval.hash)
+            } catch {
+                self?.actionError = Self.message(error)
+            }
+        }
+    }
+
+    private func send(_ input: PanelUserInput, then done: @escaping @MainActor ((any Error)?) -> Void) {
+        actsInFlight += 1
+        Task { [weak self, source, key] in
+            var failure: (any Error)?
+            do { try await source.actInPanel(session: key.session, tab: key.tab, input: input) } catch { failure = error }
+            self?.actsInFlight -= 1
+            done(failure)
+        }
+    }
+
+    // MARK: Helpers
+
+    static func message(_ error: any Error) -> String {
+        (error as? ProtocolError)?.message ?? error.localizedDescription
+    }
+
+    private static func treeValue(of item: PanelToolbarItem, id: String) -> JSONValue? {
+        switch item {
+        case .segmented(let choice) where choice.id == id, .picker(let choice) where choice.id == id: choice.value.map(JSONValue.string)
+        case .search(let search) where search.id == id: .string(search.value ?? "")
+        case .toggle(let toggle) where toggle.id == id: .bool(toggle.value)
+        default: nil
+        }
+    }
+}

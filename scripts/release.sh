@@ -543,7 +543,12 @@ refresh_website() {
 
 # iOS (#440). asc_: the asc CLI on the release profile. asc_auth: xcodebuild's automatic signing and upload with the API
 # key (cloud-managed distribution certificate).
-asc_() { "$ASC" --profile "$asc_profile" "$@"; }
+asc_() {
+  # The .p8, not the stored profile: the keychain can refuse an agent's shell (#1447). PERCOLATOR_ASC_PROFILE picks one.
+  if [[ -n ${PERCOLATOR_ASC_PROFILE:-} || ! -f "$asc_key_path" ]]; then "$ASC" --profile "$asc_profile" "$@"; return; fi
+  env -u ASC_PROFILE ASC_BYPASS_KEYCHAIN=0 ASC_KEY_ID="$asc_key_id" ASC_ISSUER_ID="$asc_issuer" \
+    ASC_PRIVATE_KEY_PATH="$asc_key_path" "$ASC" "$@"
+}
 asc_auth=(-allowProvisioningUpdates -authenticationKeyPath "$asc_key_path" -authenticationKeyID "$asc_key_id"
   -authenticationKeyIssuerID "$asc_issuer")
 export_options() { # export_options <export|upload>: ExportOptions.plist for App Store Connect
@@ -637,7 +642,9 @@ publish_ios() {
       -exportPath "$work/upload" -exportOptionsPlist "$work/UploadOptions.plist" "${asc_auth[@]}" 2>&1); then
       break
     fi
-    if grep -q -e 'Redundant Binary Upload' -e 'already uploaded a build' <<< "$output"; then
+    # The newer wording names the version it has: only this build's counts.
+    if grep -q -e 'Redundant Binary Upload' -e 'already uploaded a build' <<< "$output" ||
+      grep -q -E "previously uploaded version: [^0-9]*${build}([^0-9]|\$)" <<< "$output"; then
       echo "App Store Connect already has build $build"
       break
     fi
@@ -675,11 +682,12 @@ publish_ios() {
       die "can't add build $build to the TestFlight group $testflight_group; re-run to retry"
   fi
   # Submitted already (a re-run) = a submission listed; none = not found. Anything else stops: submitting twice fails.
-  local view submitted=
-  if view=$(asc_ builds beta-app-review-submission view --build-id "$build_id" --output json 2>&1); then
+  # stderr apart: asc can answer "none" with exit 0 and a notice there, which isn't JSON (#1447).
+  local view submitted= errors="$work/review-view.err"
+  if view=$(asc_ builds beta-app-review-submission view --build-id "$build_id" --output json 2> "$errors"); then
     submitted=$("$JQ" -r '.data.id // empty' <<< "$view") || die "can't read build $build's Beta App Review submission"
-  elif ! grep -q -i -e 'not found' -e 'no beta app review submission found' -e '404' <<< "$view"; then
-    echo "$view" >&2
+  elif ! grep -q -i -e 'not found' -e 'no beta app review submission found' -e '404' "$errors"; then
+    cat "$errors" >&2
     die "can't read build $build's Beta App Review submission; re-run scripts/release.sh ios to retry"
   fi
   if [[ -z "$submitted" ]]; then
@@ -1108,7 +1116,7 @@ else
   # (Xcode Cloud's included), the external group, and what Beta App Review needs (a dry run only warns about those).
   [[ -f "$asc_key_path" ]] || die "no App Store Connect API key at $asc_key_path (docs/releasing.md iOS)"
   builds_json=$(asc_ builds list --app "$asc_app" --paginate --output json) ||
-    die "asc can't list the builds of app $asc_app (asc --profile $asc_profile; docs/releasing.md iOS)"
+    die "asc can't list the builds of app $asc_app (key $asc_key_id, or PERCOLATOR_ASC_PROFILE; docs/releasing.md iOS)"
   testflight_build=$("$JQ" -r '[.data[].attributes.version | tonumber? // empty] | max // 0' <<< "$builds_json") ||
     die "can't read the builds of app $asc_app"
   if ((promoting)); then

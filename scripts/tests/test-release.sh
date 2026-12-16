@@ -55,7 +55,7 @@ if [[ "$1" == -exportArchive && -f "$(option -archivePath)/Info.plist" ]]; then
       count=$(cat "$STORE/upload-failures" 2> /dev/null || echo 0)
       if ((count < ${STUB_IOS_UPLOAD_FAIL%% *})); then
         echo $((count + 1)) > "$STORE/upload-failures"; echo "error: ${STUB_IOS_UPLOAD_FAIL#* }" >&2
-        [[ "$STUB_IOS_UPLOAD_FAIL" == *Redundant* ]] && { mkdir -p "$STORE/asc/uploaded"; touch "$STORE/asc/uploaded/$build"; }
+        [[ "$STUB_IOS_UPLOAD_FAIL" == *Redundant* || "$STUB_IOS_UPLOAD_FAIL" == *"already been used"* ]] && { mkdir -p "$STORE/asc/uploaded"; touch "$STORE/asc/uploaded/$build"; }
         exit 70
       fi
     fi
@@ -390,6 +390,7 @@ STUB
 cat > "$bin/asc" << 'STUB'
 #!/usr/bin/env bash
 echo "asc $*" >> "$STUB_LOG"
+echo "asc-env key=${ASC_KEY_ID:-} issuer=${ASC_ISSUER_ID:-} path=${ASC_PRIVATE_KEY_PATH:-} profile=${ASC_PROFILE:-} bypass=${ASC_BYPASS_KEYCHAIN:-}" >> "$STUB_LOG"
 [[ -z "${STUB_ASC_BROKEN:-}" ]] || { echo "Error: unauthorized (401)" >&2; exit 1; }
 args=("$@")
 option() { local i; for ((i = 0; i < ${#args[@]}; i++)); do [[ "${args[i]}" == "$1" ]] && echo "${args[i + 1]}"; done; }
@@ -443,6 +444,10 @@ case "$1 $2 ${3:-}" in
   "builds add-groups "*) echo "$(option --group)" >> "$a/groups" ;;
   "builds beta-app-review-submission view")
     [[ -z "${STUB_ASC_VIEW_BROKEN:-}" ]] || { echo "Error: internal server error (500)" >&2; exit 1; }
+    if [[ ! -f "$a/submitted" && -n "${STUB_ASC_VIEW_EMPTY:-}" ]]; then # a newer asc: exit 0, a notice on stderr (#1447)
+      echo "No beta app review submission exists for build $(option --build-id)." >&2
+      echo '{"data":null}'; exit 0
+    fi
     [[ -f "$a/submitted" ]] || {
       echo "Error: builds beta-app-review-submission view: no beta app review submission found for build \"$(option --build-id)\"" >&2
       exit 4
@@ -1531,7 +1536,8 @@ check "archive, export, then upload, processing, What to Test, the external grou
 grep -q '<string>upload</string>' "$repo/build/release/ios-26.2/UploadOptions.plist"; check "the upload exports to App Store Connect" $?
 [[ "$(cat "$store/asc/notes")" == "$(printf 'New\n- Answer approvals from the notification')" ]]
 check "What to Test is the public iOS notes as plain text (section names, no Markdown headings)" $?
-grep -q '^asc --profile percolator ' "$work/log"; check "asc uses the percolator profile" $?
+! grep -q '^asc --profile' "$work/log" && grep -q "^asc-env key=T9A27CZKM9 issuer=d61f93ca-7007-43de-9376-21d2da4aaa01 path=$work/AuthKey_TEST.p8 profile= bypass=0$" "$work/log"
+check "asc authenticates with the API key file, never the keychain profile (#1447)" $?
 grep -q '^gh release create ios/26.2 .*--latest=false' "$work/log" && grep -q '^gh release create ios/26.2 .*--verify-tag' "$work/log"
 check "the iOS GitHub Release is never marked latest (the Mac's feed)" $?
 [[ "$(cat "$(rel)/draft")" == false ]] && [[ "$(cat "$(rel)/notes")" == "$(ios_public 26.2)" ]]
@@ -1552,6 +1558,24 @@ make_repo
 run STUB_IOS_UPLOAD_FAIL="1 Redundant Binary Upload. You've already uploaded a build with build number '9' for version number '26.2'." -- ios --version 26.2
 ((status == 0)) && [[ "$(uploads)" == 1 ]] && grep -q 'already has build' "$work/out"
 check "App Store Connect already having the build counts as uploaded" $?
+duplicate="error: exportArchive The provided entity includes an attribute with a value that has already been used. The bundle version must be higher than the previously uploaded version:"
+make_repo
+build=$(($(git_ rev-list --count HEAD) + 1))
+run STUB_IOS_UPLOAD_FAIL="1 $duplicate ‘${build}’. (ID: 88a2b57d)" -- ios --version 26.2
+((status == 0)) && [[ "$(uploads)" == 1 ]] && grep -q 'already has build' "$work/out"
+check "the 'value already used' answer for this build counts as uploaded (#1447)" $?
+make_repo
+run STUB_IOS_UPLOAD_FAIL="9 $duplicate ‘99999’. (ID: 88a2b57d)" PERCOLATOR_RELEASE_ATTEMPTS=1 -- ios --version 26.2
+((status != 0)) && ! grep -q 'already has build' "$work/out" && [[ "$(releases)" == 0 ]]
+check "the same answer naming another build still fails" $?
+make_repo
+run STUB_ASC_VIEW_EMPTY=1 -- ios --version 26.2
+((status == 0)) && grep -q '^asc .*review submit' "$work/log" && [[ "$(releases)" == 1 ]]
+check "no submission, told with exit 0 and a notice on stderr, is submitted (#1447)" $?
+make_repo
+run PERCOLATOR_ASC_PROFILE=other -- ios --version 26.2
+((status == 0)) && grep -q '^asc --profile other ' "$work/log" && ! grep -q '^asc-env key=T9A27CZKM9' "$work/log"
+check "PERCOLATOR_ASC_PROFILE still picks a stored asc profile" $?
 make_repo
 run STUB_IOS_UPLOAD_FAIL="9 The network connection was lost." PERCOLATOR_RELEASE_ATTEMPTS=2 -- ios --version 26.2
 ((status != 0)) && [[ -n "$(git -C "$origin" tag --list 'ios/26.2')" ]] && grep -q 're-run' "$work/out" && [[ "$(releases)" == 0 ]]

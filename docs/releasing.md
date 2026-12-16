@@ -334,7 +334,9 @@ The Mac flow's steps, with these differences:
    same rule, the apps swapped); the build number above every build App Store Connect has (Xcode Cloud's 1-5
    included); the external group `Public` (`PERCOLATOR_TESTFLIGHT_GROUP`); Beta App Review contact details and Test
    Information (beta description, feedback email) set in App Store Connect > TestFlight (a dry run only warns). All
-   `asc` calls use profile `percolator` (`PERCOLATOR_ASC_PROFILE`), app `6833256273`. No delta sources: the Mac's
+   `asc` calls authenticate with that `.p8` (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_PATH`), never the
+   keychain, which can refuse an agent's shell (-25293, #1447); `PERCOLATOR_ASC_PROFILE` picks a stored `asc` profile
+   instead. App `6833256273`. No delta sources: the Mac's
    cached zips are neither fetched nor pruned.
 2. **Notes**: `ios` fragments compiled into `release-notes/ios/<v>.md` (none = refused), reviewed as for the Mac.
 3. **Release commit + tag** `chore: release Percolator <v> for iOS`, `ios/<v>`, local only.
@@ -346,7 +348,7 @@ The Mac flow's steps, with these differences:
    tag.
 5. **Push** main and the tag, as for the Mac.
 6. **TestFlight**, each step checked first so a re-run resumes: upload (`-exportArchive`, `destination upload`, 5
-   attempts; App Store Connect refusing a build number it has counts as done), wait for processing
+   attempts; App Store Connect refusing this build number as one it has counts as done), wait for processing
    (`asc builds wait`), What to Test = the public notes as plain text (`New` / `Fixed`, cut to 4000
    characters), en-US, add to `Public`, submit for Beta App Review.
 7. **GitHub Release** `ios/<v>` with the notes, `--latest=false` (the Mac's feed follows latest), no assets.
@@ -479,8 +481,8 @@ no provider flag, the account has one).
    can't be edited after creation. Id `T9A27CZKM9`, issuer `d61f93ca-7007-43de-9376-21d2da4aaa01`. The `.p8` lives
    outside the repo at `~/.appstoreconnect/private_keys/AuthKey_T9A27CZKM9.p8` (mode 0600; the default lookup path of
    `altool`/`notarytool`); scripts read the ids from `PERCOLATOR_ASC_KEY_ID` / `PERCOLATOR_ASC_ISSUER_ID`. The same
-   key can serve `notarytool` too. Locally it is the `asc` profile `percolator` (`asc --profile percolator …`;
-   not the default profile). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and
+   key can serve `notarytool` too. By hand it is also the `asc` profile `percolator` (`asc --profile percolator …`;
+   not the default profile; the release script reads the `.p8`). Apple hands out the `.p8` once: back it up in the password manager; lost = revoke and
    create a new key.
 
 ### Decisions

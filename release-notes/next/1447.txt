@@ -1,0 +1,1 @@
+INTERNAL: release.sh: asc uses the .p8 key; iOS review and re-upload steps fixed. (#1447)

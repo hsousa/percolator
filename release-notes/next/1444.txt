@@ -1,0 +1,1 @@
+FIXED mac,ios: Question cards and answered question records use the transcript's mark column: option marks and the gap before their labels match the other transcript lines. (#1444)

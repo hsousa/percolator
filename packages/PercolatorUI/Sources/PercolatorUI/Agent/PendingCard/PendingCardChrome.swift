@@ -129,10 +129,14 @@ struct Keycap: View {
             .foregroundStyle(onAccent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
             .padding(.horizontal, 5)
             .frame(minWidth: 18, minHeight: 18)
-            .background(onAccent ? Color.white.opacity(0.2) : Color.primary.opacity(0.06), in: .rect(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(onAccent ? Color.white.opacity(0.25) : Color.primary.opacity(style.requestCard.card.hairlineOpacity)))
+            .background(onAccent ? Color.white.opacity(card.onAccentFillOpacity) : Color.primary.opacity(card.keyCapFillOpacity),
+                        in: .rect(cornerRadius: card.keyCapCornerRadius))
+            .overlay(RoundedRectangle(cornerRadius: card.keyCapCornerRadius)
+                .strokeBorder(onAccent ? Color.white.opacity(card.onAccentBorderOpacity) : Color.primary.opacity(card.card.hairlineOpacity)))
             .accessibilityHidden(true)
     }
+
+    private var card: TranscriptStyle.RequestCard { style.requestCard }
 }
 
 /// The footer's buttons: a filled pill, prominent = accent. Keycaps ride in the label (hidden on iOS).
@@ -149,8 +153,9 @@ struct PendingCardButtonStyle: ButtonStyle {
             .padding(.horizontal, 13)
             .padding(.vertical, 6)
             .background(prominent ? AnyShapeStyle(Color.accentColor)
-                : AnyShapeStyle(Color.primary.opacity(style.requestCard.buttonFillOpacity)), in: .rect(cornerRadius: 8))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+                : AnyShapeStyle(Color.primary.opacity(style.requestCard.buttonFillOpacity)),
+                        in: .rect(cornerRadius: style.requestCard.controlCornerRadius))
+            .opacity(isEnabled ? (configuration.isPressed ? style.requestCard.pressedOpacity : 1) : style.requestCard.disabledOpacity)
             // Touch: a finger-sized hit area around the pill (the pill keeps its size).
             .frame(minWidth: style.requestCard.minHitTarget, minHeight: style.requestCard.minHitTarget)
             .contentShape(.rect)
@@ -219,36 +224,40 @@ struct PendingCardFooter<Leading: View, Trailing: View>: View {
 struct PendingChoiceMark: View {
     let selected: Bool
     let multi: Bool
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
+        let border = selected ? Color.accentColor : Color.primary.opacity(style.requestCard.controlBorderOpacity)
         Group {
             if multi {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: style.requestCard.checkboxCornerRadius)
                     .fill(selected ? Color.accentColor : .clear)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.34), lineWidth: 1.5)
+                        RoundedRectangle(cornerRadius: style.requestCard.checkboxCornerRadius).strokeBorder(border, lineWidth: 1.5)
                     }
                     .overlay {
                         if selected { Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white) }
                     }
             } else {
                 Circle()
-                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.34), lineWidth: selected ? 6 : 1.5)
+                    .strokeBorder(border, lineWidth: selected ? 6 : 1.5)
             }
         }
-        .frame(width: 20, height: 20)
+        .frame(width: style.line.markSlot, height: style.line.markSlot)
         .accessibilityHidden(true)
     }
 }
 
 /// The "Recommended" pill beside an option's label.
 struct RecommendedPill: View {
+    @Environment(\.transcriptStyle) private var style
+
     var body: some View {
         Text("Recommended", bundle: .module)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.tint)
             .padding(.horizontal, 7)
             .padding(.vertical, 1)
-            .background(Color.accentColor.opacity(0.12), in: .capsule)
+            .background(Color.accentColor.opacity(style.requestCard.accentFillOpacity), in: .capsule)
     }
 }

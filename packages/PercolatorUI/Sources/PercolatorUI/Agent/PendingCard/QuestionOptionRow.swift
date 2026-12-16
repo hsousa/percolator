@@ -17,7 +17,7 @@ struct QuestionOptionRowContent<Label: View>: View {
     @Environment(\.transcriptStyle) private var style
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: style.line.gap) {
             PendingChoiceMark(selected: selected, multi: multi).padding(.top, 1)
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 HStack(spacing: Spacing.m) {

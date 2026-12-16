@@ -153,6 +153,46 @@ import Testing
         #expect(question.rect.minY >= headerBand.rect.maxY + Double(context.rowStyle.card.padding) - 0.5)
     }
 
+    /// #1444: the record's marks are line marks from the style, never its own sizes: the status symbol at the line glyph
+    /// (entries indent by glyph + gap), each option's mark in the line slot at the line glyph with the line gap before its
+    /// label; options not chosen dim, and the preview box rounds, by the request card's values.
+    @Test(arguments: [TranscriptStyle.mac, Self.oddMarks]) func theRecordDrawsLineMarks(style: TranscriptStyle) throws {
+        let context = TranscriptLayoutContext(width: 600, bodySize: TranscriptType.designBodySize, linkingFiles: false,
+                                              style: style)
+        let row = TranscriptLayoutBuilder.layout(.tool(Self.answered), version: 1, context: context,
+                                                 pieces: TranscriptPieceCache(), markdown: MarkdownBlockCache(countLimit: 10))
+        let line = context.rowStyle.line
+        let status = try #require(Self.symbols(row).first { $0.name == "checkmark.circle.fill" })
+        #expect(status.pointSize == line.glyphSize && status.rect.width == line.glyphSize)
+        let statusPiece = try #require(row.pieces.first { piece in
+            piece.layout.decorations.contains { if case .symbol(let s) = $0 { s.name == status.name } else { false } }
+        })
+        let question = try Self.region(row, "answered-question-k-0")
+        #expect(abs(question.rect.minX - statusPiece.origin.x - (line.glyphSize + line.gap)) < 0.01)
+
+        let chosen = try #require(row.pieces.first { piece in
+            piece.layout.decorations.contains { if case .symbol(let s) = $0 { s.name == "largecircle.fill.circle" } else { false } }
+        })
+        let mark = try #require(chosen.layout.decorations.lazy.compactMap { if case .symbol(let s) = $0 { s } else { nil } }.first)
+        #expect(mark.rect.width == line.markSlot && mark.rect.height == line.markSlot && mark.pointSize == line.glyphSize)
+        let label = try Self.region(row, "record-option-k-0-0")
+        #expect(abs(label.rect.minX - chosen.origin.x - (line.markSlot + line.gap)) < 0.01)
+        #expect(try Self.piece(row, text: "Side by side").opacity == style.requestCard.dimmedOpacity)
+        let preview = try #require(row.backdrops.first { $0.kind == .fill(.quaternaryHalf) })
+        #expect(preview.radius == Double(style.requestCard.previewCornerRadius))
+    }
+
+    /// Line and request-card values no other style shares, so a record drawing its own sizes fails.
+    nonisolated static let oddMarks: TranscriptStyle = {
+        var style = TranscriptStyle.mac
+        style.line.markSlot = 23
+        style.line.glyphSize = 13
+        style.line.gap = 5
+        style.requestCard.dimmedOpacity = 0.3
+        style.requestCard.previewCornerRadius = 3
+        return style
+    }()
+
     /// The toggle expands the record (the row's own key, collapsed by default) into the full cards read-only: the compact
     /// entries are an inverted band of the same key, the cards a normal one; the toggle reads Show/Hide.
     @Test func theRecordExpandsToTheReadOnlyCards() throws {

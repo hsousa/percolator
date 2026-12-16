@@ -9,10 +9,8 @@ enum AnsweredQuestions {
 /// A question record's fixed parts: the SwiftUI record and the drawn one (`CardRowLayout.record`) both use them. The
 /// frame, band and paddings are the plain card's (`TranscriptStyle.card`, #1442).
 enum QuestionRecordMetrics {
-    /// The status symbol, and its gap before the title (the entries indent by both).
-    static let iconSize = 15.0
-    static let iconGap = Double(Spacing.m)
-    static var textInset: Double { iconSize + iconGap }
+    /// The status symbol is a line mark (`TranscriptStyle.line`): the entries indent by its glyph and gap.
+    static func textInset(_ line: TranscriptStyle.Line) -> Double { line.glyphSize + line.gap }
     /// Between compact entries, and between an entry's lines.
     static let entrySpacing = 9.0
     static let lineGap = Double(Spacing.xxs)
@@ -21,10 +19,6 @@ enum QuestionRecordMetrics {
     static let answerIconGap = Double(Spacing.xs)
     /// Expanded: between the read-only cards.
     static let cardSpacing = 10.0
-    static let markSize = 20.0
-    static let markGap = 14.0
-    /// An answered card's options not chosen.
-    static let dimmedOpacity = 0.42
 
     static func symbol(_ outcome: QuestionRecord.Outcome) -> (String, SymbolSlot.Tint) {
         switch outcome {
@@ -87,10 +81,10 @@ struct QuestionRecordBlock: View {
 
     private var header: some View {
         let (symbol, tint) = Metrics.symbol(record.outcome)
-        return HStack(spacing: Metrics.iconGap) {
-            Image(systemName: symbol).font(.system(size: Metrics.iconSize))
+        return HStack(spacing: style.line.gap) {
+            Image(systemName: symbol).font(.system(size: style.line.glyphSize))
                 .foregroundStyle(Self.style(tint))
-                .frame(width: Metrics.iconSize)
+                .frame(width: style.line.glyphSize)
                 .accessibilityHidden(true)
             Text(verbatim: QuestionRecord.title(record.outcome, count: record.entries.count))
                 .font(TranscriptType.metadata).foregroundStyle(.secondary)
@@ -134,7 +128,7 @@ struct QuestionRecordBlock: View {
             }
         }
         .textSelection(.enabled)
-        .padding(.leading, Metrics.textInset)
+        .padding(.leading, Metrics.textInset(style.line))
     }
 
     /// One question as the live card draws it, read-only: answered, the options not chosen dim.
@@ -146,7 +140,7 @@ struct QuestionRecordBlock: View {
                 let chosen = entry.chosen.contains(optionIndex)
                 PendingCardHairline()
                 QuestionOptionRowContent(option: option, selected: chosen, multi: entry.multiSelect)
-                    .opacity(dims && !chosen ? Metrics.dimmedOpacity : 1)
+                    .opacity(dims && !chosen ? style.requestCard.dimmedOpacity : 1)
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     .accessibilityIdentifier("record-option-\(tool.id)-\(index)-\(optionIndex)")
@@ -196,6 +190,7 @@ struct QuestionPreviewBox: View {
     let preview: String
     /// false: no background or border (the question card's pane draws one around all its stacked previews).
     var framed = true
+    @Environment(\.transcriptStyle) private var style
 
     var body: some View {
         let box = ScrollView([.vertical, .horizontal]) {
@@ -210,7 +205,8 @@ struct QuestionPreviewBox: View {
         .fixedSize(horizontal: false, vertical: true)
         if framed {
             box
-                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 6))
+                .background(.quaternary.opacity(style.requestCard.previewFillOpacity),
+                            in: .rect(cornerRadius: style.requestCard.previewCornerRadius))
         } else {
             box
         }

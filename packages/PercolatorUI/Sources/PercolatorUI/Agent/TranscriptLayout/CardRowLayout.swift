@@ -60,8 +60,9 @@ enum CardRowLayout {
         let frame = CardFrame(context: context)
         let left = frame.padding
         let inner = max(context.width - 2 * frame.padding, 1)
-        let textX = left + Metrics.textInset
-        let textWidth = max(inner - Metrics.textInset, 1)
+        let mark = context.rowStyle.line
+        let textX = left + Metrics.textInset(mark)
+        let textWidth = max(inner - Metrics.textInset(mark), 1)
         var build = ToolLayout.Build(top: 0)
         func text(_ layout: TextLayout, role: PieceLayout.Role = .body, at origin: CGPoint, opacity: Double = 1,
                   shownWhen: FoldCondition? = nil) {
@@ -77,12 +78,12 @@ enum CardRowLayout {
                          width: .greatestFiniteMagnitude)
         let hide = plain(QuestionRecord.toggleTitle(expanded: true, count: record.entries.count), size: meta, role: .link,
                          width: .greatestFiniteMagnitude)
-        let lineHeight = max(title.height, Metrics.iconSize)
+        let lineHeight = max(title.height, mark.glyphSize)
         let (symbol, tint) = Metrics.symbol(record.outcome)
-        let iconRect = CGRect(x: 0, y: 0, width: Metrics.iconSize, height: Metrics.iconSize)
-        build.add(PieceLayout(texts: [], quoteBar: nil, height: Metrics.iconSize, decorations: [
-            .symbol(SymbolSlot(name: symbol, rect: iconRect, tint: tint, pointSize: Metrics.iconSize)),
-        ]), at: CGPoint(x: left, y: y + (lineHeight - Metrics.iconSize) / 2))
+        let iconRect = CGRect(x: 0, y: 0, width: mark.glyphSize, height: mark.glyphSize)
+        build.add(PieceLayout(texts: [], quoteBar: nil, height: mark.glyphSize, decorations: [
+            .symbol(SymbolSlot(name: symbol, rect: iconRect, tint: tint, pointSize: mark.glyphSize)),
+        ]), at: CGPoint(x: left, y: y + (lineHeight - mark.glyphSize) / 2))
         let titleRect = CGRect(x: textX, y: y + (lineHeight - title.height) / 2, width: title.lines.first?.width ?? 0,
                                height: title.height)
         text(title, role: .chrome, at: titleRect.origin)
@@ -204,17 +205,18 @@ enum CardRowLayout {
         y += question.height + pad
         let band = y - top
 
-        // Option rows, then Other.
-        let labelX = x + pad + Metrics.markSize + Metrics.markGap
+        // Option rows, then Other: the mark in the line slot, as the live card's choice mark.
+        let line = context.rowStyle.line
+        let labelX = x + pad + line.markSlot + line.gap
         let labelWidth = max(width - pad - (labelX - x), 1)
         func optionRow(label: String, recommended: Bool, detail: String?, chosen: Bool, regionID: String) {
             rule()
             y += 1 + pad
-            let opacity = dims && !chosen ? Metrics.dimmedOpacity : 1
+            let opacity = dims && !chosen ? context.rowStyle.requestCard.dimmedOpacity : 1
             let mark = Metrics.markSymbol(selected: chosen, multi: entry.multiSelect)
-            build.add(PieceLayout(texts: [], quoteBar: nil, height: Metrics.markSize, decorations: [
-                .symbol(SymbolSlot(name: mark, rect: CGRect(x: 0, y: 0, width: Metrics.markSize, height: Metrics.markSize),
-                                   tint: chosen ? .accent : .tertiary, pointSize: Metrics.markSize * 0.85)),
+            build.add(PieceLayout(texts: [], quoteBar: nil, height: line.markSlot, decorations: [
+                .symbol(SymbolSlot(name: mark, rect: CGRect(x: 0, y: 0, width: line.markSlot, height: line.markSlot),
+                                   tint: chosen ? .accent : .tertiary, pointSize: line.glyphSize)),
             ]), at: CGPoint(x: x + pad, y: y), opacity: opacity)
             let labelLayout = inline(label, size: prose, role: .primary, width: labelWidth)
             place(labelLayout, at: CGPoint(x: labelX, y: y), opacity: opacity)
@@ -240,7 +242,7 @@ enum CardRowLayout {
                 place(layout, at: CGPoint(x: labelX, y: bottom + Double(Spacing.xs)), opacity: opacity)
                 bottom += Double(Spacing.xs) + layout.height
             }
-            y = max(bottom, y + Metrics.markSize) + pad
+            y = max(bottom, y + line.markSlot) + pad
         }
         for (optionIndex, option) in entry.options.enumerated() {
             optionRow(label: QuestionDraft.displayLabel(option.label), recommended: QuestionDraft.isRecommended(option.label),
@@ -303,7 +305,7 @@ enum CardRowLayout {
                                   quoteBar: nil, height: boxHeight), at: CGPoint(x: x, y: top))
         }
         let box = CGRect(x: x, y: top, width: width, height: boxHeight)
-        build.backdrops.append(.init(rect: box, radius: 6, kind: .fill(.quaternaryHalf)))
+        build.backdrops.append(.init(rect: box, radius: context.rowStyle.requestCard.previewCornerRadius, kind: .fill(.quaternaryHalf)))
         build.regions.append(AccessibleRegion(id: regionID, rect: box, text: string))
         return box.maxY
     }

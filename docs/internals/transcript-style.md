@@ -89,9 +89,16 @@ A card that needs the person: tool approvals, questions, spawn plans, held messa
   `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, held) and
   `QuestionBlock`.
 - Buttons: a hit area at least `requestCard.minHitTarget` square (touch 44; the pill keeps its size).
+- Controls: footer buttons and question tabs round at `controlCornerRadius` (8), a button pressed / disabled at
+  `pressedOpacity` / `disabledOpacity`; key caps `keyCapCornerRadius` (5) on the label colour at `keyCapFillOpacity`
+  (on a prominent button white at `onAccentFillOpacity`, outlined at `onAccentBorderOpacity`); choice marks fill the
+  line slot (`line.markSlot`, `line.gap` before the label), a check box at `checkboxCornerRadius` (6), unselected
+  outlines (and a tab's number) at `controlBorderOpacity`; the Recommended pill the accent at `accentFillOpacity`; a
+  sent preview box `previewCornerRadius` (6) on the quaternary label at `previewFillOpacity` (drawn `.quaternaryHalf`).
 - States: waiting, answering (buttons disabled), answered: an approval leaves a decision mark on the tool line; a
   question leaves its record (`QuestionRecordBlock` / drawn `CardRowLayout.record`), a plain Card (status line on the
-  band) whose expanded read-only question cards are plain cards too (`.plain` band, no pill).
+  band) whose expanded read-only question cards are plain cards too (`.plain` band, no pill). Its status symbol and
+  option marks are line marks (`line` glyph, slot, gap); options not chosen dim to `dimmedOpacity`.
 - `LimitBanner` (above the composer) is a plain Card frame, opaque under its shape.
 
 ### Content block

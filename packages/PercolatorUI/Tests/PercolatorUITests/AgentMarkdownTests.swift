@@ -550,6 +550,15 @@ import Testing
         #expect(ChipRects.merge(line) == [CGRect(x: 0, y: 9, width: 10, height: 18), CGRect(x: 15, y: 9, width: 10, height: 18)])
     }
 
+    /// The drawn chip's corners: `cornerRadius`, never more than half the chip (CGPath requires it), so a sliver of a
+    /// wrapped span still draws.
+    @Test func aChipRoundsAtItsRadiusCappedToHalfItsSize() {
+        #expect(ChipRects.drawnCornerRadius(CGRect(x: 0, y: 0, width: 30, height: 18)) == ChipRects.cornerRadius)
+        #expect(ChipRects.drawnCornerRadius(CGRect(x: 0, y: 0, width: 5, height: 18)) == 2.5)
+        #expect(ChipRects.drawnCornerRadius(CGRect(x: 0, y: 0, width: 30, height: 3)) == 1.5)
+        #expect(ChipRects.drawnCornerRadius(.zero) == 0)
+    }
+
     @Test func aLineWithoutCodeHasNoChips() {
         #expect(ChipRects.merge([(rect(0, 10), false)]).isEmpty)
         #expect(ChipRects.merge([]).isEmpty)

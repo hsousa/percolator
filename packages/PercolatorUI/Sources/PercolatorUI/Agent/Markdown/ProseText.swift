@@ -72,6 +72,11 @@ enum ChipRects {
     static let cornerRadius = 4.0
     static let opacity = 0.06
 
+    /// A drawn chip's corners (`CGPath(roundedRect:)` requires at most half its width and height).
+    static func drawnCornerRadius(_ chip: CGRect) -> Double {
+        max(0, min(cornerRadius, chip.width / 2, chip.height / 2))
+    }
+
     /// One rect per code span from a line's runs (`(bounds, isChip)` in order): consecutive chip runs are one span
     /// (its no-break-space padding falls back to another font, so a span is several runs).
     static func merge(_ runs: [(CGRect, Bool)]) -> [CGRect] {

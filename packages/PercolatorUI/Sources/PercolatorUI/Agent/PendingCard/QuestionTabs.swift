@@ -69,7 +69,7 @@ struct QuestionTabs: View {
                 } else {
                     Text(verbatim: "\(index + 1)").font(.system(size: 10)).monospacedDigit()
                         .frame(width: 16, height: 16)
-                        .overlay(Circle().strokeBorder(Color.primary.opacity(0.34), lineWidth: 1.25))
+                        .overlay(Circle().strokeBorder(Color.primary.opacity(style.requestCard.controlBorderOpacity), lineWidth: 1.25))
                 }
                 Text(verbatim: Self.title(questions[index], index: index)).lineLimit(1).fixedSize()
             }
@@ -80,8 +80,8 @@ struct QuestionTabs: View {
             .padding(.bottom, 7)
             .background {
                 if selected {
-                    OpenBottomTab(overhang: Self.overhang).fill(.background)
-                    OpenBottomTab().stroke(Color.primary.opacity(style.requestCard.card.hairlineOpacity))
+                    OpenBottomTab(cornerRadius: style.requestCard.controlCornerRadius, overhang: Self.overhang).fill(.background)
+                    OpenBottomTab(cornerRadius: style.requestCard.controlCornerRadius).stroke(Color.primary.opacity(style.requestCard.card.hairlineOpacity))
                 }
             }
             .contentShape(Rectangle())
@@ -120,12 +120,13 @@ struct QuestionTabs: View {
 /// The current tab's outline: rounded top, open bottom, so it opens into the header below.
 /// `overhang` runs the sides below the tab (the fill covers the band's hairline; the stroke uses 0 so no sticks show).
 private struct OpenBottomTab: Shape {
+    let cornerRadius: CGFloat
     var overhang = 0.0
 
     func path(in bounds: CGRect) -> Path {
         // A stroke straddles its path: inset half the hairline so the scroll view's clip doesn't eat the top edge.
         let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let radius = min(8, rect.height / 2, rect.width / 2)
+        let radius = min(cornerRadius, rect.height / 2, rect.width / 2)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: bounds.maxY + overhang))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))

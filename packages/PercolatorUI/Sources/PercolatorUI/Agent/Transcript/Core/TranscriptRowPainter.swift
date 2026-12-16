@@ -317,7 +317,8 @@ import Foundation
             context.setFillColor(palette(.chip))
             for chip in layout.chips {
                 let rect = chip.offsetBy(dx: origin.x, dy: origin.y)
-                context.addPath(CGPath(roundedRect: rect, cornerWidth: 3, cornerHeight: 3, transform: nil))
+                let radius = ChipRects.drawnCornerRadius(rect)
+                context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
             }
             context.fillPath()
         }

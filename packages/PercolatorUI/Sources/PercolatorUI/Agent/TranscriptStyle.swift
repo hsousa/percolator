@@ -46,6 +46,28 @@ public struct TranscriptStyle: Hashable, Sendable {
         public var hoverOpacity: Double
         /// A footer button that isn't the prominent one: the label colour at this opacity.
         public var buttonFillOpacity: Double
+        /// A footer button's and a question tab's corners.
+        public var controlCornerRadius: CGFloat
+        /// A button pressed, a button disabled: the whole button at these opacities.
+        public var pressedOpacity: Double
+        public var disabledOpacity: Double
+        /// A key hint's cap: corners, fill (the label colour at this opacity); on a prominent button, white at
+        /// `onAccentFillOpacity` outlined at `onAccentBorderOpacity` (else the card hairline).
+        public var keyCapCornerRadius: CGFloat
+        public var keyCapFillOpacity: Double
+        public var onAccentFillOpacity: Double
+        public var onAccentBorderOpacity: Double
+        /// A multi-select option's check box corners (a single choice is a circle).
+        public var checkboxCornerRadius: CGFloat
+        /// An unselected choice mark's and a question tab number's outline: the label colour at this opacity.
+        public var controlBorderOpacity: Double
+        /// The "Recommended" pill: the accent at this opacity.
+        public var accentFillOpacity: Double
+        /// A sent preview box: corners, fill (the quaternary label at this opacity; drawn: `.quaternaryHalf`).
+        public var previewCornerRadius: CGFloat
+        public var previewFillOpacity: Double
+        /// An answered record's options not chosen.
+        public var dimmedOpacity: Double
 
         /// What a request card's header band is filled with.
         public enum Band: Hashable, Sendable {
@@ -83,7 +105,12 @@ public struct TranscriptStyle: Hashable, Sendable {
             card: card,
             requestCard: RequestCard(card: card, tint: .attention, tintOpacity: BaseTokens.tintedFillOpacity,
                                      pillHorizontalPadding: Spacing.m, pillVerticalPadding: Spacing.xxs,
-                                     minHitTarget: minHitTarget, hoverOpacity: 0.03, buttonFillOpacity: 0.07),
+                                     minHitTarget: minHitTarget, hoverOpacity: 0.03, buttonFillOpacity: 0.07,
+                                     controlCornerRadius: 8, pressedOpacity: 0.8, disabledOpacity: 0.4,
+                                     keyCapCornerRadius: 5, keyCapFillOpacity: 0.06, onAccentFillOpacity: 0.2,
+                                     onAccentBorderOpacity: 0.25, checkboxCornerRadius: 6, controlBorderOpacity: 0.34,
+                                     accentFillOpacity: 0.12, previewCornerRadius: 6, previewFillOpacity: 0.5,
+                                     dimmedOpacity: 0.42),
             contentBlock: ContentBlock(cornerRadius: BaseTokens.cardCornerRadius, hairlineOpacity: BaseTokens.hairlineOpacity),
             designBodySize: designBodySize
         )

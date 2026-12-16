@@ -5,7 +5,8 @@ import SwiftUI
 /// A panel list (spec "List, section, row"): native `List` with the program's sections and rows, this client's
 /// selection, and the selected row's detail beside the list (wide) or below it (narrow). Click selects (selection `none`:
 /// only to show a detail), double-click or ↵ runs the row's first action, Space toggles its check (no detail) or its
-/// detail, ⌘⌫ runs a destructive action through its confirmation.
+/// detail, ⌘⌫ runs a destructive action through its confirmation. Touch (#1422): a tap follows `PanelListRules.tap`
+/// (narrow: the detail pushed in the list's place, else the first action), edit mode (Select) selects.
 struct PanelListView: View {
     let list: PanelList
     let runner: PanelActionRunner
@@ -13,6 +14,8 @@ struct PanelListView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
     @State private var detailHidden = false
+    /// The row a pushed detail's Back returns to: the rebuilt list scrolls to it once.
+    @State private var returnTo: String?
 
     private var model: PanelTabModel { runner.model }
     private var mode: PanelSelection { list.selection ?? .none }
@@ -21,9 +24,19 @@ struct PanelListView: View {
         let rows = PanelListRules.visibleRows(list.sections) { model.isCollapsed($0) }
         let detailRow = detailHidden ? nil : PanelListRules.detailRow(selection: model.selection, in: rows)
         let showsDetail = detailRow.map { $0.detail != nil || model.detailLoad(row: $0.id) != nil || $0.lazyDetail == true } ?? false
+        let placement = PanelListRules.detailPlacement(width: width, geometry: geometry)
         Group {
-            if showsDetail, let detailRow {
-                if width >= geometry.detailSplitMinWidth {
+            if placement == .pushed {
+                // The detail in the list's place (a hidden iOS List keeps its cells in the accessibility tree); Back
+                // scrolls the list back to the row it came from.
+                if showsDetail, !runner.selecting, let detailRow {
+                    PanelPushedDetail(row: detailRow, back: back) { detail(for: detailRow) }
+                        .transition(.move(edge: .trailing))
+                } else {
+                    listBody(rows)
+                }
+            } else if showsDetail, let detailRow {
+                if placement == .beside {
                     HStack(spacing: 0) {
                         listBody(rows).frame(minWidth: geometry.inlineRowMinWidth)
                         Divider()
@@ -45,6 +58,32 @@ struct PanelListView: View {
         .onChange(of: model.selection) { detailHidden = false }
     }
 
+    /// A pushed detail's Back: the selection clears, the list shows, scrolled to that row.
+    private func back() {
+        returnTo = model.selection.first
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([]) }
+    }
+
+    /// A tap or double-click's primary action. Touch (outside edit mode) follows `PanelListRules.tap`; the Mac's
+    /// double-click (or ↵) runs the row's first action.
+    private func primaryAction(_ ids: Set<String>) {
+        guard ids.count == 1, let id = ids.first, let row = model.row(id) else { return }
+        guard geometry.rowActions == .swipe else {
+            guard let (action, index) = PanelListRules.primaryAction(of: row) else { return }
+            runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
+            return
+        }
+        switch PanelListRules.tap(on: row, placement: PanelListRules.detailPlacement(width: width, geometry: geometry)) {
+        case .select:
+            withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.select([row.id]) }
+        case .run(let index):
+            guard let action = row.actions?[index] else { return }
+            runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
+        case .none:
+            break
+        }
+    }
+
     @ViewBuilder private func detail(for row: PanelRow) -> some View {
         if let node = row.detail {
             PanelDetailNode(node: node, runner: runner)
@@ -58,11 +97,21 @@ struct PanelListView: View {
     }
 
     private func listBody(_ rows: [PanelRow]) -> some View {
+        ScrollViewReader { proxy in
+            list(rows).onAppear {
+                guard let id = returnTo else { return }
+                returnTo = nil
+                proxy.scrollTo(id, anchor: .center)
+            }
+        }
+    }
+
+    private func list(_ rows: [PanelRow]) -> some View {
         List(selection: selection) {
             ForEach(Array((list.header ?? []).prefix(2).enumerated()), id: \.offset) { index, node in
                 PanelHeaderNode(node: node, runner: runner)
                     .accessibilityIdentifier(PanelIDs.header(index))
-                    .selectionDisabled()
+                                        .selectionDisabled()
             }
             ForEach(list.sections) { section in
                 if !section.rows.isEmpty || section.emptyText != nil {
@@ -70,14 +119,21 @@ struct PanelListView: View {
                 }
             }
         }
+        #if os(iOS)
+        .listStyle(.insetGrouped)
+        #else
         .listStyle(.inset)
+        #endif
         .environment(\.panelRowWidth, width)
-        .contextMenu(forSelectionType: String.self) { ids in
-            contextMenu(for: ids)
-        } primaryAction: { ids in
-            guard ids.count == 1, let id = ids.first, let row = model.row(id), let (action, index) = PanelListRules.primaryAction(of: row) else { return }
-            runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
-        }
+        // Touch rows take their tap themselves (`PanelRowView.onTap`): iOS doesn't run this primary action on a tap
+        // outside edit mode.
+        .contextMenu(
+            forSelectionType: String.self, menu: { ids in contextMenu(for: ids) },
+            primaryAction: geometry.rowActions == .swipe ? nil : { ids in primaryAction(ids) })
+        #if os(iOS)
+        // Touch multi-selection (#1422): taps select only in edit mode (Select in the ⋯ menu).
+        .environment(\.editMode, .constant(runner.selecting ? .active : .inactive))
+        #endif
         .onKeyPress(.space) {
             // A header form's field holds focus: the space is typing.
             guard model.editingForm == nil, let row = PanelListRules.detailRow(selection: model.selection, in: rows) else { return .ignored }
@@ -101,21 +157,20 @@ struct PanelListView: View {
         Section {
             if !model.isCollapsed(section) {
                 if section.rows.isEmpty, let emptyText = section.emptyText {
-                    Text(emptyText).foregroundStyle(.secondary).selectionDisabled()
-                }
+                    Text(emptyText).foregroundStyle(.secondary).selectionDisabled()                }
                 ForEach(section.rows) { row in
-                    PanelRowView(row: row, runner: runner, selected: model.selection.contains(row.id))
-                        .tag(row.id)
+                    PanelRowView(
+                        row: row, runner: runner, selected: model.selection.contains(row.id),
+                        onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil)
+                                                .tag(row.id)
                         .selectionDisabled(row.disabled == true)
                 }
             }
         } header: {
             // The id goes on the header only: on the Section it overrides every row's own id.
-            sectionHeader(section).accessibilityIdentifier(PanelIDs.section(section.id))
-        } footer: {
+            sectionHeader(section).accessibilityIdentifier(PanelIDs.section(section.id))        } footer: {
             if let footer = section.footer, !model.isCollapsed(section) {
-                Text(footer).font(.footnote).foregroundStyle(.secondary)
-            }
+                Text(footer).font(.footnote).foregroundStyle(.secondary)            }
         }
     }
 
@@ -179,6 +234,8 @@ struct PanelRowView: View {
     let row: PanelRow
     let runner: PanelActionRunner
     let selected: Bool
+    /// Touch outside edit mode (#1422): the row's tap (`PanelListRules.tap`); nil = the list's selection takes it.
+    var onTap: (() -> Void)?
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelRowWidth) private var width
     @State private var hovering = false
@@ -212,6 +269,7 @@ struct PanelRowView: View {
             }
         }
         .modifier(PanelRowSwipe(row: row, runner: runner))
+        .modifier(PanelRowTapping(onTap: onTap))
     }
 
     private var showsActions: Bool {
@@ -295,6 +353,22 @@ private struct PanelRowSwipe: ViewModifier {
                     }
                 }
             }
+        } else {
+            content
+        }
+    }
+}
+
+/// A touch row's tap (#1422), as a button trait so it reads and activates as one.
+private struct PanelRowTapping: ViewModifier {
+    let onTap: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let onTap {
+            content
+                .onTapGesture(perform: onTap)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, onTap)
         } else {
             content
         }

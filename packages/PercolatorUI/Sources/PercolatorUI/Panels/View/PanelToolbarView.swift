@@ -10,13 +10,24 @@ struct PanelToolbarView: View {
     let runner: PanelActionRunner
     /// The rows toolbar buttons act on (a multi list's selection), nil otherwise.
     let selectedRows: [String]?
+    /// iPhone (#1422): only these items draw here (segmented, placeholders); the rest are the navigation bar's.
+    var compactInline: [Int]?
     @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            bar(folding: 0, iconOnly: false)
-            ForEach(0...items.count, id: \.self) { folded in
-                bar(folding: folded, iconOnly: true)
+        Group {
+            if let compactInline {
+                HStack(spacing: geometry.toolbarSpacing) {
+                    ForEach(compactInline, id: \.self) { index in control(at: index, iconOnly: true) }
+                }
+                .frame(maxWidth: .infinity)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    bar(folding: 0, iconOnly: false)
+                    ForEach(0...items.count, id: \.self) { folded in
+                        bar(folding: folded, iconOnly: true)
+                    }
+                }
             }
         }
         .padding(geometry.toolbarPadding)
@@ -90,27 +101,8 @@ struct PanelToolbarView: View {
         }
     }
 
-    @ViewBuilder private func menuEntry(at index: Int) -> some View {
-        switch items[index] {
-        case .segmented(let choice), .picker(let choice):
-            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
-                ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
-            }
-            .pickerStyle(.inline)
-        case .search(let search):
-            Button(String(localized: "Search", bundle: #bundle)) {}
-                .disabled(true)
-                .help(search.placeholder ?? "")
-        case .toggle(let toggle):
-            Toggle(toggle.title, isOn: boolBinding(toggle.id))
-        case .button(let action):
-            Button(PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: multi)) {
-                runner.perform(action, id: PanelIDs.toolbarItem(action, at: index), rows: selectedRows)
-            }
-            .disabled(action.disabled == true || runner.model.isBusy(PanelIDs.toolbarItem(action, at: index)))
-        case .unknown:
-            EmptyView()
-        }
+    private func menuEntry(at index: Int) -> some View {
+        PanelToolbarMenuEntry(item: items[index], index: index, selectedRows: selectedRows, runner: runner)
     }
 
     @ViewBuilder private func optionLabel(_ option: PanelOption) -> some View {

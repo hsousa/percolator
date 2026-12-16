@@ -25,6 +25,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public let canClose: Bool
         /// What the tab says about itself under its title (a browser page's host); nil = nothing of its own.
         public let subtitle: String?
+        /// A panel tab's badge as its tab draws it (#1422); nil elsewhere.
+        public let badge: String?
 
         public var id: String { surface.id }
 
@@ -32,7 +34,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
         public var detail: String? {
             let stat = added.flatMap { added in removed.map { "\(added) \($0)" } }
             let parts = [
-                isUnseen ? String(localized: "New", bundle: #bundle) : nil, stat,
+                isUnseen ? String(localized: "New", bundle: #bundle) : nil, stat, badge,
                 isExited ? String(localized: "Exited", bundle: #bundle) : nil,
             ].compactMap(\.self)
             return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -118,7 +120,8 @@ public struct WorkspacePresentation: Equatable, Sendable {
                     added: isDiff ? stat?.added : nil, removed: isDiff ? stat?.removed : nil,
                     isShown: shown.contains(surface), isUnseen: pruned.contains(surface),
                     canClose: session.canClose(surface),
-                    subtitle: Self.subtitle(of: surface, in: session)
+                    subtitle: Self.subtitle(of: surface, in: session),
+                    badge: tab.badge.map(PanelTabBadge.text)
                 )
             }
         }

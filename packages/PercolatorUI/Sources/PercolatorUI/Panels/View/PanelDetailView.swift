@@ -39,6 +39,9 @@ struct PanelDetailContent: View {
     let runner: PanelActionRunner
     let summary: Bool
     @Environment(\.panelGeometry) private var geometry
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.m) {
@@ -59,7 +62,33 @@ struct PanelDetailContent: View {
         .padding(summary ? 0 : geometry.detailPadding)
     }
 
-    private func fieldGrid(_ fields: [PanelField]) -> some View {
+    /// iPhone (spec "Detail"): each label above its value.
+    private var stacksFields: Bool {
+        #if os(iOS)
+        sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder private func fieldGrid(_ fields: [PanelField]) -> some View {
+        if stacksFields {
+            VStack(alignment: .leading, spacing: Spacing.s) {
+                ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
+                        Text(field.label).font(.subheadline).foregroundStyle(.secondary)
+                        value(field)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(PanelIDs.detailField(index, summary: summary))
+                }
+            }
+        } else {
+            grid(fields)
+        }
+    }
+
+    private func grid(_ fields: [PanelField]) -> some View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Spacing.l, verticalSpacing: Spacing.xs) {
             ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
                 GridRow {

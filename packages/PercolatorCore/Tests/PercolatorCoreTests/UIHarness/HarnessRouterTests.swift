@@ -217,6 +217,15 @@ private struct Boom: Error, CustomStringConvertible {
         ])
     }
 
+    /// #1422: a host panel printing the given tree.
+    @Test func aPanelIsDecoded() async {
+        let fixtures = FakeFixtures()
+        let router = HarnessRouter(fixtures: fixtures)
+        let body = Data(#"{"panel":{"name":"prs","title":"Pull requests","tree":"{\"panelAPI\":1}"}}"#.utf8)
+        #expect(await router.handle(HarnessRequest(method: "POST", path: "/daemons", body: body)).status == 200)
+        #expect(await fixtures.started == [FixtureSpec(panel: .init(name: "prs", title: "Pull requests", tree: #"{"panelAPI":1}"#))])
+    }
+
     @Test func emptyBodyAndMissingKeysTakeTheDefaults() async {
         let fixtures = FakeFixtures()
         let router = HarnessRouter(fixtures: fixtures)
@@ -252,6 +261,12 @@ private struct Boom: Error, CustomStringConvertible {
         #"{"fakeClaudeTurn":"text","child":{"name":"main"}}"#, #"{"fakeClaudeTurn":"text","child":{"name":"demo"}}"#,
         #"{"fakeClaudeTurn":"text","child":{"name":"helper","changedFiles":["../x"]}}"#,
         #"{"fakeClaudeTurn":"text","group":{"name":"W","projects":["helper"]},"child":{"name":"helper"}}"#,
+        // #1422: a panel needs a valid folder name, a 1-64 character title and a tree that is a JSON object (<= 64 KiB).
+        #"{"panel":{"name":"../x","title":"T","tree":"{}"}}"#, #"{"panel":{"name":"prs","title":"","tree":"{}"}}"#,
+        #"{"panel":{"name":"prs","title":"T","tree":"[]"}}"#, #"{"panel":{"name":"prs","title":"T","tree":"nope"}}"#,
+        "{\"panel\":{\"name\":\"prs\",\"title\":\"\(String(repeating: "x", count: 65))\",\"tree\":\"{}\"}}",
+        "{\"panel\":{\"name\":\"prs\",\"title\":\"T\",\"tree\":\"{\\\"a\\\":\\\"\(String(repeating: "x", count: 65_536))\\\"}\"}}",
+        #"{"panel":{"name":"prs","title":"T"}}"#,
     ])
     func badSpecsAreRefusedWithoutStarting(body: String) async {
         let fixtures = FakeFixtures()

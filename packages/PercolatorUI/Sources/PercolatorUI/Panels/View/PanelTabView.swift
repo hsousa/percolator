@@ -9,17 +9,48 @@ import SwiftUI
 public struct PanelTabView: View {
     let model: PanelTabModel
     let onRemove: (() -> Void)?
+    let chrome: PanelChrome
     @State private var runner: PanelActionRunner
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
 
-    public init(model: PanelTabModel, onRemove: (() -> Void)?) {
+    public init(model: PanelTabModel, onRemove: (() -> Void)?, chrome: PanelChrome = .inline) {
         self.model = model
         self.onRemove = onRemove
+        self.chrome = chrome
         _runner = State(initialValue: PanelActionRunner(model: model))
+    }
+
+    /// iPhone (spec "Toolbar"): the toolbar splits between the panel and the navigation bar. iPad draws it as the Mac.
+    private var isCompact: Bool {
+        #if os(iOS)
+        chrome == .navigationBar && sizeClass == .compact
+        #else
+        false
+        #endif
+    }
+
+    private var shownTree: PanelTree? {
+        if case .tree(let tree, _) = PanelBodyState.of(phase: model.phase, view: model.view) { tree } else { nil }
+    }
+
+    private var compactSearch: PanelSearch? {
+        guard isCompact, let items = shownTree?.toolbar, let index = PanelToolbarFold.compact(items).search,
+              case .search(let search) = items[index] else { return nil }
+        return search
     }
 
     public var body: some View {
         content
+            // In a background: the search coming or going (a new tree, a size class) never rebuilds the content.
+            .background { Color.clear.modifier(PanelNavigationSearch(search: compactSearch, model: model)) }
+            .modifier(PanelPaneBarChrome(enabled: chrome == .navigationBar, tree: shownTree, compact: isCompact, runner: runner))
             .modifier(PanelFormSheet(runner: runner))
+            // A new tree without a multi-selection list leaves edit mode.
+            .onChange(of: PanelPaneBarChrome.isMulti(shownTree)) { _, multi in
+                if !multi, runner.selecting { runner.endSelecting() }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = model.actionError {
                     PanelNotice(message: message) { model.dismissActionError() }
@@ -56,8 +87,11 @@ public struct PanelTabView: View {
         case .tree(let tree, let banner):
             VStack(spacing: 0) {
                 if let items = tree.toolbar, !items.isEmpty {
-                    PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree))
-                    Divider()
+                    let inline = isCompact ? PanelToolbarFold.compact(items).inline : nil
+                    if inline?.isEmpty != true {
+                        PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: inline)
+                        Divider()
+                    }
                 }
                 if let banner {
                     PanelRunErrorBanner(error: banner, retry: retry)

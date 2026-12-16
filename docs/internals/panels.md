@@ -115,6 +115,30 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - A row is one accessibility element (`.combine`): its action buttons aren't separate elements; UI tests run them by
   double-click (the first action) or the context menu.
 
+## iOS (#1422)
+
+- `apps/ios` `PanelTab` holds the tab's `PanelTabModel` through `.whileInWindow` and draws `PanelTabView(chrome:
+  .navigationBar)` at `\.panelGeometry = .touch`; Remove closes the tab (`WorkspaceActions.close`). The title menu row
+  carries the tab's badge (`WorkspacePresentation.Row.badge`, `PanelTabBadge.text`) on its second line.
+- Chrome: the panel publishes its pane bar (`PanelPaneBarChrome`, iOS pane bar in `ui.md`): ⋯ `panel-more` holds
+  Select/Done for a multi list and Refresh. iPhone (compact width, `PanelToolbarFold.compact`): segmented controls
+  (and placeholders) stay in the panel's bar, the first search is the navigation bar's `.searchable` (drawer, always
+  shown, applied from a background so its coming or going never rebuilds the panel), the first primary button the
+  pane bar's (`panel-toolbar-<id>`; while selecting Done takes its place and it leads ⋯), every other item ⋯. iPad
+  (regular): the in-panel bar as the Mac, plus ⋯.
+- Taps: iOS runs no `contextMenu(forSelectionType:)` primary action on a tap outside edit mode, so touch rows take
+  their tap (`PanelRowView.onTap`, a button trait) through `PanelListRules.tap`: a row with a detail selects (shown
+  pushed or beside), one without runs its first action (touch has no double-click); the Mac keeps double-click as
+  the primary action. `PanelListRules.detailPlacement`: beside from `detailSplitMinWidth`, else pushed on touch (the
+  detail in the list's place (a hidden iOS List keeps its cells in the accessibility tree), Back scrolling the list to that row, under a Back bar
+  `panel-detail-back`; Back clears the selection; no navigation push: the workspace sits in the split view's detail
+  column without its own stack) and below on the Mac.
+- Multi selection: Select enters edit mode (`PanelActionRunner.selecting`, the list's `editMode`) from an empty
+  selection; Done (`panel-select-done`, in the pane bar) or a toolbar button acting on the selection ends it and
+  clears the selection. A pushed detail never shows in edit mode.
+- Lists are inset grouped; detail fields stack label over value at compact width.
+- UI tests: `PanelTabUITests` (iOS), fixture `FixtureSpec.panel`.
+
 ## Rules for every component
 
 - Semantic only: a panel names roles, never fonts, sizes, spacing or free colours. Fonts are system text styles
@@ -212,7 +236,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
   if it fails.
 - Click and tap (one rule): a click or tap selects the row (selection `none`: does nothing but show the detail, if
-  any). Double-click or ↵ runs the row's first action. iPhone: a tap on a row with a detail pushes it; on a row
+  any). Double-click or ↵ runs the row's first action. Touch: a tap on a row with a detail shows it (iPhone: pushed); on a row
   without one it runs the first action; long-press opens the context menu. A tile or card follows the same rule.
 - Keyboard: ↑/↓ move selection, ⇧↑/⇧↓ and ⌘-click extend (multi), ↵ runs the row's first action, Space toggles the
   detail, ⌘⌫ runs a destructive action only through its confirmation. Multi selection: toolbar buttons act on the

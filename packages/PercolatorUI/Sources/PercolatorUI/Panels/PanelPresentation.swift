@@ -147,14 +147,89 @@ public enum PanelToolbarFold {
         return false
     }
 
+    /// A compact (iPhone) toolbar's parts (spec "Toolbar", iPhone).
+    /// Segmented (and unknown placeholders) stay in the panel; the first search and the first primary button go to the
+    /// navigation bar; the rest, a second search or primary included, to its ⋯ menu.
+    public static func compact(_ items: [PanelToolbarItem]) -> PanelCompactToolbar {
+        var result = PanelCompactToolbar(inline: [], search: nil, primary: nil, menu: [])
+        for (index, item) in items.enumerated() {
+            switch item {
+            case .segmented, .unknown: result.inline.append(index)
+            case .search where result.search == nil: result.search = index
+            case .button where result.primary == nil && isPrimary(item): result.primary = index
+            default: result.menu.append(index)
+            }
+        }
+        return result
+    }
+
     private static func isLate(_ item: PanelToolbarItem) -> Bool {
         if case .search = item { return true }
         return isPrimary(item)
     }
 }
 
+/// A compact (iPhone) toolbar (#1422): indices into the tree's toolbar items by where each draws.
+public struct PanelCompactToolbar: Equatable, Sendable {
+    /// In the panel, on top: segmented controls (and unknown items' placeholders).
+    public var inline: [Int]
+    /// The navigation bar's search field.
+    public var search: Int?
+    /// The navigation bar's trailing button.
+    public var primary: Int?
+    /// The navigation bar's ⋯ menu, in toolbar order.
+    public var menu: [Int]
+
+    public init(inline: [Int], search: Int?, primary: Int?, menu: [Int]) {
+        self.inline = inline
+        self.search = search
+        self.primary = primary
+        self.menu = menu
+    }
+}
+
+/// Where a list shows the selected row's detail (spec "Detail").
+public enum PanelDetailPlacement: Equatable, Sendable {
+    /// Beside the list (a split).
+    case beside
+    /// Below the list (a narrow Mac region).
+    case below
+    /// In place of the list, with a way back (iPhone, a narrow iPad pane).
+    case pushed
+}
+
+/// What a tap on a touch list row does (spec "Click and tap").
+public enum PanelRowTap: Equatable, Sendable {
+    /// Selects the row (showing its detail, pushed or beside).
+    case select
+    /// Runs the row's action at this index.
+    case run(index: Int)
+    case none
+}
+
 /// List rules a renderer follows: the row a click or keyboard acts on (spec "Click and tap", "Keyboard").
 public enum PanelListRules {
+    /// Beside from `detailSplitMinWidth`; narrower, pushed on touch and below on the Mac.
+    public static func detailPlacement(width: CGFloat, geometry: PanelGeometry) -> PanelDetailPlacement {
+        if width >= geometry.detailSplitMinWidth { return .beside }
+        return geometry.rowActions == .swipe ? .pushed : .below
+    }
+
+    /// A row shows a detail: its own, or one asked for on selection.
+    public static func hasDetail(_ row: PanelRow) -> Bool {
+        row.detail != nil || row.lazyDetail == true
+    }
+
+    /// A touch tap outside edit mode (spec "Click and tap"): a row with a detail shows it (pushed or beside); one without
+    /// runs its first enabled action (touch has no double-click), else beside it only selects (as a click). A disabled
+    /// row does nothing.
+    public static func tap(on row: PanelRow, placement: PanelDetailPlacement) -> PanelRowTap {
+        guard row.disabled != true else { return .none }
+        if hasDetail(row) { return .select }
+        if let (_, index) = primaryAction(of: row) { return .run(index: index) }
+        return placement == .pushed ? .none : .select
+    }
+
     /// The rows a detail's action acts on: the one row it shows; none for a list header's summary or a multi-selection.
     public static func detailActionRows(selection: Set<String>, summary: Bool) -> [String]? {
         !summary && selection.count == 1 ? Array(selection) : nil

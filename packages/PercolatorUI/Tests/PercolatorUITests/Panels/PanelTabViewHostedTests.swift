@@ -110,6 +110,49 @@ import Testing
         }
     }
 
+    /// #1422: with touch sizes and the navigation-bar chrome (iOS), every gallery page draws narrow (a selected row's
+    /// detail pushed in the list's place, then Back) and wide (beside), and the pane bar it publishes draws too.
+    @Test(arguments: [402.0, 900.0]) func everyGalleryPageDrawsWithTouchChrome(width: Double) async throws {
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { $0.tree = tree }))
+            model.start()
+            var bar: PaneBarContent?
+            let window = TestWindow(width: width, height: 600)
+            window.contentView = NSHostingView(rootView: PanelTabView(model: model, onRemove: {}, chrome: .navigationBar)
+                .environment(\.panelGeometry, .touch)
+                .onPreferenceChange(PaneBarKey.self) { bar = $0 })
+            window.show()
+            await runMainLoop(for: 0.1)
+            if let row = model.sections?.flatMap(\.rows).first(where: { PanelListRules.hasDetail($0) }) { model.select([row.id]) }
+            await runMainLoop(for: 0.1)
+            #expect(bar != nil, "\(page.id): no pane bar published")
+            if let bar {
+                let barWindow = TestWindow(width: 200, height: 60)
+                barWindow.contentView = NSHostingView(rootView: bar.view)
+                barWindow.show()
+                await runMainLoop(for: 0.05)
+                barWindow.close()
+            }
+            model.select([])
+            await runMainLoop(for: 0.05)
+            window.close()
+            await model.stop()
+        }
+    }
+
+    /// #1422: Select starts edit mode from an empty selection; Done (or acting on the selection) ends it and clears it.
+    @Test func selectingStartsEmptyAndEndsCleared() {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        model.select(["a"])
+        runner.startSelecting()
+        #expect(runner.selecting && model.selection.isEmpty)
+        model.select(["a", "b"])
+        runner.endSelecting()
+        #expect(!runner.selecting && model.selection.isEmpty)
+    }
+
     @Test func everyBodyStateDraws() async throws {
         let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
         await host(view { $0.updatedAt = nil }, width: 600)

@@ -192,8 +192,8 @@ struct SessionWorkspace: View {
         actions.setSplit(presentation.splitClosed(), focus: presentation.split?[pane])
     }
 
-    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173), diff (#441) and terminal (#443)
-    /// surfaces; every other surface is a placeholder until its iOS twin lands (#437-#442).
+    /// The agent (#982), simulator (#294), browser (#444), Tasks (#926), preview (#1173), diff (#441), terminal (#443)
+    /// and panel (#1422) surfaces; every other surface is a placeholder until its iOS twin lands (#437-#442).
     @ViewBuilder private func surface(
         _ surface: Surface?, _ presentation: WorkspacePresentation, _ actions: WorkspaceActions
     ) -> some View {
@@ -254,6 +254,14 @@ struct SessionWorkspace: View {
                 BrowserTab(tabID: id, session: session, scope: scope, fullScreen: fullScreen(.browser(id)),
                            close: { await actions.close(.browser(id)) })
                     .id(BrowserTabKey(scope: ObjectIdentifier(scope), tab: id))
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else if case .panel(let id)? = surface {
+            if let scope, scope.store === host.store {
+                PanelTab(tabID: id, session: session, scope: scope, close: { await actions.close(.panel(id)) })
+                    .id(PanelTabViewKey(scope: ObjectIdentifier(scope), tab: id))
+                    .paneBarSurface(.panel(id))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -423,6 +431,11 @@ struct SessionWorkspace: View {
     private struct TasksTabKey: Hashable {
         let scope: ObjectIdentifier
         let agent: AgentID
+    }
+
+    private struct PanelTabViewKey: Hashable {
+        let scope: ObjectIdentifier
+        let tab: PanelTabID
     }
 
     private struct SeenKey: Equatable {

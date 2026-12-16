@@ -423,6 +423,27 @@ import Testing
         #expect(p.row(for: .agent(Self.core))?.detail == nil)
     }
 
+    /// #1422: a panel tab's row names it by its manifest title and symbol and carries its badge (as the tab draws it,
+    /// "99+" capped) on the second line, after a reveal's "New".
+    @Test func aPanelRowCarriesItsTitleSymbolAndBadge() {
+        let prs = PanelTabID(host: Self.host, local: "prs")
+        let bare = PanelTabID(host: Self.host, local: "bare")
+        var session = Self.session(layout: SessionLayout(main: [.agent(Self.core), .panel(prs), .panel(bare)]))
+        session.panelTabs = [
+            PanelTab(id: prs, panel: "prs", title: "Pull requests", symbol: "arrow.triangle.pull",
+                     badge: PanelBadge(text: "150", role: .attention)),
+            PanelTab(id: bare, panel: "bare"),
+        ]
+        let p = WorkspacePresentation(
+            session: session, selection: SurfaceSelection(), focus: .agent(Self.core), lastSecondary: nil,
+            unseen: [.panel(prs)], split: nil, width: Self.narrow)
+        #expect(p.row(for: .panel(prs))?.title == "Pull requests")
+        #expect(p.row(for: .panel(prs))?.symbol == "arrow.triangle.pull")
+        #expect(p.row(for: .panel(prs))?.detail == "New · 99+")
+        #expect(p.row(for: .panel(bare))?.title == "bare")
+        #expect(p.row(for: .panel(bare))?.detail == nil)
+    }
+
     @Test func aShownRowIsCheckedInsteadOfItsSymbol() {
         let p = Self.presentation(focus: .files)
         #expect(p.row(for: .files)?.menuSymbol == "checkmark")

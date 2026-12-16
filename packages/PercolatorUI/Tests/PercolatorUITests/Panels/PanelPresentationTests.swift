@@ -117,6 +117,59 @@ import PercolatorProtocol
         #expect(PanelListRules.stackedAccessories([.text("a")]).date == nil)
     }
 
+    /// #1422: beside from the split width; narrower, below on the Mac and pushed on touch.
+    @Test func theDetailSitsBesideBelowOrPushedByWidthAndPlatform() {
+        #expect(PanelListRules.detailPlacement(width: 720, geometry: .mac) == .beside)
+        #expect(PanelListRules.detailPlacement(width: 719, geometry: .mac) == .below)
+        #expect(PanelListRules.detailPlacement(width: 700, geometry: .touch) == .beside)
+        #expect(PanelListRules.detailPlacement(width: 402, geometry: .touch) == .pushed)
+    }
+
+    /// #1422 (spec "Click and tap"): a tap on a row with a detail (inline or lazy) shows it, pushed or beside; one
+    /// without runs its first enabled action (touch has no double-click), else beside it only selects. A disabled row
+    /// does nothing.
+    @Test func aTouchTapPushesADetailRunsTheFirstActionOrSelects() throws {
+        let open = #"{"title":"Open","action":{"verb":"refresh"}}"#
+        let off = #"{"title":"Off","disabled":true,"action":{"verb":"refresh"}}"#
+        let withDetail = try Self.decode(PanelRow.self, #"{"id":"a","title":"A","actions":[\#(open)],"detail":{"kind":"loading"}}"#)
+        let lazy = try Self.decode(PanelRow.self, #"{"id":"b","title":"B","lazyDetail":true}"#)
+        let actionOnly = try Self.decode(PanelRow.self, #"{"id":"c","title":"C","actions":[\#(off),\#(open)]}"#)
+        let bare = try Self.decode(PanelRow.self, #"{"id":"d","title":"D"}"#)
+        let disabled = try Self.decode(PanelRow.self, #"{"id":"e","title":"E","disabled":true,"detail":{"kind":"loading"}}"#)
+        #expect(PanelListRules.tap(on: withDetail, placement: .pushed) == .select)
+        #expect(PanelListRules.tap(on: lazy, placement: .pushed) == .select)
+        #expect(PanelListRules.tap(on: actionOnly, placement: .pushed) == .run(index: 1))
+        #expect(PanelListRules.tap(on: bare, placement: .pushed) == .none)
+        #expect(PanelListRules.tap(on: disabled, placement: .pushed) == .none)
+        #expect(PanelListRules.tap(on: withDetail, placement: .beside) == .select)
+        #expect(PanelListRules.tap(on: actionOnly, placement: .beside) == .run(index: 1))
+        #expect(PanelListRules.tap(on: bare, placement: .beside) == .select)
+        #expect(PanelListRules.tap(on: disabled, placement: .beside) == .none)
+    }
+
+    /// #1422 (spec "Toolbar", iPhone): segmented stays in the panel, the first search is the navigation bar's, the first
+    /// primary button the bar's trailing button, everything else (a second search or primary too) the ⋯ menu; an
+    /// unknown item stays in the panel as its placeholder.
+    @Test func aCompactToolbarSplitsIntoPanelSearchPrimaryAndMenu() throws {
+        let items = try Self.decode([PanelToolbarItem].self, #"""
+            [{"kind":"segmented","id":"state","options":[{"value":"open","title":"Open"}]},
+             {"kind":"button","title":"New","style":"primary","action":{"verb":"refresh"}},
+             {"kind":"search","id":"q"},
+             {"kind":"picker","id":"sort","title":"Sort","options":[{"value":"new","title":"Newest"}]},
+             {"kind":"toggle","id":"mine","title":"Mine"},
+             {"kind":"button","title":"Sync","action":{"verb":"refresh"}},
+             {"kind":"search","id":"q2"},
+             {"kind":"button","title":"Other","style":"primary","action":{"verb":"refresh"}},
+             {"kind":"sparkline","id":"s"}]
+            """#)
+        let compact = PanelToolbarFold.compact(items)
+        #expect(compact.inline == [0, 8])
+        #expect(compact.search == 2)
+        #expect(compact.primary == 1)
+        #expect(compact.menu == [3, 4, 5, 6, 7])
+        #expect(PanelToolbarFold.compact([]) == PanelCompactToolbar(inline: [], search: nil, primary: nil, menu: []))
+    }
+
     @Test func multiSelectionCountsInToolbarTitlesAndTheTabBadgeCapsAt99() {
         #expect(PanelText.toolbarTitle("Close", selected: 3, multi: true) == "Close 3")
         #expect(PanelText.toolbarTitle("Close", selected: 0, multi: true) == "Close")

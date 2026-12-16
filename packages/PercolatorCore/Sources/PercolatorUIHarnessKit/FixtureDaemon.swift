@@ -233,6 +233,7 @@ actor FixtureDaemon {
         let repo = try await makeRepo(spec.project, files: spec.fakeClaudeTurn == .fileLinks ? FixtureSpec.FakeTurn.fileLinksFiles : [:])
         try Self.leaveChanged(spec.changedFiles, in: repo)
         for name in spec.folders { _ = try await makeRepo(name) }
+        if let panel = spec.panel { try Self.writePanel(panel, home: home) }
         return try await withClient { client in
             if let group = spec.group { try await self.addGroup(client, name: group.name, repos: groupRepos) }
             return try await self.populate(client, spec: spec, repo: repo, remotePort: remotePort)
@@ -315,6 +316,7 @@ actor FixtureDaemon {
         let root = try await addRootSession(client, to: project)
         var sessions: [FixtureInfo.SessionInfo] = [.init(id: root.id.description, name: root.name)]
         if let turn = spec.fakeClaudeTurn { try await runTurn(turn, prompt: spec.prompt(inSession: root.name), client, in: root) }
+        if let panel = spec.panel { try await Self.openPanel(panel, in: root.id, client) }
         for name in spec.sessions.dropFirst() {
             let params = SessionCreateParams(projectID: project.id, name: name, workspace: .newWorktree(branch: nil, baseRef: nil))
             guard case let .sessionCreated(created) = try await client.request(.sessionCreate(params)) else {

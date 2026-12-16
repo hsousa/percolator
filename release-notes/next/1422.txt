@@ -1,0 +1,2 @@
+NEW ios: Panel tabs draw on iPhone and iPad: lists, details and forms in Percolator's own components. On iPhone a tap opens a row's detail (or runs its action), long-press or swipe shows its actions, search sits in the navigation bar and the panel's buttons and Refresh in its ⋯ menu, where Select picks rows for the panel's buttons; the tab menu shows each panel's badge. (#1422)
+INTERNAL mac: The shared panel views gain the touch rules iOS uses (tap, pushed detail, compact toolbar); the UI-test harness can seed a host panel. (#1422)

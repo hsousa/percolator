@@ -44,6 +44,23 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// `fakeClaudeTurn`), renamed `name`, its turn (`FakeTurn.text`) over and unreported: an unfinished child. Its
     /// `changedFiles` are left uncommitted in its worktree (archiving it would lose work).
     public var child: Child?
+    /// #1422: a host panel (`<home>/panels/<name>`) that prints `tree` (a view tree's JSON text), opened as a tab of the
+    /// root session.
+    public var panel: Panel?
+
+    public struct Panel: Codable, Equatable, Sendable {
+        public static let maxTreeBytes = 64 * 1024
+
+        public var name: String
+        public var title: String
+        public var tree: String
+
+        public init(name: String, title: String, tree: String) {
+            self.name = name
+            self.title = title
+            self.tree = tree
+        }
+    }
 
     public struct Child: Codable, Equatable, Sendable {
         public var name: String
@@ -145,8 +162,9 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     public init(
         project: String = "demo", sessions: [String] = ["main"], group: Group? = nil, archived: [String] = [],
         fakeClaudeTurn: FakeTurn? = nil, turnInEverySession: Bool = false, folders: [String] = [], slotJob: SlotJob? = nil,
-        changedFiles: [String] = [], child: Child? = nil
+        changedFiles: [String] = [], child: Child? = nil, panel: Panel? = nil
     ) {
+        self.panel = panel
         self.child = child
         self.changedFiles = changedFiles
         self.slotJob = slotJob
@@ -171,6 +189,7 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
         changedFiles = try container.decodeIfPresent([String].self, forKey: .changedFiles) ?? []
         slotJob = try container.decodeIfPresent(SlotJob.self, forKey: .slotJob)
         child = try container.decodeIfPresent(Child.self, forKey: .child)
+        panel = try container.decodeIfPresent(Panel.self, forKey: .panel)
     }
 
     /// The prompt the fixture sends `session`'s agent (nil without a turn). #796: with `turnInEverySession` it names the
@@ -184,7 +203,8 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
     /// 1-64 characters, not starting with `.` or `-`; 1...`maxSessions` sessions, no duplicates; a group's
     /// 1...`maxGroupProjects` projects likewise, none named as `project`; `archived` names later sessions, each once; a
     /// `slotJob` label of 1-64 characters, at most `SlotJob.maxLines` lines; a `child` only with `fakeClaudeTurn`, named
-    /// as no session or project is, its changed files as `changedFiles`.
+    /// as no session or project is, its changed files as `changedFiles`; a `panel` named by the same rules, titled 1-64
+    /// characters, its tree a JSON object of at most `Panel.maxTreeBytes`.
     public var problem: String? {
         if let reason = Self.nameProblem(project) { return "project: \(reason)" }
         guard (1...Self.maxSessions).contains(sessions.count) else { return "sessions: 1...\(Self.maxSessions) names" }
@@ -200,7 +220,17 @@ public struct FixtureSpec: Codable, Equatable, Sendable {
             guard (1...64).contains(slotJob.label.count) else { return "slotJob label: 1-64 characters" }
             guard slotJob.lines.count <= SlotJob.maxLines else { return "slotJob lines: at most \(SlotJob.maxLines)" }
         }
-        return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem
+        return foldersProblem ?? Self.changedFilesProblem(changedFiles) ?? childProblem ?? panelProblem
+    }
+
+    private var panelProblem: String? {
+        guard let panel else { return nil }
+        if let reason = Self.nameProblem(panel.name) { return "panel: \(reason)" }
+        guard (1...64).contains(panel.title.count) else { return "panel title: 1-64 characters" }
+        let tree = Data(panel.tree.utf8)
+        guard tree.count <= Panel.maxTreeBytes else { return "panel tree: at most \(Panel.maxTreeBytes) bytes" }
+        guard (try? JSONSerialization.jsonObject(with: tree)) is [String: Any] else { return "panel tree: a JSON object" }
+        return nil
     }
 
     private var childProblem: String? {

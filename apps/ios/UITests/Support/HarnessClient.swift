@@ -40,6 +40,15 @@ struct FixtureSpec: Encodable {
         var changedFiles: [String] = []
     }
 
+    /// #1422: a host panel printing `tree` (a view tree's JSON text), opened as a tab of the home session.
+    var panel: Panel?
+
+    struct Panel: Encodable {
+        var name: String
+        var title: String
+        var tree: String
+    }
+
     enum FakeTurn: String, Encodable {
         /// "Say hello to the phone" -> "Hello from Claude."
         case text

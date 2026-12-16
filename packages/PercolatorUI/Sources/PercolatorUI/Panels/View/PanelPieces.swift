@@ -23,8 +23,22 @@ struct PanelPendingAction: Identifiable {
 final class PanelActionRunner {
     let model: PanelTabModel
     var pending: PanelPendingAction?
+    /// Touch edit mode (#1422): a multi-selection list's taps select instead of acting. Client-only.
+    private(set) var selecting = false
 
     init(model: PanelTabModel) { self.model = model }
+
+    /// Select (the ⋯ menu): edit mode from an empty selection, so no row's detail pushes.
+    func startSelecting() {
+        model.select([])
+        selecting = true
+    }
+
+    /// Done, or a toolbar button that acted on the selection: edit mode ends and the selection clears.
+    func endSelecting() {
+        selecting = false
+        model.select([])
+    }
 
     func perform(_ action: PanelAction, id: String, rows: [String]?) {
         guard action.disabled != true, !model.isBusy(id) else { return }

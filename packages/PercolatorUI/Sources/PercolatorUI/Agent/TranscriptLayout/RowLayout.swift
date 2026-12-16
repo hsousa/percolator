@@ -98,13 +98,13 @@ struct PieceLayout: Sendable {
 
     /// What a `.fill` (or a backdrop) paints with; the cell resolves each per appearance.
     enum FillStyle: Equatable, Sendable {
-        /// SwiftUI `.quaternary`: a tool's symbol tile, a group's bar, a diff's border.
+        /// SwiftUI `.quaternary`: a tool's symbol tile, a group's bar.
         case quaternary
-        /// `.quaternary.opacity(0.5)`: a raw JSON tile.
+        /// `.quaternary.opacity(0.5)`: a diff's header strip, a question record's sent preview.
         case quaternaryHalf
         /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
         case diffAdded, diffRemoved
-        /// A code block's fill (`SyntaxPalette.fill`).
+        /// A content block's fill (`SyntaxPalette.fill`, `ContentBlockFrame`).
         case code
         /// The label colour at `opacity`: a card's hairline and header band (`TranscriptStyle.Card`).
         case label(opacity: Double)

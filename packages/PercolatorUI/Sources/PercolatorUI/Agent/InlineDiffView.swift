@@ -25,8 +25,7 @@ public struct InlineDiffView: View {
             }
         }
         .textSelection(.enabled)
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        .transcriptContentBlock()
         .accessibilityElement(children: .contain)
         .task(id: lines) {
             guard let language, lines.count <= DiffLayout.maxHighlightedLines else { highlighted = nil; return }

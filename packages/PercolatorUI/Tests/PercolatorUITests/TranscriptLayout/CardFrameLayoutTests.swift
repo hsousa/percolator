@@ -194,7 +194,11 @@ import Testing
         let outer = ToolRow(id: "o", name: "Task", input: .object(["description": .string("Outer")]), result: nil,
                             children: [.tool(inner)])
         let row = Self.layout(.tool(outer), Self.context(.mac))
-        let frames = row.backdrops.filter { if case .border = $0.kind { true } else { false } }
+        // Card frames: borders without a content block's code fill under them (the nested Bash's raw input).
+        let blocks = Set(row.backdrops.filter { $0.kind == .fill(.code) }.map { [$0.rect.minX, $0.rect.minY, $0.rect.width] })
+        let frames = row.backdrops.filter {
+            if case .border = $0.kind { !blocks.contains([$0.rect.minX, $0.rect.minY, $0.rect.width]) } else { false }
+        }
         let bands = row.backdrops.filter { $0.clip != nil }
         #expect(frames.count == 2 && bands.count == 2)
         let nestedFrame = try #require(frames.first { $0.rect.minX > 0 })

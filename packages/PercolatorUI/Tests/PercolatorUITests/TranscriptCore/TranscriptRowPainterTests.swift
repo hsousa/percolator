@@ -99,7 +99,7 @@ import Testing
         #expect(shownOpen > shownClosed, "open \(shownOpen), closed \(shownClosed)")
     }
 
-    /// A diff's square header and line washes stay inside its rounded border: nothing paints past a corner.
+    /// A diff's fill, square header and line washes stay inside its rounded border: nothing paints past a corner.
     @Test func aDiffsFillsStayInsideItsRoundedCorners() throws {
         let write = TranscriptRow.tool(Layouts.tool(
             "Write", id: "w", input: .object(["file_path": .string("/a.swift"), "content": .string("let a = 1\nlet b = 2")]),
@@ -107,7 +107,7 @@ import Testing
         let layout = Self.layout(write)
         let cell = Self.cell(layout, open: true)
         let pixels = try Self.cellPixels(cell)
-        let box = try #require(layout.backdrops.first { $0.kind == .border(.quaternary) }).rect
+        let box = try #require(layout.backdrops.first { if case .border = $0.kind { true } else { false } }).rect
             .offsetBy(dx: TranscriptRowPainter.contentX(width: Self.width), dy: 0)
         let pixelsWide = Int(cell.bounds.width * Self.scale)
         func alpha(_ x: Double, _ y: Double) -> UInt8 {

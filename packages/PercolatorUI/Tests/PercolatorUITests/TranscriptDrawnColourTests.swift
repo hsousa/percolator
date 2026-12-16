@@ -54,8 +54,8 @@ import Testing
         }
     }
 
-    /// The drawn Unrecognized output tile paints its fill at the faint half-quaternary alpha, not a mid-grey block.
-    @Test(arguments: appearances) func theDrawnNoticeTileIsAFaintTint(_ name: NSAppearance.Name) throws {
+    /// The drawn Unrecognized output tile is a content block (#1443): it paints the code fill.
+    @Test(arguments: appearances) func theDrawnNoticeTilePaintsTheCodeFill(_ name: NSAppearance.Name) throws {
         let layout = Self.noticeLayout()
         let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: 760, height: layout.height))
         cell.appearance = NSAppearance(named: name)
@@ -67,8 +67,13 @@ import Testing
         // The tile's right end, clear of the text.
         let x = TranscriptDrawnCell.contentX(width: 760) + backdrop.rect.maxX - 4
         let pixel = try #require(rep.colorAt(x: Int(x * scale), y: Int(backdrop.rect.midY * scale)))
-        let expected = try Self.resolved(.quaternaryLabelColor, in: name).alpha * 0.5
-        #expect(abs(pixel.alphaComponent - expected) < 2.0 / 255, "fill alpha \(pixel.alphaComponent) in \(name.rawValue)")
+        let expected = try Self.resolved(TranscriptDrawnCell.color(PieceLayout.FillStyle.code), in: name)
+        let drawn = try #require(pixel.usingColorSpace(.sRGB))
+        #expect(abs(drawn.alphaComponent - expected.alpha) < 2.0 / 255, "fill alpha \(drawn.alphaComponent) in \(name.rawValue)")
+        for (got, want) in [(drawn.redComponent, expected.red), (drawn.greenComponent, expected.green),
+                            (drawn.blueComponent, expected.blue)] {
+            #expect(abs(got - want) < 3.0 / 255, "fill \(drawn) in \(name.rawValue)")
+        }
     }
 
     /// Every text role in the tile (caption and JSON) meets 4.5:1 against the fill over the window background.
@@ -77,7 +82,7 @@ import Testing
         let roles = Set(layout.pieces.flatMap { $0.layout.texts.flatMap { $0.layout.lines.flatMap { $0.runs.map(\.role) } } })
         try #require(!roles.isEmpty)
         let window = try Self.resolved(.windowBackgroundColor, in: name)
-        let fill = Self.over(try Self.resolved(TranscriptDrawnCell.color(.quaternaryHalf), in: name), window)
+        let fill = Self.over(try Self.resolved(TranscriptDrawnCell.color(PieceLayout.FillStyle.code), in: name), window)
         for role in roles {
             let text = Self.over(try Self.resolved(TranscriptDrawnCell.color(role), in: name), fill)
             let ratio = RGB.contrast(Self.rgb(text), Self.rgb(fill))

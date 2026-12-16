@@ -99,6 +99,14 @@ A card that needs the person: tool approvals, questions, spawn plans, held messa
 Code, diff, table, raw output.
 
 - Anatomy: `contentBlock.cornerRadius` 12, `contentBlock.hairlineOpacity` outline, the code fill (`SyntaxPalette.fill`).
+  Inline code chips are prose, not blocks.
+- Built by `ContentBlockFrame` (drawn: `fill`/`border` piece decorations, first and last, for code blocks and tables;
+  `backdrops(_:clipsPieces:)` for tool bodies) and its SwiftUI twin `transcriptContentBlock()` (`HighlightedCodeBlock`,
+  `MarkdownTableView`, `InlineDiffView`, `RawJSONTile`, `ToolBody`'s output).
+- Blocks: code block, table (hugs its grid; the row wide when it scrolls), diff (header strip and lines clipped to it),
+  tool output and raw JSON (text `RawJSONTileMetrics.padding` in, clamped at its cap: the frame follows the clamp, Show
+  more / Show less inside it; "Output truncated" under it), Unrecognized output, generated-image placeholder
+  (`ToolBodyMetrics.maxContentHeight` square).
 - States: folded, unfolded, scrolled (nested scroller), streaming.
 
 ## A new row needs

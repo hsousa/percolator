@@ -6,12 +6,10 @@ import Synchronization
 /// A fenced code block (#737, `HighlightedCodeBlock`'s look): a header strip (language mark and label, the Wrap and
 /// Preview toggles when `controls` is set, Copy trailing) over the code in code mono (`TranscriptType.codeSize`),
 /// highlighted for its language (tree-sitter spans as `TextRole.syntax` runs, laid out off main with the row),
-/// `CodeBlockMetrics` insets, on a `SyntaxPalette.fill` with a border. Unwrapped code wider than the row moves into a
+/// `CodeBlockMetrics` insets, in a content block frame (`ContentBlockFrame`). Unwrapped code wider than the row moves into a
 /// `ClipSlot` under the header: the cell scrolls it sideways. Wrapped (#859) it breaks at the row width. `stack` lays
 /// out every state of a block (`CodeBlockStack`).
 enum CodeBlockLayout {
-    static let cornerRadius = 10.0
-
     /// The header toggles of one laid-out state (#859).
     struct Controls: Hashable, Sendable {
         /// Laid out wrapped; the Wrap button reads on.
@@ -93,7 +91,8 @@ enum CodeBlockLayout {
                               lineSpacing: CodeBlockMetrics.lineSpacing)
         let height = header + CodeBlockMetrics.topPadding + text.height + padding
         let full = CGRect(x: 0, y: 0, width: width, height: height)
-        var decorations: [PieceLayout.Decoration] = [.fill(full, radius: cornerRadius, .code)] + chrome
+        let frame = ContentBlockFrame(context: context)
+        var decorations: [PieceLayout.Decoration] = [frame.fill(full)] + chrome
         let contentWidth = (text.lines.map(\.width).max() ?? 0) + 2 * padding
         if contentWidth > width + 0.5 && !wraps {
             // Inside the 1 pt border: the clip view covers what it frames.
@@ -105,7 +104,7 @@ enum CodeBlockLayout {
         } else {
             texts.append(.init(layout: text, origin: CGPoint(x: padding, y: header + CodeBlockMetrics.topPadding), role: .body))
         }
-        decorations.append(.border(full, radius: cornerRadius, .quaternary))
+        decorations.append(frame.border(full))
         return PieceLayout(texts: texts, quoteBar: nil, height: height, decorations: decorations)
     }
 
@@ -117,8 +116,8 @@ enum CodeBlockLayout {
         let parts = Self.header(code: code, language: language, context: context, controls: controls)
         let height = header + CodeBlockMetrics.topPadding + contentHeight + CodeBlockMetrics.padding
         let full = CGRect(x: 0, y: 0, width: context.width, height: height)
-        let decorations: [PieceLayout.Decoration] = [.fill(full, radius: cornerRadius, .code)] + parts.chrome
-            + [.border(full, radius: cornerRadius, .quaternary)]
+        let block = ContentBlockFrame(context: context)
+        let decorations: [PieceLayout.Decoration] = [block.fill(full)] + parts.chrome + [block.border(full)]
         return PieceLayout(texts: parts.texts, quoteBar: nil, height: height, decorations: decorations)
     }
 
@@ -176,7 +175,7 @@ final class CodeSpanCache: Sendable {
 }
 
 /// A Markdown table (#737, `MarkdownTableView`'s look): cells from their own layouts, header semibold, rows on their
-/// first baseline `rowSpacing` from a separator, columns `columnSpacing` apart inside `padding` and a rounded border.
+/// first baseline `rowSpacing` from a separator, columns `columnSpacing` apart inside `padding`, in a content block frame.
 /// Columns size like an HTML auto table: natural (widest unwrapped cell) widths when they fit, else each from its
 /// minimum (its longest word, at most `maxWordWidth`) plus a share of the room left by what it lacks; minimums past the
 /// row keep their widths and the grid scrolls sideways in a `ClipSlot` filling the row.
@@ -184,7 +183,6 @@ enum TableLayout {
     static let padding = Double(Spacing.l)
     static let columnSpacing = Double(Spacing.xl)
     static let rowSpacing = Double(Spacing.m)
-    static let cornerRadius = Double(Spacing.l)
     /// A column's minimum never asks for more: a longer word wraps inside it.
     static let maxWordWidth = 160.0
 
@@ -280,11 +278,12 @@ enum TableLayout {
         let grid = settled ? cache.grid(table, bodySize: context.bodySize, widths: widths, make: make) : make()
         let texts = grid.texts, rules = grid.rules, height = grid.height, gridWidth = grid.gridWidth
         let tableWidth = gridWidth + 2 * padding
+        let block = ContentBlockFrame(context: context)
         guard tableWidth > context.width + 0.5 else {
-            let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: tableWidth, height: height),
-                                                       radius: cornerRadius, .quaternary)
+            let full = CGRect(x: 0, y: 0, width: tableWidth, height: height)
             return Result(piece: PieceLayout(texts: texts, quoteBar: nil, height: height,
-                                             decorations: rules.map(PieceLayout.Decoration.rule) + [border]),
+                                             decorations: [block.fill(full)] + rules.map(PieceLayout.Decoration.rule)
+                                                 + [block.border(full)]),
                           columnWidths: widths)
         }
         // Inside the 1 pt border, the content shifted to match.
@@ -294,9 +293,9 @@ enum TableLayout {
         let shiftedRules = rules.map { PieceLayout.Decoration.rule($0.offsetBy(dx: -1, dy: -1)) }
         let clip = ClipSlot(rect: frame, contentWidth: tableWidth - 2,
                             content: PieceLayout(texts: shifted, quoteBar: nil, height: frame.height, decorations: shiftedRules))
-        let border = PieceLayout.Decoration.border(CGRect(x: 0, y: 0, width: context.width, height: height),
-                                                   radius: cornerRadius, .quaternary)
-        return Result(piece: PieceLayout(texts: [], quoteBar: nil, height: height, decorations: [.clip(clip), border]),
+        let full = CGRect(x: 0, y: 0, width: context.width, height: height)
+        return Result(piece: PieceLayout(texts: [], quoteBar: nil, height: height,
+                                         decorations: [block.fill(full), .clip(clip), block.border(full)]),
                       columnWidths: widths)
     }
 

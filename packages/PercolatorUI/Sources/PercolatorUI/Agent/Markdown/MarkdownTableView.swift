@@ -22,9 +22,7 @@ struct MarkdownTableView: View {
             }
         }
         .padding(Spacing.l)
-        .overlay {
-            RoundedRectangle(cornerRadius: Spacing.l, style: .continuous).strokeBorder(.quaternary)
-        }
+        .transcriptContentBlock()
     }
 
     private func cell(_ cell: MarkdownTableModel.Cell, column: Int) -> some View {

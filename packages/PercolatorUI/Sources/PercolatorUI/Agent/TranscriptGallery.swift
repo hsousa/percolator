@@ -33,7 +33,7 @@ enum TranscriptGallery {
         "card.questionRecord.unanswered", "card.compaction",
         "card.todos", "card.todos.live", "card.todos.done",
         "request.approval", "request.question", "request.spawn", "request.held",
-        "content.code", "content.table", "content.diff", "content.raw",
+        "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
     ]
 
     /// The keys `row` draws (a group's members and a subagent's rows too). Exhaustive: a new case doesn't compile here.
@@ -97,6 +97,11 @@ enum TranscriptGallery {
         if let job = tool.job { keys.insert(job.isWaiting ? "line.tool.job.waiting" : "line.tool.job") }
         if tool.result?.questionAnswers?.isEmpty == false { keys.insert("card.questionRecord") }
         if ["Edit", "Write", "MultiEdit"].contains(tool.name) { keys.insert("content.diff") }
+        if tool.result != nil, !ToolSummary.isSubagent(tool.name), QuestionRecord.make(for: tool) == nil,
+           UnifiedDiff.blocks(for: tool).isEmpty, !tool.resultRepeatsDenial {
+            keys.insert("content.output")
+        }
+        if ToolLayout.showsGeneratedImage(tool), tool.result == nil { keys.insert("content.imagePlaceholder") }
         if !tool.children.isEmpty { keys.insert("card.subagent") }
         for child in tool.children { keys.formUnion(Self.keys(of: child)) }
         return keys

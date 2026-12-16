@@ -21,8 +21,8 @@ enum CardRowLayout {
         return cut + "\n…"
     }
 
-    /// "Unrecognized output" (caption) over the pretty-printed JSON (caption mono), both primary (#813), on a
-    /// half-quaternary tile, `RawJSONTileMetrics.padding` in; JSON past `maxBodyHeight` folds under Show more
+    /// "Unrecognized output" (caption) over the pretty-printed JSON (caption mono), both primary (#813), in a content
+    /// block frame, `RawJSONTileMetrics.padding` in; JSON past `maxBodyHeight` folds under Show more
     /// (`<id>#output`), the tile following the fold. At most `maxNoticeCharacters` of it lays out.
     static func notice(id: String, value: JSONValue, version: Int, context: TranscriptLayoutContext) -> RowLayout {
         let padding = Double(RawJSONTileMetrics.padding)
@@ -42,8 +42,7 @@ enum CardRowLayout {
         let bottom = ToolLayout.clamp(json, x: padding, top: top, cap: RawJSONTileMetrics.maxBodyHeight,
                                       key: id + ToolLayout.outputSuffix, toggleID: "notice-output-\(id)", context: context,
                                       into: &build) + padding
-        build.backdrops.append(.init(rect: CGRect(x: 0, y: 0, width: context.width, height: bottom),
-                                     radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
+        build.backdrops += ContentBlockFrame(context: context).backdrops(CGRect(x: 0, y: 0, width: context.width, height: bottom))
         return build.row(id: id, version: version, context: context, height: bottom)
     }
 

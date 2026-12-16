@@ -22,8 +22,8 @@ enum RawJSONTileMetrics {
     static let maxBodyHeight = 160.0
 }
 
-/// A compact solid tile with the raw JSON of something this build doesn't render. Text is primary: secondary misses
-/// 4.5:1 on the light tile (#813).
+/// A compact content block (`transcriptContentBlock`) with the raw JSON of something this build doesn't render. Text is
+/// primary: secondary misses 4.5:1 on the light tile (#813).
 struct RawJSONTile: View {
     let value: JSONValue
     var caption: LocalizedStringKey?
@@ -39,6 +39,6 @@ struct RawJSONTile: View {
         }
         .textSelection(.enabled)
         .padding(RawJSONTileMetrics.padding)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
+        .transcriptContentBlock()
     }
 }

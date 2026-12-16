@@ -29,8 +29,6 @@ enum ToolLayout {
     static let spinnerSize = 16.0
     /// `InlineDiffView`'s gutter column.
     static let gutterWidth = 12.0
-    /// `InlineDiffView` / `RawJSONTile` rounding.
-    static let cornerRadius = 10.0
 
     static func make(_ tool: ToolRow, version: Int, context: TranscriptLayoutContext, pieces: TranscriptPieceCache,
                      markdown: MarkdownBlockCache) -> RowLayout {
@@ -73,8 +71,7 @@ enum ToolLayout {
         } else {
             let side = min(context.width, ToolBodyMetrics.maxContentHeight)
             let mark = ToolBodyMetrics.placeholderMarkSize
-            build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: side, height: side), radius: cornerRadius,
-                                         kind: .fill(.quaternaryHalf)))
+            build.backdrops += ContentBlockFrame(context: context).backdrops(CGRect(x: 0, y: y, width: side, height: side))
             build.add(PieceLayout(texts: [], quoteBar: nil, height: mark,
                                   decorations: [.bubbles(CGRect(x: 0, y: 0, width: mark, height: mark))]),
                       at: CGPoint(x: (side - mark) / 2, y: y + (side - mark) / 2))
@@ -607,8 +604,8 @@ enum ToolLayout {
                                                  root: context.diffRoot)
                     build.add(layout.header, at: CGPoint(x: 0, y: y))
                     build.add(layout.lines, at: CGPoint(x: 0, y: y + layout.header.height))
-                    build.backdrops.append(.init(rect: CGRect(x: 0, y: y, width: context.width, height: layout.height),
-                                                 radius: ToolLayout.cornerRadius, kind: .border(.quaternary), clipsPieces: true))
+                    build.backdrops += ContentBlockFrame(context: context)
+                        .backdrops(CGRect(x: 0, y: y, width: context.width, height: layout.height), clipsPieces: true)
                     if !layout.title.isEmpty {
                         build.regions.append(AccessibleRegion(id: nil, rect: layout.titleRect.offsetBy(dx: 0, dy: y),
                                                               text: layout.title))
@@ -630,16 +627,10 @@ enum ToolLayout {
                 }
             } else if tool.input != .null {
                 next()
-                // `RawJSONTile` without a caption: the JSON (caption mono, primary) `RawJSONTileMetrics.padding` in.
-                let padding = Double(RawJSONTileMetrics.padding)
+                // `RawJSONTile` without a caption: the JSON (caption mono, primary).
                 let font = TranscriptFonts.monospaced(size: TranscriptType.size(.caption, bodySize: context.bodySize))
-                let text = TextLayout(TranscriptText.plain(tool.input.prettyPrinted, font: font, role: .primary), x: 0,
-                                      width: max(context.width - 2 * padding, 1), lineSpacing: 0)
-                let tileTop = y
-                let bottom = clamp(text, x: padding, top: y + padding, cap: RawJSONTileMetrics.maxBodyHeight, into: &build)
-                y = bottom + padding
-                build.backdrops.append(.init(rect: CGRect(x: 0, y: tileTop, width: context.width, height: y - tileTop),
-                                             radius: ToolLayout.cornerRadius, kind: .fill(.quaternaryHalf)))
+                y = block(TranscriptText.plain(tool.input.prettyPrinted, font: font, role: .primary), top: y,
+                          cap: RawJSONTileMetrics.maxBodyHeight, into: &build)
             }
             // An empty body (no diff, result or input): the header toggles nothing but its chevron.
             build.y = first ? top - Double(Spacing.s) : y
@@ -662,11 +653,12 @@ enum ToolLayout {
             return y
         }
 
-        /// The result's text (clamped) and its "Output truncated" note from `top`; returns the bottom.
+        /// The result's text (clamped) in a content block, its "Output truncated" note under it, from `top`; returns
+        /// the bottom.
         func output(_ result: ToolResult, top: Double, into build: inout Build) -> Double {
             let font = TranscriptFonts.monospaced(size: TranscriptType.codeSize(bodySize: context.bodySize))
-            let text = TextLayout(TranscriptText.plain(result.content.trimmingBlankLines, font: font), x: 0, width: context.width, lineSpacing: 0)
-            var y = clamp(text, x: 0, top: top, cap: ToolBodyMetrics.maxContentHeight, into: &build)
+            var y = block(TranscriptText.plain(result.content.trimmingBlankLines, font: font), top: top,
+                          cap: ToolBodyMetrics.maxContentHeight, into: &build)
             guard result.showsTruncationNote else { return y }
             y += Double(Spacing.s)
             let caption = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
@@ -678,6 +670,17 @@ enum ToolLayout {
             build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: 0, y: y, width: context.width, height: note.height),
                                                   text: string))
             return y + note.height
+        }
+
+        /// `string` in a content block frame from `top` (`RawJSONTile`'s look): `RawJSONTileMetrics.padding` in, clamped
+        /// at `cap` (the frame follows the clamp); returns the frame's bottom.
+        private func block(_ string: NSAttributedString, top: Double, cap: Double, into build: inout Build) -> Double {
+            let padding = Double(RawJSONTileMetrics.padding)
+            let text = TextLayout(string, x: 0, width: max(context.width - 2 * padding, 1), lineSpacing: 0)
+            let bottom = clamp(text, x: padding, top: top + padding, cap: cap, into: &build) + padding
+            build.backdrops += ContentBlockFrame(context: context)
+                .backdrops(CGRect(x: 0, y: top, width: context.width, height: bottom - top))
+            return bottom
         }
 
         private func clamp(_ text: TextLayout, x: Double, top: Double, cap: Double, into build: inout Build) -> Double {

@@ -170,8 +170,7 @@ struct HighlightedCodeBlock: View {
                     .accessibilityIdentifier("code-block")
             }
         }
-        .background(SyntaxPalette.fill.color, in: .rect(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        .transcriptContentBlock()
         .task(id: input) {
             guard let text = await HighlightedText.highlight(
                 code, language: language, cache: cache, highlighter: HighlightedText.highlighter), !Task.isCancelled

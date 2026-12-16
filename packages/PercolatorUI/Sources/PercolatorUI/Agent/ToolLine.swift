@@ -58,7 +58,7 @@ public struct ToolLine: View {
             BubbleMarkView(color: .brand)
                 .frame(width: ToolBodyMetrics.placeholderMarkSize, height: ToolBodyMetrics.placeholderMarkSize)
                 .frame(width: ToolBodyMetrics.maxContentHeight, height: ToolBodyMetrics.maxContentHeight)
-                .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: ToolLayout.cornerRadius))
+                .transcriptContentBlock()
                 .accessibilityHidden(true)
         }
     }
@@ -163,6 +163,8 @@ struct ToolBody: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: ToolBodyMetrics.maxContentHeight)
+                .padding(RawJSONTileMetrics.padding)
+                .transcriptContentBlock()
                 if result.showsTruncationNote { Text("Output truncated", bundle: .module).font(.caption).foregroundStyle(.secondary) }
             }
         } else if tool.input != .null {

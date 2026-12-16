@@ -126,14 +126,16 @@ import UniformTypeIdentifiers
 
     // MARK: Body
 
-    /// A call's body sits `Spacing.s` under its header; the fold removes header bottom to body bottom, so expanded height
-    /// minus collapsed height = the body and its spacing.
+    /// A call's body (its output, a content block `RawJSONTileMetrics.padding` round it) sits `Spacing.s` under its
+    /// header; the fold removes header bottom to block bottom, so expanded height minus collapsed height = the body and
+    /// its spacing.
     @Test func expandingTheHeaderAddsTheBody() throws {
         let row = try #require(Self.layout(Self.tool(result: Self.result("one\ntwo"))))
         let fold = try Self.fold(row, "u")
         let body = try #require(row.pieces.dropFirst().first)
-        #expect(Double(body.origin.y) == fold.start + Double(Spacing.s))
-        #expect(fold.end == Double(body.origin.y) + body.layout.height)
+        let padding = Double(RawJSONTileMetrics.padding)
+        #expect(Double(body.origin.y) == fold.start + Double(Spacing.s) + padding)
+        #expect(fold.end == Double(body.origin.y) + body.layout.height + padding)
         #expect(row.height(["u": true]) - row.height(["u": false]) == fold.height)
         #expect(row.height(["u": true]) == row.height)
     }
@@ -209,9 +211,9 @@ import UniformTypeIdentifiers
         let washes = diff.layout.decorations.compactMap { if case .fill(_, _, let style) = $0 { style } else { nil } }
         #expect(washes == lines.compactMap { $0.kind == .added ? .diffAdded : $0.kind == .removed ? .diffRemoved : nil })
         let strip = try #require(row.pieces.first { $0.origin.y + $0.layout.height == diff.origin.y && $0.origin.x == 0 })
-        #expect(row.backdrops.filter { $0.rect.minX == 0 } == [.init(rect: CGRect(x: 0, y: strip.origin.y, width: Self.width,
-                                                                                   height: strip.layout.height + diff.layout.height),
-                                        radius: ToolLayout.cornerRadius, kind: .border(.quaternary), clipsPieces: true)], "one border round header and lines")
+        #expect(row.backdrops.filter { $0.rect.minX == 0 } == ContentBlockFrame(context: Self.context).backdrops(
+            CGRect(x: 0, y: strip.origin.y, width: Self.width, height: strip.layout.height + diff.layout.height),
+            clipsPieces: true), "one content block round header and lines")
     }
 
     /// A finished edit's header ends in "+N" in `.added` (green) then "−M" in `.removed` (red), and still says "+N −M".
@@ -260,7 +262,7 @@ import UniformTypeIdentifiers
         let row = try #require(Self.layout(Self.tool("Mystery", input: object)))
         let output = try Self.fold(row, "u#output")
         let tile = try #require(row.backdrops.first)
-        #expect(tile.kind == .fill(.quaternaryHalf) && tile.radius == ToolLayout.cornerRadius)
+        #expect(Array(row.backdrops.prefix(2)) == ContentBlockFrame(context: Self.context).backdrops(tile.rect))
         let text = try #require(row.pieces.first { $0.layout.texts.first?.layout.string.string == object.prettyPrinted })
         #expect(Double(text.origin.x) == Double(RawJSONTileMetrics.padding))
         // Primary, as `RawJSONTile` (#813: secondary misses 4.5:1 on the light tile).
@@ -301,7 +303,8 @@ import UniformTypeIdentifiers
         let pieces = row.pieces.filter { $0.layout.decorations.contains { if case .picture = $0 { true } else { false } } }
         let output = try #require(row.pieces.first { $0.layout.texts.first?.layout.string.string == "pic" })
         #expect(Double(pieces[1].origin.y) == Double(pieces[0].origin.y) + 240 + Double(Spacing.s))
-        #expect(Double(output.origin.y) == Double(pieces[1].origin.y) + 240 + Double(Spacing.s))
+        #expect(Double(output.origin.y) == Double(pieces[1].origin.y) + 240 + Double(Spacing.s)
+            + Double(RawJSONTileMetrics.padding), "in its content block")
 
         let unlinked = try #require(Self.layout(tool))
         #expect(!unlinked.regions.contains { if case .picture = $0.kind { true } else { false } })

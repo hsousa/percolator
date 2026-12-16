@@ -1,0 +1,1 @@
+NEW: Code blocks, tables, diffs, tool output and raw output in the transcript share one rounded, outlined frame on the code background. (#1443)

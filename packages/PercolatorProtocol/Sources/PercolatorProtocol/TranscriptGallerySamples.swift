@@ -32,6 +32,10 @@ public enum TranscriptGallerySamples {
                 use("m2", bash("b", "swift test", "Run the whole test suite")),
                 .toolActivity(ToolActivity(toolUseID: "b", elapsedSeconds: 42)),
             ]),
+            Sample(name: "live: generating an image", status: .running, events: [
+                prompt("p", "Draw an icon for the gallery.", now),
+                use("m1", ToolUse(id: "a", name: "imageGeneration", input: .object([:]))),
+            ]),
             Sample(name: "live: compacting", status: .running, events: [
                 prompt("p", "/compact", now),
                 .compaction(CompactionActivity(active: true, startedAt: now.addingTimeInterval(-20))),

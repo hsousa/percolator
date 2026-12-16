@@ -193,8 +193,8 @@ import Testing
         #expect(piece.height == CodeBlockMetrics.headerHeight + CodeBlockMetrics.topPadding + code.layout.height
             + CodeBlockMetrics.padding)
         let full = CGRect(x: 0, y: 0, width: 700, height: piece.height)
-        #expect(piece.decorations.contains(.fill(full, radius: CodeBlockLayout.cornerRadius, .code)))
-        #expect(piece.decorations.contains(.border(full, radius: CodeBlockLayout.cornerRadius, .quaternary)))
+        let block = ContentBlockFrame(context: Self.context)
+        #expect(piece.decorations.first == block.fill(full) && piece.decorations.last == block.border(full))
         let copy = try #require(piece.decorations.compactMap { if case .copyCode(let rect, let code) = $0 { (rect, code) } else { nil } }.first)
         #expect(copy.1 == "let a = 1\nlet b = \"\(long)\"")
         #expect(copy.0.maxX == 700 - CodeBlockMetrics.headerTrailing && copy.0.height == CodeBlockMetrics.headerRow)

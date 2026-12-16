@@ -1,0 +1,170 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+
+/// The transcript row gallery (#1439): every archetype (line, card, request card, content block) and prose/prompt in
+/// every state, as rows built the way the agent surface builds them. Fixtures come from `TranscriptGallerySamples`
+/// (Protocol), the events the demo home's "transcript gallery" project shows (`scripts/demo-sidebar.sh`); what isn't an
+/// agent event (a prompt on its way, a paused queue, answers, slot jobs, spawn plans, held messages) is added on top here.
+/// Expanded/collapsed and folded/unfolded aren't data: every layout holds both (`RowLayout.collapsedHeight`, folds).
+/// `TranscriptGalleryTests` holds `coverage` to the fixtures; spec `docs/internals/transcript-style.md` Gallery.
+@MainActor
+enum TranscriptGallery {
+    struct Entry: Sendable {
+        /// The sample's session name, or what the entry adds on top.
+        let name: String
+        let rows: [TranscriptRow]
+    }
+
+    /// THE list of archetype states the gallery must draw. A new `TranscriptRow` case or state adds its key here, a
+    /// branch in `keys(of:)` and a fixture covering it.
+    static let coverage: [String] = [
+        "prompt.sent", "prompt.sending", "prompt.queued", "prompt.queued.paused", "prompt.subagent",
+        "prose.done", "prose.streaming",
+        "line.thinking.done", "line.thinking.streaming",
+        "line.tool.running", "line.tool.done", "line.tool.failed", "line.tool.denied", "line.tool.abandoned",
+        "line.tool.decision",
+        "line.tool.job", "line.tool.job.waiting",
+        "line.activity.working", "line.activity.thinking", "line.activity.writing",
+        "line.turn.done", "line.turn.interrupted", "line.turn.error", "line.turn.limit",
+        "line.notice.info", "line.notice.warning", "line.notice.error",
+        "line.exit", "line.agentExit",
+        "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
+        "card.questionRecord.unanswered", "card.compaction",
+        "card.todos", "card.todos.live",
+        "request.approval", "request.question", "request.spawn", "request.held",
+        "content.code", "content.table", "content.diff", "content.raw",
+    ]
+
+    /// The keys `row` draws (a group's members and a subagent's rows too). Exhaustive: a new case doesn't compile here.
+    static func keys(of row: TranscriptRow) -> Set<String> {
+        switch row {
+        case .prompt(let message): [message.parentToolUseID == nil ? "prompt.sent" : "prompt.subagent"]
+        case .sending: ["prompt.sending"]
+        case .queued(_, let paused): [paused ? "prompt.queued.paused" : "prompt.queued"]
+        case .text(_, let text, let isStreaming, _, _): contentKeys(text).union([isStreaming ? "prose.streaming" : "prose.done"])
+        case .thinking(_, _, let isStreaming): [isStreaming ? "line.thinking.streaming" : "line.thinking.done"]
+        case .tool(let tool): keys(of: tool)
+        case .toolGroup(let group):
+            group.members.reduce(into: Set(group.live == nil ? ["card.toolGroup"] : ["card.toolGroup", "card.toolGroup.live"])) {
+                switch $1 {
+                case .tool(let tool): $0.formUnion(keys(of: tool))
+                case .thought(_, _, let isStreaming): $0.insert(isStreaming ? "line.thinking.streaming" : "line.thinking.done")
+                }
+            }
+        case .turn(_, let result, _):
+            if result.hitLimit == true {
+                ["line.turn.limit"]
+            } else {
+                [result.subtype == "interrupted" ? "line.turn.interrupted" : result.isError ? "line.turn.error" : "line.turn.done"]
+            }
+        case .exit: ["line.exit"]
+        case .agentExit: ["line.agentExit"]
+        case .notice: ["content.raw"]
+        case .agentNotice(_, let notice): ["line.notice.\(notice.level.rawValue)"]
+        case .activity(let activity):
+            switch activity.status {
+            case .working: ["line.activity.working"]
+            case .thinking: ["line.activity.thinking"]
+            case .writing: ["line.activity.writing"]
+            case .compacting: ["card.compaction"]
+            }
+        case .todos(let card): [card.isLive ? "card.todos.live" : "card.todos"]
+        case .pendingQuestion(let pending):
+            switch pending.payload {
+            case .request(let request): [request.questions == nil ? "request.approval" : "request.question"]
+            case .spawn: ["request.spawn"]
+            case .held: ["request.held"]
+            }
+        }
+    }
+
+    private static func keys(of tool: ToolRow) -> Set<String> {
+        var keys: Set<String> = []
+        if tool.denial != nil {
+            keys.insert("line.tool.denied")
+        } else if tool.result?.isError == true {
+            keys.insert("line.tool.failed")
+        } else if tool.result != nil {
+            keys.insert("line.tool.done")
+        } else if tool.isAbandoned {
+            keys.insert("line.tool.abandoned")
+            if tool.name == "AskUserQuestion" { keys.insert("card.questionRecord.unanswered") }
+        } else {
+            keys.insert("line.tool.running")
+        }
+        if tool.decision != nil { keys.insert("line.tool.decision") }
+        if let job = tool.job { keys.insert(job.isWaiting ? "line.tool.job.waiting" : "line.tool.job") }
+        if tool.result?.questionAnswers?.isEmpty == false { keys.insert("card.questionRecord") }
+        if ["Edit", "Write", "MultiEdit"].contains(tool.name) { keys.insert("content.diff") }
+        if !tool.children.isEmpty { keys.insert("card.subagent") }
+        for child in tool.children { keys.formUnion(Self.keys(of: child)) }
+        return keys
+    }
+
+    /// The content blocks a reply's Markdown draws.
+    private static func contentKeys(_ text: String) -> Set<String> {
+        AgentMarkdown.parse(text, imageScheme: nil).reduce(into: []) { keys, block in
+            switch block {
+            case .code: keys.insert("content.code")
+            case .table: keys.insert("content.table")
+            default: break
+            }
+        }
+    }
+
+    /// The gallery: each sample's rows, then what isn't an agent event built on those rows.
+    static func entries(now: Date) -> [Entry] {
+        let samples = TranscriptGallerySamples.samples(now: now)
+        var entries = samples.map { Entry(name: $0.name, rows: rows(of: $0, now: now)) }
+        func sample(_ name: String) -> [TranscriptRow] { entries.first { $0.name == name }?.rows ?? [] }
+        let sessionID = SessionID(host: HostID(rawValue: "gallery"), local: "s")
+        let otherID = SessionID(host: HostID(rawValue: "gallery"), local: "other")
+        entries += [
+            Entry(name: "client: sending", rows: sample("live: percolating") + [
+                .sending(UserMessage(id: "sending", text: "Also check the logs.", parentToolUseID: nil, sentAt: nil)),
+            ]),
+            Entry(name: "client: paused queue", rows: sample("live: queued messages").map { row in
+                if case .queued(let prompt, _) = row { .queued(prompt, paused: true) } else { row }
+            }),
+            Entry(name: "client: answered approval", rows: DecisionMarkInsertion.rows(
+                sample("every settled row"), marks: ["a": .allowed]
+            )),
+            Entry(name: "client: slot job", rows: sample("live: running tools").map { row in
+                ToolJobRules.apply(ToolJob(line: "swift test · 3 of 12 suites", status: nil, isWaiting: false), toolID: "b", to: row)
+            }),
+            Entry(name: "client: slot job waiting", rows: sample("live: running tools").map { row in
+                ToolJobRules.apply(ToolJob(line: "Queued behind 2 jobs", status: "Waiting for a slot", isWaiting: true),
+                                   toolID: "b", to: row)
+            }),
+            Entry(name: "waiting: spawn plan", rows: [.pendingQuestion(PendingQuestion(spawn: PendingSpawnPlan(
+                sessionID: sessionID, sessionName: "transcript style", plan: SpawnPlan(
+                    id: "plan", summary: "Split the epic", items: [
+                        SpawnPlanItem(id: "i1", title: "Row gallery", purpose: "Every archetype in every state"),
+                        SpawnPlanItem(id: "i2", title: "Style guard", purpose: "No literal radii outside the style"),
+                    ], requestedAt: now
+                )
+            )))]),
+            Entry(name: "waiting: held message", rows: [.pendingQuestion(PendingQuestion(held: HeldSessionMessage(
+                id: "held", from: otherID, fromName: "row gallery", to: sessionID, toName: "transcript style",
+                excerpt: "The gallery is done; can you review it?", reason: "Hop limit reached"
+            )))]),
+        ]
+        return entries
+    }
+
+    /// `sample`'s rows as the agent surface builds them: grouped, with the live row, the task card and pending cards.
+    static func rows(of sample: TranscriptGallerySamples.Sample, now: Date) -> [TranscriptRow] {
+        var conversation = Conversation()
+        for event in sample.events { conversation.apply(event) }
+        let active = sample.status == .running || sample.status == .waiting
+        let activity = AgentActivity(
+            isTurnActive: active, lastExit: sample.lastExit, isWaiting: sample.status == .waiting,
+            turnStartedAt: sample.status == .running ? now.addingTimeInterval(-95) : nil
+        )
+        let rows = TranscriptBuilder.rows(from: conversation, activity: activity, now: now, markingForkPoints: true,
+                                          showingActivity: true, groupingToolCalls: true)
+        let carded = TodoCardInsertion.rows(rows, placement: TodoState.placement(in: conversation), isTurnActive: active)
+        return PendingQuestionInsertion.rows(carded, pending: conversation.pendingRequests, isTurnActive: active)
+    }
+}

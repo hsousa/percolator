@@ -1,0 +1,1 @@
+INTERNAL: Transcript row gallery: coverage keys per archetype state, fixtures from shared TranscriptGallerySamples, drawn and hosted render tests. (#1439)

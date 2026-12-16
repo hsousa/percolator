@@ -22,7 +22,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - A client without tab strips presents the daemon layout through `WorkspacePresentation` only.
 
 ## Transcript (`Agent/Transcript/`)
-- Look at changes with `scripts/demo-sidebar.sh` ("transcript gallery" project: every row). A new row kind or state adds its events to Core `DemoTranscriptSeed`.
+- Look at changes with `scripts/demo-sidebar.sh` ("transcript gallery" project: every row). New row kind/state: Protocol `TranscriptGallerySamples` events + `TranscriptGallery.coverage` key.
 - Core in `Transcript/Core/` (`TranscriptHostCore`, no `#if os`): host behaviour goes there (+`TranscriptHostCoreTests`); Mac table and iOS `TranscriptCollection` are adapters. Cell behaviour (slots, toggle hits, colours, insets) goes in shared `TranscriptCellPlacement`/`TranscriptPalette.spec`/`TranscriptColumn` + tests, never one cell. Never size the iOS canvas with the cell (`TranscriptCellDrawing`).
 - Mac rows are `TranscriptDrawnCell`s at their layout's height + the row's gap below, never measured; no hosting root per row except the pending question (its hover = the table's pointer via `QuestionPointer`, never SwiftUI's alone: #770).
 - No `insertRows` above a shown row: `renumberKeepingRowViews`.
@@ -36,7 +36,7 @@ Tokens + components of both apps (ADR 0002). UI-test ids/suites: `apps/mac/UITes
 - Code blocks lay out every fold state; read what draws via `FoldGeometry`. Nested row scrollers never catch the wheel (`TranscriptWheelRouter`).
 - Text motion only via `Motion.animatesText`; never for a warm agent's catch-up or before an agent's first content row; hosted tests run with it off unless they turn it on.
 - Hosted tests suspend (`runMainLoop(for:)`, `Task.sleep`), never `RunLoop.main.run` or `performClick`; windows via `Support/TestWindow`. UI tests scope to `app.scrollViews["transcript"].firstMatch`.
-- Style = ONE source, `TranscriptStyle` (layouts `context.rowStyle`, SwiftUI `\.transcriptStyle`); values shared with panels only in `BaseTokens`. A row picks an archetype (line, card, request card, content block), never a literal size/radius/opacity. A new row needs: an archetype, its states in `docs/internals/transcript-style.md` (read before changing styles), `DemoTranscriptSeed` events.
+- Style = ONE source, `TranscriptStyle` (layouts `context.rowStyle`, SwiftUI `\.transcriptStyle`); values shared with panels only in `BaseTokens`. A row picks an archetype (line, card, request card, content block), never a literal size/radius/opacity. A new row needs: an archetype, its states in `docs/internals/transcript-style.md` (read before changing styles), gallery events + key.
 - Prompt = right-aligned bubble (`PromptBlock`); subagent rows `SubagentPrompt`, never a bubble.
 
 ## Message actions

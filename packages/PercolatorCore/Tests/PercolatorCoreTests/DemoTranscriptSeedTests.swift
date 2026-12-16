@@ -20,12 +20,14 @@ import PercolatorProtocol
 
         let project = try #require(await store.projects.first)
         let sessions = await store.sessions(in: project.id)
-        #expect(sessions.count == DemoTranscriptSeed.samples(now: .now).count)
+        #expect(sessions.count == TranscriptGallerySamples.samples(now: .now).count)
         let conversations = sessions.compactMap(\.agents.first).map { hub.conversation($0.id) }
         #expect(conversations.allSatisfy { !$0.items.isEmpty })
         #expect(conversations.contains { $0.compaction != nil })
         #expect(conversations.contains { $0.queue != nil })
         #expect(conversations.contains { !$0.toolActivity.isEmpty })
         #expect(conversations.flatMap(\.pendingRequests).count == 2)
+        // Every sample is a session of its name, so the gallery's keys (PercolatorUI `TranscriptGallery`) show in the app.
+        #expect(Set(sessions.map(\.name)) == Set(TranscriptGallerySamples.samples(now: .now).map(\.name)))
     }
 }

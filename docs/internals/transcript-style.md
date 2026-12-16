@@ -82,4 +82,20 @@ Code, diff, table, raw output.
 1. An archetype (or prose / prompt bubble); no new numbers. A value both transcript and panels need goes in
    `BaseTokens`; one only the transcript needs goes in `TranscriptStyle`, with a test.
 2. Its states listed above.
-3. Its events in Core `DemoTranscriptSeed` (transcript gallery).
+3. Its events in Protocol `TranscriptGallerySamples`, its key in `TranscriptGallery.coverage` and a branch in
+   `TranscriptGallery.keys(of:)` (see Gallery).
+
+## Gallery
+
+`TranscriptGallery` (PercolatorUI, #1439) is every archetype and prose/prompt in every state, with a coverage key per
+state (`line.tool.failed`, `card.todos.live`, `request.spawn`, `content.diff`, …).
+
+- Fixtures: each `TranscriptGallerySamples` sample (Protocol; the same events the demo home's "transcript gallery"
+  project shows, Core `DemoTranscriptSeed`) folded and built as the agent surface builds rows (grouped, live row, task
+  card, pending cards). What isn't an agent event (a prompt being sent, a paused queue, decision marks, slot jobs, spawn
+  plans, held messages) is added on top as `client: …`/`waiting: …` entries.
+- `keys(of:)` reads each key from the row's state; it is an exhaustive switch, so a new `TranscriptRow` case doesn't
+  compile until it has keys. Expanded/collapsed and folded/unfolded are no keys: every layout holds both states.
+- `TranscriptGalleryTests`: the fixtures draw exactly `coverage`; every row case appears. `TranscriptGalleryRenderTests`
+  (Mac): every drawn row lays out and paints through `TranscriptDrawnCell`, every request card hosts
+  `PendingQuestionRow`, at Mac (`.mac`, 760) and iPhone (`.touch`, 390) column width, light and dark. No image snapshots.

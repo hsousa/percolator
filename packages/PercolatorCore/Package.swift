@@ -71,6 +71,7 @@ let package = Package(
                 "LinkPreviews/AGENTS.md", "LinkPreviews/CLAUDE.md",
                 "MenuBar/AGENTS.md", "MenuBar/CLAUDE.md",
                 "Notifications/AGENTS.md", "Notifications/CLAUDE.md",
+                "Panels/AGENTS.md", "Panels/CLAUDE.md",
                 "Person/AGENTS.md", "Person/CLAUDE.md",
                 "Ports/AGENTS.md", "Ports/CLAUDE.md",
                 "Power/AGENTS.md", "Power/CLAUDE.md",

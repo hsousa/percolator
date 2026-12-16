@@ -33,6 +33,7 @@ import PercolatorProtocol
         try await store.setPanelState(session: session.id, tab: Self.tab.id, state: ["q": .string("x")])
         let input = PanelUserInput.detail(row: "r")
         try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input)
+        try await store.trustPanel(session: session.id, panel: "prs", hash: "h")
         let sub = Request.sub(.session(session.id))
         let unsub = Request.unsub(.session(session.id))
         #expect(link.intents == [
@@ -40,6 +41,7 @@ import PercolatorProtocol
             sub, .panelView(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
             sub, .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: Self.tab.id, state: ["q": .string("x")])), unsub,
             sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input)), unsub,
+            sub, .panelTrust(PanelTrustParams(sessionID: session.id, panel: "prs", hash: "h")), unsub,
         ])
         #expect(store.topicHolds.isEmpty)
         await store.stop()
@@ -51,7 +53,7 @@ import PercolatorProtocol
         let refusal = ProtocolError(code: .panelNotFound, message: "No panel prs")
         let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { request in
             switch request {
-            case .panelOpen, .panelAct: .failure(refusal)
+            case .panelOpen, .panelAct, .panelTrust: .failure(refusal)
             case .panelView: .panelTab(Self.tab)
             default: .panelTab(Self.tab)
             }
@@ -59,6 +61,7 @@ import PercolatorProtocol
         let store = await store(link, joinsTopics: true)
         await #expect(throws: refusal) { _ = try await store.openPanel(session: session.id, panel: "prs") }
         await #expect(throws: refusal) { try await store.actInPanel(session: session.id, tab: Self.tab.id, input: .detail(row: "r")) }
+        await #expect(throws: refusal) { try await store.trustPanel(session: session.id, panel: "prs", hash: "h") }
         await #expect(throws: ClientError.unexpectedResponse) { _ = try await store.panelView(session: session.id, tab: Self.tab.id) }
         await #expect(throws: ClientError.unexpectedResponse) { try await store.setPanelState(session: session.id, tab: Self.tab.id, state: [:]) }
         #expect(store.topicHolds.isEmpty)

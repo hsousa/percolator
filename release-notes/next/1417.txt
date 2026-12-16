@@ -1,0 +1,1 @@
+INTERNAL: Panels run in the daemon: host, bundled and project panels found by name, `panel.json` parsed, project panels held until the person approves their folder hash (`panel.trust`, `PanelView.approval`), one-shot runs with JSON stdin, `PERCOLATOR_*` env, timeout and output cap, reruns on state and file changes, protocol 203. (#1417)

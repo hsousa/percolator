@@ -195,13 +195,16 @@ public enum Request: Sendable, Equatable {
     case editorSelection(SessionTarget)
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
-    /// Panel tabs (ADR 0050), added in 201 (#1416). `panel.open` answers `.panelTab` (a new tab of the panel, or the
+    /// Panel tabs (ADR 0050), added in 202 (#1416). `panel.open` answers `.panelTab` (a new tab of the panel, or the
     /// session's tab already on that panel with the same props); `panel.view` answers `.panelView`; `panel.setState` and
     /// `panel.act` answer `.accepted`. `panel.act` is person only, like every request tools aren't allowed.
     case panelOpen(PanelOpenParams)
     case panelSetState(PanelSetStateParams)
     case panelAct(PanelActParams)
     case panelView(PanelTabTarget)
+    /// The person approves a project panel's folder at the hash its view showed. Person only. Added in 203 (#1417).
+    /// Result: .accepted.
+    case panelTrust(PanelTrustParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -474,6 +477,7 @@ public enum Request: Sendable, Equatable {
         case .panelSetState: "panel.setState"
         case .panelAct: "panel.act"
         case .panelView: "panel.view"
+        case .panelTrust: "panel.trust"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -676,6 +680,7 @@ public enum Request: Sendable, Equatable {
         case .panelSetState(let params): try container.encode(params, forKey: key)
         case .panelAct(let params): try container.encode(params, forKey: key)
         case .panelView(let target): try container.encode(target, forKey: key)
+        case .panelTrust(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .clientActivity(let params): try container.encode(params, forKey: key)
@@ -859,6 +864,7 @@ public enum Request: Sendable, Equatable {
         case "panel.setState": .panelSetState(try container.decode(PanelSetStateParams.self, forKey: key))
         case "panel.act": .panelAct(try container.decode(PanelActParams.self, forKey: key))
         case "panel.view": .panelView(try container.decode(PanelTabTarget.self, forKey: key))
+        case "panel.trust": .panelTrust(try container.decode(PanelTrustParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))

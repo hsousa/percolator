@@ -97,6 +97,50 @@ public struct PanelActParams: Codable, Hashable, Sendable {
     }
 }
 
+/// `panel.trust`: the person approves the project panel `panel` of the session's project at `hash`, the folder hash a
+/// `PanelView.approval` showed them; answered `.accepted`, then reruns. A hash that is no longer the folder's fails
+/// `panelUntrusted` (the folder changed after it was shown). Person only: never from a tool connection. Added in 203 (#1417).
+public struct PanelTrustParams: Codable, Hashable, Sendable {
+    public var sessionID: SessionID
+    public var panel: String
+    public var hash: String
+
+    public init(sessionID: SessionID, panel: String, hash: String) {
+        self.sessionID = sessionID
+        self.panel = panel
+        self.hash = hash
+    }
+}
+
+/// A project panel waiting for the person's approval ("Approve to run"): its folder and the hash `panel.trust` approves.
+/// Added in 203 (#1417).
+public struct PanelApproval: Codable, Hashable, Sendable {
+    public var panel: String
+    /// The panel's folder, absolute.
+    public var path: String
+    /// The folder's hash (lowercase SHA-256 hex) as the daemon read it.
+    public var hash: String
+    /// A changed folder of a panel approved before (re-prompt), not a first approval.
+    public var changed: Bool
+
+    public init(panel: String, path: String, hash: String, changed: Bool = false) {
+        self.panel = panel
+        self.path = path
+        self.hash = hash
+        self.changed = changed
+    }
+
+    private enum CodingKeys: String, CodingKey { case panel, path, hash, changed }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        panel = try container.decode(String.self, forKey: .panel)
+        path = try container.decode(String.self, forKey: .path)
+        hash = try container.decode(String.self, forKey: .hash)
+        changed = container.lossy(forKey: .changed) ?? false
+    }
+}
+
 /// A card dragged to a column (`PanelBoard.move`).
 public struct PanelMove: Codable, Hashable, Sendable {
     /// The board's `move` callback id.
@@ -198,10 +242,13 @@ public struct PanelView: Codable, Hashable, Sendable {
     public var error: PanelRunError?
     /// When `tree` was printed.
     public var updatedAt: Date?
+    /// The panel is a project panel the person hasn't approved at its folder's current hash: it doesn't run until
+    /// `panel.trust`. Malformed reads nil. Added in 203 (#1417).
+    public var approval: PanelApproval?
 
     public init(
         sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil, approval: PanelApproval? = nil
     ) {
         self.sessionID = sessionID
         self.tabID = tabID
@@ -209,9 +256,10 @@ public struct PanelView: Codable, Hashable, Sendable {
         self.running = running
         self.error = error
         self.updatedAt = updatedAt
+        self.approval = approval
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval }
 
     /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
     public init(from decoder: any Decoder) throws {
@@ -222,6 +270,7 @@ public struct PanelView: Codable, Hashable, Sendable {
         running = container.lossy(forKey: .running) ?? false
         error = container.lossy(forKey: .error)
         updatedAt = container.lossy(forKey: .updatedAt)
+        approval = container.lossy(forKey: .approval)
     }
 }
 

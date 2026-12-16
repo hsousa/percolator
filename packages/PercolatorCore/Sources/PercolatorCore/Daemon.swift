@@ -133,6 +133,8 @@ public final class Daemon: Sendable {
     private let simulatorServicesMonitor = Mutex<Task<Void, Never>?>(nil)
     /// Internal for tests. The browser service (#319); the drain stops it.
     let browser: BrowserService
+    /// Panel tabs' runs (#1417, ADR 0050).
+    let panels: PanelService
     /// Keeps `Session.git` current for live sessions.
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
@@ -376,9 +378,11 @@ public final class Daemon: Sendable {
             diffs: diffSummaries, gate: gitGate
         )
         // A removed project's sessions: their diff streams end and their git watches stop (#242).
+        let panels = Self.makePanels(store: store, paths: paths, environment: base, hostID: hostID)
         await manager.setSessionsRemovedHook { ids in
             await diffs.forget(ids)
             await gitStatusService.forget(ids)
+            await panels.forget(sessions: Set(ids))
         }
         let probers = Self.makeProbers(
             enabled: catalogProbe, timeout: catalogProbeTimeout, registry: registry, accounts: accounts, hostCache: hostCache,
@@ -438,11 +442,10 @@ public final class Daemon: Sendable {
                 return await pushSender.answer(params, devices: devices)
             },
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
-            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper, simulatorServices: pieces.services
+            simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
+            simulatorServices: pieces.services, panels: panels
         )
-        self.hostSettings = hostSettings
-        self.vmImages = vmImages
-        self.browser = browser
+        (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         self.simulators = simulators
         self.simulatorLanes = lanes
         self.simulatorStates = simulatorStates
@@ -454,8 +457,7 @@ public final class Daemon: Sendable {
             store: store, home: paths.root)
         (simulatorIdle, simulatorEviction, simulatorServices, simulatorAbandonment) = (pieces.idle, pieces.eviction, pieces.services, pieces.abandoned)
         self.shutdownRequests = shutdownRequests
-        self.drainer = handler.drainer
-        self.toolTokens = toolTokens
+        (self.drainer, self.toolTokens) = (handler.drainer, toolTokens)
         self.instanceLock = instanceLock
         self.registry = registry
         self.ledger = ledger
@@ -694,6 +696,15 @@ public final class Daemon: Sendable {
     /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
     /// is on (read per call; off → removed, `DaemonShims`). An inherited checkout is cleared too: only a session's own
     /// launches get one (`CheckoutEnvironment`). Every launch runs `xcslot` in this home's store (`XcslotHome`).
+    /// Panel tabs' runner (#1417, ADR 0050): host panels in the home, no bundled ones yet (#1432).
+    private static func makePanels(
+        store: StateStore, paths: PercolatorPaths, environment: @escaping @Sendable () async -> [String: String], hostID: HostID
+    ) -> PanelService {
+        PanelService(
+            store: store, catalog: PanelCatalog(bundled: nil, host: paths.panels),
+            runner: PanelRunner(cacheRoot: paths.panelCache, environment: environment), hostID: hostID)
+    }
+
     private static func baseEnvironments(
         providers: AgentProviders, paths: PercolatorPaths, environment: (@Sendable () async -> [String: String])?,
         knownEnvironment: (@Sendable () async -> KnownEnvironment)?, xcslotBinary: URL?, loader: ConfigLoader
@@ -1249,6 +1260,7 @@ public final class Daemon: Sendable {
         await simulatorUses.close()
         // Before the server drains: the browser host and its tabs stop, so no request reaches it.
         await browser.stop()
+        await panels.stop()
         async let drained: Void = server.stop()
         async let agentsDone: Void = agents.shutdown()
         async let terminalsDone: Void = terminals.shutdown()

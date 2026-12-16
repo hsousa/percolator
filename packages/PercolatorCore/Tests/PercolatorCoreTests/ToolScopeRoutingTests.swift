@@ -469,6 +469,8 @@ import PercolatorProtocol
             .panelAct(PanelActParams(
                 sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"),
                 input: .action(PanelVerb(verb: "session.create"), rows: nil))),
+            // #1417: approving a project panel lets its program run: never a tool's to give.
+            .panelTrust(PanelTrustParams(sessionID: rig.mine.id, panel: "prs", hash: "h")),
             .accountList,
             .accountCreate(AccountCreateParams(label: "l")),
             .accountRename(AccountRenameParams(accountID: "a", label: "l")),
@@ -571,7 +573,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 201
+    static let kindCount = 202
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -771,6 +773,7 @@ import PercolatorProtocol
         case .panelSetState: 198
         case .panelAct: 199
         case .panelView: 200
+        case .panelTrust: 201
         case .daemonCancelDrain: 138
         case .slotsFollow: 139
         case .slotsUnfollow: 140

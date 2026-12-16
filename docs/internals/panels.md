@@ -23,6 +23,46 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `panel.act` carries a `PanelUserInput` (action with rows, submit, check, move, lazy detail): person only (`PersonOnly`
   `.answer`, tools denied). All `panel.*` need `sub session:<id>` on a remote connection.
 
+## Runner (#1417)
+
+- Discovery (`PanelCatalog`): bundled (none ship yet, #1432) < `<home>/panels` < `<checkout>/.percolator/panels`; a later
+  source wins by folder name. Host and bundled panels exist in every session, a project panel only in sessions whose
+  checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with
+  `O_NOFOLLOW`, at most 64 KB. `panel.open` of a name not in scope fails `panelNotFound`.
+- `panel.json`: `panelAPI` (1 ... `PanelTree.currentAPI`, else "needs a newer Percolator"), `title`, `run` (list of
+  strings, or one string), optional `symbol`, `timeout` (seconds, default 30, capped at 120), `props` (defaults; a tab's
+  props replace them by key), `refresh` (kept for #1418), `words` (palette, #1428). Unknown keys are ignored. A bad
+  manifest shows as the tab's run error.
+- `run[0]`: a bare name runs through `/usr/bin/env` (PATH); an absolute path as is; anything else inside the panel's
+  folder (`..` escaping it is refused). Arguments are passed as written; the working directory is the session's
+  checkout, so programs find their own files through `PERCOLATOR_PANEL_DIR`.
+- Stdin: one JSON object `{event: {kind}, state, props, context}`; `kind` is `open` (first view or open), `state`
+  (`panel.setState` changed the values) or `reload` (a file changed under a watched panels folder, or the person approved
+  the panel). `context`: `host`, `project {id, name, path}`, `session {id, name}`, `path` (checkout), `branch`,
+  `repo` (the `origin` remote's URL, else the first). Environment: the daemon's base environment plus `PERCOLATOR_HOST`,
+  `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`, `PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`,
+  `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`, `PERCOLATOR_PANEL`, `PERCOLATOR_PANEL_DIR`, `PERCOLATOR_PANEL_CACHE` (the
+  panel's own writable folder, `<home>/panel-cache/host|project-<id>/<name>`, 0700). A program never writes into its
+  own folder: every change there reruns its tabs (a program that does loops) and changes a project panel's hash.
+- Output: exit 0 and one `PanelTree` on stdout (<= 1 MiB) whose `panelAPI` equals the manifest's and that holds no node,
+  toolbar item, form field or accessory that API doesn't define. Anything else is a `PanelRunError` (message, last 4 KB
+  of stderr, exit status) over the last good tree. Timeout or cancel kills the process group.
+- Trust: a project panel's folder is hashed (`PanelFolderHash`: SHA-256 over every entry's kind, path, mode and bytes
+  or symlink target, never following links, `.DS_Store` skipped, <= 2000 entries and 32 MiB). Not equal to
+  `Project.trustedPanels[name]`: nothing runs and the view carries `approval {panel, path, hash, changed}` ("Approve to
+  run"; `changed` = it was approved at another hash). `panel.trust {sessionID, panel, hash}` (person-approvable like
+  `project.setTrust`, tool-denied) re-hashes, stores the hash and reruns that panel's tabs in the project. Approval is
+  per project and name, so another checkout with identical bytes is approved too. Revoking the project's trust
+  (`project.setTrust` without a hash) clears every approved panel and reruns their tabs into "Approve to run".
+- Accepted residuals (as ADR 0007's approved commands: the approval pins the folder, not what it names): `run` arguments
+  and a symlink in the folder may name files outside it (the checkout is the working directory), and those can change
+  without a new prompt; a change made between the hash check and the spawn runs once before its rerun asks again.
+- Hot reload: each tab's panels folders (host and the checkout's) are watched (FSEvents, 0.2 s latency) while a tab
+  looked there; any change reruns those tabs (a project panel re-checks its hash first). Closing the tab
+  (`layout.apply` `closeTab`), archiving its session (children too) or removing its project cancels its run and drops
+  its view and unused watches; daemon stop waits for every program to go and refuses new runs. Views are memory-only: after a
+  restart a tab runs again on its next `panel.view`.
+
 ## Rules for every component
 
 - Semantic only: a panel names roles, never fonts, sizes, spacing or free colours. Fonts are system text styles

@@ -40,6 +40,10 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var loginScratchRoot: URL { root.appending(path: "tmp/login", directoryHint: .isDirectory) }
     /// Daemon simulator state (#1060): `uses/` = the use locks this home's daemons share (`SimUseStore`, #1029).
     public var simulatorState: URL { root.appending(path: "simulators", directoryHint: .isDirectory) }
+    /// The person's host panels (ADR 0050, `PanelCatalog`): one folder per panel, holding its `panel.json`.
+    public var panels: URL { root.appending(path: "panels", directoryHint: .isDirectory) }
+    /// Each panel's own writable folder (`PERCOLATOR_PANEL_CACHE`, `PanelRunner.cache(for:project:)`): disposable.
+    public var panelCache: URL { root.appending(path: "panel-cache", directoryHint: .isDirectory) }
     /// This home's `XCSLOT_HOME` (`XcslotHome`, ADR 0030): the store is `v1/` inside it.
     public var xcslotHome: URL { root.appending(path: "xcslot", directoryHint: .isDirectory) }
     /// The daemon-managed `xcodebuild`/`swift`/`xcrun` shims (`DaemonShims`), first on agent and terminal PATH.

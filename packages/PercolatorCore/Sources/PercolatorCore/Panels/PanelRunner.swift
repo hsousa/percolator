@@ -1,0 +1,234 @@
+import Foundation
+import PercolatorProtocol
+
+/// Where a panel runs: the session and checkout its tab is in. Goes to the program as `context` on stdin and as
+/// `PERCOLATOR_*` environment variables.
+struct PanelContext: Sendable, Equatable {
+    var host: HostID
+    var project: Project
+    var session: Session
+    var checkout: URL
+    var branch: String?
+
+    /// The project's `origin` remote, else its first.
+    var repo: String? {
+        let remotes = project.remotes ?? []
+        return (remotes.first { $0.name == "origin" } ?? remotes.first)?.url
+    }
+
+    var json: JSONValue {
+        var object: [String: JSONValue] = [
+            "host": .string(host.rawValue),
+            "project": .object(["id": .string(project.id.description), "name": .string(project.name), "path": .string(project.path)]),
+            "session": .object(["id": .string(session.id.description), "name": .string(session.name)]),
+            "path": .string(checkout.path),
+        ]
+        if let repo { object["repo"] = .string(repo) }
+        if let branch { object["branch"] = .string(branch) }
+        return .object(object)
+    }
+
+    func environment(panel: PanelDefinition) -> [String: String] {
+        var environment = [
+            "PERCOLATOR_HOST": host.rawValue,
+            "PERCOLATOR_PROJECT_ID": project.id.description,
+            "PERCOLATOR_PROJECT": project.name,
+            "PERCOLATOR_PROJECT_PATH": project.path,
+            "PERCOLATOR_SESSION_ID": session.id.description,
+            "PERCOLATOR_PATH": checkout.path,
+            "PERCOLATOR_PANEL": panel.name,
+            "PERCOLATOR_PANEL_DIR": panel.folder.path,
+        ]
+        if let repo { environment["PERCOLATOR_REPO"] = repo }
+        if let branch { environment["PERCOLATOR_BRANCH"] = branch }
+        return environment
+    }
+}
+
+/// A run that printed no tree to show: kept as the view's `PanelRunError` over the last good tree.
+struct PanelRunFailure: Error, Sendable, Equatable {
+    var message: String
+    var stderr: String?
+    var exitCode: Int32?
+}
+
+/// Runs a panel's program once (ADR 0050): the event, the tab's state, the context and the props go in as one JSON
+/// object on stdin, one view tree comes out on stdout, the process exits. The checkout is its working directory; the
+/// daemon's environment plus `PanelContext.environment`. Killed (with its process group) after the manifest's
+/// timeout or when the calling task is cancelled (a newer run superseded it). Stdout past `outputLimit` fails the run.
+struct PanelRunner: Sendable {
+    static let outputLimit = 1024 * 1024
+    /// How much of standard error a failure keeps (its tail).
+    static let stderrTail = 4 * 1024
+
+    let processes: ProcessRunner
+    /// The daemon's environment for the program (`PATH` included).
+    let environment: @Sendable () async -> [String: String]
+    /// Where each panel gets a folder of its own to write (`PERCOLATOR_PANEL_CACHE`), so it never writes into its own
+    /// folder (any change there reruns it, and changes a project panel's hash). Nil: none (tests).
+    let cacheRoot: URL?
+
+    init(
+        processes: ProcessRunner = ProcessRunner(), cacheRoot: URL? = nil, environment: @escaping @Sendable () async -> [String: String]
+    ) {
+        self.processes = processes
+        self.cacheRoot = cacheRoot
+        self.environment = environment
+    }
+
+    /// `<cacheRoot>/host/<name>` for host and bundled panels, `<cacheRoot>/project-<project>/<name>` for a project's.
+    func cache(for panel: PanelDefinition, project: Project) -> URL? {
+        guard let cacheRoot else { return nil }
+        let scope = panel.source == .project ? "project-\(project.id.local)" : "host"
+        return cacheRoot.appending(path: scope, directoryHint: .isDirectory).appending(path: panel.name, directoryHint: .isDirectory)
+    }
+
+    func run(
+        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue]?,
+        context: PanelContext
+    ) async throws -> PanelTree {
+        var input: [String: JSONValue] = ["event": event, "context": context.json]
+        input["state"] = .object(state ?? [:])
+        input["props"] = .object((manifest.props ?? [:]).merging(props ?? [:]) { _, own in own })
+        let stdin = try JSONEncoder().encode(JSONValue.object(input))
+        let (executable, arguments) = try Self.command(manifest.run, folder: panel.folder)
+        var environment = await environment().merging(context.environment(panel: panel)) { _, panel in panel }
+        if let cache = cache(for: panel, project: context.project) {
+            let made = await BlockingIO.runToCompletion {
+                (try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
+            }
+            if made { environment["PERCOLATOR_PANEL_CACHE"] = cache.path }
+        }
+        let captured: ProcessRunner.Captured
+        do {
+            captured = try await processes.capture(
+                executable, arguments: arguments, currentDirectory: context.checkout, environment: environment, timeout: manifest.timeout,
+                input: stdin, outputLimit: Self.outputLimit, errorLimit: 256 * 1024)
+        } catch is CommandTimedOut {
+            throw PanelRunFailure(message: "The panel didn't finish within \(Self.seconds(manifest.timeout))")
+        } catch let failure as ProcessRunner.LaunchFailed {
+            throw PanelRunFailure(message: "Couldn't run \(manifest.run[0]): \(failure.underlying.localizedDescription)")
+        }
+        let stderr = Self.tail(captured.stderr)
+        guard captured.status == 0 else {
+            throw PanelRunFailure(message: "The panel exited with status \(captured.status)", stderr: stderr, exitCode: captured.status)
+        }
+        guard !captured.stdoutTruncated else {
+            throw PanelRunFailure(message: "The panel printed more than \(Self.outputLimit / 1024) KB", stderr: stderr)
+        }
+        return try Self.tree(from: captured.stdout, manifest: manifest, stderr: stderr)
+    }
+
+    /// The printed tree, validated: valid JSON, a known shape, the manifest's `panelAPI`, and no node, toolbar item,
+    /// field or accessory this API doesn't define (the author's mistake shows now, not as a placeholder on each client).
+    static func tree(from output: Data, manifest: PanelManifest, stderr: String?) throws(PanelRunFailure) -> PanelTree {
+        let tree: PanelTree
+        do {
+            tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: output)
+        } catch {
+            let shown = output.isEmpty ? "The panel printed nothing" : "The panel didn't print a view tree: \(PanelTreeCheck.describe(error))"
+            throw PanelRunFailure(message: shown, stderr: stderr, exitCode: 0)
+        }
+        guard tree.panelAPI == manifest.panelAPI else {
+            throw PanelRunFailure(
+                message: "The panel printed panelAPI \(tree.panelAPI) but panel.json declares \(manifest.panelAPI)", stderr: stderr, exitCode: 0)
+        }
+        if let unknown = PanelTreeCheck.firstUnknown(in: tree) {
+            throw PanelRunFailure(message: "The view tree has a \(unknown) panelAPI \(tree.panelAPI) doesn't define", stderr: stderr, exitCode: 0)
+        }
+        return tree
+    }
+
+    /// `run[0]`: a bare name goes through `/usr/bin/env` (its `PATH` lookup); an absolute path runs as is; any other path
+    /// is inside the panel's folder, never outside it (`../x` would run code a project panel's approval didn't cover).
+    /// The other arguments are passed as written.
+    static func command(_ run: [String], folder: URL) throws(PanelRunFailure) -> (URL, [String]) {
+        let program = run[0]
+        guard program.contains("/") else { return (URL(fileURLWithPath: "/usr/bin/env"), run) }
+        if program.hasPrefix("/") { return (URL(fileURLWithPath: program), Array(run.dropFirst())) }
+        // Lexical, never through the file system (`standardizedFileURL` treats a missing path differently).
+        var parts: [Substring] = []
+        for part in program.split(separator: "/") where part != "." {
+            guard part == ".." else {
+                parts.append(part)
+                continue
+            }
+            guard parts.popLast() != nil else {
+                throw PanelRunFailure(message: "panel.json's run names \(program), outside the panel's folder")
+            }
+        }
+        guard !parts.isEmpty else { throw PanelRunFailure(message: "panel.json's run names \(program), which isn't a program") }
+        return (folder.appending(path: parts.joined(separator: "/")), Array(run.dropFirst()))
+    }
+
+    private static func tail(_ data: Data) -> String? {
+        guard !data.isEmpty else { return nil }
+        let text = String(decoding: data.suffix(stderrTail), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    private static func seconds(_ duration: Duration) -> String {
+        let seconds = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
+        return seconds == seconds.rounded() ? "\(Int(seconds)) s" : String(format: "%.1f s", seconds)
+    }
+}
+
+/// Validation of a decoded tree against the API it names.
+enum PanelTreeCheck {
+    /// The first thing that decoded as a placeholder: `node "x"`, `toolbar item "x"`, `form field "x"`, `accessory "x"`.
+    static func firstUnknown(in tree: PanelTree) -> String? {
+        for item in tree.toolbar ?? [] {
+            if case .unknown(let kind, _) = item { return "toolbar item \"\(kind)\"" }
+        }
+        return firstUnknown(in: tree.body)
+    }
+
+    static func firstUnknown(in node: PanelNode) -> String? {
+        switch node {
+        case .unknown(let kind, _):
+            return "node \"\(kind)\""
+        case .list(let list):
+            for header in list.header ?? [] {
+                if let found = firstUnknown(in: header) { return found }
+            }
+            for row in list.sections.flatMap(\.rows) {
+                if let found = firstUnknown(in: row.accessories) { return found }
+                if let detail = row.detail, let found = firstUnknown(in: detail) { return found }
+            }
+            return nil
+        case .form(let form):
+            for field in form.fields {
+                if case .unknown(let kind, _) = field { return "form field \"\(kind)\"" }
+            }
+            return nil
+        case .board(let board):
+            for card in board.columns.flatMap(\.cards) {
+                if let found = firstUnknown(in: card.accessories) { return found }
+            }
+            return nil
+        case .detail, .grid, .empty, .loading, .error:
+            return nil
+        }
+    }
+
+    private static func firstUnknown(in accessories: [PanelAccessory]?) -> String? {
+        for accessory in accessories ?? [] {
+            if case .unknown(let kind, _) = accessory { return "accessory \"\(kind)\"" }
+        }
+        return nil
+    }
+
+    /// A decoding error in one line, with the path where it happened.
+    static func describe(_ error: any Error) -> String {
+        guard let error = error as? DecodingError else { return "not JSON" }
+        let (context, what): (DecodingError.Context, String) = switch error {
+        case .typeMismatch(_, let context): (context, "wrong type")
+        case .valueNotFound(_, let context): (context, "missing value")
+        case .keyNotFound(let key, let context): (context, "missing \"\(key.stringValue)\"")
+        case .dataCorrupted(let context): (context, context.codingPath.isEmpty ? "not JSON" : "bad value")
+        @unknown default: (DecodingError.Context(codingPath: [], debugDescription: ""), "bad value")
+        }
+        let path = context.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined()
+        return path.isEmpty ? what : "\(what) at \(path.hasPrefix(".") ? String(path.dropFirst()) : path)"
+    }
+}

@@ -40,6 +40,13 @@ extension DaemonStore {
         try await sendAccepted(.panelAct(PanelActParams(sessionID: session, tabID: tab, input: input)), session: session)
     }
 
+    /// `panel.trust` (#1417): the person approves the session's project panel `panel` at `hash`, the hash its view's
+    /// `approval` showed; the tab reruns and its view arrives as a `panel.view` event. `panelUntrusted`: the folder changed
+    /// since, show the new approval. Only ever from the person's own click or tap.
+    public func trustPanel(session: SessionID, panel: String, hash: String) async throws {
+        try await sendAccepted(.panelTrust(PanelTrustParams(sessionID: session, panel: panel, hash: hash)), session: session)
+    }
+
     private func sendAccepted(_ request: Request, session: SessionID) async throws {
         switch try await send(request, holdingTopicOf: session) {
         case .accepted: return

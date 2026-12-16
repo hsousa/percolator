@@ -1,0 +1,59 @@
+import Foundation
+import PercolatorProtocol
+@testable import PercolatorCore
+
+/// One fake panel program for every panel test (`FakeExecutable`: one script text, one scan). It records what it got
+/// (stdin, `PERCOLATOR_*` environment, working directory, a run count) in `$PANEL_TEST_DIR`, then behaves as files
+/// there say: `stderr` goes to standard error, `hang` makes it sleep until killed, `big` prints 2 MB, `out.json` is
+/// printed, `status` is the exit status.
+enum PanelFake {
+    static let script = #"""
+    #!/bin/sh
+    t="$PANEL_TEST_DIR"
+    cat > "$t/seen.json"
+    env | grep '^PERCOLATOR_' | sort > "$t/seen.env"
+    pwd -P > "$t/seen.cwd"
+    echo run >> "$t/runs"
+    [ -f "$t/stderr" ] && cat "$t/stderr" >&2
+    [ -f "$t/hang" ] && exec sleep 600
+    [ -f "$t/big" ] && head -c 2000000 /dev/zero | tr '\0' 'a'
+    [ -f "$t/out.json" ] && cat "$t/out.json"
+    exit "$(cat "$t/status" 2>/dev/null || echo 0)"
+    """#
+
+    static let manifest = #"{"panelAPI":1,"title":"Fake","run":"./run","props":{"limit":10,"repo":"x"}}"#
+
+    /// A tree whose empty state's title is `title`.
+    static func tree(_ title: String) -> String {
+        #"{"panelAPI":1,"body":{"kind":"empty","title":"\#(title)"}}"#
+    }
+
+    /// Makes `folder` a panel running the fake (`manifest` as its `panel.json`).
+    static func install(at folder: URL, manifest: String = manifest) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(manifest.utf8).write(to: folder.appending(path: PanelManifest.fileName))
+        try FakeExecutable.install(script, at: folder.appending(path: "run"))
+    }
+
+    /// The daemon environment the runner passes: ours without any `PERCOLATOR_*` (the session running the tests may set
+    /// some), plus `PANEL_TEST_DIR`.
+    static func environment(_ data: URL) -> @Sendable () async -> [String: String] {
+        {
+            ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("PERCOLATOR_") }
+                .merging(["PANEL_TEST_DIR": data.path]) { _, test in test }
+        }
+    }
+
+    static func write(_ text: String, _ name: String, in data: URL) throws {
+        try Data(text.utf8).write(to: data.appending(path: name))
+    }
+
+    static func runs(in data: URL) -> Int {
+        ((try? String(contentsOf: data.appending(path: "runs"), encoding: .utf8)) ?? "").split(separator: "\n").count
+    }
+
+    static func title(_ tree: PanelTree?) -> String? {
+        guard case .empty(let empty)? = tree?.body else { return nil }
+        return empty.title
+    }
+}

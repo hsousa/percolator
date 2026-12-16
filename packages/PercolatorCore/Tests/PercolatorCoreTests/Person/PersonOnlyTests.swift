@@ -26,6 +26,16 @@ import PercolatorProtocol
         #expect(PersonOnly.candidate(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: [:]))) == nil)
     }
 
+    /// #1417: approving a project panel lets its program run, like trusting a project's commands: approvable, never open.
+    @Test func approvingAProjectPanelIsThePersons() {
+        let session = SessionID(host: Self.agent.host, local: "s")
+        #expect(PersonOnly.candidate(.panelTrust(PanelTrustParams(sessionID: session, panel: "prs", hash: "h")))
+            == .approvable(summary: "Run the project panel “prs”"))
+        let long = String(repeating: "a", count: 300) + "\u{7}"
+        #expect(PersonOnly.candidate(.panelTrust(PanelTrustParams(sessionID: session, panel: long, hash: "h")))
+            == .approvable(summary: "Run the project panel “\(String(repeating: "a", count: 60))”"))
+    }
+
     @Test func everyListedKindIsApprovableWithoutState() {
         let approvable: [Request] = [
             .pairingApprove(id: "d"), .invitationCreate, .remoteConfigure(RemoteConfigureParams(enabled: false)),

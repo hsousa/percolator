@@ -289,7 +289,9 @@ public enum ProtocolVersion {
 ///      `accepted`, `panel.act` (`PanelActParams`, person only) -> `accepted`, `panel.view` (`PanelTabTarget`) -> `panelView`;
 ///      the `panel.view` event; `Surface.panel`, `Session.panelTabs` (optional, lossy), the `PanelTree` view tree; error codes
 ///      `panelNotFound`, `panelUntrusted` (#1416)
-    public static let current = 202
+/// 203: `panel.trust` (`PanelTrustParams`, person only) -> `accepted`; `PanelView.approval` (`PanelApproval`, optional,
+///      lossy): a project panel waiting for approval (#1417)
+    public static let current = 203
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

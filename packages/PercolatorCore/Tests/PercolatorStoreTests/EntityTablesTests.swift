@@ -176,7 +176,8 @@ import Testing
         let backups = dir.url.appending(path: "backups")
         let database = try DaemonDatabase.open(at: url)
         try database.write { tx in
-            let trusted = #"{"name":"P","trustedConfigHash":"a","trustedLocalHash":"b"}"#
+            // #1417: approved project panels are trust too.
+            let trusted = #"{"name":"P","trustedConfigHash":"a","trustedLocalHash":"b","trustedPanels":{"prs":"c"}}"#
             try tx.upsertProject(StoredProject(id: "h:p", json: Data(trusted.utf8)))
             try tx.upsertProject(StoredProject(id: "h:bad", json: Data("not json".utf8)))
             try tx.upsertSession(StoredSession(id: "h:s", projectID: "h:p", json: Data("{}".utf8)))

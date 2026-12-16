@@ -104,6 +104,8 @@ public struct RequestHandler: RequestHandling {
     /// Pins (#1306): `simulator.keep`, `slots.simulatorKeep`, the automatic pin on `session.report`, the tool uses it
     /// counts. Nil (bare test handlers): the requests are refused, nothing is pinned.
     let simulatorKeeper: SimulatorKeeper?
+    /// Panels (#1417): nil (bare test handlers) keeps panel tabs inert: any name opens, nothing runs, `panel.trust` is refused.
+    let panels: PanelService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -116,8 +118,9 @@ public struct RequestHandler: RequestHandling {
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
-        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil
+        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, panels: PanelService? = nil
     ) {
+        self.panels = panels
         self.simulatorShutdown = simulatorShutdown
         self.simulatorKeeper = simulatorKeeper
         self.pushTest = pushTest
@@ -266,11 +269,10 @@ public struct RequestHandler: RequestHandling {
                 return .linkPreview(try await linkPreview(params.url))
             case .sessionPreviewWorkspace(let params):
                 return .workspacePreview(try await manager.previewWorkspace(params))
-            case .sessionArchive(let params):
-                return .session(try await manager.archiveSession(params, byTool: isTool))
+            case .sessionArchive(let params): return .session(try await archiveSession(params, byTool: isTool))
             case .sessionUnarchive(let target):
                 return .session(try await manager.unarchiveSession(target))
-            case .layoutApply(let params): return .session(try await manager.applyLayout(params))
+            case .layoutApply(let params): return .session(try await applyLayout(params))
             case .layoutReveal(let params): return .session(try await manager.revealTab(params))
             case .browserOpen, .browserSetAppearance, .browserNavigate, .browserBack, .browserForward, .browserReload, .browserGeometry,
                 .browserInput, .browserZoom, .browserControl, .browserViewerAttach, .browserNativeAnswer,
@@ -314,7 +316,7 @@ public struct RequestHandler: RequestHandling {
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
-            case .panelOpen, .panelSetState, .panelView, .panelAct: return try await handlePanel(request)
+            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust: return try await handlePanel(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -859,7 +861,10 @@ public struct RequestHandler: RequestHandling {
         case .projectTrust(let target):
             return .projectTrust(try await manager.projectTrust(target))
         case .projectSetTrust(let params):
-            return .project(try await manager.setProjectTrust(params))
+            let project = try await manager.setProjectTrust(params)
+            // #1417: revoking clears the approved panels; their tabs show "Approve to run" again.
+            if params.hash == nil { await panels?.rerun(project: project.id) }
+            return .project(project)
         case .projectTrustFile(let params):
             return .trustFile(try await manager.projectTrustFile(params))
         case .projectBranches(let params):

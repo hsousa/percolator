@@ -2,24 +2,57 @@ import Foundation
 import PercolatorProtocol
 
 extension RequestHandler {
-    /// Panel tabs (#1416, ADR 0050). `panel.act` is person only: tools are denied by `allows`'s default, and must stay so
-    /// (a program's output or a prompt injection must never reach a verb). Nothing runs panels before the runner (#1417),
-    /// so a view has no tree yet and an act is `unsupported`; verbs and callbacks arrive with #1424.
+    /// Panel tabs (#1416, ADR 0050). `panel.act` and `panel.trust` are person only: tools are denied by `allows`'s default,
+    /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
+    /// (#1417, `PanelService`) runs a tab on its first view and on each state change; an act is `unsupported` until the
+    /// verbs and callbacks arrive (#1424).
     func handlePanel(_ request: Request) async throws -> Response {
         switch request {
         case .panelOpen(let params):
-            return .panelTab(try await manager.openPanelTab(params))
+            try await panels?.requireDefinition(named: params.panel, in: params.sessionID)
+            let tab = try await manager.openPanelTab(params)
+            if let panels { _ = try await panels.view(of: PanelTabTarget(sessionID: params.sessionID, tabID: tab.id)) }
+            return .panelTab(tab)
         case .panelSetState(let params):
-            try await manager.setPanelState(params)
+            let before = try await store.panelTab(params.tabID, in: params.sessionID)
+            let after = try await manager.setPanelState(params)
+            if after != before { await panels?.rerun(PanelTabTarget(sessionID: params.sessionID, tabID: params.tabID), trigger: .state) }
             return .accepted
         case .panelView(let target):
-            _ = try await store.panelTab(target.tabID, in: target.sessionID)
-            return .panelView(PanelView(sessionID: target.sessionID, tabID: target.tabID))
+            guard let panels else {
+                _ = try await store.panelTab(target.tabID, in: target.sessionID)
+                return .panelView(PanelView(sessionID: target.sessionID, tabID: target.tabID))
+            }
+            return .panelView(try await panels.view(of: target))
+        case .panelTrust(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            try await panels.trust(params)
+            return .accepted
         case .panelAct(let params):
             _ = try await store.panelTab(params.tabID, in: params.sessionID)
-            return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels yet"))
+            return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panel actions yet"))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a panel request"))
         }
+    }
+
+    /// `session.archive`; the panel runs of the sessions it archived (children too) stop (#1417).
+    func archiveSession(_ params: SessionArchiveParams, byTool: Bool) async throws -> Session {
+        let archived = try await manager.archiveSession(params, byTool: byTool)
+        await panels?.forgetEnded()
+        return archived
+    }
+
+    /// `layout.apply`; a panel tab it closed stops its run and drops its view (#1417).
+    func applyLayout(_ params: LayoutApplyParams) async throws -> Session {
+        let session = try await manager.applyLayout(params)
+        guard let panels else { return session }
+        let kept = Set((session.panelTabs ?? []).map(\.id))
+        let closed = params.ops.compactMap { op -> PanelTabID? in
+            if case .closeTab(.panel(let id)) = op, !kept.contains(id) { return id }
+            return nil
+        }
+        if !closed.isEmpty { await panels.forget(closed) }
+        return session
     }
 }

@@ -431,6 +431,7 @@ extension Request {
         case .panelSetState(let params): params.sessionID
         case .panelAct(let params): params.sessionID
         case .panelView(let target): target.sessionID
+        case .panelTrust(let params): params.sessionID
         default: nil
         }
     }

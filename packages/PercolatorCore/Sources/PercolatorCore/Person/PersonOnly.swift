@@ -21,6 +21,8 @@ public enum PersonOnly: Hashable, Sendable {
         case .invitationCreate: .approvable(summary: "Create an invitation to pair a device")
         case .remoteConfigure: .approvable(summary: "Change remote access")
         case .projectSetTrust: .approvable(summary: "Trust a project's committed commands")
+        // #1417 (ADR 0050): approving a project panel lets its folder's program run, like trusting committed commands.
+        case .panelTrust(let params): .approvable(summary: "Run the project panel \(quoted(params.panel, or: "a panel"))")
         case .agentSetSettings: .approvable(summary: "Change an agent's permission mode")
         case .sessionCreate(let params) where params.settings?.permissionMode != nil:
             .approvable(summary: "Create a session with its own permission mode")

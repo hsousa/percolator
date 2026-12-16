@@ -1454,6 +1454,7 @@ extension WireSurfaceTests {
         200: messageFieldSurfaces200,
         201: messageFieldSurfaces201,
         202: messageFieldSurfaces202,
+        203: messageFieldSurfaces203,
     ]
 
     @Test func currentVersionMatchesItsPinnedMessageFields() throws {
@@ -1590,6 +1591,7 @@ extension WireSurfaceTests {
             Self.messageFields165(), Self.messageFields166(), Self.messageFields167(), Self.messageFields169(), Self.messageFields170(), Self.messageFields171(), Self.messageFields172(), Self.messageFields173(), Self.messageFields174(), Self.messageFields175(), Self.messageFields176(), Self.messageFields178(), Self.messageFields180(), Self.messageFields181(), Self.messageFields182(), Self.messageFields183(), Self.messageFields184(), Self.messageFields185(), Self.messageFields186(), Self.messageFields187(), Self.messageFields188(), Self.messageFields189(), Self.messageFields190(), Self.messageFields192(), Self.messageFields193(), Self.messageFields194(), Self.messageFields196(), Self.messageFields197(), Self.messageFields198(), Self.messageFields199(),
             Self.messageFields200(), Self.messageFields201(),
             Self.messageFields202(),
+            Self.messageFields203(),
         ]
         #expect(Self.messageFieldSurfaces[ProtocolVersion.current] == added.reduce(current) { $0.merging($1) { _, new in new } })
     }

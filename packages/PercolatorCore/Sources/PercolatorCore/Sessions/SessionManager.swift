@@ -325,7 +325,8 @@ public actor SessionManager {
             throw ProtocolError(code: .notFound, message: "No such project \(params.projectID)")
         }
         // Approving what was shown pins each gate to its part of it: `.percolator.json` (+ a tracked local file), an
-        // untracked local file (#517) and the shown checkout's Claude files (#1271). Revoking clears all three.
+        // untracked local file (#517) and the shown checkout's Claude files (#1271). Revoking clears all three, and the
+        // approved project panels (#1417).
         var hashes: (shared: String?, local: String?) = (nil, nil)
         var claudeFiles: [TrustItem]?
         // The approved Claude files' bytes, kept so a later review can show what changed (#744); read after the hash
@@ -351,10 +352,11 @@ public actor SessionManager {
         let sessions = await store.sessions(in: project.id)
         let previous: ResolvedConfig?
         do {
-            previous = try await projectSettings.update(project.id) { [hashes, claudeFiles] in
+            previous = try await projectSettings.update(project.id) { [hashes, claudeFiles, revoking = params.hash == nil] in
                 $0.trustedConfigHash = hashes.shared
                 $0.trustedLocalHash = hashes.local
                 $0.trustedClaudeFiles = claudeFiles
+                if revoking { $0.trustedPanels = nil }
             }.previous
         } catch {
             throw ProtocolError(code: .internalError, message: "Couldn't save the project's trust: \(error.localizedDescription)")

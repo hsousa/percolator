@@ -111,12 +111,21 @@ import Testing
         let shown = rows(state)
         #expect(shown.xcodeRows.map(\.id) == ["27D5", "27C5050", "26E1"])
         #expect(shown.xcodeRows.map(\.state) == [.missing, .ready(name: "xcslot-golden-27C5050"), .missing])
-        #expect(shown.xcodeRows.map(\.action) == [.setUp, .update, .setUp])
+        #expect(shown.xcodeRows.map(\.action) == [.setUp, nil, .setUp])
         #expect(shown.xcodeRows.map(\.title) == ["Xcode 27.3 beta 2", "Xcode 27.2", "Xcode 26.4"])
         #expect(shown.xcodeRows[1].isDefault && !shown.xcodeRows[0].isDefault)
         // 26A1 belongs to no installed Xcode: its own deletable row; the ready one's image is in its Xcode's row.
         #expect(shown.otherImages.map(\.build) == ["26A1"])
         #expect(shown.xcodeRows[1].image?.build == "27C5050")
+    }
+
+    @Test func anImageOfNoInstalledXcodeIsMarkedUnused() {
+        let shown = rows(VMImageState(tart: true, images: [Self.releaseImage, Self.old], currentBuild: "27C5050"))
+        #expect(shown.xcodeRows[1].action == nil)
+        #expect(shown.otherImages.map(\.isUnused) == [true])
+        #expect(shown.otherImages[0].title.contains("Unused") && shown.otherImages[0].detail.contains("No installed Xcode"))
+        // Without the host's Xcode list nothing is known to be unused.
+        #expect(rows(VMImageState(tart: true, images: [Self.old], currentBuild: "27C5050"), nil).otherImages.map(\.isUnused) == [false])
     }
 
     @Test func theRunningSetUpIsItsXcodesRowAndBlocksTheOthers() {

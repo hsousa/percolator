@@ -18,10 +18,17 @@ public struct VMImagePresentation: Equatable, Sendable {
         public let name: String
         public let size: String
         public let isCurrent: Bool
+        /// No installed Xcode has this build (only known with the host's Xcode list): nothing runs on it any more.
+        public var isUnused = false
         public var id: String { build }
-        public var title: String { String(localized: "Image for Xcode \(build)", bundle: #bundle) }
+        public var title: String {
+            isUnused
+                ? String(localized: "Unused image (Xcode build \(build))", bundle: #bundle)
+                : String(localized: "Image for Xcode \(build)", bundle: #bundle)
+        }
         public var detail: String {
-            isCurrent
+            if isUnused { return String(localized: "\(name), \(size). No installed Xcode uses it.", bundle: #bundle) }
+            return isCurrent
                 ? String(localized: "\(name), \(size), current Xcode", bundle: #bundle)
                 : String(localized: "\(name), \(size)", bundle: #bundle)
         }
@@ -43,8 +50,6 @@ public struct VMImagePresentation: Equatable, Sendable {
         public enum Action: Equatable, Sendable {
             /// `vm image create --xcode <build>`.
             case setUp
-            /// `vm image update --xcode <build>`: also deletes the images of Xcodes no longer installed.
-            case update
             /// Again, with the source the person picked (`sourceRequest`).
             case retry
             case cancel
@@ -57,7 +62,7 @@ public struct VMImagePresentation: Equatable, Sendable {
         public let isDefault: Bool
         public let image: Image?
         public let state: State
-        /// Nil while another Xcode's setup runs.
+        /// Nil while another Xcode's setup runs, and for a ready image.
         public let action: Action?
         /// Set after this Xcode's setup stopped at the registry pre-check.
         public let sourceRequest: SourceRequest?
@@ -154,7 +159,11 @@ public struct VMImagePresentation: Equatable, Sendable {
             }
             : nil
         let byBuild = Dictionary(images.map { ($0.build, $0) }) { first, _ in first }
-        otherImages = images.filter { image in !installs.contains { $0.build == image.build } }
+        otherImages = images.filter { image in !installs.contains { $0.build == image.build } }.map { image in
+            var image = image
+            image.isUnused = xcodes != nil && !image.isCurrent
+            return image
+        }
         guard state.tart == true, state.images != nil else {
             xcodeRows = []
             return
@@ -176,7 +185,7 @@ public struct VMImagePresentation: Equatable, Sendable {
                 if state.setup == nil, let needed = state.sourceNeeded, needed.xcodeBuild == install.build {
                     request = SourceRequest(needed)
                 }
-                action = state.setup != nil ? nil : request != nil ? .retry : image != nil ? .update : .setUp
+                action = state.setup != nil ? nil : request != nil ? .retry : image != nil ? nil : .setUp
             }
             return XcodeRow(
                 build: install.build, title: XcodePickerModel.title(install, in: installs), isDefault: install.selected,

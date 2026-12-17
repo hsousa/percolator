@@ -1,0 +1,1 @@
+FIXED: Settings: the UI-test VM images are clearer and no longer flash a wrong status. (#1456)

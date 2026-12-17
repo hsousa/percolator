@@ -9,13 +9,13 @@ struct DiffFileChangesView: View {
     let source: any DiffSource
     let file: DiffFileSummary
 
-    private static let radius: CGFloat = 6
+    private static let radius = BaseTokens.cardCornerRadius
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                Divider()
+                Rectangle().fill(BaseTokens.hairline).frame(height: 1).accessibilityHidden(true)
                 switch FilePreviewPresentation.changesBody(file) {
                 case .card:
                     DiffCardBody(source: source, summary: file, wrapLines: false)
@@ -26,7 +26,7 @@ struct DiffFileChangesView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: Self.radius))
-            .overlay { RoundedRectangle(cornerRadius: Self.radius).strokeBorder(.separator) }
+            .overlay { RoundedRectangle(cornerRadius: Self.radius).strokeBorder(BaseTokens.hairline) }
             .padding(Spacing.s)
             .background(alignment: .topLeading) { DiffWheelRouter().frame(width: 0, height: 0) }
         }

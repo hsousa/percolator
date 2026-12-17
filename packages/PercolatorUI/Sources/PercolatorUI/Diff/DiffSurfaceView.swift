@@ -246,14 +246,14 @@ public struct DiffSurfaceView: View {
     private func card(_ file: DiffFileSummary, all files: [DiffFileSummary]) -> some View {
         let review = state.wrappedValue
         let collapsed = review.isCollapsed(file)
-        let radius: CGFloat = 6
+        let radius = BaseTokens.cardCornerRadius
         return Section {
             VStack(spacing: 0) {
                 if !collapsed {
                     DiffCardBody(source: source, summary: file, wrapLines: review.wrapLines)
                         .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius))
                         .overlay {
-                            UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius).strokeBorder(.separator)
+                            UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius).strokeBorder(BaseTokens.hairline)
                         }
                         // The header's bottom edge is the line between them.
                         .padding(.top, -1)
@@ -289,7 +289,7 @@ public struct DiffSurfaceView: View {
                 layout: layout
             )
             .clipShape(Self.headerShape(radius: radius, collapsed: collapsed))
-            .overlay { Self.headerShape(radius: radius, collapsed: collapsed).strokeBorder(.separator) }
+            .overlay { Self.headerShape(radius: radius, collapsed: collapsed).strokeBorder(BaseTokens.hairline) }
             // Pinned, the header sits over its own card's lines: outside its rounded corners they would show through.
             .background(.background)
         }

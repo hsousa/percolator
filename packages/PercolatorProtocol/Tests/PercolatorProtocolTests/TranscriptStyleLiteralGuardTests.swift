@@ -74,8 +74,6 @@ import Testing
         Allowed(file: "Diff/DiffCardView.swift", line: "opacity(isViewed ? 0.75 : 1)", reason: "a viewed card, dimmed"),
         Allowed(file: "Diff/DiffImageCard.swift", line: "opacity(0.4), in: RoundedRectangle(cornerRadius: 6)",
                 reason: "an image diff's preview tile"),
-        Allowed(file: "Diff/DiffFileChangesView.swift", line: "radius: CGFloat = 6", reason: "the diff tab's file card frame"),
-        Allowed(file: "Diff/DiffSurfaceView.swift", line: "radius: CGFloat = 6", reason: "the diff tab's card header frame"),
         Allowed(file: "Diff/DiffSurfaceView.swift", line: ".shadow(radius: 8)", reason: "the narrow-width navigator overlay's shadow"),
         Allowed(file: "Diff/DiffNavigatorView.swift", line: "opacity(viewed ? 0.55 : 1)", reason: "a viewed file, dimmed"),
         Allowed(file: "Diff/DiffNavigatorView.swift", line: "Color.accentColor.opacity(0.15)",

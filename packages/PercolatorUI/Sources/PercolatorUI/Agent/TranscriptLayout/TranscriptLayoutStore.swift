@@ -10,6 +10,9 @@ import Synchronization
 @MainActor final class TranscriptLayoutStore {
     /// Lays out one row off main: (row, version, context, piece cache) -> layout.
     typealias Build = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) async -> RowLayout
+    /// Lays out one row for `layOutNow`, synchronously on another core (a test gates it to place a build before or after
+    /// main stops waiting).
+    typealias NowLayout = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) -> RowLayout
 
     /// Contexts kept at once: a window or two, plus the width a resize leaves behind.
     static let maxContexts = 3
@@ -40,6 +43,7 @@ import Synchronization
     private let build: Build
     /// The built-in builder runs on main too (`layOutNow`); off when a test injects its own `build`.
     private let buildNow: Bool
+    private let nowLayout: NowLayout
     private let maxConcurrent: Int
     private let pieces = TranscriptPieceCache()
     private var entries: [Slot: Entry] = [:]
@@ -90,12 +94,16 @@ import Synchronization
         didSet { if !holdsBuilds { pump() } }
     }
 
-    init(maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount, build: Build? = nil) {
+    init(maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount, build: Build? = nil,
+         nowLayout: NowLayout? = nil) {
+        self.nowLayout = nowLayout ?? { row, version, context, pieces in
+            TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: pieces)
+        }
         self.maxConcurrent = max(1, maxConcurrent)
         self.build = build ?? { row, version, context, pieces in
             TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: pieces)
         }
-        buildNow = build == nil
+        buildNow = build == nil || nowLayout != nil
     }
 
     /// Lays out `rows` not laid out at their content in `context` now (a resize step: the rows in view take the new
@@ -147,11 +155,11 @@ import Synchronization
         // Each build stores its layout; once main stopped waiting (`claimed`), a later one lands by itself.
         let state = Mutex((claimed: false, done: [Int: RowLayout]()))
         let group = DispatchGroup()
-        let pieces = pieces
+        let pieces = pieces, nowLayout = nowLayout
         for (index, job) in jobs.enumerated() {
             group.enter()
             DispatchQueue.global(qos: .userInteractive).async { [weak self] in
-                let layout = TranscriptLayoutBuilder.layout(job.row, version: job.version, context: job.slot.context, pieces: pieces)
+                let layout = nowLayout(job.row, job.version, job.slot.context, pieces)
                 let late = state.withLock { state in
                     if !state.claimed { state.done[index] = layout }
                     return state.claimed

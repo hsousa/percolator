@@ -116,9 +116,9 @@ struct TranscriptPalette {
         case .quaternary: Spec(base: .quaternaryLabel)
         case .quaternaryHalf: Spec(base: .quaternaryLabel, opacity: 0.5)
         // `Color.statusWaiting`, washed.
-        // `Color.diffAdded` / `.diffRemoved` at `DiffLayout.washOpacity`.
-        case .diffAdded: Spec(base: .diffAdded, opacity: DiffLayout.washOpacity)
-        case .diffRemoved: Spec(base: .diffRemoved, opacity: DiffLayout.washOpacity)
+        // `Color.diffAdded` / `.diffRemoved` at `DiffMarks.washOpacity`.
+        case .diffAdded: Spec(base: .diffAdded, opacity: DiffMarks.washOpacity)
+        case .diffRemoved: Spec(base: .diffRemoved, opacity: DiffMarks.washOpacity)
         // `SyntaxPalette.fill`.
         case .code: Spec(base: .syntax(SyntaxPalette.fill))
         // `Color.primary.opacity(_:)`: a card's hairline and header band.

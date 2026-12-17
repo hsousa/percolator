@@ -43,21 +43,9 @@ public struct InlineDiffView: View {
         HighlightedText.pick(highlighted, for: lines, plain: [])
     }
 
-    nonisolated static func gutter(_ kind: DiffLine.Kind) -> String {
-        switch kind {
-        case .added: "+"
-        case .removed: "−"
-        case .context, .hunk, .note: " "
-        }
-    }
+    nonisolated static func gutter(_ kind: DiffLine.Kind) -> String { DiffMarks.mark(.init(kind)) }
 
-    private static func background(_ kind: DiffLine.Kind) -> Color {
-        switch kind {
-        case .added: .diffAdded.opacity(DiffLayout.washOpacity)
-        case .removed: .diffRemoved.opacity(DiffLayout.washOpacity)
-        case .context, .hunk, .note: .clear
-        }
-    }
+    private static func background(_ kind: DiffLine.Kind) -> Color { DiffMarks.wash(.init(kind)) }
 }
 
 private extension Array {

@@ -115,6 +115,11 @@ Code, diff, table, raw output.
   more / Show less inside it; "Output truncated" under it), Unrecognized output, generated-image placeholder
   (`ToolBodyMetrics.maxContentHeight` square).
 - States: folded, unfolded, scrolled (nested scroller), streaming.
+- Diff vocabulary = `DiffMarks` (#1448), shared with the diff tab (`DiffFileView`, bars, cards, navigator) and the
+  workspace Diff row: a line's mark (`+`, `−` U+2212, space) and wash (`washOpacity` over `diffAdded`/`diffRemoved`),
+  and the `+N`/`−M` count text (optionally capped). Neither side spells a mark, wash or count itself. The diff tab's own
+  values (hunk band, word emphasis, reason chip, image tile, card frames) are allow-list entries in
+  `TranscriptStyleLiteralGuardTests`, which scans `Agent/`, `Diff/` and `Files/`.
 
 ## A new row needs
 

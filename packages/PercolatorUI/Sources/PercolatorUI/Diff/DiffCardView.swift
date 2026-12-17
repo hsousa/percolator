@@ -176,8 +176,8 @@ struct DiffCardCounts: View {
             Text("binary", bundle: .module).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         } else {
             HStack(spacing: Spacing.xs) {
-                if file.additions > 0 { Text(verbatim: "+\(file.additions)").foregroundStyle(Color.diffAdded) }
-                if file.deletions > 0 { Text(verbatim: "−\(file.deletions)").foregroundStyle(Color.diffRemoved) }
+                if file.additions > 0 { Text(verbatim: DiffMarks.count(file.additions, .added)).foregroundStyle(Color.diffAdded) }
+                if file.deletions > 0 { Text(verbatim: DiffMarks.count(file.deletions, .removed)).foregroundStyle(Color.diffRemoved) }
             }
             .font(.caption.monospacedDigit())
             .fixedSize()

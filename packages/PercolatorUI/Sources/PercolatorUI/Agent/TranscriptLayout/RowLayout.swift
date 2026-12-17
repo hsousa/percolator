@@ -102,7 +102,7 @@ struct PieceLayout: Sendable {
         case quaternary
         /// `.quaternary.opacity(0.5)`: a diff's header strip, a question record's sent preview.
         case quaternaryHalf
-        /// `.diffAdded`/`.diffRemoved` at `InlineDiffView`'s 0.18.
+        /// `.diffAdded`/`.diffRemoved` at `DiffMarks.washOpacity`.
         case diffAdded, diffRemoved
         /// A content block's fill (`SyntaxPalette.fill`, `ContentBlockFrame`).
         case code

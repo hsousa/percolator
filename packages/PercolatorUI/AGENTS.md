@@ -72,7 +72,7 @@ Keyboard (Full Keyboard Access): `TranscriptTableView` is the key view and hands
 - Logic pure; renderer shared (`Palette/View/`); sizes only from `\.paletteGeometry`, never a host-differing literal; ids `palette-*` in views; host gaps via `PaletteActions.capabilities`. A list's current pick = `isChecked` (trailing check), never a "checkmark" symbol.
 
 ## Files / Diff
-- Diff views take `any DiffSource`, never `DiffSession`. Presentation pure (`FilePresentation`, `FilePreviewPresentation`); row ids `files-row-<path>`. One `EditorDocument` per view over `EditorSession`. Read `ui.md` Files preview / Editor / Diff tab before changing.
+- Diff views take `any DiffSource`, never `DiffSession`. Presentation pure (`FilePresentation`, `FilePreviewPresentation`); row ids `files-row-<path>`. One `EditorDocument` per view over `EditorSession`. Diff marks/wash/`+N −M`: `DiffMarks` only; literals guarded as in Transcript. Read `ui.md` Files preview / Editor / Diff tab before changing.
 
 ## Simulator
 - `RingReader` mirrors Core `FrameRing`: keep in step; size checks `>=`; never create/unlink; `shm_open` via dlsym.

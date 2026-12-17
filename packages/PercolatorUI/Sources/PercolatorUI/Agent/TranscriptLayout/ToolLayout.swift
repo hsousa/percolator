@@ -752,7 +752,6 @@ enum ToolLayout {
 /// the no-newline marker are dimmed rows. The border is the block's backdrop.
 enum DiffLayout {
     static let maxHighlightedLines = 2_000
-    static let washOpacity = 0.18
 
     struct Result {
         let header: PieceLayout
@@ -804,7 +803,7 @@ enum DiffLayout {
             let string = line.text.isEmpty ? " " : line.text
             let spans = highlights ? HighlightedText.highlighter.spans(for: line.text, language: language) : []
             let text = TextLayout(attributed(string, spans: spans, font: font), x: 0, width: textWidth, lineSpacing: 0)
-            let mark = InlineDiffView.gutter(line.kind)
+            let mark = DiffMarks.mark(.init(line.kind))
             let gutter = TextLayout(TranscriptText.plain(mark, font: font, role: .secondary), x: 0,
                                     width: .greatestFiniteMagnitude, lineSpacing: 0)
             if numbered {

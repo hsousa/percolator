@@ -115,8 +115,8 @@ struct DiffNavigatorView: View {
 
     private func counts(additions: Int, deletions: Int) -> some View {
         HStack(spacing: Spacing.xs) {
-            if additions > 0 { Text(verbatim: "+\(additions)").foregroundStyle(Color.diffAdded) }
-            if deletions > 0 { Text(verbatim: "−\(deletions)").foregroundStyle(Color.diffRemoved) }
+            if additions > 0 { Text(verbatim: DiffMarks.count(additions, .added)).foregroundStyle(Color.diffAdded) }
+            if deletions > 0 { Text(verbatim: DiffMarks.count(deletions, .removed)).foregroundStyle(Color.diffRemoved) }
         }
         .font(.caption.monospacedDigit())
         .fixedSize()

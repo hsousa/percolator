@@ -38,8 +38,8 @@ struct DiffCompactBar: View {
                 .fixedSize()
                 .accessibilityIdentifier("diff-file-count")
             HStack(spacing: Spacing.xs) {
-                Text(verbatim: "+\(totals.additions)").foregroundStyle(Color.diffAdded)
-                Text(verbatim: "−\(totals.deletions)").foregroundStyle(Color.diffRemoved)
+                Text(verbatim: DiffMarks.count(totals.additions, .added)).foregroundStyle(Color.diffAdded)
+                Text(verbatim: DiffMarks.count(totals.deletions, .removed)).foregroundStyle(Color.diffRemoved)
             }
             .monospacedDigit()
             .fixedSize()

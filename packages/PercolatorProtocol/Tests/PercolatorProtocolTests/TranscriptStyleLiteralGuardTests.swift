@@ -2,17 +2,20 @@ import Foundation
 import Testing
 
 /// The transcript's radii, opacities and mark sizes live in ONE source, `TranscriptStyle` on `BaseTokens` (#1438): a row
-/// picks an archetype, never a number (#1444). Scans PercolatorUI's `Agent/` (comments and strings skipped) for a number
+/// picks an archetype, never a number (#1444); the diff vocabulary both the transcript and the diff tab draw lives in
+/// `DiffMarks` (#1448). Scans PercolatorUI's `Agent/`, `Diff/` and `Files/` (comments and strings skipped) for a number
 /// other than 0 or 1 (hidden, shown) where a radius, opacity or mark size is given: `.opacity(…)`, `.cornerRadius(…)`,
 /// `withAlphaComponent(…)`, `setAlpha(…)`, a `cornerRadius:`/`radius:`/`opacity:`/`alpha:`/`pointSize:`… argument, or
 /// a `…Radius`/`…Opacity`/`…Alpha`/mark-size name assigned. `allowed` holds the genuine exceptions, each with its reason;
 /// an entry that matches nothing fails, so the list never outlives its code. Scans the repo via `#filePath`.
 @Suite(.timeLimit(.minutes(1))) struct TranscriptStyleLiteralGuardTests {
-    static let root = "packages/PercolatorUI/Sources/PercolatorUI/Agent"
+    static let base = "packages/PercolatorUI/Sources/PercolatorUI"
+    /// The scanned folders under `base`.
+    static let roots = ["Agent", "Diff", "Files"]
     /// The style source itself: its numbers are the point.
     static let styleSource = "TranscriptStyle.swift"
 
-    /// A genuine exception: `file` (relative to `Agent/`) and a snippet of the flagged line; `line` nil = the whole file.
+    /// A genuine exception: `file` (relative to `base`) and a snippet of the flagged line; `line` nil = the whole file.
     struct Allowed {
         let file: String
         let line: String?
@@ -21,46 +24,72 @@ import Testing
 
     static let allowed: [Allowed] = [
         // Not transcript rows: the composer and its chrome, popovers, banners and pills over the transcript.
-        Allowed(file: "Composer.swift", line: nil, reason: "composer field: glass capsule, not a transcript row"),
-        Allowed(file: "ComposerToolbar.swift", line: nil, reason: "composer toolbar chips and controls"),
-        Allowed(file: "Attachments/AttachmentCard.swift", line: nil, reason: "composer attachment card"),
-        Allowed(file: "Attachments/AttachmentStrip.swift", line: nil, reason: "composer attachment strip"),
-        Allowed(file: "Attachments/AttachmentThumbnail.swift", line: nil, reason: "composer attachment thumbnail"),
-        Allowed(file: "Attachments/AttachmentTile.swift", line: nil,
+        Allowed(file: "Agent/Composer.swift", line: nil, reason: "composer field: glass capsule, not a transcript row"),
+        Allowed(file: "Agent/ComposerToolbar.swift", line: nil, reason: "composer toolbar chips and controls"),
+        Allowed(file: "Agent/Attachments/AttachmentCard.swift", line: nil, reason: "composer attachment card"),
+        Allowed(file: "Agent/Attachments/AttachmentStrip.swift", line: nil, reason: "composer attachment strip"),
+        Allowed(file: "Agent/Attachments/AttachmentThumbnail.swift", line: nil, reason: "composer attachment thumbnail"),
+        Allowed(file: "Agent/Attachments/AttachmentTile.swift", line: nil,
                 reason: "attachment tiles and chips: the composer's (the prompt bubble's drawn twin is TranscriptAttachmentTiles)"),
-        Allowed(file: "Attachments/ComposerChipImage.swift", line: nil, reason: "composer field's inline attachment chip"),
-        Allowed(file: "Attachments/ComposerChipImage+iOS.swift", line: nil, reason: "composer field's inline attachment chip"),
-        Allowed(file: "PromptTokenRuns.swift", line: nil, reason: "composer field's token chips"),
-        Allowed(file: "SlashCommandPopover.swift", line: nil, reason: "slash command popover over the composer"),
-        Allowed(file: "UsagePopover.swift", line: nil, reason: "usage popover: bar chart geometry"),
-        Allowed(file: "ModelProblemBanner.swift", line: nil, reason: "banner above the composer"),
-        Allowed(file: "JumpToLatestPill.swift", line: nil, reason: "floating pill over the transcript: material and shadow"),
-        Allowed(file: "BubbleSchedule.swift", line: nil, reason: "the thinking bubbles' animation curve, not a style"),
-        Allowed(file: "MessageActions/MessageToolbar.swift", line: nil,
+        Allowed(file: "Agent/Attachments/ComposerChipImage.swift", line: nil, reason: "composer field's inline attachment chip"),
+        Allowed(file: "Agent/Attachments/ComposerChipImage+iOS.swift", line: nil, reason: "composer field's inline attachment chip"),
+        Allowed(file: "Agent/PromptTokenRuns.swift", line: nil, reason: "composer field's token chips"),
+        Allowed(file: "Agent/SlashCommandPopover.swift", line: nil, reason: "slash command popover over the composer"),
+        Allowed(file: "Agent/UsagePopover.swift", line: nil, reason: "usage popover: bar chart geometry"),
+        Allowed(file: "Agent/ModelProblemBanner.swift", line: nil, reason: "banner above the composer"),
+        Allowed(file: "Agent/JumpToLatestPill.swift", line: nil, reason: "floating pill over the transcript: material and shadow"),
+        Allowed(file: "Agent/BubbleSchedule.swift", line: nil, reason: "the thinking bubbles' animation curve, not a style"),
+        Allowed(file: "Agent/MessageActions/MessageToolbar.swift", line: nil,
                 reason: "hover/focus toolbar over a message: system-like buttons and focus ring"),
         // Prose and the prompt bubble keep their own shape (#1025 decisions).
-        Allowed(file: "PromptBubbleMetrics.swift", line: "cornerRadius = 16", reason: "the prompt bubble's own shape"),
-        Allowed(file: "QueuedPromptView.swift", line: "opacity = 0.55", reason: "a queued prompt's bubble, dimmed"),
-        Allowed(file: "Markdown/ProseText.swift", line: nil,
+        Allowed(file: "Agent/PromptBubbleMetrics.swift", line: "cornerRadius = 16", reason: "the prompt bubble's own shape"),
+        Allowed(file: "Agent/QueuedPromptView.swift", line: "opacity = 0.55", reason: "a queued prompt's bubble, dimmed"),
+        Allowed(file: "Agent/Markdown/ProseText.swift", line: nil,
                 reason: "prose: inline code chips (`ChipRects`, the drawn rows' too) and the quote bar"),
-        Allowed(file: "Transcript/Core/TranscriptPalette.swift", line: "opacity: 0.5",
+        Allowed(file: "Agent/Transcript/Core/TranscriptPalette.swift", line: "opacity: 0.5",
                 reason: "the colour source: the quote bar and `quaternaryHalf` specs"),
         // Pictures, highlights and diffs: no archetype draws them.
-        Allowed(file: "FileLinks/InlineFileImage.swift", line: "cornerRadius: 8", reason: "an inline picture's corners"),
-        Allowed(file: "Transcript/Core/TranscriptRowPainter.swift", line: "imageCornerRadius = 8.0",
+        Allowed(file: "Agent/FileLinks/InlineFileImage.swift", line: "cornerRadius: 8", reason: "an inline picture's corners"),
+        Allowed(file: "Agent/Transcript/Core/TranscriptRowPainter.swift", line: "imageCornerRadius = 8.0",
                 reason: "a drawn picture's corners (InlineFileImage's twin)"),
-        Allowed(file: "Transcript/TranscriptAttachmentTiles.swift", line: nil,
+        Allowed(file: "Agent/Transcript/TranscriptAttachmentTiles.swift", line: nil,
                 reason: "the prompt bubble's drawn attachment tiles: AttachmentTile's twin"),
-        Allowed(file: "ToolLine.swift", line: "placeholderMarkSize = 48.0",
+        Allowed(file: "Agent/ToolLine.swift", line: "placeholderMarkSize = 48.0",
                 reason: "a picture result's placeholder symbol, not a line mark"),
-        Allowed(file: "Transcript/TranscriptCollection.swift", line: nil,
+        Allowed(file: "Agent/Transcript/TranscriptCollection.swift", line: nil,
                 reason: "jump-to-message highlight (iOS): selection chrome over a row"),
-        Allowed(file: "Transcript/TranscriptTable+Highlight.swift", line: nil,
+        Allowed(file: "Agent/Transcript/TranscriptTable+Highlight.swift", line: nil,
                 reason: "jump-to-message highlight (Mac): selection chrome over a row"),
-        Allowed(file: "TranscriptLayout/ToolLayout.swift", line: "washOpacity = 0.18",
-                reason: "a diff line's added/removed wash, with the syntax colours"),
-        Allowed(file: "TranscriptLayout/CardRowLayout.swift", line: "pointSize: prose * 0.8",
+        Allowed(file: "Agent/TranscriptLayout/CardRowLayout.swift", line: "pointSize: prose * 0.8",
                 reason: "a record answer's arrow: sized to the prose it leads, not a mark"),
+        // The diff tab (#1448): only what the transcript never draws. Marks, wash and counts come from `DiffMarks`.
+        Allowed(file: "Diff/DiffFileView.swift", line: ".background(.quaternary.opacity(0.4))",
+                reason: "the diff tab's hunk band (the transcript dims a hunk's range as text)"),
+        Allowed(file: "Diff/DiffFileView.swift", line: "with: .style(.quaternary.opacity(0.4))",
+                reason: "the diff tab's hunk band, drawn behind a long file's rows"),
+        Allowed(file: "Diff/DiffFileView.swift", line: ".opacity(0.35)",
+                reason: "the diff tab's word emphasis inside a changed line (the transcript has none)"),
+        Allowed(file: "Diff/DiffCardView.swift", line: "opacity(0.5), in: RoundedRectangle(cornerRadius: 4)",
+                reason: "a collapsed card's reason chip (generated, too large…)"),
+        Allowed(file: "Diff/DiffCardView.swift", line: "opacity(isViewed ? 0.75 : 1)", reason: "a viewed card, dimmed"),
+        Allowed(file: "Diff/DiffImageCard.swift", line: "opacity(0.4), in: RoundedRectangle(cornerRadius: 6)",
+                reason: "an image diff's preview tile"),
+        Allowed(file: "Diff/DiffFileChangesView.swift", line: "radius: CGFloat = 6", reason: "the diff tab's file card frame"),
+        Allowed(file: "Diff/DiffSurfaceView.swift", line: "radius: CGFloat = 6", reason: "the diff tab's card header frame"),
+        Allowed(file: "Diff/DiffSurfaceView.swift", line: ".shadow(radius: 8)", reason: "the narrow-width navigator overlay's shadow"),
+        Allowed(file: "Diff/DiffNavigatorView.swift", line: "opacity(viewed ? 0.55 : 1)", reason: "a viewed file, dimmed"),
+        Allowed(file: "Diff/DiffNavigatorView.swift", line: "Color.accentColor.opacity(0.15)",
+                reason: "the navigator's current file: list selection chrome"),
+        // Files and the editor: list rows and editor chrome, not transcript rows.
+        Allowed(file: "Files/FileTreeRow.swift", line: "opacity(row.ignored ? 0.7 : 1)", reason: "an ignored file, dimmed"),
+        Allowed(file: "Files/Preview/FilePreviewSurface.swift", line: "Color.accentColor.opacity(",
+                reason: "a preview toolbar toggle's on state"),
+        Allowed(file: "Files/Editor/EditorTextView+iOS.swift", line: "withAlphaComponent(0.08)",
+                reason: "the editor's caret line (iOS)"),
+        Allowed(file: "Files/Editor/EditorTextView+macOS.swift", line: "withAlphaComponent(0.08)",
+                reason: "the editor's caret line (Mac)"),
+        Allowed(file: "Files/Editor/EditorChrome.swift", line: "tint.opacity(0.14)", reason: "the preview notice banner's tint"),
+        Allowed(file: "Files/Editor/SaveCopySheet.swift", line: "cornerRadius: 6", reason: "a sheet's text field frame"),
     ]
 
     struct Finding: Equatable, CustomStringConvertible {
@@ -202,12 +231,14 @@ import Testing
 
     // MARK: The tree
 
-    /// Every Swift file under `Agent/` but the style source: (path relative to `Agent/`, contents).
+    /// Every Swift file under `roots` but the style source: (path relative to `base`, contents).
     static func sources() throws -> [(file: String, source: String)] {
-        let base = AgentsDocSizeGuardTests.repoRoot.appending(path: root)
-        let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
-        let urls = (walker?.allObjects as? [URL] ?? []).filter {
-            $0.pathExtension == "swift" && $0.lastPathComponent != styleSource
+        let base = AgentsDocSizeGuardTests.repoRoot.appending(path: Self.base)
+        let urls = roots.flatMap { root in
+            let walker = FileManager.default.enumerator(at: base.appending(path: root), includingPropertiesForKeys: nil)
+            return (walker?.allObjects as? [URL] ?? []).filter {
+                $0.pathExtension == "swift" && $0.lastPathComponent != styleSource
+            }
         }
         let prefix = base.standardizedFileURL.path + "/"
         return try urls.map { url in
@@ -233,7 +264,9 @@ import Testing
 
     @Test func transcriptRowsDrawWithTheStyleSource() throws {
         let files = try Self.sources()
-        #expect(files.count > 50, "Agent/ moved? \(Self.root)")
+        for root in Self.roots {
+            #expect(files.count { $0.file.hasPrefix(root + "/") } > 5, "\(root)/ moved? \(Self.base)")
+        }
         let all = try Self.findings(in: files)
         let unallowed = all.filter { finding in !Self.allowed.contains { Self.isAllowed(finding, by: $0) } }
         for finding in unallowed {
@@ -251,12 +284,14 @@ import Testing
         #expect(Self.allowed.allSatisfy { !$0.reason.isEmpty })
     }
 
-    @Test func aPlantedLiteralInATranscriptRowFails() throws {
+    /// A transcript row, a diff tab view, a Files view.
+    @Test(arguments: ["Agent/TranscriptCard.swift", "Diff/DiffFileView.swift", "Files/FilePreviewView.swift"])
+    func aPlantedLiteralFails(in file: String) throws {
         var files = try Self.sources()
-        let row = try #require(files.firstIndex { $0.file == "TranscriptCard.swift" })
+        let row = try #require(files.firstIndex { $0.file == file })
         files[row].source += "\nlet planted = RoundedRectangle(cornerRadius: 7).opacity(0.3)\n"
         let planted = try Self.findings(in: files).filter { finding in
-            finding.file == "TranscriptCard.swift" && !Self.allowed.contains { Self.isAllowed(finding, by: $0) }
+            finding.file == file && !Self.allowed.contains { Self.isAllowed(finding, by: $0) }
         }
         #expect(planted.map(\.text) == ["let planted = RoundedRectangle(cornerRadius: 7).opacity(0.3)"])
     }
@@ -308,10 +343,10 @@ import Testing
     }
 
     @Test func aWholeFileEntryAllowsEveryLineAndALineEntryOnlyItsLine() {
-        let finding = Finding(file: "Composer.swift", line: 3, text: ".opacity(0.5)")
-        #expect(Self.isAllowed(finding, by: Allowed(file: "Composer.swift", line: nil, reason: "r")))
-        #expect(Self.isAllowed(finding, by: Allowed(file: "Composer.swift", line: "opacity(0.5", reason: "r")))
-        #expect(!Self.isAllowed(finding, by: Allowed(file: "Composer.swift", line: "opacity(0.3", reason: "r")))
-        #expect(!Self.isAllowed(finding, by: Allowed(file: "Composer+Field.swift", line: nil, reason: "r")))
+        let finding = Finding(file: "Agent/Composer.swift", line: 3, text: ".opacity(0.5)")
+        #expect(Self.isAllowed(finding, by: Allowed(file: "Agent/Composer.swift", line: nil, reason: "r")))
+        #expect(Self.isAllowed(finding, by: Allowed(file: "Agent/Composer.swift", line: "opacity(0.5", reason: "r")))
+        #expect(!Self.isAllowed(finding, by: Allowed(file: "Agent/Composer.swift", line: "opacity(0.3", reason: "r")))
+        #expect(!Self.isAllowed(finding, by: Allowed(file: "Agent/Composer+Field.swift", line: nil, reason: "r")))
     }
 }

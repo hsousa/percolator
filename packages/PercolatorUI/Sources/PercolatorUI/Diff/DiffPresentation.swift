@@ -36,7 +36,8 @@ public enum DiffPresentation {
 
     /// `+12 −3`, or `binary` for a binary file.
     public static func counts(_ file: DiffFileSummary) -> String {
-        file.isBinary ? String(localized: "binary", bundle: #bundle) : "+\(file.additions) −\(file.deletions)"
+        file.isBinary ? String(localized: "binary", bundle: #bundle)
+            : DiffMarks.count(file.additions, .added) + " " + DiffMarks.count(file.deletions, .removed)
     }
 
     /// The highlighter's language name for the file's extension (nil: shown plain).

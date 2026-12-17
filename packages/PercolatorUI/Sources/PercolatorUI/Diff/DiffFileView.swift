@@ -167,21 +167,9 @@ public struct DiffFileView: View {
         highlighted = (hash, result)
     }
 
-    nonisolated static func marker(_ kind: DiffHunkLine.Kind) -> String {
-        switch kind {
-        case .added: "+"
-        case .removed: "−"
-        case .context: " "
-        }
-    }
+    nonisolated static func marker(_ kind: DiffHunkLine.Kind) -> String { DiffMarks.mark(.init(kind)) }
 
-    fileprivate static func background(_ kind: DiffHunkLine.Kind) -> Color {
-        switch kind {
-        case .added: .diffAdded.opacity(0.18)
-        case .removed: .diffRemoved.opacity(0.18)
-        case .context: .clear
-        }
-    }
+    nonisolated static func background(_ kind: DiffHunkLine.Kind) -> Color { DiffMarks.wash(.init(kind)) }
 
     /// Digits of a line-number column wide enough for the file's largest number (at least two).
     private static func digits(for file: DiffFile) -> Int {

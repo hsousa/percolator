@@ -22,8 +22,8 @@ public struct ToolSummary: Equatable, Sendable {
         public let added: Int
         public let removed: Int
         /// "+N", "−M": `trailing`'s two halves.
-        public var addedText: String { "+\(added)" }
-        public var removedText: String { "−\(removed)" }
+        public var addedText: String { DiffMarks.count(added, .added) }
+        public var removedText: String { DiffMarks.count(removed, .removed) }
     }
 
     /// A tool call that runs a subagent: its row is a `SubagentBlock`, and the live row waits on it (#579).
@@ -190,7 +190,8 @@ public struct ToolSummary: Equatable, Sendable {
     /// An edit's trailing: "failed", else "+N −M" with its counts (drawn green/red).
     private static func counted(added: Int, removed: Int, failed: Bool) -> (String, ChangeCounts?) {
         if failed { return (String(localized: "failed", bundle: #bundle), nil) }
-        return (String(localized: "+\(added) −\(removed)", bundle: #bundle), ChangeCounts(added: added, removed: removed))
+        let changes = ChangeCounts(added: added, removed: removed)
+        return (changes.addedText + " " + changes.removedText, changes)
     }
 
     /// The verb a tool's title starts with, if its title has one; a command's program (`commandLead`).

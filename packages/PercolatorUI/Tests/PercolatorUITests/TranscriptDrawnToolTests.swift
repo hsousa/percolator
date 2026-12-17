@@ -601,7 +601,7 @@ import Testing
         #expect(TranscriptDrawnCell.color(TextRole.keyword) != TranscriptDrawnCell.color(TextRole.primary))
         #expect(TranscriptDrawnCell.color(TextRole.string) != TranscriptDrawnCell.color(TextRole.keyword))
         #expect(TranscriptDrawnCell.color(PieceLayout.FillStyle.diffAdded) != TranscriptDrawnCell.color(PieceLayout.FillStyle.diffRemoved))
-        #expect(abs(Double(TranscriptDrawnCell.color(PieceLayout.FillStyle.diffAdded).usingColorSpace(.sRGB)?.alphaComponent ?? 0) - DiffLayout.washOpacity) < 0.01)
+        #expect(abs(Double(TranscriptDrawnCell.color(PieceLayout.FillStyle.diffAdded).usingColorSpace(.sRGB)?.alphaComponent ?? 0) - DiffMarks.washOpacity) < 0.01)
     }
 }
 #endif

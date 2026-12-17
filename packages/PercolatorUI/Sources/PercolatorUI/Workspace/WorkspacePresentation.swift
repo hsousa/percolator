@@ -144,8 +144,7 @@ public struct WorkspacePresentation: Equatable, Sendable {
     /// The Diff row's `+a −d`, each past 999 as "999+" (a huge diff never widens the row); nil without line changes.
     static func diffStat(_ git: GitSummary?) -> (added: String, removed: String)? {
         guard let git, git.additions > 0 || git.deletions > 0 else { return nil }
-        let capped = { (count: Int) in count > 999 ? "999+" : "\(count)" }
-        return ("+\(capped(git.additions))", "−\(capped(git.deletions))")
+        return (DiffMarks.count(git.additions, .added, cap: 999), DiffMarks.count(git.deletions, .removed, cap: 999))
     }
 
     /// The tab `pane` shows: a half of the split, or (nil) the one pane (the split's left while one shows). Nil with no

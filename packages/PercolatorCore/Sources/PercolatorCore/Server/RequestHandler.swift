@@ -179,6 +179,7 @@ public struct RequestHandler: RequestHandling {
         if let scope, let history = await toolHistory(request, scope: scope) { return history }
         if let scope, let settings = await toolProjectSettings(request, scope: scope) { return settings }
         if let scope, await !allows(request, for: scope) { return .failure(ToolScope.denied(request)) }
+        if let scope, let refusal = await toolPanelCheckRefusal(request, scope: scope) { return .failure(refusal) }
         return await route(request, connection: connection, isRemote: isRemote, isTool: scope != nil, unverified: unverified && scope == nil)
     }
 
@@ -320,7 +321,8 @@ public struct RequestHandler: RequestHandling {
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
-            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh: return try await handlePanel(request)
+            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck:
+                return try await handlePanel(request)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):
@@ -508,7 +510,7 @@ public struct RequestHandler: RequestHandling {
     /// `terminal.open` in its own session (shell or preset, the params carry no command) and `terminal.close` of a
     /// terminal its session holds; read-only `diff.file`/`files.*`/`editor.selection` of its own session; the agent
     /// simulator tools' requests (`allowsSimulator`); `disk.usage` and `disk.reclaim` (`automatic` items only) scoped to its
-    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905). `history.search`/`history.read` never reach
+    /// own session (#810, ADR 0018); `agent.compact` of its own agent (#905); `panel.list|check|open|view` of its own session (#1426). `history.search`/`history.read` never reach
     /// here: `toolHistory` judges them first (ADR 0037).
     private func allows(_ request: Request, for scope: ToolScope) async -> Bool {
         if request.simulatorSessionID != nil { return await allowsSimulator(request, for: scope) }
@@ -550,6 +552,16 @@ public struct RequestHandler: RequestHandling {
             return params.agentID == scope.agentID
         case .previewOpen(let params):
             return params.sessionID == scope.sessionID
+        case .panelList(let params):
+            // The panel tools (#1426): list, check, open and read its own session's panels; never a click, approval, state or
+            // rerun (ADR 0050: a tool never reaches a verb).
+            return params.sessionID == scope.sessionID
+        case .panelCheck(let params):
+            return params.sessionID == scope.sessionID
+        case .panelOpen(let params):
+            return params.sessionID == scope.sessionID
+        case .panelView(let target):
+            return target.sessionID == scope.sessionID
         case .terminalOpen(let params):
             return params.sessionID == scope.sessionID
         case .terminalClose(let target):
@@ -604,7 +616,8 @@ public struct RequestHandler: RequestHandling {
             case .browser(let id): (session.browserTabs ?? []).contains { $0.id == id }
             case .simulator(let id): (session.simulatorTabs ?? []).contains { $0.id == id }
             case .preview(let id): (session.previewTabs ?? []).contains { $0.id == id }
-            case .agent, .terminal, .settings, .panel, .unknown: false  // panel tabs: the agent tools are #1426's
+            case .panel(let id): (session.panelTabs ?? []).contains { $0.id == id }
+            case .agent, .terminal, .settings, .unknown: false
             }
         }
         switch op {

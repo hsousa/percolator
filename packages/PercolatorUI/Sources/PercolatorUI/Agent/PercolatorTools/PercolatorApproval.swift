@@ -61,6 +61,8 @@ struct PercolatorApproval {
             case steps
             /// `project_settings`' set (#1382): one line per config key and its value.
             case settings
+            /// A JSON object on one line (panel props, event, state; #1426).
+            case object
         }
 
         let key: String
@@ -86,7 +88,7 @@ struct PercolatorApproval {
                 } == true
             case .steps:
                 return value.arrayValue?.allSatisfy { $0.objectValue?["action"]?.stringValue != nil } == true
-            case .settings: return value.objectValue != nil
+            case .settings, .object: return value.objectValue != nil
             }
         }
     }
@@ -117,7 +119,7 @@ struct PercolatorApproval {
             case .strings:
                 let joined = (value.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
                 return [Line(depth: depth, label: field.label, value: flat(joined))]
-            case .string, .bool, .number, .text:
+            case .string, .bool, .number, .text, .object:
                 return [Line(depth: depth, label: field.label, value: flat(shown(value)))]
             }
         }
@@ -200,7 +202,7 @@ struct PercolatorApproval {
         func number(_ key: String, _ label: String) -> Field { Field(key, label, .number) }
         return switch tool {
         case .browserOpen: [url, path, region, reveal]
-        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection: []
+        case .browserList, .simulatorList, .workspaceLayout, .sessionList, .diskUsage, .editorSelection, .panelList: []
         case .browserSnapshot, .browserBack, .browserForward, .browserReload: [tab]
         case .browserScreenshot: [tab, Field("full_page", String(localized: "Whole page", bundle: #bundle), .bool)]
         case .browserClick: [tab, ref]
@@ -291,6 +293,11 @@ struct PercolatorApproval {
             [Field("set", String(localized: "Set", bundle: #bundle), .settings),
              Field("unset", String(localized: "Unset", bundle: #bundle), .strings),
              Field("scope", String(localized: "Scope", bundle: #bundle))]
+        case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
+        case .panelCheck:
+            [Field("id", String(localized: "Panel", bundle: #bundle)), Field("event", String(localized: "Event", bundle: #bundle), .object),
+             Field("state", String(localized: "State", bundle: #bundle), .object), Field("props", String(localized: "Props", bundle: #bundle), .object)]
+        case .panelRead: [tab]
         case .editorSelect:
             [path, number("line", String(localized: "Line", bundle: #bundle)), number("column", String(localized: "Column", bundle: #bundle)),
              number("end_line", String(localized: "End line", bundle: #bundle)), number("end_column", String(localized: "End column", bundle: #bundle))]
@@ -355,6 +362,10 @@ struct PercolatorApproval {
         case .editorSelection: (String(localized: "Read your editor selection", bundle: #bundle), String(localized: "Allow your editor selection to be read?", bundle: #bundle))
         case .projectSettings: (String(localized: "Change project settings", bundle: #bundle), String(localized: "Allow the project's settings to change?", bundle: #bundle))
         case .editorSelect: (String(localized: "Select text in a file", bundle: #bundle), String(localized: "Allow this file to be shown with this text selected?", bundle: #bundle))
+        case .panelList: (String(localized: "List panels", bundle: #bundle), String(localized: "Allow this session's panels to be listed?", bundle: #bundle))
+        case .panelOpen: (String(localized: "Open a panel", bundle: #bundle), String(localized: "Allow this panel to be opened?", bundle: #bundle))
+        case .panelCheck: (String(localized: "Check a panel", bundle: #bundle), String(localized: "Allow this panel's program to run once?", bundle: #bundle))
+        case .panelRead: (String(localized: "Read a panel", bundle: #bundle), String(localized: "Allow this panel tab to be read?", bundle: #bundle))
         }
     }
 }

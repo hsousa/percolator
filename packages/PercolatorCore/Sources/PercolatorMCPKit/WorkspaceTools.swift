@@ -682,7 +682,6 @@ public enum WorkspaceTools {
     private static func refuseAgentTabs(_ surface: Surface, _ verb: String) throws {
         switch surface {
         case .agent, .tasks: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): agent and tasks tabs stay where the person put them")
-        case .panel: throw ToolError("\(WorkspaceTab.reference(surface)) can't be \(verb): panel tabs are the person's")
         default: return
         }
     }

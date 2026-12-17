@@ -55,6 +55,8 @@ actor FakeToolContext: ToolContext {
         case stop(String)
         case archive(String)
         case compact(focus: String?, minTokens: Int?, next: String?)
+        case panels, openPanel(String, [String: JSONValue]?, LayoutRegion?), panelView(PanelTabID)
+        case checkPanel(String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -342,6 +344,46 @@ actor FakeToolContext: ToolContext {
         let (session, tab) = try PreviewTabs.open(path: path, region: region, in: current, newID: newID)
         current = session
         return tab
+    }
+
+    // MARK: panels (#1426)
+
+    var panelsAnswer: [PanelInfo] = []
+    var checkAnswer = PanelCheckResult()
+    var viewAnswer: PanelView?
+    func setPanels(_ panels: [PanelInfo]) { panelsAnswer = panels }
+    func setCheck(_ result: PanelCheckResult) { checkAnswer = result }
+    func setView(_ view: PanelView) { viewAnswer = view }
+
+    func panels() async throws -> [PanelInfo] {
+        workspaceCalls.append(.panels)
+        if let failure { throw failure }
+        return panelsAnswer
+    }
+
+    /// A new tab of `name` in `region` (main by default), like the daemon's answer.
+    func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab {
+        workspaceCalls.append(.openPanel(name, props, region))
+        if let failure { throw failure }
+        let tab = PanelTab(id: PanelTabID(host: Self.host, local: "pn\((current.panelTabs ?? []).count + 1)"), panel: name, props: props)
+        current.panelTabs = (current.panelTabs ?? []) + [tab]
+        var layout = current.effectiveLayout
+        let placed = layout.openingRegion(for: .panel(tab.id), named: region)
+        layout.setSurfaces(layout.surfaces(in: placed) + [.panel(tab.id)], in: placed)
+        current.layout = layout
+        return tab
+    }
+
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+        workspaceCalls.append(.checkPanel(name, props: props, state: state, event: event))
+        if let failure { throw failure }
+        return checkAnswer
+    }
+
+    func panelView(_ tab: PanelTabID) async throws -> PanelView {
+        workspaceCalls.append(.panelView(tab))
+        if let failure { throw failure }
+        return viewAnswer ?? PanelView(sessionID: Self.sessionID, tabID: tab)
     }
 
     func closeTerminal(_ id: TerminalID) async throws {

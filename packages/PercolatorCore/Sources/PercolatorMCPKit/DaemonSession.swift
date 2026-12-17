@@ -292,6 +292,34 @@ public actor DaemonSession: ToolContext {
         return tab
     }
 
+    public func panels() async throws -> [PanelInfo] {
+        let response = try await send(.panelList(PanelListParams(sessionID: sessionID)))
+        guard case .panels(let panels) = response else { throw Self.unexpected(response) }
+        return panels
+    }
+
+    /// Resent: `panel.open` reuses the session's tab on that panel with the same props, so a repeat opens nothing new.
+    public func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab {
+        let response = try await send(.panelOpen(PanelOpenParams(sessionID: sessionID, panel: name, props: props, region: region)))
+        guard case .panelTab(let tab) = response else { throw Self.unexpected(response) }
+        await waitForCache { $0?.effectiveLayout.region(of: .panel(tab.id)) != nil }
+        return tab
+    }
+
+    /// Never resent: the program may have run (and a callback event runs its own code).
+    public func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+        let params = PanelCheckParams(sessionID: sessionID, panel: name, props: props, state: state, event: event)
+        let response = try await send(.panelCheck(params), resend: false, what: "checking the panel", lost: .panel)
+        guard case .panelChecked(let result) = response else { throw Self.unexpected(response) }
+        return result
+    }
+
+    public func panelView(_ tab: PanelTabID) async throws -> PanelView {
+        let response = try await send(.panelView(PanelTabTarget(sessionID: sessionID, tabID: tab)))
+        guard case .panelView(let view) = response else { throw Self.unexpected(response) }
+        return view
+    }
+
     /// The size a terminal starts at (the app's default, `DaemonStore.openTerminal`); the window resizes it when shown.
     static let terminalCols: UInt16 = 80
     static let terminalRows: UInt16 = 24
@@ -446,6 +474,8 @@ public actor DaemonSession: ToolContext {
         case session
         /// An archive of a child session (#702).
         case archive
+        /// A panel check's run (#1426).
+        case panel
 
         var name: String {
             switch self {
@@ -454,6 +484,7 @@ public actor DaemonSession: ToolContext {
             case .workspace: "workspace"
             case .disk: "checkout"
             case .session, .archive: "daemon"
+            case .panel: "panel"
             }
         }
 
@@ -465,6 +496,7 @@ public actor DaemonSession: ToolContext {
             case .disk: "disk_usage"
             case .session: "the sidebar (a created session appears there)"
             case .archive: "session_list (an archived session is gone from it)"
+            case .panel: "panel_check again (its program may have run)"
             }
         }
     }

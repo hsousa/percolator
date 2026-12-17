@@ -36,8 +36,10 @@ import PercolatorClient
     /// is covered by `BrowserServiceCdpTests` on a `ManualClock`).
     /// `files`: a real `FileService` (read scope = the session's agents' touched paths, home in the fixture's temp dir), so
     /// `preview.open` works (#478) and the server holds editor buffers (#1174); without it previews are unavailable.
+    /// `panelData`: run panels (#1426) from the fixture's host panels folder with `PanelFake` writing there; nil: none run.
     static func rig(
-        browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false, recordConversations: Bool = false
+        browserHost: FakeBrowserHost? = nil, agentPacing: Duration = .zero, files: Bool = false, recordConversations: Bool = false,
+        panelData: URL? = nil
     ) async throws -> Rig {
         let f = try await ManagerFixture.make(recordConversations: recordConversations)
         let agents = f.agents
@@ -54,7 +56,11 @@ import PercolatorClient
         }
         let handler = RequestHandler(
             manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: fileService, hostID: ManagerFixture.host,
-            gate: .test, browser: browser
+            gate: .test, browser: browser, panels: panelData.map { data in
+                PanelService(
+                    store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels),
+                    runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: FakeWatching())
+            }
         )
         let mine = try await f.rootSession(named: "mine")
         let other = try await f.rootSession(named: "other")

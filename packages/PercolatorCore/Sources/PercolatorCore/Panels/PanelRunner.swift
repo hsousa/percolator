@@ -45,6 +45,12 @@ struct PanelContext: Sendable, Equatable {
     }
 }
 
+/// What a good run printed: its validated tree and the tail of its standard error.
+struct PanelRunOutput: Sendable, Equatable {
+    var tree: PanelTree
+    var stderr: String?
+}
+
 /// A run that printed no tree to show: kept as the view's `PanelRunError` over the last good tree.
 struct PanelRunFailure: Error, Sendable, Equatable {
     var message: String
@@ -86,7 +92,7 @@ struct PanelRunner: Sendable {
     func run(
         _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue]?,
         context: PanelContext
-    ) async throws -> PanelTree {
+    ) async throws -> PanelRunOutput {
         var input: [String: JSONValue] = ["event": event, "context": context.json]
         input["state"] = .object(state ?? [:])
         input["props"] = .object((manifest.props ?? [:]).merging(props ?? [:]) { _, own in own })
@@ -116,7 +122,7 @@ struct PanelRunner: Sendable {
         guard !captured.stdoutTruncated else {
             throw PanelRunFailure(message: "The panel printed more than \(Self.outputLimit / 1024) KB", stderr: stderr)
         }
-        return try Self.tree(from: captured.stdout, manifest: manifest, stderr: stderr)
+        return PanelRunOutput(tree: try Self.tree(from: captured.stdout, manifest: manifest, stderr: stderr), stderr: stderr)
     }
 
     /// The printed tree, validated: valid JSON, a known shape, the manifest's `panelAPI`, and no node, toolbar item,

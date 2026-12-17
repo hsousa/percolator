@@ -145,6 +145,26 @@ import Testing
         #expect(PercolatorApproval(request) == nil)
     }
 
+    /// #1426: a panel check's event, state and props are objects, each on one line; a non-object keeps the raw card.
+    @Test func panelCheckShowsItsObjectArgumentsOnOneLineEach() {
+        let content = Self.card("panel_check", [
+            "id": .string("prs"), "event": .object(["kind": .string("callback"), "id": .string("merge")]),
+            "state": .object(["f": .string("all")]), "props": .object(["repo": .string("a/b")]),
+        ])
+        #expect(content.eyebrow == "Check a panel")
+        #expect(content.question == "Allow this panel's program to run once?")
+        #expect(content.body == """
+            Panel: prs
+            Event: {"id":"merge","kind":"callback"}
+            State: {"f":"all"}
+            Props: {"repo":"a/b"}
+            """)
+        #expect(Self.card("panel_open", ["id": .string("prs"), "props": .object(["repo": .string("a/b")])]).body
+            == "Panel: prs\nProps: {\"repo\":\"a/b\"}")
+        let request = Self.request("mcp__percolator__panel_check", .object(["event": .string("open")]))
+        #expect(PercolatorApproval(request) == nil)
+    }
+
     @Test func numbersAndListsReadAsText() {
         #expect(Self.card("simulator_tap", ["x": .number(0.5), "y": .number(1)]).body == "X: 0.5\nY: 1")
         #expect(Self.card("simulator_type", ["text": .string("hi"), "keys": .array([.string("return"), .string("tab")])]).body
@@ -344,6 +364,13 @@ import Testing
         ("project_settings", ["set": .object([:]), "scope": .string("shared")], "Read project settings"),
         ("project_settings", ["set": .object(["worktrees.setup.wait": .bool(true)])], "Changed project settings"),
         ("project_settings", ["unset": .array([.string("appearance.tint")])], "Changed project settings"),
+        ("panel_list", [:], "Listed panels"),
+        ("panel_open", ["id": .string("prs\nqueue")], "Opened panel prs queue"),
+        ("panel_open", [:], "Opened panel"),
+        ("panel_check", ["id": .string("prs")], "Checked panel prs"),
+        ("panel_check", [:], "Checked panel"),
+        ("panel_read", ["tab": .string("panel:pn1")], "Read panel panel:pn1"),
+        ("panel_read", [:], "Read panel"),
     ]
 
     @Test func transcriptTitlesSayWhatTheArgumentsNamed() {
@@ -372,6 +399,8 @@ import Testing
         #expect(header("workspace_open", "history_read", done: false) == "Using the workspace, looking through history")
         #expect(header("editor_selection", "editor_select") == "Used your editor")
         #expect(header("editor_select", done: false) == "Using your editor")
+        #expect(header("panel_check", "panel_read") == "Worked on panels")
+        #expect(header("panel_open", done: false) == "Working on panels")
         #expect(ToolGroupText.entry(Self.row("session_list")) == .init(verb: nil, subject: "Listed sessions"))
     }
 }

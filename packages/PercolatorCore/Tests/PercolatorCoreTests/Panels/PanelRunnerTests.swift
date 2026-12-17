@@ -41,6 +41,10 @@ import PercolatorProtocol
         var cacheRoot: URL { temp.url.appending(path: "cache", directoryHint: .isDirectory) }
 
         func run(clock: any Clock<Duration> = ContinuousClock(), state: [String: JSONValue]? = nil, props: [String: JSONValue]? = nil) async throws -> PanelTree {
+            try await output(clock: clock, state: state, props: props).tree
+        }
+
+        func output(clock: any Clock<Duration> = ContinuousClock(), state: [String: JSONValue]? = nil, props: [String: JSONValue]? = nil) async throws -> PanelRunOutput {
             let runner = PanelRunner(processes: ProcessRunner(clock: clock), cacheRoot: cacheRoot, environment: PanelFake.environment(data))
             return try await runner.run(
                 definition, manifest: try manifest, event: .object(["kind": .string("open")]), state: state, props: props, context: context)
@@ -89,6 +93,18 @@ import PercolatorProtocol
             == rig.cacheRoot.appending(path: "project-p/prs", directoryHint: .isDirectory))
         let cwd = try rig.read("seen.cwd").trimmingCharacters(in: .newlines)
         #expect(URL(fileURLWithPath: cwd).resolvingSymlinksInPath() == rig.checkout.resolvingSymlinksInPath(), "\(cwd)")
+    }
+
+    /// #1426: `panel_check` shows a good run's standard error too (its tail); none reads nil.
+    @Test func aGoodRunKeepsItsStandardErrorTail() async throws {
+        let rig = try Rig.make()
+        defer { rig.temp.remove() }
+        try rig.write(PanelFake.tree("One"), "out.json")
+        #expect(try await rig.output().stderr == nil)
+        try rig.write(String(repeating: "x", count: 10_000) + "warned\n", "stderr")
+        let output = try await rig.output()
+        #expect(PanelFake.title(output.tree) == "One" && output.stderr?.hasSuffix("warned") == true)
+        #expect(output.stderr?.utf8.count ?? 0 <= PanelRunner.stderrTail)
     }
 
     @Test func aFailingExitKeepsItsStatusAndStandardErrorTail() async throws {

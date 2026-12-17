@@ -1,7 +1,7 @@
 # Panels
 
 Native panels (ADR 0050): a program prints a view tree; Mac and iOS draw it with these components. This part is the
-design spec renderers implement; the wire types (#1416), runner (#1417), Mac renderer (#1419), refresh (#1418) and actions (#1424) add their own parts.
+design spec renderers implement; the wire types (#1416), runner (#1417), Mac renderer (#1419), refresh (#1418), actions (#1424) and agent tools (#1426) add their own parts.
 
 Homes: tint rule `PercolatorUI/Panels/PanelTint.swift`, sizes `PanelGeometry` (`\.panelGeometry`: `.mac`, `.touch`),
 fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Renderers never use a literal size or colour.
@@ -90,7 +90,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `panel-check-<row>`, `panel-card-<card>`, `panel-form-<form>`). The daemon accepts it only if the tab's last good tree
   still carries it (enabled action, row, tile, card, submit; a move needs the board's `move`, the card and a droppable
   column), else `panelActionGone`. Panel output never reaches a verb without a click; `panel.act`, `panel.trust`,
-  `panel.refresh` stay tool-denied.
+  `panel.refresh`, `panel.setState` stay tool-denied.
 - Verbs (`PanelCommand.parse`, strict fields; an unknown verb fails "can't run the panel verb"): `session.create`
   (`project` id, else `remote` resolved among the panel host's projects only, else the panel's project; `name`,
   `prompt`, `worktree` (unset: a worktree with `branch`, else the project's default workspace; false with a `branch` is
@@ -134,6 +134,23 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   drops failed entries.
 - Confirmation: `confirm.destructive` (nil = the action's style is `destructive`, `PanelConfirm.isDestructive`) sets the
   confirming button's role; nothing else asks.
+
+## Agent tools (#1426)
+
+- A tool connection may send `panel.list`, `panel.check`, `panel.open` and `panel.view` for its own session only
+  (`RequestHandler.allows`); `layout.apply` moves and closes the session's panel tabs (`toolMayApply`). Nothing else.
+- `panel.list` (`PanelService.list`): every panel in the session's scope by name, with source, folder, manifest error
+  and `needsApproval` (a project panel whose folder hash isn't `trustedPanels[name]`, or can't be hashed).
+- `panel.check` (`PanelService.check`): one run outside any tab: same lookup, trust gate, context and runner as a tab's
+  run; no entry, view, watch, refresh plan or `acts`. `event` (default `{kind: open}`) must be an object with a string
+  `kind`; anything the program does for a callback event is its own code, like a shell run, so an agent whose
+  permission mode only reads (`agentOnlyReads`) may check `open` and `state` events only. `stop()` cancels and awaits
+  checks in flight (`checks`). A printed `then` comes back
+  in the tree, never run. An unapproved project panel answers `approval` without running; a bad manifest answers
+  `error` (+ `problem: needsNewer`) without running. Timed on the service's clock; stderr tail on success too
+  (`PanelRunOutput`). `percolator-mcp` never resends it.
+- `panel_read` = the tab's `PanelTab` (props, state) from the tool's session cache + `panel.view` (a first ask starts
+  the tab's first run, like a client's). Outlines (`PanelOutline`) sanitize and quote every program string, cap 400 lines.
 
 ## Renderer (#1419)
 

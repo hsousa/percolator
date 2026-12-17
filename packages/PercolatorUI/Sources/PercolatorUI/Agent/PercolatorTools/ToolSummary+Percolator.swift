@@ -7,7 +7,7 @@ extension PercolatorTool {
     static let claudePrefix = "mcp__percolator__"
 
     /// The tools that act on one thing, sharing a row symbol and a group phrase.
-    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor, project }
+    enum Family: Equatable { case browser, simulator, workspace, sessions, disk, history, editor, project, panels }
 
     var family: Family {
         switch self {
@@ -31,6 +31,8 @@ extension PercolatorTool {
             .editor
         case .projectSettings:
             .project
+        case .panelList, .panelOpen, .panelCheck, .panelRead:
+            .panels
         }
     }
 }
@@ -62,6 +64,7 @@ extension ToolSummary {
         case .history: "clock.arrow.circlepath"
         case .editor: "text.cursor"
         case .project: "gearshape"
+        case .panels: "rectangle.grid.1x2"
         }
         return (symbol, percolatorTitle(name, arguments), expands)
     }
@@ -97,6 +100,19 @@ extension ToolSummary {
         case .history: historyTitle(tool, arguments)
         case .editor: editorTitle(tool, arguments)
         case .project: projectTitle(arguments)
+        case .panels: panelTitle(tool, arguments)
+        }
+    }
+
+    /// The panel tools (#1426): the panel's name (`id`) or tab, when the call gave one.
+    private static func panelTitle(_ tool: PercolatorTool, _ arguments: PercolatorArguments) -> String {
+        let id = arguments.long("id")
+        return switch tool {
+        case .panelOpen: id.map { String(localized: "Opened panel \($0)", bundle: #bundle) } ?? String(localized: "Opened panel", bundle: #bundle)
+        case .panelCheck: id.map { String(localized: "Checked panel \($0)", bundle: #bundle) } ?? String(localized: "Checked panel", bundle: #bundle)
+        case .panelRead:
+            arguments.short("tab").map { String(localized: "Read panel \($0)", bundle: #bundle) } ?? String(localized: "Read panel", bundle: #bundle)
+        default: String(localized: "Listed panels", bundle: #bundle)
         }
     }
 

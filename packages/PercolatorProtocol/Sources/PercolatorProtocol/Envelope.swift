@@ -1,6 +1,7 @@
 // swiftlint:disable file_length - the Request/Response/Event wire coding is one exhaustive table per direction
 import Foundation
 
+// swiftlint:disable:next type_body_length - one case per request method, each with its wire note
 public enum Request: Sendable, Equatable {
     case hello(Hello)
     case projectAdd(ProjectAddParams)
@@ -209,6 +210,10 @@ public enum Request: Sendable, Equatable {
     /// `panel.refresh` (204, #1419): rerun the tab now (the panel menu's Refresh, the error banner's Retry); answers
     /// `.accepted`, then `panel.view` events. Person only.
     case panelRefresh(PanelTabTarget)
+    /// `panel.list` (209, #1426): the panels the session can open. Result: .panels.
+    case panelList(PanelListParams)
+    /// `panel.check` (209, #1426): one run of a panel without a tab; never a verb. Result: .panelChecked.
+    case panelCheck(PanelCheckParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -483,6 +488,8 @@ public enum Request: Sendable, Equatable {
         case .panelView: "panel.view"
         case .panelTrust: "panel.trust"
         case .panelRefresh: "panel.refresh"
+        case .panelList: "panel.list"
+        case .panelCheck: "panel.check"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -687,6 +694,8 @@ public enum Request: Sendable, Equatable {
         case .panelView(let target): try container.encode(target, forKey: key)
         case .panelTrust(let params): try container.encode(params, forKey: key)
         case .panelRefresh(let target): try container.encode(target, forKey: key)
+        case .panelList(let params): try container.encode(params, forKey: key)
+        case .panelCheck(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .clientActivity(let params): try container.encode(params, forKey: key)
@@ -872,6 +881,8 @@ public enum Request: Sendable, Equatable {
         case "panel.view": .panelView(try container.decode(PanelTabTarget.self, forKey: key))
         case "panel.trust": .panelTrust(try container.decode(PanelTrustParams.self, forKey: key))
         case "panel.refresh": .panelRefresh(try container.decode(PanelTabTarget.self, forKey: key))
+        case "panel.list": .panelList(try container.decode(PanelListParams.self, forKey: key))
+        case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
@@ -1089,6 +1100,10 @@ public enum Response: Sendable, Equatable {
     case panelView(PanelView)
     /// `panel.act`'s answer once the click's work is done: what only the clicking client can do. Added in 207 (#1424).
     case panelActed(PanelActed)
+    /// `panel.list`'s answer. Added in 209 (#1426).
+    case panels([PanelInfo])
+    /// `panel.check`'s answer. Added in 209 (#1426).
+    case panelChecked(PanelCheckResult)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -1196,6 +1211,8 @@ public enum Response: Sendable, Equatable {
         case .panelTab(let value): try put("panelTab", value)
         case .panelView(let value): try put("panelView", value)
         case .panelActed(let value): try put("panelActed", value)
+        case .panels(let value): try put("panels", value)
+        case .panelChecked(let value): try put("panelChecked", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -1289,6 +1306,8 @@ public enum Response: Sendable, Equatable {
         case "panelTab": .panelTab(try container.decode(PanelTab.self, forKey: key))
         case "panelView": .panelView(try container.decode(PanelView.self, forKey: key))
         case "panelActed": .panelActed(try container.decode(PanelActed.self, forKey: key))
+        case "panels": .panels(try container.decode([PanelInfo].self, forKey: key))
+        case "panelChecked": .panelChecked(try container.decode(PanelCheckResult.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))

@@ -1,0 +1,1 @@
+NEW mac,ios: Agents can list, check, open and read native panels: they run a panel once to see its view, errors and output while writing it, and never click its buttons. (#1426)

@@ -29,4 +29,6 @@ public enum PercolatorTool: String, CaseIterable, Sendable {
     case editorSelection = "editor_selection", editorSelect = "editor_select"
 
     case projectSettings = "project_settings"
+
+    case panelList = "panel_list", panelOpen = "panel_open", panelCheck = "panel_check", panelRead = "panel_read"
 }

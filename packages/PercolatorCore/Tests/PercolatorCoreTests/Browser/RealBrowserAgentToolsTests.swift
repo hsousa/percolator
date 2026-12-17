@@ -46,6 +46,12 @@ actor HostToolContext: ToolContext {
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw Self.unused }
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw Self.unused }
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
+    func panels() async throws -> [PanelInfo] { throw Self.unused }
+    func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab { throw Self.unused }
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+        throw Self.unused
+    }
+    func panelView(_ tab: PanelTabID) async throws -> PanelView { throw Self.unused }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw Self.unused }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw Self.unused }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw Self.unused }

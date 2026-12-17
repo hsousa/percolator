@@ -189,7 +189,8 @@ import Testing
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }
         let tab = try await rig.open(refresh: "60", extra: #","timeout":1"#)
-        #expect(await rig.panels.armedGap(of: tab.id) == .seconds(60))
+        // The view shows the tree before the run's end re-plans the timer (`setFacets` suspends in between).
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(60) })
         try PanelFake.write("", "hang", in: rig.data)
         await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .state)
         #expect(await waitFor { rig.runs == 2 })

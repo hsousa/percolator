@@ -75,11 +75,13 @@ actor PanelService {
     }
 
     private let store: StateStore
-    private let catalog: PanelCatalog
-    private let runner: PanelRunner
-    private let hostID: HostID
+    let catalog: PanelCatalog
+    let runner: PanelRunner
+    let hostID: HostID
     private let watching: any FileWatching
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
+    /// Times `check` runs; the scheduler's too.
+    let clock: any Clock<Duration>
     private let scheduler: PanelRefreshScheduler
     private var entries: [PanelTabID: Entry] = [:]
     /// `HostSettings.panelRefresh`: the host's mode per panel name, over the manifest's `refresh.hidden`.
@@ -89,7 +91,9 @@ actor PanelService {
     private var followers: [Task<Void, Never>] = []
     private var watches: [String: any FileWatchHandle] = [:]
     /// Set by `stop()`: nothing runs or is watched after it.
-    private var stopped = false
+    private(set) var stopped = false
+    /// Each `panel.check` program in flight, for `stop()` to end (#1426).
+    var checks: [UUID: Task<PanelRunOutput, any Error>] = [:]
     private let log = Logger(subsystem: "dev.percolator.daemon", category: "panels")
 
     init(
@@ -103,6 +107,7 @@ actor PanelService {
         self.hostID = hostID
         self.watching = watching
         self.now = now
+        self.clock = clock
         scheduler = PanelRefreshScheduler(clock: clock, coalesce: coalesce)
         scheduler.onFire { [weak self] tab in await self?.refreshInBackground(tab) }
     }
@@ -230,6 +235,9 @@ actor PanelService {
         for task in tasks { task.cancel() }
         let callbacks = entries.values.flatMap(\.callbackWork.values)
         for work in callbacks { work.cancel() }
+        let checking = Array(checks.values)
+        for check in checking { check.cancel() }
+        checks.removeAll()
         for entry in entries.values { entry.pathWatch?.stop() }
         entries.removeAll()
         lastSeen.removeAll()
@@ -237,6 +245,7 @@ actor PanelService {
         watches.removeAll()
         for task in tasks { await task.value }
         for work in callbacks { _ = await work.value }
+        for check in checking { _ = await check.result }
     }
 
     // MARK: - Runs
@@ -330,7 +339,7 @@ actor PanelService {
         await update(target.tabID) { $0.approval = nil; $0.running = true }
         let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
         do {
-            let tree = try await runner.run(definition, manifest: manifest, event: event, state: tab.state, props: tab.props, context: context)
+            let tree = try await runner.run(definition, manifest: manifest, event: event, state: tab.state, props: tab.props, context: context).tree
             guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
             let at = now()
             var shown = tree
@@ -407,7 +416,7 @@ actor PanelService {
     }
 
     /// The session (not archived), its project and its checkout.
-    private func place(_ sessionID: SessionID) async throws -> (Session, Project, URL) {
+    func place(_ sessionID: SessionID) async throws -> (Session, Project, URL) {
         guard let session = await store.session(sessionID) else { throw ProtocolError(code: .notFound, message: "No such session \(sessionID)") }
         guard session.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived") }
         guard let project = await store.project(session.projectID) else {

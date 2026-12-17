@@ -2,7 +2,19 @@ import Foundation
 import PercolatorProtocol
 
 extension RequestHandler {
-    /// Panel tabs (#1416, ADR 0050). `panel.act`, `panel.trust` and `panel.refresh` are person only: tools are denied by `allows`'s default,
+    static let readOnlyAgentCallback =
+        "This agent's permission mode only reads, so it can't run a panel's callback code: check open or state events, or ask the person"
+
+    /// Why a tool's `panel.check` is refused, judged after `allows`; nil for any other request. A callback event runs the
+    /// program's own write code (a button's), so an agent whose mode only reads may check `open` and `state` events only.
+    func toolPanelCheckRefusal(_ request: Request, scope: ToolScope) async -> ProtocolError? {
+        guard case .panelCheck(let params) = request, let kind = params.event?["kind"]?.stringValue,
+              kind != "open", kind != "state", await agentOnlyReads(scope) else { return nil }
+        return ProtocolError(code: .permissionDenied, message: Self.readOnlyAgentCallback)
+    }
+
+    /// Panel tabs (#1416, ADR 0050). `panel.list` and `panel.check` (#1426) are the agent tools': a check runs the program
+    /// once without a tab and never a verb. `panel.act`, `panel.trust` and `panel.refresh` are person only: tools are denied by `allows`'s default,
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
     /// (#1417, `PanelService`) runs a tab on its first view and on each state change; a click (`panel.act`, #1424) runs what
     /// the tab's tree carries through `PanelService.act` and `performPanelVerb`.
@@ -39,6 +51,17 @@ extension RequestHandler {
             }
             let handler = self
             return .panelActed(try await panels.act(params) { command, target in try await handler.performPanelVerb(command, in: target) })
+        case .panelList(let params):
+            guard let panels else {
+                guard await store.session(params.sessionID) != nil else {
+                    return .failure(ProtocolError(code: .notFound, message: "No such session \(params.sessionID)"))
+                }
+                return .panels([])
+            }
+            return .panels(try await panels.list(params.sessionID))
+        case .panelCheck(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            return .panelChecked(try await panels.check(params))
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a panel request"))
         }

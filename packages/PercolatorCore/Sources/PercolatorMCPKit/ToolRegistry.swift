@@ -30,6 +30,14 @@ public protocol ToolContext: Sendable {
     /// `preview.open` (#478, ADR 0004): the session's preview tab on `path` (the daemon checks its read scope; this call
     /// touches the path), new in `region` (nil: side) or the file's existing tab where it is.
     func openPreview(path: String, region: LayoutRegion?) async throws -> PreviewTab
+    /// `panel.list` (#1426): the panels this session can open.
+    func panels() async throws -> [PanelInfo]
+    /// `panel.open`: the session's tab of `name` with `props` (an equal one is reused), new in `region`.
+    func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab
+    /// `panel.check`: one run of `name` without a tab. Never resent (a lost answer may have run the program).
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult
+    /// `panel.view`: the tab's current view.
+    func panelView(_ tab: PanelTabID) async throws -> PanelView
     func renameSession(title: String) async throws
     /// `session.report` (#698) for this session: its outcome. Resent after a lost connection (the same report twice is one report).
     /// An unconfirmed `done` the daemon found work left for (#1120) answers `.unconfirmed` with its message, nothing stored.
@@ -300,11 +308,16 @@ public struct ToolRegistry: Sendable {
         ToolRegistry(ProjectTools.all)
     }
 
+    public static func panel() -> ToolRegistry {
+        ToolRegistry(PanelTools.all)
+    }
+
     /// What `percolator-mcp` serves: the browser tools, the simulator tools, the workspace tools, the disk tools, the
-    /// history tools, the editor tools, then the project tools.
+    /// history tools, the editor tools, the project tools, then the panel tools.
     public static func all() -> ToolRegistry {
         ToolRegistry(
-            BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all + ProjectTools.all)
+            BrowserTools.all + SimulatorTools.all + WorkspaceTools.all + DiskTools.all + HistoryTools.all + EditorTools.all + ProjectTools.all
+                + PanelTools.all)
     }
 
     public func tool(named name: String) -> ToolDefinition? {

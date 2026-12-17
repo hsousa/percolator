@@ -139,6 +139,8 @@ import Testing
         case .panelView: "panel.view"
         case .panelTrust: "panel.trust"
         case .panelRefresh: "panel.refresh"
+        case .panelList: "panel.list"
+        case .panelCheck: "panel.check"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
         case .clientActivity: "client.activity"
@@ -299,6 +301,8 @@ import Testing
         case .panelTab: "panelTab"
         case .panelView: "panelView"
         case .panelActed: "panelActed"
+        case .panels: "panels"
+        case .panelChecked: "panelChecked"
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
@@ -624,6 +628,7 @@ import Testing
         206: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         207: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         208: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        209: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -795,6 +800,7 @@ import Testing
         206: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         207: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         208: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        209: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -912,6 +918,8 @@ import Testing
             .panelView(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .panelTrust(PanelTrustParams(sessionID: session.id, panel: "p", hash: "h")),
             .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
+            .panelList(PanelListParams(sessionID: session.id)),
+            .panelCheck(PanelCheckParams(sessionID: session.id, panel: "p")),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
@@ -1078,6 +1086,8 @@ import Testing
             .panelTab(PanelTab(id: PanelTabID(host: session.id.host, local: "pn"), panel: "p")),
             .panelView(PanelView(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .panelActed(PanelActed(effect: .show(session.id))),
+            .panels([PanelInfo(name: "p", source: .host, folder: "/p")]),
+            .panelChecked(PanelCheckResult()),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
@@ -1385,6 +1395,7 @@ import Testing
         206: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         207: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         208: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        209: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1619,6 +1630,7 @@ extension WireSurfaceTests {
         206: [64, 96, 96],
         207: [64, 96, 96],
         208: [64, 96, 96],
+        209: [64, 96, 96],
     ]
 }
 
@@ -1802,5 +1814,6 @@ extension WireSurfaceTests {
         206: ["mac", "ios", "cli", "test", "tool"],
         207: ["mac", "ios", "cli", "test", "tool"],
         208: ["mac", "ios", "cli", "test", "tool"],
+        209: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

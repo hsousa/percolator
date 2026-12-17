@@ -34,7 +34,7 @@ extension RequestHandler {
 
     /// Whether the scope's agent runs in a mode that never edits (its resolved mode, project and global layers included).
     /// An agent no longer in the session reads only.
-    private func agentOnlyReads(_ scope: ToolScope) async -> Bool {
+    func agentOnlyReads(_ scope: ToolScope) async -> Bool {
         guard let session = await store.session(scope.sessionID),
               let agent = session.agents.first(where: { $0.id == scope.agentID }),
               let project = await store.project(session.projectID) else { return true }

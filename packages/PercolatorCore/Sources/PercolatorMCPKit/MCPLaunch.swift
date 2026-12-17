@@ -57,6 +57,12 @@ struct UnavailableContext: ToolContext {
     func archiveSession(_ id: String) async throws -> ArchivedSession { throw ToolError(message) }
     func compactSession(focus: String?, minTokens: Int?, next: String?) async throws -> AgentCompactResult { throw ToolError(message) }
     func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
+    func panels() async throws -> [PanelInfo] { throw ToolError(message) }
+    func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab { throw ToolError(message) }
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+        throw ToolError(message)
+    }
+    func panelView(_ tab: PanelTabID) async throws -> PanelView { throw ToolError(message) }
     func projectSettings(changes: [ProjectSettingKey: SettingChange], shared: Bool) async throws -> Project { throw ToolError(message) }
     func diskPrune(dryRun: Bool) async throws -> DiskReclaimResult { throw ToolError(message) }
     func searchHistory(_ params: HistorySearchParams) async throws -> HistorySearchResults { throw ToolError(message) }

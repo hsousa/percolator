@@ -24,8 +24,8 @@ import PercolatorProtocol
     @Test func theRegistryServesTheWorkspaceToolsBeforeTheDiskTools() async throws {
         #expect(ToolRegistry.workspace().tools.map(\.name) == Self.workspaceToolNames)
         let served = MCPLaunch.registry.tools.map(\.name)
-        #expect(Array(served.suffix(22)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames + HistoryToolsTests.historyToolNames
-            + EditorToolsTests.editorToolNames + ProjectToolsTests.projectToolNames)
+        #expect(Array(served.suffix(26)) == Self.workspaceToolNames + DiskToolsTests.diskToolNames + HistoryToolsTests.historyToolNames
+            + EditorToolsTests.editorToolNames + ProjectToolsTests.projectToolNames + PanelToolsTests.panelToolNames)
         let harness = MCPHarness(registry: .workspace(), context: FakeToolContext())
         let tools = try #require(await harness.call(id: 1, method: "tools/list")?["result"]?["tools"]?.arrayValue)
         for tool in tools {
@@ -97,9 +97,9 @@ import PercolatorProtocol
         #expect(await context.workspaceCalls == [.closeTab(.preview(preview), [.closeTab(.preview(preview)), .setCollapsed(.side, true), .setFraction(.side, 0.5)])])
     }
 
-    /// #1416: a panel tab is listed by its sanitized name and parses back from its reference; closing or moving it is the
-    /// person's (refused here, as the daemon's `toolMayApply` would), so nothing is sent.
-    @Test func aPanelIsListedByItsNameAndStaysThePersons() async throws {
+    /// #1416: a panel tab is listed by its sanitized name and parses back from its reference; #1426: the agent may move and
+    /// close it like a preview (the daemon's `toolMayApply` admits a panel tab the session holds).
+    @Test func aPanelIsListedByItsNameAndMovesAndClosesLikeAPreview() async throws {
         let context = FakeToolContext()
         let panel = PanelTabID(host: Self.host, local: "pn1")
         var session = try await context.session()
@@ -109,12 +109,11 @@ import PercolatorProtocol
         let text = await run(context, "workspace_layout").text ?? ""
         #expect(text.contains(#"panel:pn1 - panel "pr\"queue\" x""#), "\(text)")
         #expect(try WorkspaceTab.parse("panel:pn1", in: try await context.session()) == .panel(panel))
-        let closed = await run(context, "workspace_close", #"{"tab": "panel:pn1"}"#)
-        #expect(closed.isError == true)
-        #expect(closed.text?.contains("panel tabs are the person's") == true, "\(closed.text ?? "")")
         let moved = await run(context, "workspace_move", #"{"tab": "panel:pn1", "region": "side"}"#)
-        #expect(moved.isError == true)
-        #expect(await context.workspaceCalls.isEmpty)
+        #expect(moved.isError != true, "\(moved.text ?? "")")
+        let closed = await run(context, "workspace_close", #"{"tab": "panel:pn1"}"#)
+        #expect(closed.isError != true, "\(closed.text ?? "")")
+        #expect(await context.workspaceCalls.count == 2)
     }
 
     // MARK: workspace_open

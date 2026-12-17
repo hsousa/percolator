@@ -64,6 +64,15 @@ import Testing
         #expect(TurnFooterText.text(for: blank) == "Failed")
     }
 
+    /// Claude can flag a finished turn `is_error` with the agent's whole reply as `result`: not a failure reason.
+    @Test func aLongOrMultilineResultIsNotShownAsTheFailure() {
+        let reply = "## Done\n\nThe transcript and the diff tab now share one place."
+        let multiline = TurnResult(isError: true, subtype: "success", text: reply, durationMs: nil, costUSD: nil)
+        #expect(TurnFooterText.text(for: multiline) == "Failed")
+        let long = TurnResult(isError: true, subtype: "success", text: String(repeating: "a", count: 201), durationMs: nil, costUSD: nil)
+        #expect(TurnFooterText.text(for: long) == "Failed")
+    }
+
     /// #1079: a turn that hit a limit since cleared is a neutral past-tense note, never the error tone or its raw text.
     @Test func aTurnThatHitAClearedLimitSaysLimitReset() {
         let limited = Self.limited("Claude AI usage limit reached|1793000000")

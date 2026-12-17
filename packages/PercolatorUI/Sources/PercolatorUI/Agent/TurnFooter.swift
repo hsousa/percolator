@@ -40,8 +40,7 @@ enum TurnFooterText {
         if result.isError {
             return isInterrupt(result)
                 ? String(localized: "Interrupted", bundle: #bundle)
-                : (result.text.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-                    ?? String(localized: "Failed", bundle: #bundle))
+                : (failureMessage(result.text) ?? String(localized: "Failed", bundle: #bundle))
         }
         var parts: [String] = []
         if let ms = result.durationMs {
@@ -50,6 +49,16 @@ enum TurnFooterText {
         if let at { parts.append(clock(at, now: now, locale: locale, timeZone: timeZone)) }
         if showsCost, let cost = result.costUSD { parts.append(String(format: "$%.2f", cost)) }
         return parts.isEmpty ? String(localized: "Done", bundle: #bundle) : parts.joined(separator: " · ")
+    }
+
+    /// A failure's one-line reason may be this long. Claude can flag a turn `is_error` while `result` holds the agent's whole
+    /// final message: that is never a reason, so the footer says "Failed" instead of painting it red.
+    static let maxFailureMessageLength = 200
+
+    private static func failureMessage(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
+              trimmed.count <= maxFailureMessageLength, !trimmed.contains(where: \.isNewline) else { return nil }
+        return text
     }
 
     /// `45s`, `4m 12s`, `1h 2m`.

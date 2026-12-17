@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PercolatorProtocol
 
 /// Translates Claude Code's stream-json output (and its transcript JSONL) into `AgentEvent`s, and builds
@@ -194,6 +195,7 @@ struct ClaudeAdapter {
             durationMs: json["duration_ms"]?.intValue,
             costUSD: json["total_cost_usd"]?.doubleValue
         )
+        if result.isError, result.subtype == "success" { Self.logFlaggedSuccess(json) }
         let window = contextWindow(json["modelUsage"]).map { [ProviderOutput.contextWindow($0.window, model: $0.model)] } ?? []
         // A turn a background task's notification woke the idle agent for (#484), said right before its end.
         var woken: [ProviderOutput] = json["origin"]?["kind"]?.stringValue == Self.taskNotificationOrigin ? [.taskNotificationTurn] : []
@@ -211,6 +213,27 @@ struct ClaudeAdapter {
         }
         if result.isError, refused { result.hitLimit = true }
         return window + woken + [.event(.turnCompleted(result))]
+    }
+
+    private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "claude-result")
+
+    /// Claude can end a turn `is_error` with `subtype` "success" and the agent's own reply as `result` (seen in one session,
+    /// every turn; cause unknown). Logs the line's shape, never its text, so the next occurrence shows what Claude sent:
+    /// every key with its scalar value, `result` as its length, objects and arrays as their size.
+    private static func logFlaggedSuccess(_ json: JSONValue) {
+        guard let object = json.objectValue else { return }
+        let fields = object.keys.sorted().map { key -> String in
+            let value = object[key] ?? .null
+            if key == "result" { return "result=\(value.stringValue?.count ?? 0) chars" }
+            if let string = value.stringValue { return "\(key)=\(string.prefix(60))" }
+            if let bool = value.boolValue { return "\(key)=\(bool)" }
+            if let int = value.intValue { return "\(key)=\(int)" }
+            if let double = value.doubleValue { return "\(key)=\(double)" }
+            if let array = value.arrayValue { return "\(key)=[\(array.count)]" }
+            if let nested = value.objectValue { return "\(key)={\(nested.keys.sorted().joined(separator: ","))}" }
+            return "\(key)=null"
+        }
+        logger.log("result flagged is_error with subtype success: \(fields.joined(separator: " "), privacy: .public)")
     }
 
     /// Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.

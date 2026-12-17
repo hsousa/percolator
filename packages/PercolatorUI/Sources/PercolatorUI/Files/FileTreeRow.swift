@@ -5,15 +5,17 @@ import SwiftUI
 /// deleted in the diff; a folder that couldn't be listed says so with Retry.
 public struct FileTreeRow: View {
     /// Points each depth level indents.
-    static let indent: CGFloat = 14
+    static let indent: CGFloat = TreeRowGeometry.files().indent
     /// The disclosure chevron's column (an empty one for leaves, so names line up).
-    static let disclosureWidth: CGFloat = 12
+    static let disclosureWidth: CGFloat = TreeRowGeometry.files().disclosureWidth
 
     let row: FileTreeModel.Row
     let onToggle: () -> Void
     let onRetry: () -> Void
     /// `.increased` on a selected row in a focused list (accent fill): the coloured mark switches to the text colour.
     @Environment(\.backgroundProminence) private var prominence
+    /// The icon's square slot; scales with Dynamic Type on iOS.
+    @ScaledMetric(relativeTo: .body) private var slot = BaseTokens.markSlot
 
     public init(row: FileTreeModel.Row, onToggle: @escaping () -> Void, onRetry: @escaping () -> Void) {
         self.row = row
@@ -33,6 +35,7 @@ public struct FileTreeRow: View {
 
     public var body: some View {
         let toggles = FilePresentation.isToggleable(row)
+        let geometry = TreeRowGeometry.files(slot: slot)
         VStack(alignment: .leading, spacing: Spacing.xs) {
             HStack(spacing: Spacing.s) {
                 if row.kind == .dir {
@@ -53,6 +56,7 @@ public struct FileTreeRow: View {
                 }
                 Image(systemName: FilePresentation.symbol(for: row))
                     .foregroundStyle(style(FilePresentation.iconTone(for: row)))
+                    .treeIconSlot(geometry)
                     .accessibilityHidden(true)
                 Text(verbatim: row.name)
                     .lineLimit(1)
@@ -77,7 +81,7 @@ public struct FileTreeRow: View {
             }
             // A folder's whole line toggles it (the host makes folder rows unselectable). Not the failure line below (its
             // Retry would toggle too). Indented here so the indent is part of the line.
-            .padding(.leading, indentation)
+            .padding(.leading, geometry.leading(depth: row.depth))
             .contentShape(.rect)
             .simultaneousGesture(TapGesture().onEnded(onToggle), isEnabled: toggles)
             if let failure = row.failure {
@@ -87,13 +91,11 @@ public struct FileTreeRow: View {
                         .controlSize(.small)
                         .accessibilityIdentifier("files-retry-\(row.path)")
                 }
-                .padding(.leading, indentation + Self.disclosureWidth + Spacing.s)
+                .padding(.leading, geometry.nameInset(depth: row.depth))
             }
         }
         .opacity(row.ignored ? 0.7 : 1)
     }
-
-    private var indentation: CGFloat { CGFloat(row.depth) * Self.indent }
 
     private var toggleLabel: Text {
         Text(row.isExpanded ? "Collapse \(row.name)" : "Expand \(row.name)", bundle: .module)
@@ -102,12 +104,13 @@ public struct FileTreeRow: View {
     /// The last row of a folder listed only in part (`Row.isTruncationNote`): says so, lined up with its entries' names.
     struct TruncationNote: View {
         let row: FileTreeModel.Row
+        @ScaledMetric(relativeTo: .body) private var slot = BaseTokens.markSlot
 
         var body: some View {
             Text(verbatim: FilePresentation.listingTruncatedText())
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.leading, CGFloat(row.depth) * FileTreeRow.indent + FileTreeRow.disclosureWidth + Spacing.s)
+                .padding(.leading, TreeRowGeometry.files(slot: slot).nameInset(depth: row.depth))
                 .accessibilityIdentifier(FilePresentation.truncationNoteID(row))
         }
     }

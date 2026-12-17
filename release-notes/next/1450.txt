@@ -1,0 +1,1 @@
+FIXED: Icons in the Files tree and the Diff tab's file list now sit in one fixed slot, so names at the same depth line up whatever their icon. (#1450)

@@ -97,6 +97,17 @@ final class FilesTabUITests: PercolatorUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [pasted], timeout: 5), .completed, "Copy Path didn't copy Sources/main.swift")
     }
 
+    /// #1450: a folder's and a file's row at one depth start their names at the same x (icons sit in one slot).
+    func testFolderAndFileNamesAtOneDepthStartAtTheSameX() async throws {
+        _ = try await seedWorkspace()
+        openFiles()
+        let folder = element("files-row-Sources")
+        let file = element("files-row-README.md")
+        XCTAssertTrue(folder.waitForExistence(timeout: 10))
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        XCTAssertEqual(folder.frame.minX, file.frame.minX, accuracy: 0.5, "a folder's and a file's name start at different x")
+    }
+
     /// Waits for the preview's path to satisfy `format` (an NSPredicate over `value`).
     private func waitForPreviewPath(_ format: String, _ path: String, _ message: String) {
         let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, path), object: element("files-preview-path"))

@@ -18,6 +18,8 @@ struct DiffNavigatorView: View {
     let onFocusRestored: (() -> Void)?
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The icon's square slot; scales with Dynamic Type on iOS.
+    @ScaledMetric(relativeTo: .body) private var slot = BaseTokens.markSlot
 
     var body: some View {
         let rows = tree.rows(collapsed: collapsedFolders)
@@ -47,6 +49,7 @@ struct DiffNavigatorView: View {
 
     @ViewBuilder
     private func rowView(_ row: DiffTree.Row) -> some View {
+        let geometry = TreeRowGeometry.diff(slot: slot)
         switch row.kind {
         case .folder(let path):
             Button {
@@ -54,13 +57,13 @@ struct DiffNavigatorView: View {
                     if collapsedFolders.contains(path) { collapsedFolders.remove(path) } else { collapsedFolders.insert(path) }
                 }
             } label: {
-                HStack(spacing: Spacing.xs) {
+                HStack(spacing: geometry.gap) {
                     Image(systemName: "chevron.right")
                         .font(.caption2.weight(.semibold))
                         .rotationEffect(.degrees(row.isCollapsed ? 0 : 90))
                         .foregroundStyle(.secondary)
-                        .frame(width: 10)
-                    Image(systemName: "folder").foregroundStyle(.secondary)
+                        .frame(width: geometry.disclosureWidth)
+                    Image(systemName: "folder").foregroundStyle(.secondary).treeIconSlot(geometry)
                     Text(verbatim: row.name).lineLimit(1)
                     Spacer(minLength: Spacing.s)
                     counts(additions: row.additions, deletions: row.deletions)
@@ -68,14 +71,17 @@ struct DiffNavigatorView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, indent(row.depth))
+            .padding(.leading, geometry.leading(depth: row.depth))
             .accessibilityIdentifier("diff-nav-folder-\(path)")
         case .file(let file):
             let viewed = isViewed(file)
             Button { onPick(file.path) } label: {
-                HStack(spacing: Spacing.xs) {
+                HStack(spacing: geometry.gap) {
+                    // The folder rows' disclosure column, empty, so file names line up with folder names.
+                    Color.clear.frame(width: geometry.disclosureWidth, height: 1)
                     Image(systemName: DiffPresentation.symbol(for: file.status))
                         .foregroundStyle(.secondary)
+                        .treeIconSlot(geometry)
                         .accessibilityHidden(true)
                     Text(verbatim: row.name).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: Spacing.s)
@@ -92,7 +98,7 @@ struct DiffNavigatorView: View {
                     }
                 }
                 .opacity(viewed ? 0.55 : 1)
-                .padding(.leading, indent(row.depth) + 14)
+                .padding(.leading, geometry.leading(depth: row.depth))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -110,8 +116,6 @@ struct DiffNavigatorView: View {
         if onScreen { words.append(String(localized: "On screen", bundle: #bundle)) }
         return Text(verbatim: words.joined(separator: ", "))
     }
-
-    private func indent(_ depth: Int) -> CGFloat { CGFloat(depth) * 12 }
 
     private func counts(additions: Int, deletions: Int) -> some View {
         HStack(spacing: Spacing.xs) {

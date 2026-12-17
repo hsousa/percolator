@@ -229,8 +229,11 @@ struct ComposerToolbar: View {
         return UsagePopover(
             model: model,
             context: actions.map { actions in
-                UsagePopover.ContextCommands(
-                    menu: actions.menu(header: model.gaugeHeader),
+                // No New Chat button here (a provider without slash commands, i.e. Codex): the palette has it.
+                var menu = actions.menu(header: model.gaugeHeader)
+                if !actions.providerListsCommands { menu.clear = nil }
+                return UsagePopover.ContextCommands(
+                    menu: menu,
                     compact: {
                         state.showsUsage = false
                         actions.compact()

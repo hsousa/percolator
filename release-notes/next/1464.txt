@@ -1,0 +1,1 @@
+FIXED: The usage popover no longer shows a disabled New Chat button on Codex. (#1464)

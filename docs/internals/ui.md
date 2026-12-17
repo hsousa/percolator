@@ -149,7 +149,7 @@ How-it-works and id lists for shared UI. Invariants: `packages/PercolatorUI/AGEN
 
 ## Context commands (#935)
 
-- Click on the context gauge = `UsagePopover` directly (one popover: context, then plan limits). Its context section has Compact (sends `/compact` as a prompt) and Clear (composer's `onClear` = `agent.clear`; "New Chat" for a provider that reports no slash commands, i.e. Codex), ids `status-context-compact`/`-clear`; each closes the popover. Rules pure in `ContextMenuModel`: with a non-empty provider command list an item shows only if the list has it (empty list = not reported yet: shown).
+- Click on the context gauge = `UsagePopover` directly (one popover: context, then plan limits). Its context section has Compact (sends `/compact` as a prompt) and Clear (composer's `onClear` = `agent.clear`; none for a provider that reports no slash commands, i.e. Codex: the palette has its "New Chat"), ids `status-context-compact`/`-clear`; each closes the popover. Rules pure in `ContextMenuModel`: with a non-empty provider command list an item shows only if the list has it (empty list = not reported yet: shown).
 - Mid-turn: `agent.clear` refuses `turnActive` on every provider and never interrupts, so Clear is disabled while a turn runs. Compact stays enabled: the daemon's prompt queue runs it after the turn (a queued row). Both disabled under any `ComposerDisabledReason`.
 - Clear confirms (dialog inside the popover), Compact doesn't. A refused or failed command shows `ActionToast` (`AgentSurfaceState.toast`, 8 s), never the composer's notice, so Retry never resends the typed text.
 

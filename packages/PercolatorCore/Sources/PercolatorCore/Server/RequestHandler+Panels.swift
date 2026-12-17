@@ -4,8 +4,8 @@ import PercolatorProtocol
 extension RequestHandler {
     /// Panel tabs (#1416, ADR 0050). `panel.act`, `panel.trust` and `panel.refresh` are person only: tools are denied by `allows`'s default,
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
-    /// (#1417, `PanelService`) runs a tab on its first view and on each state change; an act is `unsupported` until the
-    /// verbs and callbacks arrive (#1424).
+    /// (#1417, `PanelService`) runs a tab on its first view and on each state change; a click (`panel.act`, #1424) runs what
+    /// the tab's tree carries through `PanelService.act` and `performPanelVerb`.
     func handlePanel(_ request: Request) async throws -> Response {
         switch request {
         case .panelOpen(let params):
@@ -33,8 +33,12 @@ extension RequestHandler {
             await panels?.rerun(target, trigger: .reload)
             return .accepted
         case .panelAct(let params):
-            _ = try await store.panelTab(params.tabID, in: params.sessionID)
-            return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panel actions yet"))
+            guard let panels else {
+                _ = try await store.panelTab(params.tabID, in: params.sessionID)
+                return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels"))
+            }
+            let handler = self
+            return .panelActed(try await panels.act(params) { command, target in try await handler.performPanelVerb(command, in: target) })
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a panel request"))
         }

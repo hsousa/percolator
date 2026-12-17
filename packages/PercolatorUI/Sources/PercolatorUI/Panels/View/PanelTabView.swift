@@ -11,6 +11,7 @@ public struct PanelTabView: View {
     let onRemove: (() -> Void)?
     let chrome: PanelChrome
     @State private var runner: PanelActionRunner
+    @Environment(\.panelHostActions) private var hostActions
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -43,6 +44,10 @@ public struct PanelTabView: View {
 
     public var body: some View {
         content
+            .modifier(PanelProjectPickDialog(model: model, addProject: hostActions?.addProject))
+            .onAppear { runner.claim(hostActions) }
+            .onDisappear { runner.release() }
+            .modifier(PanelWindowActivation(runner: runner))
             // In a background: the search coming or going (a new tree, a size class) never rebuilds the content.
             .background { Color.clear.modifier(PanelNavigationSearch(search: compactSearch, model: model)) }
             .modifier(PanelPaneBarChrome(enabled: chrome == .navigationBar, tree: shownTree, compact: isCompact, runner: runner))
@@ -62,7 +67,7 @@ public struct PanelTabView: View {
                 titleVisibility: .visible,
                 presenting: runner.pending
             ) { pending in
-                Button(pending.confirm.button ?? pending.action.title, role: pending.action.style == .destructive ? .destructive : nil) {
+                Button(pending.confirm.button ?? pending.action.title, role: pending.confirm.isDestructive(for: pending.action) ? .destructive : nil) {
                     runner.confirm(pending)
                 }
                 Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) { runner.pending = nil }
@@ -261,5 +266,52 @@ struct PanelProblemView: View {
         .frame(maxWidth: ContentWidth.statePanel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(problem == .notFound ? "panel-not-found" : "panel-needs-newer")
+    }
+}
+
+/// A `session.create` whose remote matched several projects of the host, or none (#1424): the person picks one (the
+/// matches, else every project), or for none adds one (#1411's Add Project) and clicks again. Cancel drops the click.
+struct PanelProjectPickDialog: ViewModifier {
+    let model: PanelTabModel
+    let addProject: (@MainActor @Sendable () -> Void)?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            model.projectPick.map(PanelPickText.title) ?? "",
+            isPresented: Binding(get: { model.projectPick != nil }, set: { if !$0 { model.cancelPick() } }),
+            titleVisibility: .visible,
+            presenting: model.projectPick
+        ) { pick in
+            ForEach(model.choices(for: pick)) { project in
+                Button(project.name) { model.pick(pick, project: project.id) }
+            }
+            if pick.projects.isEmpty, let addProject {
+                Button(String(localized: "Add Project…", bundle: #bundle)) {
+                    model.cancelPick()
+                    addProject()
+                }
+            }
+            Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) { model.cancelPick() }
+        } message: { pick in
+            if let message = PanelPickText.message(pick, canAdd: addProject != nil) { Text(message) }
+        }
+    }
+}
+
+/// A window showing the tab becoming active claims its clicks' effects (copy, show): the person clicks in the window
+/// they're in. Mac: the window appearing active; iOS: the scene becoming active.
+struct PanelWindowActivation: ViewModifier {
+    let runner: PanelActionRunner
+    #if os(macOS)
+    @Environment(\.appearsActive) private var active
+    #else
+    @Environment(\.scenePhase) private var phase
+    private var active: Bool { phase == .active }
+    #endif
+
+    func body(content: Content) -> some View {
+        content.onChange(of: active) { _, now in
+            if now { runner.activated() }
+        }
     }
 }

@@ -1,0 +1,53 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// What a panel click does on the clicking device only (#1424): copy to its pasteboard, show a session in its window,
+/// and Add Project for a project pick that matched none (#1411's flow on the panel's host). Set by the app on the view
+/// hosting a panel tab (`\.panelHostActions`); without it copy and show are dropped and Add Project isn't offered.
+public struct PanelHostActions: Sendable {
+    public var pasteboard: MessagePasteboard
+    public var show: @MainActor @Sendable (SessionID) -> Void
+    public var addProject: (@MainActor @Sendable () -> Void)?
+
+    public init(
+        pasteboard: MessagePasteboard = .system, show: @escaping @MainActor @Sendable (SessionID) -> Void,
+        addProject: (@MainActor @Sendable () -> Void)? = nil
+    ) {
+        self.pasteboard = pasteboard
+        self.show = show
+        self.addProject = addProject
+    }
+}
+
+extension EnvironmentValues {
+    @Entry public var panelHostActions: PanelHostActions?
+}
+
+/// `PanelEffects` over a window's `PanelHostActions`.
+@MainActor
+final class PanelHostEffects: PanelEffects {
+    let actions: PanelHostActions
+
+    init(_ actions: PanelHostActions) { self.actions = actions }
+
+    func copy(_ text: String) { actions.pasteboard.setString(text) }
+    func show(session: SessionID) { actions.show(session) }
+}
+
+/// The project pick's words (#1424): which remote, and what to do when none of the host's projects holds it.
+enum PanelPickText {
+    static func title(_ pick: PanelProjectPick) -> String {
+        let name = RemoteKey(parsing: pick.remote)?.path ?? pick.remote
+        return pick.projects.isEmpty
+            ? String(localized: "No project holds \(name)", bundle: #bundle)
+            : String(localized: "Open \(name) in…", bundle: #bundle)
+    }
+
+    static func message(_ pick: PanelProjectPick, canAdd: Bool) -> String? {
+        guard pick.projects.isEmpty else { return nil }
+        return canAdd
+            ? String(localized: "Add it as a project, then click again, or pick a project to use.", bundle: #bundle)
+            : String(localized: "Pick a project to use.", bundle: #bundle)
+    }
+}

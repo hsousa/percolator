@@ -165,10 +165,12 @@ struct PanelTileView: View {
         .accessibilityHidden(true)
     }
 
-    /// A running action or move: a small progress view (spec "Busy").
+    /// A running action or move: a small progress view (spec "Busy"); else a failed one's mark (#1424).
     @ViewBuilder private var busy: some View {
         if model.isMoving(card: tile.id) || (tile.actions ?? []).indices.contains(where: { model.isBusy(PanelIDs.action(tile.id, $0)) }) {
             ProgressView().controlSize(.mini)
+        } else if let failure = PanelActMarks.failure(of: tile.id, actions: tile.actions?.count ?? 0, in: model) {
+            PanelActFailureMark().imageScale(.small).help(PanelText.actFailed(tile.title, failure))
         }
     }
 

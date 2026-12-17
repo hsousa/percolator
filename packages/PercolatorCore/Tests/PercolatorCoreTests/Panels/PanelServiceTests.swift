@@ -26,8 +26,8 @@ import PercolatorProtocol
                 store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels),
                 runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching)
             let handler = RequestHandler(
-                manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, hostID: ManagerFixture.host, gate: .test,
-                panels: panels)
+                manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),
+                hostID: ManagerFixture.host, gate: .test, panels: panels)
             return Rig(f: f, handler: handler, panels: panels, watching: watching, session: session, data: data)
         }
 

@@ -5,7 +5,8 @@ import PercolatorUI
 import SwiftUI
 
 /// A panel tab (#1419, ADR 0050): holds the tab's shared `PanelTabModel` (`HostScope.panelTabs`) while on screen and
-/// draws `PanelTabView`. Remove closes the tab through the workspace's close (`layout.apply`).
+/// draws `PanelTabView`. Remove closes the tab through the workspace's close (`layout.apply`); a click's own effects
+/// (#1424) act on this window (`hostActions`).
 struct PanelTabSurface: View {
     let tabID: PanelTabID
     let session: Session
@@ -22,10 +23,18 @@ struct PanelTabSurface: View {
                 PanelTabView(model: model, onRemove: { [scene, host, session, tabID] in
                     Task { await WorkspaceActions(store: host.store, scene: scene).close(.panel(tabID), in: session) }
                 })
+                .environment(\.panelHostActions, hostActions)
             }
         }
         .onAppear { acquire() }
         .onDisappear { release() }
+    }
+
+    /// A click's copy goes to this Mac's pasteboard, its session opens in this window, Add Project on the panel's host.
+    private var hostActions: PanelHostActions {
+        PanelHostActions(
+            show: { [weak scene, ref = host.ref] id in scene?.show(HostSession(host: ref, session: id)) },
+            addProject: { [weak scene] in scene?.requestAddProject() })
     }
 
     private func acquire() {

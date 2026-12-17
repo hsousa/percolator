@@ -28,17 +28,18 @@ public enum PanelBodyState: Equatable, Sendable {
     }
 }
 
-/// Accessibility ids of panel views (spec "Ids"): from node ids, never titles; actions by position.
+/// Accessibility ids of panel views (spec "Ids"): from node ids, never titles; actions by position. A click goes with its
+/// control's id, the key of its progress and failure in `PanelView.acts` (#1424): checks, cards and forms share the model's.
 public enum PanelIDs {
     public static func toolbar(_ id: String) -> String { "panel-toolbar-\(id)" }
     public static func toolbarButton(_ index: Int) -> String { "panel-toolbar-button-\(index)" }
     public static func header(_ index: Int) -> String { "panel-header-\(index)" }
     public static func section(_ id: String) -> String { "panel-section-\(id)" }
     public static func row(_ id: String) -> String { "panel-row-\(id)" }
-    public static func check(_ rowID: String) -> String { "panel-check-\(rowID)" }
+    public static func check(_ rowID: String) -> String { PanelTabModel.checkKey(rowID) }
     public static func tile(_ id: String) -> String { "panel-tile-\(id)" }
     public static func column(_ id: String) -> String { "panel-column-\(id)" }
-    public static func card(_ id: String) -> String { "panel-card-\(id)" }
+    public static func card(_ id: String) -> String { PanelTabModel.cardKey(id) }
     /// A paged board's column picker (touch, compact width; #1423).
     public static let boardPicker = "panel-board-picker"
     public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
@@ -56,7 +57,7 @@ public enum PanelIDs {
     public static let banner = "panel-run-error"
     public static let approve = "panel-approve"
     public static let remove = "panel-remove"
-    public static func form(_ id: String) -> String { "panel-form-\(id)" }
+    public static func form(_ id: String) -> String { PanelTabModel.formKey(id) }
     public static func field(_ id: String) -> String { "panel-field-\(id)" }
     public static let submit = "panel-submit"
     public static let cancel = "panel-cancel"
@@ -71,6 +72,11 @@ public enum PanelIDs {
 
 /// Words of panel rows and accessories: what is drawn and read aloud.
 public enum PanelText {
+    /// A failed click's words (#1424): help and accessibility value of the control that shows its mark.
+    public static func actFailed(_ title: String, _ message: String) -> String {
+        String(localized: "\(title) failed: \(message)", bundle: #bundle)
+    }
+
     /// A date accessory's short relative text ("now", "5 m", "2 h", "3 d", "2 w", "4 mo", "1 y"); nil when unparseable.
     public static func shortRelative(_ iso: String, now: Date) -> String? {
         guard let date = PanelDate.parse(iso) else { return nil }
@@ -281,5 +287,14 @@ public enum PanelTabBadge {
     public static func text(_ badge: PanelBadge) -> String {
         guard let count = Int(badge.text), count > 99 else { return badge.text }
         return "99+"
+    }
+}
+
+/// Which failed click a row or tile marks (#1424): its check's, else its card move's, else its first failed action's.
+@MainActor
+public enum PanelActMarks {
+    public static func failure(of id: String, actions: Int, in model: PanelTabModel) -> String? {
+        let keys = [PanelIDs.check(id), PanelIDs.card(id)] + (0..<actions).map { PanelIDs.action(id, $0) }
+        return keys.lazy.compactMap { model.actFailure($0) }.first
     }
 }

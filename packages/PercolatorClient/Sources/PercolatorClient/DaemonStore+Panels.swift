@@ -35,9 +35,16 @@ extension DaemonStore {
         try await sendAccepted(.panelSetState(PanelSetStateParams(sessionID: session, tabID: tab, state: state)), session: session)
     }
 
-    /// `panel.act`: what the person did in the tab. Only ever from the person's own click or tap (ADR 0050).
-    public func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws {
-        try await sendAccepted(.panelAct(PanelActParams(sessionID: session, tabID: tab, input: input)), session: session)
+    /// `panel.act`: what the person did in the tab, answered once the click's work is done (#1424) with what only this
+    /// client can do. `key`: what the click's progress shows on (`PanelView.acts`). Only ever from the person's own click
+    /// or tap (ADR 0050).
+    @discardableResult
+    public func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String? = nil) async throws -> PanelActed {
+        switch try await send(.panelAct(PanelActParams(sessionID: session, tabID: tab, input: input, key: key)), holdingTopicOf: session) {
+        case .panelActed(let acted): return acted
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
     }
 
     /// `panel.trust` (#1417): the person approves the session's project panel `panel` at `hash`, the hash its view's

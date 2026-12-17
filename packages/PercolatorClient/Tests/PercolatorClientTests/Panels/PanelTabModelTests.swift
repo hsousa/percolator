@@ -13,12 +13,14 @@ import PercolatorProtocol
 
     @MainActor @Observable final class FakeSource: PanelTabSource {
         var sessions: [SessionID: Session] = [:]
+        var projects: [Project] = []
         var answer: Result<PanelView, ProtocolError> = .success(PanelView(sessionID: PanelTabModelTests.session, tabID: PanelTabModelTests.tabID))
-        var actResult: Result<Void, ProtocolError> = .success(())
+        var actResult: Result<PanelActed, ProtocolError> = .success(PanelActed())
         /// Held acts: each waits until the test resumes it.
         var holdsActs = false
         var heldActs: [CheckedContinuation<Void, Never>] = []
         var acts: [PanelUserInput] = []
+        var actKeys: [String?] = []
         var states: [[String: JSONValue]] = []
         var stateResult: Result<Void, ProtocolError> = .success(())
         var trusts: [(String, String)] = []
@@ -55,10 +57,11 @@ import PercolatorProtocol
             }
         }
 
-        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws {
+        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
             acts.append(input)
+            actKeys.append(key)
             if holdsActs { await withCheckedContinuation { heldActs.append($0) } }
-            try actResult.get()
+            return try actResult.get()
         }
 
         func resumeActs() {
@@ -269,7 +272,7 @@ import PercolatorProtocol
         await waitUntil { model.checkValue(row) == false }
         #expect(model.actionError == "boom")
 
-        source.actResult = .success(())
+        source.actResult = .success(PanelActed())
         model.flipCheck(row)
         await waitUntil { source.heldActs.count == 1 }
         source.resumeActs()
@@ -294,7 +297,7 @@ import PercolatorProtocol
         model.select(["a"])
         #expect(source.acts.count == 1)
 
-        source.actResult = .success(())
+        source.actResult = .success(PanelActed())
         model.retryDetail(row: "a")
         await waitUntil { source.acts.count == 2 }
         #expect(model.detailLoad(row: "a") == .loading)

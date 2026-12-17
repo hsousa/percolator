@@ -359,6 +359,12 @@ struct ShellView: View {
                     .environment(\.editorGoToLine, { openGoToLine() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.
                     .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
+                    // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.
+                    .environment(\.panelHostActions, PanelHostActions(
+                        show: { id in scene.selectedSession = id },
+                        addProject: { [ref = host.ref] in
+                            if let page = IOSPaletteActions(shell: paletteShell).addProject(on: ref) { openPalette(on: page) }
+                        }))
             }
         } else {
             ContentUnavailableView(

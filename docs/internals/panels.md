@@ -1,7 +1,7 @@
 # Panels
 
 Native panels (ADR 0050): a program prints a view tree; Mac and iOS draw it with these components. This part is the
-design spec renderers implement; the wire types (#1416), runner (#1417), Mac renderer (#1419) and refresh (#1418) add their own parts.
+design spec renderers implement; the wire types (#1416), runner (#1417), Mac renderer (#1419), refresh (#1418) and actions (#1424) add their own parts.
 
 Homes: tint rule `PercolatorUI/Panels/PanelTint.swift`, sizes `PanelGeometry` (`\.panelGeometry`: `.mac`, `.touch`),
 fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Renderers never use a literal size or colour.
@@ -84,6 +84,39 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   follows when that run is over. A project panel waiting for approval, a missing panel or a bad manifest has no timer
   or path watch. Closing the tab, archiving or removing its session, and daemon stop end its timer and path watch.
 
+## Actions (#1424)
+
+- Each click is `panel.act` with its `PanelUserInput` and a `key` (the clicked control's id: `panel-action-<owner>-<n>`,
+  `panel-check-<row>`, `panel-card-<card>`, `panel-form-<form>`). The daemon accepts it only if the tab's last good tree
+  still carries it (enabled action, row, tile, card, submit; a move needs the board's `move`, the card and a droppable
+  column), else `panelActionGone`. Panel output never reaches a verb without a click; `panel.act`, `panel.trust`,
+  `panel.refresh` stay tool-denied.
+- Verbs (`PanelCommand.parse`, strict fields; an unknown verb fails "can't run the panel verb"): `session.create`
+  (`project` id, else `remote` resolved among the panel host's projects only, else the panel's project; `name`,
+  `prompt`, `worktree` (unset: a worktree with `branch`, else the project's default workspace; false with a `branch` is
+  refused), `branch`, `provider`, `autoName` default true for a prompt alone; no settings; an existing branch is reused:
+  its live session is shown, else a worktree checks it out), `session.open` (`session`, else `branch`: its most recently
+  active live session, else a new worktree on it, made when missing), `open.url` (http(s) only; a browser tab under the
+  agent gate: the program chose the URL), `open.file` (`path`, `line`, `column` 1-based, column needs line;
+  a preview tab with that selection), `panel.open` (`panel`, `props` <= 16 KiB, `region`), `copy` (`text`), `refresh`,
+  `callback` (`id` plus any arguments). The daemon runs all but `copy`; `PanelActed.effect` asks the clicking client for
+  `copy`, `show` (a session the click created or opened) and `pickProject`, carried out by the window that was active
+  when the click was sent (`PanelHostActions`).
+- `pickProject`: a `remote` matching several projects (or none) answers a token; the client's pick (`.pick(token,
+  project)`, same key) must be a candidate (any project of the host when none matched; the client offers Add Project
+  first). A token is used once and dies with the tab.
+- Callbacks: the program runs with `{kind: callback, id, args, …}` on stdin (`rows`, `form`+`values`, `row`+`value`; a
+  move `{card, from, to, index}`; a lazy detail `{kind: detail, row}`, a disabled row's too) and prints one tree,
+  optionally with a top-level `then` verb (any of these clicks), run after the tree is stored and never `callback` or
+  `refresh`. The answer comes after the run: the client settles details and checks against a tree that came first. Callbacks of a tab run serially in click
+  order and are never cancelled (closing the tab ends them); an open, state change, reload or refresh asked meanwhile is
+  held and runs after them (one; a refresh never overrides a held trigger).
+- `PanelView.acts` (key -> `running | failed(message)`) is daemon state every client draws: busy marks, and a failed
+  mark (warning symbol, reason as help and accessibility value) on the button, check, tile or form submit. A new tree
+  drops failed entries.
+- Confirmation: `confirm.destructive` (nil = the action's style is `destructive`, `PanelConfirm.isDestructive`) sets the
+  confirming button's role; nothing else asks.
+
 ## Renderer (#1419)
 
 - Wire it needs (205): a run stores the manifest's `title`/`symbol` and the tree's `badge` on `PanelTab` (published only
@@ -154,8 +187,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   icon has a label.
 - Native controls: renderers draw with the platform's own (SwiftUI `List`, `Form`, `Picker`, `.searchable`,
   `.swipeActions`, context menus, `confirmationDialog`); this spec says what goes where, the platform draws it.
-- Action verbs are #1424's; the one this spec relies on beyond ADR 0050: `open.file` takes optional `line` and
-  `column` (1-based) and opens the file there (test failures, review comments).
+- Action verbs and what they do: Actions above.
 - Busy: any action button (toolbar, row, detail, form submit) whose callback runs shows a small progress view in place
   of its symbol and ignores clicks until the run answers; the rest of the panel stays usable.
 - Text never wraps unless noted: one line, tail truncation, the full text in `.help` (Mac) and the accessibility label.
@@ -231,7 +263,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Actions: Mac shows them as icon buttons trailing on hover and on the selected row (`rowActions: .hover`), all of them
   in the context menu; touch: swipe (first action leading the trailing swipe; a destructive one never full-swipes) and
   the context menu. A `confirm` shows a native alert/confirmation dialog with its title, message and button
-  (destructive when the action's style is); otherwise nothing asks.
+  (destructive per `PanelConfirm.isDestructive`); otherwise nothing asks.
 - Detail: a row's `detail` is one of detail, form (a reply, an edit), empty, loading or error. It shows when the row is
   selected (Mac and iPad, `detailSplitMinWidth` and wider: beside the list as a split; narrower Mac: below the list;
   iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry

@@ -20,15 +20,49 @@ public protocol PanelTabSource: AnyObject {
     var linkGeneration: Int { get }
     func supports(method: String) -> Bool
     func session(_ id: SessionID) -> Session?
+    /// The host's projects (a project pick names them).
+    var projects: [Project] { get }
     func panelViews() -> AsyncStream<PanelView>
     func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView
     func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws
-    func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws
+    func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed
     func trustPanel(session: SessionID, panel: String, hash: String) async throws
     func refreshPanel(session: SessionID, tab: PanelTabID) async throws
 }
 
 extension DaemonStore: PanelTabSource {}
+
+/// What only the clicking device does after a click (#1424): set by the view hosting the tab (PercolatorUI's default
+/// copies to the platform pasteboard and selects the session in its scene).
+@MainActor
+public protocol PanelEffects: AnyObject {
+    func copy(_ text: String)
+    func show(session: SessionID)
+}
+
+/// A `session.create` whose remote matched several of the host's projects, or none: the person picks one (or adds one,
+/// #1411); `PanelTabModel.pick(_:project:)` answers it under the same click's key.
+public struct PanelProjectPick: Identifiable, Equatable, Sendable {
+    public let token: String
+    public let remote: String
+    public let projects: [ProjectID]
+    /// The click's key: the pick's progress shows where the click's did.
+    public let key: String?
+    public var id: String { token }
+
+    public init(token: String, remote: String, projects: [ProjectID], key: String?) {
+        self.token = token
+        self.remote = remote
+        self.projects = projects
+        self.key = key
+    }
+
+    /// What the person picks from: the matches in the daemon's order, else (none matched) every project of the host.
+    public func choices(in projects: [Project]) -> [Project] {
+        guard !self.projects.isEmpty else { return projects }
+        return self.projects.compactMap { id in projects.first { $0.id == id } }
+    }
+}
 
 /// One panel tab as this client shows it (#1419, ADR 0050; spec `docs/internals/panels.md`). The view is the daemon's
 /// (a `panel.view` answer on start and on every new link, then `panel.view` events for this tab; an event that arrived
@@ -70,6 +104,11 @@ public final class PanelTabModel {
     public internal(set) var sheet: PanelForm?
     /// The field a submit's answer asked to focus (its first error).
     public internal(set) var fieldFocus: PanelFieldFocus?
+    /// A project choice the daemon asked for (#1424), until picked or cancelled.
+    public internal(set) var projectPick: PanelProjectPick?
+    /// Carries out copy and show; nil drops them (a test, a host without a scene). Set by the window that shows the tab
+    /// (the last one to appear, become active or click); each click keeps the one set when it was sent.
+    @ObservationIgnored public var effects: (any PanelEffects)?
 
     private var collapsed: [String: Bool] = [:]
     private var busy: Set<String> = []
@@ -151,7 +190,14 @@ public final class PanelTabModel {
         return collapsed[section.id] ?? (section.collapsed ?? false)
     }
 
-    public func isBusy(_ id: String) -> Bool { busy.contains(id) }
+    /// A click on `id` is running: sent from here, or any client's as the daemon reports it (`PanelView.acts`).
+    public func isBusy(_ id: String) -> Bool { busy.contains(id) || view?.acts?[id] == .running }
+
+    /// Why the last click on `id` failed (any client's), until a newer tree or another click.
+    public func actFailure(_ id: String) -> String? {
+        guard case .failed(let message)? = view?.acts?[id] else { return nil }
+        return message
+    }
 
     /// The row's check as shown: a flip waiting for its answer, else the tree's.
     public func checkValue(_ row: PanelRow) -> Bool? {
@@ -303,20 +349,29 @@ public final class PanelTabModel {
             guard let self, self.details[id] == .loading else { return }
             if let error {
                 self.details[id] = .failed(Self.message(error))
+            } else if self.treeArrived(since: sentAt) {
+                // The daemon answers after the run: its tree is usually here already.
+                self.details[id] = self.row(id)?.detail == nil && self.row(id) != nil ? .failed(Self.missingDetailMessage) : nil
             } else {
                 self.detailsAnswered[id] = sentAt
             }
         }
     }
 
+    /// A tree newer than the one shown at `sentAt` is here and no run is going.
+    private func treeArrived(since sentAt: Date?) -> Bool {
+        guard let view, !view.running else { return false }
+        return view.updatedAt != sentAt
+    }
+
     /// Runs `action` (a click on it; `id` is its a11y id and busy key) for `rows`; ignored while it runs or disabled.
     /// A button with a `form` opens it in a sheet instead (fresh values, nothing runs).
     public func run(_ action: PanelAction, id: String, rows: [String]?) {
-        guard action.disabled != true, !busy.contains(id) else { return }
+        guard action.disabled != true, !isBusy(id) else { return }
         if let form = action.form { return openSheet(form) }
         guard let verb = action.action else { return }
         busy.insert(id)
-        send(.action(verb, rows: rows)) { [weak self] error in
+        send(.action(verb, rows: rows), key: id) { [weak self] error in
             self?.busy.remove(id)
             if let error { self?.actionError = Self.message(error) }
         }
@@ -327,11 +382,16 @@ public final class PanelTabModel {
         let value = !(checks[row.id] ?? check.value)
         checks[row.id] = value
         checksInFlight.insert(row.id)
-        send(.check(row: row.id, value: value, action: check.action)) { [weak self] error in
-            self?.checksInFlight.remove(row.id)
+        let sentAt = view?.updatedAt
+        send(.check(row: row.id, value: value, action: check.action), key: Self.checkKey(row.id)) { [weak self] error in
+            guard let self else { return }
+            self.checksInFlight.remove(row.id)
             if let error {
-                self?.checks[row.id] = nil
-                self?.actionError = Self.message(error)
+                self.checks[row.id] = nil
+                self.actionError = Self.message(error)
+            } else if self.treeArrived(since: sentAt) {
+                // The tree the flip's run printed came before this answer: it decides.
+                self.checks[row.id] = nil
             }
         }
     }
@@ -384,15 +444,49 @@ public final class PanelTabModel {
         }
     }
 
-    func send(_ input: PanelUserInput, then done: @escaping @MainActor ((any Error)?) -> Void) {
+    /// Answers the shown project pick with the person's choice (the session is created under the same click). Takes the
+    /// pick the dialog presented: its dismissal may clear `projectPick` before the button's action runs.
+    public func pick(_ pick: PanelProjectPick, project: ProjectID) {
+        if projectPick?.token == pick.token { projectPick = nil }
+        send(.pick(token: pick.token, project: project), key: pick.key) { [weak self] error in
+            if let error { self?.actionError = Self.message(error) }
+        }
+    }
+
+    public func cancelPick() { projectPick = nil }
+
+    /// The projects `pick` offers (`PanelProjectPick.choices`).
+    public func choices(for pick: PanelProjectPick) -> [Project] { pick.choices(in: source.projects) }
+
+    /// Sends the click; once answered, carries out what only this client can do (`effect`), then `done`.
+    func send(_ input: PanelUserInput, key clickKey: String? = nil, then done: @escaping @MainActor ((any Error)?) -> Void) {
         actsInFlight += 1
+        // The window that clicked: one claiming the tab meanwhile doesn't take this click's effect.
+        let effects = effects
         Task { [weak self, source, key] in
             var failure: (any Error)?
-            do { try await source.actInPanel(session: key.session, tab: key.tab, input: input) } catch { failure = error }
-            self?.actsInFlight -= 1
+            var acted: PanelActed?
+            do { acted = try await source.actInPanel(session: key.session, tab: key.tab, input: input, key: clickKey) } catch { failure = error }
+            guard let self else { return done(failure) }
+            self.actsInFlight -= 1
+            if let effect = acted?.effect, !self.stopped { self.perform(effect, key: clickKey, effects: effects) }
             done(failure)
         }
     }
+
+    private func perform(_ effect: PanelClientEffect, key: String?, effects: (any PanelEffects)?) {
+        switch effect {
+        case .copy(let text): effects?.copy(text)
+        case .show(let session): effects?.show(session: session)
+        case .pickProject(let token, let remote, let projects):
+            projectPick = PanelProjectPick(token: token, remote: remote, projects: projects, key: key)
+        }
+    }
+
+    /// The keys a check, a card move and a form's submit show their progress under (their accessibility ids).
+    public nonisolated static func checkKey(_ row: String) -> String { "panel-check-\(row)" }
+    public nonisolated static func cardKey(_ card: String) -> String { "panel-card-\(card)" }
+    public nonisolated static func formKey(_ form: String) -> String { "panel-form-\(form)" }
 
     // MARK: Helpers
 

@@ -38,7 +38,7 @@ extension PanelTabModel {
         let id = nextMoveID
         let settlesAtSend = viewSettles
         pendingMoves.append(PendingMove(id: id, move: move, inFlight: true))
-        send(.move(move)) { [weak self] error in
+        send(.move(move), key: Self.cardKey(move.card)) { [weak self] error in
             guard let self, let at = self.pendingMoves.firstIndex(where: { $0.id == id }) else { return }
             if let error {
                 self.pendingMoves.remove(at: at)

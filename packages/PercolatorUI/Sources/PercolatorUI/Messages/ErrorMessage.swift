@@ -63,6 +63,7 @@ public enum ErrorMessage {
         case .childrenWouldLoseWork: String(localized: "Archiving the child sessions would lose their work.", bundle: #bundle)
         case .panelNotFound: String(localized: "That panel isn't defined for this session any more.", bundle: #bundle)
         case .panelUntrusted: String(localized: "That panel needs your approval before it runs.", bundle: #bundle)
+        case .panelActionGone: String(localized: "That panel action isn't there any more.", bundle: #bundle)
         case .reportUnconfirmed: String(localized: "The session still has work left to finish.", bundle: #bundle)
         case .launchFailed: String(localized: "The process could not be started.", bundle: #bundle)
         case .notAGitRepo: String(localized: "This project isn't a git repository.", bundle: #bundle)

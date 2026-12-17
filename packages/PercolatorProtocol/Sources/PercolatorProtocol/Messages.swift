@@ -567,6 +567,9 @@ public struct ProtocolError: Error, Codable, Hashable, Sendable, CustomStringCon
         case panelNotFound
         /// Added in 202 (#1416, ADR 0050): a project panel whose folder the person hasn't approved, or changed since.
         case panelUntrusted
+        /// Added in 207 (#1424): a click's verb (or pick) that the tab's last good tree no longer carries: the panel
+        /// changed under the click, which the person redoes on what it shows now.
+        case panelActionGone
 
         /// Tolerant: a code from a newer peer decodes as `internalError` instead of failing the whole envelope.
         public init(from decoder: any Decoder) throws {

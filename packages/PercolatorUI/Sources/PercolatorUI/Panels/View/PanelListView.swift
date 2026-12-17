@@ -274,15 +274,23 @@ struct PanelRowView: View {
 
     private var showsActions: Bool {
         geometry.rowActions == .hover && row.disabled != true && !(row.actions ?? []).isEmpty
-            && (hovering || selected || (row.actions ?? []).indices.contains { model.isBusy(PanelIDs.action(row.id, $0)) })
+            && (hovering || selected || (row.actions ?? []).indices.contains {
+                model.isBusy(PanelIDs.action(row.id, $0)) || model.actFailure(PanelIDs.action(row.id, $0)) != nil
+            })
     }
 
     private var checkBox: some View {
-        Toggle(isOn: Binding(get: { model.checkValue(row) ?? false }, set: { _ in model.flipCheck(row) })) { EmptyView() }
+        let failure = model.actFailure(PanelIDs.check(row.id)).map { PanelText.actFailed(row.title, $0) }
+        return Toggle(isOn: Binding(get: { model.checkValue(row) ?? false }, set: { _ in model.flipCheck(row) })) { EmptyView() }
             .labelsHidden()
             .checkboxToggleStyle()
             .disabled(row.disabled == true)
+            .overlay(alignment: .bottomTrailing) {
+                if failure != nil { PanelActFailureMark().imageScale(.small).offset(x: Spacing.xs, y: Spacing.xs) }
+            }
+            .help(failure ?? "")
             .accessibilityLabel(row.title)
+            .accessibilityValue(failure ?? "")
             .accessibilityIdentifier(PanelIDs.check(row.id))
     }
 

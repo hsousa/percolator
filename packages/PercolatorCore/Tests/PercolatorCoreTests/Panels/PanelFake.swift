@@ -5,12 +5,22 @@ import PercolatorProtocol
 /// One fake panel program for every panel test (`FakeExecutable`: one script text, one scan). It records what it got
 /// (stdin, `PERCOLATOR_*` environment, working directory, a run count) in `$PANEL_TEST_DIR`, then behaves as files
 /// there say: `stderr` goes to standard error, `hang` makes it sleep until killed, `big` prints 2 MB, `out.json` is
-/// printed, `status` is the exit status.
+/// printed, `status` is the exit status. A `callback` or `detail` run (#1424) appends its stdin to `seen.all`, waits while
+/// `gate` exists, then exits with `callback-status` when there is one, else prints `callback.json` when there is one.
 enum PanelFake {
     static let script = #"""
     #!/bin/sh
     t="$PANEL_TEST_DIR"
     cat > "$t/seen.json"
+    if grep -qE '"kind":"(callback|detail)"' "$t/seen.json"; then
+      cat "$t/seen.json" >> "$t/seen.all"; echo >> "$t/seen.all"
+      echo run >> "$t/callbacks"
+      while [ -f "$t/gate" ]; do sleep 0.02; done
+      [ -f "$t/callback-status" ] && exit "$(cat "$t/callback-status")"
+      [ -f "$t/callback.json" ] && { cat "$t/callback.json"; exit 0; }
+    else
+      cat "$t/seen.json" >> "$t/seen.all"; echo >> "$t/seen.all"
+    fi
     env | grep '^PERCOLATOR_' | sort > "$t/seen.env"
     pwd -P > "$t/seen.cwd"
     echo run >> "$t/runs"
@@ -46,6 +56,18 @@ enum PanelFake {
 
     static func write(_ text: String, _ name: String, in data: URL) throws {
         try Data(text.utf8).write(to: data.appending(path: name))
+    }
+
+    /// The `event` of every run so far, in order.
+    static func events(in data: URL) -> [JSONValue] {
+        let text = (try? String(contentsOf: data.appending(path: "seen.all"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").compactMap { line in
+            (try? JSONDecoder().decode(JSONValue.self, from: Data(line.utf8)))?["event"]
+        }
+    }
+
+    static func callbacks(in data: URL) -> Int {
+        ((try? String(contentsOf: data.appending(path: "callbacks"), encoding: .utf8)) ?? "").split(separator: "\n").count
     }
 
     static func runs(in data: URL) -> Int {

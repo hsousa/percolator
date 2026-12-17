@@ -43,7 +43,7 @@ struct PanelFormView: View {
             if model.editingForm == PanelFormKey(form) { model.editingForm = nil }
         }
         .confirmationDialog(form.submit.confirm?.title ?? "", isPresented: $confirming, titleVisibility: .visible) {
-            Button(form.submit.confirm?.button ?? form.submit.title, role: form.submit.style == .destructive ? .destructive : nil) {
+            Button(form.submit.confirm?.button ?? form.submit.title, role: form.submit.confirm?.isDestructive(for: form.submit) == true ? .destructive : nil) {
                 model.submit(form)
             }
             Button(String(localized: "Cancel", bundle: #bundle), role: .cancel) {}
@@ -181,6 +181,8 @@ struct PanelFormView: View {
                 HStack(spacing: Spacing.xs) {
                     if model.isSubmitting(form) {
                         ProgressView().controlSize(.small)
+                    } else if submitFailure != nil {
+                        PanelActFailureMark()
                     } else if let symbol = form.submit.symbol {
                         Image(systemName: symbol)
                     }
@@ -190,7 +192,8 @@ struct PanelFormView: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(shortcutsLive ? KeyboardShortcut(.return, modifiers: .command) : nil)
             .disabled(!model.canSubmit(form))
-            .help(form.submit.title)
+            .help(submitFailure ?? form.submit.title)
+            .accessibilityValue(submitFailure ?? "")
             .accessibilityIdentifier(PanelIDs.submit)
         }
     }
@@ -198,6 +201,11 @@ struct PanelFormView: View {
     /// ⌘↵ and Esc are window-wide: only a sheet's form, or the form holding focus, takes them (a list's inline add and a
     /// row's detail form can both be on screen).
     private var shortcutsLive: Bool { inSheet || focus != nil }
+
+    /// Another client's failed submit of this form (#1424; this client's own shows its errors in the form).
+    private var submitFailure: String? {
+        model.isSubmitting(form) ? nil : model.actFailure(PanelIDs.form(form.id)).map { PanelText.actFailed(form.submit.title, $0) }
+    }
 
     private func submit() {
         guard model.canSubmit(form) else { return }

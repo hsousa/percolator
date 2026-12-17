@@ -15,8 +15,11 @@ public struct PanelTree: Codable, Hashable, Sendable {
     public var badge: PanelBadge?
     public var toolbar: [PanelToolbarItem]?
     public var body: PanelNode
+    /// A callback run's one verb to run next under the same click (never `callback` or `refresh`); ignored on every other
+    /// run. Malformed reads nil. Added in 207 (#1424).
+    public var then: PanelVerb?
 
-    private enum CodingKeys: String, CodingKey { case panelAPI, badge, toolbar, body }
+    private enum CodingKeys: String, CodingKey { case panelAPI, badge, toolbar, body, then }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -24,6 +27,7 @@ public struct PanelTree: Codable, Hashable, Sendable {
         badge = container.lossy(forKey: .badge)
         toolbar = container.decodeLossyList(PanelToolbarItem.self, forKey: .toolbar)
         body = try container.decode(PanelNode.self, forKey: .body)
+        then = container.lossy(forKey: .then)
     }
 }
 
@@ -173,20 +177,30 @@ public struct PanelConfirm: Codable, Hashable, Sendable {
     public var message: String?
     /// The confirming button's title; nil = the action's.
     public var button: String?
+    /// The confirming button is destructive; nil = when the action's style is `destructive` (`isDestructive(for:)`).
+    /// Added in 207 (#1424).
+    public var destructive: Bool?
 
-    public init(title: String, message: String? = nil, button: String? = nil) {
+    public init(title: String, message: String? = nil, button: String? = nil, destructive: Bool? = nil) {
         self.title = title
         self.message = message
         self.button = button
+        self.destructive = destructive
     }
 
-    private enum CodingKeys: String, CodingKey { case title, message, button }
+    /// THE destructive rule for a confirmation of `action` (Mac and iOS).
+    public func isDestructive(for action: PanelAction) -> Bool {
+        destructive ?? (action.style == .destructive)
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, message, button, destructive }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         title = try container.decode(String.self, forKey: .title)
         message = container.lossy(forKey: .message)
         button = container.lossy(forKey: .button)
+        destructive = container.lossy(forKey: .destructive)
     }
 }
 

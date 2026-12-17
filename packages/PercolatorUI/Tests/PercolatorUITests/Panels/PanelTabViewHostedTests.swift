@@ -21,10 +21,11 @@ import Testing
         var linkGeneration: Int { 0 }
         func supports(method: String) -> Bool { true }
         func session(_ id: SessionID) -> Session? { nil }
+        var projects: [Project] { [] }
         func panelViews() -> AsyncStream<PanelView> { AsyncStream { _ in } }
         func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView { view }
         func setPanelState(session: SessionID, tab: PanelTabID, state: [String: JSONValue]) async throws {}
-        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput) async throws {
+        func actInPanel(session: SessionID, tab: PanelTabID, input: PanelUserInput, key: String?) async throws -> PanelActed {
             throw ProtocolError(code: .unsupported, message: "Not yet")
         }
         func trustPanel(session: SessionID, panel: String, hash: String) async throws {}
@@ -69,6 +70,34 @@ import Testing
                 if let row = sections.flatMap(\.rows).first(where: { $0.check != nil }) { model.flipCheck(row) }
                 model.setValue(.string("q"), for: "q", debounced: false)
             }
+        }
+    }
+
+    /// Every control of every page marked failed (#1424): buttons, checks, tiles, cards and submits draw their mark.
+    @Test func everyGalleryPageDrawsWithEveryClickFailed() async throws {
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            let ids = Self.ids(in: try JSONSerialization.jsonObject(with: page.tree)) + ["empty", "detail", "header"]
+            var acts: [String: PanelActState] = [:]
+            for id in ids {
+                for key in [PanelIDs.check(id), PanelIDs.card(id), PanelIDs.form(id)] + (0..<6).map({ PanelIDs.action(id, $0) }) {
+                    acts[key] = .failed("No network")
+                }
+            }
+            for index in 0..<8 { acts[PanelIDs.toolbarButton(index)] = .failed("No network") }
+            await host(view { $0.tree = tree; $0.acts = acts }, width: 900)
+        }
+    }
+
+    private static func ids(in json: Any) -> [String] {
+        switch json {
+        case let object as [String: Any]:
+            let own = (object["id"] as? String).map { [$0] } ?? []
+            return own + object.values.flatMap { ids(in: $0) }
+        case let array as [Any]:
+            return array.flatMap { ids(in: $0) }
+        default:
+            return []
         }
     }
 

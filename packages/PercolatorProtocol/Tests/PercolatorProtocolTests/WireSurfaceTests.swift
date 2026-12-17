@@ -298,6 +298,7 @@ import Testing
         case .previewTab: "previewTab"
         case .panelTab: "panelTab"
         case .panelView: "panelView"
+        case .panelActed: "panelActed"
         case .accounts: "accounts"
         case .account: "account"
         case .accountLoginURL: "accountLoginURL"
@@ -621,6 +622,7 @@ import Testing
         204: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         205: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         206: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        207: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -790,6 +792,7 @@ import Testing
         204: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         205: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         206: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        207: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1072,6 +1075,7 @@ import Testing
             .previewTab(PreviewTab(id: PreviewTabID(host: session.id.host, local: "p"), path: "a")),
             .panelTab(PanelTab(id: PanelTabID(host: session.id.host, local: "pn"), panel: "p")),
             .panelView(PanelView(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
+            .panelActed(PanelActed(effect: .show(session.id))),
             .accounts([]),
             .account(Account(id: "default", label: "Default", createdAt: Date(timeIntervalSince1970: 0))),
             .accountLoginURL("https://claude.ai/oauth/authorize"),
@@ -1377,6 +1381,7 @@ import Testing
         204: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         205: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         206: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        207: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1609,6 +1614,7 @@ extension WireSurfaceTests {
         204: [64, 96, 96],
         205: [64, 96, 96],
         206: [64, 96, 96],
+        207: [64, 96, 96],
     ]
 }
 
@@ -1790,5 +1796,6 @@ extension WireSurfaceTests {
         204: ["mac", "ios", "cli", "test", "tool"],
         205: ["mac", "ios", "cli", "test", "tool"],
         206: ["mac", "ios", "cli", "test", "tool"],
+        207: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

@@ -9,6 +9,8 @@ import PercolatorProtocol
 /// Background refreshes (#1418: the manifest's `refresh` timer, watched paths, session events) are timed by
 /// `PanelRefreshScheduler`; one arriving while a run is in flight reruns once that run is over (`dirty`), never cancels it.
 /// Views live in memory only: a restart starts each tab over on its next `panel.view`.
+/// A person's click (#1424, `act`) runs only what the tab's last good tree carries; a callback run is never superseded:
+/// callbacks of a tab run one at a time in click order, and any other run asked for meanwhile waits for them (`held`).
 actor PanelService {
     /// What a run is for; the program reads it as `event.kind`.
     enum Trigger: String, Sendable {
@@ -20,6 +22,31 @@ actor PanelService {
         case reload
         /// The panel's own `refresh`: its timer, a watched path or a session event (#1418).
         case refresh
+    }
+
+    /// What one run of a tab came to.
+    enum RunOutcome: Sendable {
+        case tree(PanelTree)
+        /// The program ran and failed (kept as the view's error).
+        case failed(PanelRunFailure)
+        /// Nothing ran to completion: the tab closed, a newer run took over, or the panel waits for approval or isn't there.
+        case notRun(ProtocolError)
+    }
+
+    /// What the daemon did for a click's verb (`PanelCommand`, run by `RequestHandler`).
+    enum VerbOutcome: Sendable {
+        case done(PanelClientEffect?)
+        /// `session.create` with a remote matching several or none of this host's projects: the person picks.
+        case pick(remote: String, projects: [ProjectID], create: PanelSessionCreate)
+    }
+
+    typealias Perform = @Sendable (PanelCommand, PanelTabTarget) async throws -> VerbOutcome
+
+    /// A `pickProject` the person hasn't answered: the next pick with its token creates the session.
+    private struct PendingPick {
+        var token: String
+        var projects: [ProjectID]
+        var create: PanelSessionCreate
     }
 
     private struct Entry {
@@ -38,6 +65,13 @@ actor PanelService {
         /// The watch on the manifest's `refresh.watch` paths, and what it covers (canonical checkout + paths).
         var pathWatch: (any FileWatchHandle)?
         var pathWatchKey: [String] = []
+        /// Callback runs asked for and not over (queued or running); while any are, other runs wait as `held`.
+        var callbacks = 0
+        var held: Trigger?
+        /// The last callback queued: the next one starts after it.
+        var callbackTail: Task<Void, Never>?
+        var callbackWork: [UUID: Task<RunOutcome, Never>] = [:]
+        var pick: PendingPick?
     }
 
     private let store: StateStore
@@ -156,6 +190,7 @@ actor PanelService {
     func forget(_ tabs: [PanelTabID]) {
         for tab in tabs {
             entries[tab]?.task?.cancel()
+            for work in (entries[tab]?.callbackWork ?? [:]).values { work.cancel() }
             drop(tab)
         }
         releaseUnusedWatches()
@@ -193,18 +228,27 @@ actor PanelService {
         followers.removeAll()
         let tasks = entries.values.compactMap(\.task)
         for task in tasks { task.cancel() }
+        let callbacks = entries.values.flatMap(\.callbackWork.values)
+        for work in callbacks { work.cancel() }
         for entry in entries.values { entry.pathWatch?.stop() }
         entries.removeAll()
         lastSeen.removeAll()
         for watch in watches.values { watch.stop() }
         watches.removeAll()
         for task in tasks { await task.value }
+        for work in callbacks { _ = await work.value }
     }
 
     // MARK: - Runs
 
     private func schedule(_ target: PanelTabTarget, trigger: Trigger) {
         guard !stopped else { return }
+        if var entry = entries[target.tabID], entry.callbacks > 0 {
+            // Runs once the callbacks are over, reading the newest state then; a background refresh never names it.
+            if entry.held == nil || trigger != .refresh { entry.held = trigger }
+            entries[target.tabID] = entry
+            return
+        }
         var entry = entries[target.tabID] ?? Entry(view: PanelView(sessionID: target.sessionID, tabID: target.tabID))
         entry.task?.cancel()
         entry.generation += 1
@@ -217,7 +261,7 @@ actor PanelService {
 
     private func perform(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
         scheduler.started(target.tabID)
-        await run(target, trigger: trigger, generation: generation)
+        _ = await run(target, event: .object(["kind": .string(trigger.rawValue)]), generation: generation)
         guard isCurrent(target.tabID, generation), var entry = entries[target.tabID] else { return }
         entry.inFlight = false
         let again = entry.dirty
@@ -229,15 +273,17 @@ actor PanelService {
         if again { schedule(target, trigger: .refresh) }
     }
 
-    /// One run of the tab. It records the panel's `refresh` (`setRefresh`; nil when it can't run or waits for approval).
-    private func run(_ target: PanelTabTarget, trigger: Trigger, generation: Int) async {
+    /// One run of the tab with `event` on stdin. It records the panel's `refresh` (`setRefresh`; nil when it can't run or
+    /// waits for approval). A printed `then` is never kept in the view (only a callback's caller reads it).
+    private func run(_ target: PanelTabTarget, event: JSONValue, generation: Int) async -> RunOutcome {
         let tab: PanelTab
         let place: (Session, Project, URL)
         do {
             tab = try await store.panelTab(target.tabID, in: target.sessionID)
             place = try await self.place(target.sessionID)
         } catch {
-            return forget(target.tabID, generation: generation)
+            forget(target.tabID, generation: generation)
+            return .notRun(Self.closed)
         }
         let (session, project, checkout) = place
         follow(session)
@@ -247,7 +293,7 @@ actor PanelService {
             guard definition.source == .project else { return (definition, nil) }
             return (definition, try? PanelFolderHash.hash(of: definition.folder))
         }
-        guard isCurrent(target.tabID, generation) else { return }
+        guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
         watch(roots: catalog.roots(checkout: checkout).map(\.0), for: target.tabID)
         guard let definition = lookup.0 else {
             setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
@@ -261,7 +307,7 @@ actor PanelService {
             describe(target.tabID, folder: definition.folder.path, problem: nil)
             await setFacets(target, manifest: parsed, badge: nil, setsBadge: false)
             // `setFacets` suspends: a newer run may have started meanwhile.
-            guard isCurrent(target.tabID, generation) else { return }
+            guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
         case .failure(let error):
             setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
             describe(target.tabID, folder: definition.folder.path, problem: error.isNewerAPI ? .needsNewer : nil)
@@ -276,34 +322,46 @@ actor PanelService {
             guard approved == hash else {
                 setRefresh(target.tabID, panel: nil, spec: nil, checkout: checkout)
                 let approval = PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil)
-                return await update(target.tabID) { $0.approval = approval; $0.running = false }
+                await update(target.tabID) { $0.approval = approval; $0.running = false }
+                return .notRun(ProtocolError(code: .panelUntrusted, message: "Approve \(definition.name) to run it"))
             }
         }
         setRefresh(target.tabID, panel: definition.name, spec: manifest.refresh, checkout: checkout)
         await update(target.tabID) { $0.approval = nil; $0.running = true }
         let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
-        let event: JSONValue = .object(["kind": .string(trigger.rawValue)])
         do {
             let tree = try await runner.run(definition, manifest: manifest, event: event, state: tab.state, props: tab.props, context: context)
-            guard isCurrent(target.tabID, generation) else { return }
+            guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
             let at = now()
-            await update(target.tabID) { $0.tree = tree; $0.error = nil; $0.updatedAt = at; $0.running = false }
-            guard isCurrent(target.tabID, generation) else { return }
+            var shown = tree
+            shown.then = nil
+            await update(target.tabID) {
+                $0.tree = shown; $0.error = nil; $0.updatedAt = at; $0.running = false
+                // A newer tree settles failed clicks: what they acted on was redrawn.
+                let running = $0.acts?.filter { $0.value == .running } ?? [:]
+                $0.acts = running.isEmpty ? nil : running
+            }
+            guard isCurrent(target.tabID, generation) else { return .tree(tree) }
             await setFacets(target, manifest: manifest, badge: tree.badge, setsBadge: true)
+            return .tree(tree)
         } catch is CancellationError {
-            return
+            return .notRun(Self.superseded)
         } catch let failure as PanelRunFailure {
-            await finish(target.tabID, generation, failure: failure)
+            return await finish(target.tabID, generation, failure: failure)
         } catch {
-            await finish(target.tabID, generation, failure: PanelRunFailure(message: error.localizedDescription))
+            return await finish(target.tabID, generation, failure: PanelRunFailure(message: error.localizedDescription))
         }
     }
 
-    private func finish(_ tab: PanelTabID, _ generation: Int, failure: PanelRunFailure) async {
-        guard isCurrent(tab, generation) else { return }
+    private func finish(_ tab: PanelTabID, _ generation: Int, failure: PanelRunFailure) async -> RunOutcome {
+        guard isCurrent(tab, generation) else { return .notRun(Self.superseded) }
         let error = PanelRunError(message: failure.message, stderr: failure.stderr, exitCode: failure.exitCode, at: now())
         await update(tab) { $0.error = error; $0.running = false; $0.approval = nil }
+        return .failed(failure)
     }
+
+    static let closed = ProtocolError(code: .notFound, message: "The panel tab is closed")
+    static let superseded = ProtocolError(code: .panelActionGone, message: "The panel ran again before this finished")
 
     /// The view's folder and problem as this run's lookup found them; published with the run's next update.
     private func describe(_ tab: PanelTabID, folder: String?, problem: PanelProblem?) {
@@ -365,6 +423,177 @@ actor PanelService {
 
     static func notFound(_ name: String) -> ProtocolError {
         ProtocolError(code: .panelNotFound, message: "There's no panel named \(name) here")
+    }
+
+    // MARK: - Clicks (#1424)
+
+    /// A person's click (`panel.act`): what it names must be in the tab's last good tree; a callback runs the program (one
+    /// at a time per tab, never superseded) and its `then` runs after it; other verbs go to `perform`. The click shows as
+    /// `acts[key]` running, then is gone or `failed` with the reason. Answers what the clicking client must do.
+    func act(_ params: PanelActParams, perform: Perform) async throws -> PanelActed {
+        let target = PanelTabTarget(sessionID: params.sessionID, tabID: params.tabID)
+        _ = try await store.panelTab(target.tabID, in: target.sessionID)
+        guard !stopped else { throw ProtocolError(code: .unsupported, message: "Percolator is stopping") }
+        await setAct(target.tabID, key: params.key, to: .running)
+        do {
+            let effect = try await click(params.input, on: target, perform: perform)
+            await setAct(target.tabID, key: params.key, to: nil)
+            return PanelActed(effect: effect)
+        } catch {
+            let message = (error as? ProtocolError)?.message ?? error.localizedDescription
+            await setAct(target.tabID, key: params.key, to: .failed(message))
+            throw error
+        }
+    }
+
+    private func click(_ input: PanelUserInput, on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
+        if case .pick(let token, let project) = input {
+            guard let pending = entries[target.tabID]?.pick, pending.token == token else {
+                throw ProtocolError(code: .panelActionGone, message: "That choice is no longer open: click the panel's button again")
+            }
+            guard pending.projects.isEmpty || pending.projects.contains(project) else {
+                throw ProtocolError(code: .invalidRequest, message: "That project wasn't one of the choices")
+            }
+            guard await store.project(project) != nil else { throw ProtocolError(code: .notFound, message: "No such project \(project)") }
+            // Answered by another click meanwhile.
+            guard entries[target.tabID]?.pick?.token == token else {
+                throw ProtocolError(code: .panelActionGone, message: "That choice is no longer open: click the panel's button again")
+            }
+            entries[target.tabID]?.pick = nil
+            var create = pending.create
+            create.remote = nil
+            create.project = project
+            return try await effect(of: perform(.sessionCreate(create), target), on: target)
+        }
+        guard let tree = entries[target.tabID]?.view.tree, PanelTreeCheck.carries(input, in: tree) else {
+            throw ProtocolError(code: .panelActionGone, message: "The panel changed: what you clicked isn't there anymore")
+        }
+        switch input {
+        case .action(let verb, let rows):
+            var extra: [String: JSONValue] = [:]
+            if let rows { extra["rows"] = .array(rows.map(JSONValue.string)) }
+            return try await run(verb, extra: extra, on: target, perform: perform)
+        case .submit(let form, let verb, let values):
+            return try await run(verb, extra: ["form": .string(form), "values": .object(values)], on: target, perform: perform)
+        case .check(let row, let value, let verb):
+            return try await run(verb, extra: ["row": .string(row), "value": .bool(value)], on: target, perform: perform)
+        case .move(let move):
+            let moved: JSONValue = .object([
+                "card": .string(move.card), "from": .string(move.from), "to": .string(move.to), "index": .number(Double(move.index)),
+            ])
+            let tree = try await callback(.object(["kind": .string("callback"), "id": .string(move.callback), "move": moved]), on: target)
+            return try await runThen(of: tree, on: target, perform: perform)
+        case .detail(let row):
+            let tree = try await callback(.object(["kind": .string("detail"), "row": .string(row)]), on: target)
+            return try await runThen(of: tree, on: target, perform: perform)
+        case .pick:
+            return nil
+        }
+    }
+
+    /// Runs the clicked verb: a callback with the click's fields (`extra`), then its `then`; any other verb as is.
+    private func run(_ verb: PanelVerb, extra: [String: JSONValue], on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
+        let command = try PanelCommand.parse(verb)
+        guard case .callback(let id, let arguments) = command else {
+            return try await effect(of: perform(command, target), on: target)
+        }
+        var event = extra
+        event["kind"] = .string("callback")
+        event["id"] = .string(id)
+        if !arguments.isEmpty { event["args"] = .object(arguments) }
+        return try await runThen(of: try await callback(.object(event), on: target), on: target, perform: perform)
+    }
+
+    /// A callback's `then`, under the same click: any verb but another callback or a refresh.
+    private func runThen(of tree: PanelTree, on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
+        guard let then = tree.then else { return nil }
+        let next: PanelCommand
+        do {
+            next = try PanelCommand.parse(then)
+        } catch {
+            throw ProtocolError(code: .invalidRequest, message: "The panel's then: \(error.message)")
+        }
+        guard next.isChainable else {
+            throw ProtocolError(code: .invalidRequest, message: "The panel's then can't be \(then.verb): only one callback runs per click")
+        }
+        return try await effect(of: perform(next, target), on: target)
+    }
+
+    /// A pick waits for the person (one per tab: a newer one replaces it).
+    private func effect(of outcome: VerbOutcome, on target: PanelTabTarget) -> PanelClientEffect? {
+        switch outcome {
+        case .done(let effect):
+            return effect
+        case .pick(let remote, let projects, let create):
+            let token = UUID().uuidString.lowercased()
+            entries[target.tabID]?.pick = PendingPick(token: token, projects: projects, create: create)
+            return .pickProject(token: token, remote: remote, projects: projects)
+        }
+    }
+
+    /// One callback (or lazy detail) run: queued behind the tab's earlier callbacks, superseding any other run in flight,
+    /// never superseded itself; runs asked for meanwhile wait (`held`) and go once the last callback is over. Not cancelled
+    /// by the caller going away (the click still happens); closing the tab or stopping the daemon cancels it.
+    private func callback(_ event: JSONValue, on target: PanelTabTarget) async throws -> PanelTree {
+        guard var entry = entries[target.tabID] else { throw Self.closed }
+        entry.callbacks += 1
+        let previous = entry.callbackTail
+        let id = UUID()
+        let work = Task { () -> RunOutcome in
+            await previous?.value
+            return await self.performCallback(target, event: event)
+        }
+        entry.callbackTail = Task { _ = await work.value }
+        entry.callbackWork[id] = work
+        entries[target.tabID] = entry
+        let outcome = await work.value
+        settleCallback(target, id: id)
+        switch outcome {
+        case .tree(let tree): return tree
+        case .failed(let failure): throw ProtocolError(code: .launchFailed, message: failure.message)
+        case .notRun(let error): throw entries[target.tabID] == nil ? Self.closed : error
+        }
+    }
+
+    private func performCallback(_ target: PanelTabTarget, event: JSONValue) async -> RunOutcome {
+        guard !Task.isCancelled, !stopped, var entry = entries[target.tabID] else { return .notRun(Self.closed) }
+        entry.task?.cancel()
+        entry.generation += 1
+        entry.inFlight = true
+        let generation = entry.generation
+        entries[target.tabID] = entry
+        scheduler.started(target.tabID)
+        let outcome = await run(target, event: event, generation: generation)
+        if isCurrent(target.tabID, generation) { entries[target.tabID]?.inFlight = false }
+        return outcome
+    }
+
+    /// A callback is over: with none left, the refresh timer re-plans and a held run (or a background one) goes.
+    private func settleCallback(_ target: PanelTabTarget, id: UUID) {
+        guard var entry = entries[target.tabID] else { return }
+        entry.callbackWork[id] = nil
+        entry.callbacks -= 1
+        guard entry.callbacks == 0 else {
+            entries[target.tabID] = entry
+            return
+        }
+        entry.callbackTail = nil
+        let held = entry.held ?? (entry.dirty ? .refresh : nil)
+        entry.held = nil
+        entry.dirty = false
+        entries[target.tabID] = entry
+        let plan = entry.panel.flatMap { panel in entry.refresh.map { plan(panel: panel, spec: $0) } } ?? .none
+        scheduler.ran(target.tabID, plan: plan)
+        if let held { schedule(target, trigger: held) }
+    }
+
+    private func setAct(_ tab: PanelTabID, key: String?, to state: PanelActState?) async {
+        guard let key else { return }
+        await update(tab) {
+            var acts = $0.acts ?? [:]
+            acts[key] = state
+            $0.acts = acts.isEmpty ? nil : acts
+        }
     }
 
     // MARK: - Background refresh (#1418)

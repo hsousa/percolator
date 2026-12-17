@@ -99,17 +99,32 @@ public struct PanelSetStateParams: Codable, Hashable, Sendable {
     }
 }
 
-/// `panel.act`: what a person did in a panel; answered `.accepted`, then `panel.view` events. Person only: never from a
-/// tool connection. Added in 202 (#1416).
+/// `panel.act`: what a person did in a panel; answered `.panelActed` once the click's work is done (207; `.accepted`
+/// before), with `panel.view` events meanwhile. Person only: never from a tool connection. Added in 202 (#1416).
 public struct PanelActParams: Codable, Hashable, Sendable {
     public var sessionID: SessionID
     public var tabID: PanelTabID
     public var input: PanelUserInput
+    /// What the click's progress is shown on (`PanelView.acts`): the clicked control's accessibility id
+    /// (`panel-action-<owner>-<n>`, `panel-toolbar-<id>`, `panel-check-<row>`, `panel-card-<card>`, …); a pick sends its
+    /// click's. Nil: not shown. Added in 207 (#1424).
+    public var key: String?
 
-    public init(sessionID: SessionID, tabID: PanelTabID, input: PanelUserInput) {
+    public init(sessionID: SessionID, tabID: PanelTabID, input: PanelUserInput, key: String? = nil) {
         self.sessionID = sessionID
         self.tabID = tabID
         self.input = input
+        self.key = key
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, input, key }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        tabID = try container.decode(PanelTabID.self, forKey: .tabID)
+        input = try container.decode(PanelUserInput.self, forKey: .input)
+        key = container.lossy(forKey: .key)
     }
 }
 
@@ -189,10 +204,12 @@ public enum PanelUserInput: Hashable, Sendable {
     case move(PanelMove)
     /// A `lazyDetail` row was selected.
     case detail(row: String)
+    /// The person's project for a `session.create` the daemon answered `pickProject` (`token`). Added in 207 (#1424).
+    case pick(token: String, project: ProjectID)
 }
 
 extension PanelUserInput: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, action, rows, form, values, row, value, move }
+    private enum CodingKeys: String, CodingKey { case kind, action, rows, form, values, row, value, move, token, project }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -213,6 +230,8 @@ extension PanelUserInput: Codable {
             self = .move(try container.decode(PanelMove.self, forKey: .move))
         case "detail":
             self = .detail(row: try container.decode(String.self, forKey: .row))
+        case "pick":
+            self = .pick(token: try container.decode(String.self, forKey: .token), project: try container.decode(ProjectID.self, forKey: .project))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown panel input \(kind)")
         }
@@ -241,6 +260,10 @@ extension PanelUserInput: Codable {
         case .detail(let row):
             try container.encode("detail", forKey: .kind)
             try container.encode(row, forKey: .row)
+        case .pick(let token, let project):
+            try container.encode("pick", forKey: .kind)
+            try container.encode(token, forKey: .token)
+            try container.encode(project, forKey: .project)
         }
     }
 }
@@ -266,10 +289,14 @@ public struct PanelView: Codable, Hashable, Sendable {
     /// Why nothing can run at all, beyond `error`'s text: clients draw a placeholder instead of the tree. Unknown or
     /// malformed reads nil (the plain error banner). Added in 204 (#1419).
     public var problem: PanelProblem?
+    /// Each click in progress or failed, by its `PanelActParams.key`; nil = none. Malformed entries are dropped. Added in
+    /// 207 (#1424).
+    public var acts: [String: PanelActState]?
 
     public init(
         sessionID: SessionID, tabID: PanelTabID, tree: PanelTree? = nil, running: Bool = false, error: PanelRunError? = nil,
-        updatedAt: Date? = nil, approval: PanelApproval? = nil, folder: String? = nil, problem: PanelProblem? = nil
+        updatedAt: Date? = nil, approval: PanelApproval? = nil, folder: String? = nil, problem: PanelProblem? = nil,
+        acts: [String: PanelActState]? = nil
     ) {
         self.sessionID = sessionID
         self.tabID = tabID
@@ -280,9 +307,10 @@ public struct PanelView: Codable, Hashable, Sendable {
         self.approval = approval
         self.folder = folder
         self.problem = problem
+        self.acts = acts
     }
 
-    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem }
+    private enum CodingKeys: String, CodingKey { case sessionID, tabID, tree, running, error, updatedAt, approval, folder, problem, acts }
 
     /// Tolerant: a tree, error or date that doesn't decode reads nil, a missing `running` false.
     public init(from decoder: any Decoder) throws {
@@ -296,6 +324,7 @@ public struct PanelView: Codable, Hashable, Sendable {
         approval = container.lossy(forKey: .approval)
         folder = container.lossy(forKey: .folder)
         problem = container.lossy(forKey: .problem)
+        acts = container.decodeLossyActs(forKey: .acts)
     }
 }
 

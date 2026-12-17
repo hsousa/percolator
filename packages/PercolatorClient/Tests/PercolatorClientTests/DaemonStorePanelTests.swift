@@ -24,6 +24,7 @@ import PercolatorProtocol
             switch request {
             case .panelOpen: .panelTab(Self.tab)
             case .panelView: .panelView(view)
+            case .panelAct: .panelActed(PanelActed(effect: .copy("x")))
             default: .accepted
             }
         })
@@ -32,7 +33,7 @@ import PercolatorProtocol
         #expect(try await store.panelView(session: session.id, tab: Self.tab.id) == view)
         try await store.setPanelState(session: session.id, tab: Self.tab.id, state: ["q": .string("x")])
         let input = PanelUserInput.detail(row: "r")
-        try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input)
+        #expect(try await store.actInPanel(session: session.id, tab: Self.tab.id, input: input, key: "panel-row-r") == PanelActed(effect: .copy("x")))
         try await store.trustPanel(session: session.id, panel: "prs", hash: "h")
         try await store.refreshPanel(session: session.id, tab: Self.tab.id)
         let sub = Request.sub(.session(session.id))
@@ -41,7 +42,7 @@ import PercolatorProtocol
             sub, .panelOpen(PanelOpenParams(sessionID: session.id, panel: "prs", props: ["a": .bool(true)], region: .side)), unsub,
             sub, .panelView(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
             sub, .panelSetState(PanelSetStateParams(sessionID: session.id, tabID: Self.tab.id, state: ["q": .string("x")])), unsub,
-            sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input)), unsub,
+            sub, .panelAct(PanelActParams(sessionID: session.id, tabID: Self.tab.id, input: input, key: "panel-row-r")), unsub,
             sub, .panelTrust(PanelTrustParams(sessionID: session.id, panel: "prs", hash: "h")), unsub,
             sub, .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: Self.tab.id)), unsub,
         ])

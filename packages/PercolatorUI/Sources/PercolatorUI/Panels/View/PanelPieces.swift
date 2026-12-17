@@ -26,7 +26,28 @@ final class PanelActionRunner {
     /// Touch edit mode (#1422): a multi-selection list's taps select instead of acting. Client-only.
     private(set) var selecting = false
 
+    /// This window's copy/show/Add Project (`\.panelHostActions`), set by `PanelTabView`.
+    @ObservationIgnored private(set) var effects: PanelHostEffects?
+
     init(model: PanelTabModel) { self.model = model }
+
+    /// Copy and show go to this window: on appearing, and before each of its clicks (the model is shared by windows).
+    func claim(_ actions: PanelHostActions?) {
+        effects = actions.map(PanelHostEffects.init)
+        model.effects = effects
+    }
+
+    private func claimModel() {
+        if let effects { model.effects = effects }
+    }
+
+    /// This window became active (the person is about to click in it): its clicks' effects come here.
+    func activated() { claimModel() }
+
+    /// This window stops showing the tab: its effects no longer take other windows' clicks.
+    func release() {
+        if let effects, model.effects === effects { model.effects = nil }
+    }
 
     /// Select (the ⋯ menu): edit mode from an empty selection, so no row's detail pushes.
     func startSelecting() {
@@ -42,6 +63,7 @@ final class PanelActionRunner {
 
     func perform(_ action: PanelAction, id: String, rows: [String]?) {
         guard action.disabled != true, !model.isBusy(id) else { return }
+        claimModel()
         if let confirm = action.confirm {
             pending = PanelPendingAction(id: id, action: action, rows: rows, confirm: confirm)
         } else {
@@ -58,6 +80,7 @@ final class PanelActionRunner {
 
     func confirm(_ pending: PanelPendingAction) {
         self.pending = nil
+        claimModel()
         model.run(pending.action, id: pending.id, rows: pending.rows)
     }
 }
@@ -199,7 +222,8 @@ struct PanelUnknownMark: View {
 }
 
 /// A button for a panel action: symbol + title (or icon only), primary prominent, destructive role; busy shows a small
-/// progress view in the symbol's place and ignores clicks (spec "Busy").
+/// progress view in the symbol's place and ignores clicks (spec "Busy"); a failed click (any client's, #1424) shows a
+/// warning there with the reason as help, until the next tree or click.
 struct PanelActionButton: View {
     let action: PanelAction
     let id: String
@@ -210,6 +234,7 @@ struct PanelActionButton: View {
 
     var body: some View {
         let busy = runner.model.isBusy(id)
+        let failure = busy ? nil : runner.model.actFailure(id)
         let label = title ?? action.title
         let button = Button(role: action.style == .destructive ? .destructive : nil) {
             runner.perform(action, id: id, rows: rows)
@@ -217,6 +242,8 @@ struct PanelActionButton: View {
             HStack(spacing: Spacing.xs) {
                 if busy {
                     ProgressView().controlSize(.small)
+                } else if failure != nil {
+                    PanelActFailureMark()
                 } else if let symbol = action.symbol {
                     Image(systemName: symbol)
                 }
@@ -225,8 +252,9 @@ struct PanelActionButton: View {
         }
         .disabled(action.disabled == true)
         .allowsHitTesting(!busy)
-        .help(label)
+        .help(failure.map { PanelText.actFailed(label, $0) } ?? label)
         .accessibilityLabel(label)
+        .accessibilityValue(failure.map { PanelText.actFailed(label, $0) } ?? "")
         .accessibilityIdentifier(id)
         if action.style == .primary {
             button.buttonStyle(.borderedProminent)
@@ -298,5 +326,14 @@ struct PanelErrorContent: View {
         .frame(maxWidth: ContentWidth.statePanel)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PanelIDs.error)
+    }
+}
+
+/// The mark of a failed click (#1424): a warning in the error role's colour; its words are the control's help and value.
+struct PanelActFailureMark: View {
+    var body: some View {
+        Image(systemName: "exclamationmark.triangle.fill")
+            .foregroundStyle(PanelTint.colors(role: .error, tint: nil).text)
+            .accessibilityHidden(true)
     }
 }

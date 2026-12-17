@@ -196,8 +196,9 @@ public enum Request: Sendable, Equatable {
     /// A file preview tab (ADR 0004): the session's tab already on that file, else a new one. Added in 88 (#475). Result: .previewTab.
     case previewOpen(PreviewOpenParams)
     /// Panel tabs (ADR 0050), added in 202 (#1416). `panel.open` answers `.panelTab` (a new tab of the panel, or the
-    /// session's tab already on that panel with the same props); `panel.view` answers `.panelView`; `panel.setState` and
-    /// `panel.act` answer `.accepted`. `panel.act` is person only, like every request tools aren't allowed.
+    /// session's tab already on that panel with the same props); `panel.view` answers `.panelView`; `panel.setState` answers
+    /// `.accepted`; `panel.act` answers `.panelActed` (207, #1424; `.accepted` before) once the click's work is done.
+    /// `panel.act` is person only, like every request tools aren't allowed.
     case panelOpen(PanelOpenParams)
     case panelSetState(PanelSetStateParams)
     case panelAct(PanelActParams)
@@ -1086,6 +1087,8 @@ public enum Response: Sendable, Equatable {
     case panelTab(PanelTab)
     /// `panel.view`'s answer. Added in 202 (#1416).
     case panelView(PanelView)
+    /// `panel.act`'s answer once the click's work is done: what only the clicking client can do. Added in 207 (#1424).
+    case panelActed(PanelActed)
     case accounts([Account])
     case account(Account)
     /// `account.login`'s answer: Claude's sign-in link (http or https), for the client to open.
@@ -1192,6 +1195,7 @@ public enum Response: Sendable, Equatable {
         case .previewTab(let value): try put("previewTab", value)
         case .panelTab(let value): try put("panelTab", value)
         case .panelView(let value): try put("panelView", value)
+        case .panelActed(let value): try put("panelActed", value)
         case .accounts(let value): try put("accounts", value)
         case .account(let value): try put("account", value)
         case .accountLoginURL(let value): try put("accountLoginURL", value)
@@ -1284,6 +1288,7 @@ public enum Response: Sendable, Equatable {
         case "previewTab": .previewTab(try container.decode(PreviewTab.self, forKey: key))
         case "panelTab": .panelTab(try container.decode(PanelTab.self, forKey: key))
         case "panelView": .panelView(try container.decode(PanelView.self, forKey: key))
+        case "panelActed": .panelActed(try container.decode(PanelActed.self, forKey: key))
         case "accounts": .accounts(try container.decode([Account].self, forKey: key))
         case "account": .account(try container.decode(Account.self, forKey: key))
         case "accountLoginURL": .accountLoginURL(try container.decode(String.self, forKey: key))

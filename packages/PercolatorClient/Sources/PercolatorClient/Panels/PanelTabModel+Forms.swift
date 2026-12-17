@@ -66,7 +66,7 @@ extension PanelTabModel {
         submitting.insert(key)
         submitsAnswered[key] = nil
         let sentAt = view?.updatedAt
-        send(.submit(form: form.id, action: verb, values: values)) { [weak self] error in
+        send(.submit(form: form.id, action: verb, values: values), key: Self.formKey(form.id)) { [weak self] error in
             guard let self else { return }
             self.submitting.remove(key)
             if let error {

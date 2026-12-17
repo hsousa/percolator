@@ -1,6 +1,6 @@
 # Panels (daemon): discovery, trust, runner (ADR 0050)
 
-Read `docs/internals/panels.md` Runner and Refresh before changing discovery order, the folder hash, stdin/env, limits, rerun triggers or refresh timing.
+Read `docs/internals/panels.md` Runner, Refresh and Actions before changing discovery order, the folder hash, stdin/env, limits, rerun triggers, refresh timing, verbs, clicks or callbacks.
 
 - `PanelService` is the ONE runner of panel programs; nothing else spawns them. One run per tab: a new one cancels the old (`generation`), an old result is never applied. A failed run keeps the last good tree.
 - Trust: a `.project` panel runs only while `PanelFolderHash` of its folder equals `Project.trustedPanels[name]` (persistence-only, stripped from restored backups). Set only by `panel.trust` with the hash the person was shown (re-hashed at approval; mismatch `panelUntrusted`), never re-pinned by the daemon. `panel.trust` and `panel.act` are tool-denied (not in `RequestHandler.allows`); never add them.
@@ -10,4 +10,5 @@ Read `docs/internals/panels.md` Runner and Refresh before changing discovery ord
 - Panel folders and `panel.json` are read without following symlinks (`PanelCatalog`); blocking reads go through `BlockingIO`.
 - Limits: `PanelManifest.maxTimeout`, `PanelRunner.outputLimit`, `PanelFolderHash.maxEntries/maxBytes`. Never raise one to make a panel work.
 - Background refresh (#1418): `PanelRefreshScheduler` only says when; `PanelService` runs. A background refresh never cancels a run in flight (`dirty`); every path that drops a tab's entry goes through `drop` (timer and path watch end). Timing takes the injected clock only.
-- Bare `RequestHandler`s (tests) have no `PanelService`: any name opens, nothing runs, `panel.trust` is `unsupported`.
+- Bare `RequestHandler`s (tests) have no `PanelService`: any name opens, nothing runs, `panel.trust` and `panel.act` are `unsupported`.
+- Clicks (#1424): a verb runs only from a person's `panel.act` whose input the tab's last good tree carries (`PanelTreeCheck.carries`, else `panelActionGone`); a callback's `then` is never `callback`/`refresh`. Callbacks run serially per tab, are never cancelled by another run (held triggers wait), and a click's `acts` entry never stays `running` past its answer.

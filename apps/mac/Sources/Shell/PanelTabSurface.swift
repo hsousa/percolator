@@ -30,11 +30,17 @@ struct PanelTabSurface: View {
         .onDisappear { release() }
     }
 
-    /// A click's copy goes to this Mac's pasteboard, its session opens in this window, Add Project on the panel's host.
+    /// A click's copy goes to this Mac's pasteboard, its session opens in this window, Add Project on the panel's host; a
+    /// composer insert goes into this window's draft of the agent, whose tab is selected.
     private var hostActions: PanelHostActions {
         PanelHostActions(
             show: { [weak scene, ref = host.ref] id in scene?.show(HostSession(host: ref, session: id)) },
-            addProject: { [weak scene] in scene?.requestAddProject() })
+            addProject: { [weak scene] in scene?.requestAddProject() },
+            insert: { [weak scene, store = host.store] insert, id in
+                guard let scene, let session = store.session(id) else { return }
+                scene.surfaceState(for: insert.agentID).insert(insert)
+                scene.select(.agent(insert.agentID), in: session)
+            })
     }
 
     private func acquire() {

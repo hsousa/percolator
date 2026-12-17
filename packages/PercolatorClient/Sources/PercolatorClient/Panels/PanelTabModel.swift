@@ -38,6 +38,8 @@ extension DaemonStore: PanelTabSource {}
 public protocol PanelEffects: AnyObject {
     func copy(_ text: String)
     func show(session: SessionID)
+    /// `composer.insert` (#1425): into `insert.agentID`'s composer draft in this window, shown; never sent.
+    func insert(_ insert: PanelComposerInsert, in session: SessionID)
 }
 
 /// A `session.create` whose remote matched several of the host's projects, or none: the person picks one (or adds one,
@@ -478,6 +480,7 @@ public final class PanelTabModel {
         switch effect {
         case .copy(let text): effects?.copy(text)
         case .show(let session): effects?.show(session: session)
+        case .insert(let insert): effects?.insert(insert, in: self.key.session)
         case .pickProject(let token, let remote, let projects):
             projectPick = PanelProjectPick(token: token, remote: remote, projects: projects, key: key)
         }

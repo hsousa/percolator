@@ -1,0 +1,2 @@
+NEW mac: Panel buttons can run a command in a terminal tab (clicking again reruns it in the same tab once it finished, optionally closing it on success), send a prompt to the session's agent, or put text or a file into its composer without sending. (#1425)
+NEW ios: Panel buttons can run a command in a terminal tab, send a prompt to the session's agent, or put text or a file into its composer without sending. (#1425)

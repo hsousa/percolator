@@ -60,10 +60,55 @@ public enum PanelClientEffect: Hashable, Sendable {
     /// `session.create` with a git remote matching several of the panel host's projects (the person picks one), or none
     /// (the client offers to add one, #1411). The pick goes back as `panel.act` `.pick(token:project:)` with the same key.
     case pickProject(token: String, remote: String, projects: [ProjectID])
+    /// `composer.insert` (208, #1425): put this into the agent's composer draft on the clicking device, never sent.
+    case insert(PanelComposerInsert)
+}
+
+/// What `composer.insert` puts into an agent's composer draft: `text`, or one stored `attachment` (a session file the
+/// daemon copied into the agent's store, unsent) as a chip. Exactly one of the two; anything else doesn't decode.
+public struct PanelComposerInsert: Hashable, Sendable {
+    public var agentID: AgentID
+    public var content: Content
+
+    public enum Content: Hashable, Sendable {
+        case text(String)
+        case attachment(AttachmentInfo)
+    }
+
+    public init(agentID: AgentID, content: Content) {
+        self.agentID = agentID
+        self.content = content
+    }
+}
+
+extension PanelComposerInsert: Codable {
+    private enum CodingKeys: String, CodingKey { case agentID, text, attachment }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try container.decode(AgentID.self, forKey: .agentID)
+        let text = try container.decodeIfPresent(String.self, forKey: .text)
+        let attachment = try container.decodeIfPresent(AttachmentInfo.self, forKey: .attachment)
+        switch (text, attachment) {
+        case (let text?, nil): content = .text(text)
+        case (nil, let attachment?): content = .attachment(attachment)
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .text, in: container, debugDescription: "An insert needs one of text or attachment")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(agentID, forKey: .agentID)
+        switch content {
+        case .text(let text): try container.encode(text, forKey: .text)
+        case .attachment(let info): try container.encode(info, forKey: .attachment)
+        }
+    }
 }
 
 extension PanelClientEffect: Codable {
-    private enum CodingKeys: String, CodingKey { case kind, text, sessionID, token, remote, projects }
+    private enum CodingKeys: String, CodingKey { case kind, text, sessionID, token, remote, projects, insert }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +120,7 @@ extension PanelClientEffect: Codable {
             self = .pickProject(
                 token: try container.decode(String.self, forKey: .token), remote: try container.decode(String.self, forKey: .remote),
                 projects: container.decodeLossyList(ProjectID.self, forKey: .projects) ?? [])
+        case "insert": self = .insert(try container.decode(PanelComposerInsert.self, forKey: .insert))
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown panel effect \(kind)")
         }
@@ -94,6 +140,9 @@ extension PanelClientEffect: Codable {
             try container.encode(token, forKey: .token)
             try container.encode(remote, forKey: .remote)
             try container.encode(projects, forKey: .projects)
+        case .insert(let insert):
+            try container.encode("insert", forKey: .kind)
+            try container.encode(insert, forKey: .insert)
         }
     }
 }

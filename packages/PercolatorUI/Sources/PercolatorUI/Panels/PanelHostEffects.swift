@@ -3,20 +3,25 @@ import PercolatorProtocol
 import SwiftUI
 
 /// What a panel click does on the clicking device only (#1424): copy to its pasteboard, show a session in its window,
-/// and Add Project for a project pick that matched none (#1411's flow on the panel's host). Set by the app on the view
-/// hosting a panel tab (`\.panelHostActions`); without it copy and show are dropped and Add Project isn't offered.
+/// Add Project for a project pick that matched none (#1411's flow on the panel's host), and put text or a file into an
+/// agent's composer draft (#1425). Set by the app on the view hosting a panel tab (`\.panelHostActions`); without it copy,
+/// show and insert are dropped and Add Project isn't offered.
 public struct PanelHostActions: Sendable {
     public var pasteboard: MessagePasteboard
     public var show: @MainActor @Sendable (SessionID) -> Void
     public var addProject: (@MainActor @Sendable () -> Void)?
+    /// `composer.insert`: the window puts it into the agent's draft (`AgentSurfaceState.insert(_:)`) and shows the agent.
+    public var insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)?
 
     public init(
         pasteboard: MessagePasteboard = .system, show: @escaping @MainActor @Sendable (SessionID) -> Void,
-        addProject: (@MainActor @Sendable () -> Void)? = nil
+        addProject: (@MainActor @Sendable () -> Void)? = nil,
+        insert: (@MainActor @Sendable (PanelComposerInsert, SessionID) -> Void)? = nil
     ) {
         self.pasteboard = pasteboard
         self.show = show
         self.addProject = addProject
+        self.insert = insert
     }
 }
 
@@ -33,6 +38,7 @@ final class PanelHostEffects: PanelEffects {
 
     func copy(_ text: String) { actions.pasteboard.setString(text) }
     func show(session: SessionID) { actions.show(session) }
+    func insert(_ insert: PanelComposerInsert, in session: SessionID) { actions.insert?(insert, session) }
 }
 
 /// The project pick's words (#1424): which remote, and what to do when none of the host's projects holds it.

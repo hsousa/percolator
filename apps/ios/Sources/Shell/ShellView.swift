@@ -364,6 +364,11 @@ struct ShellView: View {
                         show: { id in scene.selectedSession = id },
                         addProject: { [ref = host.ref] in
                             if let page = IOSPaletteActions(shell: paletteShell).addProject(on: ref) { openPalette(on: page) }
+                        },
+                        // A composer insert (#1425): into this scene's draft of the agent, its tab selected.
+                        insert: { [memory, store = host.store] insert, id in
+                            memory.surfaces.state(for: insert.agentID).insert(insert)
+                            if let session = store.session(id) { scene.select(.agent(insert.agentID), in: session) }
                         }))
             }
         } else {

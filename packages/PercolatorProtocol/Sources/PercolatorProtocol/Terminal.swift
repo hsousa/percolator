@@ -31,6 +31,9 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
     /// exited terminal. Live: stored with the session only as a write-behind copy, cleared on exit and at restore (#1392). Decoded lossily and bounded
     /// (`TerminalProgram.bounded`): a malformed value reads as nil, bad entries are dropped.
     public var program: [String]?
+    /// Set on a terminal a panel's `terminal.run` started (#1425): a later click of that tab with the same name reruns
+    /// here. Added in 208; malformed reads nil.
+    public var panelRun: PanelRunLink?
 
     public init(
         id: TerminalID,
@@ -43,7 +46,8 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         createdAt: Date,
         preset: String? = nil,
         restoredAt: Date? = nil,
-        program: [String]? = nil
+        program: [String]? = nil,
+        panelRun: PanelRunLink? = nil
     ) {
         self.id = id
         self.name = name
@@ -56,10 +60,11 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         self.preset = preset
         self.restoredAt = restoredAt
         self.program = program
+        self.panelRun = panelRun
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, command, cwd, state, exitCode, signal, createdAt, preset, restoredAt, program
+        case id, name, command, cwd, state, exitCode, signal, createdAt, preset, restoredAt, program, panelRun
     }
 
     public init(from decoder: any Decoder) throws {
@@ -76,12 +81,29 @@ public struct TerminalInfo: Codable, Hashable, Sendable, Identifiable {
         restoredAt = try container.decodeIfPresent(Date.self, forKey: .restoredAt)
         let entries = (try? container.decodeIfPresent([LossyName].self, forKey: .program)) ?? nil
         program = entries.flatMap { TerminalProgram.bounded($0.compactMap(\.value)) }
+        panelRun = container.lossy(forKey: .panelRun)
     }
 
     /// One `program` entry: a non-string reads as nil instead of failing the list.
     private struct LossyName: Decodable {
         let value: String?
         init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(String.self) }
+    }
+}
+
+/// The panel tab a `terminal.run` terminal belongs to (#1425). A click of that tab's `terminal.run` with the same `name`
+/// reruns in it once it has exited; another name, tab or panel gets its own terminal.
+public struct PanelRunLink: Codable, Hashable, Sendable {
+    public var tabID: PanelTabID
+    /// The verb's `terminal`, else its command.
+    public var name: String
+    /// The verb's `close: onSuccess`: the terminal closes when its command exits 0.
+    public var closeOnSuccess: Bool?
+
+    public init(tabID: PanelTabID, name: String, closeOnSuccess: Bool? = nil) {
+        self.tabID = tabID
+        self.name = name
+        self.closeOnSuccess = closeOnSuccess
     }
 }
 

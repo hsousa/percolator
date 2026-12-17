@@ -42,7 +42,7 @@ import Testing
             let response = await handler.handle(.panelOpen(PanelOpenParams(sessionID: session.id, panel: "prs")))
             guard case .panelTab(let tab) = response else { throw PanelServiceTests.Unexpected(response: response) }
             _ = try await view(tab) { $0.tree != nil && !$0.running }
-            #expect(try await waitFor { PanelFake.runs(in: data) == before + 1 })
+            #expect(await waitFor { PanelFake.runs(in: data) == before + 1 })
             return tab
         }
 
@@ -63,7 +63,7 @@ import Testing
 
         /// Waits until the tab's run is over and its timer armed again, then advances past it.
         func fireTimer(_ tab: PanelTab, after gap: Duration) async throws {
-            #expect(try await waitFor { await panels.armedGap(of: tab.id) == gap })
+            #expect(await waitFor { await panels.armedGap(of: tab.id) == gap })
             await clock.waitForSleeper(dueWithin: gap)
             clock.advance(by: gap)
         }
@@ -108,7 +108,7 @@ import Testing
         let tab = try await rig.open(refresh: #"{"on":["git"],"hidden":"always"}"#, extra: #","timeout":1"#)
         try PanelFake.write("", "hang", in: rig.data)
         await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .state)
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
         var session = rig.session
         await rig.panels.sessionChanged(session)
         for branch in ["a", "b", "c"] {
@@ -117,7 +117,7 @@ import Testing
         }
         try FileManager.default.removeItem(at: rig.data.appending(path: "hang"))
         // The hung run times out (it isn't cancelled by the refreshes), then exactly one more run.
-        #expect(try await waitFor { rig.runs == 3 })
+        #expect(await waitFor { rig.runs == 3 })
         _ = try await rig.view(tab) { !$0.running && $0.error == nil }
         #expect(try rig.lastEventKind() == .string("refresh"))
         #expect(await staysFalse(for: .milliseconds(300)) { rig.runs > 3 })
@@ -132,14 +132,14 @@ import Testing
         #expect(rig.watching.fire(path: rig.canonicalRepo + "/src/main.swift", in: root) == 0)
         #expect(rig.watching.fire(path: rig.canonicalRepo + "/docsy/x", in: root) == 0)
         #expect(rig.watching.fire(path: rig.canonicalRepo + "/docs/a/b.md", in: root) == 1)
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
         #expect(try rig.lastEventKind() == .string("refresh"))
 
         // Closing the tab stops the watch.
         let stopped = rig.watching.stopped
         let close = LayoutApplyParams(sessionID: rig.session.id, ops: [.closeTab(.panel(tab.id))])
         _ = await rig.handler.handle(.layoutApply(close))
-        #expect(try await waitFor { rig.watching.stopped > stopped })
+        #expect(await waitFor { rig.watching.stopped > stopped })
         #expect(rig.watching.fire(path: rig.canonicalRepo + "/docs/a.md", in: root) == 0)
     }
 
@@ -161,7 +161,7 @@ import Testing
         agent.turn = nil
         session.agents = [agent]
         await rig.panels.sessionChanged(session)
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
         _ = tab
     }
 
@@ -173,7 +173,7 @@ import Testing
         var session = try #require(await rig.f.store.session(rig.session.id))
         session.git = GitSummary(branch: "first", dirtyFiles: 41)
         await rig.panels.sessionChanged(session)
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
 
         _ = await rig.handler.handle(.layoutApply(LayoutApplyParams(sessionID: rig.session.id, ops: [.closeTab(.panel(tab.id))])))
         session.git = GitSummary(branch: "closed", dirtyFiles: 42)
@@ -182,7 +182,7 @@ import Testing
         _ = try await rig.open(refresh: #"{"on":["git"],"hidden":"always"}"#)
         session.git = GitSummary(branch: "reopened", dirtyFiles: 43)
         await rig.panels.sessionChanged(session)
-        #expect(try await waitFor { rig.runs == 4 })
+        #expect(await waitFor { rig.runs == 4 })
     }
 
     @Test func anOverrideSetDuringARunHoldsAfterIt() async throws {
@@ -192,11 +192,11 @@ import Testing
         #expect(await rig.panels.armedGap(of: tab.id) == .seconds(60))
         try PanelFake.write("", "hang", in: rig.data)
         await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: tab.id), trigger: .state)
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
         await rig.panels.setOverrides(["prs": .paused])
         // The hung run times out; its end must not re-arm what the override paused.
         _ = try await rig.view(tab) { $0.error != nil && !$0.running }
-        #expect(try await waitFor { await rig.panels.armedGap(of: tab.id) == nil })
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == nil })
         #expect(await staysFalse(for: .milliseconds(200)) { await rig.panels.armedGap(of: tab.id) != nil })
     }
 
@@ -210,7 +210,7 @@ import Testing
         await rig.panels.sessionChanged(session)
         #expect(await staysFalse(for: .milliseconds(200)) { rig.runs > 1 })
         await rig.panels.setVisible([tab.id])
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
     }
 
     @Test func theHostOverrideWinsOverTheManifestAndFollowsTheHub() async throws {
@@ -224,11 +224,11 @@ import Testing
         var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, panelRefresh: ["prs": .always])
         await rig.f.store.setHostSettings(settings)
         try await rig.fireTimer(tab, after: .seconds(60))
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
 
         settings.panelRefresh = ["prs": .paused]
         await rig.f.store.setHostSettings(settings)
-        #expect(try await waitFor { await rig.panels.armedGap(of: tab.id) == nil })
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == nil })
         await rig.panels.stop()
     }
 
@@ -239,13 +239,13 @@ import Testing
         await rig.panels.start(visibility: visibility, hub: rig.f.hub)
         let tab = try await rig.open(refresh: "60")
         try await rig.fireTimer(tab, after: .seconds(60))
-        #expect(try await waitFor { rig.runs == 2 })
+        #expect(await waitFor { rig.runs == 2 })
         _ = try await rig.view(tab) { !$0.running }
-        #expect(try await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(120) })
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(120) })
         rig.clock.advance(by: .seconds(90))
         visibility.set([rig.session.id], panelTabs: [tab.id], for: UUID())
-        #expect(try await waitFor { rig.runs == 3 })
-        #expect(try await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(60) })
+        #expect(await waitFor { rig.runs == 3 })
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(60) })
         await rig.panels.stop()
     }
 }

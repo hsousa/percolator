@@ -443,7 +443,7 @@ public final class Daemon: Sendable {
             },
             simulatorSamples: { [booted = pieces.booted] in await booted.samples(udid: $0) },
             simulatorShutdown: { [simulators] in try await simulators.personShutdown(udid: $0) }, simulatorKeeper: pieces.keeper,
-            simulatorServices: pieces.services, panels: panels
+            simulatorServices: pieces.services, panels: panels, attachments: attachmentService
         )
         (self.hostSettings, self.vmImages, self.browser, self.panels) = (hostSettings, vmImages, browser, panels)
         self.simulators = simulators

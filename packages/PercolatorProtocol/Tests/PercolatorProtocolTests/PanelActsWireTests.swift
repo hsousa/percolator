@@ -53,6 +53,33 @@ import Testing
         #expect(picked == .pickProject(token: "t", remote: "r", projects: [Self.project]))
     }
 
+    @Test func anInsertCarriesTextOrOneAttachmentNeverBoth() throws {
+        let agent = AgentID(host: Self.host, local: "a")
+        let text = PanelClientEffect.insert(PanelComposerInsert(agentID: agent, content: .text("Fix #12")))
+        #expect(try json(text) == #"{"insert":{"agentID":"h:a","text":"Fix #12"},"kind":"insert"}"#)
+        #expect(try roundTrip(PanelActed(effect: text)) == PanelActed(effect: text))
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data("abc".utf8)), name: "a.swift", kind: .file, mimeType: "text/plain", size: 3)
+        let file = PanelClientEffect.insert(PanelComposerInsert(agentID: agent, content: .attachment(info)))
+        #expect(try roundTrip(PanelActed(effect: file)) == PanelActed(effect: file))
+        #expect(try json(file).contains(#""attachment":{"#))
+        // Both, or neither: nothing to do (an older or broken daemon), never a guess.
+        #expect(try decode(PanelActed.self, #"{"effect":{"kind":"insert","insert":{"agentID":"h:a"}}}"#) == PanelActed())
+        let both = #"{"effect":{"kind":"insert","insert":{"agentID":"h:a","text":"x","attachment":{"id":"\#(String(repeating: "ab", count: 32))","name":"n","kind":"file","mimeType":"m","size":1}}}}"#
+        #expect(try decode(PanelActed.self, both) == PanelActed())
+    }
+
+    @Test func aRunTerminalCarriesItsPanelLinkAndAMalformedOneReadsNil() throws {
+        let link = PanelRunLink(tabID: Self.tab, name: "Tests", closeOnSuccess: true)
+        #expect(try json(link) == #"{"closeOnSuccess":true,"name":"Tests","tabID":"h:pn1"}"#)
+        let base = #"{"id":"h:t","name":"zsh","cwd":"/","state":"running","createdAt":"1970-01-01T00:00:00.000Z""#
+        let info = try decode(TerminalInfo.self, base + #","panelRun":{"tabID":"h:pn1","name":"Tests"}}"#)
+        #expect(info.panelRun == PanelRunLink(tabID: Self.tab, name: "Tests"))
+        #expect(try roundTrip(info) == info)
+        #expect(try decode(TerminalInfo.self, base + #","panelRun":{"name":"Tests"}}"#).panelRun == nil)
+        #expect(try decode(TerminalInfo.self, base + #","panelRun":"Tests"}"#).panelRun == nil)
+        #expect(try decode(TerminalInfo.self, base + "}").panelRun == nil)
+    }
+
     @Test func aViewsActsArePinnedAndBadEntriesDropped() throws {
         let view = PanelView(sessionID: Self.session, tabID: Self.tab, acts: ["a": .running, "b": .failed("No network")])
         #expect(try json(view) == #"{"acts":{"a":{"state":"running"},"b":{"message":"No network","state":"failed"}},"running":false,"sessionID":"h:s","tabID":"h:pn1"}"#)

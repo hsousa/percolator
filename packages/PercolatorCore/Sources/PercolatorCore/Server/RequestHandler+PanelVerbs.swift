@@ -39,7 +39,49 @@ extension RequestHandler {
             return try await createSession(create, from: target)
         case .sessionOpen(let session, let branch):
             return try await openSession(session, branch: branch, from: target)
+        case .terminalRun(let run):
+            switch try await manager.runPanelTerminal(run, tab: target.tabID, in: target.sessionID) {
+            case .started(let info):
+                _ = try await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .terminal(info.id)))
+                return .done(nil)
+            case .busy(let info):
+                // Shown, not run twice: the click fails with why, on the button.
+                guard let info else { throw ProtocolError(code: .invalidRequest, message: "That command is already starting") }
+                _ = try? await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .terminal(info.id)))
+                throw ProtocolError(code: .invalidRequest, message: "\(info.name) is still running")
+            }
+        case .agentPrompt(let text):
+            let agent = try await panelAgent(of: target)
+            try await manager.prompt(AgentPromptParams(agentID: agent, text: text))
+            _ = try? await manager.revealTab(LayoutRevealParams(sessionID: target.sessionID, surface: .agent(agent)))
+            return .done(nil)
+        case .composerInsert(let content):
+            let agent = try await panelAgent(of: target)
+            switch content {
+            case .text(let text):
+                return .done(.insert(PanelComposerInsert(agentID: agent, content: .text(text))))
+            case .path(let path):
+                guard let files, let attachments else {
+                    throw ProtocolError(code: .invalidRequest, message: "Files can't be attached here")
+                }
+                let url = try await files.readableURL(target.sessionID, path: path)
+                let info = try await attachments.ingest(file: url, agent: agent)
+                return .done(.insert(PanelComposerInsert(agentID: agent, content: .attachment(info))))
+            }
         }
+    }
+
+    /// THE agent a panel's `agent.prompt` and `composer.insert` reach: the session's main agent (#1425). A later `agent`
+    /// field (#1454, gated by the manifest's `panelAPI`) picks another here.
+    private func panelAgent(of target: PanelTabTarget) async throws -> AgentID {
+        guard let session = await store.session(target.sessionID) else {
+            throw ProtocolError(code: .notFound, message: "No such session \(target.sessionID)")
+        }
+        guard session.status != .archived else { throw ProtocolError(code: .invalidRequest, message: "\(session.name) is archived") }
+        guard let agent = session.coreAgentID else {
+            throw ProtocolError(code: .invalidRequest, message: "\(session.name) has no agent")
+        }
+        return agent
     }
 
     /// `session.create`: in `project`, else the one project `remote` resolves to on this host (several or none: the

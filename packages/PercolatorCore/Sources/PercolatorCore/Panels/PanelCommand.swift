@@ -1,8 +1,8 @@
 import Foundation
 import PercolatorProtocol
 
-/// A panel verb (`PanelVerb`, ADR 0050) typed and checked by the daemon when a person's click runs it (#1424). THE list
-/// of verbs this daemon runs; any other (`terminal.run`, `agent.prompt`, composer insert: #1425) is refused.
+/// A panel verb (`PanelVerb`, ADR 0050) typed and checked by the daemon when a person's click runs it (#1424, #1425). THE
+/// list of verbs this daemon runs; any other is refused.
 enum PanelCommand: Equatable, Sendable {
     case sessionCreate(PanelSessionCreate)
     /// A session by id, else the panel's project's session on `branch` (made there when none).
@@ -16,6 +16,12 @@ enum PanelCommand: Equatable, Sendable {
     case refresh
     /// Runs the panel's program with a `callback` event: `id` and the verb's other fields (`args`).
     case callback(id: String, arguments: [String: JSONValue])
+    /// A command in a terminal tab of the panel's session, rerun in the tab's terminal of the same name once it exited.
+    case terminalRun(PanelTerminalRun)
+    /// A prompt to the session's main agent (queued while a turn runs), as if typed.
+    case agentPrompt(String)
+    /// Text, or a session file as an attachment, into the main agent's composer draft on the clicking device; never sent.
+    case composerInsert(PanelComposerContent)
 
     static func parse(_ verb: PanelVerb) throws(ProtocolError) -> PanelCommand {
         let fields = Fields(verb: verb)
@@ -75,6 +81,30 @@ enum PanelCommand: Equatable, Sendable {
             var arguments = verb.arguments
             arguments["id"] = nil
             return .callback(id: try fields.required("id"), arguments: arguments)
+        case "terminal.run":
+            let command = try fields.required("command")
+            guard command.utf8.count <= PanelTerminalRun.maxCommandBytes else {
+                throw fields.bad("command", "is over \(PanelTerminalRun.maxCommandBytes / 1024) KB")
+            }
+            let terminal = try fields.string("terminal")
+            guard (terminal?.count ?? 0) <= PanelTerminalRun.maxNameLength else {
+                throw fields.bad("terminal", "is over \(PanelTerminalRun.maxNameLength) characters")
+            }
+            let close = try fields.string("close")
+            guard close == nil || close == "never" || close == "onSuccess" else { throw fields.bad("close", "isn't never or onSuccess") }
+            return .terminalRun(PanelTerminalRun(
+                command: command, terminal: terminal, cwd: try fields.string("cwd"), closeOnSuccess: close == "onSuccess"))
+        case "agent.prompt":
+            return .agentPrompt(try fields.required("text"))
+        case "composer.insert":
+            let text = verb.arguments["text"].flatMap { $0 == .null ? nil : $0 }
+            let path = try fields.string("path")
+            guard (text == nil) != (path == nil) else {
+                throw ProtocolError(code: .invalidRequest, message: "composer.insert needs one of text or path")
+            }
+            if let path { return .composerInsert(.path(path)) }
+            guard let text = text?.stringValue, !text.isEmpty else { throw fields.bad("text", "isn't a non-empty string") }
+            return .composerInsert(.text(text))
         default:
             throw ProtocolError(code: .invalidRequest, message: "This Percolator can't run the panel verb \(verb.verb)")
         }
@@ -128,6 +158,28 @@ enum PanelCommand: Equatable, Sendable {
             return object
         }
     }
+}
+
+/// `terminal.run`'s fields.
+struct PanelTerminalRun: Equatable, Sendable {
+    /// Run by the login shell (`-c`), like a preset's command.
+    var command: String
+    /// The terminal's name: clicks with the same one rerun in one terminal. nil: the command is the name.
+    var terminal: String?
+    /// Relative to the workspace root, or absolute; nil: the root.
+    var cwd: String?
+    /// `close: onSuccess`: the terminal closes when the command exits 0.
+    var closeOnSuccess: Bool
+
+    static let maxCommandBytes = 8 * 1024
+    static let maxNameLength = 64
+}
+
+/// `composer.insert`'s content.
+enum PanelComposerContent: Equatable, Sendable {
+    case text(String)
+    /// A file of the panel's session (read scope as `open.file`), attached as a `[File #n]` chip.
+    case path(String)
 }
 
 /// `session.create`'s fields. No `settings`: a panel can't pick a permission mode; the session gets the project's defaults.

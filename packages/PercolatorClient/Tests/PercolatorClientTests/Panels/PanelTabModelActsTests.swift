@@ -12,8 +12,10 @@ import PercolatorProtocol
     @MainActor @Observable final class Effects: PanelEffects {
         var copied: [String] = []
         var shown: [SessionID] = []
+        var inserted: [(PanelComposerInsert, SessionID)] = []
         func copy(_ text: String) { copied.append(text) }
         func show(session: SessionID) { shown.append(session) }
+        func insert(_ insert: PanelComposerInsert, in session: SessionID) { inserted.append((insert, session)) }
     }
 
     private func started(_ source: FakeSource, effects: Effects? = nil) async -> PanelTabModel {
@@ -52,6 +54,19 @@ import PercolatorProtocol
         model.run(action, id: "panel-action-b-0", rows: nil)
         await waitUntil { effects.shown == [other] }
         #expect(model.projectPick == nil && model.actionError == nil)
+        await model.stop()
+    }
+
+    @Test func anInsertGoesToTheHostWithThePanelsSession() async throws {
+        let source = FakeSource()
+        source.answer = .success(PanelTabModelTests.view(try PanelTabModelTests.listTree()))
+        let effects = Effects()
+        let model = await started(source, effects: effects)
+        let insert = PanelComposerInsert(agentID: AgentID(host: Fixtures.host, local: "a"), content: .text("See #12"))
+        source.actResult = .success(PanelActed(effect: .insert(insert)))
+        model.run(try #require(model.row("b")?.actions?.first), id: "panel-action-b-0", rows: nil)
+        await waitUntil { effects.inserted.count == 1 }
+        #expect(effects.inserted.first?.0 == insert && effects.inserted.first?.1 == PanelTabModelTests.key.session)
         await model.stop()
     }
 

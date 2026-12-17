@@ -27,7 +27,11 @@ import PercolatorProtocol
                 runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching)
             let handler = RequestHandler(
                 manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),
-                hostID: ManagerFixture.host, gate: .test, panels: panels)
+                hostID: ManagerFixture.host, gate: .test, panels: panels,
+                attachments: AttachmentService(store: f.attachmentStore, locate: { [store = f.store] agent in
+                    guard let session = await store.session(containingAgent: agent) else { return nil }
+                    return (session.projectID, session.id)
+                }))
             return Rig(f: f, handler: handler, panels: panels, watching: watching, session: session, data: data)
         }
 
@@ -74,7 +78,7 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         let missing = await rig.handler.handle(.panelOpen(PanelOpenParams(sessionID: rig.session.id, panel: "prs")))
         #expect(code(missing) == .panelNotFound)
-        #expect(try await rig.f.store.session(rig.session.id)?.panelTabs == nil)
+        #expect(await rig.f.store.session(rig.session.id)?.panelTabs == nil)
 
         try PanelFake.install(at: rig.hostFolder)
         try rig.write(PanelFake.tree("One"), "out.json")

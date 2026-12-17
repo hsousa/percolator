@@ -94,7 +94,7 @@ extension SessionManager {
     }
 
     /// Puts `surface` in the session's layout where `openingRegion` says when the layout doesn't show it yet.
-    private func placeTab(_ surface: Surface, in id: SessionID) async {
+    func placeTab(_ surface: Surface, in id: SessionID) async {
         guard let session = await store.session(id) else { return }
         let layout = session.effectiveLayout
         guard layout.region(of: surface) == nil else { return }

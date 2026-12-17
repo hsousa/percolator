@@ -26,6 +26,10 @@ public final class AgentSurfaceState {
     @ObservationIgnored let composer: ComposerModel
     /// The status bar's pick in flight and usage popover (#794).
     @ObservationIgnored let statusBar = StatusBarState()
+    /// A panel's `composer.insert`s (#1425) not yet put into the composer: the agent surface applies them with its draft
+    /// (`takeInsertions`) when it shows this agent; `insertionRequest` is bumped for each.
+    @ObservationIgnored private var pendingInsertions: [ComposerInsertion] = []
+    public private(set) var insertionRequest = 0
     /// A failed gauge-menu command (#935): shown as a toast, never in the composer's notice.
     @ObservationIgnored let toast = ActionToastModel()
     /// Where the transcript was left: position, pin, expanded rows (#795).
@@ -57,6 +61,18 @@ public final class AgentSurfaceState {
         case .cancelled: return
         }
         jumpToRow = nil
+    }
+
+    /// A panel's `composer.insert` for this agent (#1425): held until the agent surface shows it (`takeInsertions`).
+    public func insert(_ insert: PanelComposerInsert) {
+        pendingInsertions.append(.panel(insert))
+        insertionRequest += 1
+    }
+
+    /// The held panel inserts, oldest first; none are held after.
+    func takeInsertions() -> [ComposerInsertion] {
+        defer { pendingInsertions.removeAll() }
+        return pendingInsertions
     }
 
     /// Puts what a queued message's Edit took into the agent's composer (`ComposerModel.restore`), shown or not. False

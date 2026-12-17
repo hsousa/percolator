@@ -51,6 +51,21 @@ import Testing
         await session.stop()
     }
 
+    /// A panel's composer.insert held before the surface showed lands once it does, and one sent while it shows too; both
+    /// through the window's host effects (#1425).
+    @Test func aPanelInsertLandsInTheShownComposerThroughTheHostEffects() async {
+        let state = AgentSurfaceState()
+        let agent = IncrementalTranscriptTests.Source.agent
+        let effects = PanelHostEffects(PanelHostActions(show: { _ in }, insert: { insert, _ in state.insert(insert) }))
+        effects.insert(PanelComposerInsert(agentID: agent, content: .text("See #12")), in: SessionID(host: agent.host, local: "s"))
+        let (window, session) = await surface(state: state)
+        #expect(await waitUntil { composer(in: window)?.string == "See #12" })
+        state.insert(PanelComposerInsert(agentID: agent, content: .text("and #13")))
+        #expect(await waitUntil { composer(in: window)?.string == "See #12 and #13" })
+        window.close()
+        await session.stop()
+    }
+
     /// A queued message's taken text lands in the composer of the surface that was handed the state.
     @Test func anInsertionOnTheHandedStateLandsInTheComposer() async {
         let state = AgentSurfaceState()

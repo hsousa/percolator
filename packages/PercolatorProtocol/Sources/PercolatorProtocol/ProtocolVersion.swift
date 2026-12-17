@@ -301,7 +301,9 @@ public enum ProtocolVersion {
 /// 207: panel actions (#1424): `panel.act` answers `panelActed` (`PanelActed`: `PanelClientEffect` copy|show|pickProject,
 ///      lossy) instead of `accepted`; `PanelActParams.key`, `PanelView.acts` (`PanelActState`), `PanelTree.then`,
 ///      `PanelConfirm.destructive` (optional, lossy); `PanelUserInput.pick`; error code `panelActionGone`
-    public static let current = 207
+/// 208: panel terminal, agent and composer verbs (#1425): `PanelClientEffect.insert` (`PanelComposerInsert`), and
+///      `TerminalInfo.panelRun` (`PanelRunLink`, optional, lossy): the panel tab and name a `terminal.run` reruns under
+    public static let current = 208
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

@@ -106,6 +106,8 @@ public struct RequestHandler: RequestHandling {
     let simulatorKeeper: SimulatorKeeper?
     /// Panels (#1417): nil (bare test handlers) keeps panel tabs inert: any name opens, nothing runs, `panel.trust` is refused.
     let panels: PanelService?
+    /// A panel's `composer.insert` of a path (#1425) stores the file here; nil (bare test handlers) refuses it.
+    let attachments: AttachmentService?
 
     init(
         manager: SessionManager, store: StateStore, agents: AgentSupervisor, terminals: TerminalSupervisor,
@@ -118,9 +120,11 @@ public struct RequestHandler: RequestHandling {
         pushTest: (@Sendable (PushTestParams) async -> Response)? = nil,
         simulatorSamples: @escaping @Sendable (String) async -> [SlotTimelineSample] = { _ in [] },
         simulatorShutdown: (@Sendable (String) async throws -> Void)? = nil,
-        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, panels: PanelService? = nil
+        simulatorKeeper: SimulatorKeeper? = nil, simulatorServices: SimulatorServicesSync? = nil, panels: PanelService? = nil,
+        attachments: AttachmentService? = nil
     ) {
         self.panels = panels
+        self.attachments = attachments
         self.simulatorShutdown = simulatorShutdown
         self.simulatorKeeper = simulatorKeeper
         self.pushTest = pushTest

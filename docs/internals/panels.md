@@ -99,9 +99,27 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   active live session, else a new worktree on it, made when missing), `open.url` (http(s) only; a browser tab under the
   agent gate: the program chose the URL), `open.file` (`path`, `line`, `column` 1-based, column needs line;
   a preview tab with that selection), `panel.open` (`panel`, `props` <= 16 KiB, `region`), `copy` (`text`), `refresh`,
-  `callback` (`id` plus any arguments). The daemon runs all but `copy`; `PanelActed.effect` asks the clicking client for
-  `copy`, `show` (a session the click created or opened) and `pickProject`, carried out by the window that was active
-  when the click was sent (`PanelHostActions`).
+  `callback` (`id` plus any arguments), `terminal.run`, `agent.prompt`, `composer.insert` (below). The daemon runs all
+  but `copy`; `PanelActed.effect` asks the clicking client for `copy`, `show` (a session the click created or opened),
+  `pickProject` and `insert`, carried out by the window that was active when the click was sent (`PanelHostActions`).
+- `terminal.run` (#1425): `command` (<= 8 KiB, run by the login shell `-c` like a preset's), `terminal` (name <= 64,
+  default: the command), `cwd` (workspace-relative or absolute, not confined: the command can `cd` anyway; must exist,
+  else `launchFailed`), `close: never|onSuccess`. A terminal belongs to its panel tab and name (`TerminalInfo.panelRun`):
+  the same click reruns in it once it exited (scrollback kept, a "run again" marker); while it runs the click shows it
+  and fails "still running"; a second click while the first is still starting fails "already starting"; another name
+  or tab gets its own; a closed one is made anew. Stored without a preset: Restart is a plain shell and detaches it
+  from the button (the next click makes a new terminal), a restore comes back `exited(127)`. `onSuccess` is decided at
+  exit by the run that ends (`recordExit`, from its link): it closes the terminal when that run exits 0. It opens
+  120x32 in the panel's session (the layout's opening rule) and is revealed. Project/host workspaces (#1412) keep the
+  rule: a terminal in the layout holding the tab, at that layout's root.
+- `agent.prompt` (`text`) and `composer.insert` (`text`, or `path` through the read scope as `open.file`) reach the
+  session's main agent (`panelAgent(of:)`; #1454 adds an `agent` pick gated by `panelAPI`). A prompt goes like a typed
+  one (queued while a turn runs) and reveals the agent. An insert answers `insert(PanelComposerInsert)`: text, or the
+  file copied into the agent's attachment store (unsent, swept like any upload; `O_NOFOLLOW_ANY`, <= `maxFileBytes`) as
+  one chip. The client holds it on the window's `AgentSurfaceState` until that agent's surface shows, selects the
+  agent's tab, joins it on the same line (`ComposerState.text(appending:)`), focuses the field; never sends. An older
+  client drops the effect. Neither these nor `terminal.run` is refused as a `then`: the program printed the button's
+  verb too, and its trust is the boundary.
 - `pickProject`: a `remote` matching several projects (or none) answers a token; the client's pick (`.pick(token,
   project)`, same key) must be a candidate (any project of the host when none matched; the client offers Add Project
   first). A token is used once and dies with the tab.

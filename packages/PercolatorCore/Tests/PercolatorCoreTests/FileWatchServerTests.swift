@@ -179,6 +179,7 @@ import Testing
         await #expect(throws: ProtocolError.self) { try await files.readRange(Self.session, path: "a", offset: 0, length: 1) }
         await #expect(throws: ProtocolError.self) { _ = try await files.watch(Self.session, path: "a") }
         await #expect(throws: ProtocolError.self) { _ = try await files.previewPath(Self.session, path: "a", touchedByCaller: true) }
+        await #expect(throws: ProtocolError.self) { _ = try await files.readableURL(Self.session, path: "a") }
     }
 
     @Test func closingTheConnectionEndsItsWatches() async throws {

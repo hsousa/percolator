@@ -48,7 +48,7 @@ import PercolatorProtocol
     }
 
     @Test func badFieldsAndUnknownVerbsAreRefusedWithTheReason() {
-        #expect(refusal("terminal.run", ["command": .string("ls")])?.contains("can't run the panel verb terminal.run") == true)
+        #expect(refusal("teleport", ["to": .string("mars")])?.contains("can't run the panel verb teleport") == true)
         #expect(refusal("copy")?.contains("text is missing") == true)
         #expect(refusal("callback") != nil)
         #expect(refusal("callback", ["id": .number(1)]) != nil)
@@ -73,7 +73,39 @@ import PercolatorProtocol
         #expect(refusal("session.create", ["settings": .object([:]), "prompt": .number(1)]) != nil)
     }
 
+    @Test func terminalAgentAndComposerVerbsParse() throws {
+        #expect(try parse("terminal.run", ["command": .string("make test")])
+            == .terminalRun(PanelTerminalRun(command: "make test", terminal: nil, cwd: nil, closeOnSuccess: false)))
+        #expect(try parse("terminal.run", [
+            "command": .string("make"), "terminal": .string("Build"), "cwd": .string("apps"), "close": .string("onSuccess"),
+        ]) == .terminalRun(PanelTerminalRun(command: "make", terminal: "Build", cwd: "apps", closeOnSuccess: true)))
+        #expect(try parse("terminal.run", ["command": .string("x"), "close": .string("never")])
+            == .terminalRun(PanelTerminalRun(command: "x", terminal: nil, cwd: nil, closeOnSuccess: false)))
+        #expect(try parse("agent.prompt", ["text": .string("Review #12")]) == .agentPrompt("Review #12"))
+        #expect(try parse("composer.insert", ["text": .string("See #12 ")]) == .composerInsert(.text("See #12 ")))
+        #expect(try parse("composer.insert", ["path": .string("Sources/a.swift")]) == .composerInsert(.path("Sources/a.swift")))
+    }
+
+    @Test func terminalAgentAndComposerVerbsRefuseBadFields() {
+        #expect(refusal("terminal.run")?.contains("command is missing") == true)
+        #expect(refusal("terminal.run", ["command": .string("")]) != nil)
+        #expect(refusal("terminal.run", ["command": .string("x"), "close": .string("always")])?.contains("close") == true)
+        #expect(refusal("terminal.run", ["command": .string("x"), "cwd": .number(1)]) != nil)
+        #expect(refusal("terminal.run", ["command": .string("x"), "terminal": .bool(true)]) != nil)
+        let long = String(repeating: "x", count: PanelTerminalRun.maxCommandBytes + 1)
+        #expect(refusal("terminal.run", ["command": .string(long)])?.contains("command") == true)
+        #expect(refusal("terminal.run", ["command": .string("x"), "terminal": .string(String(repeating: "n", count: 200))]) != nil)
+        #expect(refusal("agent.prompt")?.contains("text is missing") == true)
+        #expect(refusal("agent.prompt", ["text": .string("")]) != nil)
+        #expect(refusal("composer.insert")?.contains("one of text or path") == true)
+        #expect(refusal("composer.insert", ["text": .string("a"), "path": .string("b")])?.contains("one of text or path") == true)
+        #expect(refusal("composer.insert", ["path": .number(1)]) != nil)
+    }
+
     @Test func aThenMayNameAnyVerbButACallbackOrRefresh() throws {
+        #expect(try parse("terminal.run", ["command": .string("x")]).isChainable)
+        #expect(try parse("agent.prompt", ["text": .string("x")]).isChainable)
+        #expect(try parse("composer.insert", ["text": .string("x")]).isChainable)
         #expect(try !parse("callback", ["id": .string("x")]).isChainable)
         #expect(try !parse("refresh").isChainable)
         #expect(try parse("copy", ["text": .string("x")]).isChainable)

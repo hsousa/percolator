@@ -285,6 +285,13 @@ public struct AgentSurfaceView: View {
             }
             composerFocused = true
         }
+        .onChange(of: InsertionChange(agent: session.agentID, request: surface.insertionRequest), initial: true) {
+            // A panel's composer.insert (#1425), held until this agent shows: into its draft, then the field focused.
+            let insertions = surface.takeInsertions()
+            guard !insertions.isEmpty else { return }
+            for insertion in insertions { surface.composer.restore(insertion, in: composerTarget) }
+            composerFocused = true
+        }
         .onChange(of: EmptyStateChange(agent: session.agentID, shows: showsEmptyState)) { old, new in
             // A fresh agent invites its first prompt: put the cursor where it is typed. Not an agent switch of a kept
             // surface to one already empty (that would take the window's focus).
@@ -504,6 +511,12 @@ public struct AgentSurfaceView: View {
 struct EmptyStateChange: Equatable {
     let agent: AgentID
     let shows: Bool
+}
+
+/// The agent shown and its held panel inserts' count (`AgentSurfaceState.insertionRequest`, #1425).
+struct InsertionChange: Equatable {
+    let agent: AgentID
+    let request: Int
 }
 
 extension View {

@@ -21,6 +21,9 @@ protocol FilesServing: Sendable {
     func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String
     /// `browser.open` `path` (ADR 0022): the `file://` URL of an existing regular file, no read scope.
     func browserFileURL(_ session: SessionID, path: String) async throws -> String
+    /// A panel's `composer.insert` of a path (#1425): the canonical URL of `path` if `read` may read it; the caller opens
+    /// it `O_NOFOLLOW_ANY`.
+    func readableURL(_ session: SessionID, path: String) async throws -> URL
     /// `editor.open` (#1168, ADR 0038): the file's buffer, held for the caller until `editorClose` or its pushes end.
     func editorOpen(_ params: EditorOpenParams) async throws -> EditorHold
     /// `editor.edit`: the revision the edit became.
@@ -42,6 +45,10 @@ extension FilesServing {
 
     func watch(_ session: SessionID, path: String) async throws -> AsyncStream<FileChange> {
         throw ProtocolError(code: .invalidRequest, message: "File watches aren't available")
+    }
+
+    func readableURL(_ session: SessionID, path: String) async throws -> URL {
+        throw ProtocolError(code: .invalidRequest, message: "Files aren't available")
     }
 
     func previewPath(_ session: SessionID, path: String, touchedByCaller: Bool) async throws -> String {
@@ -458,6 +465,10 @@ actor FileService: FilesServing {
     /// readable: `readTarget` matches it canonically). The workspace root itself `invalidRequest`.
     /// `touchedByCaller` (#478): the request is an agent's own `workspace_open kind:file` call, which touches `path` (ADR
     /// 0004); counted here so the open never races the transcript line carrying that call, which then keeps it touched.
+    func readableURL(_ sessionID: SessionID, path: String) async throws -> URL {
+        try await explaining(path) { try await readable(sessionID, path: path) }
+    }
+
     func previewPath(_ sessionID: SessionID, path: String, touchedByCaller: Bool = false) async throws -> String {
         try await explaining(path) {
             _ = try await readable(sessionID, path: path, alsoTouched: touchedByCaller)

@@ -34,7 +34,7 @@ import Testing
             await clock.waitForSleeper(dueWithin: gap)
             let before = fired.count
             clock.advance(by: gap)
-            #expect(try await waitFor { fired.count > before })
+            #expect(await waitFor { fired.count > before })
         }
     }
 
@@ -47,7 +47,7 @@ import Testing
         rig.clock.advance(by: .seconds(59))
         #expect(await staysFalse(for: .milliseconds(100)) { rig.fired.count > 0 })
         rig.clock.advance(by: .seconds(1))
-        #expect(try await waitFor { rig.fired.all == [rig.tab] })
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
         rig.scheduler.ran(rig.tab, plan: rig.plan(60))
         #expect(rig.scheduler.armedGap(rig.tab) == .seconds(60))
     }
@@ -88,7 +88,7 @@ import Testing
         await rig.clock.waitForSleepers(1)
         rig.clock.advance(by: .seconds(90))
         rig.scheduler.setVisible([rig.tab])
-        #expect(try await waitFor { rig.fired.all == [rig.tab] })
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
         #expect(rig.scheduler.armedGap(rig.tab) == nil)
         rig.scheduler.ran(rig.tab, plan: rig.plan(60))
         #expect(rig.scheduler.armedGap(rig.tab) == .seconds(60))
@@ -123,12 +123,12 @@ import Testing
         for _ in 0..<5 { rig.scheduler.trigger(rig.tab) }
         await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
         rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
-        #expect(try await waitFor { rig.fired.count == 1 })
+        #expect(await waitFor { rig.fired.count == 1 })
         #expect(await staysFalse(for: .milliseconds(100)) { rig.fired.count > 1 })
         rig.scheduler.trigger(rig.tab)
         await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
         rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
-        #expect(try await waitFor { rig.fired.count == 2 })
+        #expect(await waitFor { rig.fired.count == 2 })
     }
 
     @Test func aTriggerOnAHiddenBackoffTabMarksItStaleAndShowingItRuns() async throws {
@@ -138,7 +138,7 @@ import Testing
         #expect(rig.scheduler.isStale(rig.tab))
         #expect(await staysFalse(for: .milliseconds(100)) { rig.fired.count > 0 })
         rig.scheduler.setVisible([rig.tab])
-        #expect(try await waitFor { rig.fired.all == [rig.tab] })
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
         #expect(!rig.scheduler.isStale(rig.tab))
     }
 
@@ -152,7 +152,7 @@ import Testing
         rig.scheduler.ran(rig.tab, plan: rig.plan(nil))
         #expect(rig.scheduler.isStale(rig.tab))
         rig.scheduler.setVisible([rig.tab])
-        #expect(try await waitFor { rig.fired.all == [rig.tab] })
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
     }
 
     @Test func aTriggerOnAHiddenAlwaysTabRuns() async throws {
@@ -161,7 +161,7 @@ import Testing
         rig.scheduler.trigger(rig.tab)
         await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
         rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
-        #expect(try await waitFor { rig.fired.count == 1 })
+        #expect(await waitFor { rig.fired.count == 1 })
     }
 
     @Test func replanningKeepsTheTimeSinceTheLastRun() async throws {
@@ -175,7 +175,7 @@ import Testing
         #expect(rig.scheduler.armedGap(rig.tab) == nil)
         rig.clock.advance(by: .seconds(60))
         rig.scheduler.replan(rig.tab, plan: rig.plan(60, .always))
-        #expect(try await waitFor { rig.fired.all == [rig.tab] })
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
     }
 
     @Test func aTabNeverRunIsUntouchedAndAForgottenOrStoppedOneNeverFires() async {

@@ -97,6 +97,13 @@ enum ComposerState {
     static func text(afterTaking taken: String, current: String) -> String {
         isEmpty(current) ? taken : current + "\n\n" + taken
     }
+
+    /// The field once a panel's `composer.insert` (#1425) lands: the text alone in an empty field; else after whatever is
+    /// there, on the same line (a space between unless the field already ends in whitespace).
+    static func text(appending inserted: String, current: String) -> String {
+        if isEmpty(current) { return inserted }
+        return current.last?.isWhitespace == true ? current + inserted : current + " " + inserted
+    }
 }
 
 /// What the composer sends to and reads from (#866): an agent's `AgentSession`, or New Session's stand-in, which creates the
@@ -132,11 +139,30 @@ struct ComposerHistorySource {
     var takeQueued: @MainActor (String) -> Void = { _ in }
 }
 
-/// Text the host puts into the composer (a queued message's Edit), applied once by `ComposerModel.restore`.
+/// Text the host puts into the composer (a queued message's Edit, a panel's `composer.insert`), applied once by
+/// `ComposerModel.restore`.
 struct ComposerInsertion: Equatable {
     var text: String
     /// The taken prompt's attachments (with info), restored into the strip (#130).
     var attachments: [PromptAttachment] = []
+    /// A panel's insert (#1425): joined on the same line (`ComposerState.text(appending:)`), not after a blank line.
+    var inline = false
+
+    /// A panel's `composer.insert`: its text, or its file as one chip (renumbered into the strip by the draft).
+    static func panel(_ insert: PanelComposerInsert) -> ComposerInsertion {
+        switch insert.content {
+        case .text(let text):
+            return ComposerInsertion(text: text, inline: true)
+        case .attachment(let info):
+            let attachment = PromptAttachment(number: 1, id: info.id, info: info)
+            return ComposerInsertion(text: ComposerAttachments.tokenText(1, kind: info.kind), attachments: [attachment], inline: true)
+        }
+    }
+
+    /// The field with `taken` added after `current`, by this insertion's rule.
+    func joined(_ taken: String, after current: String) -> String {
+        inline ? ComposerState.text(appending: taken, current: current) : ComposerState.text(afterTaking: taken, current: current)
+    }
 }
 
 /// The glass bubble pinned under the transcript (#1071): notice, failure and attachment strip, the multiline field, then

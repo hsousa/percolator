@@ -35,7 +35,7 @@ import PercolatorProtocol
          {"title":"Open","action":{"verb":"session.open","branch":"feature-x"}},
          {"title":"Lonely","action":{"verb":"session.open","branch":"lonely"}},
          {"title":"Nope","disabled":true,"action":{"verb":"callback","id":"disabled"}},
-         {"title":"Term","action":{"verb":"terminal.run","command":"ls"}}],
+         {"title":"Beam","action":{"verb":"teleport","to":"mars"}}],
         "check":{"value":false,"action":{"verb":"callback","id":"tick"}},
         "detail":{"kind":"form","id":"reply","fields":[{"kind":"text","id":"t","label":"T"}],
                   "submit":{"title":"Send","action":{"verb":"callback","id":"send"}}}},
@@ -99,7 +99,7 @@ import PercolatorProtocol
     @Test func aVerbThisDaemonDoesntRunIsInvalid() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }
-        let refused = await click(rig, tab, Self.verb("terminal.run", ["command": .string("ls")]))
+        let refused = await click(rig, tab, Self.verb("teleport", ["to": .string("mars")]))
         #expect(code(refused) == .invalidRequest)
     }
 

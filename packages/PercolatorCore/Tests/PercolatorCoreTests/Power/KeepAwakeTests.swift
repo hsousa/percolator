@@ -148,7 +148,7 @@ final class FakePowerAssertion: PowerAssertion {
         let rig = await Rig([Self.running("a"), Self.running("b")])
         #expect(rig.assertion.holds == 1)
         await rig.upsert(Self.session("a"))
-        #expect(await rig.clock.sleeperCount == 0, "b still works: no release timer")
+        #expect(rig.clock.sleeperCount == 0, "b still works: no release timer")
         await rig.upsert(Self.session("b", status: .waiting, turn: .waiting))
         await rig.passGrace()
         #expect(await waitFor { !rig.assertion.held })

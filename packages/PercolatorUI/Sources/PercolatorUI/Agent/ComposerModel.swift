@@ -247,7 +247,7 @@ final class ComposerModel {
         var notice: String?
         replaceText(in: target) {
             let current = text(in: target)
-            guard let draft = target.draft else { return ComposerState.text(afterTaking: insertion.text, current: current) }
+            guard let draft = target.draft else { return insertion.joined(insertion.text, after: current) }
             let restored = draft.restore(insertion, text: current)
             notice = restored.notice
             return restored.text

@@ -1,3 +1,4 @@
+import Foundation
 import Observation
 import PercolatorProtocol
 import Testing
@@ -64,6 +65,49 @@ import Testing
         #expect(!invalidates(state, reading: { _ = self.text($0) }, change: { state.follow(); state.jump() }))
         #expect(!invalidates(state, reading: { _ = $0.followRequest }, change: { state.jump(); state.insert(taking: QueueTaken(text: "y"), in: Self.target) }))
         #expect(!invalidates(state, reading: { _ = $0.jumpRequest }, change: { state.follow() }))
+    }
+
+    /// A panel's composer.insert (#1425) is held, counted, and taken once; it joins on the same line.
+    @Test func aPanelInsertIsHeldUntilTakenAndJoinsTheTextInline() {
+        let state = AgentSurfaceState()
+        let agent = AgentID(host: HostID(rawValue: "h"), local: "a")
+        #expect(state.takeInsertions().isEmpty)
+        state.insert(PanelComposerInsert(agentID: agent, content: .text("See #12")))
+        state.insert(PanelComposerInsert(agentID: agent, content: .text("and #13")))
+        #expect(state.insertionRequest == 2)
+        #expect(text(state) == "", "nothing lands before the surface takes it")
+        let held = state.takeInsertions()
+        #expect(held.map(\.text) == ["See #12", "and #13"] && held.allSatisfy(\.inline))
+        #expect(state.takeInsertions().isEmpty)
+        for insertion in held { state.composer.restore(insertion, in: Self.target) }
+        #expect(text(state) == "See #12 and #13")
+        #expect(invalidates(state, reading: { _ = $0.insertionRequest }, change: {
+            state.insert(PanelComposerInsert(agentID: agent, content: .text("x")))
+        }))
+    }
+
+    @Test func aPanelFileInsertIsOneChipForTheStrip() {
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.swift", kind: .file, mimeType: "text/plain", size: 1)
+        let insertion = ComposerInsertion.panel(
+            PanelComposerInsert(agentID: AgentID(host: HostID(rawValue: "h"), local: "a"), content: .attachment(info)))
+        #expect(insertion.text == "[File #1]" && insertion.inline)
+        #expect(insertion.attachments == [PromptAttachment(number: 1, id: info.id, info: info)])
+        #expect(ComposerState.text(appending: "x", current: "") == "x")
+        #expect(ComposerState.text(appending: "x", current: "look ") == "look x")
+        #expect(ComposerState.text(appending: "x", current: "look") == "look x")
+        #expect(ComposerState.text(appending: "x", current: "look\n") == "look\nx")
+    }
+
+    @Test func aPanelFileInsertJoinsADraftsStripAfterItsItems() {
+        let draft = ComposerModelTests.draft(text: "look")
+        let state = AgentSurfaceState()
+        let target = ComposerModel.Target(draft: draft, initialText: "", write: { _ in })
+        let first = AttachmentInfo(id: AttachmentID(hashing: Data([1])), name: "a.png", kind: .image, mimeType: "image/png", size: 1)
+        #expect(draft.attachStored(first) == nil)
+        let info = AttachmentInfo(id: AttachmentID(hashing: Data([2])), name: "b.swift", kind: .file, mimeType: "text/plain", size: 1)
+        state.composer.restore(.panel(PanelComposerInsert(agentID: ComposerModelTests.agent, content: .attachment(info))), in: target)
+        #expect(draft.attachments.items.map(\.name) == ["a.png", "b.swift"])
+        #expect(draft.text.hasSuffix(" [File #2]"))
     }
 
     /// Two agents' states (or two windows' for one agent) share nothing.

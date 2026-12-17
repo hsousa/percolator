@@ -107,6 +107,9 @@ actor TerminalSupervisor: TerminalAttaching {
     private var entries: [TerminalID: Entry] = [:]
     /// `waitForExit` callers, resumed by the exit, a close or shutdown.
     private var exitWaiters: [TerminalID: [CheckedContinuation<Int32?, Never>]] = [:]
+    /// Panel runs being started or rerun (`runForPanel`), by tab and name: a second click meanwhile is busy, never a
+    /// second terminal.
+    private var startingPanelRuns: Set<String> = []
     private var shuttingDown = false
     /// Resolves the session's or project's Xcode at each launch (#1066); nil = none (tests).
     private var xcodeChoices: XcodeChoices?
@@ -261,13 +264,11 @@ actor TerminalSupervisor: TerminalAttaching {
     /// Persists and starts a terminal in `session`'s workspace.
     private func start(
         name: String, command: String?, preset: String?, size: PTYSize,
-        session: Session, project: Project, config: ResolvedConfig, extraEnvironment: [String: String] = [:], preamble: Data? = nil
+        session: Session, project: Project, config: ResolvedConfig, extraEnvironment: [String: String] = [:], preamble: Data? = nil,
+        directory: URL? = nil, panelRun: PanelRunLink? = nil
     ) async throws -> TerminalInfo {
-        let workspace = session.workspace(in: project)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
-        }
+        let workspace = directory ?? session.workspace(in: project)
+        try Self.requireDirectory(workspace)
         let base = await environment()
         var shellEnvironment = await launchEnvironment(base, session: session, project: project, config: config)
         shellEnvironment.merge(extraEnvironment) { _, new in new }
@@ -279,7 +280,8 @@ actor TerminalSupervisor: TerminalAttaching {
             cwd: workspace.path,
             state: .running,
             createdAt: now(),
-            preset: preset
+            preset: preset,
+            panelRun: panelRun
         )
         let id = info.id
 
@@ -423,15 +425,25 @@ actor TerminalSupervisor: TerminalAttaching {
             command = match.command
         }
         info.command = command
+        // A restarted panel run is the person's shell now: its button makes a new terminal next time (#1425).
+        info.panelRun = nil
         let workspace = session.workspace(in: project)
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: workspace.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw ProtocolError(code: .launchFailed, message: "The workspace \(workspace.path) doesn't exist")
-        }
+        info.cwd = workspace.path
+        return try await relaunch(
+            info, in: workspace, size: PTYSize(cols: cols, rows: rows), marker: Self.restartedMarker, session: session, project: project, config: config)
+    }
+
+    /// Starts `info`'s command (nil: a shell) again in its exited terminal `info.id`, in `directory`, keeping its scrollback.
+    private func relaunch(
+        _ info: TerminalInfo, in directory: URL, size: PTYSize, marker: String, session: Session, project: Project, config: ResolvedConfig
+    ) async throws -> TerminalInfo {
+        var info = info
+        let id = info.id, cols = size.cols, rows = size.rows
+        try Self.requireDirectory(directory)
         let base = await environment()
         let configuration = ptyConfiguration(
-            command: command, environment: await launchEnvironment(base, session: session, project: project, config: config), workspace: workspace,
-            size: PTYSize(cols: cols, rows: rows)
+            command: info.command, environment: await launchEnvironment(base, session: session, project: project, config: config), workspace: directory,
+            size: size
         )
         info.state = .running
         info.exitCode = nil
@@ -457,7 +469,7 @@ actor TerminalSupervisor: TerminalAttaching {
         // The new shell never got the old one's input (typing provenance, #491).
         typists.forget(id)
         current.mirror?.resize(columns: cols, rows: rows, answering: false)
-        appendOwn(Data(Self.restartedMarker.utf8), to: id)
+        appendOwn(Data(marker.utf8), to: id)
         do {
             try launch(running, in: session.id, projectID: session.projectID, configuration, mirror: current.mirror)
         } catch {
@@ -468,6 +480,59 @@ actor TerminalSupervisor: TerminalAttaching {
         startFlushing()
         return running
     }
+
+    private static func requireDirectory(_ url: URL) throws {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            throw ProtocolError(code: .launchFailed, message: "The folder \(url.path) doesn't exist")
+        }
+    }
+
+    // MARK: Panel runs
+
+    /// What `terminal.run` found (#1425).
+    enum PanelRun: Sendable {
+        /// Started anew, or rerun in the exited terminal of the same tab and name.
+        case started(TerminalInfo)
+        /// That terminal's command still runs (nil: it is still starting from another click): nothing started.
+        case busy(TerminalInfo?)
+    }
+
+    /// `terminal.run` from a panel tab: `command` by the login shell (`-c`) in `directory`, in the session's terminal
+    /// linked to `link` (same tab and name) once it exited, else a new one named `name`. Stored without a preset, so a
+    /// Restart is a plain shell and a restore never runs it again (`exited(127)`). `SessionManager` calls this under the
+    /// session's terminal guard.
+    func runForPanel(
+        _ command: String, name: String, link: PanelRunLink, in directory: URL, session: Session, project: Project
+    ) async throws -> PanelRun {
+        try ensureRunning()
+        let config = await configs.config(for: project)
+        // From the lookup to the insert nothing suspends: one click starts the run, any other meanwhile is busy.
+        let key = "\(link.tabID)\u{0}\(link.name)"
+        guard !startingPanelRuns.contains(key) else { return .busy(nil) }
+        let linked = entries.values.first {
+            $0.sessionID == session.id && !$0.closing && $0.info.panelRun?.tabID == link.tabID && $0.info.panelRun?.name == link.name
+        }
+        if let linked, linked.info.state != .exited { return .busy(linked.info) }
+        startingPanelRuns.insert(key)
+        defer { startingPanelRuns.remove(key) }
+        guard let linked else {
+            guard session.terminals.count < TerminalLaunch.maxTerminalsPerSession else { throw Self.tooMany(session) }
+            return .started(try await start(
+                name: name, command: command, preset: nil, size: Self.panelRunSize, session: session, project: project, config: config,
+                directory: directory, panelRun: link))
+        }
+        var info = linked.info
+        info.command = command
+        info.preset = nil
+        info.cwd = directory.path
+        info.panelRun = link
+        return .started(try await relaunch(
+            info, in: directory, size: linked.size, marker: Self.rerunMarker, session: session, project: project, config: config))
+    }
+
+    /// A panel run's first size, as the Setup terminal's: the first client to attach resizes it.
+    static let panelRunSize = PTYSize(cols: 120, rows: 32)
 
     /// A restart whose shell wouldn't start leaves the terminal exited again, as it was.
     private func recordLaunchFailure(of id: TerminalID, in sessionID: SessionID) async {
@@ -524,6 +589,16 @@ actor TerminalSupervisor: TerminalAttaching {
         }
         if entries[id]?.closing == false, !shuttingDown { hub.finish(id, .exited) }
         resumeExitWaiters(id, entries[id]?.closing == false ? exitCode : nil)
+        // `close: onSuccess` of the run that just ended (#1425). Not from here: closing awaits this watcher.
+        if exitCode == 0, entries[id]?.info.panelRun?.closeOnSuccess == true {
+            Task { await self.closeIfStillExited(id) }
+        }
+    }
+
+    /// Closes `id` unless a click reran it since its exit.
+    private func closeIfStillExited(_ id: TerminalID) async {
+        guard let entry = entries[id], !entry.closing, entry.info.state == .exited else { return }
+        try? await close(id)
     }
 
     // MARK: Close
@@ -807,6 +882,8 @@ extension TerminalSupervisor {
     /// Each starts with `TerminalModeReset`: the program before it may have died with its modes on.
     static let restoredMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: daemon restarted, terminal restored]\u{1B}[0m\r\n"
     static let restartedMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: terminal restarted]\u{1B}[0m\r\n"
+    /// Between a panel run's runs (#1425).
+    static let rerunMarker = TerminalModeReset.sequence + "\r\n\u{1B}[2m[percolator: run again]\u{1B}[0m\r\n"
 
     fileprivate func scrollbackStore(_ projectID: ProjectID) -> ScrollbackStore? {
         paths.map { ScrollbackStore(directory: $0.projectDirectory(projectID).appending(path: "terminals", directoryHint: .isDirectory)) }

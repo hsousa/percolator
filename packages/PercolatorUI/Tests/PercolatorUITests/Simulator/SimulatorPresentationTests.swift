@@ -109,15 +109,23 @@ import Testing
         #expect(SimulatorToolbar.fullName(label) == "ptr-table-for-four-ptr-01-iPhone Duo, iOS 27.0")
         #expect(SimulatorToolbar.deviceAccessibilityLabel(label) == "Device: ptr-table-for-four-ptr-01-iPhone Duo, iOS 27.0")
         let row = SimulatorDeviceRow(device)
-        #expect(row.title == "iPhone Duo" && row.project == "Table For Four" && row.runtime == "iOS 27.0")
-        #expect(SimulatorDevicePicker.rowLabel(device) == "ptr-table-for-four-ptr-01-iPhone Duo, Table For Four, iOS 27.0")
+        #expect(row.title == "iPhone Duo" && row.context == "ptr-01 · Table For Four" && row.runtime == "iOS 27.0")
+        var named = device
+        named.sessionName = "Fix picker"
+        #expect(SimulatorDeviceRow(named).context == "Fix picker · Table For Four")
+        named.sessionName = "  "
+        #expect(SimulatorDeviceRow(named).context == "ptr-01 · Table For Four")
+        var own = device
+        own.ownedBySession = true
+        #expect(SimulatorDeviceRow(own).context == nil)
+        #expect(SimulatorDevicePicker.rowLabel(device) == "ptr-table-for-four-ptr-01-iPhone Duo, iOS 27.0, ptr-01, Table For Four")
     }
 
     @Test func aDeviceWithoutACheckoutKeepsItsWholeNameAndNoProject() {
         let device = Self.device("A", .booted, name: "ptr-table-for-four-ptr-01-iPhone Duo")
         #expect(SimulatorDeviceLabel.make(device, hasUDID: true).title == "ptr-table-for-four-ptr-01-iPhone Duo")
         let row = SimulatorDeviceRow(device)
-        #expect(row.title == device.name && row.project == nil)
+        #expect(row.title == device.name && row.context == nil)
     }
 
     @Test func theDeviceButtonNamesTheDeviceOrSaysWhy() {

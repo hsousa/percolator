@@ -28,20 +28,23 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
     public var checkout: String?
     /// The name of the project owning that checkout, when this daemon has a session there; nil otherwise. Added in 188.
     public var project: String?
+    /// The name of the unarchived session whose checkout that is, when this daemon has one; nil otherwise. Added in 210.
+    public var sessionName: String?
     public var id: String { udid }
 
     public init(
         udid: String, name: String, runtime: String, state: SimulatorBootState, isAvailable: Bool, ownedBySession: Bool? = nil,
-        servicesOff: [String]? = nil, checkout: String? = nil, project: String? = nil
+        servicesOff: [String]? = nil, checkout: String? = nil, project: String? = nil, sessionName: String? = nil
     ) {
         self.udid = udid; self.name = name; self.runtime = runtime; self.state = state; self.isAvailable = isAvailable
         self.ownedBySession = ownedBySession
         self.servicesOff = servicesOff
         self.checkout = checkout
         self.project = project
+        self.sessionName = sessionName
     }
 
-    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession, servicesOff, checkout, project }
+    private enum CodingKeys: String, CodingKey { case udid, name, runtime, state, isAvailable, ownedBySession, servicesOff, checkout, project, sessionName }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -54,6 +57,7 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         servicesOff = (try? container.decodeIfPresent([String].self, forKey: .servicesOff)) ?? nil
         checkout = (try? container.decodeIfPresent(String.self, forKey: .checkout)) ?? nil
         project = (try? container.decodeIfPresent(String.self, forKey: .project)) ?? nil
+        sessionName = (try? container.decodeIfPresent(String.self, forKey: .sessionName)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -67,6 +71,7 @@ public struct SimulatorDevice: Codable, Hashable, Sendable, Identifiable {
         try container.encodeIfPresent(servicesOff, forKey: .servicesOff)
         try container.encodeIfPresent(checkout, forKey: .checkout)
         try container.encodeIfPresent(project, forKey: .project)
+        try container.encodeIfPresent(sessionName, forKey: .sessionName)
     }
 }
 

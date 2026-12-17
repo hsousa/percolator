@@ -1,0 +1,1 @@
+FIXED: The simulator picker names each device's session, so sessions of one project tell apart. (#1467)

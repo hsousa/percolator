@@ -305,7 +305,8 @@ public enum ProtocolVersion {
 ///      `TerminalInfo.panelRun` (`PanelRunLink`, optional, lossy): the panel tab and name a `terminal.run` reruns under
 /// 209: panel agent tools (#1426): `panel.list` (`PanelListParams`) -> `panels` (`[PanelInfo]`), `panel.check`
 ///      (`PanelCheckParams`) -> `panelChecked` (`PanelCheckResult`); tool connections may send `panel.list|check|open|view`
-    public static let current = 209
+/// 210: `SimulatorDevice.sessionName` (optional, lossy): the session owning a Percolator device's checkout, for the picker
+    public static let current = 210
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

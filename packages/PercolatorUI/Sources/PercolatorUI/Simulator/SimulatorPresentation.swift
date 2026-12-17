@@ -30,17 +30,29 @@ public struct SimulatorDeviceLabel: Equatable, Sendable {
     }
 }
 
-/// One device's row in the picker. A device xcslot named (`checkout` set) drops its `ptr-<project>-<checkout>-` prefix and
-/// shows its project beside the name (#1319). Pure.
+/// One device's row in the picker: the device and its runtime on the title line; whose it is (the session's name, else
+/// its checkout, then the project) on the subtitle. A device xcslot named (`checkout` set) drops its
+/// `ptr-<project>-<checkout>-` prefix (#1319). The session's own devices carry no subtitle: their section says whose
+/// they are. Pure.
 public struct SimulatorDeviceRow: Equatable, Sendable {
     public let title: String
-    public let project: String?
     public let runtime: String
+    /// "Session · Project" (a session the daemon doesn't know falls back to its checkout); nil for the session's own
+    /// devices or when nothing is known.
+    public let context: String?
+    /// The same parts, for speech: "ptr-01, Table For Four".
+    public let spokenContext: String?
 
     public init(_ device: SimulatorDevice) {
         title = SlotSimulatorPresentation.shortName(device.name, checkout: device.checkout)
-        project = device.project
         runtime = device.runtime
+        func text(_ value: String?) -> String? {
+            let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed?.isEmpty == false ? trimmed : nil
+        }
+        let parts = device.ownedBySession == true ? [] : [text(device.sessionName) ?? text(device.checkout), text(device.project)].compactMap(\.self)
+        context = parts.isEmpty ? nil : parts.joined(separator: " · ")
+        spokenContext = parts.isEmpty ? nil : parts.joined(separator: ", ")
     }
 }
 

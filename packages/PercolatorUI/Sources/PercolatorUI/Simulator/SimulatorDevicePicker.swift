@@ -98,15 +98,15 @@ struct SimulatorDevicePicker: View {
             HStack(spacing: Spacing.m) {
                 Image(systemName: "checkmark").font(.caption.weight(.semibold)).opacity(isCurrent ? 1 : 0)
                 VStack(alignment: .leading, spacing: 0) {
-                    // The device keeps its width; only the project gives way.
+                    // The device and its runtime keep their width; only the context gives way.
                     HStack(spacing: Spacing.s) {
-                        Text(verbatim: presentation.title).lineLimit(1).layoutPriority(1)
-                        if let project = presentation.project {
-                            Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
-                            Text(verbatim: project).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                        }
+                        Text(verbatim: presentation.title).lineLimit(1).layoutPriority(2)
+                        Text(verbatim: "·").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(verbatim: presentation.runtime).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
                     }
-                    Text(verbatim: presentation.runtime).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if let context = presentation.context {
+                        Text(verbatim: context).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Spacer(minLength: 0)
                 if device.state == .booting {
@@ -138,7 +138,7 @@ struct SimulatorDevicePicker: View {
 
     /// A booted (or booting) device reads as itself; one that isn't is "Boot <name>" (a click boots it).
     static func rowLabel(_ device: SimulatorDevice) -> String {
-        let spoken = [device.name, device.project, device.runtime].compactMap(\.self).joined(separator: ", ")
+        let spoken = [device.name, device.runtime, SimulatorDeviceRow(device).spokenContext].compactMap(\.self).joined(separator: ", ")
         return switch SimulatorPickerSections.pick(device) {
         case .select: spoken
         case .bootAndSelect: String(localized: "Boot \(spoken)", bundle: #bundle)

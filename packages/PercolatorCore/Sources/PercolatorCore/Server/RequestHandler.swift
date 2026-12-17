@@ -785,7 +785,7 @@ public struct RequestHandler: RequestHandling {
         var owned: [String: SlotsSimList.Sim] = [:]
         if let checkout { owned = await simulatorOwnership.entries(of: checkout.worktree) }
         let named = await simulatorOwnership.namedEntries()
-        let projects = await projectNames(of: Set(named.values.map(\.worktree)))
+        let owners = await checkoutOwners(of: Set(named.values.map(\.worktree)))
         return devices.map { device in
             var device = device
             if let entry = owned[device.udid] {
@@ -794,26 +794,30 @@ public struct RequestHandler: RequestHandling {
             }
             if let entry = named[device.udid] {
                 device.checkout = URL(fileURLWithPath: entry.worktree).lastPathComponent
-                device.project = projects[entry.worktree]
+                device.project = owners[entry.worktree]?.project
+                device.sessionName = owners[entry.worktree]?.session
             }
             return device
         }
     }
 
-    /// The project name of each of `worktrees` that has an unarchived session of this daemon.
-    private func projectNames(of worktrees: Set<String>) async -> [String: String] {
+    /// The project and session names of each of `worktrees` that has an unarchived session of this daemon (the session name
+    /// only when exactly one does).
+    private func checkoutOwners(of worktrees: Set<String>) async -> [String: (project: String, session: String?)] {
         guard !worktrees.isEmpty else { return [:] }
         let snapshot = await store.snapshot
         // Off the cooperative pool: a checkout's canonical path is a `realpath`.
         return await BlockingIO.runToCompletion {
             let projects = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            var names: [String: String] = [:]
+            var owners: [String: (project: String, session: String?)] = [:]
             for session in snapshot.sessions where session.status != .archived {
                 guard let project = projects[session.projectID] else { continue }
                 let worktree = CheckoutEnvironment.checkout(session: session, project: project).worktree
-                if worktrees.contains(worktree) { names[worktree] = project.name }
+                guard worktrees.contains(worktree) else { continue }
+                // Sessions sharing a checkout (the project root) can't say whose device it is: no session name.
+                owners[worktree] = (project.name, owners[worktree] == nil ? session.name : nil)
             }
-            return names
+            return owners
         }
     }
 

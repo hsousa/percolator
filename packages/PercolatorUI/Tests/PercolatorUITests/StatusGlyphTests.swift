@@ -1,5 +1,6 @@
 import Foundation
 import PercolatorClient
+import SwiftUI
 import Testing
 @testable import PercolatorUI
 
@@ -57,6 +58,15 @@ import Testing
             for kind in [SidebarModel.Kind.root, .worktree] {
                 #expect(StatusGlyphStyle(state: state, kind: kind) == StatusGlyphStyle(state: state), "\(state) \(kind)")
             }
+        }
+    }
+
+    /// #1451: the green tone builds on `statusSuccess`; light mode darkens it locally (sidebar gray).
+    @Test func greenToneBuildsOnStatusSuccess() {
+        for state in [State.working, .done] {
+            let style = StatusGlyphStyle(state: state)
+            #expect(style.color(in: .dark) == Color.statusSuccess, "\(state)")
+            #expect(style.color(in: .light) == Color.statusSuccess.mix(with: .black, by: 0.25), "\(state)")
         }
     }
 }

@@ -74,7 +74,7 @@ struct StatusGlyphStyle: Equatable, Sendable {
     /// is as soft as the tree lines.
     func color(in scheme: ColorScheme, tertiaryIdle: Bool = false) -> Color {
         switch tone {
-        case .green: scheme == .light ? Color.green.mix(with: .black, by: 0.25) : .green
+        case .green: scheme == .light ? Color.statusSuccess.mix(with: .black, by: 0.25) : .statusSuccess
         case .faint: tertiaryIdle ? .platformTertiaryLabel : Color.secondary.opacity(SidebarMetrics.treeLineOpacity)
         case .gray: .secondary
         case .orange: .statusWaiting

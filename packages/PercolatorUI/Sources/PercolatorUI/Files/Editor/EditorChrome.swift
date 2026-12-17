@@ -125,7 +125,7 @@ public struct EditorNoticeBar: View {
         .padding(.horizontal, Spacing.m)
         .padding(.vertical, Spacing.s)
         .frame(maxWidth: .infinity)
-        .background(tint.opacity(0.14))
+        .background(tint.opacity(BaseTokens.tintedFillOpacity))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("preview-notice")
     }

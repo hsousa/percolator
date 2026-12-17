@@ -86,7 +86,6 @@ import Testing
                 reason: "the editor's caret line (iOS)"),
         Allowed(file: "Files/Editor/EditorTextView+macOS.swift", line: "withAlphaComponent(0.08)",
                 reason: "the editor's caret line (Mac)"),
-        Allowed(file: "Files/Editor/EditorChrome.swift", line: "tint.opacity(0.14)", reason: "the preview notice banner's tint"),
         Allowed(file: "Files/Editor/SaveCopySheet.swift", line: "cornerRadius: 6", reason: "a sheet's text field frame"),
     ]
 

@@ -1,0 +1,1 @@
+NEW mac,ios: Settings: Percolator now keeps up to one booted simulator per 8 GB of memory (at least 4) before shutting down idle ones, and agents are no longer told to close a simulator they switched away from. (#1466)

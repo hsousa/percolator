@@ -73,7 +73,7 @@ public enum SimulatorTools {
         let after = owned == true ? " \(nowCurrent)" : target.named && owned == false ? "\n" + sharedNote(target.udid) : ""
         let tab = WorkspaceTab.reference(.simulator(opened.tab))
         let switched = opened.replaced.map { replaced in
-            " It showed \(replaced.udid) before" + (replaced.booted ? ", still booted: simulator_close it when you're done with it." : ".")
+            " It showed \(replaced.udid) before" + (replaced.booted ? ", still booted (it shuts down on its own when idle; simulator_close only to free it now)." : ".")
         } ?? ""
         return ToolResult(text: "Opened \(SimulatorFormat.device(opened.device)), shown in this session's simulator tab (\(tab))\(note).\(switched)\(after)")
     }

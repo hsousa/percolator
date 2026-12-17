@@ -374,7 +374,7 @@ import PercolatorProtocol
         await context.replaceNextOpen("BBBB-2")
         let harness = MCPHarness(context: context)
         let switched = await harness.callTool(id: 1, "simulator_open", arguments: #"{"udid": "AAAA-1", "reveal": false}"#)
-        #expect(switched.text?.contains("(simulator:sim-AAAA-1). It showed BBBB-2 before, still booted: simulator_close it when you're done with it.") == true,
+        #expect(switched.text?.contains("(simulator:sim-AAAA-1). It showed BBBB-2 before, still booted (it shuts down on its own when idle; simulator_close only to free it now).") == true,
                 "\(switched.text ?? "")")
         let added = await harness.callTool(id: 2, "simulator_open", arguments: #"{"udid": "AAAA-1", "reveal": false, "new_tab": true}"#)
         #expect(added.text?.contains("It showed") == false)

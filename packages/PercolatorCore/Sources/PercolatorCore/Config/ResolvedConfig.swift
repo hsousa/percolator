@@ -32,8 +32,8 @@ public struct ResolvedXcslot: Sendable, Equatable {
     public static let simIdleShutdownRange = 0...1440
     public static let simBootCapRange = 0...64
 
-    /// Auto (ADR 0044): one booted simulator per 16 GB of memory (GB = 2^30), at least 2.
-    public static func autoSimBootCap(physicalMemory: UInt64) -> Int { max(2, Int(physicalMemory >> 30) / 16) }
+    /// Auto (ADR 0051, amends 0044): one booted simulator per 8 GB of memory (GB = 2^30), at least 4.
+    public static func autoSimBootCap(physicalMemory: UInt64) -> Int { max(4, Int(physicalMemory >> 30) / 8) }
 
     /// The cap the daemon keeps; 0 = off.
     public func resolvedSimBootCap(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {

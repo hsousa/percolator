@@ -182,8 +182,8 @@ private final class Inputs: Sendable {
 
     // MARK: Cap
 
-    @Test(arguments: [(8, 2), (16, 2), (32, 2), (64, 4), (128, 8)])
-    func autoIsOnePer16GBAtLeastTwo(gigabytes: UInt64, cap: Int) {
+    @Test(arguments: [(8, 4), (16, 4), (32, 4), (64, 8), (128, 16)])
+    func autoIsOnePer8GBAtLeastFour(gigabytes: UInt64, cap: Int) {
         #expect(ResolvedXcslot.autoSimBootCap(physicalMemory: gigabytes << 30) == cap)
         #expect(ResolvedXcslot().resolvedSimBootCap(physicalMemory: gigabytes << 30) == cap)
     }

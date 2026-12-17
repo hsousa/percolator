@@ -176,7 +176,7 @@ A project's `.claude/settings.json` and `.mcp.json` are approved on their own. P
 | `shims` | boolean | Queue `xcodebuild`, `swift` and `xcrun` from agents and terminals. Default `true`. |
 | `simIsolation` | boolean | Give each checkout its own simulators for test runs. Default `true`. |
 | `simIdleShutdownMinutes` | number, 0 to 1440 | Minutes a booted session simulator may sit unused before it shuts down. Default 20. 0 turns it off. |
-| `simBootCap` | number, 0 to 64 | How many booted simulators to keep. Unset is automatic, 0 turns the cap off. |
+| `simBootCap` | number, 0 to 64 | How many booted simulators to keep. Unset is automatic: one per 8 GB of memory, at least 4. 0 turns the cap off. |
 
 ## Simulators
 

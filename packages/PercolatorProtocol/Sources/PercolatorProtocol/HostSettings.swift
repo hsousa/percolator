@@ -45,7 +45,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// The global config's `xcslot.simBootCap` as written (clamped `0...64`, 0 = off); nil when unset (Auto), from an older
     /// daemon or when malformed. Added in 181 (#1305).
     public var xcslotSimBootCap: Int?
-    /// What Auto resolves to on this host (`max(2, physical GB / 16)`); nil from an older daemon (clients hide the control).
+    /// What Auto resolves to on this host (`max(4, physical GB / 8)`); nil from an older daemon (clients hide the control).
     /// Added in 181 (#1305).
     public var xcslotSimBootCapAuto: Int?
     /// Read-only: whether the user-level shims (`xcslot shims install`) are installed on the host; nil = unknown.
@@ -350,7 +350,7 @@ public enum HostSettingKey {
     /// `xcslot.coresPerBuild`: the string `all` or `fair`, an int in `1...1024`, or unset (twice the fair share). The
     /// value in force comes back as `SlotPool.coresPerBuild`. Added in 179 (#1299).
     public static let xcslotCoresPerBuild = "xcslot.coresPerBuild"
-    /// Int `0...64` (0 = off) or unset (Auto: `max(2, physical GB / 16)`): the cap on booted simulators (ADR 0044). Added in 181 (#1305).
+    /// Int `0...64` (0 = off) or unset (Auto: `max(4, physical GB / 8)`): the cap on booted simulators (ADR 0044). Added in 181 (#1305).
     public static let xcslotSimBootCap = "xcslot.simBootCap"
     /// `simulators.services.<id>` (#1323, ADR 0045): a bool (keep running / off) or unset (the built-in default), for a
     /// known service id (the daemon checks). Added in 186.

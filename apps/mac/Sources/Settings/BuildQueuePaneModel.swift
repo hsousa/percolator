@@ -105,7 +105,7 @@ struct BuildQueuePaneModel: Equatable {
     static let simBootCapDetail = String(
         localized: "Over this many booted, the least recently used idle ones shut down. Simulators outside Percolator count but are never shut down.")
     static let simulatorsFooter = String(
-        localized: "Auto = one per 16 GB of memory, at least 2. Under memory pressure, idle simulators shut down first so builds can run.")
+        localized: "Auto = one per 8 GB of memory, at least 4. Under memory pressure, idle simulators shut down first so builds can run.")
     /// The counts the popup lists besides Auto and Off.
     static let simBootCapCounts = 1...16
 

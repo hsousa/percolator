@@ -4,14 +4,6 @@ import PercolatorProtocol
 @testable import PercolatorUI
 
 @Suite(.timeLimit(.minutes(1))) struct DiffPresentationTests {
-    @Test func everyStatusHasASymbolAndALabel() {
-        let statuses: [DiffFileStatus] = [.added, .modified, .deleted, .renamed, .untracked]
-        for status in statuses {
-            #expect(!DiffPresentation.symbol(for: status).isEmpty)
-        }
-        #expect(DiffPresentation.symbol(for: .added) != DiffPresentation.symbol(for: .deleted))
-    }
-
     @Test func countsReadPlusAndMinus() {
         let file = DiffFileSummary(path: "a", status: .modified, additions: 12, deletions: 3, hash: "h")
         #expect(DiffPresentation.counts(file) == "+12 −3")

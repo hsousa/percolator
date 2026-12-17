@@ -3,12 +3,13 @@ import Observation
 import PercolatorProtocol
 
 /// One window's Files tab over a shared `FilesSession` (#226): which folders are expanded, the selected path and its
-/// preview, the filter's search, and the diff's M/A/D marks. Expansion and selection persist through `onStateChange`
+/// preview, the filter's search, and the diff's status marks. Expansion and selection persist through `onStateChange`
 /// (`ClientSceneState.files`). Never touches the filesystem: everything shown is the daemon's.
 @MainActor @Observable
 public final class FileTreeModel {
+    /// A file's status in the session's diff, one per `DiffFileStatus` (#1452: Files and the diff tab show one mark).
     public enum Mark: String, Sendable {
-        case added = "A", modified = "M", deleted = "D"
+        case added = "A", modified = "M", deleted = "D", renamed = "R", untracked = "U"
     }
 
     public struct Row: Equatable, Identifiable, Sendable {
@@ -407,9 +408,11 @@ public final class FileTreeModel {
         var next: [String: Mark] = [:]
         for file in summary?.files ?? [] {
             switch file.status {
-            case .added, .untracked: next[file.path] = .added
-            case .modified, .renamed: next[file.path] = .modified
+            case .added: next[file.path] = .added
+            case .modified: next[file.path] = .modified
             case .deleted: next[file.path] = .deleted
+            case .renamed: next[file.path] = .renamed
+            case .untracked: next[file.path] = .untracked
             }
         }
         guard next != marks else { return }

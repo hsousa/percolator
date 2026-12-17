@@ -34,7 +34,7 @@ import Testing
         #expect(FilePresentation.symbol(for: Self.row()) == "doc")
     }
 
-    @Test func iconsTakeTheTextColourAndASelectedRowsMarkFollowsIt() {
+    @Test func iconsTakeTheTextColour() {
         #expect(FilePresentation.textTone(for: Self.row(kind: .dir)) == .primary)
         #expect(FilePresentation.textTone(for: Self.row()) == .primary)
         #expect(FilePresentation.textTone(for: Self.row(kind: .dir, ignored: true)) == .secondary)
@@ -44,8 +44,6 @@ import Testing
         #expect(FilePresentation.iconTone(for: Self.row()) == .primary)
         #expect(FilePresentation.iconTone(for: Self.row(kind: .symlink)) == .primary)
         #expect(FilePresentation.iconTone(for: Self.row(deleted: true)) == .secondary)
-        #expect(FilePresentation.markTone(prominent: false) == .mark)
-        #expect(FilePresentation.markTone(prominent: true) == .onSelection)
     }
 
     @Test func marksAreLabelledInWords() {

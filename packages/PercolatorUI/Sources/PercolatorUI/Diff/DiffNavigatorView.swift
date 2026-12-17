@@ -79,10 +79,7 @@ struct DiffNavigatorView: View {
                 HStack(spacing: geometry.gap) {
                     // The folder rows' disclosure column, empty, so file names line up with folder names.
                     Color.clear.frame(width: geometry.disclosureWidth, height: 1)
-                    Image(systemName: DiffPresentation.symbol(for: file.status))
-                        .foregroundStyle(.secondary)
-                        .treeIconSlot(geometry)
-                        .accessibilityHidden(true)
+                    FileStatusMark(DiffMarks.status(file.status)).treeIconSlot(geometry)
                     Text(verbatim: row.name).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: Spacing.s)
                     if viewed {

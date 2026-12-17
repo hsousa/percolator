@@ -36,8 +36,7 @@ struct DiffFileChangesView: View {
 
     private var header: some View {
         HStack(spacing: Spacing.s) {
-            Image(systemName: DiffPresentation.symbol(for: file.status))
-                .foregroundStyle(.secondary)
+            FileStatusMark(DiffMarks.status(file.status))
             Text(DiffPresentation.label(for: file.status))
             DiffCardCounts(source: source, file: file)
             Spacer(minLength: Spacing.s)

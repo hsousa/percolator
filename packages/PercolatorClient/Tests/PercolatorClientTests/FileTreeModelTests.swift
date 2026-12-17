@@ -521,8 +521,8 @@ import PercolatorProtocol
             DiffFileSummary(path: "New.swift", status: .added, additions: 1, deletions: 0, hash: "f"),
         ], truncated: false))
         #expect(row(model, "README.md")?.mark == .modified)
-        #expect(row(model, "Sources/main.swift")?.mark == .added)
-        #expect(model.marks["Sources/App/App.swift"] == .modified)
+        #expect(row(model, "Sources/main.swift")?.mark == .untracked)
+        #expect(model.marks["Sources/App/App.swift"] == .renamed)
         #expect(model.marks["New.swift"] == .added)
         #expect(FileTreeModel.Mark.deleted.rawValue == "D")
         // Files only: no roll-up onto folders.

@@ -1,7 +1,7 @@
 import PercolatorClient
 import SwiftUI
 
-/// One row of the Files tree: disclosure (folders), icon, name, M/A/D mark; greyed when ignored, struck through when
+/// One row of the Files tree: disclosure (folders), icon, name, status mark; greyed when ignored, struck through when
 /// deleted in the diff; a folder that couldn't be listed says so with Retry.
 public struct FileTreeRow: View {
     /// Points each depth level indents.
@@ -12,8 +12,6 @@ public struct FileTreeRow: View {
     let row: FileTreeModel.Row
     let onToggle: () -> Void
     let onRetry: () -> Void
-    /// `.increased` on a selected row in a focused list (accent fill): the coloured mark switches to the text colour.
-    @Environment(\.backgroundProminence) private var prominence
     /// The icon's square slot; scales with Dynamic Type on iOS.
     @ScaledMetric(relativeTo: .body) private var slot = BaseTokens.markSlot
 
@@ -23,13 +21,11 @@ public struct FileTreeRow: View {
         self.onRetry = onRetry
     }
 
-    private func style(_ tone: FilePresentation.RowTone, mark: FileTreeModel.Mark? = nil) -> AnyShapeStyle {
+    private func style(_ tone: FilePresentation.RowTone) -> AnyShapeStyle {
         switch tone {
         case .accent: AnyShapeStyle(Color.accentColor)
         case .primary: AnyShapeStyle(.primary)
         case .secondary: AnyShapeStyle(.secondary)
-        case .mark: AnyShapeStyle(mark.map(FilePresentation.markColor) ?? .secondary)
-        case .onSelection: AnyShapeStyle(.primary)
         }
     }
 
@@ -70,14 +66,8 @@ public struct FileTreeRow: View {
                     }
                 if row.isLoading { ProgressView().controlSize(.mini) }
                 Spacer(minLength: Spacing.s)
-                if let mark = row.mark {
-                    // Decorative: the name's accessibility value says it in words.
-                    Text(verbatim: mark.rawValue)
-                        .font(.caption.monospaced().weight(.semibold))
-                        .foregroundStyle(style(FilePresentation.markTone(prominent: prominence == .increased), mark: mark))
-                        .help(FilePresentation.markLabel(mark))
-                        .accessibilityHidden(true)
-                }
+                // Decorative: the name's accessibility value says it in words.
+                if let mark = row.mark { FileStatusMark(DiffMarks.status(mark)) }
             }
             // A folder's whole line toggles it (the host makes folder rows unselectable). Not the failure line below (its
             // Retry would toggle too). Indented here so the indent is part of the line.

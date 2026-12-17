@@ -2,7 +2,7 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A card's header (#1152): chevron, status glyph, name, folder (cut from its head), counts, the reason it starts
+/// A card's header (#1152): chevron, status mark, name, folder (cut from its head), counts, the reason it starts
 /// collapsed with Show Diff, Viewed and Open. Pinned under the bar while its card's body scrolls (a section header).
 struct DiffCardHeader: View {
     let source: any DiffSource
@@ -38,9 +38,7 @@ struct DiffCardHeader: View {
             .accessibilityLabel(Text(isCollapsed ? "Show Diff" : "Hide Diff", bundle: .module))
             .accessibilityIdentifier("diff-card-toggle-\(file.path)")
 
-            Image(systemName: DiffPresentation.symbol(for: file.status))
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(Text(DiffPresentation.label(for: file.status)))
+            FileStatusMark(DiffMarks.status(file.status), announces: true)
             Text(verbatim: DiffPresentation.name(of: file.path))
                 .fontWeight(.semibold)
                 .lineLimit(1)

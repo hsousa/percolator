@@ -14,16 +14,6 @@ public enum DiffPresentation {
         public let kind: Kind
     }
 
-    public static func symbol(for status: DiffFileStatus) -> String {
-        switch status {
-        case .added: "plus.circle"
-        case .modified: "pencil.circle"
-        case .deleted: "minus.circle"
-        case .renamed: "arrow.right.circle"
-        case .untracked: "questionmark.circle"
-        }
-    }
-
     public static func label(for status: DiffFileStatus) -> LocalizedStringResource {
         switch status {
         case .added: LocalizedStringResource("Added", bundle: #bundle)

@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// Holds the session's shared `FilesSession` (`FilesSessionRegistry`) and `DiffSession` (for the M/A/D marks) while the
+/// Holds the session's shared `FilesSession` (`FilesSessionRegistry`) and `DiffSession` (for the status marks) while the
 /// Files tab is on screen, plus this window's `FileTreeModel` (expansion and selection kept in `ClientSceneState.files`).
 struct FilesTab: View {
     let session: Session

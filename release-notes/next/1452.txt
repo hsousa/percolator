@@ -1,0 +1,1 @@
+FIXED: A file's change status now shows as the same coloured letter in the Files tree, the Diff tab's file list and its file headers (A added, M modified, D deleted, R renamed, U untracked). (#1452)

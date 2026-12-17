@@ -48,6 +48,8 @@ public enum FilePresentation {
         case .added: String(localized: "added", bundle: #bundle)
         case .modified: String(localized: "modified", bundle: #bundle)
         case .deleted: String(localized: "deleted", bundle: #bundle)
+        case .renamed: String(localized: "renamed", bundle: #bundle)
+        case .untracked: String(localized: "untracked", bundle: #bundle)
         }
     }
 
@@ -71,26 +73,15 @@ public enum FilePresentation {
         }
     }
 
-    /// How a row's name, icon and mark are tinted. Folder icons are accent (folders are never selected, so the
-    /// selection fill never hides them; ignored ones secondary); other icons take the name's text colour (primary,
-    /// secondary when ignored or deleted), so a selected file's icon stays visible; marks are coloured except on a
-    /// selected row (increased background prominence), where they follow the text colour.
-    enum RowTone: Equatable { case accent, primary, secondary, mark, onSelection }
+    /// How a row's name and icon are tinted (its status mark: `FileStatusMark`). Folder icons are accent (folders are
+    /// never selected, so the selection fill never hides them; ignored ones secondary); other icons take the name's text
+    /// colour (primary, secondary when ignored or deleted), so a selected file's icon stays visible.
+    enum RowTone: Equatable { case accent, primary, secondary }
 
     static func textTone(for row: FileTreeModel.Row) -> RowTone { row.ignored || row.isDeleted ? .secondary : .primary }
 
     static func iconTone(for row: FileTreeModel.Row) -> RowTone {
         row.kind == .dir && !row.ignored ? .accent : textTone(for: row)
-    }
-
-    static func markTone(prominent: Bool) -> RowTone { prominent ? .onSelection : .mark }
-
-    static func markColor(_ mark: FileTreeModel.Mark) -> Color {
-        switch mark {
-        case .added: .diffAdded
-        case .modified: .diffModified
-        case .deleted: .diffRemoved
-        }
     }
 
     // MARK: Preview

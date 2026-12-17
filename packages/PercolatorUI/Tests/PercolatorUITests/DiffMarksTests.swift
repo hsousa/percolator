@@ -1,4 +1,5 @@
 import SwiftUI
+import PercolatorClient
 import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
@@ -68,5 +69,43 @@ import Testing
             "Edit", ["file_path": .string("/a/b.swift"), "old_string": .string("a\nb"), "new_string": .string("a\nc\nd")], result: "ok"))
         let changes = try #require(summary.changes)
         #expect(summary.trailing == changes.addedText + " " + changes.removedText)
+    }
+    /// One file status mark (#1452): a coloured letter (never colour alone) for the diff tab and Files alike.
+    @Test func everyDiffStatusHasALetterAToneAndALabel() {
+        let expected: [(DiffFileStatus, String, DiffMarks.StatusTone, String)] = [
+            (.added, "A", .added, "Added"), (.modified, "M", .modified, "Modified"), (.deleted, "D", .removed, "Deleted"),
+            (.renamed, "R", .secondary, "Renamed"), (.untracked, "U", .added, "Untracked"),
+        ]
+        for (status, letter, tone, label) in expected {
+            let mark = DiffMarks.status(status)
+            #expect(mark.letter == letter)
+            #expect(mark.tone == tone)
+            #expect(mark.label == label)
+            #expect(mark.label == String(localized: DiffPresentation.label(for: status)))
+        }
+    }
+
+    @Test func everyFilesMarkMatchesTheDiffTabsLetterAndTone() {
+        let expected: [(FileTreeModel.Mark, DiffFileStatus, String)] = [
+            (.added, .added, "added"), (.modified, .modified, "modified"), (.deleted, .deleted, "deleted"),
+            (.renamed, .renamed, "renamed"), (.untracked, .untracked, "untracked"),
+        ]
+        for (mark, status, label) in expected {
+            let files = DiffMarks.status(mark)
+            #expect(files.letter == DiffMarks.status(status).letter)
+            #expect(files.letter == mark.rawValue)
+            #expect(files.tone == DiffMarks.status(status).tone)
+            #expect(files.label == label)
+            #expect(files.label == FilePresentation.markLabel(mark))
+        }
+    }
+
+    @Test func tonesAreTheDiffColoursAndASelectedRowFollowsTheText() {
+        #expect(DiffMarks.StatusTone.added.color == Color.diffAdded)
+        #expect(DiffMarks.StatusTone.modified.color == Color.diffModified)
+        #expect(DiffMarks.StatusTone.removed.color == Color.diffRemoved)
+        #expect(DiffMarks.StatusTone.secondary.color == nil)
+        #expect(FileStatusMark.followsText(prominence: .increased))
+        #expect(!FileStatusMark.followsText(prominence: .standard))
     }
 }

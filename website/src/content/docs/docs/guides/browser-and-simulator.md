@@ -1,0 +1,89 @@
+---
+title: Browser and simulator
+description: Use the built-in browser, iOS simulators and the other tabs of a session, alone or together with your agents.
+sidebar:
+  order: 7
+covers:
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/Layout.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserHostTransport.swift
+---
+
+Every session has tabs. Besides the conversation, a session can show a browser, an iOS simulator, files, a diff and terminals. You and your agents share the browser and the simulator. What the agent sees is what you see, and either of you can drive.
+
+## Browser tabs
+
+Percolator has its own browser, a Chromium-based one, built into the app. Open a browser tab in a session and use it like any browser: type an address, go back and forward, reload. Right-click a link to open it in a new tab or copy it. Command-click or middle-click opens a background tab.
+
+Web Inspector docks below the page in the same tab, so you can debug without leaving the session.
+
+### Dev servers
+
+A session's local servers, such as a dev server an agent or one of your terminals started, are listed in an empty browser tab and in the toolbar's **Dev Servers** popover. Click one to open it. This also works when you look at a session on another Mac.
+
+### Agents and the browser
+
+Agents drive the same browser tabs you see. They can open a page, click, type, scroll, press keys, take screenshots and read the page, and wait for it to load. You watch it happen in the tab, and you can take over at any time.
+
+Agents open any site, including `localhost`, local network and tailnet pages, without asking you to approve it.
+
+See [Agent tools](/percolator/docs/reference/agent-tools/) for what agents can do.
+
+### Sign-ins
+
+Sign in to a site in a browser tab as you would anywhere else. Percolator keeps the browser's data on your Mac, in `~/.percolator/browser-profile`, so sign-ins and cookies last between launches.
+
+:::note
+Percolator keeps one browser profile per Mac, and agents use the same browser. A site you are signed in to is signed in for your agents too.
+:::
+
+## iOS simulator tabs
+
+A simulator tab shows an iOS simulator inside the session. Percolator draws the device in Xcode's own frame. The buttons on the frame work: click the home, power and volume buttons to press them on the device. You can rotate the device, and foldable devices show their folded poses.
+
+Each checkout gets its own simulators, so two sessions never boot, install on or erase each other's. Test runs that name a simulator use the checkout's private copy. A session can use several simulators at once.
+
+Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. If a project needs one, turn it on in Settings > Simulators > **Simulator services** for every project, or in a single project's settings. Agents can also ask whether a project's simulators support a feature, such as push notifications or HealthKit, and which service to keep on.
+
+### Agents and the simulator
+
+Agents can open a simulator of a specific device, like an iPhone Duo or an iPad, tap, type, swipe, press the hardware buttons, rotate it, take screenshots and read the screen's elements. They can run a whole flow in one step and find elements by label or accessibility identifier. They can also erase the session's own simulators.
+
+When an agent switches to another device, it reuses the session's simulator tab. When an agent shuts a simulator down, its tab closes too.
+
+### Memory and shutdown
+
+Booted simulators use a lot of memory, so Percolator keeps them in check:
+
+- Idle simulators shut down after a while, 20 minutes by default.
+- A cap limits how many stay booted. Over it, the least recently used idle ones shut down first.
+- A simulator an agent leaves for you stays up for 30 minutes after it reports or notifies you. Agents can keep one longer.
+- Archiving a session or removing its project shuts its simulators down.
+
+Set these in Settings > Simulators. See the [build queue guide](/percolator/docs/guides/build-queue/) for details.
+
+## Other tabs
+
+### File preview and files
+
+The Files tab browses the session's files. Open one in a tab to read it or edit it in place, with find, replace and autosave. A preview tab shows a single file, such as a document or a picture. When an agent opens a file for you, it appears in a preview tab. An HTML file is opened in a browser tab, rendered, rather than shown as source.
+
+### Diff
+
+The Diff tab shows what changed in the session's checkout. In a worktree session, Session scope shows every change since it branched, committed or not, and lists its commits.
+
+### Terminals
+
+Terminals are tabs too. They open in the bottom region.
+
+## Regions
+
+A session's tabs sit in three regions: main, bottom and side.
+
+| Region | What opens there |
+| --- | --- |
+| Main | The conversation and the session's own pages. |
+| Bottom | Terminals. |
+| Side | Everything that goes along with the conversation: diff, files, browser, simulator and preview tabs. |
+
+Opening a tab that is already open leaves it where it is. A new browser, simulator or preview tab joins the others of its kind. Agents follow the same rules when they open a tab for you.

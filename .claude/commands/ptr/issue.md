@@ -65,7 +65,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 - One pass. `small`: self-review `git diff origin/main...HEAD` against the checklist. `large`: `/code-review medium`; `high` only for protocol/wire, persisted formats, security/consent, concurrency.
 - **Coverage** first: each uncovered line from Verify (`diff-coverage.sh --no-run <Package>` reprints) → write the test or `manual: <why>`. Then the **coverage map**: one line per behaviour added/changed → `Suite/test` that asserts it, or `manual: <why>`. "No test yet" is not a reason. `apps/mac`: map only.
-- Checklist: mandated test missing = blocker; AGENTS.md rules; cleanup on remove; dangling refs; leaked processes/files; blank/broken UI states.
+- Checklist: mandated test missing = blocker; AGENTS.md rules; user-visible change → its docs page (`website/src/content/docs/docs/`) says it (`scripts/docs/check.sh`); cleanup on remove; dangling refs; leaked processes/files; blank/broken UI states.
 - Each finding: verify against the code, then **fix now** (anything this issue introduced, AGENTS.md/ADR contradictions, cheap polish in touched code) or **dismiss** with a reason. Follow-up issue only if pre-existing or blocked on something unavailable (real `claude`, a device, a decision) and harmless. Missing tests are never a follow-up.
 - After fixes: only the lanes of `scripts/affected-packages.sh -- <files the fixes touched>`, package lanes filtered to the affected suites (`--filter <Suite>`; `--mac -only-testing:PercolatorMacTests/<Suite>`). Never re-run a green lane without an edit it covers. Then `verified-tree.sh record`.
 

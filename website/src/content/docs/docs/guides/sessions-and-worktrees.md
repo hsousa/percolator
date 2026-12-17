@@ -1,0 +1,162 @@
+---
+title: Sessions and worktrees
+description: How sessions use your project folder or a git worktree, and how worktrees are set up, reused, forked and archived.
+sidebar:
+  order: 1
+covers:
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/ProjectSettings.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+WorktreePool.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Sessions/SessionManager+Setup.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/ForkSession/*
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
+  - apps/mac/Sources/Shell/WorktreePoolSection.swift
+  - apps/mac/Sources/Shell/WorktreeSetupSection.swift
+  - apps/mac/Sources/Shell/DefaultWorkspaceSection.swift
+  - apps/mac/Sources/Settings/SessionNamingPane.swift
+---
+
+A session is one place where an agent works, with its own transcript, terminals and tabs. A project can have as many sessions as you like, and they run side by side.
+
+## Project folder or worktree
+
+A session uses one of two workspaces.
+
+- **Project folder.** The agent works directly in your project. Use this for quick questions or when you want to watch changes land in your own checkout. Projects that are not git repositories always use this.
+- **Worktree.** The agent works in its own git worktree on its own branch. Several agents can edit the same project without touching each other's files or yours.
+
+Choose the workspace in the New Session sheet. The default is a new worktree for git projects. Change it per project in Project Settings… under New Sessions › Workspace. You can also start a session on an existing branch that is not checked out anywhere else.
+
+A new worktree starts from your project's default branch. Percolator fetches the remote's copy first when it can, and uses your local branch instead if it holds commits the remote does not. You can pick another base branch in the workspace menu.
+
+## The worktree pool
+
+Creating a git worktree and building in it from scratch is slow. Percolator keeps worktree folders around and reuses them, so build caches stay warm.
+
+- When you archive a worktree session, its folder goes back to the pool instead of being deleted. Its changes are cleared and the branch is released.
+- The next new session picks the most recently released folder.
+- Folders are named `ptr-01`, `ptr-02` and so on. A folder name tells you nothing about its session.
+
+Reuse is on by default. Project Settings… has a Worktree Pool section. Reuse Worktrees turns it on or off. Free Worktrees Kept and Prune After Days Unused set the limits below. Wipe on Reuse sets the `wipe` patterns. In the Pool shows what the pool holds, and Empty Pool… deletes the free folders.
+
+By default Percolator keeps up to four free folders per project and removes a free folder that has gone unused for seven days. A free folder is never one that a live session is using.
+
+You can set the same options in `.percolator.json`:
+
+```json
+{
+  "version": 1,
+  "worktrees": {
+    "reuse": {
+      "enabled": true,
+      "maxFree": 4,
+      "idleDays": 7,
+      "wipe": ["*.profraw"]
+    }
+  }
+}
+```
+
+`wipe` lists ignored files that are deleted each time a folder is reused. Everything else that git ignores, such as `node_modules` or build output, is kept on purpose.
+
+Set `"reuse": false` to give every session a fresh worktree that is deleted when you archive the session.
+
+`worktrees.directory` sets the folder that holds a project's worktrees. It accepts `~` and `{project}`. In a project file it needs your trust, like commands do: see [Trust](/percolator/docs/reference/settings/#trust). A folder inside a hidden folder of your home, or inside another project, is refused.
+
+## Set up and tear down a worktree
+
+A fresh worktree has none of your ignored files. Setup puts them in place before the agent starts. Project Settings… has a Worktree Setup section with Copy Files, Link Folders, Teardown Command and Wait for Setup. `.percolator.json` has the same keys:
+
+```json
+{
+  "version": 1,
+  "worktrees": {
+    "setup": {
+      "copy": [".env", "config/*.local"],
+      "link": ["node_modules"],
+      "command": "npm ci",
+      "wait": true
+    },
+    "teardown": {
+      "command": "docker compose down"
+    }
+  }
+}
+```
+
+- `copy` lists globs of git-ignored files to copy from the project folder, such as `.env`.
+- `link` lists folders to link to the project folder's copy instead of copying them, such as `node_modules`.
+- `command` runs in a Setup terminal in the new worktree.
+- `wait` holds the first prompt until the setup command succeeds. In Project Settings… this is Wait for Setup. It is off by default.
+- `teardown.command` runs before the worktree is removed, or before its folder is released to the pool.
+
+Paths in `copy` and `link` are relative to the project and stay inside it.
+
+Both commands run only after you trust the project's commands. Until then Settings shows "Not run until this project's commands are trusted." A command you type into Project Settings… on your own Mac runs without asking again. See [Trust](/percolator/docs/guides/agents/#trust-for-project-files).
+
+To run setup again in a session, choose Run Setup Again from the Session menu.
+
+## Naming
+
+You do not have to name sessions. Percolator names a new session from your first message. For a new worktree whose branch you did not name yourself, the branch is renamed to match. If your first message gives it nothing to go on, such as a bare `/command`, it names the session again after the agent's next replies.
+
+If a message names an issue, such as `#123`, Percolator uses the GitHub CLI (`gh`) to read the issue and name the session after it.
+
+Turn this off with Name sessions automatically in Settings › Session naming.
+
+To rename a session yourself, use any of these:
+
+- Rename… in the session's menu in the sidebar.
+- Rename Session… in the Session menu.
+- `/rename` in the message box. `/rename New title` sets the title directly.
+
+## Fork a session
+
+Forking starts a new session from a point in an existing conversation.
+
+1. Choose Fork from Here on an agent reply, or type `/fork` to fork from the latest reply.
+2. Give the fork a name.
+3. Choose Same workspace, or New worktree and a branch name.
+
+With Same workspace the fork works in the original's folder and branch. You cannot fork a session whose worktree folder has been removed.
+
+## Child sessions
+
+An agent can start side-quest sessions of its own. A child gets its own worktree and runs its own agent. It reports back to the session that started it.
+
+Before a child starts, the agent declares a plan of what it wants to start. Project Settings… has an Agent Sessions section, "Agents start sessions", with two choices:
+
+- After you approve their plan. This is the default. The session asks you to allow the plan.
+- Without asking.
+
+Each project can differ. If you archive a parent that still has running children, Percolator asks whether to keep them running or archive them too.
+
+See [Agents](/percolator/docs/guides/agents/) for the tools agents use to do this.
+
+## Archive a session
+
+Archive a session when you are done with it.
+
+1. Choose Archive in the session's menu in the sidebar, or type `/archive` in the message box.
+2. If the session has work that is not safe, Percolator tells you before it acts: uncommitted changes, or a branch that is not merged and would be deleted. Archive Anyway or Discard Changes and Archive proceeds. Otherwise cancel and save your work first.
+
+Archiving stops the session's agents and terminals. A worktree's folder is released to the pool, or removed if reuse is off. A branch that Percolator created is deleted when it is merged. When the folder goes back to the pool, an unmerged branch is kept. A branch you made yourself is never deleted.
+
+Archived sessions are listed in the project page under Archived Sessions. Choose Restore to bring one back. Restoring checks the branch out again.
+
+## Layout: regions and tabs
+
+A session's tabs sit in three regions.
+
+| Region | Holds by default |
+| --- | --- |
+| Main | The agent, Settings |
+| Side panel | Diff, Files, Tasks, browser, simulator and preview tabs |
+| Bottom panel | Terminals |
+
+A new tab opens where its kind belongs. A tab that is already open stays where it is. A second browser, simulator or preview tab opens beside the first.
+
+Drag a tab to move it between regions. Toggle the side panel with Toggle Inspector (`⌥⌘S`) and the bottom panel with Toggle Bottom Panel (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
+
+Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
+
+New tabs: New Terminal (`⌘T`), New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).

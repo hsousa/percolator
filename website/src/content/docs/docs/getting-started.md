@@ -1,0 +1,83 @@
+---
+title: Getting started
+description: Install Percolator, add a project, and start your first agent session.
+covers:
+  - packages/PercolatorUI/Sources/PercolatorUI/Palette/NewSession/*
+  - packages/PercolatorUI/Sources/PercolatorUI/Commands/AppCommandRegistry+BuiltIn.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
+  - apps/mac/MenuBar/MenuBarContent.swift
+---
+
+Percolator is a native Mac app that runs coding agents, such as Claude Code and Codex, in sessions. Each session has its own transcript, terminals, files and diff. This page takes you from download to a running agent.
+
+## Requirements
+
+- A Mac with Apple silicon, running macOS 27 or later.
+- At least one coding agent installed and signed in on the Mac: Claude Code (`claude`) or Codex (`codex`).
+- For projects that use worktrees: a git repository.
+
+## Install
+
+1. [Download the latest build](https://percolator.updates.butitworks.com/Percolator.dmg).
+2. Open the disk image and drag Percolator to Applications.
+3. Open Percolator from Applications.
+
+Percolator keeps itself up to date. You can also choose Check for Updates… from the Percolator menu.
+
+### The background service
+
+Percolator is two parts. The window you see is a client. The work happens in a background service called `percolatord`, the daemon. It owns your projects, sessions, agents, terminals and git. The app starts it for you.
+
+Because the daemon runs on its own, your agents keep working when you close the window. A menu bar item shows how many sessions are waiting on you. To stop the service, choose Quit Daemon… from that menu bar item. If the window is still open afterwards, it offers Start Daemon.
+
+## Add a project
+
+A project is a folder, usually a git repository.
+
+1. Choose Project… from the sidebar's `+` menu, or press `⌘K` and choose Add Project….
+2. Pick the folder.
+
+The project appears in the sidebar. A new project has no sessions yet.
+
+## Create a session
+
+A session is one place where an agent works. It is either the project folder itself or its own git worktree. See [Sessions and worktrees](/percolator/docs/guides/sessions-and-worktrees/) for the difference.
+
+1. Press `⌘N`, or choose New Session… from the File menu.
+2. Check the project and workspace at the top of the sheet. Each is a menu. The workspace is the project's default, the project folder, a new worktree or an existing branch. Choose what you want from the workspace menu.
+3. Type what you want the agent to do.
+4. Check the settings chip under the message box. It shows the model and opens a menu for Model, Effort and Permissions. See [Agents](/percolator/docs/guides/agents/) for what they do.
+5. Send the message.
+
+The session starts, the agent begins working, and Percolator names the session from your first message.
+
+:::tip
+To use another provider or account, pick it at the top of the settings chip's menu, or press `⌘K` and choose Provider…. A provider that is not installed or not signed in is marked as unavailable. Settings › Agents has a Check Again button.
+:::
+
+## What is in a session window
+
+A session window has three regions.
+
+- **Main.** The agent's transcript and the message box. This is where you read what the agent did, answer its questions and approve what it asks to run.
+- **Side panel.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Inspector (`⌥⌘S`).
+- **Bottom panel.** Terminals open here. Toggle it with Toggle Bottom Panel (`⌘J`).
+
+Useful actions, all in the Session menu or the command palette (`⌘K`):
+
+| Action | Shortcut |
+| --- | --- |
+| New Terminal | `⌘T` |
+| Show Diff | `⌘D` |
+| Show Files | `⇧⌘E` |
+| Next Session / Previous Session | `⇧⌘]` / `⇧⌘[` |
+
+The palette also finds sessions, files, settings and every transcript by typing.
+
+## Next steps
+
+- [Sessions and worktrees](/percolator/docs/guides/sessions-and-worktrees/): how checkouts are made, reused and cleaned up.
+- [Agents](/percolator/docs/guides/agents/): models, permissions, the composer and trust.
+- [Browser and simulator](/percolator/docs/guides/browser-and-simulator/): tabs the agent and you both drive.
+- [iPhone](/percolator/docs/guides/iphone/): follow your sessions from your phone.
+- [Troubleshooting](/percolator/docs/reference/troubleshooting/)

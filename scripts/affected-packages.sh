@@ -133,6 +133,11 @@ lanes() {
         [[ ! -f "$root/$gc_test" || "$script_tests" == *" $gc_test "* ]] || script_tests="$script_tests$gc_test " ;;
       # The site (#1179): its own lane only; its scripts also run the script tests naming them (test-website.sh).
       website/scripts/*) lane_website=1; add_tests_naming x "$path" ;;
+      # The docs pages (#1413): test-docs.sh checks every page's covers patterns against this checkout.
+      website/src/content/docs/*)
+        lane_website=1
+        docs_test="scripts/tests/test-docs.sh"
+        [[ ! -f "$root/$docs_test" || "$script_tests" == *" $docs_test "* ]] || script_tests="$script_tests$docs_test " ;;
       website/*|release-notes/*) lane_website=1 ;;
       scripts/website.sh) lane_website=1; add_tests_naming website.sh ;;
       scripts/tests/*/*) add_tests_naming "" ;;  # a helper shared by the script tests: all of them

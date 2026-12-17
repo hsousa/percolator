@@ -38,12 +38,14 @@ export const nav = [
   { label: 'Architecture', href: url('#architecture'), section: 'architecture' },
   { label: 'Agents', href: url('#agents'), section: 'agents' },
   { label: 'Open source', href: url('#open-source'), section: 'open-source' },
+  { label: 'Docs', href: url('docs') },
   { label: 'GitHub', href: repoURL },
 ];
 
 export const footer = [
   { label: 'Privacy', href: url('privacy') },
   { label: 'Support', href: url('support') },
+  { label: 'Docs', href: url('docs') },
   { label: 'Release notes', href: url('release-notes') },
   { label: 'MIT license', href: licenseURL },
   { label: 'GitHub', href: repoURL },

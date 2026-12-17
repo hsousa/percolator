@@ -12,6 +12,7 @@ Integrate the current branch straight into `main` and push. **Never open a PR. D
 - Issue numbers: from the branch name (`claude/<n>-…`, a slot's `<n>-…`) and every `(#N)` in `git log --oneline main..HEAD`. If none, create the issue with `/ptr:create-issue`, then add `(#N)` to each subject via the squash in step 4.
 - `git status`: a dirty tree is not a stop. Run the `/ptr:commit` flow first (one commit, `type: description (#issue)`, no tests: step 3 verifies), then continue.
 - Release note: for every issue number found, check that `release-notes/next/` has a fragment covering it (`grep -l "#<n>" release-notes/next/*.txt`, also matches merged `(#1, #2)` lines, or compiled `release-notes/<platform>/*.md`). Missing → run the `/ptr:release-note <n>` flow (`INTERNAL` when the change is invisible to every shipped platform), commit the fragment with the change as its own commit tagged `(#<n>)` so step 4 folds it in. Never ask; the note is always created. Then `scripts/release-notes/check.sh` (vs `origin/main`, the check CI's `release-note` job runs on PRs): exit 1 names a platform whose shipped code changed with no fragment line listing it → widen or add the note (same flow, `--platform` that one) and re-run; exit 2 → fix the malformed fragment it names.
+- Docs (#1413): `scripts/docs/check.sh` (vs `origin/main`; CI's `docs` job on PRs). Exit 1 "changed without the page" → read the named page in `website/src/content/docs/docs/` against the change: update what it now gets wrong or misses (shipped behaviour only, user language, its `covers:` if paths moved) and commit it tagged `(#<n>)`; nothing a reader would notice → note `No-Docs-Update: <reason>` for that issue: step 4 puts it in the issue's squash message (a trailer waives only its own commit's paths) and re-runs the check. A user-visible feature no page covers → add it to the closest page (and its `covers:`), or a new page. Exit 1 "matches no file" → fix the pattern. Exit 2 → fix the page's frontmatter. Re-run until 0. Never ask.
 
 ## 2. Worktree or main checkout?
 
@@ -39,7 +40,7 @@ BASE=$(git merge-base HEAD origin/main)
 git log --oneline "$BASE"..HEAD
 ```
 
-One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged.
+One commit per issue: group commits by `(#N)` (fold obviously related untagged ones; leave unrelated ones standalone). `git reset --soft "$BASE"`, then per group stage by name and commit `type: summary of the whole body of work (#N)` (feat > fix > refactor > chore) with a why-body, via HEREDOC; keep every `No-Release-Note:`/`No-Docs-Update:` trailer of the group's commits (and the docs waivers step 1 noted) as trailers of the new message. Then `scripts/docs/check.sh` must exit 0. Add no attribution lines unless the harness reminder asks for them. Verify nothing is left unstaged.
 
 ## 5. Lock, rebase, verify the rebase, push
 

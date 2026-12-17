@@ -1,0 +1,107 @@
+---
+title: Build queue
+description: How Percolator keeps parallel agents from overloading your Mac with builds, tests and simulators.
+sidebar:
+  order: 6
+covers:
+  - packages/PercolatorSlots/Sources/xcslot/RunCommand.swift
+  - packages/PercolatorSlots/Sources/xcslot/ShimCommand.swift
+  - packages/PercolatorSlots/Sources/xcslot/StatusCommand.swift
+  - packages/PercolatorSlots/Sources/xcslot/Watchdog.swift
+  - apps/mac/Sources/Settings/BuildQueuePane.swift
+  - apps/mac/Sources/Settings/SimulatorsPane.swift
+  - apps/mac/Sources/Settings/BuildQueuePaneModel.swift
+---
+
+The build queue lets only a few Xcode builds and test runs go at a time on a Mac, and makes the rest wait their turn. Without it, several agents start several `xcodebuild` and `swift test` runs at once: the Mac slows to a crawl, tests time out, and simulators fight over the same resources.
+
+The queue is a command-line tool called `xcslot`. Percolator installs and drives it for you.
+
+## How it works
+
+Percolator puts small wrapper scripts for `xcodebuild`, `swift` and `xcrun` first on the `PATH` of every agent and terminal it starts. When an agent runs `xcodebuild test`, the wrapper asks the queue for a place in line. When it is the command's turn, it runs as normal. You see the usual output, and the exit status is the command's own.
+
+The queue works across the whole Mac. Builds from every session and every project share one line, so ten agents in ten worktrees still behave.
+
+While a command waits, it prints a short note to its output saying where it stands. The build queue card in the app shows the same line.
+
+A few details you may notice:
+
+- A test run is split in two. The build runs in the build line, then the tests run in the test line, so a slow test run does not hold up other builds.
+- The queue learns how long your builds take and how heavy they are, and uses that to order the line.
+- Each build gets a cap on processor cores, so one build cannot take the whole machine.
+
+## Check the queue
+
+The build queue card at the bottom of the sidebar shows what is running and waiting. It appears while the queue has something to show. Point at a job to stop it or choose **Run next**. Settings > Build queue > **Recent runs** lists finished runs.
+
+From a terminal that Percolator started, run:
+
+```sh
+xcslot status
+```
+
+It lists each pool, how much of its budget is in use, and the commands running or waiting.
+
+## Pools and budgets
+
+The queue has separate pools. Each has a budget, the number of things allowed at once.
+
+| Pool | What it limits |
+| --- | --- |
+| Xcode builds at once | Compiling with `xcodebuild` or `swift`, including the build before a test run, and Swift package tests. |
+| Test runs at once | Running `xcodebuild` tests once their build is done. These mostly wait on simulators and apps. |
+| UI-test virtual machines at once | Mac UI tests running in throwaway virtual machines. macOS allows no more than 2. |
+
+Change a budget in Settings > Build queue > Limits. The same section sets the processor cores per build. Automatic is the default and works for most Macs.
+
+:::note
+A higher budget does not make a build faster. It lets more run together. If your Mac struggles, lower the budget.
+:::
+
+## Turning the queue on or off
+
+In Settings > Build queue:
+
+- Queue builds and tests from agents and terminals: on by default. When it is off, agents run `xcodebuild` and `swift` directly.
+- Queue builds started outside Percolator: installs the same wrappers in `~/.local/share/xcslot/shims`. Builds you start from your own terminal or another tool join the queue once that folder is first on your `PATH`. Use Remove to undo it.
+
+You can skip the queue for one command by setting `XCSLOT_DISABLE=1` in its environment.
+
+## Simulator isolation
+
+When a test run names an iOS simulator, Percolator gives each checkout its own private copy. Sessions never boot, install on or erase each other's simulators.
+
+Private simulators run slimmed down. Background services such as iCloud, Siri and HealthKit stay off to save memory. If a project needs one, turn it on in Settings > Simulators > Simulator services, or in a project's settings. See the [simulators section of the browser and simulator guide](/percolator/docs/guides/browser-and-simulator/#ios-simulator-tabs).
+
+Settings > Simulators has these controls:
+
+| Control | Meaning |
+| --- | --- |
+| Give each session its own simulators | Turns isolation on or off. On by default. |
+| Keep at most | The number of booted simulators Percolator keeps. Over it, the least recently used idle ones shut down. Auto is one per 16 GB of memory, at least 2. Off removes the cap. Simulators started outside Percolator count toward it but are never shut down. |
+| Shut down idle session simulators after | Minutes a booted simulator sits unused before it is shut down. The default is 20. Enter 0 to never shut them down. |
+
+Under memory pressure, idle simulators shut down first so builds can run. Booted simulators also show in the build queue card, where you can shut one down or keep it.
+
+A simulator an agent leaves for you stays booted for 30 minutes after it reports or notifies you.
+
+## Settings keys
+
+These live in your global `~/.percolator/config.json` and apply to the whole Mac. The settings panes write them for you. See the [settings reference](/percolator/docs/reference/settings/#xcslot).
+
+| Key | Type | Default |
+| --- | --- | --- |
+| `xcslot.shims` | boolean | `true` |
+| `xcslot.simIsolation` | boolean | `true` |
+| `xcslot.simIdleShutdownMinutes` | number, 0 to 1440 | `20` |
+| `xcslot.simBootCap` | number, 0 to 64 | Auto |
+
+## Exit codes you may see
+
+A queued command exits with its own status. Two codes come from the queue itself:
+
+- `75`: the command gave up waiting for a place in line. Check `xcslot status` to see what is holding the line, then run the command again.
+- `124`: the command hung and the queue stopped it. By default a run is stopped after 60 minutes in total or after 10 minutes with no output and no CPU use. Before it kills the run, the queue writes a hang report and prints its path, with the tests that had started and not finished. Read the report to find the stuck test.
+
+If a run waits a long time with nothing in front of it, see [Troubleshooting](/percolator/docs/reference/troubleshooting/#a-build-is-stuck-in-the-queue).

@@ -1,0 +1,75 @@
+---
+title: The iPhone app
+description: Pair an iPhone with your Mac, work with sessions from the phone, and get notified when an agent needs you.
+sidebar:
+  order: 3
+covers:
+  - apps/ios/Sources/Pairing/*
+  - apps/ios/Sources/Shell/HostSettingsPage.swift
+  - apps/ios/Sources/Shell/HostPickerButton.swift
+  - apps/ios/Sources/Workspace/AgentTab.swift
+---
+
+The iPhone app is a window onto your Macs. Your sessions, agents, terminals and git state stay on the Mac. The phone connects to it, shows what is happening and lets you answer.
+
+It is in public beta on TestFlight and needs iOS 26 or later. [Join the TestFlight beta](https://testflight.apple.com/join/vuqE7yh1), install the app, then pair it with a Mac.
+
+## Before you pair
+
+Pairing needs a Mac that other devices can reach.
+
+1. On the Mac, open **Settings**, then **Remote**.
+2. Turn on **Remote access**.
+3. Check the networks the Mac may listen on. See [Remote Macs](/percolator/docs/guides/remote-macs/) for the choices.
+
+The phone must be able to reach the Mac over one of those networks. On the same Wi-Fi that works at once. Away from home, put both devices on Tailscale.
+
+## Pair the iPhone
+
+1. On the Mac, in **Settings**, **Remote**, click **Pair a Device…**. A QR code and a link appear. They are valid for 5 minutes and pair one device.
+2. On the iPhone, open the app and choose **Pair a Host**. If you already have a host, open the host list at the top of the sidebar and choose **Pair a Host…**.
+3. Scan the QR code with the camera. You can also choose **Paste Link** and paste the link you copied with **Copy link**.
+4. Check the host name and the fingerprint, then tap **Pair**.
+
+An invitation needs no approval on the Mac. The app tries the routes listed in the invitation in order and keeps retrying the local and Tailscale ones. If it can't reach the Mac, turn on Tailscale or join the Mac's network, then tap **Try Again**.
+
+The Mac lists the phone under **Devices** in the same pane, with the name the phone chose when it paired. Pairing is explained in [Remote Macs](/percolator/docs/guides/remote-macs/#how-pairing-and-trust-work).
+
+:::note
+As the pairing screen says, a release build of the iPhone app pairs only with Percolator, the release Mac app.
+:::
+
+If the app has no hosts, **See a Demo** shows the app with sample data. Nothing is stored, and the demo ends when you pair a real host.
+
+## What you can do from the phone
+
+Everything runs on the Mac. The phone is a thin client for it.
+
+- **Browse sessions.** The sidebar lists projects and sessions of the host you are looking at. Sessions that need you show a badge.
+- **Create and organize sessions.** Start a new session from the compose button, the command palette or a project's `+`. Rename, fork, stop and archive from a session's long-press menu. Drag to reorder.
+- **Read the transcript and write to the agent.** The agent tab has the same transcript as the Mac and a composer to send messages, queue them and interrupt a turn.
+- **Answer the agent.** Approval requests and questions appear in the transcript. You can answer them there or from a notification.
+- **Look at the work.** Open the diff, a browser tab or a simulator tab of the session. The browser and the simulator stream from the Mac, and the video stops shortly after you leave the app.
+- **Use the command palette.** Open it from the bottom bar to change an agent's model, effort and mode or run other actions.
+- **Watch the build queue.** The bottom bar opens the queue of builds and simulators on the host.
+- **Change settings.** A host's page and each project's page hold the settings the Mac exposes for them.
+
+Some Mac features are not on the phone. There is no file browser, and the layout is a single pane with a tab menu instead of tab strips.
+
+## Switch between Macs
+
+The phone shows one host at a time. Tap the host name at the top of the sidebar to switch between hosts, pair another one with **Pair a Host…**, or open **Manage Hosts…**.
+
+## Notifications
+
+The phone notifies you while the app is open for sessions you aren't looking at. For the rest, the Mac sends push notifications when you are away. Set both up in the app's settings, under **Notifications**. See [Notifications](/percolator/docs/guides/notifications/) for when they fire and how to tune them.
+
+## Keep the Mac reachable
+
+The host must be awake to answer. In **Settings**, **Host**, **Agents** on the Mac, **Stay awake while agents work** keeps it awake while an agent runs. Open the host's page on the phone to see the same switch. See [Notifications](/percolator/docs/guides/notifications/#keep-the-mac-awake).
+
+## Unpair
+
+On the phone, open the host list, choose **Manage Hosts…**, open the host and tap **Unpair** followed by the host name. The phone stops connecting to that host, and the host's sessions and notifications leave the phone. To pair again you need a new invitation.
+
+To end access from the Mac instead, choose **Revoke…** next to the device in **Settings**, **Remote**, **Devices**. The device loses access immediately and has to pair again.

@@ -1,0 +1,60 @@
+/* The docs (#1413): Starlight's variables from the site's tokens (tokens.css, loaded first). Unlayered, so they beat
+   Starlight's own (`@layer starlight.base`) in both of its themes. Appearance follows the system on every page
+   (ThemeSelect is empty), so Starlight's `data-theme` and tokens.css's `prefers-color-scheme` always agree. */
+:root {
+  --sl-font: var(--font-sans);
+
+  --sl-color-white: var(--text);
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--text);
+  --sl-color-gray-3: var(--text-secondary);
+  --sl-color-gray-4: var(--text-secondary);
+  --sl-color-gray-5: var(--border-strong);
+  --sl-color-gray-6: var(--border);
+  --sl-color-gray-7: var(--bg-raised);
+  --sl-color-black: var(--bg);
+
+  --sl-color-accent-low: var(--accent-soft);
+  --sl-color-accent: var(--ink);
+  --sl-color-accent-high: var(--accent-text);
+
+  --sl-color-text: var(--text);
+  --sl-color-text-accent: var(--accent-text);
+  --sl-color-text-invert: var(--on-ink);
+  --sl-color-bg: var(--bg);
+  --sl-color-bg-nav: color-mix(in srgb, var(--bg) 82%, transparent);
+  --sl-color-bg-sidebar: var(--bg);
+  --sl-color-bg-inline-code: var(--bg-raised);
+  --sl-color-bg-accent: var(--ink);
+  --sl-color-hairline-light: var(--border);
+  --sl-color-hairline: var(--border);
+  --sl-color-hairline-shade: var(--border);
+
+  --sl-content-width: var(--prose-width);
+}
+
+/* The header reads like the site's nav: translucent over the page. Standard property after the -webkit- one. */
+header.header {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+/* Generated reference lists (agent-tools.mdx). */
+.tool-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.tool-names li {
+  margin: 0;
+}

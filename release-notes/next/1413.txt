@@ -1,0 +1,1 @@
+INTERNAL: User docs at /percolator/docs/ (Starlight, themed from the site tokens; guides, settings reference, generated agent-tools list); scripts/docs/check.sh fails a branch that changes code a page covers without the page, run by /ptr:done, /ptr:release's docs refresh and CI's docs job. (#1413)

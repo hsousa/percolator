@@ -1,0 +1,47 @@
+---
+// Docs header title (#1413): the site's brand (mark + name) back to the home, then "Docs" to the docs root.
+import { siteName, url } from '../../site';
+---
+
+<span class="title sl-flex">
+  <a class="brand sl-flex" href={url()}>
+    <img src={url('mark-64.webp')} alt="" width="28" height="28" />
+    <span translate="no">{siteName}</span>
+  </a>
+  <a class="docs" href={url('docs')}>Docs</a>
+</span>
+
+<style>
+  .title {
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .brand {
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text);
+    font-weight: 600;
+    font-size: 1.05rem;
+    text-decoration: none;
+  }
+
+  .brand img {
+    border-radius: 7px;
+  }
+
+  .docs {
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    text-decoration: none;
+    padding-left: var(--space-3);
+    border-left: 1px solid var(--border-strong);
+  }
+
+  .brand:hover,
+  .docs:hover {
+    color: var(--text);
+  }
+</style>

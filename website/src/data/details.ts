@@ -42,7 +42,7 @@ export const detailGroups: DetailGroup[] = [
     title: 'Browser and simulator',
     text: 'What the agent sees is what you see, and either of you can drive.',
     items: [
-      { icon: 'shield', title: 'Asks before LAN', text: 'Agents browse public sites freely; private-network pages ask you first.', refs: [958, 962] },
+      { icon: 'globe', title: 'Local pages too', text: 'Agents open localhost, LAN and tailnet pages as freely as public ones: no prompt per site.', refs: [1240] },
       { icon: 'plug', title: 'Dev servers found', text: "A session's local servers are listed in its browser tab, one click away, even on another Mac.", refs: [257, 259, 278] },
       { icon: 'inspector', title: 'Web Inspector, docked', text: 'DevTools below the page, in the same tab.', refs: [417] },
       { icon: 'phone', title: 'A simulator per checkout', text: "Tests run on the worktree's own simulator, slimmed: iCloud, Siri and HealthKit stay off unless a project needs them.", refs: [1016, 1018, 1322, 1323] },

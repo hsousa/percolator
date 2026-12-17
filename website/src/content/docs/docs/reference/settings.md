@@ -1,0 +1,245 @@
+---
+title: Settings reference
+description: The config files Percolator reads, which keys go where, which need your trust, and what each key does.
+sidebar:
+  order: 1
+covers:
+  - packages/PercolatorCore/Sources/PercolatorCore/Config/PercolatorConfig.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigSchema.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigLoader.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Config/ResolvedConfig.swift
+---
+
+Most settings have a place in the app: Settings for your Mac, and a project's settings for a project. You can also edit the config files by hand. This page lists the keys.
+
+## Config files
+
+| File | Scope | Commit it? |
+| --- | --- | --- |
+| `~/.percolator/config.json` | Global: every project on this Mac. | No. |
+| `.percolator.json` in the project root | Shared: everyone who uses the project. | Yes. |
+| `.percolator.local.json` in the project root | Personal: you, in this project. | No. Percolator adds it to the repo's git exclude file when it writes the file for you. If you create it by hand, ignore it yourself. |
+
+Files are JSON with comments allowed. All keys are optional. A missing file is fine.
+
+Percolator merges the layers in this order, and the later layer wins for each key: built-in defaults, global file, shared file, personal file. Lists replace the earlier list; they are not combined. Settings you change in the app are written to these files and keep your comments and key order.
+
+If a file cannot be read, or a value has the wrong type, Percolator skips that part, logs the problem and keeps the rest. Unknown keys are reported the same way.
+
+### Global-only keys
+
+These apply only in `~/.percolator/config.json`. In a project file they are ignored:
+
+`claude`, `codex`, `remote`, `linkPreviews`, `xcslot`, `host`, `push`, `panels`, `disk.lowSpace`, `agent.historyAccess`, `sessions.autoName.instructions`, `sessions.planApproval` and `sessions.maxLiveChildren`.
+
+### Project-only keys
+
+`disk.disposable` is read only from the shared and personal project files.
+
+## Trust
+
+A project file can carry commands. If you clone a repo you do not know, those commands must not run on their own. Percolator holds back these keys from a project's files until you approve them:
+
+- Commands: `terminals[].command`, `worktrees.setup.command`, `worktrees.teardown.command` and the `resolve` command of a `sessions.autoName.references` entry.
+- `agent.permissionMode`
+- `agent.env` and `env`
+- `agent.appendSystemPrompt`
+- `worktrees.directory`
+
+Until you approve, everything else in the file still applies. Approve a project from its review prompt, which lists exactly what you are trusting. If the file changes later, Percolator asks again. A personal file that git does not track is judged separately from the shared file, because an agent could write to it. Settings in your global file are always trusted.
+
+A project's `.claude/settings.json` and `.mcp.json` are approved on their own. Percolator never applies them without your approval.
+
+## Sessions
+
+`sessions`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `defaultWorkspace` | `"worktree"` or `"root"` | Where a new session works: in its own git worktree, or in the project's folder. `worktree` by default. |
+| `autoName.enabled` | boolean | Name a new session from its first prompt. On by default. |
+| `autoName.model` | string or list of strings | The model that names it. A list is tried in order. The default is `["apple", "cheapest"]`. `apple` is the on-device model, `cheapest` is the session provider's own naming model, and anything else is a model id. |
+| `autoName.retitleTurns` | number, 0 to 10 | Rename the session once, after this many agent turns, with more context. Default 3. 0 turns it off. |
+| `autoName.references` | list | Patterns in a prompt that name something outside, such as an issue. Each has `pattern` (with a named group `id`), `label` and `resolve` (a command that fetches the text, needs trust). Unset uses the built-in issue reference. A list, even an empty one, replaces it. |
+| `autoName.instructions` | string | Extra naming instructions. Global only. |
+| `planApproval` | `"ask"` or `"allow"` | Whether a plan an agent makes needs your answer. `ask` by default. Global only. |
+| `maxLiveChildren` | number, 1 to 50 | How many attached, unfinished child sessions one session may have. Default 8. Global only. |
+
+## Worktrees
+
+`worktrees`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `directory` | string | The folder that holds the project's worktrees. Supports `~` and `{project}`. By default, `~/.percolator/worktrees/` plus the project's name. Needs trust. It cannot be inside a dot-folder of your home folder or inside another project. |
+| `baseRef` | string | The git ref new worktrees branch from. Unset uses the project's default branch, or the main checkout's `HEAD` if Percolator can't find one. |
+| `branchPrefix` | string | Prefix for the branches Percolator creates when it names a session. Empty by default. |
+| `reuse` | boolean or table | Keep and recycle finished worktrees. A boolean sets only `enabled`. |
+| `reuse.enabled` | boolean | Turn the pool on or off. On by default. |
+| `reuse.maxFree` | number, 0 to 64 | Free worktrees kept per project. Default 4. The least recently released beyond that go. |
+| `reuse.idleDays` | number, 1 to 365 | A free worktree unused this many days is removed. Default 7. |
+| `reuse.wipe` | list of git pathspecs | Ignored files deleted when a worktree is recycled, such as `*.profraw`. Empty by default. |
+| `setup.copy` | list of globs | Ignored files, such as `.env`, copied from the project folder into a new worktree. |
+| `setup.link` | list of paths | Folders, such as `node_modules`, linked from the project folder. |
+| `setup.command` | string | Runs in the worktree's Setup terminal. Needs trust. |
+| `setup.wait` | boolean | The first prompt waits until the setup command exits successfully. Off by default. |
+| `teardown.command` | string | Runs before a worktree is removed or recycled. Needs trust. |
+
+`setup.copy` and `setup.link` work only on files inside the project folder.
+
+## Agent
+
+`agent`: defaults for every agent in the project.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `model` | string | Model for new agents. |
+| `effort` | string | Effort level. Checked against the agent's provider when it starts. |
+| `permissionMode` | string | Permission mode for new agents. Needs trust. |
+| `appendSystemPrompt` | string | Text added to the agent's system prompt. Needs trust. |
+| `env` | object of strings | Environment variables for agents. Needs trust. |
+| `idleTimeoutSeconds` | number | Seconds an agent process may sit without a turn before it is retired. Default 900, at least 30. |
+| `idleCompaction` | boolean | Compact an idle conversation shortly before its prompt cache expires. On by default. |
+| `autoCompactAfter` | number, 100000 to 1000000 | Context size, in tokens, at which a finished turn queues a compaction. Default 400000. 0 turns it off. |
+| `autoResumeOnLimit` | boolean | After a usage limit with a known reset time passes, queue one "continue" prompt. Off by default. |
+| `historyAccess` | `"host"`, `"project"` or `"off"` | What an agent's history search and read tools can reach. `host` by default. Global only. `host` reaches every session on this Mac, `project` the agent's own project, `off` nothing. A value the file gets wrong counts as `off`. |
+
+## Terminals
+
+`terminals` is a list of named terminals for the project. Without it a project has one terminal, `zsh`. Each entry has:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The terminal's name. |
+| `command` | string | What it runs. Needs trust. |
+
+## Env
+
+`env` is an object of environment variables for the project. Needs trust.
+
+## Appearance
+
+`appearance`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `tint` | string | The project's colour, a hex value. |
+| `icon.symbol` | string | The name of an SF Symbol to use as the project's icon. Set `icon.symbol` or `icon.image`, not both. |
+| `icon.image` | string | A path to an image in the repo to use as the icon. |
+
+## Claude
+
+`claude`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `binaryPath` | string | Full path (absolute or starting with `~`) to the `claude` program, if Percolator does not find it on its own. |
+| `settings` | object | Maps a folder (a path or `~/...`) to a Claude settings file. Percolator passes the file to Claude for projects inside the folder. The longest matching folder wins. |
+| `model`, `effort`, `permissionMode` | string | Defaults for new Claude agents, below every `agent` setting. |
+
+## Codex
+
+`codex`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `binaryPath` | string | Full path (absolute or starting with `~`) to the `codex` program. |
+| `model`, `effort`, `permissionMode` | string | Defaults for new Codex agents, below every `agent` setting. |
+
+## Remote
+
+`remote`: global only. Lets your iPhone and other Macs reach this Mac. Off unless you turn it on. See [Remote Macs](/percolator/docs/guides/remote-macs/).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `enabled` | boolean | Turn the listener on. Default `false`. |
+| `bind` | list of addresses | Addresses to listen on. Empty by default. |
+| `port` | number, 1 to 65535 | The port. Default 7777. |
+| `invitationOnly` | boolean | Only devices you invited can pair. Default `false`. |
+| `networks` | list | Networks to listen on besides `bind`, each `tailscale` or a CIDR range such as `192.168.1.0/24`. |
+
+## Link previews
+
+`linkPreviews`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `generic` | boolean | Set to `false` to stop fetching previews for ordinary links. |
+| `ghBinaryPath` | string | Absolute path to `gh`, if it is not on your `PATH`. |
+
+## Xcslot
+
+`xcslot`: global only. The [build queue](/percolator/docs/guides/build-queue/).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `shims` | boolean | Queue `xcodebuild`, `swift` and `xcrun` from agents and terminals. Default `true`. |
+| `simIsolation` | boolean | Give each checkout its own simulators for test runs. Default `true`. |
+| `simIdleShutdownMinutes` | number, 0 to 1440 | Minutes a booted session simulator may sit unused before it shuts down. Default 20. 0 turns it off. |
+| `simBootCap` | number, 0 to 64 | How many booted simulators to keep. Unset is automatic, 0 turns the cap off. |
+
+## Simulators
+
+`simulators`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `services` | object of booleans | Maps a simulator service to `true` (keep running) or `false` (turn off) on a checkout's private simulators. Unset uses the default. Merged per service across all layers. Change them in Settings > Simulators > Simulator services. |
+
+## Attachments
+
+`attachments`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `imageSize` | `"original"`, `"large"`, `"medium"` or `"small"` | How large attached images are sent. Larger sizes fit the long edge to 2048, 1568 or 1024 pixels. `original` sends the image as is. The default is `large`. |
+
+## Disk
+
+`disk`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `lowSpace` | number | Free space, in GB, below which Percolator reclaims disk. Unset is the larger of 50 GB and one twentieth of the disk. 0 turns it off. Global only. |
+| `disposable` | list | Rules for ignored files Percolator may delete in a checkout. Project files only. |
+| `disposable[].glob` | string | A path relative to the checkout, matched one folder at a time. No `**`. |
+| `disposable[].keep` | number | Keep the newest N matches. |
+| `disposable[].olderThanDays` | number | Delete only matches older than this. |
+
+Set `keep`, `olderThanDays` or both. A rule that would delete every match is refused, and so is an absolute path or one with `..`. Only files git ignores are ever deleted.
+
+## Host
+
+`host`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | The name this Mac shows to other devices. Default is the Mac's computer name. |
+| `keepAwake` | boolean | Stop the Mac from sleeping on idle while an agent works. Default `true`. |
+
+## Push
+
+`push`: global only. Notifications to your iPhone. See [Notifications](/percolator/docs/guides/notifications/).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `relays` | list of https addresses | The relays this Mac may send through. Unset uses Percolator's own relay. An empty list sends nothing. |
+| `awayAfterMinutes` | number, 1 to 60 | Minutes since your last input after which you count as away from your Macs. Default 2. |
+| `lockCountsAsAway` | boolean | Count a locked screen as away. Default `true`. |
+
+## UI tests
+
+`uiTests`: where the build queue runs a project's Mac UI tests. See [Build queue](/percolator/docs/guides/build-queue/).
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `vm` | boolean | `false` keeps the project's Mac UI tests off the UI-test virtual machine. |
+| `screen` | boolean | `false` keeps them off this Mac's screen when no virtual machine can run them. |
+
+## Panels
+
+`panels`: global only.
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `refresh.<panel name>` | `"backoff"`, `"always"` or `"paused"` | How that panel's tabs refresh while hidden, overriding the panel's own choice. Any other value is dropped. |

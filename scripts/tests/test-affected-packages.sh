@@ -123,6 +123,10 @@ printf 'checker="$here/../../website/scripts/check-links.mjs"\n' > "$repo/script
 expect "website scripts -> --website + the script tests naming them" "--website scripts/tests/test-w.sh" \
   website/scripts/check-links.mjs
 expect "other website files -> not those tests" "--website" website/src/site.ts
+touch "$repo/scripts/tests/test-docs.sh"
+expect "docs pages -> --website + test-docs.sh (their covers patterns, #1413)" "--website scripts/tests/test-docs.sh" \
+  website/src/content/docs/docs/index.md
+rm "$repo/scripts/tests/test-docs.sh"
 printf 'run "$here/../website.sh"\n' > "$repo/scripts/tests/test-w.sh"
 expect "scripts/website.sh -> --website + its tests" "--website scripts/tests/test-w.sh" scripts/website.sh
 rm "$repo/scripts/tests/test-w.sh"

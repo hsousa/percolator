@@ -21,6 +21,9 @@ Every `pull_request`, job `dco`: `dco-check.sh <base> <head>` (no-merge commits 
 ## release-note.yml (#1237)
 Every `pull_request`, job `release-note`; also run by `/ptr:done`. `release-notes/check.sh [--base <ref>]` (path -> platform map in its header): shipped code changed vs the merge-base needs an added `release-notes/next/*.txt` line listing each platform (no list = all); skip with `NO_RELEASE_NOTE=1` or a `No-Release-Note: <reason>` trailer. Test `tests/test-release-notes.sh`.
 
+## docs.yml (#1413)
+Every `pull_request`, job `docs` (not a required check: `main` gets direct pushes, so `/ptr:done` is the real gate). `docs/check.sh [--base <ref>]`: code a docs page `covers` changed vs the merge-base without that page changing fails (a `No-Docs-Update: <reason>` trailer waives its own commit's paths); a covers pattern matching no file always fails. Test `tests/test-docs.sh`.
+
 ## Dependencies (#1216, policy #715)
 - Bump: `scripts/deps-bump.sh <identity> <version>` (every `exact:` pin + app requirement, then `swift package resolve` per package/tool resolving it, `xcodebuild -resolvePackageDependencies` per app project and the workspace); commit every file it lists. CEF: `browser-host/fetch-cef.sh --bump`, then the steps in its issue. libghostty-vt: `docs/internals/ghostty-vt.md`. By hand: the same edits and resolves.
 - Policy: security-relevant (CEF, Sparkle, SwiftTerm: `security` in `deps-check.sh`) bumped within a week of their issue; the rest batched from the rolling issue at most monthly; majors (first number, or second on 0.x) get their own issue when picked up. A pin kept back on purpose goes in `held` in `deps-check.sh` with its issue (the #92 grammars), never filed. `deps-check.sh` without args = the report, locally.

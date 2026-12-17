@@ -1,0 +1,31 @@
+---
+title: Agent tools
+description: The tools Percolator gives every agent session, listed from the code at build time.
+sidebar:
+  order: 2
+covers: []
+---
+
+import { mcpTools } from '../../../../../scripts/repo-facts.mjs';
+
+export const tools = mcpTools();
+export const groups = Object.entries(
+  Object.groupBy(tools, (name) => name.split('_')[0]),
+).sort(([a], [b]) => a.localeCompare(b));
+
+Agents running in Percolator get its `percolator` MCP server. Its tools drive the agent's own session (its tabs,
+terminals, browser and simulator) and the sessions it starts. The list is read from the code each time the site is
+built, so it never drifts from what ships. There are {tools.length} tools.
+
+{groups.map(([group, names]) => (
+  <>
+    <h2 id={group}>{group[0].toUpperCase() + group.slice(1)}</h2>
+    <ul class="tool-names">
+      {names.map((name) => (
+        <li>
+          <code>{name}</code>
+        </li>
+      ))}
+    </ul>
+  </>
+))}

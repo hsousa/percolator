@@ -28,10 +28,18 @@ Long commands always run in the background; never a silent foreground call.
    (`--promote`: ship that beta's build, notes = only the fragments present at it) or a **new build** (`--no-promote`).
    The script refuses a final with betas without one of them. Pass the chosen flag on every call below. `all --promote`
    needs a `beta=` for each app it releases; promoting one app only: release the apps one at a time.
-3. CI: `gh run list -R hsousa/percolator --workflow CI --branch main --commit <HEAD sha> --json databaseId,status,conclusion,url`.
+3. Docs refresh (finals only; a beta skips it): the release deploys the website, so the user docs
+   (`website/src/content/docs/docs/`) must describe what ships. For each non-`INTERNAL` line of the pending fragments
+   (`release-notes/next/*.txt`; with `--promote`, those present at the beta), find the page that should say it: wrong,
+   missing or stale there → fix it (shipped behaviour only, user words); a feature no page covers → add it to the
+   closest page (and its `covers:`) or a new page. Commit `docs: refresh the docs for <app> <version> (#<issues>)`, then
+   `scripts/docs/check.sh` and `scripts/website.sh build` must pass. Nothing to change → say "docs current".
+4. CI: `gh run list -R hsousa/percolator --workflow CI --branch main --commit <HEAD sha> --json databaseId,status,conclusion,url`.
    Green `test` job → say so; otherwise say up front that the preflight dispatches CI and waits (tens of minutes).
-4. Post the plan in one short message: app(s), version(s), stage, CI state, what runs next. Releasing is outward-facing:
-   wait for the person's go unless they already asked to release these versions.
+5. Post the plan in one short message: app(s), version(s), stage, docs refresh (pages changed), CI state, what runs
+   next. Releasing is outward-facing: wait for the person's go unless they already asked to release these versions.
+   A docs commit is pushed to `main` (`git push origin HEAD:main`) after the go, before the preflight; its CI state is
+   then the one step 2 waits for.
 
 Checkout: clean tree (compiled notes waiting in `release-notes/` excepted), HEAD level with `origin/main` (any branch:
 the push targets `main`). Anything else → stop and say so.

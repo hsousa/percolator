@@ -1,0 +1,2 @@
+NEW ios: Panel grids and boards draw on iPhone and iPad. A tap on a tile or card runs its action, long-press shows its actions and Move to…; on iPhone a board shows one column at a time under a column picker, on iPad its columns side by side; long-press and drag a card to reorder it or, on iPad, to move it to another column. (#1423)
+INTERNAL mac: The shared board view gains the touch layouts iOS uses (paged columns, column picker, touch drag); its keyboard handling now covers both layouts. (#1423)

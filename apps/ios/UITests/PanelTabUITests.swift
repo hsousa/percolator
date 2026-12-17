@@ -121,4 +121,77 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "acting on the selection kept edit mode")
         XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused act said nothing")
     }
+
+    /// A board (#1423): to do (c1, c2), doing (d1), a locked done, an empty later.
+    private static let boardTree = #"""
+        {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"board","move":"move","columns":[
+          {"id":"todo","title":"To do","tint":"#8E24AA","cards":[{"id":"c1","title":"Write the spec"},{"id":"c2","title":"Review"}]},
+          {"id":"doing","title":"Doing","limit":1,"cards":[{"id":"d1","title":"Ship it"}]},
+          {"id":"done","title":"Done","droppable":false,"cards":[]},
+          {"id":"later","title":"Later","emptyText":"Nothing yet","cards":[]}]}}
+        """#
+
+    /// A grid (#1423) whose first tile has an action.
+    private static let gridTree = #"""
+        {"panelAPI":1,"badge":{"text":"3"},"body":{"kind":"grid","tiles":[
+          {"id":"t1","title":"Release notes","icon":{"symbol":"doc.text"},
+           "actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}]},
+          {"id":"t2","title":"Changelog"}]}}
+        """#
+
+    /// An iPhone board shows one column per page under a column picker; "Move to…" and a long-press drag within the
+    /// page send the move, which the daemon refuses until callbacks run (#1424): the notice says so and the card
+    /// snaps back.
+    func testAnIPhoneBoardPagesByColumnAndMovesCards() async throws {
+        let app = try await openPanel(tree: Self.boardTree, firstRow: "panel-card-c1")
+        XCTAssertTrue(element(app, "panel-card-c2").exists)
+        XCTAssertFalse(element(app, "panel-card-d1").exists, "an iPhone board drew more than one column")
+        let picker = element(app, "panel-board-picker")
+        XCTAssertTrue(picker.exists, "no column picker: \(app.debugDescription)")
+
+        // The picker switches the page.
+        picker.buttons["Doing"].tap()
+        XCTAssertTrue(element(app, "panel-card-d1").waitForExistence(timeout: 5), "the picker didn't show the column")
+        XCTAssertFalse(element(app, "panel-card-c1").exists)
+        picker.buttons["Later"].tap()
+        XCTAssertTrue(app.staticTexts["Nothing yet"].waitForExistence(timeout: 5), "the empty column's text is missing")
+        picker.buttons["To do"].tap()
+        let card = element(app, "panel-card-c1")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+
+        // "Move to…" offers the droppable columns but its own and the locked one. While a draggable card's menu is
+        // open the app never reports idle: each menu step waits XCUITest's 60 s (a tile's menu doesn't).
+        card.press(forDuration: 1.2)
+        let moveTo = app.collectionViews.buttons["Move to…"]
+        XCTAssertTrue(moveTo.waitForExistence(timeout: 5), "the card's menu has no Move to…: \(app.debugDescription)")
+        moveTo.tap()
+        // Menu items by the menu's collection view: the picker's segments carry the same titles.
+        let later = app.collectionViews.buttons["Later"]
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.collectionViews.buttons["Doing"].exists)
+        XCTAssertFalse(app.collectionViews.buttons["Done"].exists, "Move to… offered the locked column")
+        later.tap()
+        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused move said nothing")
+        XCTAssertTrue(element(app, "panel-card-c1").waitForExistence(timeout: 10), "the refused move didn't snap the card back")
+        element(app, "panel-notice").buttons["Dismiss"].tap()
+        XCTAssertTrue(element(app, "panel-notice").waitForNonExistence(timeout: 5))
+
+        // A long-press drag within the page sends the move too.
+        element(app, "panel-card-c2").press(forDuration: 0.8, thenDragTo: element(app, "panel-card-c1"),
+                                            withVelocity: .slow, thenHoldForDuration: 0.6)
+        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the dragged move said nothing")
+        XCTAssertTrue(element(app, "panel-card-c2").waitForExistence(timeout: 10))
+    }
+
+    /// A tap on a grid tile runs its first action (the notice: refused until #1424); long-press shows its actions.
+    func testATapOnAGridTileRunsItsFirstAction() async throws {
+        let app = try await openPanel(tree: Self.gridTree, firstRow: "panel-tile-t1")
+        XCTAssertTrue(element(app, "panel-tile-t2").exists)
+        element(app, "panel-tile-t1").tap()
+        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "a tap didn't run the tile's action")
+
+        // Long-press shows the tile's actions.
+        element(app, "panel-tile-t1").press(forDuration: 1.2)
+        XCTAssertTrue(app.collectionViews.buttons["Archive"].waitForExistence(timeout: 5), "the long-press menu lacks the tile's action")
+    }
 }

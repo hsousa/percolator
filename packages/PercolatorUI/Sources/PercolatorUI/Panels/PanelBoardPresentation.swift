@@ -75,8 +75,47 @@ public enum PanelBoardRules {
     }
 }
 
+extension PanelBoardRules {
+    /// A touch tap on a tile or card (spec "Click and tap"; neither has a detail): runs its first enabled action, else
+    /// selects it; a disabled one does nothing.
+    public static func tap(on tile: PanelTile) -> PanelRowTap {
+        guard tile.disabled != true else { return .none }
+        if let (_, index) = primaryAction(of: tile) { return .run(index: index) }
+        return .select
+    }
+}
+
+/// A board drawn one column per page (touch, compact width; spec "Board" iOS).
+public enum PanelBoardPages {
+    /// The column picker above the page.
+    public enum Picker: Equatable, Sendable { case segmented, menu }
+
+    /// Segmented up to `maxSegments` columns, a menu beyond.
+    public static let maxSegments = 4
+
+    public static func picker(columns: Int) -> Picker { columns <= maxSegments ? .segmented : .menu }
+
+    /// The column a page shows after a new board: `current` while the board has it, else the column now at its last
+    /// index `at` (the last one past the end), else the first; nil for a board without columns.
+    public static func page(_ current: String?, at index: Int?, in board: PanelBoard) -> String? {
+        let columns = board.columns
+        guard !columns.isEmpty else { return nil }
+        if let current, columns.contains(where: { $0.id == current }) { return current }
+        guard let index else { return columns[0].id }
+        return columns[min(max(index, 0), columns.count - 1)].id
+    }
+}
+
+/// Drops on a touch board (`draggable`/`dropDestination`, iOS 26).
+public enum PanelBoardDrop {
+    /// The dropped cards that are this tab's, in order; another panel tab's cards are ignored.
+    public static func cards(_ items: [PanelCardDrag], tab: String) -> [String] {
+        items.filter { $0.id.tab == tab }.map(\.id.card)
+    }
+}
+
 extension UTType {
-    /// A dragged panel board card (#1421); exported by the Mac app (`Info.plist` `UTExportedTypeDeclarations`).
+    /// A dragged panel board card (#1421); exported by the Mac and iOS apps (`Info.plist` `UTExportedTypeDeclarations`).
     public static let percolatorPanelCard = UTType(exportedAs: "com.butitworks.percolator.panel-card", conformingTo: .data)
 }
 

@@ -15,7 +15,8 @@ public struct PanelGeometry: Equatable, Sendable {
     public enum BoardLayout: Equatable, Sendable {
         /// Side by side at `boardColumnWidth`, scrolling sideways.
         case columns
-        /// One column per page, a column picker on top; moving a card is drag or "Move to…".
+        /// One column per page at compact width (iPhone), a column picker on top; columns at regular width (iPad).
+        /// Moving a card is a long-press drag or "Move to…".
         case pages
     }
 
@@ -92,10 +93,16 @@ public struct PanelGeometry: Equatable, Sendable {
         rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, searchMinWidth: 160, searchMaxWidth: .infinity,
         toolbarPadding: Spacing.xl,
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 200, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
-        tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 0, boardColumnSpacing: Spacing.l,
+        tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
         fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44
     )
+
+    /// How a board lays out at a compact (iPhone, narrow iPad pane) or regular width.
+    /// `.pages` geometry pages only at compact width; regular width draws columns.
+    public func boardLayout(compact: Bool) -> BoardLayout {
+        boardLayout == .pages && !compact ? .columns : boardLayout
+    }
 
     /// The layout of a row `width` points wide.
     public func rowLayout(width: CGFloat) -> RowLayout { width >= inlineRowMinWidth ? .inline : .stacked }

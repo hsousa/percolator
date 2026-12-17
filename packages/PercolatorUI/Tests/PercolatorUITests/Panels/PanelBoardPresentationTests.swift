@@ -85,6 +85,53 @@ import SwiftUI
         #expect(PanelArrow(KeyEquivalent.return) == nil)
     }
 
+    // MARK: - Touch (#1423)
+
+    @Test func aTouchBoardPagesAtCompactWidthAndShowsColumnsAtRegular() {
+        #expect(PanelGeometry.touch.boardLayout(compact: true) == .pages)
+        #expect(PanelGeometry.touch.boardLayout(compact: false) == .columns)
+        #expect(PanelGeometry.touch.boardColumnWidth > 0, "an iPad's columns need a width")
+        #expect(PanelGeometry.mac.boardLayout(compact: true) == .columns, "the Mac never pages")
+        #expect(PanelGeometry.mac.boardLayout(compact: false) == .columns)
+    }
+
+    @Test func theColumnPickerIsSegmentedUpToFourColumnsThenAMenu() {
+        #expect(PanelBoardPages.picker(columns: 1) == .segmented)
+        #expect(PanelBoardPages.picker(columns: 4) == .segmented)
+        #expect(PanelBoardPages.picker(columns: 5) == .menu)
+    }
+
+    @Test func theShownPageKeepsItsColumnAcrossTreesElseTheNearestOne() throws {
+        let board = try Self.board()   // a, b, c
+        #expect(PanelBoardPages.page(nil, at: nil, in: board) == "a", "no page yet: the first column")
+        #expect(PanelBoardPages.page("c", at: 2, in: board) == "c")
+        #expect(PanelBoardPages.page("c", at: 0, in: board) == "c", "kept by id when it moved")
+        #expect(PanelBoardPages.page("gone", at: 1, in: board) == "b", "gone: the column now at its place")
+        #expect(PanelBoardPages.page("gone", at: 9, in: board) == "c", "gone past the end: the last column")
+        #expect(PanelBoardPages.page("gone", at: nil, in: board) == "a")
+        let empty = try PanelPresentationTests.decode(PanelBoard.self, #"{"columns":[]}"#)
+        #expect(PanelBoardPages.page("a", at: 0, in: empty) == nil)
+    }
+
+    @Test func aTouchTapOnATileOrCardRunsItsFirstEnabledActionElseNothing() throws {
+        let tile = try PanelPresentationTests.decode(PanelTile.self, #"""
+        {"id":"t","title":"Fix","actions":[{"title":"Off","disabled":true,"action":{"verb":"copy","text":"x"}},
+          {"title":"Open","action":{"verb":"open.url","url":"https://x"}}]}
+        """#)
+        #expect(PanelBoardRules.tap(on: tile) == .run(index: 1))
+        var disabled = tile
+        disabled.disabled = true
+        #expect(PanelBoardRules.tap(on: disabled) == PanelRowTap.none)
+        let plain = try PanelPresentationTests.decode(PanelTile.self, #"{"id":"p","title":"Plain"}"#)
+        #expect(PanelBoardRules.tap(on: plain) == .select, "nothing to run: a tap only selects")
+    }
+
+    @Test func aDropTakesOnlyThisTabsCards() {
+        let items = [PanelCardDrag(tab: "h:pn", card: "a1"), PanelCardDrag(tab: "h:other", card: "x"), PanelCardDrag(tab: "h:pn", card: "c1")]
+        #expect(PanelBoardDrop.cards(items, tab: "h:pn") == ["a1", "c1"])
+        #expect(PanelBoardDrop.cards([], tab: "h:pn").isEmpty)
+    }
+
     @Test func theCardPayloadRoundTripsWithItsTab() throws {
         let payload = PanelCardDrag(tab: "h:pn", card: "a1")
         let data = try JSONEncoder().encode(payload)

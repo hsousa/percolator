@@ -39,6 +39,8 @@ public enum PanelIDs {
     public static func tile(_ id: String) -> String { "panel-tile-\(id)" }
     public static func column(_ id: String) -> String { "panel-column-\(id)" }
     public static func card(_ id: String) -> String { "panel-card-\(id)" }
+    /// A paged board's column picker (touch, compact width; #1423).
+    public static let boardPicker = "panel-board-picker"
     public static func action(_ owner: String, _ index: Int) -> String { "panel-action-\(owner)-\(index)" }
     public static let detail = "panel-detail"
     /// `summary`: a list header's summary, apart from the selected row's detail.

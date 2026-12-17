@@ -60,7 +60,8 @@ extension PanelArrow {
 }
 
 /// A grid tile or a board card (spec "Grid", "Board"): one accessibility element, click selects, double-click runs the
-/// first action, context menu holds every action (and a card's "Move to…").
+/// first action (touch: a tap runs it, `PanelBoardRules.tap`), context menu holds every action (and a card's "Move
+/// to…").
 struct PanelTileView: View {
     enum Style { case tile, card }
 
@@ -74,6 +75,7 @@ struct PanelTileView: View {
     private var model: PanelTabModel { runner.model }
     private var disabled: Bool { tile.disabled == true }
     private var radius: CGFloat { style == .tile ? geometry.tileCornerRadius : geometry.cardCornerRadius }
+    private var touch: Bool { geometry.rowActions == .swipe }
 
     var body: some View {
         content
@@ -90,8 +92,10 @@ struct PanelTileView: View {
             .opacity(disabled ? 0.5 : 1)
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .onHover { hovering = $0 }
-            .onTapGesture(count: 2) { runPrimary() }
-            .onTapGesture { if !disabled { model.select([tile.id]) } }
+            // Touch has no double-click: a tap runs the first action (`PanelBoardRules.tap`); a double-tap gesture would
+            // only delay it.
+            .gesture(TapGesture(count: 2).onEnded { runPrimary() }, isEnabled: !touch)
+            .onTapGesture { touch ? touchTap() : click() }
             .contextMenu { menu }
             .help(tile.title)
             .accessibilityElement(children: .combine)
@@ -188,6 +192,20 @@ struct PanelTileView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func click() {
+        if !disabled { model.select([tile.id]) }
+    }
+
+    private func touchTap() {
+        switch PanelBoardRules.tap(on: tile) {
+        case .run(let index):
+            guard let action = tile.actions?[index] else { return }
+            runner.perform(action, id: PanelIDs.action(tile.id, index), rows: [tile.id])
+        case .select: model.select([tile.id])
+        case .none: break
         }
     }
 

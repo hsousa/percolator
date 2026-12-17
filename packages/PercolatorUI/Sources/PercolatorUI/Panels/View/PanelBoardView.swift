@@ -7,34 +7,46 @@ import SwiftUI
 /// or a disabled card refuses. Arrows move the selection, ⌥⌘←/→ move the selected card, ↵ runs its first action; every
 /// card has "Move to…" in its menu.
 ///
-/// Drag: one reorder container over every column (`reorderable(collectionID:)` per column), items keyed by
-/// `PanelCardDrag` (tab + card), so a card from another panel tab is ignored. An empty column's drop area takes drops
-/// itself (it has no item to land before).
+/// Drag (Mac): one reorder container over every column (`reorderable(collectionID:)` per column), items keyed by
+/// `PanelCardDrag` (tab + card), so a card from another panel tab is ignored. Touch (#1423): a long-press lifts a card
+/// (`draggable`, refused on drop when it can't move); a drop on a card lands before it, on a column's tail at its end.
+/// An empty column's drop area takes drops itself (it has no item to land before).
+///
+/// Touch at compact width (`PanelGeometry.boardLayout(compact:)` `.pages`): one column per page under a column picker
+/// (`PanelBoardPages`); the shown column is client-only and kept across trees by id.
 struct PanelBoardView: View {
     let runner: PanelActionRunner
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
     /// A click on a tile or card takes keyboard focus, so arrows and ↵ act on what it selected.
     @FocusState private var focused: Bool
+    /// The page picked last (pages layout) and where it was then: a column gone from a new tree shows its neighbour.
+    @State private var page: String?
+    @State private var pageIndex: Int?
 
     private var model: PanelTabModel { runner.model }
     private var tab: String { String(describing: model.key.tab) }
 
+    private var layout: PanelGeometry.BoardLayout {
+        #if os(iOS)
+        geometry.boardLayout(compact: sizeClass == .compact)
+        #else
+        geometry.boardLayout(compact: false)
+        #endif
+    }
+
     var body: some View {
         if let board = model.board {
-            ScrollView([.horizontal, .vertical]) {
-                HStack(alignment: .top, spacing: geometry.boardColumnSpacing) {
-                    ForEach(board.columns) { column in
-                        columnView(column)
-                    }
+            Group {
+                switch layout {
+                case .columns: columns(board)
+                case .pages: pages(board)
                 }
-                .padding(geometry.boardColumnSpacing)
-                .animation(Motion.toggle(reduceMotion: reduceMotion), value: board)
-                // Its own accessibility container before the drag/reorder containers, else the first reorderable card
-                // takes the whole board's frame (#174).
-                .accessibilityElement(children: .contain)
-                .modifier(PanelBoardDrag(model: model, tab: tab))
             }
+            // Both layouts: an iPad keyboard drives a paged board (Split View) as the Mac drives columns.
             .focusable()
             .focusEffectDisabled()
             .focused($focused)
@@ -48,7 +60,62 @@ struct PanelBoardView: View {
         }
     }
 
-    private func columnView(_ column: PanelColumn) -> some View {
+    /// One column per page under the column picker.
+    private func pages(_ board: PanelBoard) -> some View {
+        let shown = PanelBoardPages.page(page, at: pageIndex, in: board)
+        return VStack(spacing: 0) {
+            pagePicker(board, shown: shown)
+                .padding([.horizontal, .top], geometry.boardColumnSpacing)
+            ScrollView(.vertical) {
+                if let column = board.columns.first(where: { $0.id == shown }) {
+                    columnView(column, width: nil)
+                        .padding(geometry.boardColumnSpacing)
+                        .animation(Motion.toggle(reduceMotion: reduceMotion), value: column)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pagePicker(_ board: PanelBoard, shown: String?) -> some View {
+        let selection = Binding<String?>(
+            get: { shown },
+            set: { id in
+                page = id
+                pageIndex = board.columns.firstIndex { $0.id == id }
+            })
+        let picker = Picker(String(localized: "Column", bundle: #bundle), selection: selection) {
+            ForEach(board.columns) { column in
+                Text(column.title).tag(Optional(column.id))
+            }
+        }
+        switch PanelBoardPages.picker(columns: board.columns.count) {
+        case .segmented: picker.pickerStyle(.segmented).accessibilityIdentifier(PanelIDs.boardPicker)
+        case .menu:
+            picker.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier(PanelIDs.boardPicker)
+        }
+    }
+
+    /// Columns side by side, scrolling sideways (Mac, iPad).
+    private func columns(_ board: PanelBoard) -> some View {
+        ScrollView([.horizontal, .vertical]) {
+            HStack(alignment: .top, spacing: geometry.boardColumnSpacing) {
+                ForEach(board.columns) { column in
+                    columnView(column, width: geometry.boardColumnWidth)
+                }
+            }
+            .padding(geometry.boardColumnSpacing)
+            .animation(Motion.toggle(reduceMotion: reduceMotion), value: board)
+            // Its own accessibility container before the drag/reorder containers, else the first reorderable card
+            // takes the whole board's frame (#174).
+            .accessibilityElement(children: .contain)
+            .modifier(PanelBoardDrag(model: model, tab: tab))
+        }
+    }
+
+    /// `width` nil: the page's full width.
+    private func columnView(_ column: PanelColumn, width: CGFloat?) -> some View {
         let count = PanelBoardRules.count(column)
         let payloads = column.cards.map { PanelCardDrag(tab: tab, card: $0.id) }
         let cards = Dictionary(column.cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -76,24 +143,45 @@ struct PanelBoardView: View {
             }
             cardList(payloads, cards: cards, column: column.id)
         }
-        .frame(width: geometry.boardColumnWidth, alignment: .topLeading)
+        .frame(width: width, alignment: .topLeading)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(PanelIDs.column(column.id))
     }
 
     /// Over the payloads themselves: the reorder container matches items by `PanelCardDrag` identity. The ZStack keeps a
-    /// card's conditionals out of the reorderable item's root (#860, macOS 27.0 drag-lift trap). iOS (#1423) moves by
-    /// "Move to…" until its board drag lands.
+    /// card's conditionals out of the reorderable item's root (#860, macOS 27.0 drag-lift trap). Touch: each card lifts
+    /// on a long-press and takes drops before it; the column's tail takes them at its end (`reorderable` needs iOS 27).
     @ViewBuilder
     private func cardList(_ payloads: [PanelCardDrag], cards: [String: PanelTile], column: String) -> some View {
-        let list = ForEach(payloads) { payload in
+        #if os(macOS)
+        ForEach(payloads) { payload in
             ZStack { cardView(cards[payload.id.card]) }
         }
-        #if os(macOS)
-        list.reorderable(collectionID: column)
+        .reorderable(collectionID: column)
         #else
-        list
+        ForEach(payloads) { payload in
+            // Always draggable: one view whether or not the card may move now (`canMove` flips while its move runs);
+            // the model refuses a drop of a locked, disabled or moving card (it stays).
+            cardView(cards[payload.id.card])
+                .draggable(payload)
+                .dropDestination(for: PanelCardDrag.self) { items, _ in
+                    drop(items, into: column, before: payload.id.card)
+                }
+        }
+        if !payloads.isEmpty {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: geometry.minHitTarget * 2)
+                .contentShape(Rectangle())
+                .dropDestination(for: PanelCardDrag.self) { items, _ in drop(items, into: column, before: nil) }
+                .accessibilityHidden(true)
+        }
         #endif
+    }
+
+    /// This tab's dropped cards into `column` before `before` (nil: at its end); the model refuses what can't move.
+    private func drop(_ items: [PanelCardDrag], into column: String, before: String?) {
+        for card in PanelBoardDrop.cards(items, tab: tab) { model.moveCard(card, to: column, before: before) }
     }
 
     @ViewBuilder private func cardView(_ card: PanelTile?) -> some View {
@@ -111,9 +199,7 @@ struct PanelBoardView: View {
                 RoundedRectangle(cornerRadius: geometry.cardCornerRadius, style: .continuous)
                     .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
             }
-            .dropDestination(for: PanelCardDrag.self) { items, _ in
-                for item in items where item.id.tab == tab { model.moveCard(item.id.card, to: column.id) }
-            }
+            .dropDestination(for: PanelCardDrag.self) { items, _ in drop(items, into: column.id, before: nil) }
     }
 
     private func selectedCard(in board: PanelBoard) -> PanelTile? {

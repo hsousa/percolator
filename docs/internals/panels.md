@@ -109,7 +109,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `PanelTabModel+Board` over pure `PanelBoardMoves`: the board as shown = the tree's with waiting moves on top; one move
   per card in flight; a failed act removes it (notice), an answered one waits for the next newer tree or the run's end.
   A move's `index` counts `to` without the card (a reorder within a column too). Drag = one `reorderContainer(for:in:)`
-  over all columns keyed by `PanelCardDrag` (tab + card, UTType `com.butitworks.percolator.panel-card`, Mac
+  over all columns keyed by `PanelCardDrag` (tab + card, UTType `com.butitworks.percolator.panel-card`, Mac and iOS
   `Info.plist`): another tab's card is ignored; an empty column's dashed area is its own drop destination. A locked
   column can't stop the system's drop highlight: the drop is refused by the model (the card stays).
 - A row is one accessibility element (`.combine`): its action buttons aren't separate elements; UI tests run them by
@@ -137,6 +137,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   selection; Done (`panel-select-done`, in the pane bar) or a toolbar button acting on the selection ends it and
   clears the selection. A pushed detail never shows in edit mode.
 - Lists are inset grouped; detail fields stack label over value at compact width.
+- Grid and board (#1423): see Board's iOS bullet.
 - UI tests: `PanelTabUITests` (iOS), fixture `FixtureSpec.panel`.
 
 ## Rules for every component
@@ -305,8 +306,15 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Moving: drag a card onto a column (or between cards) sends the board's `move` callback with card, from, to and index;
   the card moves at once and snaps back if the run fails. `droppable: false` columns refuse drops (the card stays; a lock in the header).
   Keyboard: arrows between cards, ⌥⌘←/→ move to the next droppable column; every card has "Move to…" in its menu.
-- iOS (`boardLayout: .pages`): one column per page with a column picker on top (segmented up to 4, menu beyond);
-  drag works within the page and onto the picker's segments; "Move to…" always.
+- iOS (#1423, `PanelGeometry.boardLayout(compact:)`): compact width pages, one column per page under a native column
+  picker (`panel-board-picker`, segmented up to 4, menu beyond; `PanelBoardPages`: the shown column is client-only,
+  kept across trees by id, a gone one shows the column now at its place); regular width (iPad) draws columns at
+  `boardColumnWidth`. A long-press lifts a card (`draggable`, iOS 26: `reorderable` needs 27; always attached, so a card's view never
+  changes as `canMove` flips: the model refuses a locked, disabled or moving card's drop); arrows, ⌥⌘←/→ and ↵ work
+  in pages too (iPad keyboard); a drop on a card
+  lands before it, on a column's tail or empty area at its end (`PanelBoardDrop`: another tab's cards ignored). The
+  picker's segments take no drops (a native Picker can't): another column on iPhone is "Move to…", always there.
+  A tap on a tile or card runs its first action, else selects (`PanelBoardRules.tap`); no double-tap gesture.
 - Ids `panel-column-<id>`, `panel-card-<id>`.
 
 ## Empty, loading, error

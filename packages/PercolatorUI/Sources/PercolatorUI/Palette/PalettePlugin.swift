@@ -134,6 +134,8 @@ public struct PaletteItem: Identifiable, Sendable {
     public let snippet: PaletteSnippet?
     /// A provider's mark leading the row in the ⌘K list's steps.
     public let providerIcon: ProviderIcon?
+    /// A project's own mark leading the row, instead of `symbol`.
+    public let projectMark: PaletteProjectMark?
     /// The current pick of its list: a checkmark at the row's end, never a symbol (#1327).
     public let isChecked: Bool
     /// Choosing the row counts for `PaletteRecents`; false for one-off results.
@@ -142,8 +144,9 @@ public struct PaletteItem: Identifiable, Sendable {
     public init(
         id: String, title: String, subtitle: String? = nil, symbol: String? = nil, section: String, keywords: [String] = [],
         host: HostRef? = nil, shortcut: String? = nil, actions: [PaletteAction], snippet: PaletteSnippet? = nil,
-        recordsUse: Bool = true, providerIcon: ProviderIcon? = nil, isChecked: Bool = false
+        recordsUse: Bool = true, providerIcon: ProviderIcon? = nil, isChecked: Bool = false, projectMark: PaletteProjectMark? = nil
     ) {
+        self.projectMark = projectMark
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -181,14 +184,16 @@ public struct PaletteAction: Identifiable, Sendable {
     /// A step's row (a list page shown in the ⌘K list): its second line, provider mark and current-pick check.
     public let subtitle: String?
     public let providerIcon: ProviderIcon?
+    public let projectMark: PaletteProjectMark?
     public let isChecked: Bool
     /// What the list's field matches besides the title.
     var searchKeywords: [String] { subtitle.map { [$0] } ?? [] }
 
     public init(
         id: String, title: String, symbol: String? = nil, effect: PaletteEffect, subtitle: String? = nil,
-        providerIcon: ProviderIcon? = nil, isChecked: Bool = false
+        providerIcon: ProviderIcon? = nil, isChecked: Bool = false, projectMark: PaletteProjectMark? = nil
     ) {
+        self.projectMark = projectMark
         self.subtitle = subtitle
         self.providerIcon = providerIcon
         self.isChecked = isChecked

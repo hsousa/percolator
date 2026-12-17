@@ -100,7 +100,8 @@ import PercolatorProtocol
                 section: projectStepID,
                 actions: [PaletteAction(id: "choose", title: String(localized: "Choose", bundle: #bundle), effect: .pushPage {
                     open(project.id)
-                })])
+                })],
+                projectMark: PaletteProjectMark(project))
         }
         return PalettePage(id: projectStepID, title: String(localized: "New Session", bundle: #bundle), content: .list(items))
     }

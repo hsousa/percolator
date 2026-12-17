@@ -477,6 +477,9 @@ enum NewSceneRequest {
         var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
         let model = PaletteModel(
             plugins: plugins(shell: shell, target: target), context: context, usage: recents.usage(at: .now), recents: recents.ids)
+        model.projectIcons = { [hosts = shell.hosts, scope = shell.scope] id in
+            hosts.hosts.first { $0.store.hostID == id.host }.flatMap { scope($0.ref)?.projectIcons }
+        }
         model.onUsed = { id in
             recents.record(id, at: .now)
             if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }

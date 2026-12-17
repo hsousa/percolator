@@ -20,7 +20,9 @@ public struct PaletteRowView: View {
 
     public var body: some View {
         HStack(spacing: Spacing.m) {
-            if let symbol = row.item.symbol {
+            if let mark = row.item.projectMark {
+                PaletteProjectMarkView(mark: mark, size: geometry.symbolWidth - 2).frame(width: geometry.symbolWidth)
+            } else if let symbol = row.item.symbol {
                 Image(systemName: symbol).frame(width: geometry.symbolWidth)
             }
             if let snippet = row.item.snippet {

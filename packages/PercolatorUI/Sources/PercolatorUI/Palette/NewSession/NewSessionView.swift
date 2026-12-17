@@ -9,6 +9,7 @@ public struct NewSessionView: View {
     let model: PaletteModel
     let draft: NewSessionDraft
     @State private var focused = false
+    @Environment(\.paletteGeometry) private var geometry
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: PaletteModel, draft: NewSessionDraft) {
@@ -67,11 +68,11 @@ public struct NewSessionView: View {
 
     private var header: some View {
         HStack(spacing: Spacing.s) {
-            step(draft.project?.name ?? String(localized: "Project", bundle: #bundle), symbol: "folder", id: "palette-new-session-project") {
+            step(draft.project?.name ?? String(localized: "Project", bundle: #bundle), symbol: "folder", mark: draft.project.map(PaletteProjectMark.init), id: "palette-new-session-project") {
                 model.pushPage(draft.projectPage)
             }
             Text(verbatim: "·").foregroundStyle(.secondary)
-            step(draft.workspaceTitle, symbol: "arrow.triangle.branch", id: "palette-new-session-workspace") {
+            step(draft.workspaceTitle, symbol: "arrow.triangle.branch", mark: nil, id: "palette-new-session-workspace") {
                 // Its list is the branches as they are now: wait for a load still running.
                 Task { [model, draft] in
                     await draft.ensureBranches()
@@ -82,10 +83,10 @@ public struct NewSessionView: View {
         }
     }
 
-    private func step(_ title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+    private func step(_ title: String, symbol: String, mark: PaletteProjectMark?, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Spacing.xs) {
-                Image(systemName: symbol)
+                if let mark { PaletteProjectMarkView(mark: mark, size: geometry.symbolWidth - 2) } else { Image(systemName: symbol) }
                 Text(verbatim: title).lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2)
             }

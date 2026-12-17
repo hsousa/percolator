@@ -22,7 +22,7 @@ public enum RemoteRoutePages {
                 subtitle: "\(ProjectsPalettePlugin.shortPath(match.project.path)) · \(hostName(match.host))", symbol: "folder",
                 section: section, host: match.host,
                 actions: [PaletteAction(id: "open", title: paletteText("Open"), symbol: "folder") { open(match) }],
-                recordsUse: false)
+                recordsUse: false, projectMark: PaletteProjectMark(match.project))
         }
         return PalettePage(id: "remote-picker", title: paletteText("Open \(key.path) in…"), content: .list(items))
     }

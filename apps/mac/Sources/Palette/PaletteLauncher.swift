@@ -40,12 +40,18 @@ import SwiftUI
                 plugins: plugins(app: app, scene: scene, target: target), context: context, usage: recents.usage(at: .now),
                 recents: recents.ids, scope: scope)
             model.query = query
+            model.projectIcons = projectIcons(app)
             model.onUsed = { id in
                 recents.record(id, at: .now)
                 if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }
             }
             return model
         }
+    }
+
+    /// The icon cache of the host a project lives on (image icons on project rows).
+    private static func projectIcons(_ app: AppModel) -> @MainActor @Sendable (ProjectID) -> ProjectIconCache? {
+        { [weak app] id in app?.scopes.first { $0.store.hostID == id.host }?.projectIcons }
     }
 
     /// Opens `window`'s palette on New Session (#866) for `request` (`newSessionPage`). A palette already up over the
@@ -136,9 +142,11 @@ import SwiftUI
         let host = app.shownScope(for: scene.selectedHost)
         PalettePresenter.shared.close(over: window)
         PalettePresenter.shared.toggle(over: window) {
-            PaletteModel(
+            let model = PaletteModel(
                 plugins: [], context: PaletteContext(windowHost: host.ref, hosts: [PaletteHost(ref: host.ref, name: host.connection.name)]),
                 page: page)
+            model.projectIcons = projectIcons(app)
+            return model
         }
     }
 

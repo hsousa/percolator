@@ -28,6 +28,7 @@ struct PaletteView: View {
                     .transition(.identity)
             }
         }
+        .environment(\.paletteProjectIcons, model.projectIcons)
         .onAppear {
             Task { @MainActor in
                 fieldFocused = true

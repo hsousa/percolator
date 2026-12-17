@@ -43,6 +43,7 @@ struct PaletteSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .environment(\.paletteGeometry, .touch)
+        .environment(\.paletteProjectIcons, model.projectIcons)
     }
 }
 
@@ -94,6 +95,7 @@ struct PaletteFloatingPanel: View {
             .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
         }
         .environment(\.paletteGeometry, .touch)
+        .environment(\.paletteProjectIcons, model.projectIcons)
     }
 }
 

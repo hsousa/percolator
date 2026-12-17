@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import PercolatorClient
+import PercolatorProtocol
 
 /// A shown row: the item and how the query matched it (offsets of its title to emphasise).
 public struct PaletteRow: Identifiable, Sendable {
@@ -56,7 +57,7 @@ public struct PaletteActionList: Sendable {
             row.actions.first.map {
                 PaletteAction(
                     id: row.id, title: row.title, symbol: row.symbol, effect: $0.effect, subtitle: row.subtitle,
-                    providerIcon: row.providerIcon, isChecked: row.isChecked)
+                    providerIcon: row.providerIcon, isChecked: row.isChecked, projectMark: row.projectMark)
             }
         }
         var step = PaletteActionList(item: PaletteItem(id: page.id, title: page.title, section: page.id, actions: rows))
@@ -91,6 +92,8 @@ public struct PaletteFooter: Sendable {
     public static let maxRecentRows = 5
 
     public private(set) var context: PaletteContext
+    /// The icon cache of the host a project lives on (image icons on project rows); set by the app that opens the palette.
+    @ObservationIgnored public var projectIcons: @MainActor @Sendable (ProjectID) -> ProjectIconCache? = { _ in nil }
     /// The text of the root, scope or pushed list (not the action list's: `fieldText`).
     public var query = "" { didSet { if query != oldValue { refresh(resettingSelection: true) } } }
     public private(set) var scope: PaletteScope?

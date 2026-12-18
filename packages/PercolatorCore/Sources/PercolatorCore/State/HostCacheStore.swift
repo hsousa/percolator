@@ -53,6 +53,10 @@ actor HostCacheStore: HostCaching {
     /// A System id (`default`, `default:<provider>`) is never a stored account and is always allowed.
     typealias AccountCheck = @Sendable (AccountID) async -> Bool
     private let isKnownAccount: AccountCheck
+    /// Told of every usage entry recorded (after the state has it): the supervisor lifts limits the entry shows over.
+    private var usageObserver: (@Sendable (AccountID, AccountUsage) async -> Void)?
+
+    func setUsageObserver(_ observer: (@Sendable (AccountID, AccountUsage) async -> Void)?) { usageObserver = observer }
     /// A report whose windows equal the stored ones and is newer than this changes nothing.
     static let refreshInterval: TimeInterval = 60
 
@@ -263,6 +267,7 @@ actor HostCacheStore: HostCaching {
         usage[account] = entry
         persist()
         await state.setUsage(account: account, entry)
+        await usageObserver?(account, entry)
     }
 
     /// Reset times this close name the same window (the sources round them differently).

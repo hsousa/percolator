@@ -1000,6 +1000,31 @@ actor AgentSupervisor {
         armLimitTimer(agent: agentID, session: sessionID, limit: stored.agents.first { $0.id == agentID }?.limit)
     }
 
+    /// A fresh usage entry for `account` (a probe or a live report): a Codex limit with a reset time whose window it now
+    /// shows under full was lifted early on the provider's side (ChatGPT resets usage by hand), so it is cleared and the
+    /// agent resumed like at the reset (`limitResetHandler`). Claude's limits stay with its own timer, `.other` ones too.
+    func usageRecorded(account: AccountID, usage: AccountUsage) async {
+        guard !shuttingDown else { return }
+        for session in await store.snapshot.sessions where session.status != .archived {
+            for agent in session.agents {
+                guard let limit = agent.limit, limit.resetsAt != nil, agent.resolvedProvider == .codex,
+                      Account.usageKey(pin: session.accountID, provider: .codex) == account else { continue }
+                let window: UsageWindow? = switch limit.kind {
+                case .session: usage.fiveHour
+                case .weekly: usage.sevenDay
+                case .other: nil
+                }
+                // A window that rolled over (its reset is past the limit's): an old figure of the limited window, stale or
+                // rounded under full, never lifts it.
+                guard let window, window.utilization < 1, let reset = window.resetsAt, let limited = limit.resetsAt,
+                      reset.timeIntervalSince(limited) > HostCacheStore.sameWindowTolerance else { continue }
+                guard await expireLimit(limit, agent: agent.id, session: session.id) else { continue }
+                limitTimers.removeValue(forKey: agent.id)?.task.cancel()
+                await limitResetHandler?(agent.id, session.id)
+            }
+        }
+    }
+
     /// How long a limit Claude gave no reset time for stays stored (unless the next turn or a restart clears it first).
     static let noResetLifetime: Duration = .seconds(5 * 60 * 60)
 
@@ -1072,6 +1097,7 @@ actor AgentSupervisor {
     /// is unknown), and arms timers for the rest. Archived sessions are left as they are: nothing runs there, and nothing
     /// may change them.
     func restoreLimits() async {
+        await hostCache.setUsageObserver { [weak self] account, usage in await self?.usageRecorded(account: account, usage: usage) }
         let timestamp = now()
         for session in await store.snapshot.sessions where session.status != .archived {
             for agent in session.agents {

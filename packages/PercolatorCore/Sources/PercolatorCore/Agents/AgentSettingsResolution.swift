@@ -41,6 +41,8 @@ struct SettingsChange: Equatable, Sendable {
 /// The host-level cache of what each provider reports beyond one agent: each account's usage windows and plan, and per
 /// provider the model catalog and the slash command names.
 protocol HostCaching: Sendable {
+    /// Told of every usage entry recorded, after the state has it (the supervisor lifts limits the entry shows over).
+    func setUsageObserver(_ observer: (@Sendable (AccountID, AccountUsage) async -> Void)?) async
     func recordUsage(_ fiveHour: UsageWindow?, _ sevenDay: UsageWindow?, modelWeekly: [ModelUsageWindow]?, account: AccountID, at date: Date) async
     /// When `account`'s usage was last recorded; nil without an entry. No default: an `async` extension default would
     /// win over an actor's own synchronous method at a direct call (#826).
@@ -65,6 +67,11 @@ protocol HostCaching: Sendable {
     func recordContextWindow(_ window: Int, model: String) async
     /// The remembered window for `model` (an exact entry, else the name without a trailing `[...]`).
     func contextWindow(for model: String) async -> Int?
+}
+
+extension HostCaching {
+    /// Stores that don't record usage themselves have nothing to observe.
+    func setUsageObserver(_ observer: (@Sendable (AccountID, AccountUsage) async -> Void)?) async {}
 }
 
 /// Keeps nothing (until the host cache exists, and in tests that don't look).

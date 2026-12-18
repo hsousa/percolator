@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import PercolatorProtocol
 @testable import PercolatorCore
@@ -344,5 +345,34 @@ import PercolatorProtocol
         #expect(await storedLimit(f, past) == passed)
         #expect(await storedLimit(f, future) == ahead)
         #expect(await f.agents.limitTimerCount == 0)
+    }
+
+    /// ChatGPT can reset a Codex account's usage early: a fresh read showing the limited window under full lifts the
+    /// limit like the reset passing would (and calls the reset handler); Claude's limits stay with their own timer.
+    @Test(.timeLimit(.minutes(1)), arguments: [(ProviderID.codex, true), (ProviderID.claude, false)])
+    func usageShowingTheLimitedWindowLiftedClearsACodexLimit(provider: ProviderID, clears: Bool) async throws {
+        let f = try await ManagerFixture.make(agentClock: ManualClock())
+        defer { f.temp.remove() }
+        let session = try await f.rootSession()
+        let agent = session.agents[0].id
+        _ = try await f.store.updateSession(session.id) {
+            $0.agents[0].provider = provider
+            $0.agents[0].limit = Self.sessionLimit
+        }
+        let resumed = Mutex<[AgentID]>([])
+        await f.agents.setLimitResetHandler { agent, _ in resumed.withLock { $0.append(agent) } }
+        let account = Account.usageKey(pin: session.accountID, provider: provider)
+        let full = UsageWindow(utilization: 1, resetsAt: Self.reset, durationMinutes: 300)
+        let fresh = UsageWindow(utilization: 0, resetsAt: Self.reset.addingTimeInterval(18000), durationMinutes: 300)
+
+        await f.agents.usageRecorded(account: account, usage: AccountUsage(fiveHour: full, updatedAt: ManagerFixture.now))
+        #expect(await storedLimit(f, session) == Self.sessionLimit)
+        // The limited window itself under full (stale or rounded) is no lift.
+        let stale = UsageWindow(utilization: 0.9, resetsAt: Self.reset, durationMinutes: 300)
+        await f.agents.usageRecorded(account: account, usage: AccountUsage(fiveHour: stale, updatedAt: ManagerFixture.now))
+        #expect(await storedLimit(f, session) == Self.sessionLimit)
+        await f.agents.usageRecorded(account: account, usage: AccountUsage(fiveHour: fresh, updatedAt: ManagerFixture.now))
+        #expect(await (storedLimit(f, session) == nil) == clears)
+        #expect(resumed.withLock { $0 } == (clears ? [agent] : []))
     }
 }

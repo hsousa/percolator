@@ -1,0 +1,1 @@
+FIXED mac: Mac UI tests in a VM run again with Tart 2.43: the checkout and the built products go into the VM in pieces, and the products go compressed and without build leftovers. (#1473)

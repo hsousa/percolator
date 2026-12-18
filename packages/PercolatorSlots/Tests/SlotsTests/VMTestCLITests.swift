@@ -52,7 +52,19 @@ enum FakeVM {
           set) [ -f "$d/vms/$2" ] || exit 1 ;;
           exec)
             shift
-            [ "$1" = -i ] && shift
+            if [ "$1" = -i ]; then
+              shift
+              # tart 2.43.0 drops an exec whose stdin passes ~23 MB (#1473): this one past `stdin-cap` bytes.
+              buffer="$d/stdin.$$"
+              head -c "$(( $(cat "$d/stdin-cap" 2> /dev/null || echo 4096) + 1 ))" > "$buffer"
+              if [ "$(wc -c < "$buffer")" -gt "$(cat "$d/stdin-cap" 2> /dev/null || echo 4096)" ]; then
+                rm -f "$buffer"
+                echo "Error: unavailable (14): Transport became inactive" >&2
+                exit 1
+              fi
+              exec < "$buffer"
+              rm -f "$buffer"
+            fi
             clone=$1
             shift
             case "$1" in
@@ -62,11 +74,29 @@ enum FakeVM {
                 [ -e "$d/copy-fails" ] && { echo "sudo exploded" >&2; exit 1; }
                 for last; do :; done
                 echo "$last" >> "$d/guest-dirs" ;;
-              tar)
-                mkdir -p "$d/guest$5" && /usr/bin/tar -xf - -C "$d/guest$5" || exit 1
-                for run in "$d/guest$5"/*.xctestrun; do [ -f "$run" ] && cat "$run" >> "$d/shipped"; done
-                exit 0 ;;
               sh)
+                home="$d/guest-home/$clone"
+                case "$4" in
+                  xcslot-upload)
+                    n=$(( $(cat "$d/upload-count" 2> /dev/null || echo 0) + 1 ))
+                    echo "$n" > "$d/upload-count"
+                    [ "$(cat "$d/upload-fails-at" 2> /dev/null)" = "$n" ] && { echo "upload exploded" >&2; exit 1; }
+                    echo "$5 $6" >> "$d/uploads"
+                    mkdir -p "$home"
+                    if [ "$6" = 0 ]; then cat > "$home/$5"; else cat >> "$home/$5"; fi
+                    exit ;;
+                  xcslot-extract)
+                    [ "$(stat -f %z "$home/$5")" = "$6" ] || { echo "size mismatch" >&2; exit 1; }
+                    mkdir -p "$d/guest$8" || exit 1
+                    case "$7" in
+                      tar) /usr/bin/tar -xf "$home/$5" -C "$d/guest$8" || exit 1 ;;
+                      aa) /usr/bin/aa extract -i "$home/$5" -d "$d/guest$8" || exit 1 ;;
+                      *) exit 9 ;;
+                    esac
+                    rm -f "$home/$5"
+                    for run in "$d/guest$8"/*.xctestrun; do [ -f "$run" ] && cat "$run" >> "$d/shipped"; done
+                    exit 0 ;;
+                esac
                 case "$3" in
                   *xcslot-vm-env*) cat > "$d/guest-env" ;;
                   *results.xcresult*)
@@ -111,7 +141,10 @@ enum FakeVM {
         [ -e "$d/build-status" ] && exit "$(cat "$d/build-status")"
         [ -e "$d/no-products" ] && exit 0
         [ -n "$derived" ] || exit 0
-        mkdir -p "$derived/Build/Products" || exit 1
+        mkdir -p "$derived/Build/Products/Debug/App.app/Contents" "$derived/Build/Products/Debug/App.swiftmodule" || exit 1
+        echo app > "$derived/Build/Products/Debug/App.app/Contents/App"
+        echo object > "$derived/Build/Products/Debug/App.o"
+        echo module > "$derived/Build/Products/Debug/App.swiftmodule/arm64.swiftinterface"
         run=$derived/Build/Products/App_macosx.xctestrun
         if [ -e "$d/testrun" ]; then cp "$d/testrun" "$run"; else echo "${FAKE_BUILD_TAG:-run}" > "$run"; fi
 
@@ -156,7 +189,7 @@ enum FakeVM {
             let fakes = FakeVM.directory.path
             return [
                 "XCSLOT_TART": "\(fakes)/tart", "FAKE_VM_DIR": vm.path, "PATH": "\(fakes):/usr/bin:/bin", "HOME": box.dir.path,
-                "XCSLOT_VM_POLL": "0.05",
+                "XCSLOT_VM_POLL": "0.05", "XCSLOT_VM_CHUNK": "4096",
             ].merging(extra) { $1 }
         }
 
@@ -244,6 +277,50 @@ enum FakeVM {
         for label in ["xcodebuild build-for-testing App", "boot xcodebuild test App", "test xcodebuild test App", "vm xcodebuild test App"] {
             #expect(history.contains(label), "no run labelled \(label)")
         }
+    }
+
+    /// Each `tart exec -i` carries at most one chunk (the fake drops a stdin past 4096 bytes, as tart 2.43.0 does past
+    /// ~23 MB): an archive bigger than that goes up in pieces appended to one guest file, extracted once (#1473).
+    @Test func payloadsGoUpInChunksUnderTheStdinLimit() async throws {
+        let fixture = try Fixture()
+        try fixture.write(String(repeating: "x", count: 20_000), to: "Sources/big.txt")
+        let result = try await fixture.run()
+        #expect(result.status == 0, "\(result.job.stderr)")
+        let uploads = fixture.lines("uploads")
+        let checkout = uploads.filter { $0.hasPrefix(".xcslot-vm-checkout.tar ") }
+        #expect(checkout.count >= 6, "\(uploads)")
+        #expect(checkout.first == ".xcslot-vm-checkout.tar 0")
+        #expect(checkout.dropFirst().allSatisfy { $0 == ".xcslot-vm-checkout.tar 1" })
+        #expect(uploads.contains(".xcslot-vm-products.aar 0"))
+        let guest = fixture.vm.appending(path: "guest\(fixture.project.path)")
+        #expect(try String(contentsOf: guest.appending(path: "Sources/big.txt"), encoding: .utf8).count == 20_000)
+        let home = try #require(fixture.list(fixture.vm.appending(path: "guest-home")).first)
+        #expect(!fixture.list(fixture.vm.appending(path: "guest-home/\(home)")).contains { $0.hasPrefix(".xcslot-vm-") && $0 != ".xcslot-vm-env" })
+    }
+
+    /// The products ship compressed and without build intermediates (`*.o`, `*.swiftmodule`) no test loads.
+    @Test func productsShipWithoutBuildIntermediates() async throws {
+        let fixture = try Fixture()
+        let result = try await fixture.run()
+        #expect(result.status == 0, "\(result.job.stderr)")
+        let products = fixture.vm.appending(path: "guest\(fixture.project.path)/.build/xcslot-vm/DerivedData/Build/Products")
+        #expect(fixture.exists(products.appending(path: "App_macosx.xctestrun")))
+        #expect(fixture.exists(products.appending(path: "Debug/App.app/Contents/App")))
+        #expect(!fixture.exists(products.appending(path: "Debug/App.o")))
+        #expect(!fixture.exists(products.appending(path: "Debug/App.swiftmodule")))
+    }
+
+    @Test(arguments: ["1", "3"])
+    func aChunkThatFailsMidCopyFailsTheCopyStep(failing: String) async throws {
+        let fixture = try Fixture()
+        try fixture.write(String(repeating: "x", count: 20_000), to: "Sources/big.txt")
+        try fixture.set("upload-fails-at", failing)
+        let result = try await fixture.run()
+        #expect(result.status == 1, "\(result.job.stderr)")
+        #expect(result.job.stderr.contains("xcslot: vm copy failed: "), "\(result.job.stderr)")
+        #expect(fixture.lines("test-args").isEmpty)
+        #expect(fixture.clones.isEmpty && fixture.running.isEmpty)
+        #expect(fixture.box.tickets("vm").isEmpty)
     }
 
     @Test func theDisplayKnobSetsTheCloneBeforeItBoots() async throws {

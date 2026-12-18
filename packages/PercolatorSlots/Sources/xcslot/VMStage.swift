@@ -48,6 +48,21 @@ struct VMStage {
     }
 
     private static let envFile = ".xcslot-vm-env"
+    static let chunkBytes = 16 << 20
+    /// `$1` the file under `$HOME`, `$2` 0 for the first chunk (truncates), else 1.
+    private static let uploadScript = #"if [ "$2" = 0 ]; then cat > "$HOME/$1"; else cat >> "$HOME/$1"; fi"#
+    /// `$1` the file under `$HOME`, `$2` its size on the host, `$3` `tar` or `aa`, `$4` the target folder.
+    private static let extractScript = """
+        f="$HOME/$1"
+        got=$(stat -f %z "$f") || exit 1
+        [ "$got" = "$2" ] || { echo "$1: $got of $2 bytes arrived" >&2; exit 1; }
+        case "$3" in
+          tar) /usr/bin/tar -xf "$f" -C "$4" || exit 1 ;;
+          aa) /usr/bin/aa extract -i "$f" -d "$4" || exit 1 ;;
+          *) exit 64 ;;
+        esac
+        rm -f "$f"
+        """
     private static let guestDirectoryScript = #"rm -rf "$1" && mkdir -p "$1" && chown "$SUDO_USER" "$1""#
     /// `$1` the checkout, `$2` the `.xctestrun` (named in the arguments too), then `xcodebuild`'s.
     private static let testScript = """
@@ -211,13 +226,24 @@ struct VMStage {
             try Data(VMPlan.guestEnvironmentScript(environment).utf8).write(to: env)
         }
         try guestDirectory(options.root)
-        try copy(#"-C "$1" --null -T "$2" -cf -"#, from: options.root, to: options.root, list: list.path)
+        let checkout = scratch.appending(path: "checkout.tar")
+        try step("copy", [
+            "/bin/bash", "-c", #"COPYFILE_DISABLE=1 exec /usr/bin/tar -C "$1" --null -T "$2" -cf "$3""#, "archive", options.root, list.path,
+            checkout.path,
+        ])
+        try upload(checkout, as: ".xcslot-vm-checkout.tar", format: "tar", into: options.root, scratch: scratch)
         let products = URL(fileURLWithPath: options.xctestrun).deletingLastPathComponent().path
         // What our own build left, kept apart from whatever has been built in that folder since.
         let source = environment[VMSnapshot.variable] ?? products
         // Never emptied when it holds the checkout we just copied.
         if !"\(options.root)/".hasPrefix("\(products)/") { try guestDirectory(products) }
-        try copy(#"-C "$1" -cf - ."#, from: source, to: products, list: "")
+        // Compressed (about a quarter of the size), without the build intermediates no test loads.
+        let archive = scratch.appending(path: "products.aar")
+        try step("copy", [
+            "/usr/bin/aa", "archive", "-d", source, "-o", archive.path, "-a", "lzfse", "-exclude-regex", #"\.o$"#,
+            "-exclude-regex", #"\.swiftmodule(/|$)"#,
+        ])
+        try upload(archive, as: ".xcslot-vm-products.aar", format: "aa", into: products, scratch: scratch)
         try step("copy", [
             "/bin/bash", "-c", #""$1" exec -i "$2" sh -c 'umask 077; cat > "$HOME/\#(Self.envFile)"' < "$3""#,
             "copy-env", options.tart, clone, env.path,
@@ -228,9 +254,39 @@ struct VMStage {
         try step("copy", [options.tart, "exec", clone, "sudo", "-n", "sh", "-c", Self.guestDirectoryScript, "guest-dir", path])
     }
 
-    private func copy(_ archive: String, from source: String, to target: String, list: String) throws(Failure) {
-        let script = #"set -o pipefail; COPYFILE_DISABLE=1 /usr/bin/tar \#(archive) | "$3" exec -i "$4" tar -xf - -C "$5""#
-        try step("copy", ["/bin/bash", "-c", script, "copy", source, list, options.tart, clone, target])
+    /// `archive` into `target` in the guest: appended to `$HOME/<name>` a chunk per `tart exec -i`, then checked for size
+    /// and extracted once. One exec never carries more than `chunkBytes`.
+    private func upload(_ archive: URL, as name: String, format: String, into target: String, scratch: URL) throws(Failure) {
+        let chunk = scratch.appending(path: "chunk"), limit = chunkBytes
+        var size = 0
+        do {
+            let input = try FileHandle(forReadingFrom: archive)
+            defer { try? input.close() }
+            // At least one exec, so even an empty archive leaves its guest file.
+            var data: Data
+            repeat {
+                data = try input.read(upToCount: limit) ?? Data()
+                try data.write(to: chunk)
+                try step("copy", [
+                    "/bin/bash", "-c", #""$1" exec -i "$2" sh -c "$3" xcslot-upload "$4" "$5" < "$6""#, "upload", options.tart, clone,
+                    Self.uploadScript, name, size == 0 ? "0" : "1", chunk.path,
+                ])
+                size += data.count
+            } while data.count == limit
+        } catch let failure as Failure {
+            throw failure
+        } catch {
+            throw Failure(step: "copy", why: error.localizedDescription)
+        }
+        try? FileManager.default.removeItem(at: archive)
+        try step("copy", [options.tart, "exec", clone, "sh", "-c", Self.extractScript, "xcslot-extract", name, "\(size)", format, target])
+    }
+
+    /// Bytes one `tart exec -i` carries: tart 2.43.0 drops an exec once its stdin passes ~23 MB (#1473).
+    /// `XCSLOT_VM_CHUNK` (tests) only lowers it.
+    private var chunkBytes: Int {
+        guard let value = environment["XCSLOT_VM_CHUNK"].flatMap(Int.init), value > 0 else { return Self.chunkBytes }
+        return min(value, Self.chunkBytes)
     }
 
     private func copySet() throws(Failure) -> [String] {

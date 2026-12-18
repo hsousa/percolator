@@ -187,10 +187,18 @@ final class TextLayout: @unchecked Sendable {
     /// there when the pad lands on the edge. Then the line ends before the pad and the chip wraps whole.
     static func keepingChipPadding(_ text: NSString, start: Int, count: Int) -> Int {
         let end = start + count
+        // The line breaks right before a chip's closing pad (it follows code, not a space): the pad hangs past the
+        // width like trailing whitespace, never alone on the next line.
+        if end < text.length, text.character(at: end) == chipPadUnit, end > start, !Self.isBreakSpace(text.character(at: end - 1)),
+           text.character(at: end - 1) != chipPadUnit {
+            return count + 1
+        }
         guard end < text.length, count > 1, text.character(at: end - 1) == chipPadUnit else { return count }
         let next = text.character(at: end)
         return next == 0x20 || next == 0x0A ? count : count - 1
     }
+
+    private static func isBreakSpace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0x0A }
 
     private static let chipPadUnit = AgentMarkdown.chipPad.utf16.first ?? 0x202F
 

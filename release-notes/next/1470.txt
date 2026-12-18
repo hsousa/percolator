@@ -1,0 +1,1 @@
+FIXED: A code span alone in a table cell no longer leaves an empty chip on a second line below it. (#1470)

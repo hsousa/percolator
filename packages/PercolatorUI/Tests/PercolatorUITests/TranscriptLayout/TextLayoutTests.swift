@@ -262,3 +262,15 @@ import Testing
         #expect(narrow.lines.map(\.range) == TextLayout(string, x: 0, width: 200, lineSpacing: 0).lines.map(\.range))
     }
 }
+
+extension TextLayoutTests {
+    /// A cell holding only a chip, in a column as wide as its padded word (or under 2 pt less: the closing pad hangs), stays on one line (no lone closing pad below).
+    @Test func aChipAloneFitsItsOwnWidth() throws {
+        let string = Self.plain("\(AgentMarkdown.chipPad)OpenPaletteUITests\(AgentMarkdown.chipPad)")
+        let natural = TableLayout.longestWord(string)
+        for extra in stride(from: -1.75, through: 6.0, by: 0.25) {
+            let layout = TextLayout(string, x: 0, width: natural + extra, lineSpacing: 0)
+            #expect(layout.lines.count == 1, "extra \(extra): \(layout.lines.count) lines")
+        }
+    }
+}

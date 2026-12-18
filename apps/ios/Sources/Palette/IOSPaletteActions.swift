@@ -37,6 +37,11 @@ import UIKit
 
     func connection(_ host: HostRef) -> HostConnection? { hosts.hosts.first { $0.ref == host } }
 
+    /// Each project's host icon cache, for the project tiles on palette rows (#1458); set on every palette the shell opens.
+    var projectIconCaches: @MainActor @Sendable (ProjectID) -> ProjectIconCache? {
+        { [hosts, scope] id in hosts.hosts.first { $0.store.hostID == id.host }.flatMap { scope($0.ref)?.projectIcons } }
+    }
+
     /// The host the scene shows (`HostButtonModel.shownHost`, the one rule).
     var shownHost: HostConnection? { HostButtonModel.shownHost(in: hosts, selected: scene.selectedHost ?? .local) }
 
@@ -514,9 +519,7 @@ enum NewSceneRequest {
         let model = PaletteModel(
             plugins: plugins(shell: shell, target: target), context: context, usage: recents.usage(at: .now), recents: recents.ids,
             scope: scope)
-        model.projectIcons = { [hosts = shell.hosts, scope = shell.scope] id in
-            hosts.hosts.first { $0.store.hostID == id.host }.flatMap { scope($0.ref)?.projectIcons }
-        }
+        model.projectIcons = shell.projectIconCaches
         model.onUsed = { id in
             recents.record(id, at: .now)
             if testing { testRecents = recents } else { UserDefaults.standard.set(recents.encoded(), forKey: recentsKey) }

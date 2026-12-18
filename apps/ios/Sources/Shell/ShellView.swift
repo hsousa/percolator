@@ -604,8 +604,10 @@ struct ShellView: View {
         sheet = nil
         let host = shown
         let ref = host?.ref ?? .local
-        present(PaletteModel(
-            plugins: [], context: PaletteContext(windowHost: ref, hosts: [PaletteHost(ref: ref, name: host?.name ?? "")]), page: page))
+        let model = PaletteModel(
+            plugins: [], context: PaletteContext(windowHost: ref, hosts: [PaletteHost(ref: ref, name: host?.name ?? "")]), page: page)
+        model.projectIcons = paletteShell.projectIconCaches
+        present(model)
     }
 
     private var commandTarget: IOSCommandTarget {
@@ -632,6 +634,7 @@ struct ShellView: View {
         }
         let model = PaletteModel(
             plugins: [], context: PaletteContext(windowHost: host, hosts: [PaletteHost(ref: host, name: shown?.name ?? "")]), page: page)
+        model.projectIcons = paletteShell.projectIconCaches
         present(model)
     }
 

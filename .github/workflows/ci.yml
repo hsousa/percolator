@@ -7,7 +7,9 @@ name: CI
 on:
   pull_request:
   schedule:
-    - cron: "0 3 * * *"
+    # Off the hour: GitHub delays on-the-hour schedules under load (they started 6-19 h late), into the busy hours
+    # when the hosted macOS pool drops jobs unacquired.
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -61,24 +63,29 @@ jobs:
     strategy:
       # Every lane runs even when another failed: one run reports every failure.
       fail-fast: false
-      # Past ~4 queued at once the image's hosted pool drops jobs ("not acquired ... after multiple attempts", #1234).
-      # Longest lanes first: the short ones fill the slots they free.
+      # Past ~4 queued at once the image's hosted pool drops jobs ("not acquired ... after multiple attempts", #1234);
+      # ci-retry.yml re-runs a run that failed only that way. Longest lanes first: the short ones fill the slots they free.
       max-parallel: 4
       matrix:
         lane:
           - { name: "PercolatorCore", run: "scripts/test.sh PercolatorCore" }
-          - { name: "PercolatorClient (+ iOS build)", run: "scripts/test.sh PercolatorClient" }
           - { name: "PercolatorUI (+ iOS build)", run: "scripts/test.sh PercolatorUI" }
           - { name: "PercolatorProtocol (+ iOS build)", run: "scripts/test.sh PercolatorProtocol" }
-          - { name: "PercolatorSlots", run: "scripts/test.sh PercolatorSlots" }
-          - { name: "ProjectFormatCheck", run: "scripts/test.sh ProjectFormatCheck" }
-          - { name: "Browser host C++ tests", run: "scripts/test.sh --host" }
+          - { name: "PercolatorClient (+ iOS build)", run: "scripts/test.sh PercolatorClient" }
+          # The short lanes (2-5 min each) share one job: fewer jobs asking the hosted pool for a runner.
           # The app lanes stay local: resolve their projects and the workspace here so the check below covers them.
-          - name: "Resolve app packages"
-            run: >-
-              xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator -quiet &&
-              xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -quiet &&
-              xcodebuild -resolvePackageDependencies -workspace apps/Percolator.xcworkspace -scheme Percolator -quiet
+          # No commas in a lane name: it is in the cache key, which actions/cache rejects with one. Each part runs even
+          # when an earlier one failed (one run reports every failure).
+          - name: "Slots + format check + browser host + app resolve"
+            run: |
+              rc=0
+              scripts/test.sh PercolatorSlots || rc=1
+              scripts/test.sh ProjectFormatCheck || rc=1
+              scripts/test.sh --host || rc=1
+              xcodebuild -resolvePackageDependencies -project apps/mac/Percolator.xcodeproj -scheme Percolator -quiet || rc=1
+              xcodebuild -resolvePackageDependencies -project apps/ios/PercolatorCompanion.xcodeproj -scheme PercolatorCompanion -quiet || rc=1
+              xcodebuild -resolvePackageDependencies -workspace apps/Percolator.xcworkspace -scheme Percolator -quiet || rc=1
+              exit $rc
     name: ${{ matrix.lane.name }}
     env:
       NO_COLOR: "1"

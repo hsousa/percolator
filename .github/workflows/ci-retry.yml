@@ -1,0 +1,49 @@
+# Re-runs a CI run that failed only because the hosted macOS pool never acquired some lanes ("not acquired ... after
+# multiple attempts", #1234): once, after a pause (those episodes last up to ~30 min; jobs asked for later got a runner).
+# Never a retry of a test failure (scripts/AGENTS.md CI): any lane that started and failed leaves the run as it is.
+# Fork safety: `workflow_run` gets a write token, so this checks out and runs no code from the run; only API calls.
+name: CI retry
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/1/jobs?per_page=100" -q '.jobs')
+          # Failed lanes: everything not passed or skipped, except the gate and the `test` aggregator.
+          failed=$(jq -c '[.[] | select(.name != "gate" and .name != "test")
+            | select(.conclusion != "success" and .conclusion != "skipped")]' <<< "$jobs")
+          if [[ $(jq length <<< "$failed") == 0 ]]; then echo "no lane failed: nothing to retry"; exit 0; fi
+          for id in $(jq -r '.[].id' <<< "$failed"); do
+            name=$(jq -r --argjson id "$id" '.[] | select(.id == $id) | .name' <<< "$failed")
+            steps=$(jq -r --argjson id "$id" '.[] | select(.id == $id) | .steps | length' <<< "$failed")
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$id/annotations" -q '.[].message' || true)
+            if [[ "$steps" != 0 || "$notes" != *"not acquired"* ]]; then
+              echo "$name failed after starting (or for another reason): not retried"; exit 0
+            fi
+            echo "$name was never acquired"
+          done
+          sleep 600
+          # A newer CI run for the same branch (a push during the run or the pause) wins: re-running this one would
+          # join its concurrency group and cancel the newer run.
+          newest=$(gh run list -R "$GITHUB_REPOSITORY" --workflow CI --branch "$BRANCH" -L 1 --json databaseId -q '.[0].databaseId')
+          if [[ "$newest" != "$RUN" ]]; then echo "a newer CI run ($newest) exists for $BRANCH: not retried"; exit 0; fi
+          gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY"
+          echo "re-ran the failed jobs of run $RUN"

@@ -1,0 +1,1 @@
+INTERNAL: CI: the short lanes share one macOS job, the nightly runs off the hour (03:17 UTC), ci-retry.yml re-runs once a run whose failed lanes were never acquired by a hosted runner, and a HID delivery test no longer races its own 100 ms deadline on a slow runner. (#1471)

@@ -496,8 +496,11 @@ private func close(_ a: CGPoint, _ b: CGPoint) -> Bool { abs(a.x - b.x) < 1e-9 &
 
     @Test func cancelledKeysBehindAStalledEventAreDroppedWhole() async {
         let transport = FakeTransport()
+        // Every deadline long: a 100 ms button deadline let the stalled op time out and pass its turn before `typing`
+        // queued on a slow runner, so `queuedOps == 1` was never observed.
         let controller = HIDController(provider: FakeHIDProvider(transport: transport), developerDir: LazyString { "/dev" },
-                                       deadlines: textDeadlines(.seconds(30)))
+                                       deadlines: HIDDeadlines(touch: .seconds(30), button: .seconds(30), rotate: .seconds(30),
+                                                               text: .seconds(30), keystroke: .zero))
         transport.stall()
         let stalled = Task { try await controller.button(udid: hidUDID, .home) }
         #expect(await eventually { transport.events.count == 1 })

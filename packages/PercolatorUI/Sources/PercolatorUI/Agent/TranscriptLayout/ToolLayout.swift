@@ -412,7 +412,7 @@ enum ToolLayout {
             }
             let titleX = line.textX
             let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: body)), x: 0,
-                                   width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .middle)
+                                   width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
             let height = max(line.slot, title.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [line.mark("square.stack", midY: height / 2)]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),

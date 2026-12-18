@@ -72,7 +72,7 @@ extension ToolLayout.Header {
         if let verb = entry?.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
         string.append(TranscriptText.plain(entry?.subject ?? "", font: font))
         let title = TextLayout(string, x: 0, width: max((live.startedAt == nil ? trailing.left : timeX) - gap - titleX, 1),
-                               lineSpacing: 0, maxLines: 1, truncation: .middle)
+                               lineSpacing: 0, maxLines: 1, truncation: .end)
         let height = line.height
         let titleY = (height - title.height) / 2
         var decorations: [PieceLayout.Decoration] = [

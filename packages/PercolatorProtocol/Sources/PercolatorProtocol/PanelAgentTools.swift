@@ -69,15 +69,19 @@ public struct PanelCheckParams: Codable, Hashable, Sendable {
     public var props: [String: JSONValue]?
     public var state: [String: JSONValue]?
     public var event: JSONValue?
+    /// Ask a connected Mac app for a picture of the tree (ADR 0052); nil = text only. Added in 211 (#1427).
+    public var screenshot: PanelPictureRequest?
 
     public init(
-        sessionID: SessionID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil, event: JSONValue? = nil
+        sessionID: SessionID, panel: String, props: [String: JSONValue]? = nil, state: [String: JSONValue]? = nil, event: JSONValue? = nil,
+        screenshot: PanelPictureRequest? = nil
     ) {
         self.sessionID = sessionID
         self.panel = panel
         self.props = props
         self.state = state
         self.event = event
+        self.screenshot = screenshot
     }
 }
 
@@ -96,10 +100,14 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
     public var approval: PanelApproval?
     /// Why nothing can run at all (`needsNewer`); nil otherwise.
     public var problem: PanelProblem?
+    /// The PNG a Mac app drew of `tree`, when `screenshot` asked for one and it came. Added in 211 (#1427).
+    public var picture: Data?
+    /// Why a picture `screenshot` asked for didn't come (no Mac app connected, timed out, ...). Added in 211 (#1427).
+    public var pictureProblem: String?
 
     public init(
         tree: PanelTree? = nil, error: PanelRunError? = nil, stderr: String? = nil, milliseconds: Int? = nil, approval: PanelApproval? = nil,
-        problem: PanelProblem? = nil
+        problem: PanelProblem? = nil, picture: Data? = nil, pictureProblem: String? = nil
     ) {
         self.tree = tree
         self.error = error
@@ -107,9 +115,11 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         self.milliseconds = milliseconds
         self.approval = approval
         self.problem = problem
+        self.picture = picture
+        self.pictureProblem = pictureProblem
     }
 
-    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem }
+    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem, picture, pictureProblem }
 
     /// Tolerant: each field that doesn't decode reads nil.
     public init(from decoder: any Decoder) throws {
@@ -120,5 +130,7 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         milliseconds = container.lossy(forKey: .milliseconds)
         approval = container.lossy(forKey: .approval)
         problem = container.lossy(forKey: .problem)
+        picture = container.lossy(forKey: .picture)
+        pictureProblem = container.lossy(forKey: .pictureProblem)
     }
 }

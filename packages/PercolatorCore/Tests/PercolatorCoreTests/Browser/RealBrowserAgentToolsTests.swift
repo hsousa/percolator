@@ -48,7 +48,7 @@ actor HostToolContext: ToolContext {
     func diskUsage() async throws -> DiskUsage { throw Self.unused }
     func panels() async throws -> [PanelInfo] { throw Self.unused }
     func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab { throw Self.unused }
-    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest?) async throws -> PanelCheckResult {
         throw Self.unused
     }
     func panelView(_ tab: PanelTabID) async throws -> PanelView { throw Self.unused }

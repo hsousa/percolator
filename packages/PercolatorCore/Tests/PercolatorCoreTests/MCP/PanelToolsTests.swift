@@ -269,3 +269,66 @@ import PercolatorProtocol
         #expect(capped.last == "... 103 more lines not shown")
     }
 }
+
+/// `panel_check`'s picture (#1427, ADR 0052): asked with `screenshot`, returned as an image after the outline, or why not.
+@Suite(.timeLimit(.minutes(1))) struct PanelCheckPictureToolTests {
+    static func checked(_ context: FakeToolContext, _ arguments: String) async throws -> [JSONValue] {
+        let harness = MCPHarness(registry: .panel(), context: context)
+        let result = try #require(await harness.callToolResult(id: 1, "panel_check", arguments: arguments))
+        await harness.finish()
+        return try #require(result["content"]?.arrayValue)
+    }
+
+    @Test func aPictureComesAfterTheOutlineWithItsSize() async throws {
+        let context = FakeToolContext()
+        let png = SimulatorToolsTests.png(width: 1800, height: 1400)
+        await context.setCheck(PanelCheckResult(tree: try PanelToolsTests.tree(#"{"panelAPI":1,"body":{"kind":"loading"}}"#), picture: png))
+        let content = try await Self.checked(context, #"{"id": "prs", "screenshot": true, "appearance": "dark", "width": 900, "height": 700}"#)
+        let text = content[0]["text"]?.stringValue ?? ""
+        #expect(text.hasPrefix(#""prs" ran and printed a valid tree."#), "\(text)")
+        #expect(text.hasSuffix("\nPicture (dark, 900x700 points, drawn by a Mac app): 1800x1400 pixels."), "\(text)")
+        #expect(content[1] == .object(["type": .string("image"), "data": .string(png.base64EncodedString()), "mimeType": .string("image/png")]))
+        #expect(await context.workspaceCalls == [
+            .checkPanel("prs", props: nil, state: nil, event: nil, screenshot: PanelPictureRequest(width: 900, height: 700, appearance: .dark)),
+        ])
+    }
+
+    @Test func noPictureIsALineNotAnError() async throws {
+        let context = FakeToolContext()
+        await context.setCheck(PanelCheckResult(
+            tree: try PanelToolsTests.tree(#"{"panelAPI":1,"body":{"kind":"loading"}}"#), pictureProblem: "No Mac app is connected to this host to draw it"))
+        let result = await PanelToolsTests.call(context, "panel_check", #"{"id": "prs", "screenshot": true}"#)
+        #expect(result.isError != true)
+        #expect(result.text?.hasSuffix("\nNo picture: No Mac app is connected to this host to draw it.") == true, "\(result.text ?? "")")
+        #expect(await context.workspaceCalls == [.checkPanel("prs", props: nil, state: nil, event: nil, screenshot: PanelPictureRequest())])
+    }
+
+    @Test func aPictureTooLargeToSendIsALineNotAnImage() async throws {
+        let context = FakeToolContext()
+        // A PNG signature over junk: the fitter can't shrink it.
+        var junk = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        junk.append(Data(count: ScreenshotFitter.hardLimit))
+        await context.setCheck(PanelCheckResult(tree: try PanelToolsTests.tree(#"{"panelAPI":1,"body":{"kind":"loading"}}"#), picture: junk))
+        let content = try await Self.checked(context, #"{"id": "prs", "screenshot": true}"#)
+        try #require(content.count == 1)
+        let text = content[0]["text"]?.stringValue ?? ""
+        #expect(text.hasSuffix("\nNo picture: it is too large to send; ask for a smaller width and height."), "\(text)")
+    }
+
+    @Test func withoutScreenshotNoneIsAsked() async throws {
+        let context = FakeToolContext()
+        _ = await PanelToolsTests.call(context, "panel_check", #"{"id": "prs", "screenshot": false}"#)
+        #expect(await context.workspaceCalls == [.checkPanel("prs", props: nil, state: nil, event: nil, screenshot: nil)])
+    }
+
+    @Test(arguments: [
+        #"{"id": "prs", "width": 400}"#, #"{"id": "prs", "appearance": "dark"}"#, #"{"id": "prs", "screenshot": "yes"}"#,
+        #"{"id": "prs", "screenshot": true, "width": 100}"#, #"{"id": "prs", "screenshot": true, "height": 1e300}"#,
+        #"{"id": "prs", "screenshot": true, "width": 400.5}"#, #"{"id": "prs", "screenshot": true, "appearance": "sepia"}"#,
+    ])
+    func badPictureArgumentsSendNothing(arguments: String) async {
+        let context = FakeToolContext()
+        #expect(await PanelToolsTests.call(context, "panel_check", arguments).isError == true)
+        #expect(await context.workspaceCalls.isEmpty)
+    }
+}

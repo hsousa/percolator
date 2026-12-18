@@ -28,13 +28,17 @@ public struct Hello: Codable, Hashable, Sendable {
     /// The oldest daemon protocol this client accepts (`ProtocolVersion.minimumPeer`); nil from a client that predates it,
     /// read as its own `protocolVersion` (exact match). Malformed or < 1 reads nil. Added in 163 (#1142, ADR 0036).
     public var minimumPeer: Int?
+    /// This client draws `panel.render` pictures (ADR 0052): the Mac app sets it, its menu bar helper doesn't. Only true
+    /// is sent; a wrong type reads nil. Added in 211 (#1427).
+    public var drawsPanels: Bool?
 
     public init(
         protocolVersion: Int, clientKind: ClientKind, transport: String? = nil, deviceName: String? = nil,
         invitation: InvitationProof? = nil, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool? = nil,
-        minimumPeer: Int? = nil
+        minimumPeer: Int? = nil, drawsPanels: Bool? = nil
     ) {
         self.minimumPeer = minimumPeer
+        self.drawsPanels = drawsPanels
         self.protocolVersion = protocolVersion
         self.clientKind = clientKind
         self.transport = transport
@@ -46,7 +50,7 @@ public struct Hello: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket, restartWhenIdle, minimumPeer
+        case protocolVersion, clientKind, transport, deviceName, invitation, token, personTicket, restartWhenIdle, minimumPeer, drawsPanels
     }
 
     /// The window this client accepts.
@@ -64,6 +68,7 @@ public struct Hello: Codable, Hashable, Sendable {
         personTicket = ticket.flatMap { PersonTicket.isValid($0) ? $0 : nil }
         restartWhenIdle = (try? container.decodeIfPresent(Bool.self, forKey: .restartWhenIdle)) ?? nil
         minimumPeer = ProtocolWindow.floor((try? container.decodeIfPresent(Int.self, forKey: .minimumPeer)) ?? nil)
+        drawsPanels = (try? container.decodeIfPresent(Bool.self, forKey: .drawsPanels)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -77,6 +82,7 @@ public struct Hello: Codable, Hashable, Sendable {
         try container.encodeIfPresent(personTicket.flatMap { PersonTicket.isValid($0) ? $0 : nil }, forKey: .personTicket)
         try container.encodeIfPresent(restartWhenIdle, forKey: .restartWhenIdle)
         try container.encodeIfPresent(minimumPeer, forKey: .minimumPeer)
+        try container.encodeIfPresent(drawsPanels == true ? true : nil, forKey: .drawsPanels)
     }
 }
 

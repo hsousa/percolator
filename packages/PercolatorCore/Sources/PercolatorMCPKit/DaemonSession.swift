@@ -307,8 +307,8 @@ public actor DaemonSession: ToolContext {
     }
 
     /// Never resent: the program may have run (and a callback event runs its own code).
-    public func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
-        let params = PanelCheckParams(sessionID: sessionID, panel: name, props: props, state: state, event: event)
+    public func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest?) async throws -> PanelCheckResult {
+        let params = PanelCheckParams(sessionID: sessionID, panel: name, props: props, state: state, event: event, screenshot: screenshot)
         let response = try await send(.panelCheck(params), resend: false, what: "checking the panel", lost: .panel)
         guard case .panelChecked(let result) = response else { throw Self.unexpected(response) }
         return result

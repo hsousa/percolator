@@ -149,6 +149,21 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   in the tree, never run. An unapproved project panel answers `approval` without running; a bad manifest answers
   `error` (+ `problem: needsNewer`) without running. Timed on the service's clock; stderr tail on success too
   (`PanelRunOutput`). `percolator-mcp` never resends it.
+- Pictures (#1427, ADR 0052): `PanelCheckParams.screenshot` asks after a good run only. `PanelRenderers` (owned by
+  `PanelService`, reached by `DaemonServer` through `RequestHandling.panelRenderers`) holds the renderers: a welcomed
+  connection with `Hello.drawsPanels`, `clientKind == .mac`, not a tool, the person (`typist == .person`) and protocol
+  >= `ProtocolVersion.panelRender`. Choice = most recently heard local one, else most recently heard remote one (every
+  request bumps it). The ask is a `panel.render` envelope on that connection alone (token, tree, state, clamped size,
+  appearance); its `panel.render.answer` (tools denied by `allows`) must come from the same connection with the token,
+  once, else `invalidRequest`. Ends at the answer (PNG signature and `maxPNGBytes` checked), the connection closing
+  (`disconnected`), 10 s on the service's clock (`timedOut`), cancellation or `stop()`. No retry on another Mac. Any
+  failure is `pictureProblem` (one line), never an error of the check.
+- Mac side: `PanelPictures.install` (the app, at launch; never the menu bar helper or iOS) sets each `DaemonClient`'s
+  drawer and its hello's `drawsPanels`. `PanelPictureRenderer` draws `PanelTabView` over the inert `PanelPictureSource`
+  (refuses act, state, trust, refresh; `supports` false) in an off-screen borderless window, `allowsHitTesting(false)`,
+  then `cacheDisplay` to PNG, re-clamping the size to `sizeRange`. A connection with no drawer answers an error, and so
+  does a `panel.render` this build can't decode (`PanelRender.token(inUndecodable:)`), so the daemon never waits it out.
+  MCP drops a picture still over `ScreenshotFitter.hardLimit` after fitting for a "No picture" line.
 - `panel_read` = the tab's `PanelTab` (props, state) from the tool's session cache + `panel.view` (a first ask starts
   the tab's first run, like a client's). Outlines (`PanelOutline`) sanitize and quote every program string, cap 400 lines.
 

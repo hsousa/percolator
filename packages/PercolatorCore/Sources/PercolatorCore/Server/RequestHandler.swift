@@ -36,6 +36,8 @@ public protocol RequestHandling: Sendable {
     func connectionClosing(_ connection: UUID) async
     /// The connection ended; every request it sent has returned.
     func connectionEnded(_ connection: UUID) async
+    /// The Mac apps that draw panel pictures (#1427, ADR 0052); nil when this handler runs no panels.
+    var panelRenderers: PanelRenderers? { get }
 }
 
 extension RequestHandling {
@@ -57,6 +59,7 @@ extension RequestHandling {
     public func personOnly(_ request: Request) async -> PersonOnly? { PersonOnly.candidate(request) }
     public func connectionClosing(_ connection: UUID) async {}
     public func connectionEnded(_ connection: UUID) async {}
+    public var panelRenderers: PanelRenderers? { nil }
 }
 
 /// The daemon's `RequestHandling`: routes each request to `SessionManager` / `StateStore`.
@@ -188,6 +191,8 @@ public struct RequestHandler: RequestHandling {
         // Pending spawn plans ride the sessions themselves (`Session.plan`, #1069).
         return (await manager.pendingHeldMessages()).map { Event.heldMessageHeld($0) }
     }
+
+    public var panelRenderers: PanelRenderers? { panels?.renderers }
 
     public func connectionEnded(_ connection: UUID) async {
         visibility?.drop(connection)
@@ -321,8 +326,8 @@ public struct RequestHandler: RequestHandling {
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
-            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck:
-                return try await handlePanel(request)
+            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelRenderAnswer:
+                return try await handlePanel(request, connection: connection)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
             case .terminalRestart(let params):

@@ -35,7 +35,7 @@ public protocol ToolContext: Sendable {
     /// `panel.open`: the session's tab of `name` with `props` (an equal one is reused), new in `region`.
     func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab
     /// `panel.check`: one run of `name` without a tab. Never resent (a lost answer may have run the program).
-    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest?) async throws -> PanelCheckResult
     /// `panel.view`: the tab's current view.
     func panelView(_ tab: PanelTabID) async throws -> PanelView
     func renameSession(title: String) async throws

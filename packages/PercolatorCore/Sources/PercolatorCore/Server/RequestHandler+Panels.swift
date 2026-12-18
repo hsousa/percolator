@@ -18,7 +18,9 @@ extension RequestHandler {
     /// and must stay so (a program's output or a prompt injection must never reach a verb or approve a panel). The runner
     /// (#1417, `PanelService`) runs a tab on its first view and on each state change; a click (`panel.act`, #1424) runs what
     /// the tab's tree carries through `PanelService.act` and `performPanelVerb`.
-    func handlePanel(_ request: Request) async throws -> Response {
+    /// `panel.render.answer` (#1427, ADR 0052) is a Mac app's picture for the `panel.render` sent to `connection` alone:
+    /// tools are denied by `allows`'s default, and the token binds the answer to the asked connection.
+    func handlePanel(_ request: Request, connection: UUID?) async throws -> Response {
         switch request {
         case .panelOpen(let params):
             try await panels?.requireDefinition(named: params.panel, in: params.sessionID)
@@ -62,6 +64,11 @@ extension RequestHandler {
         case .panelCheck(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             return .panelChecked(try await panels.check(params))
+        case .panelRenderAnswer(let params):
+            guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
+            guard let connection else { return .failure(ProtocolError(code: .invalidRequest, message: "No picture was asked of this caller")) }
+            try await panels.renderers.answer(params, from: connection)
+            return .accepted
         default:
             return .failure(ProtocolError(code: .invalidRequest, message: "\(request.method) isn't a panel request"))
         }

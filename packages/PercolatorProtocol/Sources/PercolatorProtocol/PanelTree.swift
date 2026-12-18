@@ -21,6 +21,12 @@ public struct PanelTree: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case panelAPI, badge, toolbar, body, then }
 
+    /// A bare tree (tests); programs' trees only ever decode.
+    init(panelAPI: Int = PanelTree.currentAPI, body: PanelNode) {
+        self.panelAPI = panelAPI
+        self.body = body
+    }
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         panelAPI = try container.decode(Int.self, forKey: .panelAPI)

@@ -69,22 +69,69 @@ public enum PanelTools {
             it while writing a panel. event defaults to {"kind": "open"}; pass {"kind": "callback", "id": ..., ...} or \
             {"kind": "state"} to try those paths, with state as the toolbar's values. A callback event runs the \
             program's own callback code, as running it in a shell would (refused while your permission mode only reads): \
-            no Percolator action runs. A project panel the person hasn't approved doesn't run. Authoring guide: \(guideURL)
+            no Percolator action runs. A project panel the person hasn't approved doesn't run. screenshot: true also \
+            returns a picture of the tree as a tab shows it, drawn by a Mac app connected to this host (width and height \
+            in points, default \(PanelPictureRequest.defaultWidth)x\(PanelPictureRequest.defaultHeight); appearance light \
+            or dark); with no Mac app connected you get the outline and why there is no picture. Authoring guide: \(guideURL)
             """,
         inputSchema: SimulatorTools.schema([
             "id": nameProperty,
+            "screenshot": .object(["type": .string("boolean"), "description": .string("Also return a picture drawn by a connected Mac app.")]),
+            "width": .object(["type": .string("integer"), "description": .string("The picture's width in points (with screenshot).")]),
+            "height": .object(["type": .string("integer"), "description": .string("The picture's height in points (with screenshot).")]),
+            "appearance": .object([
+                "type": .string("string"), "enum": .array([.string("light"), .string("dark")]),
+                "description": .string("light (default) or dark (with screenshot)."),
+            ]),
             "event": .object(["type": .string("object"), "description": .string("The event on stdin, an object with a string kind.")]),
             "state": .object(["type": .string("object"), "description": .string("The toolbar's values by item id.")]),
             "props": .object(["type": .string("object"), "description": .string("Props, over panel.json's defaults.")]),
         ], required: ["id"])
     ) { arguments, context in
-        let args = try Arguments(arguments, allowed: ["id", "event", "state", "props"])
+        let args = try Arguments(arguments, allowed: ["id", "event", "state", "props", "screenshot", "width", "height", "appearance"])
         let name = try panelName(args)
         let event = try args.optionalObject("event")
         if let event, event["kind"]?.stringValue == nil { throw ToolError("event must have a string kind") }
+        let screenshot = try pictureRequest(args)
         let result = try await context.checkPanel(
-            name: name, props: try args.optionalObject("props"), state: try args.optionalObject("state"), event: event.map(JSONValue.object))
-        return ToolResult(text: describe(result, name: name))
+            name: name, props: try args.optionalObject("props"), state: try args.optionalObject("state"), event: event.map(JSONValue.object),
+            screenshot: screenshot)
+        var text = describe(result, name: name)
+        guard let screenshot else { return ToolResult(text: text) }
+        guard let picture = result.picture else {
+            if let problem = result.pictureProblem { text += "\nNo picture: \(BrowserPage.safeLine(problem))." }
+            return ToolResult(text: text)
+        }
+        let fit = ScreenshotFitter.fit(picture)
+        // A picture the fitter couldn't shrink (undecodable) must not turn into a line past the limit; the tree stands.
+        guard fit.png.count <= ScreenshotFitter.hardLimit else {
+            return ToolResult(text: text + "\nNo picture: it is too large to send; ask for a smaller width and height.")
+        }
+        text += "\nPicture (\(screenshot.resolvedAppearance.rawValue), \(screenshot.resolvedWidth)x\(screenshot.resolvedHeight) points, "
+            + "drawn by a Mac app):\(fit.note)."
+        return ToolResult(text: text, images: [ToolImage(data: fit.png, mimeType: "image/png")])
+    }
+
+    /// `screenshot` and its size and appearance; nil without `screenshot: true`, which the others need.
+    static func pictureRequest(_ args: Arguments) throws -> PanelPictureRequest? {
+        let range = PanelPictureRequest.sizeRange
+        func size(_ name: String) throws -> Int? {
+            guard let value = args.values[name] else { return nil }
+            guard let number = value.doubleValue, number.rounded() == number, Double(range.lowerBound) <= number, number <= Double(range.upperBound) else {
+                throw ToolError("\(name) must be a whole number from \(range.lowerBound) to \(range.upperBound)")
+            }
+            return Int(number)
+        }
+        let width = try size("width"), height = try size("height")
+        let appearance = try args.optionalString("appearance").map { raw in
+            guard let appearance = PanelPictureAppearance(rawValue: raw) else { throw ToolError("appearance must be light or dark") }
+            return appearance
+        }
+        guard try args.optionalBool("screenshot") == true else {
+            if width != nil || height != nil || appearance != nil { throw ToolError("width, height and appearance need screenshot: true") }
+            return nil
+        }
+        return PanelPictureRequest(width: width, height: height, appearance: appearance)
     }
 
     static let read = ToolDefinition(

@@ -59,7 +59,7 @@ struct UnavailableContext: ToolContext {
     func diskUsage() async throws -> DiskUsage { throw ToolError(message) }
     func panels() async throws -> [PanelInfo] { throw ToolError(message) }
     func openPanel(name: String, props: [String: JSONValue]?, region: LayoutRegion?) async throws -> PanelTab { throw ToolError(message) }
-    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest?) async throws -> PanelCheckResult {
         throw ToolError(message)
     }
     func panelView(_ tab: PanelTabID) async throws -> PanelView { throw ToolError(message) }

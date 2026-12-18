@@ -1,0 +1,1 @@
+NEW mac,ios: Agents checking a panel can ask for a picture of it, drawn by a Mac app connected to the host, in light or dark and at the size they choose. (#1427)

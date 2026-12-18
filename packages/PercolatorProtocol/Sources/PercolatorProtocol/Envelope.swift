@@ -214,6 +214,9 @@ public enum Request: Sendable, Equatable {
     case panelList(PanelListParams)
     /// `panel.check` (209, #1426): one run of a panel without a tab; never a verb. Result: .panelChecked.
     case panelCheck(PanelCheckParams)
+    /// `panel.render.answer` (211, #1427, ADR 0052): a Mac app's picture for the `panel.render` it was sent. Person only.
+    /// Result: .accepted.
+    case panelRenderAnswer(PanelRenderAnswerParams)
     /// Added in 54 (#257). Result: .accepted, then `ports` envelopes until `ports.unsubscribe`.
     case portsSubscribe(SessionTarget)
     /// Added in 54 (#257). Result: .accepted.
@@ -490,6 +493,7 @@ public enum Request: Sendable, Equatable {
         case .panelRefresh: "panel.refresh"
         case .panelList: "panel.list"
         case .panelCheck: "panel.check"
+        case .panelRenderAnswer: "panel.render.answer"
         case .portsSubscribe: "ports.subscribe"
         case .portsUnsubscribe: "ports.unsubscribe"
         case .notificationsSubscribe: "notifications.subscribe"
@@ -696,6 +700,7 @@ public enum Request: Sendable, Equatable {
         case .panelRefresh(let target): try container.encode(target, forKey: key)
         case .panelList(let params): try container.encode(params, forKey: key)
         case .panelCheck(let params): try container.encode(params, forKey: key)
+        case .panelRenderAnswer(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
         case .notificationsSubscribe(let params): try container.encode(params, forKey: key)
         case .clientActivity(let params): try container.encode(params, forKey: key)
@@ -883,6 +888,7 @@ public enum Request: Sendable, Equatable {
         case "panel.refresh": .panelRefresh(try container.decode(PanelTabTarget.self, forKey: key))
         case "panel.list": .panelList(try container.decode(PanelListParams.self, forKey: key))
         case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))
+        case "panel.render.answer": .panelRenderAnswer(try container.decode(PanelRenderAnswerParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "ports.unsubscribe": .portsUnsubscribe(try container.decode(SessionTarget.self, forKey: key))
         case "notifications.subscribe": .notificationsSubscribe(try container.decode(NotificationsSubscribeParams.self, forKey: key))
@@ -1592,6 +1598,9 @@ public enum Envelope: Sendable, Equatable {
     case simulator(SimulatorState)
     /// A browser media stream the daemon ended, pushed to the connection that owns it. Added in 74 (#317).
     case browserMediaEnded(BrowserMediaEnded)
+    /// The daemon asks this connection alone to draw a panel picture (ADR 0052); answered with `panel.render.answer`.
+    /// Sent only to a Mac app connection at 211 or later. Added in 211 (#1427).
+    case panelRender(PanelRender)
     /// A host notification, pushed to connections subscribed with `notifications.subscribe`. Added in 59 (#177).
     case notification(HostNotification)
     /// The local connection's nonce (`ConnectionNonce`), sent first, before hello. Added in 93 (#515, ADR 0007).
@@ -1662,6 +1671,8 @@ extension Envelope: Codable {
             self = .simulator(try container.decode(SimulatorState.self, forKey: .payload))
         case "browser.media.ended":
             self = .browserMediaEnded(try container.decode(BrowserMediaEnded.self, forKey: .payload))
+        case "panel.render":
+            self = .panelRender(try container.decode(PanelRender.self, forKey: .payload))
         case "notification":
             self = .notification(try container.decode(HostNotification.self, forKey: .payload))
         case "nonce":
@@ -1738,6 +1749,9 @@ extension Envelope: Codable {
         case let .browserMediaEnded(ended):
             try container.encode("browser.media.ended", forKey: .type)
             try container.encode(ended, forKey: .payload)
+        case let .panelRender(render):
+            try container.encode("panel.render", forKey: .type)
+            try container.encode(render, forKey: .payload)
         case let .notification(notification):
             try container.encode("notification", forKey: .type)
             try container.encode(notification, forKey: .payload)

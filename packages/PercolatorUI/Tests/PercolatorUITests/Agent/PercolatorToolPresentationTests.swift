@@ -165,6 +165,14 @@ import Testing
         #expect(PercolatorApproval(request) == nil)
     }
 
+    /// #1427: a picture ask shows its size and appearance.
+    @Test func panelCheckShowsItsPictureAsk() {
+        let content = Self.card("panel_check", [
+            "id": .string("prs"), "screenshot": .bool(true), "width": .number(400), "height": .number(300), "appearance": .string("dark"),
+        ])
+        #expect(content.body == "Panel: prs\nPicture: yes\nWidth: 400\nHeight: 300\nAppearance: dark")
+    }
+
     @Test func numbersAndListsReadAsText() {
         #expect(Self.card("simulator_tap", ["x": .number(0.5), "y": .number(1)]).body == "X: 0.5\nY: 1")
         #expect(Self.card("simulator_type", ["text": .string("hi"), "keys": .array([.string("return"), .string("tab")])]).body

@@ -56,7 +56,7 @@ actor FakeToolContext: ToolContext {
         case archive(String)
         case compact(focus: String?, minTokens: Int?, next: String?)
         case panels, openPanel(String, [String: JSONValue]?, LayoutRegion?), panelView(PanelTabID)
-        case checkPanel(String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?)
+        case checkPanel(String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest? = nil)
     }
 
     static let sessionID = SessionID(host: host, local: "s")
@@ -374,8 +374,8 @@ actor FakeToolContext: ToolContext {
         return tab
     }
 
-    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?) async throws -> PanelCheckResult {
-        workspaceCalls.append(.checkPanel(name, props: props, state: state, event: event))
+    func checkPanel(name: String, props: [String: JSONValue]?, state: [String: JSONValue]?, event: JSONValue?, screenshot: PanelPictureRequest?) async throws -> PanelCheckResult {
+        workspaceCalls.append(.checkPanel(name, props: props, state: state, event: event, screenshot: screenshot))
         if let failure { throw failure }
         return checkAnswer
     }

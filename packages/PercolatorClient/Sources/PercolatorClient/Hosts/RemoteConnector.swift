@@ -444,7 +444,7 @@ public struct RemoteConnector: DaemonConnecting {
         )
         let hello = Hello(
             protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName, invitation: proof,
-            minimumPeer: ProtocolVersion.minimumPeer)
+            minimumPeer: ProtocolVersion.minimumPeer, drawsPanels: await client.drawsPanels(clientKind))
         // A host asking to pair instead ignored the invitation: never fall back to a code here.
         guard case .welcome(let welcome) = try await answer(to: hello, on: client) else { throw RemoteConnectError.unexpectedResponse }
         invitation?.discard()
@@ -477,7 +477,7 @@ public struct RemoteConnector: DaemonConnecting {
     private func sayHello(_ client: DaemonClient, code: String, unpinned: String?) async throws -> Welcome {
         let hello = Hello(
             protocolVersion: ProtocolVersion.current, clientKind: clientKind, transport: "remote", deviceName: deviceName,
-            minimumPeer: ProtocolVersion.minimumPeer)
+            minimumPeer: ProtocolVersion.minimumPeer, drawsPanels: await client.drawsPanels(clientKind))
         switch try await answer(to: hello, on: client) {
         case .welcome(let welcome):
             if let unpinned { try await pinFirstContact(unpinned) }

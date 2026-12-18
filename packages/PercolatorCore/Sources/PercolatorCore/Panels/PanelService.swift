@@ -94,13 +94,17 @@ actor PanelService {
     private(set) var stopped = false
     /// Each `panel.check` program in flight, for `stop()` to end (#1426).
     var checks: [UUID: Task<PanelRunOutput, any Error>] = [:]
+    /// The Mac apps that draw `panel.check` pictures (#1427, ADR 0052); `DaemonServer` adds and removes them.
+    nonisolated let renderers: PanelRenderers
     private let log = Logger(subsystem: "dev.percolator.daemon", category: "panels")
 
     init(
         store: StateStore, catalog: PanelCatalog, runner: PanelRunner, hostID: HostID,
         watching: any FileWatching = FSEventsWatching(latency: 0.2, youthRescans: nil), now: @escaping @Sendable () -> Date = Date.init,
-        clock: any Clock<Duration> = ContinuousClock(), coalesce: Duration = PanelRefreshScheduler.defaultCoalesce
+        clock: any Clock<Duration> = ContinuousClock(), coalesce: Duration = PanelRefreshScheduler.defaultCoalesce,
+        renderers: PanelRenderers? = nil
     ) {
+        self.renderers = renderers ?? PanelRenderers(clock: clock)
         self.store = store
         self.catalog = catalog
         self.runner = runner
@@ -238,6 +242,7 @@ actor PanelService {
         let checking = Array(checks.values)
         for check in checking { check.cancel() }
         checks.removeAll()
+        await renderers.stop()
         for entry in entries.values { entry.pathWatch?.stop() }
         entries.removeAll()
         lastSeen.removeAll()

@@ -3,7 +3,8 @@ import PercolatorProtocol
 
 /// The agents' panel requests (#1426): `panel.list` and `panel.check`. A check is one run of the program outside any tab:
 /// it touches no view, schedules nothing and never runs a verb (a printed `then` is only returned). A project panel the
-/// person hasn't approved at its folder's current hash never runs here either.
+/// person hasn't approved at its folder's current hash never runs here either. A check asking for a `screenshot` gets a
+/// connected Mac app's picture of a good run's tree (`PanelRenderers`, #1427), or why there is none.
 extension PanelService {
     /// Every panel the session's scope offers, by name.
     func list(_ sessionID: SessionID) async throws -> [PanelInfo] {
@@ -78,7 +79,15 @@ extension PanelService {
         let milliseconds = Self.milliseconds(since: started, on: clock)
         switch result {
         case .success(let output):
-            return PanelCheckResult(tree: output.tree, stderr: output.stderr, milliseconds: milliseconds)
+            var checked = PanelCheckResult(tree: output.tree, stderr: output.stderr, milliseconds: milliseconds)
+            if let screenshot = params.screenshot {
+                // A missing picture never fails the check (ADR 0052): the tree stands, with why there is no picture.
+                switch await renderers.picture(of: output.tree, state: params.state, request: screenshot) {
+                case .success(let png): checked.picture = png
+                case .failure(let problem): checked.pictureProblem = problem.message
+                }
+            }
+            return checked
         case .failure(let failure as PanelRunFailure):
             let error = PanelRunError(message: failure.message, stderr: failure.stderr, exitCode: failure.exitCode, at: now())
             return PanelCheckResult(error: error, stderr: failure.stderr, milliseconds: milliseconds)

@@ -141,6 +141,7 @@ import Testing
         case .panelRefresh: "panel.refresh"
         case .panelList: "panel.list"
         case .panelCheck: "panel.check"
+        case .panelRenderAnswer: "panel.render.answer"
         case .portsSubscribe: "ports.subscribe"
         case .notificationsSubscribe: "notifications.subscribe"
         case .clientActivity: "client.activity"
@@ -386,6 +387,7 @@ import Testing
         case .simulator: "simulator"
         case .notification: "notification"
         case .browserMediaEnded: "browser.media.ended"
+        case .panelRender: "panel.render"
         case .connectionNonce: "nonce"
         }
     }
@@ -630,6 +632,7 @@ import Testing
         208: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         209: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         210: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        211: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -803,6 +806,7 @@ import Testing
         208: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         209: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         210: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        211: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -922,6 +926,7 @@ import Testing
             .panelRefresh(PanelTabTarget(sessionID: session.id, tabID: PanelTabID(host: session.id.host, local: "pn"))),
             .panelList(PanelListParams(sessionID: session.id)),
             .panelCheck(PanelCheckParams(sessionID: session.id, panel: "p")),
+            .panelRenderAnswer(PanelRenderAnswerParams(token: "t")),
             .portsSubscribe(SessionTarget(sessionID: session.id)),
             .portsUnsubscribe(SessionTarget(sessionID: session.id)),
             .accountList,
@@ -1158,6 +1163,7 @@ import Testing
             .simulator(SimulatorState(sessionID: session.id, devices: [], attached: [])),
             .notification(NotificationsWireTests.sample),
             .browserMediaEnded(BrowserMediaEnded(tabID: browserTab, streamID: SimulatorWire.streamFlag | 1, reason: .detached)),
+            .panelRender(PanelRender(token: "t", tree: PanelTree(body: .unknown(kind: "k", raw: .null)), width: 1, height: 1, appearance: .light)),
             .connectionNonce(ConnectionNonce(nonce: String(repeating: "a", count: PersonTicket.hexLength))),
         ]
     }
@@ -1399,6 +1405,7 @@ import Testing
         208: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         209: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         210: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        211: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1635,6 +1642,7 @@ extension WireSurfaceTests {
         208: [64, 96, 96],
         209: [64, 96, 96],
         210: [64, 96, 96],
+        211: [64, 96, 96],
     ]
 }
 
@@ -1820,5 +1828,6 @@ extension WireSurfaceTests {
         208: ["mac", "ios", "cli", "test", "tool"],
         209: ["mac", "ios", "cli", "test", "tool"],
         210: ["mac", "ios", "cli", "test", "tool"],
+        211: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

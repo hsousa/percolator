@@ -63,6 +63,7 @@ public actor DaemonClient {
     var simulatorUnsubscribes: [SessionID: Task<Void, Never>] = [:]
     /// The one `notifications.subscribe` stream (`DaemonClient+Notifications.swift`, #177).
     var notificationStream: AsyncStream<HostNotification>.Continuation?
+    var panelDrawer: PanelPictures.Draw? = PanelPictures.draw // Draws `panel.render` asks (#1427); `connect` may set another.
     /// Simulator video lanes by stream id (`DaemonClient+SimulatorLane.swift`, #289).
     var simulatorLanes: [UInt32: SimulatorLane] = [:]
     /// The last epoch of the lane last closed on each id: a lane opened later continues after it.
@@ -176,12 +177,12 @@ public actor DaemonClient {
     /// `restartWhenIdle`: `Hello.restartWhenIdle` (#494), asking a daemon of another version to restart once idle.
     public static func connect(
         socketPath: URL, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil, restartWhenIdle: Bool = false,
-        eventCapacity: Int = defaultEventCapacity
+        eventCapacity: Int = defaultEventCapacity, panelDrawer: PanelPictures.Draw? = PanelPictures.draw
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
         let connection = try await SocketTransport.connect(unixPath: socketPath.path)
         return try await connect(
             transport: connection, clientKind: clientKind, token: token, personTicket: personTicket, restartWhenIdle: restartWhenIdle,
-            eventCapacity: eventCapacity
+            eventCapacity: eventCapacity, panelDrawer: panelDrawer
         )
     }
 
@@ -191,18 +192,18 @@ public actor DaemonClient {
         transport connection: any FrameTransport, clientKind: ClientKind, token: String? = nil, personTicket: String? = nil,
         restartWhenIdle: Bool = false,
         eventCapacity: Int = defaultEventCapacity,
-        ticketSource: (@Sendable (DaemonClient) async -> String?)? = nil
+        ticketSource: (@Sendable (DaemonClient) async -> String?)? = nil, panelDrawer: PanelPictures.Draw? = PanelPictures.draw
     ) async throws -> (client: DaemonClient, welcome: Welcome) {
         precondition(eventCapacity > 0, "eventCapacity must be positive")
         let client = DaemonClient(connection: connection, eventCapacity: eventCapacity)
+        await client.setPanelDrawer(panelDrawer)
         await client.startReading()
         do {
             var ticket = personTicket
             if ticket == nil, let ticketSource { ticket = await ticketSource(client) }
             let hello = Hello(
                 protocolVersion: ProtocolVersion.current, clientKind: clientKind, token: token, personTicket: ticket,
-                restartWhenIdle: restartWhenIdle ? true : nil, minimumPeer: ProtocolVersion.minimumPeer
-            )
+                restartWhenIdle: restartWhenIdle ? true : nil, minimumPeer: ProtocolVersion.minimumPeer, drawsPanels: await client.drawsPanels(clientKind))
             let response = try await client.request(.hello(hello))
             switch response {
             case .welcome(let welcome):
@@ -844,10 +845,7 @@ public actor DaemonClient {
                     }
                     // A frame or event we can't decode is skipped; only stream errors/EOF end the client.
                     guard let envelope = try? Envelope(frame: frame) else {
-                        // An undecodable response must still fail its request rather than leave it hanging.
-                        if let header = EnvelopeHeader(frame: frame), header.type == "res", let id = header.id {
-                            await self?.fail(id, with: ClientError.unexpectedResponse)
-                        }
+                        await self?.receiveUndecodable(frame)
                         continue
                     }
                     await self?.receive(envelope)
@@ -902,6 +900,7 @@ public actor DaemonClient {
         case let .notification(notification): deliverNotification(notification)
         case let .simulator(state): deliverSimulator(state)
         case let .browserMediaEnded(ended): endBrowserMedia(ended)
+        case let .panelRender(render): answerPanelRender(render)
         case let .connectionNonce(nonce): receiveNonce(nonce.nonce)
         case let .editorOps(ops): deliverEditor(.ops(ops))
         case let .editorState(state): deliverEditor(.state(state))

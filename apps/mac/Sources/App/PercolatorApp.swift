@@ -27,6 +27,8 @@ struct PercolatorApp: App {
         UserDefaults.standard.register(defaults: Self.registeredDefaults)
         // Automatic window tabbing would claim ⇧⌘[ / ⇧⌘] for "Show Previous/Next Tab".
         NSWindow.allowsAutomaticWindowTabbing = false
+        // Before any connection: every hello then says this app draws `panel_check` pictures (#1427, ADR 0052).
+        PanelPictures.install { render in await PanelPictureRenderer.draw(render) }
     }
 
     var body: some Scene {

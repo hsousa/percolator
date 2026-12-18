@@ -296,7 +296,9 @@ struct PercolatorApproval {
         case .panelOpen: [Field("id", String(localized: "Panel", bundle: #bundle)), Field("props", String(localized: "Props", bundle: #bundle), .object), region]
         case .panelCheck:
             [Field("id", String(localized: "Panel", bundle: #bundle)), Field("event", String(localized: "Event", bundle: #bundle), .object),
-             Field("state", String(localized: "State", bundle: #bundle), .object), Field("props", String(localized: "Props", bundle: #bundle), .object)]
+             Field("state", String(localized: "State", bundle: #bundle), .object), Field("props", String(localized: "Props", bundle: #bundle), .object),
+             Field("screenshot", String(localized: "Picture", bundle: #bundle), .bool), number("width", String(localized: "Width", bundle: #bundle)),
+             number("height", String(localized: "Height", bundle: #bundle)), Field("appearance", String(localized: "Appearance", bundle: #bundle))]
         case .panelRead: [tab]
         case .editorSelect:
             [path, number("line", String(localized: "Line", bundle: #bundle)), number("column", String(localized: "Column", bundle: #bundle)),

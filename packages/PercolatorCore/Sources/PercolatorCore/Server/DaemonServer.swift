@@ -510,6 +510,8 @@ public final class DaemonServer: @unchecked Sendable {
         var clientKind: ClientKind?
         // The hello's protocol: a request from an older peer is read as it meant it (`asMeant`).
         var peerVersion = ProtocolVersion.current
+        // A person's Mac app at 211+ draws panel pictures (#1427, ADR 0052): added after its welcome, heard on each request.
+        var panelRenderer = false
         var frames = frames
         var replay = replay
         defer {
@@ -687,6 +689,12 @@ public final class DaemonServer: @unchecked Sendable {
                             (toolScope, toolToken) = (scope, token ?? "")
                             clientKind = hello.clientKind
                             peerVersion = hello.protocolVersion
+                            if Self.drawsPanelPictures(hello, scoped: scope != nil, typist: typist), let renderers = handler.panelRenderers {
+                                panelRenderer = true
+                                await renderers.add(connectionID, isLocal: !kind.isRemote) { render in
+                                    try await connection.send(Envelope.panelRender(render).frame())
+                                }
+                            }
                             let tokens = served.toolTokens, trace = served.trace
                             forwarding = Task {
                                 // To this connection alone, before the live stream (it dedupes a repeat by id).
@@ -747,6 +755,7 @@ public final class DaemonServer: @unchecked Sendable {
                         continue
                     }
                     request = Self.asMeant(request, peerVersion: peerVersion)
+                    if panelRenderer { await handler.panelRenderers?.heard(connectionID) }
                     if let toolScope, await served.toolTokens?.scope(for: toolToken) != toolScope {
                         try await send(.failure(ToolScope.revoked), id: id, on: connection)
                         throw ToolScope.revoked
@@ -1267,6 +1276,8 @@ public final class DaemonServer: @unchecked Sendable {
             await served.persons?.askerGone(connectionID)
             // Likewise its browser site prompts (#547).
             await handler.connectionClosing(connectionID)
+            // And the panel pictures asked of it (#1427): they fail now instead of at their timeout.
+            if panelRenderer { await handler.panelRenderers?.remove(connectionID) }
             // Leaving the group waits for in-flight handlers: they may be mid-mutation.
         }
         await served.videoConnectionEnded()
@@ -1275,6 +1286,14 @@ public final class DaemonServer: @unchecked Sendable {
         // The group has waited for every request this connection sent, so a sign-in it started is registered by now.
         await handler.connectionEnded(connectionID)
         served.trace?.closed(otherwise: .peerClosed)
+    }
+
+    /// Whether a welcomed connection draws panel pictures (#1427, ADR 0052): a Mac app that says it does
+    /// (`Hello.drawsPanels`: not its menu bar helper) and is the person (paired, or ticket-verified local), never a tool,
+    /// at a version that knows `panel.render`.
+    static func drawsPanelPictures(_ hello: Hello, scoped: Bool, typist: Typist) -> Bool {
+        hello.clientKind == .mac && hello.drawsPanels == true && !scoped && typist == .person
+            && hello.protocolVersion >= ProtocolVersion.panelRender
     }
 
     /// Why a connection whose loop threw ended: a refusal's code, else the transport error's type and case (an enum's

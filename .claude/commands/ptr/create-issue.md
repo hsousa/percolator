@@ -18,7 +18,6 @@ Infer from the description (ask only if a required field can't be inferred). Ids
 - **Type** (required) — `Feature` (new behaviour; also a parent to break into sub-issues), `Bug`, or `Task` (infra/tooling/cleanup).
 - **Priority** (required) — Priority field: `Urgent`, `High`, `Medium`, `Low`.
 - **Status** (required) — `Todo` (scoped, ready to work on) or `Backlog` (needs scoping, design or breakdown first).
-- **`agent` label** (always): every issue this command files is opened by an agent (CONTRIBUTING.md).
 - **Area labels** (optional, any) — `area:protocol`, `area:daemon`, `area:client`, `area:mac`, `area:ios`, `area:agent`, `area:terminal`.
 - **Parent** (optional) — an open Feature with sub-issues.
 - **Blocked by** (optional) — issue numbers.
@@ -32,7 +31,7 @@ gh issue create -R hsousa/percolator \
 <BODY>
 EOF
 )" \
-  --type <TYPE> --label agent [--label "area:<x>"] [--parent <PARENT>] [--blocked-by <N>,<M>]
+  --type <TYPE> [--label "area:<x>"] [--parent <PARENT>] [--blocked-by <N>,<M>]
 ```
 
 ## 3. Priority and status

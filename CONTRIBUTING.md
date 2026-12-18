@@ -24,7 +24,7 @@ A change to app code (the apps, the daemon and helpers, the shared packages; not
 
 ## AI-assisted contributions
 
-Allowed. You own and must understand what you submit, and it has to meet the same bar as any other change (tests, zero warnings, the conventions above). Say so in the PR if an agent wrote most of it. Issues opened by an agent carry the `agent` label.
+Allowed. You own and must understand what you submit, and it has to meet the same bar as any other change (tests, zero warnings, the conventions above). Say so in the PR if an agent wrote most of it.
 
 ## Security
 

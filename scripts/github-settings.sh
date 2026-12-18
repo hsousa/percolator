@@ -38,7 +38,6 @@ EOF
 put PUT /topics << 'EOF'
 {"names": ["macos", "ios", "swift", "swiftui", "ide", "ai-agents", "coding-agents", "terminal", "mcp", "git-worktree"]}
 EOF
-gh label create agent --description "Opened by an AI agent" --color 5319E7 --force -R "$repo" > /dev/null
 
 # Actions: GitHub-owned + verified creators only, pinned by SHA; read-only token that can't approve PRs.
 put PUT /actions/permissions << 'EOF'

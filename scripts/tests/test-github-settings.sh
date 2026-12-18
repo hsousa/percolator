@@ -53,7 +53,6 @@ check "private: discussions, projects, wiki off" 'jqb "PATCH repos/o/r --input" 
 check "private: homepage" 'jqb "PATCH repos/o/r --input" ".homepage == \"https://butitworks.com/percolator/\""'
 check "private: description" 'jqb "PATCH repos/o/r --input" ".description | length > 20"'
 check "private: topics" 'jqb "repos/o/r/topics" ".names | index(\"macos\") and index(\"ai-agents\")"'
-check "private: agent label" 'calls | grep -q "label create agent .*--force"'
 check "private: actions limited to GitHub-owned + verified, SHA pins" 'jqb "-X PUT repos/o/r/actions/permissions --input" ".allowed_actions == \"selected\" and .sha_pinning_required == true"'
 check "private: selected actions" 'jqb "actions/permissions/selected-actions" ".github_owned_allowed == true and .verified_allowed == true and .patterns_allowed == []"'
 check "private: read-only token, no PR approvals" 'jqb "actions/permissions/workflow" ".default_workflow_permissions == \"read\" and .can_approve_pull_request_reviews == false"'

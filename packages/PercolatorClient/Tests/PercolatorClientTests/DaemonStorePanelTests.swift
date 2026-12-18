@@ -72,6 +72,34 @@ import PercolatorProtocol
         await store.stop()
     }
 
+    @Test func listingPanelsHoldsTheTopicAndThrowsRefusalsAndWrongAnswers() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let other = Fixtures.session("other", in: project)
+        let info = PanelInfo(name: "prs", source: .host, folder: "/p", props: ["n": .number(1)])
+        let refusal = ProtocolError(code: .notFound, message: "No session")
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session, other]), responder: { request in
+            guard case .panelList(let params) = request else { return .accepted }
+            return params.sessionID == session.id ? .panels([info]) : .failure(refusal)
+        })
+        let store = await store(link, joinsTopics: true)
+        #expect(try await store.listPanels(session: session.id) == [info])
+        await #expect(throws: refusal) { _ = try await store.listPanels(session: other.id) }
+        #expect(link.intents.contains(.panelList(PanelListParams(sessionID: session.id))))
+        #expect(link.intents.first == .sub(.session(session.id)))
+        #expect(store.topicHolds.isEmpty)
+        await store.stop()
+    }
+
+    @Test func listingPanelsThrowsOnAWrongAnswer() async throws {
+        let project = Fixtures.project()
+        let session = Fixtures.session("main", in: project)
+        let link = ScriptedLink(welcome: Fixtures.welcome(projects: [project], sessions: [session]), responder: { _ in .accepted })
+        let store = await store(link, joinsTopics: false)
+        await #expect(throws: ClientError.unexpectedResponse) { _ = try await store.listPanels(session: session.id) }
+        await store.stop()
+    }
+
     @Test func viewEventsReachEveryStreamAndAreNotMirrored() async throws {
         let project = Fixtures.project()
         let session = Fixtures.session("main", in: project)

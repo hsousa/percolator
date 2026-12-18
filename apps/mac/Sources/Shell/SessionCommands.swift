@@ -11,15 +11,7 @@ struct SessionCommands: Commands {
 
     /// Nil when no window is focused. Acts on the host the focused window shows.
     private var actions: SceneActions? {
-        scene.map { scene in
-            let scope = app.shownScope(for: scene.selectedHost)
-            var actions = SceneActions(scene: scene, store: scope.store, isRemote: scope.ref != .local) { [app] url in
-                if !app.options.isUITesting { NSWorkspace.shared.open(url) }
-            }
-            actions.previewTextOptions = app.previewTextOptions
-            actions.panelTabs = scope.panelTabs
-            return actions
-        }
+        scene.map { SceneActions.make(app: app, scene: $0) }
     }
 
     private var registry: AppCommandRegistry { .builtIn }
@@ -81,5 +73,18 @@ private struct CommandMenuItems: View {
         } else {
             Button(command.title(context)) { command.run(target) }
         }
+    }
+}
+
+extension SceneActions {
+    /// `scene`'s actions on the host it shows.
+    @MainActor static func make(app: AppModel, scene: SceneModel) -> SceneActions {
+        let scope = app.shownScope(for: scene.selectedHost)
+        var actions = SceneActions(scene: scene, store: scope.store, isRemote: scope.ref != .local) { [app] url in
+            if !app.options.isUITesting { NSWorkspace.shared.open(url) }
+        }
+        actions.previewTextOptions = app.previewTextOptions
+        actions.panelTabs = scope.panelTabs
+        return actions
     }
 }

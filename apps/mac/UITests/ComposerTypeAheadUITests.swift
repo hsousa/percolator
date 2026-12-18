@@ -58,9 +58,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         try await server.start()
         addTeardownBlock { server.stop() }
         let (_, _, reply) = try await sendHelloAndWait()
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
         let url = element("browser-url-field")
         XCTAssertTrue(url.waitForExistence(timeout: 10))
         url.typeText(server.url + "\r")

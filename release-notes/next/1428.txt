@@ -1,0 +1,2 @@
+NEW mac,ios: the toolbar's + (New Tab on iPhone and iPad) now opens Open… in the palette, which lists everything a session can open, panels included, with a chip for where it goes: Auto, Tab, Side or Bottom (⇥ or a tap changes it; ⌘K on a row lists each place). A panel that takes inputs asks for them first. (#1428)
+INTERNAL mac,ios: protocol 212: panel.list carries each panel's declared props. (#1428)

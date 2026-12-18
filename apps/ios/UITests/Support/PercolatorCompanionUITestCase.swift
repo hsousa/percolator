@@ -44,12 +44,21 @@ class PercolatorCompanionUITestCase: XCTestCase {
         app.collectionViews.buttons[title].firstMatch
     }
 
-    /// With the title menu open: New Tab ▸ `kind` (#1284), its title ("Terminal", "Browser", "Simulator", "Diff", "Files").
+    /// With the title menu open: New Tab, the palette's Open… (#1428), then its `kind` row by title ("Terminal",
+    /// "Browser", "Simulator", "Diff", "Files").
     func openNewTab(_ app: XCUIApplication, _ kind: String, file: StaticString = #filePath, line: UInt = #line) {
         tabsMenuItem(app, "New Tab").tap()
-        let item = tabsMenuItem(app, kind)
+        let item = newTabRow(app, kind)
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
-        item.tap()
+        // Typed, not tapped: a tap while the sheet and its keyboard still move can land outside it and dismiss it.
+        app.typeText(kind + "\n")
+        XCTAssertTrue(item.waitForNonExistence(timeout: 5), app.debugDescription, file: file, line: line)
+    }
+
+    /// The New Tab palette's row for `kind` (its title).
+    func newTabRow(_ app: XCUIApplication, _ kind: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier ENDSWITH %@", ":kind:\(kind.lowercased())")).firstMatch
     }
 
     /// Launches the app paired with `fixture` (nil: unpaired).

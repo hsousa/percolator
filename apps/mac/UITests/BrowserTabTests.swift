@@ -8,7 +8,7 @@ import XCTest
 final class BrowserTabTests: PercolatorUITestCase {
     override var requiresBrowserHost: Bool { true }
 
-    /// New Browser Tab from the Add menu, an address typed into its focused field: the page loads, the tab shows the
+    /// A browser tab from the toolbar's +, an address typed into its focused field: the page loads, the tab shows the
     /// page's title, and the daemon keeps the committed URL and title (what a relaunch or a second client restores).
     func testABrowserTabLoadsALocalPageAndTheDaemonKeepsItsURLAndTitle() async throws {
         let server = try FixtureHTTPServer(html: "<!doctype html><html><head><title>Browser Fixture</title></head><body><p>Fixture body</p></body></html>")
@@ -20,9 +20,7 @@ final class BrowserTabTests: PercolatorUITestCase {
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
 
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
 
         let field = element("browser-url-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -57,9 +55,7 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
 
         let field = element("browser-url-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -141,9 +137,7 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
         XCTAssertTrue(element("browser-empty").waitForExistence(timeout: 10))
 
         let row = "browser-server-\(port)"
@@ -178,9 +172,7 @@ final class BrowserTabTests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-work").waitForExistence(timeout: 20))
         element("session-row-work").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
         let field = element("browser-url-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()

@@ -26,11 +26,43 @@ public struct PaletteScope: Hashable, Sendable {
     public let id: String
     public let title: String
     public let sections: [String]
+    /// Inside it ⇥ cycles `PaletteContext.destination` (a chip in the field): its rows open tabs (#1428).
+    public let cyclesDestination: Bool
 
-    public init(id: String, title: String, sections: [String]) {
+    public init(id: String, title: String, sections: [String], cyclesDestination: Bool = false) {
         self.id = id
         self.title = title
         self.sections = sections
+        self.cyclesDestination = cyclesDestination
+    }
+}
+
+/// Where Open… puts a tab (#1428): Auto = `SessionLayout.openingRegion`'s choice, else that region.
+public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
+    case auto, tab, side, bottom
+
+    public var region: LayoutRegion? {
+        switch self {
+        case .auto: nil
+        case .tab: .main
+        case .side: .side
+        case .bottom: .bottom
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .auto: String(localized: "Auto", bundle: #bundle)
+        case .tab: String(localized: "Tab", bundle: #bundle)
+        case .side: String(localized: "Side", bundle: #bundle)
+        case .bottom: String(localized: "Bottom", bundle: #bundle)
+        }
+    }
+
+    /// The one ⇥ (or a chip tap) moves to, wrapping.
+    public var next: PaletteDestination {
+        let all = Self.allCases
+        return all[((all.firstIndex(of: self) ?? 0) + 1) % all.count]
     }
 }
 
@@ -59,15 +91,20 @@ public struct PaletteContext: Sendable {
     public let session: SessionID?
     public let agent: AgentID?
     public internal(set) var hostScope: PaletteHostScope
-    /// The scope an async search runs in (`PaletteScope.id`); nil at the root.
+    /// The scope shown (`PaletteScope.id`), the one an async search runs in; nil at the root.
     public internal(set) var scope: String?
+    /// Where an Open… row puts its tab (#1428); ⇥ cycles it inside a `cyclesDestination` scope.
+    public internal(set) var destination: PaletteDestination
 
-    public init(windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil) {
+    public init(
+        windowHost: HostRef, hosts: [PaletteHost], session: SessionID? = nil, agent: AgentID? = nil, destination: PaletteDestination = .auto
+    ) {
         self.windowHost = windowHost
         self.hosts = hosts
         self.session = session
         self.agent = agent
         self.hostScope = .host(windowHost)
+        self.destination = destination
     }
 
     func searching(in scope: String?) -> PaletteContext {
@@ -363,9 +400,13 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
     /// Rows a query in this plugin's own syntax asks for (`:120` = go to line, #1171): at the root, the first plugin
     /// answering non-nil has its rows shown alone, unmatched, and no daemon is asked. Nil = not this plugin's syntax.
     func directItems(for query: String, in context: PaletteContext) -> [PaletteItem]?
+    /// Loads what the plugin's instant items need from a daemon, once per palette (Open…'s panels, #1428); true = its
+    /// items changed (the palette rebuilds, keeping the selection).
+    func prepare(in context: PaletteContext) async -> Bool
 }
 
 public extension PalettePlugin {
+    func prepare(in context: PaletteContext) async -> Bool { false }
     var scopes: [PaletteScope] { [] }
     func items(in context: PaletteContext) -> [PaletteItem] { [] }
     func emptyStateItems(in context: PaletteContext) -> [PaletteItem] { [] }

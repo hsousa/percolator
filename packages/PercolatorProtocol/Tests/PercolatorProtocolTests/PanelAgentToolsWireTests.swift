@@ -47,6 +47,20 @@ import Testing
         #expect(try json(infos[0]) == #"{"folder":"/p/git","name":"git","needsApproval":false,"source":"bundled","symbol":"arrow.branch","title":"Git"}"#)
     }
 
+    @Test func declaredPropsRoundTripAndAreOmittedWhenNil() throws {
+        let info = PanelInfo(name: "issue", source: .host, folder: "/f", props: ["issue": .number(1), "repo": .string("")])
+        #expect(try json(info) == #"{"folder":"/f","name":"issue","needsApproval":false,"props":{"issue":1,"repo":""},"source":"host"}"#)
+        #expect(try roundTrip(info) == info)
+        #expect(try !json(PanelInfo(name: "x", source: .host, folder: "/f")).contains("props"))
+    }
+
+    @Test func malformedPropsReadNilAndAnOlderPeersInfoHasNone() throws {
+        let malformed = try decode(PanelInfo.self, #"{"name":"x","folder":"/f","props":[1,2]}"#)
+        #expect(malformed.props == nil)
+        #expect(malformed.name == "x")
+        #expect(try decode(PanelInfo.self, #"{"name":"x","folder":"/f","needsApproval":false}"#).props == nil)
+    }
+
     @Test func aCheckedAnswerRoundTrips() throws {
         let tree = try decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"loading"}}"#)
         let check = PanelCheckResult(tree: tree, stderr: "warn", milliseconds: 12)

@@ -56,6 +56,16 @@ enum PaletteFixtures {
         searched.append("\(query) in \(session) on \(host.rawValue)")
         return files
     }
+
+    var kinds: [PaletteOpenKind] = []
+    func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind] { kinds }
+    /// nil: `panel.list` failed.
+    var panels: [PanelInfo]? = []
+    private(set) var panelLists: [String] = []
+    func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]? {
+        panelLists.append("\(session) on \(host.rawValue)")
+        return panels
+    }
 }
 
 @MainActor final class FakePaletteActions: PaletteActions {
@@ -111,6 +121,21 @@ enum PaletteFixtures {
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool) {
         log.append("\(reveal ? "reveal" : "preview") \(path) in \(session)")
     }
+
+    func open(_ kind: PaletteOpenKind, region: LayoutRegion?, in session: SessionID, on host: HostRef) {
+        log.append("open-kind \(kind.rawValue) \(region?.rawValue ?? "auto") \(session) \(host.rawValue)")
+    }
+
+    /// What `openPanel` answers (a refusal's text, or nil).
+    var panelRefusal: String?
+    private(set) var openedProps: [[String: JSONValue]?] = []
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String? {
+        log.append("open-panel \(panel) \(region?.rawValue ?? "auto") \(session) \(host.rawValue)")
+        openedProps.append(props)
+        return panelRefusal
+    }
+
+    func showError(_ message: String) { log.append("error \(message)") }
 }
 
 extension PaletteItem {

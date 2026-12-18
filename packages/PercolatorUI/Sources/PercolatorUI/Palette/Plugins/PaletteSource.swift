@@ -51,6 +51,10 @@ public struct PaletteSettingsPane: Hashable, Sendable {
     func searchFiles(_ query: String, in session: SessionID, on host: HostRef) async -> [String]?
     /// `history.search` on `host`; nil when it failed (nothing to show).
     func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]?
+    /// The built-in tabs this host opens in `session` (Open…, #1428), in its order.
+    func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind]
+    /// `panel.list` in `session` on `host` (#1428); nil when it failed (nothing to show).
+    func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]?
 }
 
 /// What a host's `PaletteActions` can do beyond the actions every host performs (#1082): plugins drop the rows' actions
@@ -117,6 +121,14 @@ public struct PaletteCapabilities: OptionSet, Hashable, Sendable {
     func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool)
     /// Shows the agent's tab (its session and host first) and scrolls its transcript to `target`.
     func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef)
+    /// Opens (or shows, for one already open) a `kind` tab in `region` (nil: `SessionLayout.openingRegion`'s choice,
+    /// #1428); a refusal shows as the app's error.
+    func open(_ kind: PaletteOpenKind, region: LayoutRegion?, in session: SessionID, on host: HostRef)
+    /// `panel.open` of `panel` with `props` in `region` (nil: the daemon's choice), shown once open (#1428): the refusal's
+    /// text, or nil. Never shows the error itself.
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String?
+    /// Shows `message` as the app's error (a refusal after the palette closed).
+    func showError(_ message: String)
 }
 
 public extension PaletteActions {

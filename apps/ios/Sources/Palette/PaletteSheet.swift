@@ -135,7 +135,7 @@ struct PaletteBody: View {
         VStack(spacing: 0) {
             if showsField {
                 field
-                if !model.chipScopes.isEmpty || !model.hostScopes.isEmpty, model.actionList == nil {
+                if !model.chipScopes.isEmpty || !model.hostScopes.isEmpty || model.destinationTitle != nil, model.actionList == nil {
                     chips
                 }
                 Divider()
@@ -196,6 +196,15 @@ struct PaletteBody: View {
     private var chips: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Spacing.s) {
+                // Open…'s destination (#1428): a tap moves it on, as ⇥ does.
+                if let destination = model.destinationTitle {
+                    Button { model.cycleDestination() } label: {
+                        chipLabel(Text("\(Image(systemName: "rectangle.split.2x1")) \(destination)"), selected: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Opens in \(destination)")
+                    .accessibilityIdentifier("palette-destination")
+                }
                 ForEach(model.chipScopes, id: \.id) { scope in
                     let selected = model.scope?.id == scope.id
                     Button { model.toggleScope(scope.id) } label: {

@@ -73,9 +73,7 @@ final class BrowserRemoteMediaUITests: PercolatorUITestCase {
         XCTAssertTrue(element("session-row-remote-main").waitForExistence(timeout: 20))
         element("session-row-remote-main").click()
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
 
         // The remote media view, with the shared toolbar and the host chip.
         let surface = element("browser-remote-surface")

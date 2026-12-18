@@ -6,6 +6,7 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @SceneStorage("windowState") private var storedState = ""
     @SceneStorage("windowID") private var storedWindowID = ""
     @State private var scene = SceneModel()
@@ -65,6 +66,11 @@ struct RootView: View {
             }
         }
         .environment(scene)
+        // The toolbar + (#1428): this window's palette in the Open… scope.
+        .environment(\.openTabPalette, OpenTabPalette { [app, scene, openWindow, openSettings] in
+            let target = MacCommandTarget(app: app, actions: SceneActions.make(app: app, scene: scene), openWindow: openWindow) { openSettings() }
+            PaletteLauncher.toggle(app: app, scene: scene, window: nil, target: target, scope: OpenPalettePlugin.scope.id)
+        })
         .focusedSceneValue(\.sceneModel, scene)
         // Lets the app open a window when every window was closed (a notification click, a session link).
         .onAppear { app.openMainWindow = { [openWindow] in openWindow(id: "main") } }

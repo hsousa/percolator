@@ -134,6 +134,25 @@ struct WorkspaceActions {
         await open(kind, in: kind.openingRegion(in: layout))
     }
 
+    /// Open… (#1428): a new tab of `kind` in `region` (nil: `SessionLayout.openingRegion`'s choice); an open Diff or Files
+    /// tab shows where it is.
+    func open(_ kind: NewTabKind, region: LayoutRegion?) async {
+        if let surface = kind.surface, layout.region(of: surface) != nil { return show(surface) }
+        await open(kind, in: region ?? kind.openingRegion(in: layout))
+    }
+
+    /// Open… (#1428): `panel.open` in `region` (nil: the daemon's choice), the tab remembered where it lands; the
+    /// refusal's text, or nil. Never the workspace's alert: the palette shows it.
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?) async -> String? {
+        do {
+            let surface = Surface.panel(try await store.openPanel(session: session.id, panel: panel, props: props, region: region).id)
+            remember(surface, in: layout.region(of: surface) ?? layout.openingRegion(for: surface, named: region))
+            return nil
+        } catch {
+            return ErrorMessage.text(for: error)
+        }
+    }
+
     /// Opens a new tab of `kind` in `region` and shows it.
     private func open(_ kind: NewTabKind, in region: LayoutRegion) async {
         let before = layout

@@ -78,10 +78,12 @@ public struct PaletteActionList: Sendable {
     }
 }
 
-/// The footer's hints: the selected row's ↵ and ⌘↵ actions.
+/// The footer's hints: the selected row's ↵ and ⌘↵ actions, and ⇥'s destination in a `cyclesDestination` scope.
 public struct PaletteFooter: Sendable {
     public let primary: PaletteAction?
     public let secondary: PaletteAction?
+    /// ⇥ changes where the row opens (#1428).
+    public var cyclesDestination = false
 }
 
 /// The palette's state and keyboard behaviour, platform-free: the root's fixed sections (instant ones first, async
@@ -96,7 +98,13 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored public var projectIcons: @MainActor @Sendable (ProjectID) -> ProjectIconCache? = { _ in nil }
     /// The text of the root, scope or pushed list (not the action list's: `fieldText`).
     public var query = "" { didSet { if query != oldValue { refresh(resettingSelection: true) } } }
-    public private(set) var scope: PaletteScope?
+    public private(set) var scope: PaletteScope? {
+        // The destination lives with its chip (#1428): out of the scope that shows it, rows open in Auto again.
+        didSet {
+            context.scope = scope?.id
+            if oldValue?.cyclesDestination == true, scope?.cyclesDestination != true { context.destination = .auto }
+        }
+    }
     public private(set) var pages: [PalettePage] = []
     public private(set) var sections: [PaletteResultSection] = []
     public var selectedID: String?
@@ -140,6 +148,7 @@ public struct PaletteFooter: Sendable {
     @ObservationIgnored private let debounce: Duration
     @ObservationIgnored private var search: Task<Void, Never>?
     @ObservationIgnored private var suggestion: Task<Void, Never>?
+    @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     /// Async rows in arrival order (each batch in its plugin's order): later batches never go above shown rows.
     @ObservationIgnored private var asyncRows: [PaletteRow] = []
@@ -171,7 +180,25 @@ public struct PaletteFooter: Sendable {
             loadForm()
         }
         self.scope = scope.flatMap { id in plugins.flatMap(\.scopes).first { $0.id == id } }
+        self.context.scope = self.scope?.id
         refresh(resettingSelection: true)
+        prepare()
+    }
+
+    /// Each plugin's `prepare`, once: a plugin whose items changed rebuilds the shown rows (the selection stays unless it
+    /// went). Cancelled by `close`.
+    private func prepare() {
+        let plugins = plugins, context = context
+        preparing = Task { [weak self] in
+            await withTaskGroup(of: Bool.self) { group in
+                for plugin in plugins { group.addTask { await plugin.prepare(in: context) } }
+                for await changed in group where changed {
+                    guard let self, !Task.isCancelled else { return }
+                    self.rebuild()
+                    if self.selectedRow == nil { self.selectedID = self.rows.first?.id }
+                }
+            }
+        }
     }
 
     // MARK: Derived
@@ -199,7 +226,8 @@ public struct PaletteFooter: Sendable {
 
     public var footer: PaletteFooter {
         let actions = selectedRow?.item.actions ?? []
-        return PaletteFooter(primary: actions.first, secondary: actions.dropFirst().first)
+        return PaletteFooter(
+            primary: actions.first, secondary: actions.dropFirst().first, cyclesDestination: destinationTitle != nil && !actions.isEmpty)
     }
 
     /// The host scope's name: a host's, or nil for All hosts.
@@ -257,6 +285,7 @@ public struct PaletteFooter: Sendable {
             return true
         case .tab:
             if form != nil { return moveFormFocus(by: 1) }
+            if page == nil, scope?.cyclesDestination == true { return cycleDestination() }
             guard page == nil, scope == nil, let row = selectedRow,
                   let target = allScopes.first(where: { $0.sections.contains(row.item.section) }) else { return false }
             enter(target)
@@ -366,6 +395,7 @@ public struct PaletteFooter: Sendable {
     public func close() {
         cancelSearch()
         suggestion?.cancel()
+        preparing?.cancel()
         onClose?()
     }
 
@@ -438,6 +468,23 @@ public struct PaletteFooter: Sendable {
         guard hostScopes.contains(target) else { return }
         context.hostScope = target
         if query.isEmpty { refresh(resettingSelection: true) } else { query = "" }
+    }
+
+    // MARK: Destination (#1428)
+
+    /// The destination chip's text: shown only in a `cyclesDestination` scope, never on a pushed page.
+    public var destinationTitle: String? {
+        guard page == nil, scope?.cyclesDestination == true else { return nil }
+        return context.destination.title
+    }
+
+    /// ⇥ or a chip tap in a `cyclesDestination` scope: the next destination (Auto → Tab → Side → Bottom), the selection
+    /// kept. False elsewhere.
+    @discardableResult public func cycleDestination() -> Bool {
+        guard page == nil, scope?.cyclesDestination == true else { return false }
+        context.destination = context.destination.next
+        refresh(resettingSelection: false)
+        return true
     }
 
     /// Pushes `page` over the shown one (a page's own control, e.g. New Session's project ▾).

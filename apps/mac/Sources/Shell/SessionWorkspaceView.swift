@@ -21,6 +21,7 @@ struct SessionWorkspaceView: View {
     private static let toolbarFrostFade = 4.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
+    @Environment(\.openTabPalette) private var openTabPalette
 
     /// Whether a dragged size still overrides the daemon's: until the daemon's value catches up with it.
     static func localFraction(drag: Double?, daemon: Double) -> Double? {
@@ -141,37 +142,9 @@ struct SessionWorkspaceView: View {
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu("Add", systemImage: "plus") {
-                    Button("New Terminal Tab", systemImage: "terminal") {
-                        withSession { await actions.openTerminal(in: $0) }
-                    }
-                    .accessibilityIdentifier("add-terminal")
-                    Button("Diff", systemImage: "plusminus") {
-                        withSession { await actions.openDiff(in: $0) }
-                    }
-                    .accessibilityIdentifier("add-diff")
-                    Button("Files", systemImage: "folder") {
-                        withSession { await actions.openFiles(in: $0) }
-                    }
-                    .accessibilityIdentifier("add-files")
-                    Button("New Browser Tab", systemImage: "globe") {
-                        withSession { await actions.openBrowser(in: $0) }
-                    }
-                    .accessibilityIdentifier("add-browser")
-                    Button("Simulator", systemImage: "iphone") {
-                        withSession { await actions.openSimulator(in: $0) }
-                    }
-                    .accessibilityIdentifier("add-simulator")
-                    if tasksSupported {
-                        Button(tasksTitle, systemImage: "list.bullet.rectangle") {
-                            guard let agent = tasksAgent else { return }
-                            withSession { await actions.openTasks(agent: agent, in: $0) }
-                        }
-                        .disabled(tasksAgent == nil)
-                        .accessibilityIdentifier("add-tasks")
-                    }
-                }
-                .help("Add a tab (⌘T for a terminal, or a browser tab while one has focus; ⌘D for the diff; ⇧⌘E for files)")
+                // Everything openable, panels too, with where it goes (#1428).
+                Button("Add", systemImage: "plus") { openTabPalette?() }
+                .help("Open a tab or panel (⌘T for a terminal, or a browser tab while one has focus; ⌘D for the diff; ⇧⌘E for files)")
                 .accessibilityIdentifier("toolbar-add")
             }
             ToolbarItem(placement: .primaryAction) {
@@ -238,22 +211,6 @@ struct SessionWorkspaceView: View {
     private func withSession(_ action: @escaping @MainActor (Session) async -> Void) {
         guard let session = current else { return }
         Task { await action(session) }
-    }
-
-    private var tasksAgent: AgentID? {
-        facts.tasksAgent(selection: scene.selection(in: facts.sessionID, layout: facts.layout))
-    }
-
-    /// The Tasks entry is offered only when the tasks agent's provider has background tasks (no agent: as before, a
-    /// disabled entry).
-    private var tasksSupported: Bool {
-        guard let agent = tasksAgent else { return true }
-        return host.store.offersTasks(for: agent)
-    }
-
-    private var tasksTitle: String {
-        let running = tasksAgent.flatMap { host.agentSessions.existing($0) }?.tasks.filter(\.isRunning).count ?? 0
-        return TasksOpening.menuTitle(running: running)
     }
 
     private var actions: WorkspaceActions { WorkspaceActions(store: host.store, scene: scene) }

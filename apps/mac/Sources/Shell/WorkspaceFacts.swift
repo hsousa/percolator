@@ -21,8 +21,6 @@ struct WorkspaceFacts: Equatable {
     /// The window's title and subtitle: `<session> – <project>`.
     let title: String
     let subtitle: String
-    /// The session's agents, in order (the Add menu's Tasks target).
-    let agents: [AgentID]
     private let tabs: [LayoutRegion: [Tab]]
 
     init(session: Session, projects: [Project]) {
@@ -37,7 +35,6 @@ struct WorkspaceFacts: Equatable {
         } else {
             (title, subtitle) = (session.name, "")
         }
-        agents = session.agents.map(\.id)
         tabs = Dictionary(uniqueKeysWithValues: LayoutRegion.allCases.map { region in
             (region, layout.surfaces(in: region).map { surface in
                 Tab(
@@ -51,7 +48,4 @@ struct WorkspaceFacts: Equatable {
 
     /// `region`'s tabs, in the layout's order.
     func tabs(in region: LayoutRegion) -> [Tab] { tabs[region] ?? [] }
-
-    /// The agent the Add menu's Background Tasks item acts on (`Session.tasksAgent(of:selection:)`).
-    func tasksAgent(selection: SurfaceSelection) -> AgentID? { Session.tasksAgent(of: agents, selection: selection) }
 }

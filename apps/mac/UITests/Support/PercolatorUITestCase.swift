@@ -84,6 +84,30 @@ class PercolatorUITestCase: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// Opens the toolbar's + (#1428): the palette in its Open… scope.
+    func openAddPalette(file: StaticString = #filePath, line: UInt = #line) {
+        let add = element("toolbar-add")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "no + in the toolbar", file: file, line: line)
+        add.click()
+        XCTAssertTrue(element("palette-destination").waitForExistence(timeout: 5), "+ didn't open Open…", file: file, line: line)
+    }
+
+    /// The + palette's row for a built-in tab (`terminal`, `diff`, `files`, `browser`, `simulator`, `tasks`).
+    /// Any host: a remote window's rows carry its host (`palette-row-open:<host>:kind:<kind>`).
+    func addRow(_ kind: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'palette-row-open:' AND identifier ENDSWITH %@", ":kind:\(kind)")).firstMatch
+    }
+
+    /// Opens a built-in tab through the toolbar's + in its usual place.
+    func addTab(_ kind: String, file: StaticString = #filePath, line: UInt = #line) {
+        openAddPalette(file: file, line: line)
+        let row = addRow(kind)
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "+ offers no \(kind)", file: file, line: line)
+        row.click()
+        waitUntilGone("palette-field")
+    }
+
     /// A menu item of an open native menu by its identifier (the settings menu, #1072).
     func menuEntry(_ identifier: String) -> XCUIElement {
         app.menuItems.matching(identifier: identifier).firstMatch

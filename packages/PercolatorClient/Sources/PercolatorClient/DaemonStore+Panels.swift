@@ -21,6 +21,15 @@ extension DaemonStore {
         }
     }
 
+    /// `panel.list`: the panels `session` can open, by name (#1428: the palette's Open… and the tab strip's +).
+    public func listPanels(session: SessionID) async throws -> [PanelInfo] {
+        switch try await send(.panelList(PanelListParams(sessionID: session)), holdingTopicOf: session) {
+        case .panels(let panels): return panels
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// `panel.view`: the tab's current view.
     public func panelView(session: SessionID, tab: PanelTabID) async throws -> PanelView {
         switch try await send(.panelView(PanelTabTarget(sessionID: session, tabID: tab)), holdingTopicOf: session) {

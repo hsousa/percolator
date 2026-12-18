@@ -647,7 +647,7 @@ private struct NoTabsView: View {
         } description: {
             Text("Every tab of this session was closed.")
         } actions: {
-            Menu("New Tab", systemImage: "plus") { NewTabMenuItems(kinds: kinds, actions: actions) }
+            NewTabMenu(kinds: kinds, actions: actions)
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("workspace.empty.newTab")
         }

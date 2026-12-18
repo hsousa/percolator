@@ -41,14 +41,10 @@ final class TerminalUITests: PercolatorUITestCase {
         selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
 
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-diff").waitForExistence(timeout: 5))
-        element("add-diff").click()
+        addTab("diff")
         XCTAssertTrue(element("tab-diff").waitForExistence(timeout: 10))
 
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-terminal").waitForExistence(timeout: 5))
-        element("add-terminal").click()
+        addTab("terminal")
         XCTAssertTrue(element("terminal-surface").waitForExistence(timeout: 30))
     }
 

@@ -80,6 +80,19 @@ import UIKit
         }
     }
 
+    /// Open… (#1428): a `kind` tab in `session` in `region` (nil: its usual place) after showing it.
+    func open(_ kind: NewTabKind, region: LayoutRegion?, in session: SessionID, on host: HostRef) {
+        guard let (connection, target) = show(session, on: host) else { return }
+        let actions = workspace(target, on: connection)
+        Task { await actions.open(kind, region: region) }
+    }
+
+    /// Open… (#1428): a tab of `panel` in `session` after showing it; the refusal's text, or nil.
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String? {
+        guard let (connection, target) = show(session, on: host) else { return nil }
+        return await workspace(target, on: connection).openPanel(panel, props: props, region: region)
+    }
+
     /// Opens `path`'s preview tab in `session` after showing it (#1173: a palette Files row).
     func openPreview(_ path: String, in session: SessionID, on host: HostRef) {
         guard let (connection, target) = show(session, on: host) else { return }
@@ -155,6 +168,16 @@ import UIKit
     func searchHistory(_ params: HistorySearchParams, on host: HostRef) async -> [HistorySearchHit]? {
         guard let client = store(host)?.client else { return nil }
         return try? await client.searchHistory(params).hits
+    }
+
+    /// The New Tab menu's kinds (no Background Tasks on iOS's New Tab).
+    func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind] {
+        PaletteOpenKind.allCases.filter { $0.newTabKind != nil }
+    }
+
+    /// A refused or failed list shows no panels.
+    func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]? {
+        try? await store(host)?.listPanels(session: session)
     }
 }
 
@@ -401,6 +424,18 @@ import UIKit
         shell.openPreview(path, in: session, on: host)
     }
 
+    /// Open… (#1428). Never Background Tasks (`openKinds`).
+    func open(_ kind: PaletteOpenKind, region: LayoutRegion?, in session: SessionID, on host: HostRef) {
+        guard let tab = kind.newTabKind else { return }
+        shell.open(tab, region: region, in: session, on: host)
+    }
+
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String? {
+        await shell.openPanel(panel, props: props, region: region, in: session, on: host)
+    }
+
+    func showError(_ message: String) { shell.showError(message) }
+
     /// Shows the session and the agent's tab (archived: only one that shows), then jumps to the message (#1085). The
     /// jump is asked only of a tab that shows, so a refused open leaves nothing to jump to later.
     func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef) {
@@ -456,7 +491,8 @@ enum NewSceneRequest {
     /// The recents under `-UITesting` (never the developer's defaults).
     private static var testRecents = PaletteRecents()
 
-    static func model(shell: PaletteShell, target: IOSCommandTarget) -> PaletteModel {
+    /// `scope`: opens inside it (New Tab ▸ Open…'s, #1428).
+    static func model(shell: PaletteShell, target: IOSCommandTarget, scope: String? = nil) -> PaletteModel {
         let connected = shell.hosts.hosts.filter { host in
             if case .connected = host.store.connection { return true }
             return false
@@ -476,7 +512,8 @@ enum NewSceneRequest {
         let testing = shell.isUITesting
         var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
         let model = PaletteModel(
-            plugins: plugins(shell: shell, target: target), context: context, usage: recents.usage(at: .now), recents: recents.ids)
+            plugins: plugins(shell: shell, target: target), context: context, usage: recents.usage(at: .now), recents: recents.ids,
+            scope: scope)
         model.projectIcons = { [hosts = shell.hosts, scope = shell.scope] id in
             hosts.hosts.first { $0.store.hostID == id.host }.flatMap { scope($0.ref)?.projectIcons }
         }
@@ -500,6 +537,7 @@ enum NewSceneRequest {
             HostsPalettePlugin(actions: actions),
             FilesPalettePlugin(source: source, actions: actions),
             TranscriptsPalettePlugin(source: source, actions: actions),
+            OpenPalettePlugin(source: source, actions: actions),
             GoToLinePalettePlugin(document: target.activeEditor?.document, name: target.activeEditor?.name ?? ""),
         ]
     }

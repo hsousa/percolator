@@ -357,6 +357,8 @@ struct ShellView: View {
                     width: width)
                     // The editor's Go to Line button (#1173): the palette on `:`.
                     .environment(\.editorGoToLine, { openGoToLine() })
+                    // New Tab (#1428): the palette in its Open… scope.
+                    .environment(\.openTabPalette, OpenTabPalette { openTabPalette() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.
                     .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
                     // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.
@@ -660,6 +662,13 @@ struct ShellView: View {
         let model = PaletteLauncher.model(shell: paletteShell, target: commandTarget)
         model.query = ":"
         present(model)
+    }
+
+    /// New Tab (#1428): a palette in the Open… scope (one up closes first).
+    private func openTabPalette() {
+        guard !hosts.hosts.isEmpty, pairing == nil, sheet == nil else { return }
+        palette?.model.close()
+        present(PaletteLauncher.model(shell: paletteShell, target: commandTarget, scope: OpenPalettePlugin.scope.id))
     }
 
     /// ⌘K or the button: opens the palette; up already, ⌘K lists the selected row's actions (none: it closes).

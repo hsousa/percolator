@@ -209,6 +209,7 @@ import SwiftUI
             CurrentSessionPalettePlugin(source: source, actions: actions),
             SessionsPalettePlugin(source: source, actions: actions),
             CommandsPalettePlugin(registry: .builtIn, context: target.context, target: target),
+            OpenPalettePlugin(source: source, actions: actions),
             ProjectsPalettePlugin(source: source, actions: actions),
             SettingsPalettePlugin(panes: SettingsTab.palettePanes.map(\.pane), source: source, actions: actions),
             HostsPalettePlugin(actions: actions),

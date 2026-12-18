@@ -30,10 +30,13 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     public var error: String?
     /// A project panel the person hasn't approved at its folder's current hash: it doesn't run until they do.
     public var needsApproval: Bool
+    /// The manifest's declared props with their defaults, what an opener asks for before `panel.open`; nil when it
+    /// declares none. Added in 211 (#1428).
+    public var props: [String: JSONValue]?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
-        needsApproval: Bool = false
+        needsApproval: Bool = false, props: [String: JSONValue]? = nil
     ) {
         self.name = name
         self.title = title
@@ -42,9 +45,10 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.folder = folder
         self.error = error
         self.needsApproval = needsApproval
+        self.props = props
     }
 
-    private enum CodingKeys: String, CodingKey { case name, title, symbol, source, folder, error, needsApproval }
+    private enum CodingKeys: String, CodingKey { case name, title, symbol, source, folder, error, needsApproval, props }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
     public init(from decoder: any Decoder) throws {
@@ -56,6 +60,7 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         source = container.lossy(forKey: .source)
         error = container.lossy(forKey: .error)
         needsApproval = container.lossy(forKey: .needsApproval) ?? false
+        props = container.lossy(forKey: .props)
     }
 }
 

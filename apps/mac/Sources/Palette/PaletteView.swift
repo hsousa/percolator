@@ -69,6 +69,19 @@ struct PaletteView: View {
             if model.isSearching {
                 ProgressView().controlSize(.small)
             }
+            if let destination = model.destinationTitle {
+                Button {
+                    model.cycleDestination()
+                } label: {
+                    Label(destination, systemImage: "rectangle.split.2x1")
+                        .font(.callout)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Where it opens: ⇥ switches Auto, Tab, Side and Bottom")
+                .accessibilityLabel("Opens in \(destination)")
+                .accessibilityIdentifier("palette-destination")
+            }
             if model.context.hosts.count > 1, model.page == nil {
                 Text(model.hostScopeTitle ?? String(localized: "All hosts"))
                     .font(.callout)
@@ -124,6 +137,9 @@ struct PaletteView: View {
                 }
                 if let secondary = model.footer.secondary {
                     hint(secondary.title, "⌘↵").accessibilityIdentifier("palette-footer-secondary")
+                }
+                if model.footer.cyclesDestination {
+                    hint(String(localized: "Change place"), "⇥").accessibilityIdentifier("palette-footer-destination")
                 }
                 if model.footer.primary != nil {
                     hint(String(localized: "Actions"), "⌘K").accessibilityIdentifier("palette-footer-actions")

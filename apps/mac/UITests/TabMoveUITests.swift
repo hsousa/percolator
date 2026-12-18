@@ -186,9 +186,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         try await server.start()
         addTeardownBlock { server.stop() }
         let session = try await launchWithDiff()
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
         let field = element("browser-url-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         XCTAssertTrue(element("browser-empty").waitForExistence(timeout: 5))
@@ -364,9 +362,7 @@ final class TabMoveUITests: PercolatorUITestCase {
         try await server.start()
         addTeardownBlock { server.stop() }
         let session = try await launchWithDiff()
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-browser").waitForExistence(timeout: 5), "the Add menu didn't open")
-        element("add-browser").click()
+        addTab("browser")
         let field = element("browser-url-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.typeText(server.url + "\r")

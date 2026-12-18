@@ -1,7 +1,7 @@
 import XCTest
 
 /// The session workspace (#435) against a fixture daemon: the title menu (#1262, trimmed in #1284) names the pane shown
-/// and lists the open tabs without area names, New Tab ▸ opens a tab where the layout's rule puts it, the agent and
+/// and lists the open tabs without area names, New Tab (the palette) opens a tab where the layout's rule puts it, the agent and
 /// terminal tabs show their surface and the others their placeholder, and a tab closes through the daemon. A local split (#1263) starts from ◫
 /// and closes from a half's Show Alone, leaving the daemon layout as it was. No captions: the transcript runs under the
 /// nav bar.
@@ -65,11 +65,8 @@ final class SessionWorkspaceUITests: PercolatorCompanionUITestCase {
         // A portrait iPhone has no room for two panes: no ◫ (#1263).
         XCTAssertFalse(element(app, "workspace.split.toggle").exists)
 
-        // Files can't be opened twice: New Tab ▸ no longer offers it; Terminal still (opened: the pane shows it).
-        tabsMenuItem(app, "New Tab").tap()
-        XCTAssertTrue(tabsMenuItem(app, "Terminal").waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(tabsMenuItem(app, "Files").exists, app.debugDescription)
-        tabsMenuItem(app, "Terminal").tap()
+        // New Tab is the palette's Open… (#1428): Terminal opens and the pane shows it.
+        openNewTab(app, "Terminal")
         XCTAssertTrue(element(app, "terminal-surface").waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(placeholder.waitForNonExistence(timeout: 5))
 

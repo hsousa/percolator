@@ -13,9 +13,7 @@ final class TabStripScrollUITests: PercolatorUITestCase {
         let tabs = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "tab-terminal:"))
         let count = 16
         for opened in 1...count {
-            element("toolbar-add").click()
-            XCTAssertTrue(element("add-terminal").waitForExistence(timeout: 5), "the Add menu didn't open")
-            element("add-terminal").click()
+            addTab("terminal")
             XCTAssertTrue(
                 NSPredicate(format: "count == %d", opened).evaluate(with: tabs) || tabs.element(boundBy: opened - 1).waitForExistence(timeout: 30),
                 "terminal tab \(opened) opened"

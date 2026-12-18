@@ -71,7 +71,6 @@ import Testing
         #expect(main.map(\.moveTargets) == main.map { TabMoveMenu.items(surface: $0.surface, in: facts.layout) })
         #expect(facts.tabs(in: .bottom).map(\.surface) == [.terminal(Self.terminal)])
         #expect(facts.tabs(in: .side).isEmpty)
-        #expect(facts.agents == [Self.core, Self.second])
     }
 
     /// #893: every session is titled by its own name, its project in the subtitle.
@@ -87,15 +86,6 @@ import Testing
         let facts = WorkspaceFacts(session: Self.session(), projects: [])
         #expect(facts.title == "fix-login")
         #expect(facts.subtitle.isEmpty)
-    }
-
-    @Test func theTasksTargetIsTheSelectedAgentElseTheFirst() {
-        let facts = Self.facts(Self.session(agents: [Self.core, Self.second]))
-        #expect(facts.tasksAgent(selection: SurfaceSelection(main: .agent(Self.second))) == Self.second)
-        #expect(facts.tasksAgent(selection: SurfaceSelection(main: .tasks(Self.second))) == Self.second)
-        #expect(facts.tasksAgent(selection: SurfaceSelection(main: .diff)) == Self.core)
-        #expect(facts.tasksAgent(selection: SurfaceSelection(main: .agent(AgentID(host: Self.host, local: "gone")))) == Self.core)
-        #expect(Self.facts(Self.session(agents: [])).tasksAgent(selection: SurfaceSelection()) == nil)
     }
 
     // MARK: AgentSurfaceInputs

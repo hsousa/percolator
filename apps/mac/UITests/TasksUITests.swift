@@ -109,9 +109,7 @@ final class TasksUITests: PercolatorUITestCase {
         launchApp()
         selectRoot(timeout: 20)
         XCTAssertTrue(element("workspace").waitForExistence(timeout: 10))
-        element("toolbar-add").click()
-        XCTAssertTrue(element("add-tasks").waitForExistence(timeout: 5))
-        element("add-tasks").click()
+        addTab("tasks")
         XCTAssertTrue(element(tab).waitForExistence(timeout: 10))
         XCTAssertTrue(element("tasks-empty").waitForExistence(timeout: 10), "an agent that never ran a task shows the empty state")
 

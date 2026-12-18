@@ -309,7 +309,8 @@ public enum ProtocolVersion {
 /// 211: panel pictures (#1427, ADR 0052): `PanelCheckParams.screenshot` (`PanelPictureRequest`), `PanelCheckResult.picture|
 ///      pictureProblem`; the `panel.render` envelope (`PanelRender`, daemon -> one Mac app connection) and
 ///      `panel.render.answer` (`PanelRenderAnswerParams`, person only) -> `accepted`
-    public static let current = 211
+/// 212: `PanelInfo.props` (optional, lossy): a panel's declared props with their defaults, for the palette's Open... (#1428)
+    public static let current = 212
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

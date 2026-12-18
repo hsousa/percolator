@@ -71,26 +71,23 @@ struct TabsMenu: View {
     }
 }
 
-/// New Tab ▸ (#1284; a sheet with an area picker before): the kinds the session can open (an open Diff or Files is
-/// hidden), each opened where `SessionLayout.openingRegion` puts it (`WorkspaceActions.open`). Also the empty state's.
+/// New Tab (#1428): the palette's Open…, everything the session can open, panels too, with where it goes. Without a
+/// palette to show (#1284's menu): the kinds the session can open (an open Diff or Files is hidden), each where
+/// `SessionLayout.openingRegion` puts it (`WorkspaceActions.open`). Also the empty state's.
 struct NewTabMenu: View {
     let kinds: [NewTabKind]
     let actions: WorkspaceActions
+    @Environment(\.openTabPalette) private var openTabPalette
 
     var body: some View {
-        Menu("New Tab", systemImage: "plus") {
-            NewTabMenuItems(kinds: kinds, actions: actions)
-        }
-    }
-}
-
-struct NewTabMenuItems: View {
-    let kinds: [NewTabKind]
-    let actions: WorkspaceActions
-
-    var body: some View {
-        ForEach(kinds) { kind in
-            Button(kind.title, systemImage: kind.symbol) { Task { await actions.open(kind) } }
+        if let openTabPalette {
+            Button("New Tab", systemImage: "plus") { openTabPalette() }
+        } else {
+            Menu("New Tab", systemImage: "plus") {
+                ForEach(kinds) { kind in
+                    Button(kind.title, systemImage: kind.symbol) { Task { await actions.open(kind) } }
+                }
+            }
         }
     }
 }

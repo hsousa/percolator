@@ -91,6 +91,9 @@ import Testing
         func setAgentDefault(_ field: HostSettingKey.AgentDefaultField, _ value: String?, provider: ProviderID, on host: HostRef) {}
         func openFile(_ path: String, in session: SessionID, on host: HostRef, reveal: Bool) {}
         func openTranscript(_ target: TranscriptTarget, agent: AgentID, in session: SessionID, on host: HostRef) {}
+        func open(_ kind: PaletteOpenKind, region: LayoutRegion?, in session: SessionID, on host: HostRef) {}
+        func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String? { nil }
+        func showError(_ message: String) {}
     }
 
     @Test func theDefaultIsEverything() {

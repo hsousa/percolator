@@ -26,10 +26,8 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
     }
 
     private func openAddMenu() {
-        let add = element("toolbar-add")
-        XCTAssertTrue(add.waitForExistence(timeout: 10))
-        add.click()
-        XCTAssertTrue(element("add-diff").waitForExistence(timeout: 5), "the Add menu didn't open")
+        openAddPalette()
+        XCTAssertTrue(addRow("diff").waitForExistence(timeout: 5), "+ lists no Diff")
     }
 
     func testACodexSessionHasItsOwnModesEffortsAndNoClaudeOnlyControls() async throws {
@@ -73,7 +71,7 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         closeChipMenu(showing: "status-effort")
 
         openAddMenu()
-        XCTAssertFalse(element("add-tasks").exists, "Background Tasks is offered without background tasks")
+        XCTAssertFalse(addRow("tasks").exists, "Background Tasks is offered without background tasks")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertFalse(element("tasks-chip").exists)
     }
@@ -88,7 +86,7 @@ final class ProviderCapabilitiesUITests: PercolatorUITestCase {
         waitForReply()
         XCTAssertTrue(element("status-usage").waitForExistence(timeout: 20), "Claude has no usage button")
         openAddMenu()
-        XCTAssertTrue(element("add-tasks").waitForExistence(timeout: 5), "Claude has no Background Tasks item")
+        XCTAssertTrue(addRow("tasks").waitForExistence(timeout: 5), "Claude has no Background Tasks item")
         app.typeKey(.escape, modifierFlags: [])
     }
 }

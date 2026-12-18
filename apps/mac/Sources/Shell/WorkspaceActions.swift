@@ -9,13 +9,15 @@ struct WorkspaceActions {
     let store: DaemonStore
     let scene: SceneModel
 
-    func openTerminal(in session: Session) async {
+    /// A new terminal, in `region` (nil or bottom: where the daemon adds it; else moved there, #1428), revealed.
+    func openTerminal(in session: Session, region: LayoutRegion? = nil) async {
         do {
             let opened = try await store.openTerminal(session: session.id)
             // Before the panel can appear, so the terminal's first render already wants focus.
             scene.willOpenTerminal(opened.id, in: session)
             // The daemon adds the terminal's tab to the bottom region but does not un-collapse it: reveal the panel.
-            let updated = try await store.applyLayout(.setCollapsed(.bottom, false), to: session.id)
+            let ops: [LayoutOp] = region.map { $0 == .bottom ? [] : NewTabKind.placeTerminalOps(.terminal(opened.id), in: $0, layout: session.effectiveLayout) } ?? []
+            let updated = try await store.applyLayout(ops.isEmpty ? [.setCollapsed(.bottom, false)] : ops, to: session.id)
             scene.didOpenTerminal(opened.id, in: updated)
         } catch {
             scene.errorMessage = ErrorMessage.text(for: error)
@@ -24,14 +26,14 @@ struct WorkspaceActions {
 
     /// Opens the Diff tab (side, #666) or focuses it where it is; `path` scrolls this window's cards to that changed file
     /// (Files' Open in Diff, the transcript's Open in Diff Pane), keeping the rest of the window's review.
-    func openDiff(in session: Session, selecting path: String? = nil) async {
+    func openDiff(in session: Session, selecting path: String? = nil, region: LayoutRegion? = nil) async {
         if let path { scene.diffReviews[session.id, default: DiffReviewState()].openInDiff(path) }
-        await openSingleton(.diff, in: session)
+        await openSingleton(.diff, in: session, region: region)
     }
 
-    /// Opens the session's Files tab, or focuses it when it is open already.
-    func openFiles(in session: Session) async {
-        await openSingleton(.files, in: session)
+    /// Opens the session's Files tab (in `region`, else its usual one), or focuses it when it is open already.
+    func openFiles(in session: Session, region: LayoutRegion? = nil) async {
+        await openSingleton(.files, in: session, region: region)
     }
 
     /// Opens a browser tab (`browser.open`; empty `url`: a new tab), or the session's tab already on `url`, where the daemon
@@ -165,13 +167,13 @@ struct WorkspaceActions {
     }
 
     /// Opens the agent's Tasks tab, or focuses it when it is open already, optionally with one task selected.
-    func openTasks(agent: AgentID, selecting key: String? = nil, in session: Session) async {
+    func openTasks(agent: AgentID, selecting key: String? = nil, region: LayoutRegion? = nil, in session: Session) async {
         // A provider without background tasks has no Tasks tab to open.
         let provider = session.agents.first { $0.id == agent }?.resolvedProvider
         guard TasksGating.isEnabled(provider: store.providerInfo(for: provider)) else { return }
         let surface = Surface.tasks(agent)
         var target = session
-        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout)
+        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout, named: region)
         if !ops.isEmpty {
             do {
                 target = try await store.applyLayout(ops, to: session.id)
@@ -199,9 +201,9 @@ struct WorkspaceActions {
     }
 
     /// A tab a session holds at most one of (Home, Settings, Files): opened through the daemon unless open and visible.
-    private func openSingleton(_ surface: Surface, in session: Session) async {
+    private func openSingleton(_ surface: Surface, in session: Session, region: LayoutRegion? = nil) async {
         var target = session
-        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout)
+        let ops = TabOpening.ops(for: surface, in: session.effectiveLayout, named: region)
         if !ops.isEmpty {
             do {
                 target = try await store.applyLayout(ops, to: session.id)

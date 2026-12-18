@@ -33,6 +33,14 @@ import Testing
         #expect(TabOpening.ops(for: .diff, in: SessionLayout(main: [.agent(Self.first)], side: [.diff], sideCollapsed: true)) == [.setCollapsed(.side, false)])
     }
 
+    /// #1428: Open…'s destination places a new tab; an open one still stays where it is.
+    @Test func aNamedRegionPlacesANewTabButNeverMovesAnOpenOne() {
+        let layout = SessionLayout(main: [.agent(Self.first)])
+        #expect(TabOpening.ops(for: .files, in: layout, named: .main) == [.openTab(.files, in: .main, at: nil)])
+        #expect(TabOpening.ops(for: .diff, in: layout, named: .bottom) == [.openTab(.diff, in: .bottom, at: nil)])
+        #expect(TabOpening.ops(for: .diff, in: SessionLayout(main: [.agent(Self.first)], side: [.diff], sideCollapsed: false), named: .main).isEmpty)
+    }
+
     @Test func anOpenTabNeedsNothingUnlessItsRegionIsCollapsed() {
         let surface = Surface.tasks(Self.first)
         #expect(TabOpening.ops(for: surface, in: SessionLayout(main: [surface])).isEmpty)
@@ -41,8 +49,4 @@ import Testing
         #expect(TabOpening.ops(for: surface, in: SessionLayout(side: [surface], sideCollapsed: true)) == [.setCollapsed(.side, false)])
     }
 
-    @Test func theMenuTitleSaysHowManyRun() {
-        #expect(TasksOpening.menuTitle(running: 0) == "Background Tasks")
-        #expect(TasksOpening.menuTitle(running: 3) == "Background Tasks (3 running)")
-    }
 }

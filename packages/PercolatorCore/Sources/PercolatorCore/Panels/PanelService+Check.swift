@@ -21,6 +21,7 @@ extension PanelService {
             case .success(let manifest):
                 info.title = manifest.title
                 info.symbol = manifest.symbol
+                info.props = manifest.props?.isEmpty == false ? manifest.props : nil
             case .failure(let error):
                 info.error = error.message
             }

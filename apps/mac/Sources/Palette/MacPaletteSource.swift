@@ -46,6 +46,19 @@ import SwiftUI
         guard let client = store(host)?.client else { return nil }
         return try? await client.searchHistory(params).hits
     }
+
+    /// Open…'s built-in tabs; Background Tasks only when one of the session's agents' providers has them.
+    func openKinds(in session: SessionID, on host: HostRef) -> [PaletteOpenKind] {
+        let kinds: [PaletteOpenKind] = [.terminal, .diff, .files, .browser, .simulator]
+        guard let store = store(host), let target = store.session(session),
+              target.agents.contains(where: { store.offersTasks(for: $0.id) }) else { return kinds }
+        return kinds + [.tasks]
+    }
+
+    /// A refused or failed list shows no panels.
+    func panels(in session: SessionID, on host: HostRef) async -> [PanelInfo]? {
+        try? await store(host)?.listPanels(session: session)
+    }
 }
 
 /// What the built-in plugins' rows do (#865), on the window that opened the palette. A row of another host's session
@@ -253,6 +266,44 @@ import SwiftUI
             if reveal { await actions.revealInFiles(path, in: target) } else { _ = await actions.openPreview(path: path, in: target) }
         }
     }
+
+    /// Open… (#1428): the workspace openers, in `region` (nil: their usual place).
+    func open(_ kind: PaletteOpenKind, region: LayoutRegion?, in session: SessionID, on host: HostRef) {
+        guard let (scene, actions) = workspace(on: host), let target = app.scope(for: host)?.store.session(session) else { return }
+        scene.selectedSessionID = session
+        Task {
+            switch kind {
+            case .terminal: await actions.openTerminal(in: target, region: region)
+            case .diff: await actions.openDiff(in: target, region: region)
+            case .files: await actions.openFiles(in: target, region: region)
+            case .browser: await actions.openBrowser(region: region, in: target)
+            case .simulator: await actions.openSimulator(region: region, in: target)
+            case .tasks:
+                // The row shows while any agent has tasks (`openKinds`): the selected one's when it has, else the first that has.
+                guard let store = app.scope(for: host)?.store else { return }
+                let selected = Session.tasksAgent(of: target.agents.map(\.id), selection: scene.selection(in: target))
+                let offering = target.agents.map(\.id).filter { store.offersTasks(for: $0) }
+                guard let agent = selected.flatMap({ offering.contains($0) ? $0 : nil }) ?? offering.first else { return }
+                await actions.openTasks(agent: agent, region: region, in: target)
+            }
+        }
+    }
+
+    /// The new (or existing, same props) panel tab, selected and focused where it landed.
+    func openPanel(_ panel: String, props: [String: JSONValue]?, region: LayoutRegion?, in session: SessionID, on host: HostRef) async -> String? {
+        guard let (scene, _) = workspace(on: host), let store = app.scope(for: host)?.store else { return nil }
+        scene.selectedSessionID = session
+        do {
+            let tab = try await store.openPanel(session: session, panel: panel, props: props, region: region)
+            let layout = store.session(session)?.effectiveLayout ?? SessionLayout()
+            scene.willOpen(.panel(tab.id), in: layout.openingRegion(for: .panel(tab.id), named: region), session: session)
+            return nil
+        } catch {
+            return ErrorMessage.text(for: error)
+        }
+    }
+
+    func showError(_ message: String) { scene?.errorMessage = message }
 }
 
 extension SettingsTab {

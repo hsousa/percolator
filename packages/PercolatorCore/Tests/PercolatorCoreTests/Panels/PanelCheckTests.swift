@@ -185,6 +185,23 @@ import PercolatorProtocol
         #expect(prs.source == .project && prs.title == "Mine" && prs.symbol == "star" && prs.needsApproval && prs.error == nil)
         #expect(prs.folder == rig.projectFolder.path)
         #expect(panels[2].title == "Fake" && panels[2].source == .host && !panels[2].needsApproval)
+        // Declared props come with the fake's manifest; none for one without them or one that doesn't parse.
+        #expect(panels[2].props == ["limit": .number(10), "repo": .string("x")])
+        #expect(broken.props == nil && prs.props == nil)
+    }
+
+    @Test func theListCarriesEachManifestsDeclaredPropsAndNoneForAnEmptyObject() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(
+            at: rig.f.paths.panels.appending(path: "issue", directoryHint: .isDirectory),
+            manifest: #"{"panelAPI":1,"title":"Issue","run":"./run","props":{"issue":1,"repo":"a/b"}}"#)
+        try PanelFake.install(
+            at: rig.f.paths.panels.appending(path: "empty", directoryHint: .isDirectory),
+            manifest: #"{"panelAPI":1,"title":"Empty","run":"./run","props":{}}"#)
+        let panels = try await list(rig)
+        #expect(panels.first { $0.name == "issue" }?.props == ["issue": .number(1), "repo": .string("a/b")])
+        #expect(panels.first { $0.name == "empty" }?.props == nil)
     }
 
     @Test func aBareHandlerListsNothingAndRefusesChecks() async throws {

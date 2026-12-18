@@ -24,13 +24,10 @@ struct QuestionTabs: View {
     static let overhang = 2.0
 
     var body: some View {
-        let padding = style.requestCard.card.padding
-        VStack(alignment: .leading, spacing: Spacing.s) {
-            NeedsYouPill().padding(.horizontal, padding).padding(.top, padding)
-            strip
-        }
+        strip
+            .padding(.top, style.requestCard.card.padding)
         .background(alignment: .bottom) {
-            RequestCardBand.color(style.requestCard.band(pending: true)).overlay(alignment: .bottom) { PendingCardHairline() }
+            Color.primary.opacity(style.card.bandOpacity).overlay(alignment: .bottom) { PendingCardHairline() }
         }
     }
 

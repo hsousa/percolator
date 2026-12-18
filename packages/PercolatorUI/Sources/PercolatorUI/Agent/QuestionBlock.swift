@@ -54,14 +54,13 @@ struct QuestionBlock: View {
             if draft.questions.indices.contains(draft.page) {
                 let question = draft.questions[draft.page]
                 if draft.questions.count > 1 {
-                    // The tabs ride on the needs-you band, under its pill; the question opens below them.
+                    // The tabs ride on the card band; the question opens below them.
                     QuestionTabs(questions: draft.questions, current: draft.page,
                                  isAnswered: { draft.isAnswered(question: $0) },
                                  choose: { index in page { $0.show(page: index) } })
                     PendingCardHeader(eyebrow: nil, text: question.question, textID: "question-text-\(draft.page)", filled: false)
                 } else {
-                    PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)",
-                                      needsYou: true)
+                    PendingCardHeader(eyebrow: question.header, text: question.question, textID: "question-text-\(draft.page)")
                 }
                 PendingCardHairline()
                 CappedScroll(maxHeight: bodyMaxHeight) {

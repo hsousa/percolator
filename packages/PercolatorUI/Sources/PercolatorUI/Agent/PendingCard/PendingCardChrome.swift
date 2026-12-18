@@ -1,9 +1,8 @@
 import SwiftUI
 
 /// The request-card chrome (#939, #1442): what approvals, spawn plans, held messages and questions are made of, read
-/// from `\.transcriptStyle.requestCard`: the card frame (no fill, hairline at the card radius), a header band tinted
-/// with the needs-you colour and a "Needs you" pill while the card waits, every section inset by the card padding.
-/// A question record's read-only cards use the same pieces without the emphasis (the plain card band).
+/// from `\.transcriptStyle.requestCard`: the card frame (no fill, hairline at the card radius), the plain card header
+/// band, and a tinted "Needs you" pill in it while an approval waits, every section inset by the card padding.
 extension PanelTint.Role {
     /// The matching `status*` colour (the band's and the pill's tint) and the colour of text on it.
     var statusColors: (tint: Color, text: Color) {
@@ -18,7 +17,7 @@ extension PanelTint.Role {
     }
 }
 
-/// The emphasis in a waiting card's header: "Needs you" on the tint.
+/// The emphasis in a waiting approval's header: "Needs you" on the tint.
 struct NeedsYouPill: View {
     @Environment(\.transcriptStyle) private var style
 
@@ -62,16 +61,16 @@ struct PendingCardHairline: View {
     }
 }
 
-/// The header band: the "Needs you" pill (`needsYou`: the card waits on the person) with an uppercase eyebrow, then the
-/// text in full (never truncated, #583), inset by the card padding. The band: the needs-you tint while waiting, else
-/// the plain card band (`filled`) or none (under tabs, which carry the band).
+/// The header band: the "Needs you" pill (`needsYou`: an approval waits on the person) with an uppercase eyebrow, then
+/// the text in full (never truncated, #583), inset by the card padding. The band: the plain card band (`filled`) or
+/// none (under tabs, which carry the band).
 struct PendingCardHeader: View {
     let eyebrow: String?
     let text: String
     var textID: String?
     /// False under tabs: no band, the card's own background shows (the current tab, filled with it, opens into it).
     var filled = true
-    /// The card waits on the person: the tinted band and the pill.
+    /// The card waits on the person: the pill.
     var needsYou = false
     @Environment(\.transcriptStyle) private var style
 
@@ -101,20 +100,7 @@ struct PendingCardHeader: View {
         .background(band, in: Rectangle())
     }
 
-    private var band: Color {
-        if needsYou { return RequestCardBand.color(style.requestCard.band(pending: true)) }
-        return filled ? RequestCardBand.color(style.requestCard.band(pending: false)) : .clear
-    }
-}
-
-/// A request card's band as a colour.
-enum RequestCardBand {
-    static func color(_ band: TranscriptStyle.RequestCard.Band) -> Color {
-        switch band {
-        case .needsYou(let role, let opacity): role.statusColors.tint.opacity(opacity)
-        case .plain(let opacity): Color.primary.opacity(opacity)
-        }
-    }
+    private var band: Color { filled ? Color.primary.opacity(style.card.bandOpacity) : .clear }
 }
 
 /// A key hint ("esc", "⌘", "↩", "1"). `onAccent`: drawn on a prominent button.

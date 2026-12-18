@@ -59,8 +59,8 @@ import Testing
         #expect(abs(growth - 2 * 5 * Self.extra) < 1, "header, 2 options, Other, footer: \(growth)")
     }
 
-    /// While pending the header carries the "Needs you" pill (a line of its own without an eyebrow); answered (the
-    /// record's read-only cards) it doesn't.
+    /// While pending the header carries the "Needs you" pill (a line of its own without an eyebrow);
+    /// without it (a question, an answered record) it doesn't.
     @Test(arguments: [TranscriptStyle.mac, .touch]) func theNeedsYouPillShowsOnlyWhilePending(style: TranscriptStyle) {
         let pending = Self.height(PendingCardHeader(eyebrow: nil, text: "Allow?", needsYou: true), style: style)
         let answered = Self.height(PendingCardHeader(eyebrow: nil, text: "Allow?", needsYou: false), style: style)

@@ -43,12 +43,6 @@ import Testing
         #expect(style.requestCard.buttonFillOpacity == 0.07)
     }
 
-    /// #1442: a request card's band carries the needs-you tint only while it waits; answered, the plain card band.
-    @Test(arguments: [TranscriptStyle.mac, .touch]) func theNeedsYouBandOnlyWhilePending(style: TranscriptStyle) {
-        #expect(style.requestCard.band(pending: true) == .needsYou(.attention, opacity: BaseTokens.tintedFillOpacity))
-        #expect(style.requestCard.band(pending: false) == .plain(opacity: style.card.bandOpacity))
-    }
-
     @Test func scalesSizesWithTheTextButNotRadiiOpacitiesOrHitTargets() {
         let (touch, style) = (TranscriptStyle.touch, TranscriptStyle.touch.scaled(bodySize: 34))   // twice the design size
         let (padding, pill): (CGFloat, CGFloat) = (touch.card.padding * 2, touch.requestCard.pillHorizontalPadding * 2)

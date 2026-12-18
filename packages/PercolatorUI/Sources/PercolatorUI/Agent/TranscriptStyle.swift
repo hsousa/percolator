@@ -31,12 +31,12 @@ public struct TranscriptStyle: Hashable, Sendable {
         public var maxWidth: CGFloat
     }
 
-    /// A card that needs the person: a card frame, a status-tinted header band and a "Needs you" pill.
+    /// A card that needs the person: a card frame, the plain header band and a tinted "Needs you" pill (approvals).
     public struct RequestCard: Hashable, Sendable {
         public var card: Card
-        /// The band's and the pill's tint (`PanelTint.Role` hex, the matching `status*` colour).
+        /// The pill's tint (`PanelTint.Role` hex, the matching `status*` colour).
         public var tint: PanelTint.Role
-        /// The band's and the pill's fill: the tint at this opacity.
+        /// The pill's fill: the tint at this opacity.
         public var tintOpacity: Double
         public var pillHorizontalPadding: CGFloat
         public var pillVerticalPadding: CGFloat
@@ -68,19 +68,6 @@ public struct TranscriptStyle: Hashable, Sendable {
         public var previewFillOpacity: Double
         /// An answered record's options not chosen.
         public var dimmedOpacity: Double
-
-        /// What a request card's header band is filled with.
-        public enum Band: Hashable, Sendable {
-            /// Waiting on the person: the tint at this opacity, with the "Needs you" pill.
-            case needsYou(PanelTint.Role, opacity: Double)
-            /// Answered (a record's read-only card): the plain card band.
-            case plain(opacity: Double)
-        }
-
-        /// The band while the card is `pending`, else the plain card band.
-        public func band(pending: Bool) -> Band {
-            pending ? .needsYou(tint, opacity: tintOpacity) : .plain(opacity: card.bandOpacity)
-        }
     }
 
     /// Code, diff, table, raw output: rounded, outlined, on the code fill (`SyntaxPalette.fill`).

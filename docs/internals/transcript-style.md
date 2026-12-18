@@ -13,8 +13,8 @@ Prose (Markdown replies) and the prompt bubble keep their own shape (`Transcript
 | `markSlot` | 20 pt | `TranscriptStyle.line.markSlot`, `PanelGeometry.mac.iconSlot` |
 | `cardCornerRadius` | 12 pt | transcript cards, request cards, content blocks, `PanelGeometry` cards (Mac was 8) |
 | `hairlineOpacity` | 10 % label colour | card, request-card and content-block outlines |
-| `bandOpacity` | 4 % label colour | card header band (a request card's once answered) |
-| `tintedFillOpacity` | 14 % status colour | request-card band and "Needs you" pill |
+| `bandOpacity` | 4 % label colour | card header band (every card, request cards included) |
+| `tintedFillOpacity` | 14 % status colour | "Needs you" pill |
 
 Status colours are the `status*` colours in `Tokens.swift` (`statusWaiting`, `statusWaitingText`, `statusError`,
 `statusSuccess`, `statusMerged`); `PanelTint.Role` names the same system colours. Panel tiles keep their own radius
@@ -79,11 +79,10 @@ Outlined: task, compaction, subagent cards.
 A card that needs the person: tool approvals, questions, spawn plans, held messages (SwiftUI, hosted; ADR 0014).
 
 - Anatomy: a Card frame (`requestCard.card`: hairline, radius; no tint, the body is the surface's `.background` so
-  the current question tab, filled with it, opens into the card); always a header, on a band filled per
-  `requestCard.band(pending:)`: while waiting `.needsYou` (`requestCard.tint`, `.attention` = `statusWaiting`, at
-  `tintOpacity`) with a "Needs you" pill (`NeedsYouPill`: same tint, `pillHorizontalPadding`/`pillVerticalPadding`,
-  label `statusWaitingText`, id `request-needs-you`) before the eyebrow. With tabs (several questions) the pill and the
-  tabs share the tinted band. Every section (header, rows, footer) inset by `card.padding`; option-row hover and the
+  the current question tab, filled with it, opens into the card); always a header on the plain card band (`card.bandOpacity`). A waiting approval adds a "Needs you" pill
+  (`NeedsYouPill`: `requestCard.tint` = `.attention` = `statusWaiting` at `tintOpacity`,
+  `pillHorizontalPadding`/`pillVerticalPadding`, label `statusWaitingText`, id `request-needs-you`) before the eyebrow;
+  a question has no pill (obviously waiting). Every section (header, rows, footer) inset by `card.padding`; option-row hover and the
   secondary button fill are the label colour at `hoverOpacity` / `buttonFillOpacity`.
 - Pieces: `PendingCard`, `PendingCardHeader(needsYou:)`, `PendingCardHairline`, `PendingCardFooter`,
   `PendingCardButtonStyle` (`PendingCardChrome.swift`); cards `PendingApprovalCard` (approval, spawn, held) and
@@ -97,7 +96,7 @@ A card that needs the person: tool approvals, questions, spawn plans, held messa
   sent preview box `previewCornerRadius` (6) on the quaternary label at `previewFillOpacity` (drawn `.quaternaryHalf`).
 - States: waiting, answering (buttons disabled), answered: an approval leaves a decision mark on the tool line; a
   question leaves its record (`QuestionRecordBlock` / drawn `CardRowLayout.record`), a plain Card (status line on the
-  band) whose expanded read-only question cards are plain cards too (`.plain` band, no pill). Its status symbol and
+  band) whose expanded read-only question cards are plain cards too (plain band, no pill). Its status symbol and
   option marks are line marks (`line` glyph, slot, gap); options not chosen dim to `dimmedOpacity`.
 - `LimitBanner` (above the composer) is a plain Card frame, opaque under its shape.
 

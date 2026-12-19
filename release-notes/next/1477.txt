@@ -1,0 +1,1 @@
+FIXED: The simulator picker no longer stays empty when the host's simulator service stops answering: it shows the last known devices and says the list may be out of date. (#1477)

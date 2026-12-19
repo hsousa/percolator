@@ -99,6 +99,19 @@ import Testing
         #expect(sections.available.map(\.udid) == ["B"])
     }
 
+    /// #1477: a failed daemon list reaches the picker (shown instead of "No iOS simulators" when nothing is listed).
+    @Test func aListProblemReachesThePicker() {
+        let empty = SimulatorPickerSections.make(devices: [], current: "A", listProblem: "stuck")
+        #expect(empty.isEmpty)
+        #expect(empty.listProblem == "stuck")
+        let listed = SimulatorPickerSections.make(devices: [Self.device("B", .shutdown)], current: nil)
+        #expect(!listed.isEmpty)
+        #expect(listed.listProblem == nil)
+        let model = SimulatorSurfaceModel.make(phase: .live, udid: "A", devices: [], deviceState: nil, attachment: nil,
+                                               attachError: nil, mode: .waiting, decode: .ok, listProblem: "stuck")
+        #expect(model.sections.listProblem == "stuck")
+    }
+
     /// #1319: a device xcslot named drops `ptr-<project>-<checkout>-`; speech and the tooltip keep the whole name.
     @Test func aPercolatorDeviceShowsJustTheDeviceAndItsProjectBeside() {
         var device = Self.device("A", .booted, name: "ptr-table-for-four-ptr-01-iPhone Duo")

@@ -32,6 +32,8 @@ public final class SimulatorSession {
     public let key: SimulatorKey
     public private(set) var phase: Phase = .loading
     public private(set) var devices: [SimulatorDevice] = []
+    /// The daemon's last device list failed (`SimulatorState.listProblem`): `devices` may be out of date (#1477).
+    public private(set) var listProblem: String?
     /// `key.udid`'s entry in `devices`.
     public private(set) var device: SimulatorDevice?
     /// `key.udid`'s entry in `attached`.
@@ -495,6 +497,7 @@ public final class SimulatorSession {
 
     private func apply(_ state: SimulatorState) {
         show(state.devices)
+        listProblem = state.listProblem
         deviceState = key.udid.flatMap { udid in state.attached.first { $0.udid == udid } }
         let current = Set(deviceState?.frames?.map(\.id) ?? [])
         frameCache = frameCache.filter { current.contains($0.key) }

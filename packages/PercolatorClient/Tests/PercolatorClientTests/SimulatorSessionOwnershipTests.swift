@@ -70,6 +70,20 @@ import PercolatorProtocol
         await model.stop()
     }
 
+    /// #1477: the daemon's failed list shows while it lasts; the next good state clears it.
+    @Test func aStatesListProblemFollowsTheLatestState() async {
+        let (_, feed, model) = await start(listing: [])
+        #expect(model.listProblem == nil)
+        var failing = Self.state()
+        failing.listProblem = "stuck"
+        feed.yield(failing)
+        #expect(await waitFor { model.listProblem == "stuck" })
+        #expect(model.devices.map(\.udid) == [Self.mine, Self.other], "the last devices stay")
+        feed.yield(Self.state(.booted))
+        #expect(await waitFor { model.listProblem == nil })
+        await model.stop()
+    }
+
     @Test func aLaterAnswerThatNamesNoneClearsTheMark() async {
         let (source, _, model) = await start(listing: [Self.mine])
         await model.refreshOwnership()

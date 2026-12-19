@@ -314,7 +314,8 @@ public enum ProtocolVersion {
 ///      refresh` (`PanelRefreshInfo`)`|lastRun` (`PanelLastRun`)`|approval` and `PanelTrustParams.projectID` (optional,
 ///      `sessionID` now optional too); `HostSettings.panelEvery|projectPanels` (`PanelOverrides`, optional, lossy) + host
 ///      setting keys `panels.every.<name>` (int|unset) and `panels.project.<id>.refresh|every.<name>`
-    public static let current = 213
+/// 214: `SimulatorState.listProblem` (optional, lossy): the daemon's device list failed, `devices` may be stale (#1477)
+    public static let current = 214
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

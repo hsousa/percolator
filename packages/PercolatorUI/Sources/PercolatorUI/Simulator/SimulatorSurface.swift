@@ -68,7 +68,8 @@ struct SimulatorSurfaceModel: Equatable {
 
     static func make(
         phase: SimulatorSession.Phase, udid: String?, devices: [SimulatorDevice], deviceState: SimulatorDeviceState?,
-        attachment: SimulatorAttached?, attachError: String?, mode: SimulatorStream.Mode, decode: SimulatorStream.Decode
+        attachment: SimulatorAttached?, attachError: String?, mode: SimulatorStream.Mode, decode: SimulatorStream.Decode,
+        listProblem: String? = nil
     ) -> SimulatorSurfaceModel {
         // `udid`'s entry, as `SimulatorSession.device`.
         let device = udid.flatMap { udid in devices.first { $0.udid == udid } }
@@ -77,7 +78,7 @@ struct SimulatorSurfaceModel: Equatable {
                                             attachError: attachError)
         let retry = offersStreamRetry(phase: phase, mode: mode, hasAttachment: attachment != nil)
         return SimulatorSurfaceModel(
-            label: label, sections: .make(devices: devices, current: udid),
+            label: label, sections: .make(devices: devices, current: udid, listProblem: listProblem),
             toolbar: .make(device: device, state: deviceState, attached: attachment != nil),
             controls: .make(state: deviceState), values: deviceState?.settings ?? SimulatorSettingValues(), overlay: overlay,
             content: SimulatorOverlayContent.make(overlay, label: label, device: device, hasUDID: udid != nil,
@@ -412,7 +413,8 @@ public struct SimulatorSurface: View {
 
     private var model: SimulatorSurfaceModel {
         .make(phase: session.phase, udid: session.key.udid, devices: session.devices, deviceState: session.deviceState,
-              attachment: session.attachment, attachError: session.attachError, mode: stream.mode, decode: stream.decode)
+              attachment: session.attachment, attachError: session.attachError, mode: stream.mode, decode: stream.decode,
+              listProblem: session.listProblem)
     }
 
     public var body: some View {

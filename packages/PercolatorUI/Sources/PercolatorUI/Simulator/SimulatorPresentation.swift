@@ -71,15 +71,21 @@ public struct SimulatorPickerSections: Equatable, Sendable {
     public var canShutDown: Bool
     /// The current device is `.shutdown` (the daemon refuses others).
     public var canErase: Bool
+    /// The daemon's device list failed (`SimulatorSession.listProblem`, #1477): shown above the rows, or instead of
+    /// "No iOS simulators" when there are none.
+    public var listProblem: String?
 
-    public static func make(devices: [SimulatorDevice], current: String?) -> SimulatorPickerSections {
+    public static func make(devices: [SimulatorDevice], current: String?, listProblem: String? = nil) -> SimulatorPickerSections {
         let state = current.flatMap { udid in devices.first { $0.udid == udid }?.state }
         let others = devices.filter { $0.ownedBySession != true }
         return SimulatorPickerSections(
             session: devices.filter { $0.ownedBySession == true },
             booted: others.filter { isUp($0.state) }, available: others.filter { !isUp($0.state) },
-            canShutDown: state.map(isUp) ?? false, canErase: state == .shutdown)
+            canShutDown: state.map(isUp) ?? false, canErase: state == .shutdown, listProblem: listProblem)
     }
+
+    /// No device rows at all.
+    public var isEmpty: Bool { session.isEmpty && booted.isEmpty && available.isEmpty }
 
     public static func pick(_ device: SimulatorDevice) -> Pick {
         isUp(device.state) ? .select(device.udid) : .bootAndSelect(device.udid)

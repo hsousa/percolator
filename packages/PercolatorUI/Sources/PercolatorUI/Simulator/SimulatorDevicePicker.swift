@@ -41,11 +41,21 @@ struct SimulatorDevicePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
-            if sections.session.isEmpty, sections.booted.isEmpty, sections.available.isEmpty {
-                Text("No iOS simulators", bundle: #bundle)
+            if let problem = sections.listProblem {
+                Label { Text(verbatim: problem) } icon: { Image(systemName: "exclamationmark.triangle") }
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(Spacing.m)
-                    .accessibilityIdentifier("simulator-picker-empty")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Spacing.s).padding(.top, Spacing.s)
+                    .accessibilityIdentifier("simulator-picker-problem")
+            }
+            if sections.isEmpty {
+                if sections.listProblem == nil {
+                    Text("No iOS simulators", bundle: #bundle)
+                        .foregroundStyle(.secondary)
+                        .padding(Spacing.m)
+                        .accessibilityIdentifier("simulator-picker-empty")
+                }
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Spacing.xs) {

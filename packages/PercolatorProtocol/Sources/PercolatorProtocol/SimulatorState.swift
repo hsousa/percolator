@@ -264,8 +264,22 @@ public struct SimulatorState: Codable, Hashable, Sendable {
     public var devices: [SimulatorDevice]
     /// Attached udids only, sorted by udid.
     public var attached: [SimulatorDeviceState]
-    public init(sessionID: SessionID, devices: [SimulatorDevice], attached: [SimulatorDeviceState]) {
-        self.sessionID = sessionID; self.devices = devices; self.attached = attached
+    /// Why `devices` may be out of date: the daemon's last device list failed (the last good list is kept). nil = the
+    /// list is fine, or an older daemon. Added in 214 (#1477); malformed decodes as nil.
+    public var listProblem: String?
+
+    public init(sessionID: SessionID, devices: [SimulatorDevice], attached: [SimulatorDeviceState], listProblem: String? = nil) {
+        self.sessionID = sessionID; self.devices = devices; self.attached = attached; self.listProblem = listProblem
+    }
+
+    private enum CodingKeys: String, CodingKey { case sessionID, devices, attached, listProblem }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(SessionID.self, forKey: .sessionID)
+        devices = try container.decode([SimulatorDevice].self, forKey: .devices)
+        attached = try container.decode([SimulatorDeviceState].self, forKey: .attached)
+        listProblem = (try? container.decodeIfPresent(String.self, forKey: .listProblem)) ?? nil
     }
 }
 

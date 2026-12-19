@@ -112,6 +112,14 @@ import Testing
         var maxActive: Int { state.withLock { $0.maxActive } }
         var parkedCount: Int { state.withLock { $0.parked.count } }
         func arm() { state.withLock { $0.gated = true } }
+        /// Lets the parked reads finish; later reads still park.
+        func releaseParked() {
+            let parked = state.withLock { state in
+                defer { state.parked.removeAll() }
+                return state.parked
+            }
+            parked.forEach { $0.resume() }
+        }
         func open() {
             let parked = state.withLock { state in
                 state.gated = false
@@ -197,5 +205,133 @@ import Testing
         #expect(pushed?.attached.first?.orientationDegrees == 0)
         await hub.stop()
         await service.shutdownAll()
+    }
+}
+
+/// #1477: a hung `simctl list` (CoreSimulator wedged, every read hitting the runner's deadline) never holds a subscribe.
+extension SimulatorStateHubTests {
+    @Test func aLaterSubscribeAnswersAtOnceWhileAReadHangs() async {
+        let source = GatedSource()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let first = await hub.subscribe(Self.a)
+        source.arm()
+        let nudge = Task { await hub.nudge() }
+        #expect(await pollUntil { source.parkedCount == 1 })
+        let second = await hub.subscribe(Self.b)
+        #expect(second.state == SimulatorState(sessionID: Self.b, devices: [Self.phone], attached: []))
+        #expect(source.parkedCount == 1, "answered while the read stayed parked")
+        source.open()
+        await nudge.value
+        await hub.unsubscribe(first.id)
+        await hub.unsubscribe(second.id)
+        await hub.stop()
+    }
+
+    /// The poll keeps asking for reads while each one is slow: a caller waits for its own read, never for the pass.
+    @Test func aWaiterReturnsAfterItsReadWhileThePassGoesOn() async {
+        let source = GatedSource()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let sub = await hub.subscribe(Self.a)
+        source.arm()
+        let first = Task { await hub.nudge() }
+        #expect(await pollUntil { source.parkedCount == 1 })
+        let second = Task { await hub.nudge() }
+        #expect(await pollUntil { await hub.joinedLoads == 1 })
+        source.releaseParked()
+        await first.value
+        #expect(await pollUntil { source.parkedCount == 1 }, "the follow-up read runs for the second caller")
+        let third = Task { await hub.nudge() }
+        #expect(await pollUntil { await hub.joinedLoads == 2 })
+        source.releaseParked()
+        await second.value
+        source.open()
+        await third.value
+        #expect(source.maxActive == 1)
+        await hub.unsubscribe(sub.id)
+        await hub.stop()
+    }
+
+    @Test func aFailedListReportsAProblemUntilAListSucceeds() async {
+        let source = Source()
+        source.value.withLock { $0.devices = nil }
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let sub = await hub.subscribe(Self.a)
+        #expect(sub.state.devices.isEmpty)
+        #expect(sub.state.listProblem == SimulatorStateHub.listProblem)
+        source.value.withLock { $0.devices = [Self.phone] }
+        await hub.nudge()
+        var events = sub.events.makeAsyncIterator()
+        let pushed = await events.next()
+        #expect(pushed?.devices == [Self.phone])
+        #expect(pushed?.listProblem == nil)
+        await hub.stop()
+    }
+
+    @Test func stopReleasesACallerWaitingForARead() async {
+        let source = GatedSource()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let sub = await hub.subscribe(Self.a)
+        source.arm()
+        let first = Task { await hub.nudge() }
+        #expect(await pollUntil { source.parkedCount == 1 })
+        let waiting = Task { await hub.nudge() }
+        #expect(await pollUntil { await hub.joinedLoads == 1 })
+        await hub.stop()
+        await waiting.value
+        source.open()
+        await first.value
+        _ = sub
+    }
+}
+
+/// #1477 review: subscribes with nothing fresh to answer join one read, wait a bounded time, and never answer an idle
+/// cache.
+extension SimulatorStateHubTests {
+    @Test func subscribesBeforeTheFirstReadLandsShareIt() async {
+        let source = GatedSource()
+        source.arm()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let first = Task { await hub.subscribe(Self.a) }
+        #expect(await pollUntil { source.parkedCount == 1 })
+        let second = Task { await hub.subscribe(Self.b) }
+        #expect(await staysFalse(for: .milliseconds(50)) { source.reads > 1 })
+        source.open()
+        #expect(await first.value.state.devices == [Self.phone])
+        #expect(await second.value.state.devices == [Self.phone])
+        #expect(source.reads == 1, "the second subscribe joined the running read")
+        await hub.stop()
+    }
+
+    @Test func aSubscribeWaitsForAHungReadOnlyUpToItsLimit() async {
+        let source = GatedSource()
+        source.arm()
+        let waitClock = ManualClock()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock(),
+                                    waitLimit: .seconds(3), waitClock: waitClock)
+        let pending = Task { await hub.subscribe(Self.a) }
+        #expect(await pollUntil { source.parkedCount == 1 })
+        await waitClock.waitForSleepers()
+        waitClock.advance(by: .seconds(3))
+        let sub = await pending.value
+        #expect(sub.state.devices.isEmpty)
+        #expect(sub.state.listProblem == SimulatorStateHub.listProblem)
+        source.open()
+        var events = sub.events.makeAsyncIterator()
+        let pushed = await events.next()
+        #expect(pushed?.devices == [Self.phone])
+        #expect(pushed?.listProblem == nil)
+        await hub.stop()
+    }
+
+    @Test func aSubscribeAfterAnIdleStretchReadsAgain() async {
+        let source = Source()
+        let hub = SimulatorStateHub(read: source.read, interval: .seconds(3600), clock: ManualClock())
+        let first = await hub.subscribe(Self.a)
+        await hub.unsubscribe(first.id)
+        source.value.withLock { $0.devices = [Self.booted] }   // changed while nobody polled
+        let second = await hub.subscribe(Self.b)
+        #expect(second.state.devices == [Self.booted])
+        #expect(second.state.listProblem == nil)
+        await hub.stop()
     }
 }

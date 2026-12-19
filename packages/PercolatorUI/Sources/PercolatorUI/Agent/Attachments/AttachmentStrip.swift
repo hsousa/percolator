@@ -92,6 +92,25 @@ struct AttachmentStrip: View {
     let onRemove: (Int) -> Void
     let onMissing: (AttachmentID) -> Void
     var onResize: (Int, ImageSizePreset) -> Void = { _, _ in }
+    @State private var fade = FadeEdges(leading: false, trailing: false)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Which ends of the scrolling row hide more cards; those ends fade out instead of clipping a card mid-way.
+    private struct FadeEdges: Equatable {
+        var leading: Bool
+        var trailing: Bool
+
+        static func mask(_ edges: FadeEdges) -> some View {
+            let width: CGFloat = 28
+            return HStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(edges.leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width)
+                Rectangle().fill(.black)
+                LinearGradient(colors: [.black, .black.opacity(edges.trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width)
+            }
+        }
+    }
 
     var body: some View {
         let placement = attachments.placement(in: text)
@@ -106,6 +125,12 @@ struct AttachmentStrip: View {
                     }
                 }
             }
+            .onScrollGeometryChange(for: FadeEdges.self) { geometry in
+                FadeEdges(
+                    leading: geometry.contentOffset.x > 1,
+                    trailing: geometry.contentOffset.x + geometry.containerSize.width < geometry.contentSize.width - 1)
+            } action: { _, new in withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { fade = new } }
+            .mask(FadeEdges.mask(fade))
             Text(verbatim: AttachmentChip.totalLabel(attachments.total(text)))
                 .font(.caption).foregroundStyle(.secondary).fixedSize()
                 .accessibilityIdentifier("attachment-total")

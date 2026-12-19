@@ -341,13 +341,15 @@ import Testing
         #expect(stand.field.fittingHeight(forWidth: 600) == wide)
     }
 
-    @Test func aChipMakesItsLineTaller() {
+    @Test func aChipKeepsItsLineHeight() {
         let stand = ComposerBehaviourStand("abc")
         defer { stand.close() }
         let plain = stand.height
         stand.step { stand.field.setModelText("abc [Image #1]") }
-        #expect(stand.height > plain)
-        stand.step { stand.field.setModelText("abc") }
+        #expect(stand.height == plain)
+        stand.step { stand.field.setModelText("[Image #1]") }
+        #expect(stand.height == plain)
+        stand.step { stand.field.setModelText("") }
         #expect(stand.height == plain)
     }
 

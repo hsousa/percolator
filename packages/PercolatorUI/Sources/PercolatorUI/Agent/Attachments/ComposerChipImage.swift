@@ -23,7 +23,11 @@ enum ComposerChipImage {
         ((capHeight - height) / 2).rounded()
     }
 
-    static func baselineOffset(for font: PlatformFont) -> CGFloat { baselineOffset(capHeight: font.capHeight) }
+    /// Centred on the cap height, but never below the font's descent: a chip reaching lower makes its line taller than a
+    /// plain one, and the composer would change height as chips come and go.
+    static func baselineOffset(for font: PlatformFont) -> CGFloat {
+        max(baselineOffset(capHeight: font.capHeight), font.descender.rounded(.up))
+    }
 
     /// The chip's width for a `labelWidth`-wide `#n` (a detached chip adds its ⚠).
     static func width(labelWidth: CGFloat, isDetached: Bool) -> CGFloat {

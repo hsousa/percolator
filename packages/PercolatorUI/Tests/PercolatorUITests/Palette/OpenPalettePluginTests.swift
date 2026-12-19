@@ -10,6 +10,7 @@ import Testing
     static let session = SessionID(host: PaletteFixtures.localID, local: "s")
     static let issue = PanelInfo(name: "issue", title: "Issue", symbol: "number", source: .host, folder: "/p/issue", props: ["issue": .number(1), "repo": .string("a/b")])
     static let prs = PanelInfo(name: "prs", title: "PR queue", source: .project, folder: "/w/prs", needsApproval: true)
+    static let myIssues = PanelInfo(name: "my-issues", title: "My issues", source: .host, folder: "/p/my-issues")
     static let broken = PanelInfo(name: "broken", source: .host, folder: "/p/broken", error: "bad json")
 
     let source = FakePaletteSource()
@@ -87,25 +88,55 @@ import Testing
         #expect(actions.log == ["open-kind diff auto \(Self.session) local", "open-kind diff bottom \(Self.session) local"])
     }
 
-    @Test func theRootShowsOnlyOpenWhichEntersTheScopeWithTheChip() async {
+    @Test func theRootsOpenRowEntersTheScopeWithTheChip() async {
         source.kinds = [.terminal, .diff]
         source.panels = [Self.prs]
         let model = model(scope: nil)
         #expect(await waitFor { source.panelLists.count == 1 })
         await Task.yield()
         #expect(model.rows.isEmpty, "nothing in the empty state")
-        model.query = "diff"
-        #expect(model.rows.isEmpty, "no tab or panel rows repeat the commands at the root")
+        model.query = "open…"
+        #expect(model.rows.first?.id == "open:scope")
         #expect(model.destinationTitle == nil && !model.footer.cyclesDestination)
         #expect(!model.cycleDestination())
-        model.query = "tab"
-        #expect(model.rows.map(\.id) == ["open:scope"])
         #expect(model.handle(.enter))
         #expect(model.scope?.id == "open")
         #expect(model.destinationTitle == "Auto" && model.footer.cyclesDestination, "the footer shows ⇥ changes the place")
         #expect(model.rows.map(\.item.title) == ["Terminal", "Diff", "PR queue"])
         #expect(model.handle(.escape))
         #expect(model.scope == nil && model.destinationTitle == nil)
+    }
+
+    /// #1484: a root query finds the tabs and panels too, opening in Auto; the empty root still lists none of them.
+    @Test func aRootQueryFindsTabsAndPanelsOpeningInAuto() async {
+        source.kinds = [.terminal, .diff]
+        source.panels = [Self.myIssues, Self.prs]
+        let model = model(scope: nil)
+        #expect(await waitFor { source.panelLists.count == 1 })
+        await Task.yield()
+        #expect(model.rows.isEmpty, "the empty root lists no tab or panel")
+        model.query = "my issues"
+        #expect(model.rows.first?.id == "open:local:panel:my-issues")
+        model.query = "diff"
+        #expect(model.rows.first?.id == "open:local:kind:diff")
+        #expect(Set(model.rows.map(\.id)).count == model.rows.count, "no duplicate rows")
+        #expect(model.destinationTitle == nil, "no chip at the root")
+        #expect(model.handle(.enter))
+        #expect(actions.log == ["open-kind diff auto \(Self.session) local"])
+    }
+
+    @Test func aRootMatchOnAPanelWithPropsAsksForThem() async {
+        source.panels = [Self.issue]
+        let model = model(scope: nil)
+        #expect(await waitFor { source.panelLists.count == 1 })
+        await Task.yield()
+        model.query = "issue"
+        #expect(model.rows.first?.id == "open:local:panel:issue")
+        model.handle(.enter)
+        #expect(model.form?.fields.map(\.id) == ["issue", "repo"])
+        #expect(model.handle(.enter))
+        #expect(await waitFor { actions.openedProps.count == 1 })
+        #expect(actions.log == ["open-panel issue auto \(Self.session) local"])
     }
 
     @Test func leavingTheScopeResetsTheDestination() {

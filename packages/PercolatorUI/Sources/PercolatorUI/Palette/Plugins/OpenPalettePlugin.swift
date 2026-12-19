@@ -60,11 +60,15 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
         return true
     }
 
-    /// Inside Open…: every tab and panel. At the root only Open… itself (its rows would repeat the commands'), which
-    /// narrows to the scope.
+    /// Inside Open…: every tab and panel. At the root (a typed query; the empty state lists none) Open… itself, which
+    /// narrows to the scope, then every tab and panel opening in Auto (#1484).
     public func items(in context: PaletteContext) -> [PaletteItem] {
         guard context.session != nil else { return [] }
-        guard context.scope == Self.scope.id else { return [entry] }
+        guard context.scope == Self.scope.id else {
+            var root = context
+            root.destination = .auto
+            return [entry] + openable(in: root)
+        }
         return openable(in: context)
     }
 

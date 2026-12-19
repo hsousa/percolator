@@ -75,7 +75,7 @@ Useful actions, all in the Session menu or the command palette (`⌘K`):
 
 The palette also finds sessions, files, settings and every transcript by typing.
 
-To open any tab, including the session's panels, click the toolbar's **+** (on iPhone and iPad, **New Tab** in the title menu), or type "open" in the palette and choose **Open…**. The palette lists everything the session can open. The chip in the field says where the tab goes: **Auto** (its usual place), **Tab**, **Side** or **Bottom**. Press `⇥` or tap the chip to change it, or press `⌘K` on a row to pick **Open in Tab**, **Side** or **Bottom** for that one. A panel that takes inputs asks for them first, with its defaults filled in.
+To open any tab, including the session's panels, click the toolbar's **+** (on iPhone and iPad, **New Tab** in the title menu), or type "open" in the palette and choose **Open…**. Typing a tab or panel name in the palette (such as "diff" or "my issues") finds it too and opens it in its usual place. Open… lists everything the session can open. The chip in the field says where the tab goes: **Auto** (its usual place), **Tab**, **Side** or **Bottom**. Press `⇥` or tap the chip to change it, or press `⌘K` on a row to pick **Open in Tab**, **Side** or **Bottom** for that one. A panel that takes inputs asks for them first, with its defaults filled in.
 
 ## Next steps
 

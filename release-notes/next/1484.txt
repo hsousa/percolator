@@ -1,0 +1,1 @@
+FIXED: The palette finds tabs and panels by name without entering Open…. (#1484)

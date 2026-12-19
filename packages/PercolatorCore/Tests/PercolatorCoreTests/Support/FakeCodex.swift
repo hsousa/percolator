@@ -87,7 +87,14 @@ struct FakeCodex {
         '#read') IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log" ;;
         '#request '*)
           want=${step#'#request '}
-          IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
+          # The daemon's pre-turn account check, where the script doesn't expect one, finds the account signed in.
+          while true; do
+            IFS= read -r input || exit 0; print -r -- "$input" >> "$dir/stdin.log"
+            toplevel "$input" method
+            [[ $want != account/read && $REPLY == '"account/read"' ]] || break
+            toplevel "$input" id
+            print -r -- "{\"id\":$REPLY,\"result\":{\"account\":{\"type\":\"chatgpt\",\"email\":\"fake@example.com\",\"planType\":\"plus\"},\"requiresOpenaiAuth\":true}}"
+          done
           toplevel "$input" method
           if [[ $REPLY != "\"$want\"" ]]; then print -r -u2 -- "fake codex: expected a $want request, read: $input"; exit 98; fi
           toplevel "$input" id

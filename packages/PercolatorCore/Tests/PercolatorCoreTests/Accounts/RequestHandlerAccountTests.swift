@@ -60,7 +60,7 @@ import Testing
         guard case .accepted = await h.handle(.accountLoginCancel(AccountTarget(accountID: work.id))) else {
             Issue.record("expected the cancel to go through"); return
         }
-        guard case let .failure(defaultRefused) = await h.handle(.accountLogin(AccountLoginParams(accountID: Account.defaultID, isNewAccount: false))) else {
+        guard case let .failure(defaultRefused) = await h.handle(.accountLogin(AccountLoginParams(accountID: "default:gemini", isNewAccount: false))) else {
             Issue.record("expected a refusal"); return
         }
         #expect(defaultRefused.code == .invalidRequest)

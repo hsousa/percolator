@@ -496,13 +496,28 @@ extension CodexAccountLogin {
         #expect(f.registry.live.isEmpty)
     }
 
-    @Test func systemUnknownAndOtherProvidersAccountsAreRefused() async throws {
+    /// ADR 0054: System signs in fresh, in its own Percolator-owned `CODEX_HOME`.
+    @Test(.timeLimit(.minutes(1)))
+    func theSystemAccountSignsInUnderItsOwnHome() async throws {
+        let f = try await CodexLoginFixture.make()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(try CodexLoginScript.started() + [CodexLoginScript.completed(success: true), "#hang"])
+        let logins = f.service()
+        let reports = LoginReports()
+        let systemID = Account.systemID(for: .codex)
+        #expect(try await logins.start(systemID, reports: reports) == CodexLoginScript.url)
+        #expect(await reports.wait(for: 1) == [.ended(.succeeded)])
+        let home = f.temp.url.appending(path: "accounts/codex/default").standardizedFileURL.path
+        #expect(f.fake.launchCodexHomes().map { $0.map { URL(fileURLWithPath: $0).standardizedFileURL.path } } == [home])
+        #expect(await f.everyLaunchGone())
+    }
+
+    @Test func unknownAndOtherProvidersAccountsAreRefused() async throws {
         let f = try await CodexLoginFixture.make()
         defer { f.temp.remove() }
         let claude = try await f.accounts.create(label: "Claude")
         let logins = f.service()
-        await expectAccountError(.invalidRequest) { try await logins.start(Account.systemID(for: .codex), reports: LoginReports()) }
-        await expectAccountError(.invalidRequest) { try await logins.start(Account.defaultID, reports: LoginReports()) }
+        await expectAccountError(.accountUnavailable) { try await logins.start("default:gemini", reports: LoginReports()) }
         await expectAccountError(.accountUnavailable) { try await logins.start("ghost", reports: LoginReports()) }
         await expectAccountError(.accountUnavailable) { try await logins.start(claude.id, reports: LoginReports()) }
         #expect(f.fake.launches().isEmpty)

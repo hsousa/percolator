@@ -155,23 +155,41 @@ import Testing
         #expect(detail(email: "", org: "", plan: "") == nil)
     }
 
-    @Test func theDefaultRowsDetailIsItsDirectory() {
-        #expect(AccountRowModel(account: nil).detail == "Uses ~/.claude")
-        #expect(AccountRowModel(account: nil, defaultHome: "~/.codex").detail == "Uses ~/.codex")
+    /// ADR 0054: System has its own sign-in; only its settings come from the provider's home.
+    @Test func theDefaultRowsDetailIsWhereItsSettingsComeFrom() {
+        #expect(AccountRowModel(account: nil).detail == "Settings from ~/.claude")
+        #expect(AccountRowModel(account: nil, defaultHome: "~/.codex").detail == "Settings from ~/.codex")
     }
 
     @Test func theSystemRowsDetailAddsItsSignInState() {
         let signedIn = Self.account("default", label: "System", email: "me@x.com")
-        #expect(AccountRowModel(account: nil, system: signedIn).detail == "Uses ~/.claude · Signed in as me@x.com")
+        #expect(AccountRowModel(account: nil, system: signedIn).detail == "Settings from ~/.claude · Signed in as me@x.com")
         var signedOut = Self.account("default", label: "System")
         signedOut.needsReauth = true
-        #expect(AccountRowModel(account: nil, system: signedOut).detail == "Uses ~/.claude · Signed out")
-        // Unknown (no reader, or not read yet): just where it lives.
-        #expect(AccountRowModel(account: nil, system: Self.account("default:codex", label: "System"), defaultHome: "~/.codex").detail == "Uses ~/.codex")
-        #expect(AccountRowModel(account: nil, system: signedIn).actions.isEmpty)
+        #expect(AccountRowModel(account: nil, system: signedOut).detail == "Settings from ~/.claude · Signed out")
+        // Unknown (no reader, or not read yet): just where its settings come from.
+        #expect(AccountRowModel(account: nil, system: Self.account("default:codex", label: "System"), defaultHome: "~/.codex").detail
+            == "Settings from ~/.codex")
     }
 
-    @Test func rowActionsDefaultHasNone() {
+    /// System signs in like any account (ADR 0054) but is never renamed, refreshed by hand or removed. It offers sign-in only once the daemon read it signed out (or a turn found its login gone): a state not read
+    /// yet, or a login without an email (a Codex API key), never starts a sign-in that would replace a working one.
+    @Test func theSystemRowOffersSignInOnlyWhenSignedOut() {
+        let signedIn = AccountRowModel(account: nil, system: Self.account("default", label: "System", email: "me@x.com"))
+        #expect(signedIn.actions.isEmpty)
+        #expect(!signedIn.showsNeedsSignIn)
+        let unknown = AccountRowModel(account: nil, system: Self.account("default", label: "System"))
+        #expect(unknown.actions.isEmpty, "not read yet, or signed in without an email")
+        let signedOut = AccountRowModel(account: nil, system: Self.account("default", label: "System", needsReauth: true))
+        #expect(signedOut.actions == [.relogin])
+        #expect(signedOut.reloginTitle == "Sign In", "never signed in here")
+        let expired = AccountRowModel(account: nil, system: Self.account("default", label: "System", email: "me@x.com", needsReauth: true))
+        #expect(expired.actions == [.relogin])
+        #expect(expired.reloginTitle == "Re-login")
+        #expect(expired.showsNeedsSignIn)
+    }
+
+    @Test func rowActionsDefaultWithoutASystemEntryHasNone() {
         #expect(AccountRowModel(account: nil).actions.isEmpty)
     }
 

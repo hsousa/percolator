@@ -99,7 +99,7 @@ struct AccountsPane: View {
         Section {
             AccountRow(
                 account: nil, system: groups.first?.system, defaultHome: AccountsGrouping.defaultHome(for: provider),
-                onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+                onRename: {}, onRelogin: { signInSystem(groups.first?.system) }, onRefresh: {}, onRemove: {})
                 .accessibilityIdentifier("account-row-default")
             ForEach(host.store.accounts.filter { !Account.isSystem($0.id) }) { account in accountRow(account) }
         } footer: {
@@ -124,7 +124,7 @@ struct AccountsPane: View {
             .accessibilityIdentifier("accounts-default-picker-\(id.rawValue)")
             AccountRow(
                 account: nil, system: group.system, defaultHome: AccountsGrouping.defaultHome(for: id),
-                onRename: {}, onRelogin: {}, onRefresh: {}, onRemove: {})
+                onRename: {}, onRelogin: { signInSystem(group.system) }, onRefresh: {}, onRemove: {})
                 .accessibilityIdentifier("account-row-default-\(id.rawValue)")
             ForEach(group.accounts) { account in accountRow(account) }
         } header: {
@@ -134,6 +134,12 @@ struct AccountsPane: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// System signs in to its own Percolator-owned home (ADR 0054) through the same sheet as any account.
+    private func signInSystem(_ system: Account?) {
+        guard let system else { return }
+        loginSheet = .relogin(system.id)
     }
 
     private func accountRow(_ account: Account) -> some View {

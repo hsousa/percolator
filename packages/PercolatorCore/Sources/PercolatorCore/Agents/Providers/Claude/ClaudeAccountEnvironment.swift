@@ -6,9 +6,17 @@ enum AccountEnvironment {
     static let credentialVariable = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
     static let configVariable = "CLAUDE_CONFIG_DIR"
 
-    /// `[:]` for nil or the default account (the person's own `~/.claude` login); both variables for a known account.
+    /// Both variables: a known account's directories; nil or a System id: the Percolator-owned System home
+    /// (`<accounts>/claude/default`, ADR 0054), never the person's own `~/.claude`. `accountUnavailable` for an account
+    /// the store no longer has or another provider's System id.
     static func overlay(for id: AccountID?, store: AccountStore) async throws -> [String: String] {
-        guard let id, id != Account.defaultID else { return [:] }
+        guard let id, !Account.isSystem(id) else {
+            if let id, let other = Account.systemProvider(of: id), other != .claude {
+                throw ProtocolError(code: .accountUnavailable, message: "Account \(id) isn't a Claude account.")
+            }
+            let config = try await store.ensureSystemHome(.claude)
+            return [credentialVariable: await store.systemDirectory(.claude).path, configVariable: config.path]
+        }
         guard await store.account(id) != nil else {
             throw ProtocolError(code: .accountUnavailable, message: "Account \(id) no longer exists.")
         }

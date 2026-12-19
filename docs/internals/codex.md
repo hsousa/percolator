@@ -18,9 +18,9 @@ Sequences and app-server calls. Invariants: `packages/PercolatorCore/Sources/Per
 ## Catalog, identity, pre-turn check
 
 - Probe order: `model/list` (hidden skipped, default first), `account/read` (plan = ChatGPT `planType`; signed out/failed -> `planRead` false, stored plan kept), `account/rateLimits/read`. Parts independent.
-- Second prober `.everyAccountWhileAvailable`: default (no overlay) then stored Codex accounts not `needsReauth`; default's plan/usage under `default:codex` (also live `account/rateLimits/updated` of default-account sessions).
+- Second prober `.everyAccountWhileAvailable`: System (its own home, ADR 0054) then stored Codex accounts not `needsReauth`; default's plan/usage under `default:codex` (also live `account/rateLimits/updated` of default-account sessions).
 - Identity (`readIdentity`): short-lived server under the account's `CODEX_HOME`, `account/read` no refresh -> `.signedIn(email, planType)`/`.signedOut`, else `.unreadable`.
-- Pre-turn check (`hasAccountCheck`): `account/read` on the agent's own server before each turn of a non-System pin; signed out fails the turn without `turn/start`, flags `needsReauth`, ends that server.
+- Pre-turn check (`hasAccountCheck`): `account/read` on the agent's own server before each turn of every pin (System included, ADR 0054); signed out fails the turn without `turn/start`, flags `needsReauth` (System: `flagSystemNeedsReauth`), ends that server.
 
 ## Accounts and sign-in (#225)
 

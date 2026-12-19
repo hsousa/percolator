@@ -139,6 +139,9 @@ public final class Daemon: Sendable {
     let gitStatus: GitStatusService
     private let gitStatusEnabled: Bool
     private let lowSpaceMonitorEnabled: Bool
+    /// The person's own home whose `.codex`/`.claude` known conversations move out of at startup (ADR 0054); nil: none
+    /// (every test daemon).
+    private let conversationMoveHome: URL?
     /// Internal for tests (subscriber counts).
     let slots: SlotMonitor
     /// Nil without a bundled `xcslot`.
@@ -230,7 +233,7 @@ public final class Daemon: Sendable {
         protocolVersion: Int = ProtocolVersion.current, testProviders: [ProviderID] = [], systemAccountStatus: Bool = false,
         gitStatus: Bool = false, remoteAnyPort: Bool = false, fullDiskAccess: FullDiskAccessProbe? = nil,
         simulators: SimulatorOverrides = .none, lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false,
-        keepAwake: Bool = false
+        keepAwake: Bool = false, conversationMoveHome: URL? = nil
     ) async throws {
         try await self.init(
             paths: paths, version: version, environment: environment, terminalShell: terminalShell, registry: .shared, ledger: ledger,
@@ -238,7 +241,8 @@ public final class Daemon: Sendable {
             testProviders: testProviders, systemAccountStatus: systemAccountStatus, gitStatus: gitStatus, remoteAnyPort: remoteAnyPort,
             fullDiskAccess: fullDiskAccess, simctl: simulators.simctl, simWorkerFactory: simulators.workerFactory,
             deviceChrome: simulators.deviceChrome(cacheRoot: paths.deviceChromeCacheRoot), lowSpaceMonitor: lowSpaceMonitor,
-            trackBootedSimulators: trackBootedSimulators, powerAssertion: keepAwake ? IdleSleepAssertion() : nil
+            trackBootedSimulators: trackBootedSimulators, powerAssertion: keepAwake ? IdleSleepAssertion() : nil,
+            conversationMoveHome: conversationMoveHome
         )
     }
 
@@ -278,7 +282,9 @@ public final class Daemon: Sendable {
         browserApp: () -> URL? = { BrowserHostLocation.locate() },
         lowSpaceMonitor: Bool = false, trackBootedSimulators: Bool = false,
         /// Keeps the Mac awake while agents work (#714, `KeepAwake`); nil = never (test daemons, fixture fleets).
-        powerAssertion: (any PowerAssertion)? = nil, keepAwakeClock: any Clock<Duration> = ContinuousClock()
+        powerAssertion: (any PowerAssertion)? = nil, keepAwakeClock: any Clock<Duration> = ContinuousClock(),
+        /// The person's own home for the startup conversation move (ADR 0054); nil = no move (test daemons).
+        conversationMoveHome: URL? = nil
     ) async throws {
         let (instanceLock, hostID) = try Self.claimHome(paths)
         let hub = EventHub()
@@ -291,9 +297,7 @@ public final class Daemon: Sendable {
         let database = conversations.database
         let attachmentService = AttachmentService.make(paths: paths, host: hostID, sessions: store, database: database)
         let accounts = await Self.loadAccounts(paths: paths, database: database, store: store)
-        let hostCache = HostCacheStore(database: database, state: store, isKnownAccount: { id in
-            await accounts.account(id) != nil
-        })
+        let hostCache = HostCacheStore(database: database, state: store, isKnownAccount: { id in await accounts.account(id) != nil })
         await hostCache.load()
         let loginScratch = paths.loginScratchRoot
         // Before any login service exists: capture dirs a crashed daemon left go. A failure here only fails sign-ins
@@ -477,6 +481,7 @@ public final class Daemon: Sendable {
         self.files = files
         self.gitStatusEnabled = gitStatus
         self.lowSpaceMonitorEnabled = lowSpaceMonitor
+        self.conversationMoveHome = conversationMoveHome
         self.gitStatus = gitStatusService
         self.slots = slots
         self.remote = remote
@@ -1011,6 +1016,14 @@ public final class Daemon: Sendable {
         }
         do {
             try await manager.reconcile()
+            // ADR 0054: before any agent runs, known conversations leave the person's real homes for their account's.
+            if let userHome = conversationMoveHome {
+                await ConversationHomeMove.runOnce(
+                    sessions: await manager.store.snapshot.sessions, accounts: manager.accounts,
+                    realCodex: userHome.appending(path: ".codex", directoryHint: .isDirectory),
+                    realClaude: userHome.appending(path: ".claude", directoryHint: .isDirectory), marker: paths.accountsRoot
+                )
+            }
             // Before serving: a stored `HEAD` base would make a worktree's Session scope its uncommitted changes (#1282).
             await manager.recordSymbolicWorktreeBases()
             // Before serving, so only a previous daemon's trash is swept; the deletion itself runs in the background (#606).

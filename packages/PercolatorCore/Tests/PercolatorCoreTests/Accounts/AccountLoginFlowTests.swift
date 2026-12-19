@@ -265,11 +265,12 @@ final class GatedRunner: CommandRunning {
         #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
     }
 
-    @Test func defaultAndUnknownAccountsAreRefused() async throws {
+    /// System signs in (ADR 0054), but only through a provider with a sign-in runner.
+    @Test func unrunnableSystemAndUnknownAccountsAreRefused() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let service = f.accountService()
-        await expectAccountError(.invalidRequest) { try await service.login(Account.defaultID, isNewAccount: false, connection: nil, loopback: true) }
+        await expectAccountError(.invalidRequest) { try await service.login("default:gemini", isNewAccount: false, connection: nil, loopback: true) }
         await expectAccountError(.accountUnavailable) { try await service.login("ghost", isNewAccount: true, connection: nil, loopback: true) }
         await expectAccountError(.invalidRequest) { try await service.submitLoginCode("ghost", code: "abc") }
     }

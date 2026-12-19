@@ -37,11 +37,12 @@ import Testing
         #expect(rows[0].orgName == "Org")
         #expect(rows[0].subscriptionType == "max")
         #expect(rows[1].email == nil)
-        // The person's own environment: no account overlay variables.
+        // ADR 0054: read in System's Percolator-owned home, never the person's own ~/.claude.
         let call = try #require(runner.calls.first)
         #expect(call.arguments == ["auth", "status", "--json"])
-        #expect(call.environment?["CLAUDE_CONFIG_DIR"] == nil)
-        #expect(call.environment?["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == nil)
+        let home = f.paths.accountsRoot.appending(path: "claude/default")
+        #expect(call.environment?["CLAUDE_CONFIG_DIR"] == home.appending(path: "config").path)
+        #expect(call.environment?["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == home.path)
     }
 
     @Test func aFailedReadKeepsTheIdentityAndSignedOutClearsIt() async throws {
@@ -60,6 +61,24 @@ import Testing
         await service.refreshSystemAccounts()
         #expect(await system(f).first?.email == nil)
         #expect(await system(f).first?.needsReauth == true, "an explicit signed-out marks the account")
+    }
+
+    /// Claude answers a signed-out `auth status --json` with exit status 1: its explicit answer still counts (ADR 0054:
+    /// a fresh System home is signed out and must offer Sign In). A failing run without an answer stays unreadable.
+    @Test func aSignedOutAnswerCountsDespiteItsFailingExitStatus() async throws {
+        let f = try await fixture(); defer { f.temp.remove() }
+        let replies = Mutex<[CommandResult]>([
+            CommandResult(status: 0, stdout: Self.signedIn, stderr: ""),
+            CommandResult(status: 1, stdout: "", stderr: "boom"),
+            CommandResult(status: 1, stdout: #"{"loggedIn": false, "authMethod": "none"}"#, stderr: ""),
+        ])
+        let runner = StubRunner { replies.withLock { $0.removeFirst() } }
+        let service = f.accountService(runner: runner)
+        await service.refreshSystemAccounts()
+        await service.refreshSystemAccounts()
+        #expect(await system(f).first?.needsReauth == false, "a failing run with no answer leaves the state")
+        await service.refreshSystemAccounts()
+        #expect(await system(f).first?.needsReauth == true)
     }
 
     @Test func systemAccountsAreNeverStored() async throws {
@@ -85,15 +104,14 @@ import Testing
         #expect(await store.list().isEmpty)
     }
 
-    @Test func renameRemoveAndLoginOnSystemAreRefused() async throws {
+    /// ADR 0054: System signs in (its own Percolator home), but is never renamed or removed.
+    @Test func renameAndRemoveOnSystemAreRefused() async throws {
         let f = try await fixture(); defer { f.temp.remove() }
         let service = f.accountService(systemProviders: [.claude, Self.codex])
         await service.refreshSystemAccounts()
         for id in ["default", "default:codex"] {
             await expectAccountError(.invalidRequest) { try await service.rename(id, label: "x") }
             await expectAccountError(.invalidRequest) { try await service.remove(id, force: true) }
-            await expectAccountError(.invalidRequest) { try await service.login(id, isNewAccount: false, connection: nil, loopback: true) }
-            await expectAccountError(.invalidRequest) { try await service.submitLoginCode(id, code: "c") }
         }
     }
 

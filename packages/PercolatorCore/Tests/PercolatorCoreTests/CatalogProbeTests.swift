@@ -370,7 +370,7 @@ import Testing
 
         #expect(r.fake.launchPIDs().count == 2, "the needsReauth account is skipped")
         let environments = r.fake.launchEnvironments()
-        #expect(environments.first == [:], "default has no overlay")
+        #expect(environments.first == (try await AccountEnvironment.overlay(for: nil, store: accounts)), "System: its own home (ADR 0054)")
         #expect(environments.last?[AccountEnvironment.configVariable] == (await accounts.configDirectory(work.id)).path)
         #expect(await cache.catalogs == [[Self.opus]], "a stored account never replaces the default account's catalog")
         #expect(await cache.plans.map(\.plan) == ["Claude Pro", "Claude Max"])
@@ -413,11 +413,12 @@ import Testing
             "#control-error usage unavailable",
             "#control " + FakeLine.settingsResponse(model: "claude-sonnet-5-5", effort: "high"),
         ])
-        let prober = prober(r, accounts: try await accounts(r), cache: RecordingHostCache(), cliDefaults: { recorded.add($0, $1) })
+        let store = try await accounts(r)
+        let prober = prober(r, accounts: store, cache: RecordingHostCache(), cliDefaults: { recorded.add($0, $1) })
         await DaemonProbers(accounts: prober, accountsProvider: .claude, providers: AgentProviders([ClaudeProvider()])).reprobeDefaults()
         #expect(await waitFor { recorded.all.count == 1 })
         #expect(recorded.all.first?.settings == AgentSettings(model: "claude-sonnet-5-5", effort: "high", permissionMode: "auto"))
-        #expect(r.fake.launchEnvironments() == [[:]], "the default account: no overlay")
+        #expect(r.fake.launchEnvironments() == [try await AccountEnvironment.overlay(for: nil, store: store)], "System: its own home (ADR 0054)")
         await prober.shutdown()
     }
 

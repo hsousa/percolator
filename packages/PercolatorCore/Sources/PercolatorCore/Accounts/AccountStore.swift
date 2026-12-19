@@ -5,7 +5,7 @@ internal import PercolatorStore
 
 /// The registry of extra accounts, any provider's (daemon database), and their per-account directories:
 /// `<provider>/<id>` holds the login (credential directory); for Claude, `claude/<id>/config` is a `CLAUDE_CONFIG_DIR`
-/// that shares everything but the login with the person's own `~/.claude`. Account ids are one namespace across providers.
+/// that links only `claudeShared` from the person's own `~/.claude` (ADR 0054). Account ids are one namespace across providers.
 /// A provider's default account is the person's own login (`~/.claude`) and is never stored here.
 actor AccountStore {
     /// Its executor (#761): account create, rename, remove and default changes write the registry and lay out account directories synchronously, so the actor runs on a queue of its own, never a cooperative-pool thread
@@ -14,8 +14,12 @@ actor AccountStore {
     private let queue = DispatchSerialQueue(label: queueLabel, qos: .userInitiated)
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    /// Never linked into an account's config directory: they hold the login and its refresh lock.
-    static let neverShared = [".credentials.json", ".oauth_refresh.lock"]
+    /// Never linked into an account's directory: they hold the login and its refresh lock. A link by one of these names
+    /// is removed wherever it points.
+    static let neverShared = [".credentials.json", ".oauth_refresh.lock", "auth.json"]
+    /// Entries of `~/.claude` a Claude account links (ADR 0054): config, instructions and extensions only. Transcripts,
+    /// todos, history and every other entry stay private to the account.
+    static let claudeShared = ["settings.json", "CLAUDE.md", "skills", "agents", "commands", "plugins", "hooks", "output-styles"]
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "accounts")
 
     private let root: URL
@@ -261,65 +265,88 @@ actor AccountStore {
         credentialDirectory(id).appending(path: "config", directoryHint: .isDirectory)
     }
 
-    /// Idempotent. Codex: see `ensureCodexDirectory`; another provider: only creates `config/`. Claude: seeds `.claude.json` from the shared one without `oauthAccount` (so the account signs in on its own),
-    /// links every other entry of the shared directory except the login files, and removes stale links to those.
+    /// Idempotent; lays out the stored account's home (`ensureHome`) and answers its config directory (Codex: the
+    /// home itself).
     @discardableResult
     func ensureConfigDir(_ id: AccountID) throws -> URL {
-        guard PercolatorPaths.isSafeFileName(id), !removing.contains(id), accounts.contains(where: { $0.id == id }) else {
+        guard PercolatorPaths.isSafeFileName(id), !removing.contains(id), let account = accounts.first(where: { $0.id == id }) else {
             throw ProtocolError(code: .accountUnavailable, message: "No account \(id).")
         }
+        return try ensureHome(credentialDirectory(id), provider: account.provider)
+    }
+
+    /// `<root>/<provider>/default`: `provider`'s System account home (ADR 0054). `default` is reserved, so no stored
+    /// account ever names it.
+    func systemDirectory(_ provider: ProviderID) -> URL {
+        root.appending(path: provider.rawValue, directoryHint: .isDirectory).appending(path: Account.defaultID, directoryHint: .isDirectory)
+    }
+
+    /// Lays out `provider`'s System home like a stored account's and answers its config directory (Codex: the home,
+    /// Claude: `config/`). `accountUnavailable` for a provider that can't name a directory or a home that can't be made
+    /// (never the person's own home instead).
+    @discardableResult
+    func ensureSystemHome(_ provider: ProviderID) throws -> URL {
+        guard Self.isUsableProvider(provider.rawValue) else {
+            throw ProtocolError(code: .accountUnavailable, message: "No System account for \(provider.rawValue).")
+        }
+        do { return try ensureHome(systemDirectory(provider), provider: provider.rawValue) } catch {
+            throw ProtocolError(
+                code: .accountUnavailable,
+                message: "The System \(provider.rawValue) directory can't be prepared: \(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// Codex: `directory` is `CODEX_HOME` (0700) with the shared links. Claude: `config/` (0700) seeded with
+    /// `.claude.json` from the shared one without `oauthAccount` (so the account signs in on its own) and the shared
+    /// links. Another provider: only `config/`. Idempotent.
+    private func ensureHome(_ directory: URL, provider: String) throws -> URL {
         let fm = FileManager.default
-        let provider = accounts.first(where: { $0.id == id })?.provider
-        if provider == ProviderID.codex.rawValue { return try ensureCodexDirectory(id) }
-        let config = configDirectory(id)
+        if provider == ProviderID.codex.rawValue {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try Self.syncSharedLinks(in: directory, from: sharedCodexDirectory, allowlist: Self.codexShared)
+            return directory
+        }
+        let config = directory.appending(path: "config", directoryHint: .isDirectory)
         try fm.createDirectory(at: config, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard provider == ProviderID.claude.rawValue else { return config }
-
         let seeded = config.appending(path: ".claude.json")
         if !Self.exists(seeded) {
             try seedClaudeJSON().write(to: seeded, options: .atomic)
         }
-
-        for name in Self.neverShared {
-            let url = config.appending(path: name)
-            if (try? fm.destinationOfSymbolicLink(atPath: url.path)) != nil {
-                try fm.removeItem(at: url)
-            }
-        }
-
-        let entries = (try? fm.contentsOfDirectory(atPath: sharedClaudeDirectory.path)) ?? []
-        for name in entries where !Self.neverShared.contains(name) && name != ".claude.json" {
-            let link = config.appending(path: name)
-            if Self.exists(link) { continue }
-            try fm.createSymbolicLink(at: link, withDestinationURL: sharedClaudeDirectory.appending(path: name))
-        }
+        try Self.syncSharedLinks(in: config, from: sharedClaudeDirectory, allowlist: Self.claudeShared)
         return config
     }
 
-    /// Entries of `~/.codex` a Codex account shares by symlink; never `auth.json`, sessions or history.
-    static let codexShared = ["config.toml", "rules", "skills"]
+    /// Entries of `~/.codex` a Codex account links (ADR 0054); never `auth.json`, sessions, history or state.
+    static let codexShared = ["config.toml", "rules", "skills", "AGENTS.md", "AGENTS.override.md", "prompts", "plugins"]
 
-    /// `CODEX_HOME` is the credential directory itself. Creates it (0700), links the shared entries that exist, drops
-    /// links that dangle or point elsewhere (and any `auth.json` link), never replaces a real file. Idempotent.
-    private func ensureCodexDirectory(_ id: AccountID) throws -> URL {
+    /// Makes `directory`'s links into `shared` match `allowlist`: drops any `neverShared` link, any link into `shared`
+    /// off the allowlist (older daemons linked more), and allowlisted links that dangle or point elsewhere; then links
+    /// each allowlisted entry `shared` has. Never replaces or removes a real file or directory.
+    private static func syncSharedLinks(in directory: URL, from shared: URL, allowlist: [String]) throws {
         let fm = FileManager.default
-        let directory = credentialDirectory(id)
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let auth = directory.appending(path: "auth.json")
-        if (try? fm.destinationOfSymbolicLink(atPath: auth.path)) != nil { try fm.removeItem(at: auth) }
-        for name in Self.codexShared {
+        let sharedPrefix = shared.standardizedFileURL.path + "/"
+        for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] {
             let link = directory.appending(path: name)
-            let target = sharedCodexDirectory.appending(path: name)
-            let targetExists = Self.exists(target)
-            if let destination = try? fm.destinationOfSymbolicLink(atPath: link.path) {
-                if targetExists, destination == target.path { continue }
-                try fm.removeItem(at: link)
-            } else if Self.exists(link) {
-                continue
+            guard let destination = try? fm.destinationOfSymbolicLink(atPath: link.path) else { continue }
+            let target = shared.appending(path: name)
+            let keep: Bool
+            if neverShared.contains(name) {
+                keep = false
+            } else if allowlist.contains(name) {
+                keep = destination == target.path && exists(target)
+            } else {
+                keep = !URL(fileURLWithPath: destination).standardizedFileURL.path.hasPrefix(sharedPrefix)
             }
-            if targetExists { try fm.createSymbolicLink(at: link, withDestinationURL: target) }
+            if !keep { try fm.removeItem(at: link) }
         }
-        return directory
+        for name in allowlist {
+            let link = directory.appending(path: name)
+            let target = shared.appending(path: name)
+            guard exists(target), !exists(link) else { continue }
+            try fm.createSymbolicLink(at: link, withDestinationURL: target)
+        }
     }
 
     // MARK: Private

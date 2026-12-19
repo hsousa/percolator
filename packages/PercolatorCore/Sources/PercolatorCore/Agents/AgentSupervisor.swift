@@ -280,9 +280,9 @@ actor AgentSupervisor {
                 )
             }
             // A launch failure is recorded by the runner, through its ordered update queue, before this throws.
-            // A stored account's login can lapse while its app-server idles: the provider is asked first (Codex's
-            // `account/read` on the agent's own process), never for the System account.
-            let checksAccount = session.accountID.map { !Account.isSystem($0) } ?? false
+            // Every account's login lives in a Percolator-owned home (ADR 0054), System's included, and can be missing or
+            // lapse while its app-server idles: the provider is asked first (Codex's `account/read` on the agent's own process).
+            let checksAccount = true
             // Just before the start, after every refusal above: a refused start never stamps `sentAt`.
             if let location { await recordSent(resolved, in: location, agent: agentID) }
             // A move the agent wasn't told of yet (#758) leads the person's next prompt, once. Never a daemon turn (its text
@@ -314,10 +314,10 @@ actor AgentSupervisor {
         }
     }
 
-    /// The variables that run `sessionID`'s agents under its pinned account, as `provider` (the agent's) words them: `[:]`
-    /// for the default account, and `accountUnavailable` for a pin to an account that no longer exists. The accounts
-    /// provider answers for its own id and for nil (Claude's `CLAUDE_CONFIG_DIR`); another provider for its own (Codex's
-    /// `CODEX_HOME`).
+    /// The variables that run `sessionID`'s agents under its pinned account, as `provider` (the agent's) words them: the
+    /// System home for the default account (ADR 0054), and `accountUnavailable` for a pin to an account that no longer
+    /// exists. The accounts provider answers for its own id and for nil (Claude's `CLAUDE_CONFIG_DIR`); another provider
+    /// for its own (Codex's `CODEX_HOME`).
     func accountOverlay(for sessionID: SessionID, provider: (any AgentProvider)? = nil) async throws -> [String: String] {
         guard let session = await store.session(sessionID) else {
             throw ProtocolError(code: .notFound, message: "No such session \(sessionID)")
@@ -777,7 +777,7 @@ actor AgentSupervisor {
         // A window waiting for its first usage belonged to the process that reported it.
         if case .exited = update { pendingWindows[agentID] = nil }
         if update == .authFailed {
-            await flagNeedsReauth(pinnedBy: sessionID)
+            await flagNeedsReauth(pinnedBy: sessionID, agent: agentID)
             return
         }
         if case let .limitReached(limit) = update {
@@ -1125,10 +1125,17 @@ actor AgentSupervisor {
         return .idle
     }
 
-    /// Marks the account `sessionID` is pinned to as needing a new login, and publishes the accounts. The default account
-    /// (the person's own `~/.claude` login) and a pin to a removed account have nothing to mark.
-    private func flagNeedsReauth(pinnedBy sessionID: SessionID) async {
-        guard let id = await store.session(sessionID)?.accountID, id != Account.defaultID,
+    /// Marks the account `sessionID` is pinned to as needing a new login, and publishes the accounts. A System pin (nil)
+    /// marks `agentID`'s provider's System account (its Percolator-owned home, ADR 0054); a pin to a removed account has
+    /// nothing to mark.
+    private func flagNeedsReauth(pinnedBy sessionID: SessionID, agent agentID: AgentID) async {
+        guard let session = await store.session(sessionID) else { return }
+        if session.accountID.map(Account.isSystem) ?? true {
+            guard let agent = session.agents.first(where: { $0.id == agentID }), let provider = provider(for: agent) else { return }
+            await store.flagSystemNeedsReauth(Account.systemID(for: provider.id))
+            return
+        }
+        guard let id = session.accountID,
               let account = await accounts.account(id), !account.needsReauth else { return }
         do {
             _ = try await accounts.update(id) { $0.needsReauth = true }

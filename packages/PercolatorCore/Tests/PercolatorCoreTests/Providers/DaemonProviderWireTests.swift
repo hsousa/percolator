@@ -103,7 +103,7 @@ import PercolatorClient
     }
 
     /// A daemon started from a Codex account's terminal (an inherited `CODEX_HOME` under its accounts root) runs a
-    /// default-account Codex agent under the person's own login, not that account's.
+    /// default-account Codex agent under the System home, not that account's.
     @Test(.timeLimit(.minutes(1)))
     func anInheritedCodexHomeUnderTheAccountsRootNeverReachesADefaultAccountAgent() async throws {
         let r = try rig()
@@ -129,7 +129,61 @@ import PercolatorClient
         }
         _ = try await client.request(.agentPrompt(AgentPromptParams(agentID: created.session.agents[0].id, text: "hi")))
         #expect(await TerminalProbe.eventually { codex.launchCodexHomes().count == 1 })
-        #expect(codex.launchCodexHomes() == [nil])
+        // ADR 0054: the System home, never the inherited account's.
+        #expect(codex.launchCodexHomes() == [r.paths.accountsRoot.appending(path: "codex/default").path])
+    }
+
+    /// ADR 0054: a daemon given the person's home moves a known System conversation's rollout into the System home at
+    /// start, before serving; one given none (every test daemon) never touches it.
+    @Test(.timeLimit(.minutes(1)))
+    func aStartingDaemonMovesKnownConversationsOutOfTheRealHomeOnlyWhenGivenIt() async throws {
+        let r = try rig()
+        defer { r.temp.remove() }
+        let codex = try FakeCodex.make(in: r.temp.url)
+        try codex.enqueue(fixture: "turn")
+        let config = #"{"codex": {"binaryPath": "\#(codex.executable.path)"}, "env": {"FAKE_CODEX_DIR": "\#(codex.directory.path)"}}"#
+        try config.write(to: r.paths.configFile, atomically: true, encoding: .utf8)
+        let environment = r.environment
+        let first = try await Daemon(paths: r.paths, version: "test", environment: { environment })
+        try await first.start()
+        let (client, _) = try await DaemonClient.connect(socketPath: r.paths.socket, clientKind: .test)
+        guard case let .project(project) = try await client.request(.projectAdd(ProjectAddParams(path: try folder("notes", in: r.temp)))) else {
+            Issue.record("expected project"); return
+        }
+        var create = SessionCreateParams(projectID: project.id, name: "Codex", workspace: .root)
+        create.provider = .codex
+        guard case let .sessionCreated(created) = try await client.request(.sessionCreate(create)) else {
+            Issue.record("expected session"); return
+        }
+        _ = try await client.request(.agentPrompt(AgentPromptParams(agentID: created.session.agents[0].id, text: "hi")))
+        let thread = "01a193b7-73e8-7571-9618-9f7a629b8716"
+        #expect(await TerminalProbe.eventually { await first.manager.store.session(created.session.id)?.agents.first?.conversationID == thread })
+        await client.close()
+        await first.stop()
+
+        let realHome = r.temp.url.appending(path: "person", directoryHint: .isDirectory)
+        let relative = "sessions/2026/10/31/rollout-2026-10-31T20-47-16-\(thread).jsonl"
+        let source = realHome.appending(path: ".codex/\(relative)")
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("rollout".utf8).write(to: source)
+
+        let untouched = try await Daemon(paths: r.paths, version: "test", environment: { environment })
+        try await untouched.start()
+        await untouched.stop()
+        #expect(FileManager.default.fileExists(atPath: source.path), "no home given: nothing moves")
+
+        let mover = try await Daemon(paths: r.paths, version: "test", environment: { environment }, conversationMoveHome: realHome)
+        try await mover.start()
+        await mover.stop()
+        let target = r.paths.accountsRoot.appending(path: "codex/default/\(relative)")
+        #expect(FileManager.default.contents(atPath: target.path) == Data("rollout".utf8))
+        #expect(!FileManager.default.fileExists(atPath: source.path))
+    }
+
+    @Test func theConversationMoveRunsOnlyOnTheDefaultHome() {
+        #expect(ConversationMoveSwitch.userHome(environment: [:])?.path == NSHomeDirectory())
+        #expect(ConversationMoveSwitch.userHome(environment: ["PERCOLATOR_HOME": ""])?.path == NSHomeDirectory())
+        #expect(ConversationMoveSwitch.userHome(environment: ["PERCOLATOR_HOME": "/tmp/fixture"]) == nil)
     }
 
     /// The daemon wires Codex's ChatGPT sign-in (#225): a Codex account's `account.login` runs `codex app-server` under

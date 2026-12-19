@@ -168,14 +168,11 @@ actor CodexAccountLogin: AccountLoginRunning {
     /// `accountUnavailable` for an unknown or non-Codex account, `launchFailed` when codex is missing (naming
     /// `codex.binaryPath`), its app-server can't start or initialize, exits before the link, refuses (Codex's message),
     /// answers something unreadable or nothing within `requestTimeout`. `loopback` is ignored: Codex hands out one link
-    /// (its app-server's own redirect).
+    /// (its app-server's own redirect). A System id signs in its Percolator-owned home (ADR 0054).
     func start(
         account: AccountID, owner: UUID?, loopback: Bool,
         onNeedsCode: @escaping @Sendable () async -> Void, onEnd: @escaping @Sendable (AccountLoginEnd) async -> Void
     ) async throws -> String {
-        guard !Account.isSystem(account) else {
-            throw ProtocolError(code: .invalidRequest, message: "System is your own Codex login; sign it in with codex itself.")
-        }
         guard !shuttingDown else { throw AccountLoginInterrupted(end: .shutdown) }
         let token = UUID()
         let replaced = pending[account]

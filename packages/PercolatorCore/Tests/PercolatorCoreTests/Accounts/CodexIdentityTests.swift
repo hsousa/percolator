@@ -241,7 +241,7 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theSystemCodexAccountReadsTheOwnLoginWithoutAnOverlay() async throws {
+    func theSystemCodexAccountReadsItsOwnHome() async throws {
         let r = try await rig()
         defer { r.f.temp.remove() }
         let systemID = Account.systemID(for: .codex)
@@ -250,7 +250,9 @@ import Testing
         #expect(signedIn.email == "ada@example.com")
         #expect(signedIn.subscriptionType == "pro")
         #expect(!signedIn.needsReauth)
-        #expect(r.codex.launchCodexHomes() == [nil], "the person's own ~/.codex")
+        // ADR 0054: the Percolator-owned System home, never the person's own ~/.codex.
+        let home = r.f.paths.accountsRoot.appending(path: "codex/default").standardizedFileURL.path
+        #expect(r.codex.launchCodexHomes().map { $0.map { URL(fileURLWithPath: $0).standardizedFileURL.path } } == [home])
 
         try r.codex.enqueue(try Self.accountRead(Self.signedOutAnswer))
         let signedOut = try await r.service.refresh(systemID)
@@ -277,7 +279,9 @@ import Testing
         #expect(r.runner.calls.count == 1, "Claude's System status only")
         let environment = r.runner.calls.first?.environment ?? [:]
         #expect(!environment.values.contains { $0.hasPrefix(directory.path) })
-        #expect(environment[AccountEnvironment.configVariable] == nil && environment["CODEX_HOME"] == nil)
+        // Claude's own System home (ADR 0054), never a Codex one.
+        #expect(environment[AccountEnvironment.configVariable] == (await r.f.accounts.systemDirectory(.claude)).appending(path: "config").path)
+        #expect(environment["CODEX_HOME"] == nil)
         #expect(r.codex.launches().isEmpty)
         #expect(!FileManager.default.fileExists(atPath: directory.appending(path: "config").path))
     }
@@ -318,6 +322,36 @@ import Testing
         #expect(signedIn.withLock { $0.first?.0 } == work.id)
         #expect(signedIn.withLock { $0.first?.1 } == .codex)
         #expect(await r.f.accounts.account(work.id)?.email == "ada@example.com", "refreshed through Codex before the result")
+        #expect(r.runner.calls.isEmpty)
+    }
+
+    /// ADR 0054: System signs in fresh; success rereads System, reports ok and probes it as Codex.
+    @Test(.timeLimit(.minutes(1)))
+    func theSystemCodexAccountSignsInAndIsRefreshed() async throws {
+        let r = try await rig()
+        defer { r.f.temp.remove() }
+        let logins = r.f.codexLoginService(r.codex)
+        let executable = r.codex.executable
+        let environment = r.codex.environment.merging(["PATH": "/usr/bin:/bin", "HOME": r.f.temp.url.path]) { _, new in new }
+        let signedIn = Mutex<[(AccountID, ProviderID)]>([])
+        let service = AccountService(
+            store: r.f.accounts, state: r.f.store, sessions: r.f.manager, logins: r.f.loginService(), providerLogins: [.codex: logins],
+            identitySources: [.codex: AccountIdentitySource(provider: CodexProvider(), launch: { (executable, environment) })],
+            runner: r.runner, binary: { URL(fileURLWithPath: "/opt/claude") }, environment: { ["PATH": "/usr/bin:/bin"] },
+            onSignedIn: { id, provider in signedIn.withLock { $0.append((id, provider)) } },
+            systemProviders: [.codex], registry: r.f.registry, home: r.f.temp.url
+        )
+        let systemID = Account.systemID(for: .codex)
+        try r.codex.enqueue(try CodexLoginScript.started() + ["#waitfile done", CodexLoginScript.completed(success: true), "#hang"])
+        try r.codex.enqueue(try Self.accountRead(Self.signedInAnswer))
+        var events = r.f.hub.subscribe().makeAsyncIterator()
+        _ = try await service.login(systemID, isNewAccount: false, connection: nil, loopback: true)
+        try r.codex.touch("done")
+        #expect(await events.eventsThroughLoginResult().last == .accountLoginResult(AccountLoginResult(accountID: systemID, ok: true)))
+        #expect(await TerminalProbe.eventually { signedIn.withLock { $0.count } == 1 })
+        #expect(signedIn.withLock { $0.first?.0 } == systemID)
+        #expect(signedIn.withLock { $0.first?.1 } == .codex)
+        #expect(await r.f.store.accounts.first { $0.id == systemID }?.email == "ada@example.com")
         #expect(r.runner.calls.isEmpty)
     }
 }

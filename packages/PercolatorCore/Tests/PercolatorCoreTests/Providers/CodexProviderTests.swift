@@ -340,12 +340,52 @@ import UniformTypeIdentifiers
         return store
     }
 
-    @Test func theDefaultAccountRunsUnderTheOwnLogin() async throws {
+    /// ADR 0054: System runs under a Percolator-owned `CODEX_HOME`, never the person's `~/.codex`.
+    @Test func theSystemAccountRunsUnderItsOwnHome() async throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let store = try await accounts(temp)
-        #expect(try await provider.accountOverlay(for: nil, store: store) == [:])
-        #expect(try await provider.accountOverlay(for: Account.defaultID, store: store) == [:])
+        let home = temp.url.appending(path: "accounts/codex/default", directoryHint: .isDirectory)
+        for id in [nil, Account.defaultID, Account.systemID(for: .codex)] {
+            #expect(try await provider.accountOverlay(for: id, store: store) == ["CODEX_HOME": home.path], "\(id ?? "nil")")
+        }
+        var isDirectory: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: home.path, isDirectory: &isDirectory) && isDirectory.boolValue)
+        let mode = try FileManager.default.attributesOfItem(atPath: home.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+
+    /// A System home that can't be made is unavailable, never the person's own `~/.codex` instead.
+    @Test func aSystemHomeThatCannotBePreparedIsUnavailable() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = try await accounts(temp)
+        try FileManager.default.createDirectory(at: temp.url.appending(path: "accounts"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: temp.url.appending(path: "accounts/codex"))
+        let error = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: nil, store: store) }
+        #expect(error?.code == .accountUnavailable)
+    }
+
+    /// The System home links the allowlist from `~/.codex` like any Codex account, never its login or sessions.
+    @Test func theSystemHomeLinksOnlyTheAllowlist() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let shared = temp.url.appending(path: "codex-home", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: shared.appending(path: "sessions"), withIntermediateDirectories: true)
+        for name in ["config.toml", "auth.json"] { try Data("x".utf8).write(to: shared.appending(path: name)) }
+        let store = try await accounts(temp)
+        let home = try #require(try await provider.accountOverlay(for: nil, store: store)["CODEX_HOME"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home) == ["config.toml"])
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: home + "/config.toml") == shared.appending(path: "config.toml").path)
+    }
+
+    /// Claude's System id (`default`) also names Codex's System home here; another provider's System id is refused.
+    @Test func anotherProvidersSystemIDIsUnavailable() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let store = try await accounts(temp)
+        let error = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: "default:gemini", store: store) }
+        #expect(error?.code == .accountUnavailable)
     }
 
     @Test func aCodexAccountIsItsDirectoryAsCodexHome() async throws {

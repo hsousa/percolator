@@ -44,6 +44,15 @@ struct AccountFixture {
         #expect(await b.account(created.id)?.label == "Work")
     }
 
+    @Test func aProviderThatCannotNameADirectoryHasNoSystemHome() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let s = f.store(); await s.load()
+        for name in [".hidden", "a/b"] {
+            let error = await #expect(throws: ProtocolError.self) { try await s.ensureSystemHome(ProviderID(rawValue: name)) }
+            #expect(error?.code == .accountUnavailable, "\(name)")
+        }
+    }
+
     @Test func createMakesDirsAndLinksButNeverCredentials() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); await s.load()
@@ -52,14 +61,51 @@ struct AccountFixture {
         #expect(await s.credentialDirectory(acc.id).path == f.root.appending(path: "claude/\(acc.id)").path)
         #expect(config.path == f.root.appending(path: "claude/\(acc.id)/config").path)
         let fm = FileManager.default
-        for name in ["settings.json", "CLAUDE.md", "projects"] {
+        for name in ["settings.json", "CLAUDE.md"] {
             let dest = try fm.destinationOfSymbolicLink(atPath: config.appending(path: name).path)
             #expect(dest == f.shared.appending(path: name).path)
         }
-        for name in [".credentials.json", ".oauth_refresh.lock"] {
+        // ADR 0054: transcripts and the login stay private.
+        for name in [".credentials.json", ".oauth_refresh.lock", "projects"] {
             #expect((try? fm.destinationOfSymbolicLink(atPath: config.appending(path: name).path)) == nil)
             #expect(!fm.fileExists(atPath: config.appending(path: name).path))
         }
+    }
+
+    /// ADR 0054: only the allowlist is linked; session state (transcripts, todos, history, snapshots) never is.
+    @Test func claudeLinksTheWholeAllowlistAndNothingElse() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let fm = FileManager.default
+        for name in ["skills", "agents", "commands", "plugins", "hooks", "output-styles", "todos", "shell-snapshots", "file-history"] {
+            try fm.createDirectory(at: f.shared.appending(path: name), withIntermediateDirectories: true)
+        }
+        try Data("x".utf8).write(to: f.shared.appending(path: "history.jsonl"))
+        let s = f.store(); await s.load()
+        let acc = try await s.create(label: "Work")
+        let config = await s.configDirectory(acc.id)
+        let shared = ["CLAUDE.md", "agents", "commands", "hooks", "output-styles", "plugins", "settings.json", "skills"]
+        #expect(AccountStore.claudeShared.sorted() == shared)
+        for name in shared {
+            #expect(try fm.destinationOfSymbolicLink(atPath: config.appending(path: name).path) == f.shared.appending(path: name).path, "\(name)")
+        }
+        #expect(try fm.contentsOfDirectory(atPath: config.path).sorted() == [".claude.json"] + shared)
+    }
+
+    /// An account made by an older daemon linked `projects`, `todos`, ... into `~/.claude`: those links go.
+    @Test func claudeDropsOlderLinksOffTheAllowlist() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        let fm = FileManager.default
+        let s = f.store(); await s.load()
+        let acc = try await s.create(label: "Work")
+        let config = await s.configDirectory(acc.id)
+        try fm.createSymbolicLink(at: config.appending(path: "projects"), withDestinationURL: f.shared.appending(path: "projects"))
+        try fm.createSymbolicLink(at: config.appending(path: "todos"), withDestinationURL: f.shared.appending(path: "todos"))
+        _ = try await s.ensureConfigDir(acc.id)
+        for name in ["projects", "todos"] {
+            #expect((try? fm.destinationOfSymbolicLink(atPath: config.appending(path: name).path)) == nil, "\(name)")
+            #expect(!fm.fileExists(atPath: config.appending(path: name).path), "\(name)")
+        }
+        #expect(fm.fileExists(atPath: f.shared.appending(path: "projects").path))
     }
 
     @Test func seededClaudeJSONDropsOauthAccount() async throws {

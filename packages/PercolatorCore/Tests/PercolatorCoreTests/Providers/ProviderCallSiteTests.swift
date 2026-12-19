@@ -297,8 +297,9 @@ final class ProbedConfigurations: Sendable {
     }
 
     /// A status command that can't answer (`runner` exits non-zero or throws, or there is no binary) falls back to the
-    /// provider's config identity without parsing anything.
-    private func expectConfigFallback(runner: StubRunner, binary: URL?) async throws {
+    /// provider's config identity. A failing run's output is read only for an explicit signed out (`parsesOutput`; Claude
+    /// exits 1 when signed out): its signed in never counts.
+    private func expectConfigFallback(runner: StubRunner, binary: URL?, parsesOutput: Bool = false) async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
@@ -312,14 +313,16 @@ final class ProbedConfigurations: Sendable {
 
         #expect(refreshed.email == "file@example.com" && refreshed.orgName == "Files" && refreshed.subscriptionType == "pro")
         #expect(!refreshed.needsReauth)
-        #expect(!log.all.contains { $0.hasPrefix("authStatus") })
+        #expect(log.all.contains { $0.hasPrefix("authStatus") } == parsesOutput)
         let directory = await f.accounts.configDirectory(work.id)
         #expect(log.contains("identity \(directory.lastPathComponent)"))
         if binary == nil { #expect(runner.calls.isEmpty) } else { #expect(runner.calls.count == 1) }
     }
 
     @Test func aFailingStatusCommandFallsBackToTheProvidersConfigIdentity() async throws {
-        try await expectConfigFallback(runner: StubRunner(status: 1, stdout: "signed in, honest"), binary: StubAccountsProvider.binaryURL)
+        try await expectConfigFallback(
+            runner: StubRunner(status: 1, stdout: "signed in, honest"), binary: StubAccountsProvider.binaryURL, parsesOutput: true
+        )
     }
 
     @Test func aStatusCommandThatThrowsFallsBackToTheProvidersConfigIdentity() async throws {

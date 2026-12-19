@@ -105,14 +105,16 @@ actor AccountService {
     private static let systemLabel = "System"
 
     /// Rereads every System account and publishes the list: the accounts provider's through its status command, another
-    /// provider's through its identity reader (`identitySources`) with no overlay; a provider with neither is listed
-    /// without a sign-in state. A read that fails keeps what was known; an explicit "signed out" clears it. Never writes
-    /// to the person's own login directory.
+    /// provider's through its identity reader (`identitySources`), each in its Percolator-owned System home (ADR 0054); a
+    /// provider with neither is listed without a sign-in state. A read that fails keeps what was known; an explicit
+    /// "signed out" clears it.
     func refreshSystemAccounts(readStatus: Bool = true, silently: Bool = false) async {
         var next: [Account] = []
+        // The published entry first: a turn may have flagged it signed out (`StateStore.flagSystemNeedsReauth`).
+        let published = await state.accounts.filter { Account.isSystem($0.id) }
         for id in systemProviders {
             let systemID = Account.systemID(for: id)
-            var account = systemAccounts.first { $0.id == systemID } ?? Account(
+            var account = published.first { $0.id == systemID } ?? systemAccounts.first { $0.id == systemID } ?? Account(
                 id: systemID, provider: id.rawValue, label: Self.systemLabel, createdAt: Date(timeIntervalSince1970: 0))
             if readStatus, readsSystemStatus {
                 let status: AccountAuthStatus? = id == provider.id ? await readSystemStatus() : await readProviderIdentity(of: nil, provider: id)
@@ -143,21 +145,33 @@ actor AccountService {
         systemRefresh = Task { [weak self] in await self?.refreshSystemAccounts() }
     }
 
+    /// The accounts provider's System sign-in, read in its Percolator-owned home (ADR 0054).
     private func readSystemStatus() async -> AccountAuthStatus {
-        guard !provider.authStatusArguments.isEmpty, let executable = await binary() else { return .unreadable }
+        guard !provider.authStatusArguments.isEmpty, let executable = await binary(),
+              let overlay = try? await provider.accountOverlay(for: nil, store: store) else { return .unreadable }
         var environment = await self.environment()
         for name in provider.strippedVariables { environment[name] = nil }
+        environment.merge(overlay) { _, new in new }
         guard let result = try? await runner.run(
             executable, arguments: provider.authStatusArguments, currentDirectory: nil, environment: environment,
             timeout: Self.authStatusTimeout
-        ), result.status == 0 else { return .unreadable }
-        return provider.authStatus(Data(result.stdout.utf8))
+        ) else { return .unreadable }
+        return authStatus(of: result)
+    }
+
+    /// A run's answer: signed in only from a successful run; an explicit signed out whatever the exit status (Claude
+    /// exits 1 when signed out); anything else unreadable.
+    private func authStatus(of result: CommandResult) -> AccountAuthStatus {
+        let status = provider.authStatus(Data(result.stdout.utf8))
+        if result.status == 0 { return status }
+        if case .signedOut = status { return .signedOut }
+        return .unreadable
     }
 
     private func refuseSystem(_ id: AccountID) throws {
         guard Account.isSystem(id) else { return }
         let name = (Account.systemProvider(of: id) ?? .claude).rawValue.capitalized
-        throw ProtocolError(code: .invalidRequest, message: "System is your own \(name) login; Percolator doesn't change it.")
+        throw ProtocolError(code: .invalidRequest, message: "System is Percolator's own \(name) sign-in; it can't be renamed or removed.")
     }
 
     /// Registers an account for `provider` (nil is Claude); `invalidRequest` for a provider that isn't a safe directory name.
@@ -293,8 +307,8 @@ actor AccountService {
             if let result = try? await runner.run(
                 executable, arguments: provider.authStatusArguments, currentDirectory: nil, environment: environment,
                 timeout: Self.authStatusTimeout
-            ), result.status == 0 {
-                switch provider.authStatus(Data(result.stdout.utf8)) {
+            ) {
+                switch authStatus(of: result) {
                 case let .signedIn(identity): return identity
                 case .signedOut: return nil
                 case .unreadable: break
@@ -320,7 +334,6 @@ actor AccountService {
     /// the runner may hand out a link that finishes through the CLI's own loopback listener. Required (no default), so
     /// no caller hands a remote requester a loopback link by leaving it out.
     func login(_ id: AccountID, isNewAccount: Bool, connection: UUID?, loopback: Bool) async throws -> String {
-        try refuseSystem(id)
         let runner = try await loginRunner(for: id)
         let removable = await mayRemoveAfterLogin(id, isNewAccount: isNewAccount)
         do {
@@ -341,7 +354,6 @@ actor AccountService {
     }
 
     func submitLoginCode(_ id: AccountID, code: String) async throws {
-        try refuseSystem(id)
         try await loginRunner(for: id).submitCode(id, code: code)
     }
 
@@ -372,9 +384,16 @@ actor AccountService {
         }
     }
 
-    /// The runner for `id`'s provider; an id the store doesn't have goes to the accounts provider's (which refuses it).
+    /// The provider `id` belongs to: a System id's (plain `default` = the accounts provider's), else the stored
+    /// account's; an id the store doesn't have goes to the accounts provider (whose runner refuses it).
+    private func owner(of id: AccountID) async -> ProviderID {
+        if Account.isSystem(id) { return Account.systemProvider(of: id) ?? provider.id }
+        return await store.account(id).map { ProviderID(rawValue: $0.provider) } ?? provider.id
+    }
+
+    /// The runner for `id`'s provider (`owner(of:)`).
     private func loginRunner(for id: AccountID) async throws -> any AccountLoginRunning {
-        let owner = await store.account(id).map { ProviderID(rawValue: $0.provider) } ?? provider.id
+        let owner = await owner(of: id)
         guard let runner = logins[owner] else {
             throw ProtocolError(code: .invalidRequest, message: "Percolator can't sign in \(owner.rawValue) accounts.")
         }
@@ -414,10 +433,10 @@ actor AccountService {
             // A refresh that finds no identity still reports success: the CLI signed in. An account removed meanwhile
             // has nothing left to report on.
             _ = try? await refresh(id)
-            guard await store.account(id) != nil else { return }
+            let exists = Account.isSystem(id) ? true : await store.account(id) != nil
+            guard exists else { return }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: true)))
-            let owner = await store.account(id).map { ProviderID(rawValue: $0.provider) } ?? provider.id
-            await onSignedIn?(id, owner)
+            await onSignedIn?(id, await owner(of: id))
         case let .failed(message):
             if removable { await removeAfterLogin(id) }
             await notify(.accountLoginResult(AccountLoginResult(accountID: id, ok: false, error: message)))

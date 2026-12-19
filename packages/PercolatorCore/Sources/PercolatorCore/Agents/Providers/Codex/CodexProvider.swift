@@ -356,11 +356,17 @@ struct CodexProvider: AgentProvider {
     /// The variable that points `codex` at an account's login and config (`~/.codex` by default).
     static let homeVariable = "CODEX_HOME"
 
-    /// `[:]` for nil or the default account (the person's own `~/.codex`); `CODEX_HOME` = the account's directory
-    /// (`<accounts>/codex/<id>/`) for a Codex account, created and seeded again if missing. `accountUnavailable` for an
-    /// account the store no longer has or another provider's (never the default login instead).
+    /// `CODEX_HOME` = the account's directory (`<accounts>/codex/<id>/`), created and seeded again if missing; nil or a
+    /// System id: the Percolator-owned System home `<accounts>/codex/default/` (ADR 0054), never the person's own
+    /// `~/.codex`. `accountUnavailable` for an account the store no longer has or another provider's (never another
+    /// login instead).
     func accountOverlay(for account: AccountID?, store: AccountStore) async throws -> [String: String] {
-        guard let id = account, id != Account.defaultID else { return [:] }
+        guard let id = account, !Account.isSystem(id) else {
+            if let account, let other = Account.systemProvider(of: account), other != ProviderID.codex {
+                throw ProtocolError(code: .accountUnavailable, message: "Account \(account) isn't a Codex account.")
+            }
+            return [Self.homeVariable: try await store.ensureSystemHome(.codex).path]
+        }
         guard let stored = await store.account(id) else {
             throw ProtocolError(code: .accountUnavailable, message: "Account \(id) no longer exists.")
         }
@@ -408,11 +414,7 @@ struct CodexProvider: AgentProvider {
         of account: AccountID?, store: AccountStore, binary: URL, environment: [String: String], directory: URL,
         registry: ProcessGroupRegistry
     ) async -> AccountAuthStatus? {
-        var overlay: [String: String] = [:]
-        if let account {
-            guard let made = try? await accountOverlay(for: account, store: store) else { return .unreadable }
-            overlay = made
-        }
+        guard let overlay = try? await accountOverlay(for: account, store: store) else { return .unreadable }
         let configuration = ProcessConfiguration(
             executable: binary, arguments: ["app-server", "--listen", "stdio://"],
             environment: environment.merging(overlay) { _, new in new }, currentDirectory: directory

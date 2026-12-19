@@ -206,17 +206,14 @@ actor AccountLoginService: AccountLoginRunning {
     func isActive(_ account: AccountID) -> Bool { logins[account] != nil || pending[account] != nil }
 
     /// Starts `account`'s sign-in and returns its link: the loopback one when `loopback` and the CLI hands it to `BROWSER`
-    /// in time, else the one it printed. Replaces a login already running for the account. `invalidRequest` for
-    /// Default, `accountUnavailable` for an unknown account, `launchFailed` when claude is missing, the `BROWSER`
+    /// in time, else the one it printed. Replaces a login already running for the account. A System id signs in its
+    /// Percolator-owned home (ADR 0054). `accountUnavailable` for an unknown account, `launchFailed` when claude is missing, the `BROWSER`
     /// capture can't be made, claude can't start, exits before a link or prints none within `urlTimeout` (the message
     /// quotes its last lines).
     func start(
         account: AccountID, owner: UUID?, loopback: Bool,
         onNeedsCode: @escaping @Sendable () async -> Void, onEnd: @escaping @Sendable (End) async -> Void
     ) async throws -> String {
-        guard account != Account.defaultID else {
-            throw ProtocolError(code: .invalidRequest, message: "Default is your own Claude login; sign it in with claude itself.")
-        }
         guard !shuttingDown else { throw Interrupted(end: .shutdown) }
         let token = UUID()
         if let older = pending[account] { interruptions[older.token] = .replaced }

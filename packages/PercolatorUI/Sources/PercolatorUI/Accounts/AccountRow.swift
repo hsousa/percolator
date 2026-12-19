@@ -6,9 +6,10 @@ public enum AccountRowAction: Hashable, Sendable { case rename, relogin, refresh
 
 public struct AccountRowModel: Sendable {
     public var account: Account?
-    /// The System row's account (the person's own login) when `account` is nil: its sign-in state shows beside where it lives.
+    /// The System row's account when `account` is nil: its own Percolator sign-in (ADR 0054), whose state shows beside
+    /// where its settings come from.
     public var system: Account?
-    /// Where the System row's provider keeps its own login (`ProviderDisplay.home`).
+    /// Where the System row's provider keeps the settings System shares (`ProviderDisplay.home`).
     public var defaultHome: String
     public init(account: Account?, system: Account? = nil, defaultHome: String = "~/.claude") {
         self.account = account
@@ -16,24 +17,29 @@ public struct AccountRowModel: Sendable {
         self.defaultHome = defaultHome
     }
 
-    /// The System row (nil account) offers nothing: the daemon has no entry to rename, refresh or remove.
-    /// The login action appears while the account has never signed in (no email) or its login needs renewing.
+    /// The login action appears while the account has never signed in (no email) or its login needs renewing. The System
+    /// row (nil account) offers only that, and only once the daemon found System signed out (`needsReauth`): a state not
+    /// read yet, or a login without an email (a Codex API key), never starts a sign-in that would replace a working one.
+    /// The daemon never renames or removes System; without a listed System entry, nothing.
     public var actions: [AccountRowAction] {
-        guard let account else { return [] }
+        guard let account else { return system?.needsReauth == true ? [.relogin] : [] }
         return needsLogin(account) ? [.rename, .relogin, .refresh, .remove] : [.rename, .refresh, .remove]
     }
 
-    /// The login action's title: "Re-login" once a login needs renewing, else "Sign In".
+    /// The login action's title: "Re-login" once a login needs renewing (System: one it had), else "Sign In".
     public var reloginTitle: String {
-        account?.needsReauth == true
-            ? String(localized: "Re-login", bundle: #bundle) : String(localized: "Sign In", bundle: #bundle)
+        let renews = account.map(\.needsReauth) ?? (system?.needsReauth == true && system?.email != nil)
+        return renews ? String(localized: "Re-login", bundle: #bundle) : String(localized: "Sign In", bundle: #bundle)
     }
 
-    /// The caption under the label: "Uses ~/.claude" plus the sign-in state for System ("Signed in as x", "Signed out"),
-    /// else whichever of email, organisation and subscription are known, joined with " · " (nil when none is).
+    /// Whether the row shows the "Needs sign-in" badge: its account's (or System's) login needs renewing.
+    var showsNeedsSignIn: Bool { (account ?? system)?.needsReauth == true }
+
+    /// The caption under the label: "Settings from ~/.claude" plus the sign-in state for System ("Signed in as x",
+    /// "Signed out"), else whichever of email, organisation and subscription are known, joined with " · " (nil when none is).
     var detail: String? {
         guard let account else {
-            let home = String(localized: "Uses \(defaultHome)", bundle: #bundle)
+            let home = String(localized: "Settings from \(defaultHome)", bundle: #bundle)
             if system?.needsReauth == true { return home + " · " + String(localized: "Signed out", bundle: #bundle) }
             if let email = system?.email { return home + " · " + String(localized: "Signed in as \(email)", bundle: #bundle) }
             return home
@@ -45,7 +51,7 @@ public struct AccountRowModel: Sendable {
     private func needsLogin(_ account: Account) -> Bool { account.needsReauth || account.email == nil }
 }
 
-/// A row in the Accounts list. Any counter shown here must use `.monospacedDigit()` (none today). `account == nil` is the read-only Default row. The caller sets the accessibility id.
+/// A row in the Accounts list. Any counter shown here must use `.monospacedDigit()` (none today). `account == nil` is the System row (sign-in only). The caller sets the accessibility id.
 public struct AccountRow: View {
     private let model: AccountRowModel
     private let onRename: () -> Void
@@ -73,7 +79,7 @@ public struct AccountRow: View {
                 }
             }
             Spacer(minLength: Spacing.s)
-            if model.account?.needsReauth == true {
+            if model.showsNeedsSignIn {
                 Label {
                     Text("Needs sign-in", bundle: #bundle)
                 } icon: {

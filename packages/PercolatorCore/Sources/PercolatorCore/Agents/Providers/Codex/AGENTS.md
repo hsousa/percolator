@@ -7,6 +7,6 @@ Read `docs/internals/codex.md` before changing availability checks, resume/`hasC
 - `.codex/` project config (#518): Codex gates it itself (`trust_level`, hook trust); Percolator never sets either, so it adds no trust item.
 - The MCP token never in argv (#539: `env_vars` forwards it). No MCP hint via `developer_instructions` (it would replace config.toml's); tool descriptions only. `codex.binaryPath` global-only.
 - Only the agent's own launch resumes; never fork on a writer conflict; readers never resume. History never reads rollout files nor `includeTurns`.
-- Several concurrent app-servers can share one `CODEX_HOME` (nothing serialises them; rotating ChatGPT refresh tokens may race and sign the account out).
+- Several concurrent app-servers can share one `CODEX_HOME` (nothing serialises them; rotating ChatGPT refresh tokens may race and sign the account out). Percolator never shares a home with the desktop app or CLI (ADR 0054: System = `accounts/codex/default`).
 - Fixtures: never hand-edit; record with `scripts/record-codex-fixture.sh`.
 - Accounts/sign-in: `../../../Accounts/AGENTS.md`. Attachment placeholders: `../../Attachments/AGENTS.md`.

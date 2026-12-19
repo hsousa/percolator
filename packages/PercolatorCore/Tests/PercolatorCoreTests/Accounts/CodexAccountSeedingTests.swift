@@ -30,6 +30,38 @@ import Testing
         }
     }
 
+    /// ADR 0054: the whole allowlist (instructions, prompts, plugins too) is linked; session state never is.
+    @Test func createLinksTheWholeAllowlistAndNothingElse() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        try sharedFiles(
+            f, ["config.toml", "AGENTS.md", "AGENTS.override.md", "auth.json", "history.jsonl", "state_5.sqlite"],
+            directories: ["rules", "skills", "prompts", "plugins", "sessions", "archived_sessions", "log"])
+        let s = f.store(); await s.load()
+        let account = try await s.create(label: "Work", provider: .codex)
+        let directory = await s.credentialDirectory(account.id)
+        let shared = ["AGENTS.md", "AGENTS.override.md", "config.toml", "plugins", "prompts", "rules", "skills"]
+        #expect(AccountStore.codexShared.sorted() == shared)
+        for name in shared {
+            #expect(try fm.destinationOfSymbolicLink(atPath: directory.appending(path: name).path) == f.sharedCodex.appending(path: name).path, "\(name)")
+        }
+        #expect(try fm.contentsOfDirectory(atPath: directory.path).sorted() == shared)
+    }
+
+    /// A link into `~/.codex` for an entry off the allowlist (an older daemon, a hand-made link) is dropped.
+    @Test func linksIntoTheSharedHomeOffTheAllowlistAreDropped() async throws {
+        let f = try AccountFixture(); defer { f.cleanup() }
+        try sharedFiles(f)
+        let s = f.store(); await s.load()
+        let account = try await s.create(label: "Work", provider: .codex)
+        let directory = await s.credentialDirectory(account.id)
+        try fm.createSymbolicLink(at: directory.appending(path: "sessions"), withDestinationURL: f.sharedCodex.appending(path: "sessions"))
+        try fm.createSymbolicLink(at: directory.appending(path: "history.jsonl"), withDestinationURL: f.sharedCodex.appending(path: "history.jsonl"))
+        _ = try await s.ensureConfigDir(account.id)
+        #expect(!isLink(directory.appending(path: "sessions")))
+        #expect(!isLink(directory.appending(path: "history.jsonl")))
+        #expect(!fm.fileExists(atPath: directory.appending(path: "sessions").path))
+    }
+
     @Test func aMissingSharedDirectorySeedsNothingAndStillCreates() async throws {
         let f = try AccountFixture(); defer { f.cleanup() }
         let s = f.store(); await s.load()

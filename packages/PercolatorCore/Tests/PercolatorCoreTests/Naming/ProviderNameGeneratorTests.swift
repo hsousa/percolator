@@ -107,7 +107,8 @@ import Testing
         ])
         #expect(try r.read("cwd") == r.home.path)
         #expect(try r.read("stdin").isEmpty, "stdin is closed at once")
-        #expect(try r.read("config-dir") == "none", "the default account has no overlay")
+        let systemConfig = try await r.accounts.ensureSystemHome(.claude).path
+        #expect(try r.read("config-dir") == systemConfig, "the System account's Percolator-owned home (ADR 0054)")
         await Self.expectGone(try r.pid())
         #expect(r.registry.live.isEmpty)
     }
@@ -314,14 +315,14 @@ extension ProviderNameGeneratorTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theDefaultAccountOnACodexSessionHasNoCodexHome() async throws {
+    func theSystemAccountOnACodexSessionRunsInTheSystemHome() async throws {
         let r = try await Rig()
         defer { r.temp.remove() }
         let fake = try FakeCodex.make(in: r.temp.url)
         try fake.enqueue(try CodexNameOneShotTests.recorded())
         let name = await Self.generateCodex(Self.codexShot(r, fake: fake), account: nil)
         #expect(name == GeneratedName(title: "Fix Keychain Launch Crash", branch: "fix-keychain-launch-crash"))
-        #expect(fake.launchCodexHomes() == [nil])
+        #expect(fake.launchCodexHomes() == [await r.accounts.systemDirectory(.codex).path])
         let thread = try #require(fake.stdinMessages().first { $0["method"]?.stringValue == "thread/start" }?["params"])
         #expect(thread["model"] == .string(CodexProvider.fallbackNamingModel), "an empty catalog gives the fallback")
     }

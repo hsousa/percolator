@@ -117,6 +117,32 @@ extension CodexHistoryTests {
         rig.expectEveryLaunchGone()
     }
 
+    /// Signing System in (ADR 0054: its home starts signed out) probes it as the provider's default account, so the
+    /// catalog recorded while it was signed out is replaced.
+    @Test(.timeLimit(.minutes(1)))
+    func aSystemSignInReprobesTheDefaultAccountsCatalog() async throws {
+        let rig = try Rig()
+        defer { rig.temp.remove() }
+        let cache = RecordingHostCache()
+        await cache.setStoredCatalog(true, provider: .codex)
+        let fake = rig.fake
+        let accountsProber = CatalogProber(
+            enabled: true, timeout: TestTiming.beyondTheTimeLimit, registry: rig.registry, accounts: try await accounts(rig), hostCache: cache,
+            config: {
+                var config = CatalogProbeTests.emptyConfig
+                config.codexBinaryPath = fake.executable.path
+                config.env = fake.environment
+                return config
+            },
+            environment: { ["PATH": "/usr/bin:/bin", "HOME": rig.temp.url.path] }, home: rig.temp.url, now: { ManagerFixture.now })
+        let probers = DaemonProbers(accounts: accountsProber, accountsProvider: .claude, providers: AgentProviders([ClaudeProvider(), rig.provider]))
+        try rig.fake.enqueue(try Self.accountProbe(plan: "plus", used: 20))
+        await probers.afterSignIn(Account.systemID(for: .codex), provider: .codex)
+        #expect(await waitFor { await cache.catalogRecords.map(\.provider) == [.codex] })
+        await probers.shutdown()
+        rig.expectEveryLaunchGone()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aProbeFromAnotherPathHoldsTheAccountToo() async throws {
         let rig = try Rig()

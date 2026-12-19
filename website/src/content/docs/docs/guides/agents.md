@@ -12,6 +12,9 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/SlashPopoverRules.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Trust/TrustReviewText.swift
   - apps/mac/Sources/Settings/AgentsPane.swift
+  - apps/mac/Sources/Settings/AccountsPane.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Accounts/AccountRow.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Accounts/ConversationHomeMove.swift
   - apps/mac/Sources/Shell/CompactionSection.swift
   - apps/mac/Sources/Shell/PlanApprovalSection.swift
 ---
@@ -20,9 +23,11 @@ Every session has one or more agents. Percolator runs the agent's own command-li
 
 ## Providers
 
-Percolator supports Claude Code and Codex. You need the tool installed and signed in on your Mac. Percolator finds `claude` and `codex` on your login shell's `PATH`. If it cannot, open Settings › Agents and choose Check Again, or enter the full path there.
+Percolator supports Claude Code and Codex. You need the tool installed on your Mac. Percolator finds `claude` and `codex` on your login shell's `PATH`. If it cannot, open Settings › Agents and choose Check Again, or enter the full path there.
 
 You pick the provider when you create a session, at the top of the settings chip's menu or with Provider… in the `⌘K` palette. You can have several accounts per provider. Settings › Accounts lists them. Project Settings… has Provider & Account for the project's default, and a session can use a different one. An account that needs signing in again is marked "Needs sign-in again".
+
+Every account, the System one included, signs in inside Percolator and keeps its own sessions. They do not show up in the Claude or ChatGPT desktop apps or in `claude --resume` and `codex resume` in a terminal. Settings, instructions, skills and plugins still come from `~/.claude` and `~/.codex`. The first time, choose Sign In on the System row in Settings › Accounts. Until then, a System session's prompt fails and asks you to sign in. When you update, Percolator moves the conversations of your existing sessions out of `~/.claude` and `~/.codex` once, so they carry on where they were.
 
 ## Model, effort and permissions
 

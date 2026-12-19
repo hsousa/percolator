@@ -226,8 +226,16 @@ import Testing
         )
         await store.load()
         let account = try await store.create(label: "Work")
-        #expect(try await provider.accountOverlay(for: nil, store: store) == [:])
-        #expect(try await provider.accountOverlay(for: Account.defaultID, store: store) == [:])
+        // ADR 0054: System runs in a Percolator-owned home, never the person's own ~/.claude.
+        let system = temp.url.appending(path: "accounts/claude/default")
+        let systemOverlay = [
+            AccountEnvironment.credentialVariable: system.path, AccountEnvironment.configVariable: system.appending(path: "config").path,
+        ]
+        #expect(try await provider.accountOverlay(for: nil, store: store) == systemOverlay)
+        #expect(try await provider.accountOverlay(for: Account.defaultID, store: store) == systemOverlay)
+        #expect(FileManager.default.fileExists(atPath: system.appending(path: "config/.claude.json").path))
+        let foreign = await #expect(throws: ProtocolError.self) { try await provider.accountOverlay(for: "default:codex", store: store) }
+        #expect(foreign?.code == .accountUnavailable)
         let overlay = try await provider.accountOverlay(for: account.id, store: store)
         #expect(overlay == (try await AccountEnvironment.overlay(for: account.id, store: store)))
         #expect(overlay.keys.sorted() == [AccountEnvironment.credentialVariable, AccountEnvironment.configVariable].sorted())

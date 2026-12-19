@@ -25,8 +25,9 @@ struct DaemonProbers: Sendable {
         self.byProvider = byProvider
     }
 
+    /// A System id probes as that provider's default account (its catalog and CLI defaults are recorded again).
     func afterSignIn(_ id: AccountID, provider: ProviderID) async {
-        await byProvider[provider]?.probeAfterSignIn(id)
+        await byProvider[provider]?.probeAfterSignIn(Account.isSystem(id) ? Account.defaultID : id)
     }
 
     /// `usage.refresh` (#826): `key`'s provider's prober re-reads its usage in the background (a System key = that

@@ -304,13 +304,31 @@ import Testing
         #expect(f.registry.live.isEmpty)
     }
 
-    @Test func defaultAndUnknownAccountsAreRefused() async throws {
+    @Test func unknownAndForeignSystemAccountsAreRefused() async throws {
         let f = try await LoginFixture.make()
         defer { f.temp.remove() }
         let logins = f.service()
-        await expectAccountError(.invalidRequest) { try await logins.start(Account.defaultID, reports: LoginReports()) }
         await expectAccountError(.accountUnavailable) { try await logins.start("ghost", reports: LoginReports()) }
+        await expectAccountError(.accountUnavailable) { try await logins.start("default:codex", reports: LoginReports()) }
         #expect(f.fake.launches().isEmpty)
+    }
+
+    /// ADR 0054: System signs in fresh, in its own Percolator-owned home.
+    @Test(.timeLimit(.minutes(1)))
+    func theSystemAccountSignsInUnderItsOwnHome() async throws {
+        let f = try await LoginFixture.make()
+        defer { f.temp.remove() }
+        try f.fake.enqueue(FakeLine.loginOpening + ["Login successful.", "#exit 0"])
+        let logins = f.service()
+        let reports = LoginReports()
+        #expect(try await logins.start(Account.defaultID, reports: reports) == FakeLine.loginURL)
+        #expect(await reports.wait(for: 1) == [.ended(.succeeded)])
+        let home = await f.accounts.systemDirectory(.claude)
+        #expect(f.fake.launchEnvironments() == [[
+            AccountEnvironment.configVariable: home.appending(path: "config", directoryHint: .isDirectory).path,
+            AccountEnvironment.credentialVariable: home.path,
+        ]])
+        #expect(await TerminalProbe.eventually { f.registry.live.isEmpty })
     }
 
     @Test(.timeLimit(.minutes(1)))

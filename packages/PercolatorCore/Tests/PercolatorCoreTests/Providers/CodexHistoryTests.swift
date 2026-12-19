@@ -419,7 +419,7 @@ enum CodexRecorded {
 
         #expect(rig.fake.launchPIDs().count == 2, "the default, then the Codex account; never Claude's or one needing a sign-in")
         let workHome = await accounts.credentialDirectory(work.id).path
-        #expect(rig.fake.launchCodexHomes() == [nil, workHome])
+        #expect(rig.fake.launchCodexHomes() == [await accounts.systemDirectory(.codex).path, workHome])
         let records = await cache.catalogRecords
         #expect(records.map(\.provider) == [.codex], "the catalog once, from the default account")
         #expect(records.first?.models.count == 8)

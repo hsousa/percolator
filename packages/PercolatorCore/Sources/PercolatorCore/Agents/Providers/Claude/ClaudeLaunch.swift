@@ -40,7 +40,7 @@ enum ClaudeLaunch {
     /// - Parameters:
     ///   - resume: true to continue `conversationID` (`--resume`), false to start it (`--session-id`).
     ///   - baseEnvironment: the user's shell environment; the account overlay, config `env` then `agent.env` are layered on top.
-    ///   - accountOverlay: the session's account variables (`AccountEnvironment.overlay`), `[:]` for the default account.
+    ///   - accountOverlay: the session's account variables (`AccountEnvironment.overlay`), the System home for the default account.
     ///   - settings: the agent's resolved model, effort and permission mode (`AgentSettings.resolved`); nil resolves config's alone.
     static func configuration(
         binary: URL,

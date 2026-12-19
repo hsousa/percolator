@@ -207,7 +207,9 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
         #expect(!refreshed.needsReauth)
     }
 
-    @Test func anExplicitSignedOutAuthStatusIsFinal() async throws {
+    /// Real Claude exits 1 with its signed-out answer; the answer is final either way.
+    @Test(arguments: [Int32(0), 1])
+    func anExplicitSignedOutAuthStatusIsFinal(exitStatus: Int32) async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         let work = try await f.accounts.create(label: "Work")
@@ -218,7 +220,7 @@ func writeSignedInClaudeJSON(to directory: URL, email: String = "ada@example.com
         // A stale login in the config file must not win over Claude saying it's signed out.
         try writeSignedInClaudeJSON(to: try await f.accounts.ensureConfigDir(work.id))
 
-        let refreshed = try await service(f, runner: StubRunner(status: 0, stdout: #"{"loggedIn": false}"#)).refresh(work.id)
+        let refreshed = try await service(f, runner: StubRunner(status: exitStatus, stdout: #"{"loggedIn": false}"#)).refresh(work.id)
         #expect(refreshed == before)
         #expect(refreshed.needsReauth)
         #expect(await f.accounts.account(work.id) == before)

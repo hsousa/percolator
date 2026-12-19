@@ -1018,6 +1018,14 @@ public actor StateStore {
         publishAccounts()
     }
 
+    /// A turn found System account `id` signed out: flags it for a new sign-in (keeps who it was) and publishes. Nothing
+    /// for an id not listed or already flagged.
+    func flagSystemNeedsReauth(_ id: AccountID) {
+        guard let index = systemAccounts.firstIndex(where: { $0.id == id }), !systemAccounts[index].needsReauth else { return }
+        systemAccounts[index].needsReauth = true
+        publishAccounts()
+    }
+
     /// Seeds the System accounts at startup without an event: they are in the first Welcome.
     func restoreSystemAccounts(_ accounts: [Account]) {
         systemAccounts = accounts

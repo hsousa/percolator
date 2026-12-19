@@ -158,11 +158,11 @@ import UniformTypeIdentifiers
         try await f.prompt(session, "Run `ls -la`")
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
 
-        // The app-server, in the workspace, under the default account's own login.
+        // The app-server, in the workspace, under the System account's Percolator-owned home (ADR 0054).
         #expect(f.codex.launches() == [["app-server", "--listen", "stdio://"]])
         #expect(f.codex.launchDirectories().map(Self.resolved) == [Self.resolved(f.base.repo.path)])
-        #expect(f.codex.launchCodexHomes() == [nil])
-        #expect(f.codex.sentMethods() == ["initialize", "initialized", "thread/start", "turn/start"])
+        #expect(f.codex.launchCodexHomes() == [f.base.paths.accountsRoot.appending(path: "codex/default").path])
+        #expect(f.codex.sentMethods() == ["initialize", "initialized", "thread/start", "account/read", "turn/start"])
         let start = try #require(f.codex.stdinMessages().first { $0["method"] == .string("thread/start") })
         #expect(start["params"]?["sandbox"] == .string("workspace-write"))
         #expect(start["params"]?["approvalPolicy"] == .string("on-request"))
@@ -364,8 +364,8 @@ import UniformTypeIdentifiers
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
         #expect(f.codex.launches().count == 2)
         #expect(f.codex.sentMethods() == [
-            "initialize", "initialized", "thread/start", "turn/start",
-            "initialize", "initialized", "thread/resume", "turn/start",
+            "initialize", "initialized", "thread/start", "account/read", "turn/start",
+            "initialize", "initialized", "thread/resume", "account/read", "turn/start",
         ])
         let resumes = f.codex.stdinMessages().filter { $0["method"] == .string("thread/resume") }
         #expect(resumes.count == 1)
@@ -412,7 +412,7 @@ import UniformTypeIdentifiers
 
         try await f.prompt(session, "what was it?")
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(f.codex.sentMethods().suffix(5) == ["initialize", "initialized", "thread/resume", "thread/start", "turn/start"])
+        #expect(f.codex.sentMethods().suffix(6) == ["initialize", "initialized", "thread/resume", "thread/start", "account/read", "turn/start"])
         let resume = try #require(f.codex.stdinMessages().last { $0["method"] == .string("thread/resume") })
         #expect(resume["params"]?["threadId"] == .string(old))
         #expect(f.turnStarts().last?["threadId"] == .string(Self.turnThread))
@@ -428,7 +428,7 @@ import UniformTypeIdentifiers
         try await f.prompt(session, "and now?")
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
         #expect(f.codex.launches().count == 3)
-        #expect(f.codex.sentMethods().suffix(4) == ["initialize", "initialized", "thread/resume", "turn/start"])
+        #expect(f.codex.sentMethods().suffix(5) == ["initialize", "initialized", "thread/resume", "account/read", "turn/start"])
         let next = try #require(f.codex.stdinMessages().last { $0["method"] == .string("thread/resume") })
         #expect(next["params"]?["threadId"] == .string(Self.turnThread))
         let after = try #require(await f.agent(session))
@@ -459,7 +459,7 @@ import UniformTypeIdentifiers
 
         try await f.prompt(session, "start over")
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(f.codex.sentMethods().suffix(7) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/start", "turn/start"])
+        #expect(f.codex.sentMethods().suffix(8) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/start", "account/read", "turn/start"])
         let agent = try #require(await f.agent(session))
         #expect(agent.conversationID == Self.turnThread)
         #expect(agent.previousConversationIDs == [CodexRecorded.thread])
@@ -478,7 +478,7 @@ import UniformTypeIdentifiers
 
         try await f.prompt(session, "start over")
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(f.codex.sentMethods().suffix(3) == ["initialized", "thread/start", "turn/start"])
+        #expect(f.codex.sentMethods().suffix(4) == ["initialized", "thread/start", "account/read", "turn/start"])
         let agent = try #require(await f.agent(session))
         #expect(agent.conversationID == Self.turnThread)
         #expect(agent.previousConversationIDs == [CodexRecorded.thread])
@@ -514,7 +514,7 @@ import UniformTypeIdentifiers
         clock.advance(by: .milliseconds(300))
         try #require(try await untilCancelled(prompting) != nil)
         #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(f.codex.sentMethods().suffix(7) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/resume", "turn/start"])
+        #expect(f.codex.sentMethods().suffix(8) == ["initialize", "initialized", "thread/read", "initialize", "initialized", "thread/resume", "account/read", "turn/start"])
         #expect(f.codex.launchHasExited(launched), "the check's server is gone")
         let agent = try #require(await f.agent(session))
         #expect(agent.conversationID == CodexRecorded.thread)
@@ -771,6 +771,27 @@ import UniformTypeIdentifiers
         await f.agents.stop([session.agents[0].id])
     }
 
+    /// ADR 0054: a System session runs under the Percolator-owned System home; its auth failure flags System for sign-in.
+    @Test(.timeLimit(.minutes(1)))
+    func aSystemSessionRunsUnderItsHomeAndAnAuthFailureFlagsSystem() async throws {
+        let f = try await Fixture.make()
+        defer { f.base.temp.remove() }
+        let systemID = Account.systemID(for: .codex)
+        await f.base.store.setSystemAccounts([Account(id: systemID, provider: "codex", label: "System", createdAt: Date(timeIntervalSince1970: 0))])
+        let session = try await f.codexSession()
+        #expect(session.accountID == nil)
+        try f.codex.enqueue(try FakeCodex.scenario("auth-failure", dropping: ["account/read"]))
+        var events = f.base.hub.subscribe().makeAsyncIterator()
+
+        try await f.prompt(session, "hi")
+        #expect(await events.statuses(of: session.id, from: .idle, until: .idle) == [.running, .idle])
+        #expect(await f.eventually { await f.base.store.accounts.first { $0.id == systemID }?.needsReauth == true })
+        let home = f.base.paths.accountsRoot.appending(path: "codex/default").standardizedFileURL.path
+        #expect(f.codex.launchCodexHomes().map { $0.map { URL(fileURLWithPath: $0).standardizedFileURL.path } } == [home])
+        #expect(Self.results(await f.conversation(session)).map(\.isError) == [true])
+        await f.agents.stop([session.agents[0].id])
+    }
+
     // MARK: Pre-turn account check
 
     static let signedIn = #"{"account":{"type":"chatgpt","email":"w@example.com","planType":"plus"},"requiresOpenaiAuth":true}"#
@@ -889,16 +910,21 @@ import UniformTypeIdentifiers
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func theDefaultAccountAndAnUnreadableCheckNeverBlockATurn() async throws {
+    func aSignedOutSystemAccountIsCaughtBeforeTheTurnAndAnUnreadableCheckNeverBlocksOne() async throws {
         let f = try await Fixture.make()
         defer { f.base.temp.remove() }
-        // The default account: no check at all (the recording, unchanged).
+        // The System account lives in Percolator's own home (ADR 0054), so it is checked like any other: signed out, no
+        // turn is sent and System is flagged for sign-in.
+        let systemID = Account.systemID(for: .codex)
+        await f.base.store.setSystemAccounts([Account(id: systemID, provider: "codex", label: "System", createdAt: Date(timeIntervalSince1970: 0))])
         let system = try await f.codexSession(name: "system")
-        try f.codex.enqueue(fixture: "turn")
+        try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: Self.signedOut, stop: true))
         var events = f.base.hub.subscribe().makeAsyncIterator()
         try await f.prompt(system, "hi")
         #expect(await events.statuses(of: system.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(!f.codex.sentMethods().contains(CodexWire.accountRead))
+        #expect(await f.eventually { await f.base.store.accounts.first { $0.id == systemID }?.needsReauth == true })
+        #expect(f.turnStarts().isEmpty, "no turn is sent on a signed-out System account")
+        #expect(Self.results(await f.conversation(system)).map(\.isError) == [true])
         await f.agents.stop([system.agents[0].id])
 
         // An answer that can't be read leaves the account alone and runs the turn.
@@ -907,7 +933,7 @@ import UniformTypeIdentifiers
         try f.codex.enqueue(try Self.withAccountCheck(FakeCodex.scenario("turn"), answer: #"{"account":{"type":7}}"#))
         try await f.prompt(pinned, "hi")
         #expect(await events.statuses(of: pinned.id, from: .idle, until: .idle) == [.running, .idle])
-        #expect(f.turnStarts().count == 2)
+        #expect(f.turnStarts().count == 1)
         #expect(await f.base.accounts.account(account.id)?.needsReauth == false)
         #expect(Self.results(await f.conversation(pinned)).map(\.isError) == [false])
         await f.agents.stop([pinned.agents[0].id])

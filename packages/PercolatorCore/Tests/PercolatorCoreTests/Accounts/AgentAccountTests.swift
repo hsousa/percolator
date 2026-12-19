@@ -33,7 +33,7 @@ import PercolatorProtocol
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func anUnpinnedSessionLaunchesWithoutAccountVariables() async throws {
+    func aSystemSessionLaunchesInTheSystemHome() async throws {
         let f = try await ManagerFixture.make()
         defer { f.temp.remove() }
         try writeConfig(f)
@@ -42,7 +42,12 @@ import PercolatorProtocol
 
         try await f.manager.prompt(AgentPromptParams(agentID: session.agents[0].id, text: "hello"))
         _ = await waitFor { !f.fake.launchEnvironments().isEmpty }
-        #expect(f.fake.launchEnvironments() == [[:]])
+        // ADR 0054: the Percolator-owned System home, never the person's own ~/.claude.
+        let home = await f.accounts.systemDirectory(.claude)
+        #expect(f.fake.launchEnvironments() == [[
+            AccountEnvironment.configVariable: home.appending(path: "config", directoryHint: .isDirectory).path,
+            AccountEnvironment.credentialVariable: home.path,
+        ]])
         await f.agents.stop([session.agents[0].id])
     }
 

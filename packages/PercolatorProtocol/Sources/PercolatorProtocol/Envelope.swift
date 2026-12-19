@@ -212,6 +212,8 @@ public enum Request: Sendable, Equatable {
     case panelRefresh(PanelTabTarget)
     /// `panel.list` (209, #1426): the panels the session can open. Result: .panels.
     case panelList(PanelListParams)
+    /// `panel.catalog` (213, #1429): the panels one scope of the host defines, for Settings. Result: .panels.
+    case panelCatalog(PanelCatalogParams)
     /// `panel.check` (209, #1426): one run of a panel without a tab; never a verb. Result: .panelChecked.
     case panelCheck(PanelCheckParams)
     /// `panel.render.answer` (211, #1427, ADR 0052): a Mac app's picture for the `panel.render` it was sent. Person only.
@@ -492,6 +494,7 @@ public enum Request: Sendable, Equatable {
         case .panelTrust: "panel.trust"
         case .panelRefresh: "panel.refresh"
         case .panelList: "panel.list"
+        case .panelCatalog: "panel.catalog"
         case .panelCheck: "panel.check"
         case .panelRenderAnswer: "panel.render.answer"
         case .portsSubscribe: "ports.subscribe"
@@ -699,6 +702,7 @@ public enum Request: Sendable, Equatable {
         case .panelTrust(let params): try container.encode(params, forKey: key)
         case .panelRefresh(let target): try container.encode(target, forKey: key)
         case .panelList(let params): try container.encode(params, forKey: key)
+        case .panelCatalog(let params): try container.encode(params, forKey: key)
         case .panelCheck(let params): try container.encode(params, forKey: key)
         case .panelRenderAnswer(let params): try container.encode(params, forKey: key)
         case .portsSubscribe(let params), .portsUnsubscribe(let params): try container.encode(params, forKey: key)
@@ -887,6 +891,7 @@ public enum Request: Sendable, Equatable {
         case "panel.trust": .panelTrust(try container.decode(PanelTrustParams.self, forKey: key))
         case "panel.refresh": .panelRefresh(try container.decode(PanelTabTarget.self, forKey: key))
         case "panel.list": .panelList(try container.decode(PanelListParams.self, forKey: key))
+        case "panel.catalog": .panelCatalog(try container.decode(PanelCatalogParams.self, forKey: key))
         case "panel.check": .panelCheck(try container.decode(PanelCheckParams.self, forKey: key))
         case "panel.render.answer": .panelRenderAnswer(try container.decode(PanelRenderAnswerParams.self, forKey: key))
         case "ports.subscribe": .portsSubscribe(try container.decode(SessionTarget.self, forKey: key))

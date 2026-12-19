@@ -70,6 +70,7 @@ public struct ProtocolFeature: Hashable, Sendable {
         ProtocolFeature(method: "panel.list", since: 209),
         ProtocolFeature(method: "panel.check", since: 209),
         ProtocolFeature(method: "panel.render.answer", since: 211),
+        ProtocolFeature(method: "panel.catalog", since: 213),
     ]
 
     /// Whether a peer speaking `peerVersion` knows `method`: true for any method without an entry in `table`.

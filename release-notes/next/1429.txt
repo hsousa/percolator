@@ -1,0 +1,2 @@
+NEW mac,ios: Settings > Panels lists This Mac's panels, and a project's page lists the project's own. Each panel's page sets how often it refreshes in the background, shows its last run with its output, approves a project's panel and reveals its folder. Settings for panels that no longer exist can be removed, and removing a project forgets its panel settings. (#1429)
+INTERNAL mac,ios: protocol 213: panel.catalog lists a host's or project's panels with their overrides, last run and approval; panel.trust approves a project's panel without a session. (#1429)

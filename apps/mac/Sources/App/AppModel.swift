@@ -925,7 +925,7 @@ final class AppModel {
 
 /// The Settings window's tabs.
 enum SettingsTab: Hashable, Sendable, CaseIterable {
-    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, simulators, sessionNaming
+    case general, notifications, hosts, agents, accounts, remoteAccess, buildQueue, simulators, panels, sessionNaming
 }
 
 /// A remote link waiting in `AppModel.routes` (#1411) and whether a window may resolve it now.

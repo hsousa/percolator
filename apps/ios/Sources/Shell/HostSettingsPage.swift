@@ -58,6 +58,12 @@ struct HostSettingsPage: View {
                         .accessibilityIdentifier("host-settings-sim-services")
                     }
                 }
+                if host.store.supports(method: "panel.catalog") {
+                    Section {
+                        NavigationLink(value: IOSSettingsRoute.hostPanels(host.ref)) { Text("Panels") }
+                            .accessibilityIdentifier("host-settings-panels")
+                    }
+                }
             }
             if page.canUnpair {
                 Section {

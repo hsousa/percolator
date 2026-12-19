@@ -226,11 +226,23 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var simulatorServices: [String: Bool]
     /// `panels.refresh` (#1418, global only): each panel's hidden-refresh override by name.
     public var panelRefresh: [String: PanelRefreshMode]
+    /// `panels.every` (#1429, global only): each host or bundled panel's interval override in seconds by name.
+    public var panelEvery: [String: Int]
+    /// `panels.projects` (#1429, global only): each project's own panels' overrides by the project id's local part.
+    public var projectPanels: [String: PanelOverrides]
 
     init(_ config: PercolatorConfig) {
         disposable = config.disk?.disposable ?? []
         simulatorServices = config.simulators?.services ?? [:]
         panelRefresh = config.panels?.refresh ?? [:]
+        panelEvery = config.panels?.every ?? [:]
+        // An empty map reads as none, so a hand-edited `{}` never publishes an empty entry.
+        projectPanels = (config.panels?.projects ?? [:]).compactMapValues { overrides in
+            let normalized = PanelOverrides(
+                refresh: overrides.refresh?.isEmpty == false ? overrides.refresh : nil,
+                every: overrides.every?.isEmpty == false ? overrides.every : nil)
+            return normalized.isEmpty ? nil : normalized
+        }
         lowSpaceGB = config.disk?.lowSpace
         let auto = config.sessions?.autoName
         autoName = ResolvedAutoName(

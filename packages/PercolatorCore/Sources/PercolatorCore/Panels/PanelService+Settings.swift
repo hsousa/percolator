@@ -1,0 +1,97 @@
+import Foundation
+import PercolatorProtocol
+
+/// Whose overrides and last runs a panel has (#1429): host and bundled panels share the host's, a project's own panels
+/// have their project's, so a project panel never takes the host's override of a panel of the same name.
+enum PanelScope: Hashable, Sendable {
+    case host
+    case project(ProjectID)
+
+    init(_ definition: PanelDefinition, in project: ProjectID) {
+        self = definition.source == .project ? .project(project) : .host
+    }
+}
+
+/// The host's panel overrides in force (#1418, #1429): `panels.refresh|every.<name>` for host and bundled panels,
+/// `panels.projects.<local id>` for each project's own.
+struct PanelOverrideSet: Equatable, Sendable {
+    var refresh: [String: PanelRefreshMode] = [:]
+    var every: [String: Int] = [:]
+    var projects: [String: PanelOverrides] = [:]
+
+    /// The interval (seconds) and mode set for `panel` of `scope`, nil where none is.
+    func values(for panel: String, in scope: PanelScope) -> (every: Int?, mode: PanelRefreshMode?) {
+        switch scope {
+        case .host: (every[panel], refresh[panel])
+        case .project(let project): (projects[project.local]?.every?[panel], projects[project.local]?.refresh?[panel])
+        }
+    }
+
+    /// An override in seconds as the timer runs it: within `PanelRefreshSpec`'s 10 s to a day (a hand-edited file may say less).
+    static func interval(_ seconds: Int) -> Duration {
+        .seconds(min(max(seconds, Int(PanelRefreshSpec.minimumInterval.components.seconds)), 86_400))
+    }
+}
+
+/// Settings > Panels (#1429): one scope's panels without running any, each with the refresh its manifest asks for, its
+/// last run and (a project panel) the approval it waits for.
+extension PanelService {
+    /// The host's panels (bundled and host) when `projectID` is nil, else that project's own, from its root checkout.
+    /// An unknown project `notFound`.
+    func catalog(_ projectID: ProjectID?) async throws -> [PanelInfo] {
+        var checkout: URL?
+        var project: Project?
+        if let projectID {
+            guard let found = await store.project(projectID) else { throw ProtocolError(code: .notFound, message: "No such project \(projectID)") }
+            project = found
+            checkout = Self.rootCheckout(of: found)
+        }
+        let catalog = catalog
+        let found = await BlockingIO.runToCompletion { [checkout] () -> [(PanelDefinition, PanelSource?, String?)] in
+            catalog.scope(checkout: checkout).map { definition, shadows in
+                (definition, shadows, definition.source == .project ? try? PanelFolderHash.hash(of: definition.folder) : nil)
+            }
+        }
+        let scope: PanelScope = project.map { .project($0.id) } ?? .host
+        return found.map { definition, shadows, hash in
+            var info = PanelInfo(name: definition.name, source: PanelInfo.Source(rawValue: definition.source.rawValue), folder: definition.folder.path)
+            info.shadows = shadows.flatMap { PanelInfo.Source(rawValue: $0.rawValue) }
+            switch definition.manifest {
+            case .success(let manifest):
+                info.title = manifest.title
+                info.symbol = manifest.symbol
+                info.refresh = PanelRefreshInfo(every: manifest.refresh.every.map(Self.seconds), hidden: manifest.refresh.hidden)
+            case .failure(let error):
+                info.error = error.message
+            }
+            if definition.source == .project, let project {
+                let approved = project.trustedPanels?[definition.name]
+                info.needsApproval = hash == nil || approved != hash
+                if let hash, approved != hash {
+                    info.approval = PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil)
+                }
+            }
+            info.lastRun = lastRuns[scope]?[definition.name]
+            return info
+        }
+    }
+
+    /// Whole seconds, rounded up (a manifest's interval is kept in ms).
+    private static func seconds(_ duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        return Int(seconds) + (attoseconds > 0 ? 1 : 0)
+    }
+
+    func recordRun(_ panel: String, scope: PanelScope, _ run: PanelLastRun) {
+        guard !stopped else { return }
+        lastRuns[scope, default: [:]][panel] = run
+    }
+
+    /// The project was removed: its panels' last runs go.
+    func forget(project: ProjectID) {
+        lastRuns[.project(project)] = nil
+    }
+
+    /// The last runs remembered, every scope (tests).
+    var lastRunCount: Int { lastRuns.values.reduce(0) { $0 + $1.count } }
+}

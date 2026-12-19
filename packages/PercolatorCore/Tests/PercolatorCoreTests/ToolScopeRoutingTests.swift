@@ -476,6 +476,10 @@ import PercolatorProtocol
             .panelTrust(PanelTrustParams(sessionID: rig.mine.id, panel: "prs", hash: "h")),
             // #1427: a picture answer is a Mac app's, never a tool's.
             .panelRenderAnswer(PanelRenderAnswerParams(token: "t", png: Data([1]))),
+            // #1429: Settings > Panels and approving from there are the person's.
+            .panelCatalog(PanelCatalogParams()),
+            .panelCatalog(PanelCatalogParams(projectID: project)),
+            .panelTrust(PanelTrustParams(projectID: project, panel: "prs", hash: "h")),
             // #1419: a rerun is the person's menu item or Retry; the agent tools (#1426) check panels their own way.
             .panelRefresh(PanelTabTarget(sessionID: rig.mine.id, tabID: PanelTabID(host: rig.mine.id.host, local: "pn"))),
             .accountList,
@@ -580,7 +584,7 @@ import PercolatorProtocol
         "simulator.keep", "simulator.services",
     ]
 
-    static let kindCount = 206
+    static let kindCount = 207
 
     /// Every `browser.*` tab request once (#319), on `tab`.
     static func browserTabSamples(_ tab: BrowserTabID) -> [Request] {
@@ -785,6 +789,7 @@ import PercolatorProtocol
         case .panelList: 203
         case .panelCheck: 204
         case .panelRenderAnswer: 205
+        case .panelCatalog: 206
         case .daemonCancelDrain: 138
         case .slotsFollow: 139
         case .slotsUnfollow: 140

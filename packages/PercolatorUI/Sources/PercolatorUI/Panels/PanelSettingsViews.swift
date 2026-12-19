@@ -1,0 +1,283 @@
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+
+/// Runs one Settings > Panels write (an override, an approval); the app shows a refusal its own way.
+public typealias PanelSettingsRun = @MainActor (_ work: @escaping @MainActor () async throws -> Void) -> Void
+
+/// Settings > Panels' list (#1429), Mac and iOS: the scope's groups of one-line rows (`panel-settings-row-<name>`), the
+/// overrides kept for panels that aren't there anymore (`panel-settings-remove-<name>`), or why there is nothing. The app
+/// wraps each row in its own navigation link (`link`) to `PanelSettingsDetail`.
+public struct PanelSettingsSections<Link: View>: View {
+    let model: PanelSettingsModel
+    let settings: HostSettings?
+    let editable: Bool
+    let run: PanelSettingsRun
+    let link: (PanelSettingsPresentation.Row) -> Link
+
+    public init(
+        model: PanelSettingsModel, settings: HostSettings?, editable: Bool, run: @escaping PanelSettingsRun,
+        @ViewBuilder link: @escaping (PanelSettingsPresentation.Row) -> Link
+    ) {
+        self.model = model
+        self.settings = settings
+        self.editable = editable
+        self.run = run
+        self.link = link
+    }
+
+    public var body: some View {
+        if let panels = model.panels {
+            let groups = PanelSettingsPresentation.groups(panels, scope: model.scope, settings: settings)
+            if groups.isEmpty {
+                Section {
+                    Text(verbatim: emptyText).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-empty")
+                }
+            }
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.rows) { row in
+                        if row.info != nil {
+                            link(row)
+                        } else {
+                            PanelSettingsRowLabel(row: row).foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text(verbatim: group.title)
+                }
+            }
+            let missing = PanelSettingsPresentation.missingOverrides(panels, scope: model.scope, settings: settings)
+            if !missing.isEmpty {
+                Section {
+                    ForEach(missing) { item in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: item.panel)
+                                Text(verbatim: item.summary).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(loc("Remove")) { run { [model] in try await model.remove(item) } }
+                                .disabled(!editable)
+                                .accessibilityIdentifier("panel-settings-remove-\(item.panel)")
+                        }
+                    }
+                } header: {
+                    Text(loc("Settings for missing panels"))
+                } footer: {
+                    Text(loc("These panels were removed or renamed. Their settings are kept until you remove them."))
+                }
+            }
+        } else {
+            Section {
+                if let failure = model.failure {
+                    Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("panel-settings-failure")
+                } else {
+                    Text(loc("Loading…")).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var emptyText: String {
+        switch model.scope {
+        case .host: loc("No panels on this host.")
+        case .project: loc("This project has no panels. A panel is a folder in .percolator/panels.")
+        }
+    }
+}
+
+/// A panels list row: symbol, title and the state caption in one line.
+public struct PanelSettingsRowLabel: View {
+    let row: PanelSettingsPresentation.Row
+
+    public init(row: PanelSettingsPresentation.Row) { self.row = row }
+
+    public var body: some View {
+        HStack(spacing: Spacing.m) {
+            Image(systemName: row.symbol ?? "rectangle.3.group")
+                .frame(width: 20)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: row.title)
+                Text(verbatim: row.caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("panel-settings-row-\(row.name)")
+    }
+}
+
+/// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), the refresh
+/// while hidden and interval overrides (host settings; Default removes them), its last run with Show Output, and where
+/// it lives (Reveal in Finder on This Mac, else Copy Path). Reads its own catalog on appear.
+public struct PanelSettingsDetail: View {
+    let name: String
+    let store: DaemonStore
+    let editable: Bool
+    let run: PanelSettingsRun
+    let reveal: ((String) -> Void)?
+    @State private var model: PanelSettingsModel
+    @State private var showsOutput = false
+
+    /// `reveal`: shows the folder in Finder (This Mac's only); nil offers Copy Path.
+    public init(
+        store: DaemonStore, scope: PanelSettingsPresentation.Scope, name: String, editable: Bool, run: @escaping PanelSettingsRun,
+        reveal: ((String) -> Void)?
+    ) {
+        self.name = name
+        self.store = store
+        self.editable = editable
+        self.run = run
+        self.reveal = reveal
+        _model = State(initialValue: PanelSettingsModel(store: store, scope: scope))
+    }
+
+    public var body: some View {
+        Form {
+            if let info = model.panel(named: name) {
+                content(info)
+            } else if model.panels != nil {
+                Section { Text(loc("This panel isn't there anymore.")).foregroundStyle(.secondary) }
+            } else if let failure = model.failure {
+                Section { Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary) }
+            } else {
+                Section { Text(loc("Loading…")).foregroundStyle(.secondary) }
+            }
+        }
+        .formStyle(.grouped)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("panel-settings-detail")
+        .navigationTitle(model.panel(named: name).map(PanelSettingsPresentation.title(of:)) ?? name)
+        .task { await model.load() }
+    }
+
+    @ViewBuilder private func content(_ info: PanelInfo) -> some View {
+        if let approval = info.approval {
+            Section {
+                Text(verbatim: approval.changed
+                    ? loc("This panel changed since you approved it. It runs a program from the project: review it, then approve it again.")
+                    : loc("This panel runs a program from the project. Review its folder, then approve it to let it run."))
+                Button(loc("Approve")) { run { [model] in try await model.approve(info) } }
+                    .disabled(!editable)
+                    .accessibilityIdentifier("panel-settings-approve")
+            }
+        }
+        Section {
+            LabeledContent(loc("Source")) { Text(verbatim: sourceText(info)) }
+            if let error = info.error {
+                Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
+            }
+        }
+        if info.error == nil { refresh(info) }
+        lastRun(info)
+        Section {
+            Text(verbatim: info.folder)
+                .textSelection(.enabled)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .accessibilityIdentifier("panel-settings-folder")
+            if let reveal {
+                Button(loc("Reveal in Finder")) { reveal(info.folder) }.accessibilityIdentifier("panel-settings-reveal")
+            } else {
+                Button(loc("Copy Path")) { PlatformServices.copyText(info.folder) }.accessibilityIdentifier("panel-settings-copy-path")
+            }
+        } header: {
+            Text(loc("Folder"))
+        }
+    }
+
+    private func refresh(_ info: PanelInfo) -> some View {
+        // Read live: a write's new value arrives by the host settings event (a refusal leaves the old one shown).
+        let set = PanelSettingsPresentation.overrides(info.name, in: model.scope, settings: store.hostSettings)
+        return Section {
+            Picker(loc("While hidden"), selection: Binding<PanelRefreshMode?>(
+                get: { set.refresh },
+                set: { mode in run { [model] in try await model.setRefresh(info.name, mode) } }
+            )) {
+                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info)).tag(PanelRefreshMode?.none)
+                ForEach(PanelRefreshMode.allCases, id: \.self) { mode in
+                    Text(verbatim: PanelSettingsPresentation.modeTitle(mode)).tag(PanelRefreshMode?.some(mode))
+                }
+            }
+            .disabled(!editable)
+            .accessibilityIdentifier("panel-settings-refresh")
+            Picker(loc("Refresh every"), selection: Binding<Int?>(
+                get: { set.every },
+                set: { seconds in run { [model] in try await model.setInterval(info.name, seconds) } }
+            )) {
+                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info)).tag(Int?.none)
+                ForEach(PanelSettingsPresentation.intervalChoices(current: set.every), id: \.self) { seconds in
+                    Text(verbatim: PanelSettingsPresentation.interval(seconds)).tag(Int?.some(seconds))
+                }
+            }
+            .disabled(!editable)
+            .accessibilityIdentifier("panel-settings-interval")
+        } header: {
+            Text(loc("Background refresh"))
+        } footer: {
+            Text(loc("Saved in this host's settings. Default follows the panel's own panel.json."))
+        }
+    }
+
+    private func lastRun(_ info: PanelInfo) -> some View {
+        Section {
+            Text(verbatim: PanelSettingsPresentation.lastRunSummary(info.lastRun))
+                .accessibilityIdentifier("panel-settings-last-run")
+            if PanelSettingsPresentation.hasOutput(info.lastRun) {
+                Button(loc("Show Output")) { showsOutput = true }.accessibilityIdentifier("panel-settings-show-output")
+            }
+        } header: {
+            Text(loc("Last run"))
+        }
+        .sheet(isPresented: $showsOutput) {
+            if let run = info.lastRun { PanelSettingsOutput(run: run) }
+        }
+    }
+
+    private func sourceText(_ info: PanelInfo) -> String {
+        let source = switch info.source {
+        case .bundled: loc("Bundled")
+        case .host: loc("This Mac")
+        case .project: loc("This project")
+        default: loc("Unknown")
+        }
+        switch info.shadows {
+        case .bundled?: return loc("\(source), replaces the bundled one")
+        case .host?: return loc("\(source), replaces This Mac's")
+        default: return source
+        }
+    }
+}
+
+/// The last run's standard error (`panel-settings-output`), monospaced and selectable.
+private struct PanelSettingsOutput: View {
+    let run: PanelLastRun
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(verbatim: PanelSettingsPresentation.output(of: run))
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+                    .accessibilityIdentifier("panel-settings-output")
+            }
+            .navigationTitle(loc("Output"))
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(loc("Done")) { dismiss() }.keyboardShortcut(.defaultAction).accessibilityIdentifier("panel-settings-output-done")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 320)
+        #endif
+    }
+}
+
+private func loc(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: #bundle) }

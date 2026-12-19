@@ -25,6 +25,7 @@ struct SettingsView: View {
                     row("Remote", "antenna.radiowaves.left.and.right", .remoteAccess, id: "remote-access")
                     row("Build queue", "hammer", .buildQueue, id: "build-queue")
                     row("Simulators", "iphone", .simulators, id: "simulators")
+                    row("Panels", "rectangle.3.group", .panels, id: "panels")
                     row("Session naming", "textformat", .sessionNaming, id: "session-naming")
                 }
             }
@@ -66,6 +67,7 @@ struct SettingsView: View {
         case .remoteAccess: "Remote"
         case .buildQueue: "Build queue"
         case .simulators: "Simulators"
+        case .panels: "Panels"
         case .sessionNaming: "Session naming"
         }
     }
@@ -80,6 +82,7 @@ struct SettingsView: View {
         case .remoteAccess: HostPaneContainer { RemoteAccessPane(host: $0).id($0.ref) }
         case .buildQueue: HostPaneContainer { BuildQueuePane(host: $0).id($0.ref) }
         case .simulators: HostPaneContainer { SimulatorsPane(host: $0).id($0.ref) }
+        case .panels: HostPaneContainer { PanelsPane(host: $0).id($0.ref) }
         case .sessionNaming: HostPaneContainer { SessionNamingPane(host: $0).id($0.ref) }
         }
     }

@@ -55,6 +55,23 @@ struct PanelCatalog: Sendable {
         return nil
     }
 
+    /// One scope's own panels for Settings (#1429), by name: bundled and host (`checkout` nil), else only `checkout`'s,
+    /// each with the source of the weaker panel of its name it replaces.
+    func scope(checkout: URL?) -> [(definition: PanelDefinition, shadows: PanelSource?)] {
+        var found: [String: PanelDefinition] = [:]
+        var shadows: [String: PanelSource] = [:]
+        for (folder, source) in roots(checkout: checkout) {
+            for definition in Self.scan(folder, source: source) {
+                if let weaker = found[definition.name]?.source { shadows[definition.name] = weaker }
+                found[definition.name] = definition
+            }
+        }
+        return found.values
+            .filter { checkout == nil || $0.source == .project }
+            .sorted { $0.name < $1.name }
+            .map { ($0, shadows[$0.name]) }
+    }
+
     /// The folders panels come from, weakest first.
     func roots(checkout: URL?) -> [(URL, PanelSource)] {
         var roots: [(URL, PanelSource)] = []

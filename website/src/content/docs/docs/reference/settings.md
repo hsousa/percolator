@@ -8,6 +8,11 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigSchema.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ConfigLoader.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ResolvedConfig.swift
+  - apps/mac/Sources/Settings/PanelsPane.swift
+  - apps/mac/Sources/Shell/ProjectPanelsSection.swift
+  - apps/ios/Sources/Shell/PanelsSettingsPage.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsViews.swift
+  - packages/PercolatorClient/Sources/PercolatorClient/Panels/PanelSettingsPresentation.swift
 ---
 
 Most settings have a place in the app: Settings for your Mac, and a project's settings for a project. You can also edit the config files by hand. This page lists the keys.
@@ -243,3 +248,15 @@ Set `keep`, `olderThanDays` or both. A rule that would delete every match is ref
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `refresh.<panel name>` | `"backoff"`, `"always"` or `"paused"` | How that panel's tabs refresh while hidden, overriding the panel's own choice. Any other value is dropped. |
+| `every.<panel name>` | whole seconds, 10 to 86400 | How often that panel refreshes, overriding the panel's own interval. Any other value is dropped. |
+| `projects.<project id>.refresh.<panel name>` | as `refresh` | The same for a project's own panel. A Mac-wide override never applies to a project panel of the same name. |
+| `projects.<project id>.every.<panel name>` | as `every` | |
+
+You rarely edit these by hand. **Settings > Panels** lists the panels on a host: the bundled ones and your own in
+`~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
+`.percolator/panels` in its folder, are under **Panels** in the project's settings, where you can also approve one that
+waits for approval. Each panel's page sets how it refreshes while hidden and how often (Default removes the key),
+shows its last run with its output, and shows where its folder is.
+
+Choosing Default removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
+removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

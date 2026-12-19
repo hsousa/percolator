@@ -1,0 +1,88 @@
+import Foundation
+import Observation
+import PercolatorProtocol
+
+/// One Settings > Panels page (#1429): the last `panel.catalog` answer of its scope. Reads may answer out of order (a
+/// reload after an approval): only the newest request's answer is applied. Overrides are read from the host settings
+/// mirror and written with `host.setSetting`, never kept here.
+@MainActor @Observable
+public final class PanelSettingsModel {
+    public typealias Catalog = @MainActor () async throws -> [PanelInfo]
+    public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
+    public typealias SetSetting = @MainActor (_ key: String, _ value: HostSettingValue) async throws -> Void
+
+    public let scope: PanelSettingsPresentation.Scope
+    /// Nil until the first answer.
+    public private(set) var panels: [PanelInfo]?
+    /// The first read's refusal while nothing is shown; nil once an answer arrives.
+    public private(set) var failure: (any Error)?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private let catalog: Catalog
+    @ObservationIgnored private let approve: Approve
+    @ObservationIgnored private let setSetting: SetSetting
+
+    public init(scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, approve: @escaping Approve, setSetting: @escaping SetSetting) {
+        self.scope = scope
+        self.catalog = catalog
+        self.approve = approve
+        self.setSetting = setSetting
+    }
+
+    public convenience init(store: DaemonStore, scope: PanelSettingsPresentation.Scope) {
+        let project: ProjectID? = if case .project(let id) = scope { id } else { nil }
+        self.init(
+            scope: scope,
+            catalog: { try await store.panelCatalog(project: project) },
+            approve: { panel, hash in
+                guard let project else { throw ProtocolError(code: .invalidRequest, message: "Only a project's panels need approval") }
+                try await store.trustPanel(project: project, panel: panel, hash: hash)
+            },
+            setSetting: { key, value in try await store.setHostSetting(key, value) })
+    }
+
+    /// The panel `name` of the last answer.
+    public func panel(named name: String) -> PanelInfo? { panels?.first { $0.name == name } }
+
+    /// A read (on appear, and after an approval).
+    public func load() async {
+        generation += 1
+        let mine = generation
+        do {
+            let answer = try await catalog()
+            guard mine == generation else { return }
+            panels = answer
+            failure = nil
+        } catch {
+            guard mine == generation, panels == nil else { return }
+            failure = error
+        }
+    }
+
+    /// Approves `info`'s folder at the hash it was shown with, then lists again. Throws the daemon's refusal
+    /// (`panelUntrusted`: it changed since; the reload shows the new one).
+    public func approve(_ info: PanelInfo) async throws {
+        guard let approval = info.approval else { return }
+        do {
+            try await approve(approval.panel, approval.hash)
+        } catch {
+            await load()
+            throw error
+        }
+        await load()
+    }
+
+    /// The panel's hidden-refresh override; nil = the manifest decides (the key is removed).
+    public func setRefresh(_ panel: String, _ mode: PanelRefreshMode?) async throws {
+        try await setSetting(PanelSettingsPresentation.refreshKey(panel, in: scope), mode.map { .string($0.rawValue) } ?? .unset)
+    }
+
+    /// The panel's interval override in seconds; nil = the manifest decides (the key is removed).
+    public func setInterval(_ panel: String, _ seconds: Int?) async throws {
+        try await setSetting(PanelSettingsPresentation.everyKey(panel, in: scope), seconds.map { .int($0) } ?? .unset)
+    }
+
+    /// Removes the overrides of a panel that isn't there anymore.
+    public func remove(_ missing: PanelSettingsPresentation.MissingOverride) async throws {
+        for key in missing.keys { try await setSetting(key, .unset) }
+    }
+}

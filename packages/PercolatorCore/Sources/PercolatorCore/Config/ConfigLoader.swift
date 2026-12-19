@@ -314,17 +314,58 @@ public struct ConfigLoader: Sendable {
         return issues
     }
 
-    /// What `PanelsConfig` drops from a raw global `panels.refresh` value: one issue per entry that isn't a known mode, or
-    /// one for a value that isn't a map at all (#1418).
-    static func panelRefreshIssues(_ refresh: Any, file: String) -> [ConfigIssue] {
+    /// What `PanelsConfig` drops from a raw global `panels` value (#1418, #1429): one issue per `refresh` entry that
+    /// isn't a known mode, per `every` entry that isn't a whole number, the same inside each `projects.<id>`, and one for
+    /// a value that isn't a map at all.
+    static func panelsIssues(_ panels: [String: Any], file: String) -> [ConfigIssue] {
+        var issues = panelOverrideIssues(panels, prefix: "panels", file: file)
+        guard let projects = panels["projects"], !(projects is NSNull) else { return issues }
+        guard let map = projects as? [String: Any] else {
+            return issues + [ConfigIssue(file: file, message: #""panels.projects" isn't a map of project ids to overrides; ignored"#)]
+        }
+        for (id, value) in map.sorted(by: { $0.key < $1.key }) {
+            guard let table = value as? [String: Any] else {
+                if !(value is NSNull) { issues.append(ConfigIssue(file: file, message: #""panels.projects.\#(id)" isn't a table; ignored"#)) }
+                continue
+            }
+            issues += panelOverrideIssues(table, prefix: "panels.projects.\(id)", file: file)
+            for key in table.keys.sorted() where key != "refresh" && key != "every" {
+                issues.append(ConfigIssue(file: file, message: #"Unknown key "panels.projects.\#(id).\#(key)""#))
+            }
+        }
+        return issues
+    }
+
+    private static func panelOverrideIssues(_ table: [String: Any], prefix: String, file: String) -> [ConfigIssue] {
+        var issues: [ConfigIssue] = []
         let modes = PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")
-        guard let map = refresh as? [String: Any] else {
-            return refresh is NSNull ? [] : [ConfigIssue(file: file, message: #""panels.refresh" isn't a map of panel names to \#(modes); ignored"#)]
+        if let refresh = table["refresh"], !(refresh is NSNull) {
+            if let map = refresh as? [String: Any] {
+                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
+                    (value as? String).flatMap(PanelRefreshMode.init(rawValue:)) != nil
+                        ? nil : ConfigIssue(file: file, message: #""\#(prefix).refresh.\#(name)" isn't one of \#(modes); ignored"#)
+                }
+            } else {
+                issues.append(ConfigIssue(file: file, message: #""\#(prefix).refresh" isn't a map of panel names to \#(modes); ignored"#))
+            }
         }
-        return map.sorted { $0.key < $1.key }.compactMap { name, value in
-            (value as? String).flatMap(PanelRefreshMode.init(rawValue:)) != nil
-                ? nil : ConfigIssue(file: file, message: #""panels.refresh.\#(name)" isn't one of \#(modes); ignored"#)
+        if let every = table["every"], !(every is NSNull) {
+            if let map = every as? [String: Any] {
+                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
+                    isWholeNumber(value)
+                        ? nil : ConfigIssue(file: file, message: #""\#(prefix).every.\#(name)" isn't a number of seconds; ignored"#)
+                }
+            } else {
+                issues.append(ConfigIssue(file: file, message: #""\#(prefix).every" isn't a map of panel names to seconds; ignored"#))
+            }
         }
+        return issues
+    }
+
+    /// What `JSONDecoder` reads as an `Int`: a number that isn't a bool and has no fraction.
+    private static func isWholeNumber(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber, !isJSONBool(value) else { return false }
+        return number.doubleValue.rounded() == number.doubleValue && Swift.abs(number.doubleValue) < 9e15
     }
 
     /// `JSONSerialization` reads a bool as an `NSNumber` backed by `CFBoolean`.
@@ -400,9 +441,9 @@ public struct ConfigLoader: Sendable {
                 if isGlobal, let access = config.agent?.historyAccess, access.value == nil {
                     issues.append(ConfigIssue(file: url.path, message: Self.historyAccessInvalid))
                 }
-                // `PanelsConfig` drops a mode it doesn't know (#1418); say so where `panels` applies (a repo layer's is dropped whole).
-                if isGlobal, let refresh = (object["panels"] as? [String: Any])?["refresh"] {
-                    issues += Self.panelRefreshIssues(refresh, file: url.path)
+                // `PanelsConfig` drops an entry of the wrong type (#1418, #1429); say so where `panels` applies (a repo layer's is dropped whole).
+                if isGlobal, let panels = object["panels"] as? [String: Any] {
+                    issues += Self.panelsIssues(panels, file: url.path)
                 }
                 // `SimulatorsConfig` drops an unknown service id or a value that isn't a bool (#1322); say so.
                 if let services = (object["simulators"] as? [String: Any])?["services"] {

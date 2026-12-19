@@ -523,23 +523,28 @@ public struct SimulatorsConfig: Codable, Sendable, Equatable {
     }
 }
 
-/// `panels` (ADR 0050, #1418, global only): `refresh` maps a panel name to how its tabs refresh while hidden
-/// (`backoff`, `always`, `paused`), overriding the panel's manifest. An entry that isn't a known mode is dropped
-/// (`ConfigLoader` reports it).
+/// `panels` (ADR 0050, #1418, #1429, global only): `refresh` maps a panel name to how its tabs refresh while hidden
+/// (`backoff`, `always`, `paused`), `every` to its interval in seconds, both overriding a host or bundled panel's
+/// manifest; `projects` holds a project's own panels' overrides by project local id, apart from the host's. An entry of
+/// the wrong type is dropped (`ConfigLoader` reports it).
 public struct PanelsConfig: Codable, Sendable, Equatable {
     public var refresh: [String: PanelRefreshMode]?
+    public var every: [String: Int]?
+    public var projects: [String: PanelOverrides]?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case refresh }
+    enum CodingKeys: String, CodingKey, CaseIterable { case refresh, every, projects }
 
-    public init(refresh: [String: PanelRefreshMode]? = nil) { self.refresh = refresh }
+    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, projects: [String: PanelOverrides]? = nil) {
+        self.refresh = refresh
+        self.every = every
+        self.projects = projects
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
-        guard let entries = try? container?.decodeIfPresent([String: LenientMode].self, forKey: .refresh) else {
-            refresh = nil
-            return
-        }
-        refresh = entries.compactMapValues(\.value)
+        refresh = (try? container?.decodeIfPresent([String: LenientMode].self, forKey: .refresh))?.compactMapValues(\.value)
+        every = (try? container?.decodeIfPresent([String: LenientInt].self, forKey: .every))?.compactMapValues(\.value)
+        projects = (try? container?.decodeIfPresent([String: LenientOverrides].self, forKey: .projects))?.compactMapValues(\.value)
     }
 
     /// A map value that may not be a mode (nil then).
@@ -547,6 +552,20 @@ public struct PanelsConfig: Codable, Sendable, Equatable {
         var value: PanelRefreshMode?
 
         init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelRefreshMode.self) }
+    }
+
+    /// A map value that may not be a whole number (nil then).
+    struct LenientInt: Decodable {
+        var value: Int?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Int.self) }
+    }
+
+    /// A project's entry that may not be a table (nil then); `PanelOverrides` drops its own bad entries.
+    struct LenientOverrides: Decodable {
+        var value: PanelOverrides?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelOverrides.self) }
     }
 }
 
@@ -755,7 +774,9 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             simulators: simulators == nil && overlay.simulators == nil ? nil : SimulatorsConfig(
                 services: (simulators?.services ?? [:]).merging(overlay.simulators?.services ?? [:]) { _, new in new }),
             panels: panels == nil && overlay.panels == nil ? nil : PanelsConfig(
-                refresh: (panels?.refresh ?? [:]).merging(overlay.panels?.refresh ?? [:]) { _, new in new })
+                refresh: (panels?.refresh ?? [:]).merging(overlay.panels?.refresh ?? [:]) { _, new in new },
+                every: (panels?.every ?? [:]).merging(overlay.panels?.every ?? [:]) { _, new in new },
+                projects: (panels?.projects ?? [:]).merging(overlay.panels?.projects ?? [:]) { _, new in new })
         )
     }
 }

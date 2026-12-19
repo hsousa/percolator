@@ -325,6 +325,8 @@ extension SettingsTab {
         (.buildQueue, PaletteSettingsPane(id: "build-queue", title: String(localized: "Build queue"), symbol: "hammer", keywords: ["slots", "xcode"])),
         (.simulators, PaletteSettingsPane(
             id: "simulators", title: String(localized: "Simulators"), symbol: "iphone", keywords: ["simulator services", "memory"])),
+        (.panels, PaletteSettingsPane(
+            id: "panels", title: String(localized: "Panels"), symbol: "rectangle.3.group", keywords: ["refresh", "interval", "approve"])),
         (.sessionNaming, PaletteSettingsPane(id: "session-naming", title: String(localized: "Session naming"), symbol: "textformat", keywords: ["rename"])),
     ]
 }

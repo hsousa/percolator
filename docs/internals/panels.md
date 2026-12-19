@@ -70,9 +70,12 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `..`, not absolute; `.` = the checkout; a folder covers everything under it); `on` lists session events: `git` (the
   session's `GitSummary` changed) and `agent` (an agent's turn left `running`); unknown event names are ignored. Any
   other mistake is the manifest's error. No `refresh`: the tab reruns only on open, toolbar changes and panel edits.
-- Mode in force: the host setting `panels.refresh.<name>` (global `config.json` `panels.refresh`, `HostSettings
-  .panelRefresh`, by panel name across scopes), else the manifest's `hidden`. A change re-plans open tabs from their
-  last run.
+- Mode and interval in force (#1429): the override of the panel's scope, else the manifest's `hidden`/`every`. Host
+  and bundled panels: host settings `panels.refresh|every.<name>` (global `config.json` `panels.refresh|every`,
+  `HostSettings.panelRefresh|panelEvery`). A project's own panels: `panels.project.<local id>.refresh|every.<name>`
+  (stored at `panels.projects.<local id>`, `HostSettings.projectPanels`); a host override never applies to a project
+  panel of the same name, nor the reverse. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
+  clamped). A change re-plans open tabs from their last run.
 - Shown = some connection lists the tab in `session.visible` `panelTabIDs` (`SessionVisibility`; dropped when the
   connection ends). Clients that send none: every tab is hidden.
 - `PanelRefreshScheduler` (injected clock): after each run (any outcome; a failure keeps the tree and the timer), the
@@ -83,6 +86,20 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - A background refresh never cancels a run in flight (unlike open, state, reload): it marks the tab and one more run
   follows when that run is over. A project panel waiting for approval, a missing panel or a bad manifest has no timer
   or path watch. Closing the tab, archiving or removing its session, and daemon stop end its timer and path watch.
+
+## Settings (#1429)
+
+- `panel.catalog {projectID?}` lists one scope without running anything: no project = bundled + host panels (the
+  winner per name, `shadows` = the bundled one a host panel replaces); a project = only its root checkout's
+  `.percolator/panels` (`shadows` = the host or bundled panel it replaces), with `approval` while it waits for one.
+  `refresh` = the manifest's interval (as clamped) and hidden mode; `lastRun` = the newest run of a tab or
+  `panel.check` of that panel in that scope (stderr, ms, error), memory only, gone with the project.
+- `panel.trust {projectID}` approves from Settings like a session's: the root checkout's folder must hash to what was
+  shown; a name that isn't a project panel there is `panelNotFound`. Exactly one of `sessionID`/`projectID`.
+- Overrides are host settings (global `config.json`), never project files (`panels` is global-only; the local file is
+  agent-writable). Unset deletes the key and any table left empty; removing a project deletes
+  `panels.projects.<local id>`. Overrides of panels that no longer exist stay until removed from Settings (clients
+  list them as "Settings for missing panels").
 
 ## Actions (#1424)
 

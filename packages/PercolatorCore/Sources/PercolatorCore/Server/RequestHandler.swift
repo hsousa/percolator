@@ -326,7 +326,7 @@ public struct RequestHandler: RequestHandling {
                 guard let files else { return .failure(ProtocolError(code: .invalidRequest, message: "File previews aren't available")) }
                 let path = try await files.previewPath(params.sessionID, path: params.path, touchedByCaller: isTool)
                 return .previewTab(try await manager.openPreviewTab(path: path, region: params.region, in: params.sessionID))
-            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelRenderAnswer:
+            case .panelOpen, .panelSetState, .panelView, .panelAct, .panelTrust, .panelRefresh, .panelList, .panelCheck, .panelRenderAnswer, .panelCatalog:
                 return try await handlePanel(request, connection: connection)
             case .terminalOpen(let params):
                 return .terminal(try await manager.openTerminal(params))
@@ -898,7 +898,11 @@ public struct RequestHandler: RequestHandling {
         case .projectRename(let params):
             return .project(try await manager.renameProject(params))
         case .projectRemove(let params):
-            return .projectRemoved(try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force))
+            let removal = try await manager.removeProject(params.projectID, removeWorktrees: params.removeWorktrees, force: params.force)
+            // #1429: its panels' overrides and last runs go with it (a failed config write never undoes the removal).
+            try? await hostSettings?.removeProjectPanels(params.projectID)
+            await panels?.forget(project: params.projectID)
+            return .projectRemoved(removal)
         case .projectUpdateSetting(let params):
             return .project(try await manager.updateProjectSetting(params))
         case .projectSetDefaultAccount(let params):

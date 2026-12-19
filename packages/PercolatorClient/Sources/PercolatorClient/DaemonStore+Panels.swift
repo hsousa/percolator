@@ -63,6 +63,26 @@ extension DaemonStore {
         try await sendAccepted(.panelTrust(PanelTrustParams(sessionID: session, panel: panel, hash: hash)), session: session)
     }
 
+    /// `panel.catalog` (#1429): Settings > Panels' list of one scope, nothing run: nil = this host's bundled and host
+    /// panels, else `project`'s own (its root checkout's). Plain request; `unsupported` before 213.
+    public func panelCatalog(project: ProjectID?) async throws -> [PanelInfo] {
+        switch try await send(.panelCatalog(PanelCatalogParams(projectID: project))) {
+        case .panels(let panels): return panels
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
+    /// `panel.trust` from Settings (#1429): approves `project`'s own panel `panel` at the `hash` its catalog row showed.
+    /// `panelUntrusted`: it changed since, list again. Only ever from the person's own click or tap.
+    public func trustPanel(project: ProjectID, panel: String, hash: String) async throws {
+        switch try await send(.panelTrust(PanelTrustParams(projectID: project, panel: panel, hash: hash))) {
+        case .accepted: return
+        case .failure(let error): throw error
+        default: throw ClientError.unexpectedResponse
+        }
+    }
+
     /// `panel.refresh` (#1419): rerun the tab now (the panel menu's Refresh, the error banner's Retry). Only ever from the
     /// person's own click or tap.
     public func refreshPanel(session: SessionID, tab: PanelTabID) async throws {

@@ -78,8 +78,11 @@ extension PanelService {
         checks[id] = nil
         if case .failure(let error) = result, error is CancellationError { throw CancellationError() }
         let milliseconds = Self.milliseconds(since: started, on: clock)
+        // A check is the panel's newest run too (#1429).
+        let scope = PanelScope(definition, in: project.id)
         switch result {
         case .success(let output):
+            recordRun(definition.name, scope: scope, PanelLastRun(at: now(), milliseconds: milliseconds, stderr: output.stderr))
             var checked = PanelCheckResult(tree: output.tree, stderr: output.stderr, milliseconds: milliseconds)
             if let screenshot = params.screenshot {
                 // A missing picture never fails the check (ADR 0052): the tree stands, with why there is no picture.
@@ -90,20 +93,23 @@ extension PanelService {
             }
             return checked
         case .failure(let failure as PanelRunFailure):
-            let error = PanelRunError(message: failure.message, stderr: failure.stderr, exitCode: failure.exitCode, at: now())
+            let error = Self.runError(failure, at: now())
+            recordRun(definition.name, scope: scope, PanelLastRun(at: error.at, milliseconds: milliseconds, error: error, stderr: failure.stderr))
             return PanelCheckResult(error: error, stderr: failure.stderr, milliseconds: milliseconds)
         case .failure(let error):
-            return PanelCheckResult(error: PanelRunError(message: error.localizedDescription, at: now()), milliseconds: milliseconds)
+            let failed = PanelRunError(message: error.localizedDescription, at: now())
+            recordRun(definition.name, scope: scope, PanelLastRun(at: failed.at, milliseconds: milliseconds, error: failed))
+            return PanelCheckResult(error: failed, milliseconds: milliseconds)
         }
     }
 
     /// The clock's now, type-erased so `milliseconds(since:on:)` can subtract it.
-    private static func instant(_ clock: any Clock<Duration>) -> any Sendable {
+    static func instant(_ clock: any Clock<Duration>) -> any Sendable {
         func now<C: Clock<Duration>>(_ clock: C) -> any Sendable { clock.now }
         return now(clock)
     }
 
-    private static func milliseconds(since start: any Sendable, on clock: any Clock<Duration>) -> Int {
+    static func milliseconds(since start: any Sendable, on clock: any Clock<Duration>) -> Int {
         func elapsed<C: Clock<Duration>>(_ clock: C) -> Duration {
             guard let start = start as? C.Instant else { return .zero }
             return start.duration(to: clock.now)

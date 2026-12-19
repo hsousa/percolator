@@ -128,8 +128,8 @@ extension SimulatorsConfig: ConfigTable {
 extension PanelsConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
-        // Panel names, each value checked by `ConfigLoader` (a mode it doesn't know is reported as such).
-        case .refresh: .userKeyed
+        // Panel names (project ids for `projects`), each value checked by `ConfigLoader` (`panelsIssues`).
+        case .refresh, .every, .projects: .userKeyed
         }
     }
 }

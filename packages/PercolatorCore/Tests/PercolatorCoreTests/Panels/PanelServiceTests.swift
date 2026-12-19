@@ -16,14 +16,14 @@ import PercolatorProtocol
         let session: Session
         let data: URL
 
-        static func make() async throws -> Rig {
+        static func make(bundled: Bool = false) async throws -> Rig {
             let f = try await ManagerFixture.make()
             let session = try await f.rootSession(named: "mine")
             let data = f.temp.url.appending(path: "panel-data", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
             let watching = FakeWatching()
             let panels = PanelService(
-                store: f.store, catalog: PanelCatalog(bundled: nil, host: f.paths.panels),
+                store: f.store, catalog: PanelCatalog(bundled: bundled ? f.temp.url.appending(path: "bundled", directoryHint: .isDirectory) : nil, host: f.paths.panels),
                 runner: PanelRunner(environment: PanelFake.environment(data)), hostID: ManagerFixture.host, watching: watching)
             let handler = RequestHandler(
                 manager: f.manager, store: f.store, agents: f.agents, terminals: f.terminals, files: FileService(store: f.store, clock: ManualClock()),

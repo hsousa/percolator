@@ -61,6 +61,10 @@ extension RequestHandler {
                 return .panels([])
             }
             return .panels(try await panels.list(params.sessionID))
+        case .panelCatalog(let params):
+            // A bare handler (tests) lists nothing, like `panel.list`.
+            guard let panels else { return .panels([]) }
+            return .panels(try await panels.catalog(params.projectID))
         case .panelCheck(let params):
             guard let panels else { return .failure(ProtocolError(code: .unsupported, message: "This host's Percolator can't run panels")) }
             return .panelChecked(try await panels.check(params))

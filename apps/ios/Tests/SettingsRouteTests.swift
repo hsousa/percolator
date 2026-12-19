@@ -25,6 +25,18 @@ import Testing
             == [.host(Self.studio), .project(Self.studio, Self.site), .projectSimulatorServices(Self.studio, Self.site)])
     }
 
+    /// #1429: a host panel's page sits on the host's Panels, a project panel's on the project's.
+    @Test func panelPagesSitOnTheirPanelsList() {
+        #expect(IOSSettingsRoute.hostPanels(Self.studio).path == [.host(Self.studio), .hostPanels(Self.studio)])
+        #expect(IOSSettingsRoute.panel(Self.studio, project: nil, name: "prs").path
+            == [.host(Self.studio), .hostPanels(Self.studio), .panel(Self.studio, project: nil, name: "prs")])
+        #expect(IOSSettingsRoute.panel(Self.studio, project: Self.site, name: "prs").path == [
+            .host(Self.studio), .project(Self.studio, Self.site), .projectPanels(Self.studio, Self.site),
+            .panel(Self.studio, project: Self.site, name: "prs"),
+        ])
+        #expect(IOSSettingsRoute.kept(IOSSettingsRoute.panel(Self.studio, project: Self.site, name: "prs").path, hosts: [Self.air]).isEmpty)
+    }
+
     /// Unpaired (or gone): its pages and everything pushed above them leave the stack.
     @Test func anUnpairedHostsPagesLeaveTheStack() {
         let path = IOSSettingsRoute.project(Self.studio, Self.site).path

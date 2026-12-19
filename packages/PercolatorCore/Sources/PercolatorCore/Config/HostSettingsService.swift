@@ -126,7 +126,9 @@ actor HostSettingsService {
             xcslotSimBootCap: config.xcslot.simBootCap,
             xcslotSimBootCapAuto: ResolvedXcslot.autoSimBootCap(physicalMemory: ProcessInfo.processInfo.physicalMemory),
             simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
-            keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh
+            keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh,
+            panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
+            projectPanels: config.projectPanels.isEmpty ? nil : config.projectPanels
         )
     }
 
@@ -254,13 +256,23 @@ actor HostSettingsService {
     /// `configFileInvalid` when `config.json` can't be edited (untouched); `internalError` for I/O.
     func set(_ params: HostSettingParams) async throws(ProtocolError) {
         let references = loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global?.sessions?.autoName?.references ?? []
-        let edit = try Self.edit(for: params, existingReferences: references, providers: await providers())
+        try await apply(try Self.edit(for: params, existingReferences: references, providers: await providers()))
+    }
+
+    private func apply(_ edit: Edit) async throws(ProtocolError) {
         switch edit {
         case let .config(keyPath, value):
             let file = configFile
             do {
                 // A fresh global config is private (it can hold remote and account settings); an existing one keeps its mode.
-                try GlobalConfigWrites.run { try ConfigFileEditor.apply(file: file, keyPath: keyPath, value: value, newFileMode: 0o600) }
+                try GlobalConfigWrites.run {
+                    if value == nil, keyPath.first == "panels" {
+                        // #1429: no empty `panels` tables left behind by an unset.
+                        try ConfigFileEditor.apply(file: file, newFileMode: 0o600) { text in [(Self.prunedKeyPath(keyPath, in: text), nil)] }
+                    } else {
+                        try ConfigFileEditor.apply(file: file, keyPath: keyPath, value: value, newFileMode: 0o600)
+                    }
+                }
             } catch let error as ConfigFileEditor.EditError {
                 throw SessionManager.protocolError(error, file: file)
             } catch {
@@ -274,6 +286,27 @@ actor HostSettingsService {
             return
         }
         await refresh()
+    }
+
+    /// #1429: drops a removed project's `panels.projects.<id>` (and the tables that leaves empty); no write when it has none.
+    func removeProjectPanels(_ project: ProjectID) async throws(ProtocolError) {
+        guard loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global?.panels?.projects?[project.local] != nil else { return }
+        try await apply(.config(["panels", "projects", project.local], nil))
+    }
+
+    /// The key path an unset of `keyPath` removes so no table is left empty: the highest ancestor whose only member is on
+    /// the path (never the root). `text` unreadable → `keyPath` itself (the editor reports it).
+    static func prunedKeyPath(_ keyPath: [String], in text: String) -> [String] {
+        guard let root = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .json5Allowed) as? [String: Any] else { return keyPath }
+        var tables: [[String: Any]] = [root]
+        for key in keyPath.dropLast() {
+            guard let next = tables.last?[key] as? [String: Any] else { return keyPath }
+            tables.append(next)
+        }
+        var depth = keyPath.count
+        // `tables[d]` is the table at `keyPath[..<d]`; drop it whole while the path's key is all it holds.
+        while depth > 1, Set(tables[depth - 1].keys) == [keyPath[depth - 1]] { depth -= 1 }
+        return Array(keyPath[..<depth])
     }
 
     /// Chained in call order: each write (and the pool lookup) runs its own `xcslot`.
@@ -315,6 +348,32 @@ actor HostSettingsService {
 
     // MARK: Validation
 
+    /// A panel override (#1418, #1429) under `table`: `refresh` a mode, `every` whole seconds in `panelEveryRange`;
+    /// unset removes the key (`set` prunes the tables it leaves empty).
+    private static func panelEdit(
+        _ table: [String], _ setting: HostSettingKey.ProjectPanelSetting, panel: String, _ params: HostSettingParams
+    ) throws(ProtocolError) -> Edit {
+        guard (try? PanelTabs.validate(name: panel)) != nil else { throw invalid("\(panel) isn't a panel name") }
+        let keyPath = table + [setting.rawValue, panel]
+        switch (setting, params.value) {
+        case (_, .unset): return .config(keyPath, nil)
+        case (.refresh, .string(let text)):
+            guard let mode = PanelRefreshMode(rawValue: text) else {
+                throw invalid("\(params.key) is \(PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")) or unset")
+            }
+            return .config(keyPath, .string(mode.rawValue))
+        case (.every, .int(let seconds)):
+            guard panelEveryRange.contains(seconds) else {
+                throw invalid("\(params.key) is \(panelEveryRange.lowerBound)...\(panelEveryRange.upperBound) seconds or unset")
+            }
+            return .config(keyPath, .int(seconds))
+        default: throw invalid("\(params.key) doesn't take \(describe(params.value))")
+        }
+    }
+
+    /// `panels.every` bounds in seconds: `PanelRefreshSpec`'s clamp (10 s to a day).
+    static let panelEveryRange = 10...86_400
+
     /// Pure: the change `params` asks for, or `invalidRequest`. `existingReferences` = the global layer's, whose `label`
     /// and `resolve` stay with a pattern that is kept; `providers` = the host's, for agent default efforts and modes.
     static func edit(
@@ -337,16 +396,16 @@ actor HostSettingsService {
         }
         if let panel = HostSettingKey.panelRefresh(fromKey: key) {
             // #1418: the global `panels.refresh`; unset = the panel's manifest decides.
-            guard (try? PanelTabs.validate(name: panel)) != nil else { throw invalid("\(panel) isn't a panel name") }
-            switch params.value {
-            case .string(let text):
-                guard let mode = PanelRefreshMode(rawValue: text) else {
-                    throw invalid("\(key) is \(PanelRefreshMode.allCases.map(\.rawValue).joined(separator: ", ")) or unset")
-                }
-                return .config(["panels", "refresh", panel], .string(mode.rawValue))
-            case .unset: return .config(["panels", "refresh", panel], nil)
-            default: throw invalid("\(key) doesn't take \(describe(params.value))")
-            }
+            return try panelEdit(["panels"], .refresh, panel: panel, params)
+        }
+        if let panel = HostSettingKey.panelEvery(fromKey: key) {
+            // #1429: the global `panels.every`; unset = the panel's manifest decides.
+            return try panelEdit(["panels"], .every, panel: panel, params)
+        }
+        if let target = HostSettingKey.projectPanel(fromKey: key) {
+            // #1429: a project panel's overrides, kept apart from the host's under `panels.projects.<id>`.
+            guard !target.project.contains("."), !target.project.contains("/") else { throw invalid("\(target.project) isn't a project id") }
+            return try panelEdit(["panels", "projects", target.project], target.setting, panel: target.panel, params)
         }
         switch (key, params.value) {
         case (HostSettingKey.autoNameEnabled, .bool(let value)):

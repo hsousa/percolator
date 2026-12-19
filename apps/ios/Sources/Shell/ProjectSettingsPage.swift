@@ -30,6 +30,12 @@ struct ProjectSettingsPage: View {
                         .accessibilityIdentifier("project-settings-sim-services")
                     }
                 }
+                if host.store.supports(method: "panel.catalog") {
+                    Section {
+                        NavigationLink(value: IOSSettingsRoute.projectPanels(host.ref, project)) { Text("Panels") }
+                            .accessibilityIdentifier("project-settings-panels")
+                    }
+                }
             }
             .navigationTitle(page.title)
             .navigationBarTitleDisplayMode(.inline)

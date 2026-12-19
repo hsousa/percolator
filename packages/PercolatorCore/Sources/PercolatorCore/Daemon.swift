@@ -1048,7 +1048,7 @@ public final class Daemon: Sendable {
             // Before the first Welcome, without an event: `Snapshot.hostSettings` is never nil once serving.
             await hostSettings.seed { [store = manager.store] in await store.restoreHostSettings($0) }
             // Seeding publishes no event: the panels' refresh overrides (#1418) take it from here.
-            await panels.setOverrides(await manager.store.hostSettings?.panelRefresh ?? [:])
+            if let settings = await manager.store.hostSettings { await panels.setOverrides(settings: settings) }
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)

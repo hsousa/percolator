@@ -131,13 +131,22 @@ public struct PanelActParams: Codable, Hashable, Sendable {
 /// `panel.trust`: the person approves the project panel `panel` of the session's project at `hash`, the folder hash a
 /// `PanelView.approval` showed them; answered `.accepted`, then reruns. A hash that is no longer the folder's fails
 /// `panelUntrusted` (the folder changed after it was shown). Person only: never from a tool connection. Added in 203 (#1417).
+/// From Settings (#1429) it names the project instead (`projectID`, the panel in its root checkout); exactly one of the
+/// two is set, else `invalidRequest`. `projectID` added in 213.
 public struct PanelTrustParams: Codable, Hashable, Sendable {
-    public var sessionID: SessionID
+    public var sessionID: SessionID?
+    public var projectID: ProjectID?
     public var panel: String
     public var hash: String
 
     public init(sessionID: SessionID, panel: String, hash: String) {
         self.sessionID = sessionID
+        self.panel = panel
+        self.hash = hash
+    }
+
+    public init(projectID: ProjectID, panel: String, hash: String) {
+        self.projectID = projectID
         self.panel = panel
         self.hash = hash
     }

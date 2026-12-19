@@ -310,7 +310,11 @@ public enum ProtocolVersion {
 ///      pictureProblem`; the `panel.render` envelope (`PanelRender`, daemon -> one Mac app connection) and
 ///      `panel.render.answer` (`PanelRenderAnswerParams`, person only) -> `accepted`
 /// 212: `PanelInfo.props` (optional, lossy): a panel's declared props with their defaults, for the palette's Open... (#1428)
-    public static let current = 212
+/// 213: Settings > Panels (#1429): `panel.catalog` (`PanelCatalogParams`, person only) -> `panels`; `PanelInfo.shadows|
+///      refresh` (`PanelRefreshInfo`)`|lastRun` (`PanelLastRun`)`|approval` and `PanelTrustParams.projectID` (optional,
+///      `sessionID` now optional too); `HostSettings.panelEvery|projectPanels` (`PanelOverrides`, optional, lossy) + host
+///      setting keys `panels.every.<name>` (int|unset) and `panels.project.<id>.refresh|every.<name>`
+    public static let current = 213
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

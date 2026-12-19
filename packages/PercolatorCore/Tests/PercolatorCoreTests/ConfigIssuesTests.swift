@@ -187,7 +187,7 @@ import Testing
         push: PushConfig(relays: ["https://relay.example"], awayAfterMinutes: 5, lockCountsAsAway: false),
         uiTests: UITestsConfig(vm: false, screen: false),
         simulators: SimulatorsConfig(services: ["icloud": true]),
-        panels: PanelsConfig(refresh: ["prs": .always])
+        panels: PanelsConfig(refresh: ["prs": .always], every: ["prs": 60], projects: ["p1": PanelOverrides(refresh: ["a": .paused], every: ["a": 30])])
     )
 
     /// Nil optionals or empty collections anywhere in `value`, as paths.

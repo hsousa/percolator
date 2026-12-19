@@ -33,10 +33,22 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     /// The manifest's declared props with their defaults, what an opener asks for before `panel.open`; nil when it
     /// declares none. Added in 211 (#1428).
     public var props: [String: JSONValue]?
+    /// `panel.catalog` only: the weaker source a panel of the same name is defined in, which this one replaces (a host
+    /// panel over a bundled one, a project panel over a host or bundled one); nil when it replaces none. Added in 213 (#1429).
+    public var shadows: Source?
+    /// `panel.catalog` only: the manifest's `refresh`; nil when it declares none or doesn't parse. Added in 213 (#1429).
+    public var refresh: PanelRefreshInfo?
+    /// `panel.catalog` only: this panel's last run on the host since the daemon started (a tab's or a check's); nil when
+    /// none. Added in 213 (#1429).
+    public var lastRun: PanelLastRun?
+    /// `panel.catalog` only: what `panel.trust` approves, for a project panel that `needsApproval` and whose folder could
+    /// be read. Added in 213 (#1429).
+    public var approval: PanelApproval?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
-        needsApproval: Bool = false, props: [String: JSONValue]? = nil
+        needsApproval: Bool = false, props: [String: JSONValue]? = nil, shadows: Source? = nil, refresh: PanelRefreshInfo? = nil,
+        lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil
     ) {
         self.name = name
         self.title = title
@@ -46,9 +58,15 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.error = error
         self.needsApproval = needsApproval
         self.props = props
+        self.shadows = shadows
+        self.refresh = refresh
+        self.lastRun = lastRun
+        self.approval = approval
     }
 
-    private enum CodingKeys: String, CodingKey { case name, title, symbol, source, folder, error, needsApproval, props }
+    private enum CodingKeys: String, CodingKey {
+        case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval
+    }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
     public init(from decoder: any Decoder) throws {
@@ -61,6 +79,72 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         error = container.lossy(forKey: .error)
         needsApproval = container.lossy(forKey: .needsApproval) ?? false
         props = container.lossy(forKey: .props)
+        shadows = container.lossy(forKey: .shadows)
+        refresh = container.lossy(forKey: .refresh)
+        lastRun = container.lossy(forKey: .lastRun)
+        approval = container.lossy(forKey: .approval)
+    }
+}
+
+/// `panel.catalog`: the panels defined in one scope of the host, for Settings > Panels (#1429): without `projectID` the
+/// bundled and host ones, with it the project's own (`.percolator/panels` in its root checkout). Answered `.panels`,
+/// sorted by name, each with `shadows`, `refresh`, `lastRun` and (project) `approval`. Runs nothing. Person only: never
+/// from a tool connection. Added in 213 (#1429).
+public struct PanelCatalogParams: Codable, Hashable, Sendable {
+    public var projectID: ProjectID?
+
+    public init(projectID: ProjectID? = nil) {
+        self.projectID = projectID
+    }
+}
+
+/// A manifest's `refresh` as Settings shows it (#1429): the interval in seconds (clamped as the daemon applies it) and the
+/// hidden-tab mode it declares. Added in 213.
+public struct PanelRefreshInfo: Codable, Hashable, Sendable {
+    /// Nil: no timer.
+    public var every: Int?
+    /// Nil: a mode this peer doesn't know.
+    public var hidden: PanelRefreshMode?
+
+    public init(every: Int? = nil, hidden: PanelRefreshMode? = nil) {
+        self.every = every
+        self.hidden = hidden
+    }
+
+    private enum CodingKeys: String, CodingKey { case every, hidden }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        every = container.lossy(forKey: .every)
+        hidden = container.lossy(forKey: .hidden)
+    }
+}
+
+/// A panel's last run (#1429): a tab's or a `panel.check`'s, memory only. Added in 213.
+public struct PanelLastRun: Codable, Hashable, Sendable {
+    public var at: Date
+    /// How long the program ran; nil when it didn't (a bad manifest, an unreadable folder).
+    public var milliseconds: Int?
+    /// Why it failed; nil when it printed a good tree.
+    public var error: PanelRunError?
+    /// The tail of its standard error, on success too.
+    public var stderr: String?
+
+    public init(at: Date, milliseconds: Int? = nil, error: PanelRunError? = nil, stderr: String? = nil) {
+        self.at = at
+        self.milliseconds = milliseconds
+        self.error = error
+        self.stderr = stderr
+    }
+
+    private enum CodingKeys: String, CodingKey { case at, milliseconds, error, stderr }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        at = try container.decode(Date.self, forKey: .at)
+        milliseconds = container.lossy(forKey: .milliseconds)
+        error = container.lossy(forKey: .error)
+        stderr = container.lossy(forKey: .stderr)
     }
 }
 

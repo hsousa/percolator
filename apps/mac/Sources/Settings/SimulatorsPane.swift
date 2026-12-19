@@ -4,7 +4,11 @@ import PercolatorUI
 import SwiftUI
 
 /// A page a Settings pane pushes onto the window's detail stack.
-enum SettingsPage: Hashable { case simulatorServices }
+enum SettingsPage: Hashable {
+    case simulatorServices
+    /// A host or bundled panel's page (#1429), by name.
+    case panel(String)
+}
 
 /// Settings > Simulators for the picked host: the per-session simulator settings (`build-queue-sim-*`, writes and limits in
 /// `BuildQueuePaneModel`) and `simulator-services-link`, pushing the host's service defaults (`SimulatorServicesPage`).
@@ -35,6 +39,9 @@ struct SimulatorsPane: View {
             case .simulatorServices:
                 SimulatorServicesPage(host: host).environment(\.hostPaneReadOnly, readOnly)
                     .toolbar { SettingsNavigationToolbar(history: history) }
+            case .panel:
+                // Pushed by `PanelsPane` only.
+                EmptyView()
             }
         }
         .onChange(of: model.simIdleMinutes) { _, minutes in idleEdit.hostChanged(minutes, writing: editor.isWriting) }

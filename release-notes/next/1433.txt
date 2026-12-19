@@ -1,0 +1,2 @@
+NEW: My issues, a bundled panel listing the GitHub issues assigned to you, created by you or mentioning you, or the session's own repository's, with label colours; start a session on one, open it, ask the agent about it or insert a reference. Needs the GitHub CLI (gh). (#1433)
+NEW: Panels can be written in JavaScript with nothing to install: set run to ["percolator-panels", "panel.js"] and define render(input). Bundled panels are JavaScript too, so a copy of one is its full source. (#1433)

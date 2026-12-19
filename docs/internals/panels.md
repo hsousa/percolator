@@ -25,7 +25,32 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 
 ## Runner (#1417)
 
-- Discovery (`PanelCatalog`): bundled (none ship yet, #1432) < `<home>/panels` < `<checkout>/.percolator/panels`; a later
+- Bundled (#1433, ADR 0053, `BundledPanels`): folders in `packages/PercolatorCore/BundledPanels`, copied by
+  `embed-daemon.sh` into `Contents/Resources/bundled-panels` (found from the daemon's `Contents/Helpers`; debug builds
+  fall back to the source tree). At start the daemon mirrors each panel's regular files into
+  `<home>/bundled-panels/<name>/` (bytes that differ only, ≤ 32 files of ≤ 1 MiB) and removes every other entry; no
+  shipped folder = no bundled root and the home folder removed; a panel that can't be mirrored is
+  logged and left out alone. Not watched: only a restart changes them.
+- Script runner (`percolator-panels`, `PercolatorPanelsKit`): `run[0] == "percolator-panels"` resolves to the runner beside
+  the daemon in `PanelRunner.command`, looked up at each such run (missing = a run failure), for any panel. Commands are
+  `posix_spawn`ed into the runner's process group (never Foundation `Process`, which makes each its own group), so the
+  daemon's group kill ends them. Argument 1 is the script, inside
+  `PERCOLATOR_PANEL_DIR` (absolute or `..` out = exit 64). A fresh JavaScriptCore context per run; `render(input)` (also `const`/arrow, may be `async`
+  if it settles synchronously) returns the tree, printed with a trailing newline. Host API: `percolator.run(argv,
+  {stdin})`, `percolator.runAll([argv…])` (parallel, ordered; bare names through `/usr/bin/env`; status 127 not found, 126 couldn't
+  start, 128 + n signal n; stdin writes never raise SIGPIPE),
+  `percolator.cache.read/write` (plain names ≤ 64 chars in `PERCOLATOR_PANEL_CACHE`; none = null/false), `console.*` to
+  stderr. Exit 1 = the script threw or returned no object (message, `file:line`, stack on stderr); 64 usage; 66 unreadable.
+- My issues (`my-issues.js`): `gh` exit 127 = install empty state, exit 4 or "gh auth login" = sign-in empty state
+  (`terminal.run gh auth login`), else an error with Retry (last stderr line, ≤ 300 chars); This Repo only for a
+  github.com `origin`. A lazy detail is the whole tree again plus that row's `detail`, reusing the query's last list
+  (`lists.json`, newest 8, no new search: GitHub allows ~30 a minute); a toolbar change reuses a list under 5 minutes
+  old, and a filter-only change (same list as the last run, `last-list`) any list. The text filter is local, never sent
+  to `gh`. Details stay in `details.json` (newest 50, shared
+  by every tab) while the issue's `updatedAt` is unchanged (loaded ones only, stored without
+  `actions`, which each run rebuilds from its own props); a list that fails to refetch is dropped; a tree inlines at most 256 KiB of them besides the asked
+  one, the rest stay lazy.
+- Discovery (`PanelCatalog`): bundled < `<home>/panels` < `<checkout>/.percolator/panels`; a later
   source wins by folder name. Host and bundled panels exist in every session, a project panel only in sessions whose
   checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with
   `O_NOFOLLOW`, at most 64 KB. `panel.open` of a name not in scope fails `panelNotFound`.

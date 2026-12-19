@@ -1508,7 +1508,7 @@ step verify "Verifying the signature"
 browser_host="$app/Contents/Helpers/Percolator Browser Host.app"
 browser_helpers="$browser_host/Contents/Frameworks"
 helper_app() { echo "$browser_helpers/Percolator Browser Host Helper$1.app"; }
-helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app" "$browser_host" "$browser_helpers/Chromium Embedded Framework.framework")
+helpers=("$app/Contents/Helpers/percolatord" "$app/Contents/Helpers/percolator-pty-helper" "$app/Contents/Helpers/percolator-mcp" "$app/Contents/Helpers/percolator-sim-worker" "$app/Contents/Helpers/percolator-panels" "$app/Contents/Helpers/xcslot" "$app/Contents/Helpers/Percolator Menu.app" "$browser_host" "$browser_helpers/Chromium Embedded Framework.framework")
 for suffix in "" " (GPU)" " (Plugin)" " (Renderer)"; do helpers+=("$(helper_app "$suffix")"); done
 if [[ -d "$browser_helpers" ]]; then
   while IFS= read -r -d '' found; do
@@ -1532,6 +1532,8 @@ required_entitlements() { # required_entitlements <helper>: "+key"/"-key" words
   esac
 }
 "$CODESIGN" --verify --deep --strict --verbose=2 "$app" || die "codesign --verify failed for Percolator.app"
+# The bundled panels (#1433): files the script runner runs; without them the app ships none.
+[[ -f "$app/Contents/Resources/bundled-panels/my-issues/panel.json" ]] || die "the bundled panels are missing from the app"
 for helper in "${helpers[@]}"; do
   name=$(basename "$helper")
   [[ -e "$helper" ]] || die "$name is missing from the app"

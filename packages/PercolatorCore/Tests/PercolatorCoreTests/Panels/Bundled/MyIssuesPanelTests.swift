@@ -1,0 +1,442 @@
+import Foundation
+import PercolatorPanelsKit
+import PercolatorProtocol
+import Testing
+@testable import PercolatorCore
+
+/// The bundled My issues panel (#1433), `BundledPanels/my-issues/my-issues.js` on the script runner: what it asks `gh` for, the tree it prints for each scope and filter, its actions and
+/// its states when `gh` is missing, signed out or failing.
+@Suite(.timeLimit(.minutes(1))) struct MyIssuesPanelTests {
+    static let searchJSON = """
+    [{"author":{"login":"sam"},"commentsCount":3,"labels":[{"color":"d73a4a","name":"bug"},{"color":"0e8a16","name":"mac"}],
+      "number":42,"repository":{"name":"app","nameWithOwner":"me/app"},"state":"open","title":"Login fails on iPad",
+      "updatedAt":"2026-12-18T09:30:00Z","url":"https://github.com/me/app/issues/42"},
+     {"author":{"login":"kim"},"commentsCount":0,"labels":[],"number":7,"repository":{"name":"tool","nameWithOwner":"me/tool"},
+      "state":"closed","title":"Crash on start","updatedAt":"2026-12-17T08:00:00Z","url":"https://github.com/me/tool/issues/7"}]
+    """
+    static let listJSON = """
+    [{"author":{"login":"sam","name":"Sam"},"labels":[{"color":"1D76DB","name":"ios"}],"number":9,"state":"OPEN",
+      "title":"Sync stalls","updatedAt":"2026-12-16T10:00:00Z","url":"https://github.com/me/app/issues/9"}]
+    """
+    static let labelsJSON = #"[{"color":"1d76db","name":"ios"},{"color":"f143ab","name":"accessibility"}]"#
+    static let viewJSON = """
+    {"assignees":[{"login":"me"}],"author":{"login":"sam"},"body":"Tapping Sign In does nothing.","createdAt":"2026-12-01T09:00:00Z",
+     "labels":[{"color":"d73a4a","name":"bug"}],"milestone":{"title":"26.7"},"number":42,"state":"OPEN","title":"Login fails on iPad",
+     "updatedAt":"2026-12-18T09:30:00Z","url":"https://github.com/me/app/issues/42"}
+    """
+    static let repo = "git@github.com:me/app.git"
+
+    static let script = BundledPanels.sourceTree.appending(path: "my-issues/my-issues.js")
+    static let viewFields = "assignees,author,body,createdAt,labels,milestone,number,state,title,updatedAt,url"
+
+    /// Runs the script; a run that fails or prints no JSON fails the test.
+    private func render(_ input: Data, _ gh: FakeCommands, cache: URL? = nil) throws -> JSONValue {
+        let source = try String(contentsOf: Self.script, encoding: .utf8)
+        let outcome = PanelScript.run(source: source, name: Self.script.path, stdin: input, cache: cache, commands: gh)
+        #expect(outcome.status == 0, "\(String(decoding: outcome.error, as: UTF8.self))")
+        return try JSONDecoder().decode(JSONValue.self, from: outcome.output)
+    }
+
+    // MARK: - Scopes
+
+    @Test(arguments: [("assigned", "--assignee"), ("created", "--author"), ("mentioned", "--mentions")])
+    func eachHostScopeSearchesAllOfGitHub(scope: String, flag: String) async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let tree = try render(PrintedTree.input(state: ["scope": .string(scope)]), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        let call = try #require(gh.calls.first)
+        #expect(call.starts(with: ["search", "issues", flag, "@me", "--state", "open"]))
+        #expect(call.contains("--json") && !call.contains("-R"))
+        // Grouped by repository, newest first as gh sorted them.
+        let sections = tree["body"]?["sections"]?.arrayValue ?? []
+        #expect(sections.compactMap { $0["title"]?.stringValue } == ["me/app", "me/tool"])
+    }
+
+    @Test func aRowCarriesTheIssueAndItsLabelColours() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let tree = try render(PrintedTree.input(), gh)
+        let row = try #require(PrintedTree.rows(tree).first)
+        #expect(row["id"] == .string("me/app#42"))
+        #expect(row["title"] == .string("Login fails on iPad"))
+        #expect(row["subtitle"]?.stringValue?.contains("#42") == true && row["subtitle"]?.stringValue?.contains("sam") == true)
+        #expect(row["badges"]?.arrayValue?.compactMap { $0["tint"]?.stringValue } == ["#D73A4A", "#0E8A16"])
+        #expect(row["badges"]?.arrayValue?.compactMap { $0["text"]?.stringValue } == ["bug", "mac"])
+        #expect(row["lazyDetail"] == .bool(true))
+        let accessories = row["accessories"]?.arrayValue ?? []
+        #expect(accessories.contains { $0["kind"] == .string("date") && $0["value"] == .string("2026-12-18T09:30:00Z") })
+        #expect(accessories.contains { $0["kind"] == .string("count") && $0["value"] == .number(3) })
+        // A closed issue reads differently from an open one.
+        let closed = try #require(PrintedTree.rows(tree).last)
+        #expect(closed["icon"] != row["icon"])
+        // The tab's badge counts the open issues shown.
+        #expect(tree["badge"]?["text"] == .string("2"))
+    }
+
+    @Test func aFullPageBadgesAsMoreAndOtherStatesHaveNoBadge() async throws {
+        let many = (1...100).map { n in
+            #"{"number":\#(n),"title":"I\#(n)","url":"https://github.com/me/app/issues/\#(n)","repository":{"nameWithOwner":"me/app"},"state":"open"}"#
+        }
+        let full = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json("[\(many.joined(separator: ","))]"))]))
+        #expect(full["badge"]?["text"] == .string("100+"))
+        let closed = try render(PrintedTree.input(state: ["state": .string("closed")]), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]))
+        #expect(closed["badge"] == nil)
+    }
+
+    @Test func thisRepoListsTheSessionsRepositoryWithItsLabels() async throws {
+        let gh = FakeCommands([
+            (["issue", "list"], .json(Self.listJSON)),
+            (["label", "list"], .json(Self.labelsJSON)),
+        ])
+        let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        let list = try #require(gh.calls.first { $0.starts(with: ["issue", "list"]) })
+        #expect(list.starts(with: ["issue", "list", "-R", "github.com/me/app", "--state", "open"]))
+        #expect(gh.calls.contains { $0.starts(with: ["label", "list", "-R", "github.com/me/app"]) })
+        let scope = try #require(PrintedTree.toolbar(tree, "scope"))
+        #expect(scope["value"] == .string("repo"))
+        #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned", "repo"])
+        let labels = try #require(PrintedTree.toolbar(tree, "label"))
+        #expect(labels["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["", "accessibility", "ios"])
+        #expect(PrintedTree.rows(tree).first?["id"] == .string("me/app#9"))
+        #expect(PrintedTree.rows(tree).first?["badges"]?.arrayValue?.first?["tint"] == .string("#1D76DB"))
+    }
+
+    @Test func withoutAGitHubRepositoryThereIsNoRepoScopeAndAStoredOneFallsBack() async throws {
+        for repo in [nil, "/Users/me/bare.git", "not a remote", "git@gitlab.com:group/app.git", "github-work:me/app"] as [String?] {
+            let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+            let tree = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: repo), gh)
+            let scope = try #require(PrintedTree.toolbar(tree, "scope"))
+            #expect(scope["value"] == .string("assigned"))
+            #expect(scope["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["assigned", "created", "mentioned"])
+            #expect(gh.calls.first?.starts(with: ["search", "issues", "--assignee", "@me"]) == true)
+        }
+    }
+
+    // MARK: - Filters
+
+    @Test func stateAndLabelReachGhButTheFilterNeverDoes() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json("[]"))])
+        _ = try render(PrintedTree.input(state: [
+            "state": .string("closed"), "label": .string("bug"), "query": .string("--web crash"),
+        ]), gh)
+        let call = try #require(gh.calls.first)
+        #expect(call.starts(with: ["search", "issues", "--assignee", "@me", "--state", "closed"]))
+        let label = try #require(call.firstIndex(of: "--label"))
+        #expect(call[label + 1] == "bug")
+        #expect(!call.contains("--web crash") && !call.contains("--"))
+
+        let all = FakeCommands([(["issue", "list"], .json("[]")), (["label", "list"], .json("[]"))])
+        _ = try render(PrintedTree.input(state: ["scope": .string("repo"), "state": .string("all"), "query": .string("sync")], repo: Self.repo), all)
+        let list = try #require(all.calls.first { $0.starts(with: ["issue", "list"]) })
+        #expect(list.starts(with: ["issue", "list", "-R", "github.com/me/app", "--state", "all"]))
+        #expect(!list.contains("--search") && !list.contains("sync"))
+        // Searching all states never passes --state to `gh search`, which has no "all".
+        let host = FakeCommands([(["search", "issues"], .json("[]"))])
+        _ = try render(PrintedTree.input(state: ["state": .string("all")]), host)
+        #expect(host.calls.first?.contains("--state") == false)
+    }
+
+    @Test func theFilterMatchesPartsOfWordsAcrossTitleNumberLabelsAndAuthorWithoutFetching() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        let state: JSONValue = .object(["kind": .string("state")])
+        for (text, ids) in [("log", ["me/app#42"]), ("LOGIN ipad", ["me/app#42"]), ("#7", ["me/tool#7"]), ("kim", ["me/tool#7"]),
+                            ("bu", ["me/app#42"]), ("tool cra", ["me/tool#7"]), ("nothing", [])] {
+            let gh = FakeCommands(fallback: .failed("rate limited"))
+            let tree = try render(PrintedTree.input(event: state, state: ["query": .string(text)]), gh, cache: temp.url)
+            #expect(gh.calls.isEmpty, "\(text) fetched")
+            #expect(PrintedTree.rows(tree).compactMap { $0["id"]?.stringValue } == ids, "\(text)")
+            // The badge keeps counting what was fetched.
+            #expect(tree["badge"]?["text"] == .string("2"))
+        }
+    }
+
+    @Test func aToolbarChangeFetchesWhenTheListIsMissingOrOld() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let state: JSONValue = .object(["kind": .string("state")])
+        // Another scope's list was never fetched.
+        let created = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        _ = try render(PrintedTree.input(event: state, state: ["scope": .string("created")]), created, cache: temp.url)
+        #expect(created.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
+        // A list older than five minutes is fetched again.
+        let file = temp.url.appending(path: "lists.json")
+        let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: #""at":"#, with: #""at":1,"was":"#)
+        try Data(old.utf8).write(to: file)
+        // Typing in the filter never fetches, however old the list.
+        let typing = FakeCommands(fallback: .failed("rate limited"))
+        let filtered = try render(PrintedTree.input(event: state, state: ["scope": .string("created"), "query": .string("cra")]), typing, cache: temp.url)
+        #expect(typing.calls.isEmpty)
+        #expect(PrintedTree.rows(filtered).compactMap { $0["id"]?.stringValue } == ["me/tool#7"])
+        // Switching to another list and back to the old one fetches it again.
+        _ = try render(PrintedTree.input(event: state), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        let again = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        _ = try render(PrintedTree.input(event: state, state: ["scope": .string("created")]), again, cache: temp.url)
+        #expect(again.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
+        // A refresh always fetches.
+        let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        _ = try render(PrintedTree.input(event: .object(["kind": .string("refresh")]), state: ["scope": .string("created")]), refresh, cache: temp.url)
+        #expect(!refresh.calls.isEmpty)
+    }
+
+    @Test func unknownStateValuesFallBackToDefaults() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json("[]"))])
+        let tree = try render(PrintedTree.input(state: ["scope": .string("everything"), "state": .number(3), "label": .bool(true)]), gh)
+        #expect(gh.calls.first?.starts(with: ["search", "issues", "--assignee", "@me", "--state", "open"]) == true)
+        #expect(gh.calls.first?.contains("--label") == false)
+        #expect(PrintedTree.toolbar(tree, "state")?["value"] == .string("open"))
+    }
+
+    @Test func theLabelPickerOutsideARepoOffersTheShownLabelsAndKeepsTheChosenOne() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let tree = try render(PrintedTree.input(state: ["label": .string("perf")]), gh)
+        let options = PrintedTree.toolbar(tree, "label")?["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue }
+        #expect(options == ["", "bug", "mac", "perf"])
+        #expect(PrintedTree.toolbar(tree, "label")?["value"] == .string("perf"))
+        #expect(!gh.calls.contains { $0.starts(with: ["label", "list"]) })
+    }
+
+    // MARK: - Actions
+
+    @Test func eachRowOffersOpenStartAskAndInsert() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let tree = try render(PrintedTree.input(), gh)
+        let row = try #require(PrintedTree.rows(tree).first)
+        #expect(row["actions"]?.arrayValue?.first?["action"]?["verb"] == .string("open.url"))
+        #expect(PrintedTree.action(row, verb: "open.url")?["url"] == .string("https://github.com/me/app/issues/42"))
+        let start = try #require(PrintedTree.action(row, verb: "session.create"))
+        #expect(start["remote"] == .string("https://github.com/me/app"))
+        #expect(start["prompt"] == .string("Work on me/app#42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
+        #expect(start["autoName"] == .bool(true))
+        #expect(PrintedTree.action(row, verb: "agent.prompt")?["text"]?.stringValue?.contains("https://github.com/me/app/issues/42") == true)
+        #expect(PrintedTree.action(row, verb: "composer.insert")?["text"] == .string("me/app#42 https://github.com/me/app/issues/42"))
+    }
+
+    @Test func thePromptPropsFillTheirPlaceholders() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let tree = try render(PrintedTree.input(props: [
+            "prompt": .string("/ptr:issue {n}"), "askPrompt": .string("Explain {repo}#{n} ({title}) at {url}; {unknown} stays"),
+        ]), gh)
+        let row = try #require(PrintedTree.rows(tree).first)
+        #expect(PrintedTree.action(row, verb: "session.create")?["prompt"] == .string("/ptr:issue 42"))
+        #expect(PrintedTree.action(row, verb: "agent.prompt")?["text"]
+            == .string("Explain me/app#42 (Login fails on iPad) at https://github.com/me/app/issues/42; {unknown} stays"))
+    }
+
+    // MARK: - States
+
+    @Test func missingGhShowsHowToInstallIt() async throws {
+        let tree = try render(PrintedTree.input(), FakeCommands(fallback: .missing))
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(tree["body"]?["kind"] == .string("empty"))
+        #expect(tree["body"]?["action"]?["action"]?["verb"] == .string("open.url"))
+        #expect(tree["body"]?["action"]?["action"]?["url"]?.stringValue?.hasPrefix("https://cli.github.com") == true)
+    }
+
+    @Test func signedOutGhOffersToSignIn() async throws {
+        let tree = try render(PrintedTree.input(), FakeCommands(fallback: .signedOut))
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(tree["body"]?["kind"] == .string("empty"))
+        let action = try #require(tree["body"]?["action"]?["action"])
+        #expect(action["verb"] == .string("terminal.run") && action["command"] == .string("gh auth login"))
+    }
+
+    @Test func aFailingOrGarbledGhIsAnErrorWithRetry() async throws {
+        for result in [GhAnswer.failed("HTTP 502: Bad Gateway"), .json("<html>"), .json(#"{"not":"a list"}"#)] {
+            let tree = try render(PrintedTree.input(), FakeCommands(fallback: result))
+            #expect(try PrintedTree.problems(tree).isEmpty)
+            #expect(tree["body"]?["kind"] == .string("error"))
+            #expect(tree["body"]?["retry"] == .bool(true))
+        }
+        let failed = try render(PrintedTree.input(), FakeCommands(fallback: .failed("HTTP 502: Bad Gateway")))
+        #expect(failed["body"]?["message"]?.stringValue?.contains("HTTP 502") == true)
+        // The toolbar stays, so another scope can be picked.
+        #expect(PrintedTree.toolbar(failed, "scope") != nil)
+    }
+
+    @Test func ghFailuresReadAsSignInOrTheirLastLine() throws {
+        let hint = FakeCommands(fallback: .failed("To get started with GitHub CLI, please run:  gh auth login"))
+        #expect(try render(PrintedTree.input(), hint)["body"]?["title"] == .string("Sign In to GitHub"))
+        let lines = try render(PrintedTree.input(), FakeCommands(fallback: .failed("warning: slow\nHTTP 502\n")))
+        #expect(lines["body"]?["message"] == .string("HTTP 502"))
+        let silent = try render(PrintedTree.input(), FakeCommands(fallback: .failed("")))
+        #expect(silent["body"]?["message"] == .string("gh exited with status 1"))
+        let long = try render(PrintedTree.input(), FakeCommands(fallback: .failed(String(repeating: "x", count: 5000))))
+        #expect(long["body"]?["message"]?.stringValue?.count == 300)
+    }
+
+        @Test func noIssuesIsAnEmptyListWithTheToolbar() async throws {
+        let tree = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json("[]"))]))
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(tree["body"]?["kind"] == .string("empty"))
+        #expect(tree["badge"] == nil)
+        #expect(PrintedTree.toolbar(tree, "query") != nil)
+    }
+
+    @Test func badStdinStillPrintsTheDefaultView() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json("[]"))])
+        let tree = try render(Data("garbage".utf8), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(gh.calls.first?.starts(with: ["search", "issues", "--assignee", "@me"]) == true)
+    }
+
+    // MARK: - Detail
+
+    @Test func aDetailEventFillsThatRowsDetail() async throws {
+        let gh = FakeCommands([
+            (["search", "issues"], .json(Self.searchJSON)),
+            (["issue", "view"], .json(Self.viewJSON)),
+        ])
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let tree = try render(PrintedTree.input(event: event), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(gh.calls.contains(["issue", "view", "42", "-R", "github.com/me/app", "--json", Self.viewFields]))
+        let row = try #require(PrintedTree.rows(tree).first { $0["id"] == .string("me/app#42") })
+        let detail = try #require(row["detail"])
+        #expect(detail["kind"] == .string("detail"))
+        #expect(detail["text"] == .string("Tapping Sign In does nothing."))
+        let labels = detail["fields"]?.arrayValue?.compactMap { $0["label"]?.stringValue } ?? []
+        #expect(labels.contains("Assignees") && labels.contains("Milestone"))
+        #expect(detail["actions"]?.arrayValue?.isEmpty == false)
+        // Only the asked row got one.
+        #expect(PrintedTree.rows(tree).filter { $0["detail"] != nil }.count == 1)
+    }
+
+    @Test func aDetailOfAnUnknownOrHostileRowFetchesNothing() async throws {
+        for row in ["me/app#abc", "../x#1", "me/app", "me/app#1 --web"] {
+            let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+            let event: JSONValue = .object(["kind": .string("detail"), "row": .string(row)])
+            let tree = try render(PrintedTree.input(event: event), gh)
+            #expect(!gh.calls.contains { $0.starts(with: ["issue", "view"]) })
+            #expect(try PrintedTree.problems(tree).isEmpty)
+        }
+    }
+
+    @Test func aFailedDetailIsAnErrorDetailOnTheRow() async throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .failed("not found"))])
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let tree = try render(PrintedTree.input(event: event), gh)
+        let row = try #require(PrintedTree.rows(tree).first { $0["id"] == .string("me/app#42") })
+        #expect(row["detail"]?["kind"] == .string("error"))
+    }
+
+    @Test func aFetchedDetailSurvivesARefreshUntilTheIssueChanges() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let gh = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        _ = try render(PrintedTree.input(event: event), gh, cache: temp.url)
+
+        let refresh = FakeCommands([(["search", "issues"], .json(Self.searchJSON))])
+        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), refresh, cache: temp.url)
+        #expect(PrintedTree.rows(again).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
+        #expect(!refresh.calls.contains { $0.starts(with: ["issue", "view"]) })
+
+        let updated = Self.searchJSON.replacingOccurrences(of: "2026-12-18T09:30:00Z", with: "2026-12-19T09:30:00Z")
+        let changed = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(updated))]), cache: temp.url)
+        #expect(PrintedTree.rows(changed).first?["detail"] == nil)
+        #expect(PrintedTree.rows(changed).first?["lazyDetail"] == .bool(true))
+    }
+
+    @Test func selectingARowReusesTheListedIssuesInsteadOfSearchingAgain() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        let gh = FakeCommands([(["issue", "view"], .json(Self.viewJSON))], fallback: .failed("API rate limit exceeded"))
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let tree = try render(PrintedTree.input(event: event), gh, cache: temp.url)
+        #expect(gh.calls.map { Array($0.prefix(2)) } == [["issue", "view"]])
+        #expect(PrintedTree.rows(tree).count == 2)
+        #expect(PrintedTree.rows(tree).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
+        // Another query's list is never reused for it.
+        let other = FakeCommands([(["search", "issues"], .json("[]"))])
+        _ = try render(PrintedTree.input(event: event, state: ["scope": .string("created")]), other, cache: temp.url)
+        #expect(other.calls.contains { $0.starts(with: ["search", "issues", "--author"]) })
+    }
+
+    @Test func tabsSharingTheCacheKeepEachOthersDetails() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let views = FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))])
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        _ = try render(PrintedTree.input(event: event), views, cache: temp.url)
+        // Another tab, another scope: none of those rows.
+        _ = try render(PrintedTree.input(state: ["scope": .string("repo")], repo: Self.repo),
+                         FakeCommands([(["issue", "list"], .json("[]")), (["label", "list"], .json("[]"))]), cache: temp.url)
+        let again = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])),
+                                 FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        #expect(PrintedTree.rows(again).first?["detail"]?["text"] == .string("Tapping Sign In does nothing."))
+    }
+
+    @Test func cachedDetailsNeverPushATreePastTheOutputCap() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let issues = (1...60).map { n in
+            #"{"number":\#(n),"title":"I\#(n)","url":"https://github.com/me/app/issues/\#(n)","repository":{"nameWithOwner":"me/app"},"state":"open","updatedAt":"2026-12-18T09:30:00Z"}"#
+        }
+        let list = "[\(issues.joined(separator: ","))]"
+        let body = String(repeating: "log line ", count: 4000)
+        let view = #"{"number":1,"title":"I","state":"OPEN","body":"\#(body)","updatedAt":"2026-12-18T09:30:00Z"}"#
+        for n in 1...60 {
+            let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#\(n)")])
+            _ = try render(PrintedTree.input(event: event), FakeCommands([(["search", "issues"], .json(list)), (["issue", "view"], .json(view))]), cache: temp.url)
+        }
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#60")])
+        let tree = try render(PrintedTree.input(event: event), FakeCommands([(["search", "issues"], .json(list)), (["issue", "view"], .json(view))]), cache: temp.url)
+        #expect(try JSONEncoder().encode(tree).count < 1_048_576 / 2)
+        let rows = PrintedTree.rows(tree)
+        // The asked row always gets its detail; the others that don't fit ask again.
+        #expect(rows.first { $0["id"] == .string("me/app#60") }?["detail"] != nil)
+        #expect(rows.contains { $0["lazyDetail"] == .bool(true) })
+        #expect(rows.contains { $0["detail"] != nil && $0["id"] != .string("me/app#60") })
+    }
+
+    @Test func aCachedDetailCarriesTheShowingTabsPromptsNeverTheFetchingTabs() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let custom: [String: JSONValue] = ["prompt": .string("Fix {repo}#{n}"), "askPrompt": .string("Explain {n}")]
+        _ = try render(PrintedTree.input(event: event, props: custom),
+                       FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json(Self.viewJSON))]), cache: temp.url)
+        let other = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])),
+                               FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        let detail = try #require(PrintedTree.rows(other).first?["detail"])
+        #expect(detail["text"] == .string("Tapping Sign In does nothing."))
+        #expect(PrintedTree.action(detail, verb: "session.create")?["prompt"]
+            == .string("Work on me/app#42: Login fails on iPad\nhttps://github.com/me/app/issues/42"))
+        #expect(PrintedTree.action(detail, verb: "agent.prompt")?["text"]?.stringValue?.hasPrefix("Look at GitHub issue") == true)
+    }
+
+    @Test func aDetailThatFailedToLoadAsksAgainNextTime() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let garbled = try render(PrintedTree.input(event: event),
+                                 FakeCommands([(["search", "issues"], .json(Self.searchJSON)), (["issue", "view"], .json("[1]"))]), cache: temp.url)
+        #expect(PrintedTree.rows(garbled).first?["detail"]?["kind"] == .string("error"))
+        let again = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        #expect(PrintedTree.rows(again).first?["detail"] == nil)
+        #expect(PrintedTree.rows(again).first?["lazyDetail"] == .bool(true))
+    }
+
+    @Test func aListThatFailedToRefreshIsNeverReusedBySelection() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        _ = try render(PrintedTree.input(event: .object(["kind": .string("refresh")])), FakeCommands(fallback: .signedOut), cache: temp.url)
+        let gh = FakeCommands([(["issue", "view"], .json(Self.viewJSON))], fallback: .signedOut)
+        let event: JSONValue = .object(["kind": .string("detail"), "row": .string("me/app#42")])
+        let tree = try render(PrintedTree.input(event: event), gh, cache: temp.url)
+        #expect(gh.calls.contains { $0.starts(with: ["search", "issues"]) })
+        #expect(tree["body"]?["title"] == .string("Sign In to GitHub"))
+    }
+
+    @Test func aCorruptDetailCacheIsIgnored() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        try Data("{broken".utf8).write(to: temp.url.appending(path: "details.json"))
+        let tree = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.searchJSON))]), cache: temp.url)
+        #expect(PrintedTree.rows(tree).count == 2)
+    }
+}

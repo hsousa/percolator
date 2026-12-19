@@ -73,12 +73,20 @@ struct PanelRunner: Sendable {
     /// Where each panel gets a folder of its own to write (`PERCOLATOR_PANEL_CACHE`), so it never writes into its own
     /// folder (any change there reruns it, and changes a project panel's hash). Nil: none (tests).
     let cacheRoot: URL?
+    /// Finds the JavaScript panel runner (`percolator-panels`, ADR 0053) a `run[0]` of `scriptRunnerName` means, at
+    /// each such run (one stat), so a runner built after the daemon started is used. Nil: not there.
+    let scriptRunner: (@Sendable () -> URL?)?
+
+    /// The name `run[0]` uses for the script runner (`["percolator-panels", "panel.js"]`): never looked up on `PATH`.
+    static let scriptRunnerName = "percolator-panels"
 
     init(
-        processes: ProcessRunner = ProcessRunner(), cacheRoot: URL? = nil, environment: @escaping @Sendable () async -> [String: String]
+        processes: ProcessRunner = ProcessRunner(), cacheRoot: URL? = nil, scriptRunner: (@Sendable () -> URL?)? = nil,
+        environment: @escaping @Sendable () async -> [String: String]
     ) {
         self.processes = processes
         self.cacheRoot = cacheRoot
+        self.scriptRunner = scriptRunner
         self.environment = environment
     }
 
@@ -97,7 +105,8 @@ struct PanelRunner: Sendable {
         input["state"] = .object(state ?? [:])
         input["props"] = .object((manifest.props ?? [:]).merging(props ?? [:]) { _, own in own })
         let stdin = try JSONEncoder().encode(JSONValue.object(input))
-        let (executable, arguments) = try Self.command(manifest.run, folder: panel.folder)
+        let runner = if let scriptRunner, manifest.run.first == Self.scriptRunnerName { await BlockingIO.runToCompletion(scriptRunner) } else { URL?.none }
+        let (executable, arguments) = try Self.command(manifest.run, folder: panel.folder, scriptRunner: runner)
         var environment = await environment().merging(context.environment(panel: panel)) { _, panel in panel }
         if let cache = cache(for: panel, project: context.project) {
             let made = await BlockingIO.runToCompletion {
@@ -145,11 +154,15 @@ struct PanelRunner: Sendable {
         return tree
     }
 
-    /// `run[0]`: a bare name goes through `/usr/bin/env` (its `PATH` lookup); an absolute path runs as is; any other path
-    /// is inside the panel's folder, never outside it (`../x` would run code a project panel's approval didn't cover).
-    /// The other arguments are passed as written.
-    static func command(_ run: [String], folder: URL) throws(PanelRunFailure) -> (URL, [String]) {
+    /// `run[0]`: `percolator-panels` is the bundled script runner; another bare name goes through `/usr/bin/env` (its
+    /// `PATH` lookup); an absolute path runs as is; any other path is inside the panel's folder, never outside it (`../x`
+    /// would run code a project panel's approval didn't cover). The other arguments are passed as written.
+    static func command(_ run: [String], folder: URL, scriptRunner: URL? = nil) throws(PanelRunFailure) -> (URL, [String]) {
         let program = run[0]
+        if program == scriptRunnerName {
+            guard let scriptRunner else { throw PanelRunFailure(message: "The JavaScript panel runner (percolator-panels) isn't beside the daemon") }
+            return (scriptRunner, Array(run.dropFirst()))
+        }
         guard program.contains("/") else { return (URL(fileURLWithPath: "/usr/bin/env"), run) }
         if program.hasPrefix("/") { return (URL(fileURLWithPath: program), Array(run.dropFirst())) }
         // Lexical, never through the file system (`standardizedFileURL` treats a missing path differently).

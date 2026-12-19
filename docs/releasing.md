@@ -269,7 +269,7 @@ cache. The host makes the app ~330 MB bigger; notarization covers its nested hel
 
 After the export's checks, `scripts/release.sh` runs `scripts/dsyms collect`: it takes the archive's `dSYMs/` (the app,
 the menu bar helper, and those `apps/mac/Scripts/embed-daemon.sh` and `embed-browser-host.sh` put beside them with
-`dsymutil`: `percolatord`, `percolator-pty-helper`, `percolator-mcp`, `percolator-sim-worker`, `xcslot`, the browser
+`dsymutil`: `percolatord`, `percolator-pty-helper`, `percolator-mcp`, `percolator-sim-worker`, `percolator-panels`, `xcslot`, the browser
 host and its helper apps), refuses unless every executable or dylib in the app outside a `.framework` has a dSYM with
 its UUID (and unless `dwarfdump` reads the app's own executable), and keeps `build/dsyms/Percolator-<build>.dSYMs.zip`
 (with a `uuids.txt` manifest). That zip is an asset of the release (`Percolator-<build>.dSYMs.zip` on `mac/<v>`): no

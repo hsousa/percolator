@@ -42,6 +42,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var simulatorState: URL { root.appending(path: "simulators", directoryHint: .isDirectory) }
     /// The person's host panels (ADR 0050, `PanelCatalog`): one folder per panel, holding its `panel.json`.
     public var panels: URL { root.appending(path: "panels", directoryHint: .isDirectory) }
+    /// The bundled panels' folders (`BundledPanels.install`, #1433): written by the daemon at start, never edited.
+    public var bundledPanels: URL { root.appending(path: "bundled-panels", directoryHint: .isDirectory) }
     /// Each panel's own writable folder (`PERCOLATOR_PANEL_CACHE`, `PanelRunner.cache(for:project:)`): disposable.
     public var panelCache: URL { root.appending(path: "panel-cache", directoryHint: .isDirectory) }
     /// The panel JSON Schemas (`PanelSchema.install`) authors point editors at: rewritten when they change.

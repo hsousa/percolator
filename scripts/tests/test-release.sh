@@ -93,6 +93,11 @@ case "$1" in
     echo xcslot > "$contents/Helpers/xcslot"
     [[ -n "${STUB_NO_MCP:-}" ]] || echo mcp > "$contents/Helpers/percolator-mcp"
     [[ -n "${STUB_NO_SIM_WORKER:-}" ]] || echo simworker > "$contents/Helpers/percolator-sim-worker"
+    [[ -n "${STUB_NO_PANELS:-}" ]] || echo panels > "$contents/Helpers/percolator-panels"
+    if [[ -z "${STUB_NO_BUNDLED_PANELS:-}" ]]; then
+      mkdir -p "$contents/Resources/bundled-panels/my-issues"
+      echo '{}' > "$contents/Resources/bundled-panels/my-issues/panel.json"
+    fi
     [[ -n "${STUB_NO_MENUBAR:-}" ]] || { mkdir -p "$contents/Helpers/Percolator Menu.app/Contents/MacOS"; echo menu > "$contents/Helpers/Percolator Menu.app/Contents/MacOS/Percolator Menu"; }
     # The browser host, its framework and helper apps; STUB_NO_BROWSER_HELPER names one of those to leave out,
     # STUB_EXTRA_BROWSER_HELPER adds an "(Alerts)" helper app.
@@ -1322,6 +1327,8 @@ stops "a missing MCP server" "percolator-mcp is missing from the app" STUB_NO_MC
 stops "a sim worker without the hardened runtime" "hardened runtime" STUB_NO_RUNTIME=percolator-sim-worker
 grep -q 'percolator-sim-worker is not signed with the hardened runtime' "$work/out"; check "the runtime refusal names the sim worker" $?
 stops "a missing sim worker" "percolator-sim-worker is missing from the app" STUB_NO_SIM_WORKER=1
+stops "a missing panels helper" "percolator-panels is missing from the app" STUB_NO_PANELS=1
+stops "missing bundled panels" "the bundled panels are missing from the app" STUB_NO_BUNDLED_PANELS=1
 stops "a helper with get-task-allow" "get-task-allow entitlement" STUB_TASK_ALLOW=percolatord
 stops "a menu bar helper without the hardened runtime" "Percolator Menu.app is not signed with the hardened runtime" "STUB_NO_RUNTIME=Percolator Menu.app"
 stops "a menu bar helper with a bad signature" "verify failed for Percolator Menu.app" "STUB_VERIFY_FAIL=Percolator Menu.app"

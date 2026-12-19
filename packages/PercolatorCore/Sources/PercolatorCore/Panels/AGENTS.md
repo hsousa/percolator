@@ -15,4 +15,9 @@ Read `docs/internals/panels.md` Runner, Refresh and Actions before changing disc
 - `panel.check` (#1426) runs through `PanelService.check` only: never an entry, view or verb; the trust gate is the tab run's; `stop()` ends checks in flight (`checks`); a read-only agent's non-`open`/`state` event is refused (`toolPanelCheckRefusal`).
 - Pictures (#1427, ADR 0052): only `PanelRenderers` asks a client to draw; a `panel.render` goes to ONE connection, its answer is accepted only from it with its single-use token; a render never runs a verb, callback or `panel.act`; `panel.render.answer` stays tool-denied. A missing picture is `pictureProblem`, never a check error.
 - Clicks (#1424): a verb runs only from a person's `panel.act` whose input the tab's last good tree carries (`PanelTreeCheck.carries`, else `panelActionGone`); a callback's `then` is never `callback`/`refresh`. `agent.prompt`/`composer.insert` reach only `panelAgent(of:)` (the main agent; #1454 adds a `panelAPI`-gated pick there). Callbacks run serially per tab, are never cancelled by another run (held triggers wait), and a click's `acts` entry never stays `running` past its answer.
+- Bundled (#1433, ADR 0053): `BundledPanels` owns `<home>/bundled-panels` (mirrored from the shipped folder at start,
+  anything else there removed). A new bundled panel = a folder in `packages/PercolatorCore/BundledPanels` (`panel.json`
+  + script, `run: ["percolator-panels", "<x>.js"]`), never Swift; `BundledPanelsTests` runs every one. Bundled panels run
+  as host panels: no approval, host-scope overrides. `percolator-panels` in `run[0]` is ONLY the runner beside the
+  daemon (`PanelRunner.command`), never a PATH lookup.
 - Schema (#1431): a new tree field or kind, verb or `panel.json` key needs its `PanelSchema` entry and a `PERCOLATOR_RECORD_SCHEMAS=1` run of `PanelSchemaTests` (the website's copies); the authoring guide (`website/.../guides/panels.md`) says it. Never hand-edit a schema file.

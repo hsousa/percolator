@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Build percolatord, percolator-pty-helper, percolator-mcp, percolator-sim-worker and xcslot for this Xcode
-# configuration, embed them in the app bundle and write the daemon's LaunchAgent plist. The pty helper gives every
+# Build percolatord, percolator-pty-helper, percolator-mcp, percolator-sim-worker, percolator-panels and xcslot for this
+# Xcode configuration, embed them in the app bundle and write the daemon's LaunchAgent plist. The pty helper gives every
 # terminal a controlling terminal; percolator-mcp is the MCP server agents run for the session's browser tools (#258);
-# percolator-sim-worker is the per-simulator worker (framebuffer, HID, accessibility settings; #288); xcslot
+# percolator-sim-worker is the per-simulator worker (framebuffer, HID, accessibility settings; #288); percolator-panels
+# is the JavaScript panel runner, Resources/bundled-panels the panels it runs (#1433, ADR 0053); xcslot
 # (packages/PercolatorSlots) is what the daemon's xcodebuild/swift shims run (#274). percolatord looks for all of them
 # next to itself (Contents/Helpers); terminals fail to start without the pty helper.
 # Debug builds percolatord in SwiftPM debug mode, so it defaults to ~/.percolator-dev like the Debug app.
@@ -26,7 +27,7 @@ optimize=()
 
 package="$SRCROOT/../../packages/PercolatorCore"
 scratch="$DERIVED_FILE_DIR/percolatord-build"
-executables=(percolatord percolator-pty-helper percolator-mcp percolator-sim-worker)
+executables=(percolatord percolator-pty-helper percolator-mcp percolator-sim-worker percolator-panels)
 # One build: `--product` takes only one value (the last wins). It builds these executables and `xcslot`, the leaf
 # package's executable percolatord depends on.
 swift build -c "$swift_configuration" ${optimize[@]+"${optimize[@]}"} --package-path "$package" --scratch-path "$scratch"
@@ -60,6 +61,13 @@ for product in "${executables[@]}" xcslot; do
     codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" "${sign_options[@]}" "$contents/Helpers/$product"
   fi
 done
+
+# The bundled panels (packages/PercolatorCore/BundledPanels): data, so in Resources (sealed with the app), never in
+# Helpers (nested code only). The daemon finds them from Helpers and mirrors them into its home. Replaced whole, so a
+# panel removed from the repo leaves no copy.
+mkdir -p "$contents/Resources"
+rm -rf "$contents/Resources/bundled-panels"
+cp -R "$package/BundledPanels" "$contents/Resources/bundled-panels"
 
 # Debug: the UI harness (packages/PercolatorCore percolator-ui-harness, built above) beside the app, never inside it,
 # so a Mac UI run in the VM (products only, not .build) can boot the demo scene (#1185, MarketingCaptureUITests).

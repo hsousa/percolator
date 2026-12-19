@@ -13,6 +13,8 @@ let package = Package(
         .executable(name: "percolator-mcp", targets: ["percolator-mcp"]),
         // Per-simulator worker the daemon supervises (#288). Ships next to percolatord.
         .executable(name: "percolator-sim-worker", targets: ["percolator-sim-worker"]),
+        // The bundled panels' program (#1433, ADR 0050): `percolator-panels <panel>`. Ships next to percolatord.
+        .executable(name: "percolator-panels", targets: ["percolator-panels"]),
         // The iOS UI-test lane's fixture server on the Mac (#431). Test tooling: never shipped.
         .executable(name: "percolator-ui-harness", targets: ["percolator-ui-harness"]),
     ],
@@ -124,6 +126,18 @@ let package = Package(
             dependencies: ["PercolatorUIHarnessKit"],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
+        // percolator-panels' logic (#1433, ADR 0053): the JavaScript panel runner on JavaScriptCore. A panel program like
+        // any other: reads stdin, prints a view tree, never reaches the daemon. Apple frameworks only.
+        .target(
+            name: "PercolatorPanelsKit",
+            exclude: ["AGENTS.md", "CLAUDE.md"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
+        .executableTarget(
+            name: "percolator-panels",
+            dependencies: ["PercolatorPanelsKit"],
+            plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
+        ),
         // percolator-sim-worker's logic (#288). Foundation only: never Protocol/Client/Core; Core never imports it.
         .target(
             name: "PercolatorSimWorkerKit",
@@ -159,6 +173,7 @@ let package = Package(
                 "PercolatorCore",
                 "PercolatorStore",
                 "PercolatorMCPKit",
+                "PercolatorPanelsKit",
                 "PercolatorSimWorkerKit",
                 "PercolatorUIHarnessKit",
                 .product(name: "PercolatorProtocol", package: "PercolatorProtocol"),

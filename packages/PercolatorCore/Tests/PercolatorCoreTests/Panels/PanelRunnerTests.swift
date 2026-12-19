@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import PercolatorProtocol
+import Synchronization
 @testable import PercolatorCore
 
 /// One panel run (#1417, ADR 0050): what the program gets (stdin, environment, working directory) and how each way of
@@ -212,6 +213,32 @@ import PercolatorProtocol
             try PanelRunner.command(["./"], folder: missing.folder)
         }
         #expect(try PanelRunner.command(["./lib/../run", "a"], folder: missing.folder) == (missing.folder.appending(path: "run"), ["a"]))
+    }
+
+    @Test func theScriptRunnerIsLookedUpAtEachRun() async throws {
+        let rig = try Rig.make(manifest: #"{"panelAPI":1,"title":"T","run":["percolator-panels","panel.js"]}"#)
+        defer { rig.temp.remove() }
+        let runner = rig.temp.url.appending(path: "bin/percolator-panels")
+        try FakeExecutable.install("#!/bin/sh\necho '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'\n", at: runner)
+        let installed = Mutex(false)
+        let panels = PanelRunner(scriptRunner: { installed.withLock { $0 } ? runner : nil }, environment: PanelFake.environment(rig.data))
+        let event: JSONValue = .object(["kind": .string("open")])
+        await #expect(throws: PanelRunFailure.self) {
+            try await panels.run(rig.definition, manifest: try rig.manifest, event: event, state: nil, props: nil, context: rig.context)
+        }
+        // Built after the daemon started: the next run finds it.
+        installed.withLock { $0 = true }
+        let output = try await panels.run(rig.definition, manifest: try rig.manifest, event: event, state: nil, props: nil, context: rig.context)
+        #expect({ if case .loading = output.tree.body { true } else { false } }())
+    }
+
+    @Test func percolatorPanelsIsTheBundledScriptRunnerNeverAPathLookup() throws {
+        let folder = URL(fileURLWithPath: "/panels/mine")
+        let runner = URL(fileURLWithPath: "/Applications/Percolator.app/Contents/Helpers/percolator-panels")
+        #expect(try PanelRunner.command(["percolator-panels", "panel.js"], folder: folder, scriptRunner: runner) == (runner, ["panel.js"]))
+        #expect(throws: PanelRunFailure.self) { try PanelRunner.command(["percolator-panels", "panel.js"], folder: folder) }
+        // Only the bare name: a program of that name in the folder is the folder's.
+        #expect(try PanelRunner.command(["./percolator-panels"], folder: folder, scriptRunner: runner).0 == folder.appending(path: "percolator-panels"))
     }
 
     @Test func cancellingTheRunStopsTheProgram() async throws {

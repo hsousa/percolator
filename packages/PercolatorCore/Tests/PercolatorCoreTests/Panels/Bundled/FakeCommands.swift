@@ -1,0 +1,85 @@
+import Foundation
+import PercolatorPanelsKit
+import PercolatorProtocol
+import Synchronization
+@testable import PercolatorCore
+
+/// How a fake `gh` answers.
+enum GhAnswer: Sendable {
+    case json(String)
+    /// Not on PATH (`/usr/bin/env`'s 127).
+    case missing
+    /// gh's sign-in exit status.
+    case signedOut
+    /// Exit 1 with this on stderr.
+    case failed(String)
+
+    var result: ScriptCommandResult {
+        switch self {
+        case .json(let text): ScriptCommandResult(status: 0, stdout: Data(text.utf8))
+        case .missing: ScriptCommandResult(status: 127, stderr: Data("env: gh: No such file or directory\n".utf8))
+        case .signedOut: ScriptCommandResult(status: 4, stderr: Data("To get started with GitHub CLI, please run:  gh auth login\n".utf8))
+        case .failed(let message): ScriptCommandResult(status: 1, stderr: Data("\(message)\n".utf8))
+        }
+    }
+}
+
+/// Commands a script runs, answered by the first matching `gh` argument prefix; records every `gh` call's arguments (the
+/// program name dropped) and every request.
+final class FakeCommands: ScriptCommands {
+    private let answers: [(prefix: [String], answer: GhAnswer)]
+    private let fallback: GhAnswer
+    private let recorded = Mutex<[ScriptCommand]>([])
+
+    init(_ answers: [(prefix: [String], answer: GhAnswer)] = [], fallback: GhAnswer = .json("[]")) {
+        self.answers = answers
+        self.fallback = fallback
+    }
+
+    var requests: [ScriptCommand] { recorded.withLock { $0 } }
+    var calls: [[String]] { requests.filter { $0.arguments.first == "gh" }.map { Array($0.arguments.dropFirst()) } }
+
+    func run(_ requests: [ScriptCommand]) -> [ScriptCommandResult] {
+        recorded.withLock { $0 += requests }
+        return requests.map { request in
+            guard request.arguments.first == "gh" else { return ScriptCommandResult(status: 127) }
+            let arguments = Array(request.arguments.dropFirst())
+            return (answers.first { arguments.starts(with: $0.prefix) }?.answer ?? fallback).result
+        }
+    }
+}
+
+/// Checks a printed tree the way the daemon and clients read it.
+enum PrintedTree {
+    /// Decodes as the wire type and validates against the published tree schema; returns the schema's complaints.
+    static func problems(_ tree: JSONValue) throws -> [String] {
+        let data = try JSONEncoder().encode(tree)
+        let decoded = try JSONDecoder().decode(PanelTree.self, from: data)
+        var problems = SchemaValidator(root: PanelSchema.tree).errors(tree)
+        if case .unknown(let kind, _) = decoded.body { problems.append("body decodes as unknown \(kind)") }
+        return problems
+    }
+
+    /// A panel's stdin.
+    static func input(
+        event: JSONValue = .object(["kind": .string("open")]), state: [String: JSONValue] = [:], props: [String: JSONValue] = [:],
+        repo: String? = nil
+    ) -> Data {
+        var context: [String: JSONValue] = ["host": .string("studio")]
+        if let repo { context["repo"] = .string(repo) }
+        let object: JSONValue = .object(["event": event, "state": .object(state), "props": .object(props), "context": .object(context)])
+        return (try? JSONEncoder().encode(object)) ?? Data()
+    }
+
+    static func rows(_ tree: JSONValue) -> [JSONValue] {
+        (tree["body"]?["sections"]?.arrayValue ?? []).flatMap { $0["rows"]?.arrayValue ?? [] }
+    }
+
+    static func toolbar(_ tree: JSONValue, _ id: String) -> JSONValue? {
+        tree["toolbar"]?.arrayValue?.first { $0["id"]?.stringValue == id }
+    }
+
+    static func action(_ row: JSONValue, verb: String) -> JSONValue? {
+        row["actions"]?.arrayValue?.first { $0["action"]?["verb"]?.stringValue == verb }?["action"]
+    }
+}

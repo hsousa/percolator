@@ -14,6 +14,9 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/PanelTree.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/PanelComponents.swift
   - packages/PercolatorCore/Sources/PercolatorMCPKit/PanelTools.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/BundledPanels.swift
+  - packages/PercolatorCore/Sources/PercolatorPanelsKit/**
+  - packages/PercolatorCore/BundledPanels/**
 ---
 
 A panel is a tab you write yourself: a small program, in any language, that prints what the tab shows. Percolator draws
@@ -27,20 +30,45 @@ once: it reads one JSON object on its standard input and prints one JSON object,
 then exits. When you click a button, Percolator runs the program again with what you clicked, and the program prints
 the next tree.
 
-There is no long-running process, no web view and no library to install. A shell script with `jq`, a Python file or a
-compiled tool all work.
+There is no long-running process, no web view and no library to install. A shell script with `jq`, a Python file, a
+compiled tool or JavaScript on Percolator's own runner (see [JavaScript panels](#javascript-panels)) all work.
 
-Panels live in two places:
+Panels come from three places:
 
+- **Panels that ship with Percolator**, such as [My issues](#my-issues), are offered in every session.
 - **Your own panels**, in `~/.percolator/panels/<name>/`, are offered in every session on this Mac.
 - **A project's panels**, in `.percolator/panels/<name>/` in the project's folder, are offered only in that project's
   sessions, and run only after you approve them (see [Trust](#trust)). A project panel with the same name as one of
-  yours replaces it there.
+  yours replaces it there, and one of yours replaces a bundled panel of the same name.
 
 The folder's name is the panel's name. Open a panel from the toolbar's **+**, or type its title in the command palette
 (`⌘K`). If the panel takes props, the palette asks for them first.
 
 Saving any file in a panel's folder reruns its open tabs at once, so you can edit and watch.
+
+## My issues
+
+**My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
+you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, or **This Repo**: the
+session's own repository's issues, when its remote is on GitHub. Filter by state (open, closed, all), by label and by
+text. Labels keep their GitHub colours, and the tab's badge counts the open issues shown.
+
+Select an issue to read it. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
+project with that repository (you pick the project when several match), **Ask Agent** about it, or **Insert
+Reference** (`owner/repo#42` and its link) in the agent's message field. Double-click opens it in the browser.
+
+Without `gh` the tab offers to install it; signed out, **Sign In** runs `gh auth login` in a terminal. It refreshes
+every five minutes while shown.
+
+**Start Session** starts with `Work on owner/repo#42: <title>` and the issue's link; **Ask Agent** asks the agent to
+look at the issue. The text filter narrows the list as you type, matching any part of a word in the title, number,
+repository, author or labels.
+
+My issues is an ordinary [JavaScript panel](#javascript-panels). To change it, copy its folder,
+`~/.percolator/bundled-panels/my-issues`, to `~/.percolator/panels/my-issues` and edit the copy. To change the prompts,
+edit them at the top of `my-issues.js`, or add `prompt` and `askPrompt` props to its `panel.json`; `{n}`, `{repo}`,
+`{title}` and `{url}` are replaced. Your copy replaces the bundled one. It also makes a good starting point
+for a panel over another tool's command line.
 
 ## A first panel
 
@@ -81,7 +109,7 @@ Open **Hello** from the palette. If the program fails, the tab says why and show
 | --- | --- | --- |
 | `panelAPI` | yes | The view tree version the program prints. Today: `1`. A larger number shows "needs a newer Percolator". |
 | `title` | yes | The tab's title, up to 200 characters. |
-| `run` | yes | The program: `"./panel.py"`, or a list such as `["python3", "panel.py", "--fast"]`. A path with a `/` is inside the panel's folder and can't leave it; a bare name is looked up on `PATH`. Arguments are passed as written, never through a shell. |
+| `run` | yes | The program: `"./panel.py"`, or a list such as `["python3", "panel.py", "--fast"]`. A path with a `/` is inside the panel's folder and can't leave it; a bare name is looked up on `PATH`, except `percolator-panels`, Percolator's [JavaScript runner](#javascript-panels). Arguments are passed as written, never through a shell. |
 | `symbol` | no | An SF Symbol name for the tab. |
 | `timeout` | no | Seconds a run may take: 30 by default, at most 120. A run that takes longer is stopped. |
 | `props` | no | Inputs and their defaults, such as `{"state": "open"}`. A tab opened with its own props replaces these by key. |
@@ -292,6 +320,50 @@ Two JSON Schemas describe what Percolator reads, generated from the app's own ty
 Put `"$schema"` with the first URL in `panel.json` for completion and checking in your editor. The schemas of the
 version you run are also in `~/.percolator/schemas/`. Validating your program's output against the tree schema catches
 typos that Percolator would otherwise ignore.
+
+## JavaScript panels
+
+Percolator ships a JavaScript runner, so a panel needs nothing installed. Point `run` at it and your script:
+
+```json
+{
+  "panelAPI": 1,
+  "title": "Branches",
+  "symbol": "arrow.triangle.branch",
+  "run": ["percolator-panels", "panel.js"]
+}
+```
+
+The script is a file in the panel's folder (a path outside it is refused) and defines `render(input)`. It gets what the program would read on standard input (`event`, `state`, `props`,
+`context`, each an empty object when missing) and returns the view tree, which the runner prints:
+
+```js
+function render(input) {
+  const result = percolator.run(["git", "branch", "--format=%(refname:short)"]);
+  if (result.status !== 0) {
+    return { panelAPI: 1, body: { kind: "error", title: "Couldn't list branches", message: result.stderr, retry: true } };
+  }
+  const rows = result.stdout.split("\n").filter(Boolean).map((name) => ({
+    id: name,
+    title: name,
+    actions: [{ title: "Open Session", symbol: "arrow.right.circle", action: { verb: "session.open", branch: name } }],
+  }));
+  return { panelAPI: 1, body: { kind: "list", sections: [{ id: "branches", rows }] } };
+}
+```
+
+What the script can call:
+
+| Call | Does |
+| --- | --- |
+| `percolator.run(argv, { stdin })` | Runs a command, such as `["gh", "issue", "list"]`, in the session's folder and returns `{ status, stdout, stderr }`. A bare name is looked up on `PATH`; status 127 means it wasn't found. `stdin` is optional text. |
+| `percolator.runAll([argv, …])` | Runs several commands at once and returns their results in order. |
+| `percolator.cache.read(name)`, `percolator.cache.write(name, text)` | Keeps text files between runs in the panel's own cache folder. A name is a plain file name, no folders; `read` returns `null` for a missing file. |
+| `console.log(…)` | Writes to standard error, which the tab shows when a run fails. |
+
+Commands are lists of arguments, never a shell line, and they return when they finish: `render` may be `async`, but
+there are no timers or network calls to wait for. Everything outside the script goes through a command. If the script
+throws, the tab shows the error with its file and line.
 
 ## Examples
 

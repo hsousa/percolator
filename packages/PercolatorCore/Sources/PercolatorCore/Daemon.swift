@@ -696,15 +696,18 @@ public final class Daemon: Sendable {
     /// Claude's config directories, Codex's `CODEX_HOME`), then the xcslot shims first on PATH while global `xcslot.shims`
     /// is on (read per call; off → removed, `DaemonShims`). An inherited checkout is cleared too: only a session's own
     /// launches get one (`CheckoutEnvironment`). Every launch runs `xcslot` in this home's store (`XcslotHome`).
-    /// Panel tabs' runner (#1417, ADR 0050): host panels in the home, no bundled ones yet (#1432), following the shown
-    /// tabs, the host's refresh overrides and session changes for background refresh (#1418).
+    /// Panel tabs' runner (#1417, ADR 0050): bundled panels (#1433, ADR 0053; the shipped folder beside the daemon, run by
+    /// the `percolator-panels` script runner beside it) and host panels in the home, following the shown tabs, the host's refresh overrides and session changes
+    /// for background refresh (#1418).
     private static func makePanels(
         store: StateStore, paths: PercolatorPaths, environment: @escaping @Sendable () async -> [String: String], hostID: HostID,
         visibility: SessionVisibility, hub: EventHub
     ) async -> PanelService {
+        let bundled = await BlockingIO.runToCompletion { BundledPanels.root(paths: paths, source: BundledPanels.source()) }
+        let scriptRunner: @Sendable () -> URL? = { BundledExecutable.locate(PanelRunner.scriptRunnerName) }
         let panels = PanelService(
-            store: store, catalog: PanelCatalog(bundled: nil, host: paths.panels),
-            runner: PanelRunner(cacheRoot: paths.panelCache, environment: environment), hostID: hostID)
+            store: store, catalog: PanelCatalog(bundled: bundled, host: paths.panels),
+            runner: PanelRunner(cacheRoot: paths.panelCache, scriptRunner: scriptRunner, environment: environment), hostID: hostID)
         await panels.start(visibility: visibility, hub: hub)
         return panels
     }

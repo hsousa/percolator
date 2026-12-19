@@ -38,6 +38,10 @@ import Testing
     /// The sim worker kit (#288) imports no Percolator module at all; Core's tests may use it.
     static let simWorkerTargets = ["PercolatorSimWorkerKit", "percolator-sim-worker"]
     static let simWorkerKitAllowedImports: Set<String> = []
+    /// The JavaScript panel runner (#1433, ADR 0053): a panel program like a person's, so Apple frameworks only (never
+    /// Client: it never dials the daemon); the executable imports the kit. Core's tests may use it.
+    static let panelsTargets = ["PercolatorPanelsKit", "percolator-panels"]
+    static let panelsAllowedImports: Set<String> = ["PercolatorPanelsKit"]
     static let allowedToolTargetImports: Set<String> = ["PercolatorProtocol", "PercolatorClient", "PercolatorMCPKit", "PercolatorUIHarnessKit"]
     /// The daemon database (ADR 0026, #998): `PercolatorStore` is the only module importing GRDB (the one third-party
     /// dependency outside PercolatorUI); Core imports `PercolatorStore`, never GRDB. Its tests (`PercolatorStoreTests`,
@@ -312,7 +316,7 @@ import Testing
     @Test(arguments: ["PercolatorProtocol", "PercolatorSlots", "PercolatorClient", "PercolatorCore", "PercolatorUI"])
     func packageSourcesImportOnlyLowerLayers(package: String) throws {
         var skipped = package == "PercolatorCore"
-            ? (Self.coreToolTargets + Self.simWorkerTargets + [Self.storeTarget, Self.vtTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
+            ? (Self.coreToolTargets + Self.simWorkerTargets + Self.panelsTargets + [Self.storeTarget, Self.vtTarget]).map { "packages/PercolatorCore/Sources/\($0)" } : []
         if package == "PercolatorClient" { skipped.append("packages/PercolatorClient/Sources/\(Self.demoTarget)") }
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
         if package == "PercolatorCore" { allowed.formUnion([Self.storeTarget, Self.vtTarget]) }
@@ -466,6 +470,16 @@ import Testing
         try Self.expectImports(in: "packages/PercolatorCore/Sources/\(target)", within: allowed)
     }
 
+    @Test(arguments: LayeringGuardTests.panelsTargets)
+    func panelsTargetsImportNoOtherPackage(target: String) throws {
+        try Self.expectImports(in: "packages/PercolatorCore/Sources/\(target)", within: Self.panelsAllowedImports)
+    }
+
+    @Test func panelsTargetsMayNotImportProtocolClientOrCore() {
+        let source = "import JavaScriptCore\nimport PercolatorProtocol\nimport PercolatorClient\nimport PercolatorCore\n"
+        #expect(Self.importedModules(in: source).subtracting(Self.panelsAllowedImports) == ["PercolatorProtocol", "PercolatorClient", "PercolatorCore"])
+    }
+
     @Test func simWorkerKitMayNotImportProtocol() {
         let source = "import Foundation\nimport PercolatorProtocol\nimport PercolatorSimWorkerKit\n"
         #expect(Self.importedModules(in: source).subtracting(Self.simWorkerKitAllowedImports) == ["PercolatorProtocol", "PercolatorSimWorkerKit"])
@@ -482,7 +496,7 @@ import Testing
         var allowed = (Self.allowedSourceImports[package] ?? []).union([package])
         if package == "PercolatorClient" { allowed.insert(Self.demoTarget) }
         if package == "PercolatorCore" {
-            allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget, Self.vtTarget])
+            allowed.formUnion(["PercolatorClient", "PercolatorMCPKit", "PercolatorPanelsKit", "PercolatorSimWorkerKit", "PercolatorUIHarnessKit", Self.storeTarget, Self.vtTarget])
         }
         try Self.expectImports(
             in: "packages/\(package)/Tests", within: allowed,

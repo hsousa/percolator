@@ -1,0 +1,9 @@
+{
+  "panelAPI": 1,
+  "title": "My issues",
+  "symbol": "smallcircle.filled.circle",
+  "run": ["percolator-panels", "my-issues.js"],
+  "timeout": 60,
+  "refresh": { "every": 300, "hidden": "backoff" },
+  "words": ["issues", "github", "assigned", "mentions"]
+}

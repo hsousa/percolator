@@ -21,7 +21,7 @@ enum PanelFake {
     else
       cat "$t/seen.json" >> "$t/seen.all"; echo >> "$t/seen.all"
     fi
-    env | grep '^PERCOLATOR_' | sort > "$t/seen.env"
+    env | grep '^PERCOLATOR_' | LC_ALL=C sort > "$t/seen.env"
     pwd -P > "$t/seen.cwd"
     echo run >> "$t/runs"
     [ -f "$t/stderr" ] && cat "$t/stderr" >&2

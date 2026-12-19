@@ -1,0 +1,1 @@
+INTERNAL: Panel runner test sorts env with LC_ALL=C so CI matches local. (#1490)

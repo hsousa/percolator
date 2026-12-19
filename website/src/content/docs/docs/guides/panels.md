@@ -1,0 +1,373 @@
+---
+title: Panels
+description: Write your own native tabs (issue lists, review queues, boards, forms) as small programs in any language.
+sidebar:
+  order: 8
+covers:
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelManifest.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshSpec.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRefreshScheduler.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelRunner.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelCatalog.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelCommand.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Panels/PanelSchema.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/PanelTree.swift
+  - packages/PercolatorProtocol/Sources/PercolatorProtocol/PanelComponents.swift
+  - packages/PercolatorCore/Sources/PercolatorMCPKit/PanelTools.swift
+---
+
+A panel is a tab you write yourself: a small program, in any language, that prints what the tab shows. Percolator draws
+it with native lists, forms, grids and boards on the Mac, iPhone and iPad, so a list of your pull requests or a board of
+your issues looks and behaves like the rest of the app. Agents can write panels for you and check them as they go.
+
+## How a panel works
+
+A panel is a folder holding a `panel.json` and a program. Each time the tab needs drawing, Percolator runs the program
+once: it reads one JSON object on its standard input and prints one JSON object, the view tree, on its standard output,
+then exits. When you click a button, Percolator runs the program again with what you clicked, and the program prints
+the next tree.
+
+There is no long-running process, no web view and no library to install. A shell script with `jq`, a Python file or a
+compiled tool all work.
+
+Panels live in two places:
+
+- **Your own panels**, in `~/.percolator/panels/<name>/`, are offered in every session on this Mac.
+- **A project's panels**, in `.percolator/panels/<name>/` in the project's folder, are offered only in that project's
+  sessions, and run only after you approve them (see [Trust](#trust)). A project panel with the same name as one of
+  yours replaces it there.
+
+The folder's name is the panel's name. Open a panel from the toolbar's **+**, or type its title in the command palette
+(`⌘K`). If the panel takes props, the palette asks for them first.
+
+Saving any file in a panel's folder reruns its open tabs at once, so you can edit and watch.
+
+## A first panel
+
+`~/.percolator/panels/hello/panel.json`:
+
+```json
+{
+  "$schema": "https://butitworks.com/percolator/schemas/panel.schema.json",
+  "panelAPI": 1,
+  "title": "Hello",
+  "symbol": "hand.wave",
+  "run": "./panel.sh"
+}
+```
+
+`~/.percolator/panels/hello/panel.sh` (make it executable with `chmod +x panel.sh`):
+
+```sh
+#!/bin/sh
+cat <<'EOF'
+{
+  "panelAPI": 1,
+  "body": {
+    "kind": "empty",
+    "symbol": "hand.wave",
+    "title": "Hello from a panel",
+    "message": "Edit panel.sh and save: this tab redraws."
+  }
+}
+EOF
+```
+
+Open **Hello** from the palette. If the program fails, the tab says why and shows the end of its error output.
+
+## panel.json
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `panelAPI` | yes | The view tree version the program prints. Today: `1`. A larger number shows "needs a newer Percolator". |
+| `title` | yes | The tab's title, up to 200 characters. |
+| `run` | yes | The program: `"./panel.py"`, or a list such as `["python3", "panel.py", "--fast"]`. A path with a `/` is inside the panel's folder and can't leave it; a bare name is looked up on `PATH`. Arguments are passed as written, never through a shell. |
+| `symbol` | no | An SF Symbol name for the tab. |
+| `timeout` | no | Seconds a run may take: 30 by default, at most 120. A run that takes longer is stopped. |
+| `props` | no | Inputs and their defaults, such as `{"state": "open"}`. A tab opened with its own props replaces these by key. |
+| `refresh` | no | When an open tab reruns on its own; see [Refresh](#refresh). |
+| `words` | no | Extra words the palette matches, up to 32. |
+
+Unknown keys are ignored, so `$schema` is free for your editor. The program runs in the session's folder (its
+checkout); find your own files through `PERCOLATOR_PANEL_DIR`.
+
+## What the program reads
+
+Standard input is one JSON object:
+
+```json
+{
+  "event": { "kind": "open" },
+  "state": { "scope": "mine", "query": "crash" },
+  "props": { "state": "open" },
+  "context": {
+    "host": "studio",
+    "project": { "id": "studio:p1", "name": "App", "path": "/Users/me/Code/app" },
+    "session": { "id": "studio:s4", "name": "Fix login" },
+    "path": "/Users/me/.percolator/worktrees/app/wt-03",
+    "branch": "fix-login",
+    "repo": "git@github.com:me/app.git"
+  }
+}
+```
+
+- `event.kind` says why it runs: `open` (the tab opened or needs its first view), `state` (a toolbar control changed),
+  `reload` (a file in the panel's folder changed, or you approved it), `refresh` (its own [refresh](#refresh)), and
+  for clicks `callback` or `detail` (see [Callbacks](#callbacks)).
+- `state` holds the values of the toolbar's controls by id. It is stored with the tab, so it survives a restart and is
+  the same on every device.
+- `props` are the manifest's defaults with the tab's own props on top.
+- `context` describes where the tab is. `repo` is the `origin` remote, else the first one.
+
+The same facts are in the environment: `PERCOLATOR_HOST`, `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`,
+`PERCOLATOR_PROJECT_PATH`, `PERCOLATOR_SESSION_ID`, `PERCOLATOR_PATH`, `PERCOLATOR_BRANCH`, `PERCOLATOR_REPO`,
+`PERCOLATOR_PANEL` (its name) and `PERCOLATOR_PANEL_DIR` (its folder). `PERCOLATOR_PANEL_CACHE` is a folder of its own
+where the program may keep files between runs. Never write into the panel's own folder: every change there reruns the
+tab, so a program that does loops.
+
+## What the program prints
+
+Exit with status 0 and print one view tree, at most 1 MB. Its `panelAPI` must equal the manifest's. Anything else (a
+non-zero exit, a bad tree, a timeout) keeps the last good view on screen under an error banner with Retry.
+
+```json
+{
+  "panelAPI": 1,
+  "badge": { "text": "3", "role": "attention" },
+  "toolbar": [
+    { "kind": "segmented", "id": "scope", "value": "mine",
+      "options": [ { "value": "mine", "title": "Mine" }, { "value": "all", "title": "All" } ] },
+    { "kind": "search", "id": "query", "placeholder": "Filter" },
+    { "kind": "button", "id": "new", "title": "New", "symbol": "plus", "style": "primary",
+      "action": { "verb": "open.url", "url": "https://github.com/me/app/issues/new" } }
+  ],
+  "body": {
+    "kind": "list",
+    "selection": "single",
+    "sections": [
+      { "id": "open", "title": "Open", "emptyText": "Nothing open",
+        "rows": [
+          { "id": "42", "title": "Login fails on iPad", "subtitle": "#42 · opened by sam",
+            "icon": { "symbol": "exclamationmark.circle", "role": "error" },
+            "badges": [ { "text": "bug", "tint": "#D73A4A" } ],
+            "accessories": [ { "kind": "date", "value": "2026-12-18T09:30:00Z" } ],
+            "actions": [ { "title": "Open", "symbol": "safari",
+                           "action": { "verb": "open.url", "url": "https://github.com/me/app/issues/42" } } ],
+            "detail": { "kind": "detail", "title": "Login fails on iPad",
+                        "fields": [ { "label": "State", "value": "Open", "role": "attention" } ],
+                        "text": "Tapping Sign In does nothing on iPadOS 26." } }
+        ] }
+    ]
+  }
+}
+```
+
+`badge` draws on the tab. `toolbar` holds controls above the body. `body` is one of the components below.
+
+## Components
+
+Every component draws with the platform's own controls; a panel never sets fonts, sizes or free colours.
+
+- **list**: sections of rows. `selection` is `none` (default), `single` or `multi`. `header` holds up to two detail or
+  form nodes above the first section, such as a summary or a one-line "add" form.
+  - **section**: `id`, `title`, `footer`, `collapsible`, `collapsed` (the first state; the person's choice is kept),
+    `emptyText` (without it an empty section hides), `rows`.
+  - **row**: `id`, `title`, `subtitle`, `body` (plain text, up to 4 lines), `icon`, `badges`, `accessories`, `actions`,
+    `check` (a leading checkbox that runs its action with the new value), `disabled`, `detail` (shown when the row is
+    selected: a detail, form, empty, loading or error node) and `lazyDetail` (ask the program for the detail on
+    selection).
+  - Clicking selects; double-click or `↵` runs the row's first action; all actions are in its context menu. On iPhone a
+    tap shows the detail, or runs the first action when there is none; actions are also on swipe.
+- **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or
+  `format: "date"`), `text` (a plain paragraph; `monospaced: true` for logs and stack traces) and `actions`.
+- **form**: `id`, `title`, `fields`, `submit` (a button with an action) and an optional `cancel`. Fields have a `kind`
+  (`text`, `textarea`, `picker`, `segmented`, `toggle`, `date`), `id`, `label`, `placeholder`, `value`, `options`
+  (picker and segmented), `required`, `disabled`, `help` and `error`. A date's value is `yyyy-MM-dd`, or a full ISO
+  8601 date and time with `time: true`. To show a validation message, print the form again with `error` on the field.
+- **grid**: `tiles`, each with `id`, `title`, `subtitle`, `icon`, `badges`, `actions`, `disabled`.
+- **board**: `columns` of cards (tiles that may also have `accessories`). A column has `id`, `title`, `tint`, `limit`
+  (shown as count/limit, highlighted when over), `droppable` and `emptyText`. Set the board's `move` to a callback id and
+  cards can be dragged between columns.
+- **empty**, **loading** and **error**: a full-tab state. Empty has `symbol`, `title`, `message` and an `action`;
+  loading a `title`; error a `title`, `message` and `retry` (shows Retry, which reruns the last event). An error you
+  draw is your own message; a failed run is shown by Percolator.
+
+Toolbar controls: `segmented` and `picker` (`id`, `title`, `value`, `options`), `search` (`id`, `placeholder`,
+`value`), `toggle` (`id`, `title`, `symbol`, `value`) and `button` (an action with an `id`). The values of all but
+buttons come back in `state`. With a multi-selection list, toolbar buttons act on the selected rows.
+
+Row and card **accessories**: `text`, `date` (an ISO 8601 date, shown relative), `count` (a number and optional
+`symbol`), `symbol` (with a `label` for VoiceOver) and `progress` (`value` from 0 to 1; without one, a spinner).
+
+A **button** (toolbar, row, tile, detail, empty state, form submit) has a `title`, an optional `symbol`, `style`
+(`primary` or `destructive`), `disabled`, `confirm` (a native confirmation with `title`, `message`, `button` and
+`destructive`) and either an `action` or a `form`. A button with a `form` opens that form in a sheet; its submit runs.
+
+## Styling
+
+Colour comes from meaning, not paint. `role` is one of `neutral`, `info`, `success`, `attention`, `error` and `merged`,
+and works on badges, icons and detail values. Where you need a specific colour (a label's colour, a project's), badges,
+icons and board columns also take one `tint` such as `"#D73A4A"`. Percolator derives light and dark versions that stay
+readable, so any tint works in both appearances. A colour is never the only cue: badges have text, symbols have labels.
+
+Text never wraps unless the component says so; long titles truncate, with the full text in the tooltip and for
+VoiceOver.
+
+## Actions
+
+A button's `action` is a verb Percolator runs when a person clicks. A panel's output never runs anything by itself.
+
+| Verb | Fields | What it does |
+| --- | --- | --- |
+| `open.url` | `url` | Opens an http(s) link in a browser tab of the session. |
+| `open.file` | `path`, `line`, `column` | Opens a file of the session in a preview tab, at a line and column (1-based). |
+| `session.create` | `project` or `remote`, `name`, `prompt`, `branch`, `worktree`, `provider`, `autoName` | Starts a session: in `project`, else in the project whose git remote matches `remote` (you pick when several match), else in the panel's project. With `branch` it gets a worktree on that branch, reusing one that exists. |
+| `session.open` | `session` or `branch` | Shows a session, or the newest session on a branch (a new worktree on it when there is none). |
+| `panel.open` | `panel`, `props`, `region` | Opens a panel's tab (the same panel and props reuse one). `region` is `main`, `bottom` or `side`. |
+| `terminal.run` | `command`, `terminal`, `cwd`, `close` | Runs a command in a terminal tab of the session, by the login shell. A click on the same button reruns it in the same terminal once it exited. `close: "onSuccess"` closes the terminal when the command succeeds. |
+| `agent.prompt` | `text` | Sends a prompt to the session's agent, as if you typed it. |
+| `composer.insert` | `text` or `path` | Puts text, or a file of the session as an attachment, in the agent's message field. Nothing is sent. |
+| `copy` | `text` | Copies text. |
+| `refresh` | | Runs the panel again. |
+| `callback` | `id`, any other fields | Runs your program with the click; see below. |
+
+Only clicks run verbs. An agent can open, check and read panels, but never click their buttons.
+
+## Callbacks
+
+A `callback` runs the program with `event.kind` `callback`, its `id`, the verb's other fields as `args`, and what the
+click carried:
+
+- A row or toolbar button: `rows`, the ids of the rows it acts on.
+- A form's submit: `form` (its id) and `values` (each field's value by id).
+- A row's checkbox: `row` and `value`.
+- A board move: `move`, with `card`, `from`, `to` and `index`.
+- A lazy detail: `event.kind` is `detail` with `row`.
+
+The program does the work (closes the issue, merges the branch) and prints the next tree. That tree may carry a top-level
+`then`: one more verb run under the same click, such as `open.url` for the pull request it just made. `then` can't be
+another `callback` or `refresh`.
+
+```json
+{
+  "panelAPI": 1,
+  "body": { "kind": "loading", "title": "Creating the branch…" },
+  "then": { "verb": "session.open", "branch": "fix-login" }
+}
+```
+
+Callbacks of a tab run one at a time, in click order. While one runs, its button shows progress; if it fails, the
+button shows why.
+
+## Refresh
+
+Without `refresh`, a tab reruns only when it opens, when a toolbar control changes and when its folder changes. Add one
+of:
+
+- `"refresh": 300`: every 300 seconds.
+- `"refresh": {"every": 300, "hidden": "backoff", "watch": ["Sources"], "on": ["git", "agent"]}`.
+
+`every` is between 10 seconds and a day. `hidden` says what happens while the tab isn't on screen: `backoff` (the
+default; the wait doubles up to 30 minutes, and showing the tab reruns it at once if it is stale), `always` or `paused`.
+`watch` lists up to 16 paths in the session's folder whose changes rerun the tab (`.` is the whole folder). `on` reruns
+the tab when the session's git state changes (`git`) or an agent finishes a turn (`agent`).
+
+You can override how often each panel refreshes in **Settings > Panels**; see
+[Settings](/percolator/docs/reference/settings/).
+
+## Trust
+
+Your own panels run as you, like any program you install. A project's panels come with the code you check out, so
+Percolator runs one only after you approve it: the tab shows **Approve to run** with the panel's folder. Approval covers
+the exact contents of that folder; any change, even a single byte, asks again. You can approve and review project
+panels in the project's **Panels** settings. Revoking a project's trust revokes its panels too.
+
+## Schemas
+
+Two JSON Schemas describe what Percolator reads, generated from the app's own types:
+
+- `panel.json`: `https://butitworks.com/percolator/schemas/panel.schema.json`
+- the view tree: `https://butitworks.com/percolator/schemas/panel-tree.schema.json`
+
+Put `"$schema"` with the first URL in `panel.json` for completion and checking in your editor. The schemas of the
+version you run are also in `~/.percolator/schemas/`. Validating your program's output against the tree schema catches
+typos that Percolator would otherwise ignore.
+
+## Examples
+
+A list of the repository's open pull requests with `gh` and `jq`, refreshed every five minutes and when the branch
+changes:
+
+```json
+{
+  "panelAPI": 1,
+  "title": "Pull requests",
+  "symbol": "arrow.triangle.pull",
+  "run": "./panel.sh",
+  "refresh": { "every": 300, "on": ["git"] }
+}
+```
+
+```sh
+#!/bin/sh
+set -e
+gh pr list --json number,title,author,url,isDraft,updatedAt --limit 50 | jq '
+(if length > 0 then {badge: {text: (length | tostring), role: "info"}} else {} end) + {
+  panelAPI: 1,
+  body: (if length == 0 then {kind: "empty", symbol: "checkmark.circle", title: "No open pull requests"} else {
+    kind: "list",
+    sections: [{id: "open", rows: map({
+      id: (.number | tostring),
+      title: .title,
+      subtitle: "#\(.number) · \(.author.login)",
+      badges: (if .isDraft then [{text: "Draft", role: "neutral"}] else [] end),
+      accessories: [{kind: "date", value: .updatedAt}],
+      actions: [
+        {title: "Open", symbol: "safari", action: {verb: "open.url", url: .url}},
+        {title: "Check Out", symbol: "arrow.down.circle",
+         action: {verb: "terminal.run", command: "gh pr checkout \(.number)", terminal: "checkout"}}
+      ]
+    })}]
+  } end)
+}'
+```
+
+A form that starts a session on a new branch, with a callback that checks the name, in Python:
+
+```python
+#!/usr/bin/env python3
+import json, re, sys
+
+request = json.load(sys.stdin)
+event = request["event"]
+
+def form(error=None, name=""):
+    branch = {"kind": "text", "id": "branch", "label": "Branch", "required": True, "value": name}
+    if error:
+        branch["error"] = error
+    return {"kind": "form", "id": "start", "title": "Start work",
+            "fields": [branch, {"kind": "textarea", "id": "prompt", "label": "Prompt"}],
+            "submit": {"title": "Start", "style": "primary", "action": {"verb": "callback", "id": "start"}}}
+
+tree = {"panelAPI": 1, "body": form()}
+if event["kind"] == "callback" and event["id"] == "start":
+    values = event["values"]
+    name = values["branch"].strip()
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", name):
+        tree["body"] = form("Use letters, digits, dots, dashes and slashes.", name)
+    else:
+        tree["then"] = {"verb": "session.create", "branch": name}
+        if values["prompt"]:
+            tree["then"]["prompt"] = values["prompt"]
+print(json.dumps(tree))
+```
+
+## With an agent
+
+Agents in Percolator have panel tools: `panel_list` lists the panels a session can open and any problem with them,
+`panel_check` runs one once and returns its tree as an outline, its errors and its error output (and, with a Mac app
+connected, a picture of it), `panel_open` opens it as a tab and `panel_read` reads an open tab. So you can ask an agent
+to "make a panel of my review requests": it writes the folder, checks it until it runs clean, and opens it for you.
+
+An agent never clicks a panel's buttons, and a project panel an agent writes still waits for your approval before it
+runs. See [Agent tools](/percolator/docs/reference/agent-tools/) for the full list.

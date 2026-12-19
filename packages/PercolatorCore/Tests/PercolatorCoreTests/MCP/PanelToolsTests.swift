@@ -31,6 +31,19 @@ import PercolatorProtocol
         await harness.finish()
         for name in Self.panelToolNames { #expect(McpServerLaunch.toolsHint.contains("`\(name)`"), "\(name)") }
         #expect(Set(PercolatorTool.allCases.map(\.rawValue)).isSuperset(of: Self.panelToolNames))
+        #expect(McpServerLaunch.panelHint.contains(PanelTools.guideURL))
+    }
+
+    /// The guide the tools link is a page of the website's docs (#1431).
+    @Test func theGuideURLIsTheDocsPanelsPage() throws {
+        let docs = "https://butitworks.com/percolator/docs/"
+        #expect(PanelTools.guideURL.hasPrefix(docs) && PanelTools.guideURL.hasSuffix("/"))
+        let page = String(PanelTools.guideURL.dropFirst(docs.count).dropLast())
+        let checkout = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let file = checkout.appending(path: "website/src/content/docs/docs/\(page).md")
+        #expect(FileManager.default.fileExists(atPath: file.path), "\(file.path)")
     }
 
     // MARK: panel_list

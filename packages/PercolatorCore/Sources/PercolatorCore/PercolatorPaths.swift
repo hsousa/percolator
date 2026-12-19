@@ -44,6 +44,8 @@ public struct PercolatorPaths: Sendable, Equatable {
     public var panels: URL { root.appending(path: "panels", directoryHint: .isDirectory) }
     /// Each panel's own writable folder (`PERCOLATOR_PANEL_CACHE`, `PanelRunner.cache(for:project:)`): disposable.
     public var panelCache: URL { root.appending(path: "panel-cache", directoryHint: .isDirectory) }
+    /// The panel JSON Schemas (`PanelSchema.install`) authors point editors at: rewritten when they change.
+    public var schemas: URL { root.appending(path: "schemas", directoryHint: .isDirectory) }
     /// This home's `XCSLOT_HOME` (`XcslotHome`, ADR 0030): the store is `v1/` inside it.
     public var xcslotHome: URL { root.appending(path: "xcslot", directoryHint: .isDirectory) }
     /// The daemon-managed `xcodebuild`/`swift`/`xcrun` shims (`DaemonShims`), first on agent and terminal PATH.

@@ -8,7 +8,7 @@ public enum PanelTools {
     public static let all: [ToolDefinition] = [list, open, check, read]
 
     /// The authoring guide every description points to.
-    static let guideURL = "https://butitworks.com/percolator/panels/"
+    static let guideURL = "https://butitworks.com/percolator/docs/guides/panels/"
     /// Longest panel name taken (a folder name).
     static let maxName = 255
 

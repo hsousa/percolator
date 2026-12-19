@@ -1,0 +1,1 @@
+INTERNAL: Panels: authoring guide and generated JSON Schemas for panel.json and view trees. (#1431)

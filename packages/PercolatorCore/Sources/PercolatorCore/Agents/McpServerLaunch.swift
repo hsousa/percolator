@@ -91,7 +91,7 @@ struct McpServerLaunch: Sendable, Hashable {
     /// The built-in hint for the panel tools (#1426, ADR 0050).
     static let panelHint = """
         Native panels are folders with `panel.json` and a program printing a view tree (~/.percolator/panels or the \
-        project's .percolator/panels; guide: https://butitworks.com/percolator/panels/). `panel_list` lists them, \
+        project's .percolator/panels; guide: https://butitworks.com/percolator/docs/guides/panels/). `panel_list` lists them, \
         `panel_check` runs one once and reports its tree, errors and stderr, `panel_open` opens one as a tab and \
         `panel_read` reads an open tab. Their buttons stay the person's to click.
         """

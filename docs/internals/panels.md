@@ -184,6 +184,19 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `panel_read` = the tab's `PanelTab` (props, state) from the tool's session cache + `panel.view` (a first ask starts
   the tab's first run, like a client's). Outlines (`PanelOutline`) sanitize and quote every program string, cap 400 lines.
 
+## Schema (#1431)
+
+- `PanelSchema` (Core) builds the JSON Schemas of `panel.json` and the view tree from the reading types: enums from
+  `allCases`, verbs from `PanelCommand.Verb` (THE verb list; `parse` switches on it), limits from their constants. Objects
+  are closed (`additionalProperties: false`: a typo the decoders would ignore fails), except a `callback` verb. A
+  button's sheet form is `sheetForm` (no `kind`, as the gallery writes it).
+- `PanelSchemaTests`: every object definition's fullest sample decodes as its type (never `.unknown`), re-encodes
+  unchanged and has exactly the type's stored properties (Mirror); each optional verb and manifest field changes what
+  `parse` returns; the gallery validates but for its unknown page and its deliberate bad tint; the guide's JSON examples
+  validate. `SchemaValidator` checks only the keywords it lists and fails a schema using another.
+- Copies: the daemon writes `<home>/schemas/*.schema.json` at start when the bytes differ (a failure is logged only);
+  `website/public/schemas` is golden (`PERCOLATOR_RECORD_SCHEMAS=1` rewrites it). A tree change = rerun that.
+
 ## Renderer (#1419)
 
 - Wire it needs (205): a run stores the manifest's `title`/`symbol` and the tree's `badge` on `PanelTab` (published only

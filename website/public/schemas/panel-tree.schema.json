@@ -1,0 +1,1520 @@
+{
+  "$defs" : {
+    "accessory" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/accessory.text"
+        },
+        {
+          "$ref" : "#/$defs/accessory.date"
+        },
+        {
+          "$ref" : "#/$defs/accessory.count"
+        },
+        {
+          "$ref" : "#/$defs/accessory.symbol"
+        },
+        {
+          "$ref" : "#/$defs/accessory.progress"
+        }
+      ]
+    },
+    "accessory.count" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "kind" : {
+          "const" : "count"
+        },
+        "symbol" : {
+          "type" : "string"
+        },
+        "value" : {
+          "examples" : [
+            3
+          ],
+          "type" : "integer"
+        }
+      },
+      "required" : [
+        "kind",
+        "value"
+      ],
+      "type" : "object"
+    },
+    "accessory.date" : {
+      "additionalProperties" : false,
+      "description" : "Drawn relative to now.",
+      "properties" : {
+        "kind" : {
+          "const" : "date"
+        },
+        "value" : {
+          "description" : "An ISO 8601 date.",
+          "examples" : [
+            "2026-12-01T09:30:00Z"
+          ],
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "value"
+      ],
+      "type" : "object"
+    },
+    "accessory.progress" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "kind" : {
+          "const" : "progress"
+        },
+        "value" : {
+          "description" : "0 to 1; absent: a spinner.",
+          "examples" : [
+            0.5
+          ],
+          "maximum" : 1,
+          "minimum" : 0,
+          "type" : "number"
+        }
+      },
+      "required" : [
+        "kind"
+      ],
+      "type" : "object"
+    },
+    "accessory.symbol" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "kind" : {
+          "const" : "symbol"
+        },
+        "label" : {
+          "description" : "Read by VoiceOver.",
+          "type" : "string"
+        },
+        "symbol" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "symbol",
+        "label"
+      ],
+      "type" : "object"
+    },
+    "accessory.text" : {
+      "additionalProperties" : false,
+      "properties" : {
+        "kind" : {
+          "const" : "text"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "value"
+      ],
+      "type" : "object"
+    },
+    "action" : {
+      "additionalProperties" : false,
+      "anyOf" : [
+        {
+          "required" : [
+            "action"
+          ]
+        },
+        {
+          "required" : [
+            "form"
+          ]
+        }
+      ],
+      "description" : "A button: it runs its action, or opens its form in a sheet.",
+      "properties" : {
+        "action" : {
+          "$ref" : "#/$defs/verb",
+          "description" : "The verb a click runs."
+        },
+        "confirm" : {
+          "$ref" : "#/$defs/confirm"
+        },
+        "disabled" : {
+          "type" : "boolean"
+        },
+        "form" : {
+          "$ref" : "#/$defs/sheetForm",
+          "description" : "A form the button opens in a sheet; then action may be absent."
+        },
+        "id" : {
+          "description" : "Toolbar buttons only.",
+          "type" : "string"
+        },
+        "style" : {
+          "enum" : [
+            "primary",
+            "destructive"
+          ],
+          "type" : "string"
+        },
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "title"
+      ],
+      "type" : "object"
+    },
+    "badge" : {
+      "additionalProperties" : false,
+      "description" : "A capsule: text plus a role or a tint.",
+      "properties" : {
+        "role" : {
+          "$ref" : "#/$defs/role"
+        },
+        "text" : {
+          "type" : "string"
+        },
+        "tint" : {
+          "$ref" : "#/$defs/tint"
+        }
+      },
+      "required" : [
+        "text"
+      ],
+      "type" : "object"
+    },
+    "board" : {
+      "additionalProperties" : false,
+      "description" : "Columns of cards, moved by dragging when move is set.",
+      "properties" : {
+        "columns" : {
+          "items" : {
+            "$ref" : "#/$defs/column"
+          },
+          "type" : "array"
+        },
+        "kind" : {
+          "const" : "board"
+        },
+        "move" : {
+          "description" : "The callback id a card move runs; absent: cards don't move.",
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "columns"
+      ],
+      "type" : "object"
+    },
+    "cancel" : {
+      "additionalProperties" : false,
+      "description" : "Clears the form back to the tree's values.",
+      "properties" : {
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "title"
+      ],
+      "type" : "object"
+    },
+    "chainableVerb" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/verb.session.create"
+        },
+        {
+          "$ref" : "#/$defs/verb.session.open"
+        },
+        {
+          "$ref" : "#/$defs/verb.open.url"
+        },
+        {
+          "$ref" : "#/$defs/verb.open.file"
+        },
+        {
+          "$ref" : "#/$defs/verb.panel.open"
+        },
+        {
+          "$ref" : "#/$defs/verb.copy"
+        },
+        {
+          "$ref" : "#/$defs/verb.terminal.run"
+        },
+        {
+          "$ref" : "#/$defs/verb.agent.prompt"
+        },
+        {
+          "$ref" : "#/$defs/verb.composer.insert"
+        }
+      ]
+    },
+    "check" : {
+      "additionalProperties" : false,
+      "description" : "A leading checkbox; clicking it runs action with the row id and the new value.",
+      "properties" : {
+        "action" : {
+          "$ref" : "#/$defs/verb"
+        },
+        "value" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "value",
+        "action"
+      ],
+      "type" : "object"
+    },
+    "column" : {
+      "additionalProperties" : false,
+      "description" : "A column of a board.",
+      "properties" : {
+        "cards" : {
+          "items" : {
+            "$ref" : "#/$defs/tile"
+          },
+          "type" : "array"
+        },
+        "droppable" : {
+          "description" : "False refuses drops.",
+          "type" : "boolean"
+        },
+        "emptyText" : {
+          "type" : "string"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "limit" : {
+          "description" : "Shown as count/limit, in attention when over.",
+          "type" : "integer"
+        },
+        "tint" : {
+          "$ref" : "#/$defs/tint"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "confirm" : {
+      "additionalProperties" : false,
+      "description" : "A native confirmation before the action runs.",
+      "properties" : {
+        "button" : {
+          "description" : "The confirming button's title; the action's by default.",
+          "type" : "string"
+        },
+        "destructive" : {
+          "description" : "The confirming button is destructive; by default when the action's style is.",
+          "type" : "boolean"
+        },
+        "message" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "title"
+      ],
+      "type" : "object"
+    },
+    "detail" : {
+      "additionalProperties" : false,
+      "description" : "Label/value fields, a paragraph and actions.",
+      "properties" : {
+        "actions" : {
+          "items" : {
+            "$ref" : "#/$defs/action"
+          },
+          "type" : "array"
+        },
+        "fields" : {
+          "items" : {
+            "$ref" : "#/$defs/field"
+          },
+          "type" : "array"
+        },
+        "kind" : {
+          "const" : "detail"
+        },
+        "monospaced" : {
+          "description" : "text in the monospaced font, scrolling sideways.",
+          "type" : "boolean"
+        },
+        "subtitle" : {
+          "type" : "string"
+        },
+        "text" : {
+          "description" : "A plain-text paragraph.",
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind"
+      ],
+      "type" : "object"
+    },
+    "empty" : {
+      "additionalProperties" : false,
+      "description" : "Nothing to show.",
+      "properties" : {
+        "action" : {
+          "$ref" : "#/$defs/action"
+        },
+        "kind" : {
+          "const" : "empty"
+        },
+        "message" : {
+          "type" : "string"
+        },
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "error" : {
+      "additionalProperties" : false,
+      "description" : "An error the program drew.",
+      "properties" : {
+        "kind" : {
+          "const" : "error"
+        },
+        "message" : {
+          "type" : "string"
+        },
+        "retry" : {
+          "description" : "Shows Retry, which reruns the last input.",
+          "type" : "boolean"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "field" : {
+      "additionalProperties" : false,
+      "description" : "A label/value line of a detail.",
+      "properties" : {
+        "format" : {
+          "description" : "date: value is an ISO 8601 date.",
+          "enum" : [
+            "date"
+          ],
+          "type" : "string"
+        },
+        "label" : {
+          "type" : "string"
+        },
+        "monospaced" : {
+          "type" : "boolean"
+        },
+        "role" : {
+          "$ref" : "#/$defs/role"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "label",
+        "value"
+      ],
+      "type" : "object"
+    },
+    "form" : {
+      "additionalProperties" : false,
+      "description" : "Inputs and a submit button; submitting runs its action with the values.",
+      "properties" : {
+        "cancel" : {
+          "$ref" : "#/$defs/cancel"
+        },
+        "fields" : {
+          "items" : {
+            "$ref" : "#/$defs/input"
+          },
+          "type" : "array"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "form"
+        },
+        "submit" : {
+          "$ref" : "#/$defs/action",
+          "description" : "Needs an action (a form it would open is ignored)."
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "fields",
+        "submit"
+      ],
+      "type" : "object"
+    },
+    "grid" : {
+      "additionalProperties" : false,
+      "description" : "Tiles in columns.",
+      "properties" : {
+        "kind" : {
+          "const" : "grid"
+        },
+        "tiles" : {
+          "items" : {
+            "$ref" : "#/$defs/tile"
+          },
+          "type" : "array"
+        }
+      },
+      "required" : [
+        "kind",
+        "tiles"
+      ],
+      "type" : "object"
+    },
+    "headerNode" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/detail"
+        },
+        {
+          "$ref" : "#/$defs/form"
+        }
+      ]
+    },
+    "icon" : {
+      "additionalProperties" : false,
+      "description" : "An SF Symbol; role wins over tint.",
+      "properties" : {
+        "role" : {
+          "$ref" : "#/$defs/role"
+        },
+        "symbol" : {
+          "examples" : [
+            "star"
+          ],
+          "type" : "string"
+        },
+        "tint" : {
+          "$ref" : "#/$defs/tint"
+        }
+      },
+      "required" : [
+        "symbol"
+      ],
+      "type" : "object"
+    },
+    "input" : {
+      "additionalProperties" : false,
+      "description" : "One input of a form.",
+      "properties" : {
+        "disabled" : {
+          "type" : "boolean"
+        },
+        "error" : {
+          "description" : "A validation message under the field.",
+          "type" : "string"
+        },
+        "help" : {
+          "description" : "A footnote under the field.",
+          "type" : "string"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "enum" : [
+            "text",
+            "textarea",
+            "picker",
+            "segmented",
+            "toggle",
+            "date"
+          ],
+          "type" : "string"
+        },
+        "label" : {
+          "type" : "string"
+        },
+        "options" : {
+          "description" : "Picker and segmented choices.",
+          "items" : {
+            "$ref" : "#/$defs/option"
+          },
+          "type" : "array"
+        },
+        "placeholder" : {
+          "type" : "string"
+        },
+        "required" : {
+          "type" : "boolean"
+        },
+        "time" : {
+          "description" : "Date fields: pick a time too.",
+          "type" : "boolean"
+        },
+        "value" : {
+          "description" : "A bool for toggle, else a string; a date is yyyy-MM-dd, or ISO 8601 with time.",
+          "type" : [
+            "string",
+            "boolean"
+          ]
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "label"
+      ],
+      "type" : "object"
+    },
+    "list" : {
+      "additionalProperties" : false,
+      "description" : "Sections of rows.",
+      "properties" : {
+        "header" : {
+          "description" : "Up to two detail or form nodes above the first section.",
+          "items" : {
+            "$ref" : "#/$defs/headerNode"
+          },
+          "maxItems" : 2,
+          "type" : "array"
+        },
+        "kind" : {
+          "const" : "list"
+        },
+        "sections" : {
+          "items" : {
+            "$ref" : "#/$defs/section"
+          },
+          "type" : "array"
+        },
+        "selection" : {
+          "description" : "How many rows can be selected (none by default).",
+          "enum" : [
+            "none",
+            "single",
+            "multi"
+          ],
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "sections"
+      ],
+      "type" : "object"
+    },
+    "loading" : {
+      "additionalProperties" : false,
+      "description" : "A spinner.",
+      "properties" : {
+        "kind" : {
+          "const" : "loading"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind"
+      ],
+      "type" : "object"
+    },
+    "node" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/list"
+        },
+        {
+          "$ref" : "#/$defs/detail"
+        },
+        {
+          "$ref" : "#/$defs/form"
+        },
+        {
+          "$ref" : "#/$defs/grid"
+        },
+        {
+          "$ref" : "#/$defs/board"
+        },
+        {
+          "$ref" : "#/$defs/empty"
+        },
+        {
+          "$ref" : "#/$defs/loading"
+        },
+        {
+          "$ref" : "#/$defs/error"
+        }
+      ]
+    },
+    "option" : {
+      "additionalProperties" : false,
+      "description" : "One choice of a segmented control or picker.",
+      "properties" : {
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "value",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "role" : {
+      "description" : "A colour by meaning; never the only cue.",
+      "enum" : [
+        "neutral",
+        "info",
+        "success",
+        "attention",
+        "error",
+        "merged"
+      ],
+      "type" : "string"
+    },
+    "row" : {
+      "additionalProperties" : false,
+      "description" : "A row of a list.",
+      "properties" : {
+        "accessories" : {
+          "items" : {
+            "$ref" : "#/$defs/accessory"
+          },
+          "type" : "array"
+        },
+        "actions" : {
+          "items" : {
+            "$ref" : "#/$defs/action"
+          },
+          "type" : "array"
+        },
+        "badges" : {
+          "items" : {
+            "$ref" : "#/$defs/badge"
+          },
+          "type" : "array"
+        },
+        "body" : {
+          "description" : "Plain text under the title, up to 4 lines.",
+          "type" : "string"
+        },
+        "check" : {
+          "$ref" : "#/$defs/check"
+        },
+        "detail" : {
+          "$ref" : "#/$defs/rowDetail",
+          "description" : "Shown when the row is selected."
+        },
+        "disabled" : {
+          "type" : "boolean"
+        },
+        "icon" : {
+          "$ref" : "#/$defs/icon"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "lazyDetail" : {
+          "description" : "The program draws the detail when the row is selected (a detail event).",
+          "type" : "boolean"
+        },
+        "subtitle" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "rowDetail" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/detail"
+        },
+        {
+          "$ref" : "#/$defs/form"
+        },
+        {
+          "$ref" : "#/$defs/empty"
+        },
+        {
+          "$ref" : "#/$defs/loading"
+        },
+        {
+          "$ref" : "#/$defs/error"
+        }
+      ]
+    },
+    "section" : {
+      "additionalProperties" : false,
+      "description" : "A titled group of rows.",
+      "properties" : {
+        "collapsed" : {
+          "description" : "The initial state; the person's choice is kept after that.",
+          "type" : "boolean"
+        },
+        "collapsible" : {
+          "type" : "boolean"
+        },
+        "emptyText" : {
+          "description" : "Shown when rows is empty; without it an empty section hides.",
+          "type" : "string"
+        },
+        "footer" : {
+          "type" : "string"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "rows" : {
+          "items" : {
+            "$ref" : "#/$defs/row"
+          },
+          "type" : "array"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id"
+      ],
+      "type" : "object"
+    },
+    "sheetForm" : {
+      "additionalProperties" : false,
+      "description" : "A form a button opens in a sheet: a form's fields, without kind.",
+      "properties" : {
+        "cancel" : {
+          "$ref" : "#/$defs/cancel"
+        },
+        "fields" : {
+          "items" : {
+            "$ref" : "#/$defs/input"
+          },
+          "type" : "array"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "submit" : {
+          "$ref" : "#/$defs/action",
+          "description" : "Needs an action (a form it would open is ignored)."
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "fields",
+        "submit"
+      ],
+      "type" : "object"
+    },
+    "tile" : {
+      "additionalProperties" : false,
+      "description" : "A grid tile or a board card.",
+      "properties" : {
+        "accessories" : {
+          "description" : "Cards only.",
+          "items" : {
+            "$ref" : "#/$defs/accessory"
+          },
+          "type" : "array"
+        },
+        "actions" : {
+          "items" : {
+            "$ref" : "#/$defs/action"
+          },
+          "type" : "array"
+        },
+        "badges" : {
+          "items" : {
+            "$ref" : "#/$defs/badge"
+          },
+          "type" : "array"
+        },
+        "disabled" : {
+          "type" : "boolean"
+        },
+        "icon" : {
+          "$ref" : "#/$defs/icon"
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "subtitle" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "tint" : {
+      "description" : "One hex colour; light and dark fills and text are derived from it.",
+      "examples" : [
+        "#3366CC"
+      ],
+      "pattern" : "^#[0-9A-Fa-f]{6}$",
+      "type" : "string"
+    },
+    "toolbar.button" : {
+      "additionalProperties" : false,
+      "anyOf" : [
+        {
+          "required" : [
+            "action"
+          ]
+        },
+        {
+          "required" : [
+            "form"
+          ]
+        }
+      ],
+      "description" : "A toolbar button.",
+      "properties" : {
+        "action" : {
+          "$ref" : "#/$defs/verb",
+          "description" : "The verb a click runs."
+        },
+        "confirm" : {
+          "$ref" : "#/$defs/confirm"
+        },
+        "disabled" : {
+          "type" : "boolean"
+        },
+        "form" : {
+          "$ref" : "#/$defs/sheetForm",
+          "description" : "A form the button opens in a sheet; then action may be absent."
+        },
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "button"
+        },
+        "style" : {
+          "enum" : [
+            "primary",
+            "destructive"
+          ],
+          "type" : "string"
+        },
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "toolbar.picker" : {
+      "additionalProperties" : false,
+      "description" : "A menu picker; its value is the tab's state.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "picker"
+        },
+        "options" : {
+          "items" : {
+            "$ref" : "#/$defs/option"
+          },
+          "type" : "array"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "options"
+      ],
+      "type" : "object"
+    },
+    "toolbar.search" : {
+      "additionalProperties" : false,
+      "description" : "A search field; its text is the tab's state.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "search"
+        },
+        "placeholder" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "id"
+      ],
+      "type" : "object"
+    },
+    "toolbar.segmented" : {
+      "additionalProperties" : false,
+      "description" : "A segmented control; its value is the tab's state.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "segmented"
+        },
+        "options" : {
+          "items" : {
+            "$ref" : "#/$defs/option"
+          },
+          "type" : "array"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "options"
+      ],
+      "type" : "object"
+    },
+    "toolbar.toggle" : {
+      "additionalProperties" : false,
+      "description" : "An on/off button; its value is the tab's state.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "const" : "toggle"
+        },
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "kind",
+        "id",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "toolbarItem" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/toolbar.segmented"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.picker"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.search"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.toggle"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.button"
+        }
+      ]
+    },
+    "verb" : {
+      "oneOf" : [
+        {
+          "$ref" : "#/$defs/verb.session.create"
+        },
+        {
+          "$ref" : "#/$defs/verb.session.open"
+        },
+        {
+          "$ref" : "#/$defs/verb.open.url"
+        },
+        {
+          "$ref" : "#/$defs/verb.open.file"
+        },
+        {
+          "$ref" : "#/$defs/verb.panel.open"
+        },
+        {
+          "$ref" : "#/$defs/verb.copy"
+        },
+        {
+          "$ref" : "#/$defs/verb.refresh"
+        },
+        {
+          "$ref" : "#/$defs/verb.callback"
+        },
+        {
+          "$ref" : "#/$defs/verb.terminal.run"
+        },
+        {
+          "$ref" : "#/$defs/verb.agent.prompt"
+        },
+        {
+          "$ref" : "#/$defs/verb.composer.insert"
+        }
+      ]
+    },
+    "verb.agent.prompt" : {
+      "additionalProperties" : false,
+      "description" : "Send a prompt to the session's agent, as if typed (queued while it works).",
+      "properties" : {
+        "text" : {
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "agent.prompt"
+        }
+      },
+      "required" : [
+        "verb",
+        "text"
+      ],
+      "type" : "object"
+    },
+    "verb.callback" : {
+      "additionalProperties" : true,
+      "description" : "Run the panel's program with a callback event carrying id and every other field.",
+      "properties" : {
+        "id" : {
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "callback"
+        }
+      },
+      "required" : [
+        "verb",
+        "id"
+      ],
+      "type" : "object"
+    },
+    "verb.composer.insert" : {
+      "additionalProperties" : false,
+      "description" : "Put text, or a file of the session as an attachment, in the agent's composer; never sent.",
+      "oneOf" : [
+        {
+          "required" : [
+            "text"
+          ]
+        },
+        {
+          "required" : [
+            "path"
+          ]
+        }
+      ],
+      "properties" : {
+        "path" : {
+          "examples" : [
+            "README.md"
+          ],
+          "type" : "string"
+        },
+        "text" : {
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "composer.insert"
+        }
+      },
+      "required" : [
+        "verb"
+      ],
+      "type" : "object"
+    },
+    "verb.copy" : {
+      "additionalProperties" : false,
+      "description" : "Copy text to the clipboard.",
+      "properties" : {
+        "text" : {
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "copy"
+        }
+      },
+      "required" : [
+        "verb",
+        "text"
+      ],
+      "type" : "object"
+    },
+    "verb.open.file" : {
+      "additionalProperties" : false,
+      "dependentRequired" : {
+        "column" : [
+          "line"
+        ]
+      },
+      "description" : "Open a file of the session in a preview tab, at a line and column (1-based).",
+      "properties" : {
+        "column" : {
+          "description" : "Needs line.",
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "line" : {
+          "minimum" : 1,
+          "type" : "integer"
+        },
+        "path" : {
+          "examples" : [
+            "README.md"
+          ],
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "open.file"
+        }
+      },
+      "required" : [
+        "verb",
+        "path"
+      ],
+      "type" : "object"
+    },
+    "verb.open.url" : {
+      "additionalProperties" : false,
+      "description" : "Open an http(s) link in a browser tab.",
+      "properties" : {
+        "url" : {
+          "examples" : [
+            "https://example.com/"
+          ],
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "open.url"
+        }
+      },
+      "required" : [
+        "verb",
+        "url"
+      ],
+      "type" : "object"
+    },
+    "verb.panel.open" : {
+      "additionalProperties" : false,
+      "description" : "Open a panel's tab (the same panel and props reuse one).",
+      "properties" : {
+        "panel" : {
+          "description" : "The panel's folder name.",
+          "examples" : [
+            "issues"
+          ],
+          "type" : "string"
+        },
+        "props" : {
+          "description" : "Up to 16 KB.",
+          "examples" : [
+            {
+              "id" : "42"
+            }
+          ],
+          "type" : "object"
+        },
+        "region" : {
+          "enum" : [
+            "main",
+            "bottom",
+            "side"
+          ],
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "panel.open"
+        }
+      },
+      "required" : [
+        "verb",
+        "panel"
+      ],
+      "type" : "object"
+    },
+    "verb.refresh" : {
+      "additionalProperties" : false,
+      "description" : "Run the panel again.",
+      "properties" : {
+        "verb" : {
+          "const" : "refresh"
+        }
+      },
+      "required" : [
+        "verb"
+      ],
+      "type" : "object"
+    },
+    "verb.session.create" : {
+      "additionalProperties" : false,
+      "description" : "Start a session: in project, else the project whose remote matches, else the panel's project.",
+      "not" : {
+        "required" : [
+          "project",
+          "remote"
+        ]
+      },
+      "properties" : {
+        "autoName" : {
+          "description" : "Name it from the prompt (default for a prompt alone).",
+          "type" : "boolean"
+        },
+        "branch" : {
+          "description" : "Its branch; an existing one is reused.",
+          "examples" : [
+            "fix-login"
+          ],
+          "type" : "string"
+        },
+        "name" : {
+          "type" : "string"
+        },
+        "project" : {
+          "description" : "A project id.",
+          "examples" : [
+            "mac:p1"
+          ],
+          "type" : "string"
+        },
+        "prompt" : {
+          "description" : "The first prompt.",
+          "type" : "string"
+        },
+        "provider" : {
+          "description" : "The agent, e.g. claude or codex.",
+          "examples" : [
+            "codex"
+          ],
+          "type" : "string"
+        },
+        "remote" : {
+          "description" : "A git remote; the person picks when several projects match.",
+          "examples" : [
+            "git@github.com:me/app.git"
+          ],
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "session.create"
+        },
+        "worktree" : {
+          "description" : "A new worktree (true) or the project folder (false); default: a worktree when branch is set.",
+          "type" : "boolean"
+        }
+      },
+      "required" : [
+        "verb"
+      ],
+      "type" : "object"
+    },
+    "verb.session.open" : {
+      "additionalProperties" : false,
+      "description" : "Show a session, or the newest live session on a branch (a new worktree on it when none).",
+      "oneOf" : [
+        {
+          "required" : [
+            "session"
+          ]
+        },
+        {
+          "required" : [
+            "branch"
+          ]
+        }
+      ],
+      "properties" : {
+        "branch" : {
+          "examples" : [
+            "fix-login"
+          ],
+          "type" : "string"
+        },
+        "session" : {
+          "description" : "A session id.",
+          "examples" : [
+            "mac:s1"
+          ],
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "session.open"
+        }
+      },
+      "required" : [
+        "verb"
+      ],
+      "type" : "object"
+    },
+    "verb.terminal.run" : {
+      "additionalProperties" : false,
+      "description" : "Run a command in a terminal tab of the session; a click reruns it in the same terminal once it exited.",
+      "properties" : {
+        "close" : {
+          "description" : "onSuccess: close the terminal when the command exits 0.",
+          "enum" : [
+            "never",
+            "onSuccess"
+          ],
+          "examples" : [
+            "onSuccess"
+          ],
+          "type" : "string"
+        },
+        "command" : {
+          "description" : "Run by the login shell.",
+          "examples" : [
+            "make test"
+          ],
+          "maxLength" : 8192,
+          "type" : "string"
+        },
+        "cwd" : {
+          "description" : "Relative to the session's folder, or absolute.",
+          "examples" : [
+            "Sources"
+          ],
+          "type" : "string"
+        },
+        "terminal" : {
+          "description" : "The terminal's name (default: the command).",
+          "maxLength" : 64,
+          "type" : "string"
+        },
+        "verb" : {
+          "const" : "terminal.run"
+        }
+      },
+      "required" : [
+        "verb",
+        "command"
+      ],
+      "type" : "object"
+    }
+  },
+  "$id" : "https://butitworks.com/percolator/schemas/panel-tree.schema.json",
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties" : false,
+  "description" : "One view tree a panel program prints on stdout.",
+  "properties" : {
+    "$schema" : {
+      "description" : "This schema's URL, for editors; Percolator ignores it.",
+      "type" : "string"
+    },
+    "badge" : {
+      "$ref" : "#/$defs/badge",
+      "description" : "The badge on the panel's tab."
+    },
+    "body" : {
+      "$ref" : "#/$defs/node"
+    },
+    "panelAPI" : {
+      "description" : "Equal to panel.json's panelAPI.",
+      "maximum" : 1,
+      "minimum" : 1,
+      "type" : "integer"
+    },
+    "then" : {
+      "$ref" : "#/$defs/chainableVerb",
+      "description" : "A callback run's one verb to run next under the same click."
+    },
+    "toolbar" : {
+      "description" : "Controls above the body; their values come back as the tab's state.",
+      "items" : {
+        "$ref" : "#/$defs/toolbarItem"
+      },
+      "type" : "array"
+    }
+  },
+  "required" : [
+    "panelAPI",
+    "body"
+  ],
+  "title" : "Percolator panel view tree",
+  "type" : "object"
+}

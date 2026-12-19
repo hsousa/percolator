@@ -1,0 +1,156 @@
+{
+  "$defs" : {
+    "refresh" : {
+      "additionalProperties" : false,
+      "description" : "When an open tab reruns on its own.",
+      "properties" : {
+        "every" : {
+          "description" : "The interval in seconds (10 to 86400).",
+          "examples" : [
+            300
+          ],
+          "exclusiveMinimum" : 0,
+          "type" : "number"
+        },
+        "hidden" : {
+          "description" : "While the tab isn't shown: backoff (the default: the gap doubles up to 30 min), always or paused.",
+          "enum" : [
+            "backoff",
+            "always",
+            "paused"
+          ],
+          "examples" : [
+            "always"
+          ],
+          "type" : "string"
+        },
+        "on" : {
+          "description" : "Session events that rerun the tab.",
+          "items" : {
+            "description" : "git: the session's git state changed; agent: an agent finished a turn.",
+            "enum" : [
+              "git",
+              "agent"
+            ],
+            "type" : "string"
+          },
+          "type" : "array"
+        },
+        "watch" : {
+          "description" : "Paths in the session's checkout whose changes rerun the tab.",
+          "items" : {
+            "description" : "A path relative to the checkout; . is the whole checkout.",
+            "examples" : [
+              "Sources"
+            ],
+            "type" : "string"
+          },
+          "maxItems" : 16,
+          "type" : "array"
+        }
+      },
+      "type" : "object"
+    }
+  },
+  "$id" : "https://butitworks.com/percolator/schemas/panel.schema.json",
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties" : false,
+  "description" : "A native panel's panel.json: what its program is and how Percolator runs it.",
+  "properties" : {
+    "$schema" : {
+      "description" : "This schema's URL, for editors; Percolator ignores it.",
+      "type" : "string"
+    },
+    "panelAPI" : {
+      "description" : "The view tree API the program prints.",
+      "maximum" : 1,
+      "minimum" : 1,
+      "type" : "integer"
+    },
+    "props" : {
+      "description" : "Props and their defaults: a tab's own props (from panel.open) replace them by key.",
+      "examples" : [
+        {
+          "state" : "open"
+        }
+      ],
+      "type" : "object"
+    },
+    "refresh" : {
+      "description" : "When an open tab reruns on its own: an interval in seconds, or an object.",
+      "oneOf" : [
+        {
+          "description" : "The interval in seconds.",
+          "examples" : [
+            300
+          ],
+          "exclusiveMinimum" : 0,
+          "type" : "number"
+        },
+        {
+          "$ref" : "#/$defs/refresh"
+        }
+      ]
+    },
+    "run" : {
+      "oneOf" : [
+        {
+          "description" : "The program: a path in the panel's folder (./panel.py) or a name on PATH.",
+          "examples" : [
+            "./panel.sh"
+          ],
+          "type" : "string"
+        },
+        {
+          "description" : "The program and its arguments, never a shell line.",
+          "items" : {
+            "type" : "string"
+          },
+          "maxItems" : 64,
+          "minItems" : 1,
+          "type" : "array"
+        }
+      ]
+    },
+    "symbol" : {
+      "description" : "An SF Symbol for the tab.",
+      "examples" : [
+        "arrow.triangle.pull"
+      ],
+      "maxLength" : 100,
+      "type" : "string"
+    },
+    "timeout" : {
+      "description" : "Seconds a run may take (default 30); more than 120 is capped.",
+      "examples" : [
+        60
+      ],
+      "exclusiveMinimum" : 0,
+      "type" : "number"
+    },
+    "title" : {
+      "description" : "The tab's title.",
+      "examples" : [
+        "Pull requests"
+      ],
+      "maxLength" : 200,
+      "type" : "string"
+    },
+    "words" : {
+      "description" : "Extra words the palette matches.",
+      "items" : {
+        "maxLength" : 100,
+        "type" : "string"
+      },
+      "maxItems" : 32,
+      "type" : "array"
+    }
+  },
+  "required" : [
+    "panelAPI",
+    "title",
+    "run"
+  ],
+  "title" : "Percolator panel.json",
+  "type" : "object"
+}

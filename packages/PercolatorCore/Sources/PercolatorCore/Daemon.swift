@@ -1049,6 +1049,11 @@ public final class Daemon: Sendable {
             await hostSettings.seed { [store = manager.store] in await store.restoreHostSettings($0) }
             // Seeding publishes no event: the panels' refresh overrides (#1418) take it from here.
             if let settings = await manager.store.hostSettings { await panels.setOverrides(settings: settings) }
+            // This build's panel schemas for authors' editors (#1431); a failure only costs them autocomplete.
+            let schemas = paths.schemas
+            do { _ = try await BlockingIO.run { try PanelSchema.install(in: schemas) } } catch {
+                Self.logger.error("Writing the panel schemas failed: \(error.localizedDescription, privacy: .public)")
+            }
             // The System accounts are listed from the first Welcome (no sign-in state yet); their state is read in the
             // background, since `claude auth status` can take a while.
             await accountService.refreshSystemAccounts(readStatus: false, silently: true)

@@ -23,10 +23,31 @@ enum PanelCommand: Equatable, Sendable {
     /// Text, or a session file as an attachment, into the main agent's composer draft on the clicking device; never sent.
     case composerInsert(PanelComposerContent)
 
+    /// THE verb names this daemon runs (`PanelSchema` lists them for authors).
+    enum Verb: String, CaseIterable, Sendable {
+        case sessionCreate = "session.create"
+        case sessionOpen = "session.open"
+        case openURL = "open.url"
+        case openFile = "open.file"
+        case panelOpen = "panel.open"
+        case copy
+        case refresh
+        case callback
+        case terminalRun = "terminal.run"
+        case agentPrompt = "agent.prompt"
+        case composerInsert = "composer.insert"
+
+        /// Whether a callback run may print it as its `then`: no second callback, no refresh (the run just redrew).
+        var isChainable: Bool { self != .callback && self != .refresh }
+    }
+
     static func parse(_ verb: PanelVerb) throws(ProtocolError) -> PanelCommand {
         let fields = Fields(verb: verb)
-        switch verb.verb {
-        case "session.create":
+        guard let name = Verb(rawValue: verb.verb) else {
+            throw ProtocolError(code: .invalidRequest, message: "This Percolator can't run the panel verb \(verb.verb)")
+        }
+        switch name {
+        case .sessionCreate:
             let project = try fields.string("project")
             let projectID = try project.map { text throws(ProtocolError) -> ProjectID in
                 guard let id = ProjectID(string: text) else { throw fields.bad("project", "isn't a project id") }
@@ -41,7 +62,7 @@ enum PanelCommand: Equatable, Sendable {
                 remote: remote, project: projectID, name: try fields.string("name"), prompt: try fields.string("prompt"),
                 worktree: worktree, branch: branch,
                 provider: try fields.string("provider").map(ProviderID.init(rawValue:)), autoName: try fields.bool("autoName")))
-        case "session.open":
+        case .sessionOpen:
             let session = try fields.string("session").map { text throws(ProtocolError) -> SessionID in
                 guard let id = SessionID(string: text) else { throw fields.bad("session", "isn't a session id") }
                 return id
@@ -51,18 +72,18 @@ enum PanelCommand: Equatable, Sendable {
                 throw ProtocolError(code: .invalidRequest, message: "session.open needs one of session or branch")
             }
             return .sessionOpen(session: session, branch: branch)
-        case "open.url":
+        case .openURL:
             let url = try fields.required("url")
             guard let scheme = URL(string: url)?.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                 throw fields.bad("url", "isn't an http or https link")
             }
             return .openURL(url)
-        case "open.file":
+        case .openFile:
             let line = try fields.position("line")
             let column = try fields.position("column")
             guard column == nil || line != nil else { throw fields.bad("column", "needs a line") }
             return .openFile(path: try fields.required("path"), line: line, column: column)
-        case "panel.open":
+        case .panelOpen:
             let props = try fields.object("props")
             if let props, !PanelTab.fits(props) { throw fields.bad("props", "are over \(PanelTab.maxJSONBytes / 1024) KB") }
             let region = try fields.string("region").map { text throws(ProtocolError) -> LayoutRegion in
@@ -72,16 +93,16 @@ enum PanelCommand: Equatable, Sendable {
                 return region
             }
             return .panelOpen(panel: try fields.required("panel"), props: props, region: region)
-        case "copy":
+        case .copy:
             guard let text = verb.arguments["text"]?.stringValue else { throw fields.bad("text", "is missing") }
             return .copy(text)
-        case "refresh":
+        case .refresh:
             return .refresh
-        case "callback":
+        case .callback:
             var arguments = verb.arguments
             arguments["id"] = nil
             return .callback(id: try fields.required("id"), arguments: arguments)
-        case "terminal.run":
+        case .terminalRun:
             let command = try fields.required("command")
             guard command.utf8.count <= PanelTerminalRun.maxCommandBytes else {
                 throw fields.bad("command", "is over \(PanelTerminalRun.maxCommandBytes / 1024) KB")
@@ -94,9 +115,9 @@ enum PanelCommand: Equatable, Sendable {
             guard close == nil || close == "never" || close == "onSuccess" else { throw fields.bad("close", "isn't never or onSuccess") }
             return .terminalRun(PanelTerminalRun(
                 command: command, terminal: terminal, cwd: try fields.string("cwd"), closeOnSuccess: close == "onSuccess"))
-        case "agent.prompt":
+        case .agentPrompt:
             return .agentPrompt(try fields.required("text"))
-        case "composer.insert":
+        case .composerInsert:
             let text = verb.arguments["text"].flatMap { $0 == .null ? nil : $0 }
             let path = try fields.string("path")
             guard (text == nil) != (path == nil) else {
@@ -105,8 +126,6 @@ enum PanelCommand: Equatable, Sendable {
             if let path { return .composerInsert(.path(path)) }
             guard let text = text?.stringValue, !text.isEmpty else { throw fields.bad("text", "isn't a non-empty string") }
             return .composerInsert(.text(text))
-        default:
-            throw ProtocolError(code: .invalidRequest, message: "This Percolator can't run the panel verb \(verb.verb)")
         }
     }
 

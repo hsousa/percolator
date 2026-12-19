@@ -326,6 +326,11 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   from the end, the primary button and search last.
 - States: disabled (dimmed, no hover, `isEnabled` false), pressed, on/off for toggles, busy (a button whose callback
   runs shows a small progress view in its symbol's place; the bar stays usable).
+- Run in flight (#1487): a run the person caused (toolbar change, Refresh, Retry) shows a small spinner after
+  `PanelRunIndicator.delay` in a slot reserved at the bar's trailing edge (the bar never refolds), else the content's
+  top-trailing corner (no inline toolbar, a failed first run); background runs never show it. The client's
+  `PanelTabModel.showsRunProgress` = that run is asked and the view is `running`; it ends with a finished view after a
+  running one, a new `updatedAt`/`error` (its running view coalesced away), or the request's refusal.
 - Keyboard: ⌘F focuses search; Esc in search clears it, then leaves it. Values reach the daemon on change (search
   debounced by the client).
 - Ids: `panel-toolbar-<id>`; buttons without id `panel-toolbar-button-<n>`.

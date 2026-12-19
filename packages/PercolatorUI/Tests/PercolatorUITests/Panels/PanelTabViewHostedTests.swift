@@ -191,5 +191,21 @@ import Testing
         await host(view { $0.problem = .needsNewer; $0.error = failure }, width: 600)
         await host(view { $0.error = failure }, width: 600)
     }
+
+    /// The person's run going (#1487): in the toolbar's trailing slot, else the corner (no toolbar, a failed first run).
+    @Test func aRunThePersonCausedDraws() async throws {
+        let withToolbar = try PanelPresentationTests.decode(PanelTree.self, #"""
+        {"panelAPI":1,"toolbar":[{"kind":"search","id":"q"},{"kind":"button","title":"New","style":"primary","action":{"verb":"callback","id":"n"}}],
+         "body":{"kind":"empty","title":"Nothing"}}
+        """#)
+        let bare = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"empty","title":"Nothing"}}"#)
+        let failure = PanelRunError(message: "boom", at: Date(timeIntervalSince1970: 0))
+        for running in [view { $0.tree = withToolbar; $0.running = true }, view { $0.tree = bare; $0.running = true },
+                        view { $0.error = failure; $0.running = true }] {
+            for width in [900.0, 200.0] {
+                await host(running, width: width) { $0.refresh() }
+            }
+        }
+    }
 }
 #endif

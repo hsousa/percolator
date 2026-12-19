@@ -150,6 +150,9 @@ public final class PanelTabModel {
     /// A running view was seen since the last finished one: the next finished view ends that run (even one that failed
     /// and kept the tree and its `updatedAt`).
     @ObservationIgnored private var runSeen = false
+    /// The run the person asked for last, until its end (`OwnRun.ended(by:)`) or its request's refusal.
+    private var ownRun: OwnRun?
+    @ObservationIgnored private var ownRunAsks = 0
     /// Test seam: acts sent and not answered yet.
     private(set) var actsInFlight = 0
 
@@ -173,6 +176,9 @@ public final class PanelTabModel {
     public var tab: PanelTab? { source.session(key.session)?.panelTabs?.first { $0.id == key.tab } }
     public var tree: PanelTree? { view?.tree }
     var hasActInFlight: Bool { actsInFlight > 0 }
+
+    /// A run the person caused (a toolbar change, Refresh, Retry) is going (#1487): never a background run's.
+    public var showsRunProgress: Bool { ownRun != nil && view?.running == true }
 
     /// Whether the daemon knows `panel.refresh` (an older one in the window doesn't): Refresh and Retry show only then.
     public var canRefresh: Bool { source.supports(method: "panel.refresh") }
@@ -298,6 +304,7 @@ public final class PanelTabModel {
         if phase != .live { phase = .live }
         let runEnded = runSeen && !view.running
         runSeen = view.running
+        followOwnRun(view)
         guard view.updatedAt != previous || runEnded else { return }
         let rows = Set((sections ?? []).flatMap { $0.rows.map(\.id) })
         viewSettles += 1
@@ -412,14 +419,36 @@ public final class PanelTabModel {
     private func sendState() {
         let sent = edits
         let state = (tab?.state ?? [:]).merging(sent) { _, edit in edit }
+        let ask = askOwnRun()
         Task { [weak self, source, key] in
             do {
                 try await source.setPanelState(session: key.session, tab: key.tab, state: state)
                 self?.dropEdits(sent)
             } catch {
                 self?.dropEdits(sent)
+                self?.ownRunRefused(ask)
                 self?.actionError = Self.message(error)
             }
+        }
+    }
+
+    /// A run the person caused: the daemon answers at once and runs after, so the view as it is now is the baseline.
+    private func askOwnRun() -> Int {
+        ownRunAsks += 1
+        ownRun = OwnRun(ask: ownRunAsks, updatedAt: view?.updatedAt, error: view?.error)
+        return ownRunAsks
+    }
+
+    private func ownRunRefused(_ ask: Int) {
+        if ownRun?.ask == ask { ownRun = nil }
+    }
+
+    private func followOwnRun(_ view: PanelView) {
+        guard let run = ownRun else { return }
+        if view.running {
+            if !run.seenRunning { ownRun?.seenRunning = true }
+        } else if run.ended(by: view) {
+            ownRun = nil
         }
     }
 
@@ -429,8 +458,14 @@ public final class PanelTabModel {
     }
 
     public func refresh() {
+        let ask = askOwnRun()
         Task { [weak self, source, key] in
-            do { try await source.refreshPanel(session: key.session, tab: key.tab) } catch { self?.actionError = Self.message(error) }
+            do {
+                try await source.refreshPanel(session: key.session, tab: key.tab)
+            } catch {
+                self?.ownRunRefused(ask)
+                self?.actionError = Self.message(error)
+            }
         }
     }
 
@@ -504,5 +539,18 @@ public final class PanelTabModel {
         case .toggle(let toggle) where toggle.id == id: .bool(toggle.value)
         default: nil
         }
+    }
+}
+
+/// A run the person asked for (#1487) and the view shown when they did.
+struct OwnRun: Equatable {
+    let ask: Int
+    let updatedAt: Date?
+    let error: PanelRunError?
+    var seenRunning = false
+
+    /// A finished view ends it once it was seen running, or (its running view coalesced away) by a new tree or failure.
+    func ended(by view: PanelView) -> Bool {
+        !view.running && (seenRunning || view.updatedAt != updatedAt || view.error != error)
     }
 }

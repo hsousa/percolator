@@ -1,0 +1,1 @@
+NEW mac,ios: Panels show a small spinner while a rerun you asked for (a toolbar change, Refresh or Retry) is still loading. (#1487)

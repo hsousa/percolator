@@ -12,6 +12,8 @@ struct PanelToolbarView: View {
     let selectedRows: [String]?
     /// iPhone (#1422): only these items draw here (segmented, placeholders); the rest are the navigation bar's.
     var compactInline: [Int]?
+    /// A run the person caused is going (#1487): the trailing slot (always reserved, so the bar never refolds) spins.
+    let running: Bool
     @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
@@ -19,6 +21,7 @@ struct PanelToolbarView: View {
             if let compactInline {
                 HStack(spacing: geometry.toolbarSpacing) {
                     ForEach(compactInline, id: \.self) { index in control(at: index, iconOnly: true) }
+                    PanelRunSlot(running: running)
                 }
                 .frame(maxWidth: .infinity)
             } else {
@@ -53,6 +56,7 @@ struct PanelToolbarView: View {
                 .accessibilityIdentifier("panel-toolbar-more")
             }
             ForEach(primary, id: \.self) { index in control(at: index, iconOnly: false) }
+            PanelRunSlot(running: running)
         }
     }
 
@@ -119,6 +123,30 @@ struct PanelToolbarView: View {
         Binding(
             get: { runner.model.value(of: id)?.boolValue ?? false },
             set: { runner.model.setValue(.bool($0), for: id, debounced: false) })
+    }
+}
+
+/// The toolbar's trailing slot for `PanelRunSpinner`, reserved whether or not it spins.
+struct PanelRunSlot: View {
+    let running: Bool
+    @Environment(\.panelGeometry) private var geometry
+
+    var body: some View {
+        ZStack {
+            if running { PanelRunSpinner() }
+        }
+        .frame(width: geometry.iconSlot, height: geometry.iconSlot)
+    }
+}
+
+/// A run the person caused is going (#1487): a small spinner after `PanelRunIndicator.delay`.
+struct PanelRunSpinner: View {
+    var body: some View {
+        DelayedProgressView(delay: PanelRunIndicator.delay)
+            .controlSize(.small)
+            .help(String(localized: "Updating…", bundle: #bundle))
+            .accessibilityLabel(String(localized: "Updating", bundle: #bundle))
+            .accessibilityIdentifier(PanelRunIndicator.id)
     }
 }
 

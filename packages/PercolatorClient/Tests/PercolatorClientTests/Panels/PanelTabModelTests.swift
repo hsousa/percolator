@@ -77,7 +77,12 @@ import PercolatorProtocol
             try trustResult.get()
         }
 
-        func refreshPanel(session: SessionID, tab: PanelTabID) async throws { refreshes += 1 }
+        var refreshResult: Result<Void, ProtocolError> = .success(())
+
+        func refreshPanel(session: SessionID, tab: PanelTabID) async throws {
+            refreshes += 1
+            try refreshResult.get()
+        }
 
         func supports(method: String) -> Bool { !refusedMethods.contains(method) }
     }

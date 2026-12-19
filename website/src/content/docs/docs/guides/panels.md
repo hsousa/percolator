@@ -300,6 +300,9 @@ default; the wait doubles up to 30 minutes, and showing the tab reruns it at onc
 `watch` lists up to 16 paths in the session's folder whose changes rerun the tab (`.` is the whole folder). `on` reruns
 the tab when the session's git state changes (`git`) or an agent finishes a turn (`agent`).
 
+While a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment, a small spinner shows
+at the toolbar's trailing edge, or in the tab's top corner when it has no toolbar. Reruns on their own show none.
+
 You can override how often each panel refreshes in **Settings > Panels**; see
 [Settings](/percolator/docs/reference/settings/).
 

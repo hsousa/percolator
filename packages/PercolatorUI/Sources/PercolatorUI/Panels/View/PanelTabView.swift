@@ -12,6 +12,7 @@ public struct PanelTabView: View {
     let chrome: PanelChrome
     @State private var runner: PanelActionRunner
     @Environment(\.panelHostActions) private var hostActions
+    @Environment(\.panelGeometry) private var geometry
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -76,8 +77,27 @@ public struct PanelTabView: View {
             }
     }
 
-    @ViewBuilder private var content: some View {
-        switch PanelBodyState.of(phase: model.phase, view: model.view) {
+    /// The toolbar items that draw in the panel (iPhone: the inline ones), nil for the full bar.
+    private func compactInline(_ items: [PanelToolbarItem]) -> [Int]? {
+        isCompact ? PanelToolbarFold.compact(items).inline : nil
+    }
+
+    private var content: some View {
+        let state = PanelBodyState.of(phase: model.phase, view: model.view)
+        let toolbarDrawn: Bool = if case .tree(let tree, _) = state {
+            PanelRunIndicator.toolbarDrawn(items: tree.toolbar, compactInline: compactInline(tree.toolbar ?? []))
+        } else {
+            false
+        }
+        let place = PanelRunIndicator.place(showing: model.showsRunProgress, state: state, toolbarDrawn: toolbarDrawn)
+        return stateContent(state, running: place == .toolbar)
+            .overlay(alignment: .topTrailing) {
+                if place == .corner { PanelRunSpinner().padding(geometry.toolbarPadding) }
+            }
+    }
+
+    @ViewBuilder private func stateContent(_ state: PanelBodyState, running: Bool) -> some View {
+        switch state {
         case .loading:
             PanelLoadingContent()
         case .unavailable(let message):
@@ -91,12 +111,10 @@ public struct PanelTabView: View {
                               retry: retry)
         case .tree(let tree, let banner):
             VStack(spacing: 0) {
-                if let items = tree.toolbar, !items.isEmpty {
-                    let inline = isCompact ? PanelToolbarFold.compact(items).inline : nil
-                    if inline?.isEmpty != true {
-                        PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: inline)
-                        Divider()
-                    }
+                if let items = tree.toolbar, PanelRunIndicator.toolbarDrawn(items: items, compactInline: compactInline(items)) {
+                    PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: compactInline(items),
+                                     running: running)
+                    Divider()
                 }
                 if let banner {
                     PanelRunErrorBanner(error: banner, retry: retry)

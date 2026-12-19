@@ -298,3 +298,33 @@ public enum PanelActMarks {
         return keys.lazy.compactMap { model.actFailure($0) }.first
     }
 }
+
+/// Where a panel tab shows that a run the person caused is going (#1487, spec "Toolbar"): a quiet spinner after `delay`
+/// (fast runs never flash one) in the toolbar's trailing slot when the toolbar draws in the panel, else the content's
+/// top-trailing corner. Nowhere while loading (its own spinner) or where nothing reruns.
+public enum PanelRunIndicator {
+    public enum Place: Equatable, Sendable {
+        case toolbar
+        case corner
+    }
+
+    /// Longer than `DelayedProgressView.defaultDelay`: a local panel's rerun usually lands within it.
+    public static let delay: Duration = .milliseconds(500)
+    public static let id = "panel-running"
+
+    /// `showing`: `PanelTabModel.showsRunProgress`.
+    public static func place(showing: Bool, state: PanelBodyState, toolbarDrawn: Bool) -> Place? {
+        guard showing else { return nil }
+        switch state {
+        case .tree: return toolbarDrawn ? .toolbar : .corner
+        case .failed: return .corner
+        case .loading, .unavailable, .approval, .problem: return nil
+        }
+    }
+
+    /// Whether the toolbar draws in the panel: it has items and, on iPhone (`compactInline`), some stay inline.
+    public static func toolbarDrawn(items: [PanelToolbarItem]?, compactInline: [Int]?) -> Bool {
+        guard let items, !items.isEmpty else { return false }
+        return compactInline?.isEmpty != true
+    }
+}

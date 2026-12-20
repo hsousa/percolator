@@ -44,11 +44,14 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     /// `panel.catalog` only: what `panel.trust` approves, for a project panel that `needsApproval` and whose folder could
     /// be read. Added in 213 (#1429).
     public var approval: PanelApproval?
+    /// The manifest's `capabilities`: the effectful verbs its clicks may run (`panel.json`, #1478), as written; nil when
+    /// `panel.json` doesn't parse. Added in 215 (#1478).
+    public var capabilities: [String]?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
         needsApproval: Bool = false, props: [String: JSONValue]? = nil, shadows: Source? = nil, refresh: PanelRefreshInfo? = nil,
-        lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil
+        lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil, capabilities: [String]? = nil
     ) {
         self.name = name
         self.title = title
@@ -62,10 +65,11 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.refresh = refresh
         self.lastRun = lastRun
         self.approval = approval
+        self.capabilities = capabilities
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval
+        case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval, capabilities
     }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
@@ -83,6 +87,7 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         refresh = container.lossy(forKey: .refresh)
         lastRun = container.lossy(forKey: .lastRun)
         approval = container.lossy(forKey: .approval)
+        capabilities = container.lossy(forKey: .capabilities)
     }
 }
 
@@ -129,15 +134,18 @@ public struct PanelLastRun: Codable, Hashable, Sendable {
     public var error: PanelRunError?
     /// The tail of its standard error, on success too.
     public var stderr: String?
+    /// What the author should fix that doesn't stop the panel (`PanelCheckResult.warnings`); nil when none. Added in 215 (#1478).
+    public var warnings: [String]?
 
-    public init(at: Date, milliseconds: Int? = nil, error: PanelRunError? = nil, stderr: String? = nil) {
+    public init(at: Date, milliseconds: Int? = nil, error: PanelRunError? = nil, stderr: String? = nil, warnings: [String]? = nil) {
         self.at = at
         self.milliseconds = milliseconds
         self.error = error
         self.stderr = stderr
+        self.warnings = warnings
     }
 
-    private enum CodingKeys: String, CodingKey { case at, milliseconds, error, stderr }
+    private enum CodingKeys: String, CodingKey { case at, milliseconds, error, stderr, warnings }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -145,6 +153,7 @@ public struct PanelLastRun: Codable, Hashable, Sendable {
         milliseconds = container.lossy(forKey: .milliseconds)
         error = container.lossy(forKey: .error)
         stderr = container.lossy(forKey: .stderr)
+        warnings = container.lossy(forKey: .warnings)
     }
 }
 
@@ -193,10 +202,13 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
     public var picture: Data?
     /// Why a picture `screenshot` asked for didn't come (no Mac app connected, timed out, ...). Added in 211 (#1427).
     public var pictureProblem: String?
+    /// What the author should fix that doesn't stop the panel: a click in the tree (or its `then`) whose verb the manifest's
+    /// `capabilities` doesn't declare, a name there this Percolator doesn't know; nil when none. Added in 215 (#1478).
+    public var warnings: [String]?
 
     public init(
         tree: PanelTree? = nil, error: PanelRunError? = nil, stderr: String? = nil, milliseconds: Int? = nil, approval: PanelApproval? = nil,
-        problem: PanelProblem? = nil, picture: Data? = nil, pictureProblem: String? = nil
+        problem: PanelProblem? = nil, picture: Data? = nil, pictureProblem: String? = nil, warnings: [String]? = nil
     ) {
         self.tree = tree
         self.error = error
@@ -206,9 +218,10 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         self.problem = problem
         self.picture = picture
         self.pictureProblem = pictureProblem
+        self.warnings = warnings
     }
 
-    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem, picture, pictureProblem }
+    private enum CodingKeys: String, CodingKey { case tree, error, stderr, milliseconds, approval, problem, picture, pictureProblem, warnings }
 
     /// Tolerant: each field that doesn't decode reads nil.
     public init(from decoder: any Decoder) throws {
@@ -221,5 +234,6 @@ public struct PanelCheckResult: Codable, Hashable, Sendable {
         problem = container.lossy(forKey: .problem)
         picture = container.lossy(forKey: .picture)
         pictureProblem = container.lossy(forKey: .pictureProblem)
+        warnings = container.lossy(forKey: .warnings)
     }
 }

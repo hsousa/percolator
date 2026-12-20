@@ -162,15 +162,19 @@ public struct PanelApproval: Codable, Hashable, Sendable {
     public var hash: String
     /// A changed folder of a panel approved before (re-prompt), not a first approval.
     public var changed: Bool
+    /// The manifest's `capabilities` as written: the effectful verbs its clicks may run, shown with "Approve to run"; nil
+    /// from an older daemon. Added in 215 (#1478).
+    public var capabilities: [String]?
 
-    public init(panel: String, path: String, hash: String, changed: Bool = false) {
+    public init(panel: String, path: String, hash: String, changed: Bool = false, capabilities: [String]? = nil) {
         self.panel = panel
         self.path = path
         self.hash = hash
         self.changed = changed
+        self.capabilities = capabilities
     }
 
-    private enum CodingKeys: String, CodingKey { case panel, path, hash, changed }
+    private enum CodingKeys: String, CodingKey { case panel, path, hash, changed, capabilities }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -178,6 +182,7 @@ public struct PanelApproval: Codable, Hashable, Sendable {
         path = try container.decode(String.self, forKey: .path)
         hash = try container.decode(String.self, forKey: .hash)
         changed = container.lossy(forKey: .changed) ?? false
+        capabilities = container.lossy(forKey: .capabilities)
     }
 }
 

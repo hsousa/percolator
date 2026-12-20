@@ -25,6 +25,19 @@ struct PanelManifest: Sendable, Equatable {
     var props: [String: JSONValue]?
     /// Extra words the palette matches (#1428).
     var words: [String]?
+    /// `capabilities` as written (trimmed, duplicates dropped): the effectful verbs its clicks may run (#1478). Required:
+    /// `[]` declares none.
+    var capabilities: [String] = []
+
+    /// The verbs that need declaring (`PanelCommand.Verb.needsCapability`) this manifest declares.
+    var allowed: Set<PanelCommand.Verb> {
+        Set(capabilities.compactMap(PanelCommand.Verb.init(rawValue:)).filter(\.needsCapability))
+    }
+
+    /// Names in `capabilities` this Percolator has no verb for (a typo, a newer verb): ignored, warned by `panel.check`.
+    var unknownCapabilities: [String] {
+        capabilities.filter { PanelCommand.Verb(rawValue: $0) == nil }
+    }
 
     static func parse(_ data: Data) throws(PanelManifestError) -> PanelManifest {
         guard data.count <= maxBytes else { throw .invalid("panel.json is larger than \(maxBytes / 1024) KB") }
@@ -40,6 +53,7 @@ struct PanelManifest: Sendable, Equatable {
         }
         let run = try parseRun(object["run"])
         var manifest = PanelManifest(panelAPI: Int(api), title: title, run: run, timeout: defaultTimeout)
+        manifest.capabilities = try parseCapabilities(object["capabilities"])
         if case .string(let symbol)? = object["symbol"] { manifest.symbol = clean(symbol, limit: 100) }
         manifest.refresh = try PanelRefreshSpec.parse(object["refresh"])
         if let timeout = object["timeout"] {
@@ -73,6 +87,25 @@ struct PanelManifest: Sendable, Equatable {
             throw .invalid("panel.json's run is the program and its arguments, as a list of strings")
         }
         return run
+    }
+
+    /// `capabilities`: a list of verb names (<= 32, each <= 100 characters), duplicates dropped. Missing is an error, so an
+    /// author always says what the panel's buttons reach.
+    private static func parseCapabilities(_ value: JSONValue?) throws(PanelManifestError) -> [String] {
+        guard let value else {
+            throw .invalid("panel.json needs capabilities: the verbs its buttons run, [] for none")
+        }
+        guard case .array(let items) = value, items.count <= 32 else {
+            throw .invalid("panel.json's capabilities is a list of verb names")
+        }
+        var names: [String] = []
+        for item in items {
+            guard let name = item.stringValue.flatMap({ clean($0, limit: 100) }) else {
+                throw .invalid("panel.json's capabilities is a list of verb names")
+            }
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
     }
 
     /// `text` trimmed, nil when empty, longer than `limit` or holding a control character.

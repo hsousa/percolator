@@ -18,7 +18,7 @@ final class PanelTabUITests: PercolatorUITestCase {
     }
 
     private static func manifest(run: String) -> String {
-        #"{"panelAPI":1,"title":"Pull requests","symbol":"arrow.triangle.pull","run":\#(run)}"#
+        #"{"panelAPI":1,"capabilities":["open.url"],"title":"Pull requests","symbol":"arrow.triangle.pull","run":\#(run)}"#
     }
 
     private static func tree(rows: String) -> String {

@@ -255,8 +255,9 @@ Set `keep`, `olderThanDays` or both. A rule that would delete every match is ref
 You rarely edit these by hand. **Settings > Panels** lists the panels on a host: the bundled ones and your own in
 `~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
 `.percolator/panels` in its folder, are under **Panels** in the project's settings, where you can also approve one that
-waits for approval. Each panel's page sets how it refreshes while hidden and how often (Default removes the key),
-shows its last run with its output, and shows where its folder is.
+waits for approval. Each panel's page lists what its buttons can do (its
+[capabilities](/percolator/docs/guides/panels/#capabilities)), sets how it refreshes while hidden and how often (Default
+removes the key), shows its last run with its output and any warnings, and shows where its folder is.
 
 Choosing Default removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

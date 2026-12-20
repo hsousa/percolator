@@ -31,7 +31,10 @@ enum PanelFake {
     exit "$(cat "$t/status" 2>/dev/null || echo 0)"
     """#
 
-    static let manifest = #"{"panelAPI":1,"title":"Fake","run":"./run","props":{"limit":10,"repo":"x"}}"#
+    /// Every verb that needs declaring (#1478), as a JSON list's items.
+    static let allCapabilities = PanelCommand.Verb.allCases.filter(\.needsCapability).map { "\"\($0.rawValue)\"" }.joined(separator: ",")
+
+    static let manifest = #"{"panelAPI":1,"capabilities":[\#(allCapabilities)],"title":"Fake","run":"./run","props":{"limit":10,"repo":"x"}}"#
 
     /// A tree whose empty state's title is `title`.
     static func tree(_ title: String) -> String {

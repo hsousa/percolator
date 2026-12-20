@@ -22,6 +22,7 @@ extension PanelService {
                 info.title = manifest.title
                 info.symbol = manifest.symbol
                 info.props = manifest.props?.isEmpty == false ? manifest.props : nil
+                info.capabilities = manifest.capabilities
             case .failure(let error):
                 info.error = error.message
             }
@@ -61,7 +62,8 @@ extension PanelService {
             let approved = project.trustedPanels?[definition.name]
             guard approved == hash else {
                 return PanelCheckResult(
-                    approval: PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil))
+                    approval: PanelApproval(
+                        panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil, capabilities: manifest.capabilities))
             }
         }
         let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
@@ -82,8 +84,10 @@ extension PanelService {
         let scope = PanelScope(definition, in: project.id)
         switch result {
         case .success(let output):
-            recordRun(definition.name, scope: scope, PanelLastRun(at: now(), milliseconds: milliseconds, stderr: output.stderr))
-            var checked = PanelCheckResult(tree: output.tree, stderr: output.stderr, milliseconds: milliseconds)
+            let warnings = PanelTreeCheck.capabilityWarnings(output.tree, manifest: manifest)
+            let noted = warnings.isEmpty ? nil : warnings
+            recordRun(definition.name, scope: scope, PanelLastRun(at: now(), milliseconds: milliseconds, stderr: output.stderr, warnings: noted))
+            var checked = PanelCheckResult(tree: output.tree, stderr: output.stderr, milliseconds: milliseconds, warnings: noted)
             if let screenshot = params.screenshot {
                 // A missing picture never fails the check (ADR 0052): the tree stands, with why there is no picture.
                 switch await renderers.picture(of: output.tree, state: params.state, request: screenshot) {

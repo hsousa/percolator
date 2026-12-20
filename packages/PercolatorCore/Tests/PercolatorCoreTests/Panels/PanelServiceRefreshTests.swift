@@ -36,7 +36,7 @@ import Testing
         /// A host panel `prs` whose `panel.json` carries `refresh`, opened and run once.
         func open(refresh: String, extra: String = "") async throws -> PanelTab {
             let folder = f.paths.panels.appending(path: "prs", directoryHint: .isDirectory)
-            try PanelFake.install(at: folder, manifest: #"{"panelAPI":1,"title":"P","run":"./run","refresh":\#(refresh)\#(extra)}"#)
+            try PanelFake.install(at: folder, manifest: #"{"panelAPI":1,"capabilities":[],"title":"P","run":"./run","refresh":\#(refresh)\#(extra)}"#)
             try PanelFake.write(PanelFake.tree("One"), "out.json", in: data)
             let before = runs
             let response = await handler.handle(.panelOpen(PanelOpenParams(sessionID: session.id, panel: "prs")))

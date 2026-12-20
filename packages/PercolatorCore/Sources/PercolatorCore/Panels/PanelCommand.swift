@@ -39,6 +39,15 @@ enum PanelCommand: Equatable, Sendable {
 
         /// Whether a callback run may print it as its `then`: no second callback, no refresh (the run just redrew).
         var isChainable: Bool { self != .callback && self != .refresh }
+
+        /// Whether a click may run it only when `panel.json`'s `capabilities` declares it (#1478): what reaches past the
+        /// panel (sessions, terminals, the agent, the web). The rest stay inside it and are always allowed.
+        var needsCapability: Bool {
+            switch self {
+            case .sessionCreate, .sessionOpen, .openURL, .terminalRun, .agentPrompt, .composerInsert: true
+            case .openFile, .panelOpen, .copy, .refresh, .callback: false
+            }
+        }
     }
 
     static func parse(_ verb: PanelVerb) throws(ProtocolError) -> PanelCommand {

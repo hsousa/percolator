@@ -175,7 +175,7 @@ import PercolatorProtocol
         try PanelFake.install(at: rig.hostFolder)
         try PanelFake.install(
             at: rig.projectPanels.appending(path: "prs", directoryHint: .isDirectory),
-            manifest: #"{"panelAPI":1,"title":"Mine","symbol":"star","run":"./run"}"#)
+            manifest: #"{"panelAPI":1,"capabilities":[],"title":"Mine","symbol":"star","run":"./run"}"#)
         let panels = try await list(rig)
         #expect(panels.map(\.name) == ["broken", "prs", "zeta"])
         let broken = try #require(panels.first)
@@ -195,10 +195,10 @@ import PercolatorProtocol
         defer { rig.f.temp.remove() }
         try PanelFake.install(
             at: rig.f.paths.panels.appending(path: "issue", directoryHint: .isDirectory),
-            manifest: #"{"panelAPI":1,"title":"Issue","run":"./run","props":{"issue":1,"repo":"a/b"}}"#)
+            manifest: #"{"panelAPI":1,"capabilities":[],"title":"Issue","run":"./run","props":{"issue":1,"repo":"a/b"}}"#)
         try PanelFake.install(
             at: rig.f.paths.panels.appending(path: "empty", directoryHint: .isDirectory),
-            manifest: #"{"panelAPI":1,"title":"Empty","run":"./run","props":{}}"#)
+            manifest: #"{"panelAPI":1,"capabilities":[],"title":"Empty","run":"./run","props":{}}"#)
         let panels = try await list(rig)
         #expect(panels.first { $0.name == "issue" }?.props == ["issue": .number(1), "repo": .string("a/b")])
         #expect(panels.first { $0.name == "empty" }?.props == nil)

@@ -66,8 +66,16 @@ enum PanelSchema {
                     "oneOf": [number("The interval in seconds.", exclusiveMin: 0, example: 300), ref("refresh")],
                 ],
                 "words": list(string(maxLength: 100), "Extra words the palette matches.", maxItems: 32),
+                "capabilities": list(
+                    [
+                        "type": "string",
+                        "description": "A verb that reaches past the panel; the others (open.file, panel.open, copy, refresh, callback) need no declaring.",
+                        "enum": Node(values: PanelCommand.Verb.allCases.filter(\.needsCapability).map(\.rawValue)),
+                    ],
+                    "The verbs the panel's buttons may run: a click on any other is refused. [] declares none; the program itself isn't limited.",
+                    maxItems: 32),
             ],
-            required: ["panelAPI", "title", "run"])
+            required: ["panelAPI", "title", "run", "capabilities"])
         root.add(header(file: manifestFile, title: "Percolator panel.json"))
         root["$defs"] = ["refresh": object(
             "When an open tab reruns on its own.",

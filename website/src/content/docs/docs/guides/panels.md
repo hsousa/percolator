@@ -80,7 +80,8 @@ for a panel over another tool's command line.
   "panelAPI": 1,
   "title": "Hello",
   "symbol": "hand.wave",
-  "run": "./panel.sh"
+  "run": "./panel.sh",
+  "capabilities": []
 }
 ```
 
@@ -109,6 +110,7 @@ Open **Hello** from the palette. If the program fails, the tab says why and show
 | --- | --- | --- |
 | `panelAPI` | yes | The view tree version the program prints. Today: `1`. A larger number shows "needs a newer Percolator". |
 | `title` | yes | The tab's title, up to 200 characters. |
+| `capabilities` | yes | The verbs the panel's buttons may run that reach past it: `session.create`, `session.open`, `open.url`, `terminal.run`, `agent.prompt`, `composer.insert`. `[]` declares none. See [Capabilities](#capabilities). |
 | `run` | yes | The program: `"./panel.py"`, or a list such as `["python3", "panel.py", "--fast"]`. A path with a `/` is inside the panel's folder and can't leave it; a bare name is looked up on `PATH`, except `percolator-panels`, Percolator's [JavaScript runner](#javascript-panels). Arguments are passed as written, never through a shell. |
 | `symbol` | no | An SF Symbol name for the tab. |
 | `timeout` | no | Seconds a run may take: 30 by default, at most 120. A run that takes longer is stopped. |
@@ -261,6 +263,18 @@ A button's `action` is a verb Percolator runs when a person clicks. A panel's ou
 
 Only clicks run verbs. An agent can open, check and read panels, but never click their buttons.
 
+### Capabilities
+
+`capabilities` in `panel.json` lists the verbs that reach past the panel which its buttons may run: `session.create`,
+`session.open`, `open.url`, `terminal.run`, `agent.prompt` and `composer.insert`. A click on one it doesn't list,
+or a callback's `then` naming one, fails and the button says which verb is missing. `open.file`, `panel.open`, `copy`,
+`refresh` and `callback` need no listing. Write `[]` for a panel whose buttons need none of them; a `panel.json`
+without `capabilities` doesn't run.
+
+The list says what the panel's buttons can do, not what its program can: the program runs as you and can run any
+command. Checking a panel (an agent's `panel_check`, or the last run in **Panels** settings) warns about a button whose
+verb isn't listed and about a name Percolator doesn't know.
+
 ## Callbacks
 
 A `callback` runs the program with `event.kind` `callback`, its `id`, the verb's other fields as `args`, and what the
@@ -309,7 +323,8 @@ You can override how often each panel refreshes in **Settings > Panels**; see
 ## Trust
 
 Your own panels run as you, like any program you install. A project's panels come with the code you check out, so
-Percolator runs one only after you approve it: the tab shows **Approve to run** with the panel's folder. Approval covers
+Percolator runs one only after you approve it: the tab shows **Approve to run** with the panel's folder and what its
+buttons can do, from its [capabilities](#capabilities). Approval covers
 the exact contents of that folder; any change, even a single byte, asks again. You can approve and review project
 panels in the project's **Panels** settings. Revoking a project's trust revokes its panels too.
 
@@ -333,7 +348,8 @@ Percolator ships a JavaScript runner, so a panel needs nothing installed. Point 
   "panelAPI": 1,
   "title": "Branches",
   "symbol": "arrow.triangle.branch",
-  "run": ["percolator-panels", "panel.js"]
+  "run": ["percolator-panels", "panel.js"],
+  "capabilities": ["session.open"]
 }
 ```
 
@@ -379,6 +395,7 @@ changes:
   "title": "Pull requests",
   "symbol": "arrow.triangle.pull",
   "run": "./panel.sh",
+  "capabilities": ["open.url", "terminal.run"],
   "refresh": { "every": 300, "on": ["git"] }
 }
 ```

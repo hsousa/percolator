@@ -44,7 +44,7 @@ import Testing
     }
 
     @Test func aBadRefreshFailsTheWholeManifest() {
-        let manifest = #"{"panelAPI":1,"title":"T","run":"./run","refresh":{"hidden":"never"}}"#
+        let manifest = #"{"panelAPI":1,"capabilities":[],"title":"T","run":"./run","refresh":{"hidden":"never"}}"#
         #expect(throws: PanelManifestError.invalid("panel.json's refresh.hidden is backoff, always or paused")) {
             try PanelManifest.parse(Data(manifest.utf8))
         }

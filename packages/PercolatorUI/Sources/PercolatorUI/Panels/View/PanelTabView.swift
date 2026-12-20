@@ -246,6 +246,9 @@ struct PanelApprovalView: View {
                 ? String(localized: "This project panel changed since you approved it. Review its folder, then approve it to run again.", bundle: #bundle)
                 : String(localized: "This project's panel runs a program from its folder with your privileges. Review it, then approve it to run.", bundle: #bundle))
             Text(approval.path).font(.callout.monospaced()).textSelection(.enabled)
+            if let lines = PanelCapabilityText.lines(approval.capabilities) {
+                PanelCapabilityList(lines: lines)
+            }
         } actions: {
             Button(String(localized: "Approve to Run", bundle: #bundle), action: approve)
                 .buttonStyle(.borderedProminent)
@@ -253,6 +256,22 @@ struct PanelApprovalView: View {
         }
         .emptyStateFill()
         .frame(maxWidth: ContentWidth.statePanel)
+    }
+}
+
+/// What a panel's buttons can do (#1478), from its declared capabilities: under "Approve to run".
+struct PanelCapabilityList: View {
+    let lines: [PanelCapabilityText.Line]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(PanelCapabilityText.title).font(.callout.weight(.semibold))
+            ForEach(lines) { line in
+                Label { Text(verbatim: line.text).accessibilityIdentifier(line.id) } icon: { Image(systemName: "checkmark.circle") }
+                    .font(.callout)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 

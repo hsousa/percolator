@@ -13,7 +13,7 @@ import Testing
     }
 
     /// A shipped folder with one panel of `files`.
-    private func source(_ temp: TempDir, _ files: [String: String] = ["panel.json": #"{"panelAPI":1,"title":"A","run":["percolator-panels","a.js"]}"#, "a.js": "function render() {}"]) throws -> URL {
+    private func source(_ temp: TempDir, _ files: [String: String] = ["panel.json": #"{"panelAPI":1,"capabilities":[],"title":"A","run":["percolator-panels","a.js"]}"#, "a.js": "function render() {}"]) throws -> URL {
         let source = temp.url.appending(path: "shipped", directoryHint: .isDirectory)
         let panel = source.appending(path: "a", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: panel, withIntermediateDirectories: true)
@@ -32,6 +32,11 @@ import Testing
             #expect(manifest.run.first == PanelRunner.scriptRunnerName)
             let script = BundledPanels.sourceTree.appending(path: name).appending(path: manifest.run[1])
             #expect(FileManager.default.fileExists(atPath: script.path), "\(name) runs \(manifest.run[1]), which isn't in its folder")
+            // Every verb its script names that needs declaring is declared (#1478), and nothing it never uses.
+            let text = try String(contentsOf: script, encoding: .utf8)
+            let used = Set(PanelCommand.Verb.allCases.filter { $0.needsCapability && text.contains(#"verb: "\#($0.rawValue)""#) })
+            #expect(manifest.allowed == used, "\(name) declares \(manifest.capabilities)")
+            #expect(manifest.unknownCapabilities.isEmpty)
         }
         let issues = try manifest(BundledPanels.sourceTree, "my-issues")
         #expect(issues.title == "My issues")
@@ -113,7 +118,7 @@ import Testing
         // A second panel that is too big is left out (and its old copy removed); the first still installs.
         let big = source.appending(path: "b", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: big, withIntermediateDirectories: true)
-        try Data(#"{"panelAPI":1,"title":"B","run":["percolator-panels","b.js"]}"#.utf8).write(to: big.appending(path: "panel.json"))
+        try Data(#"{"panelAPI":1,"capabilities":[],"title":"B","run":["percolator-panels","b.js"]}"#.utf8).write(to: big.appending(path: "panel.json"))
         #expect(try BundledPanels.install(from: source, in: folder) == ["b"])
         try Data(count: BundledPanels.maxFileBytes + 1).write(to: big.appending(path: "b.js"))
         try Data("function render() { return {} }".utf8).write(to: source.appending(path: "a/a.js"))
@@ -192,7 +197,7 @@ import Testing
 
         let mine = paths.panels.appending(path: "my-issues", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
-        try Data(#"{"panelAPI":1,"title":"Mine","run":"./run"}"#.utf8).write(to: mine.appending(path: PanelManifest.fileName))
+        try Data(#"{"panelAPI":1,"capabilities":[],"title":"Mine","run":"./run"}"#.utf8).write(to: mine.appending(path: PanelManifest.fileName))
         #expect(catalog.definitions(checkout: nil)["my-issues"]?.source == .host)
         #expect(catalog.scope(checkout: nil).first { $0.definition.name == "my-issues" }?.shadows == .bundled)
     }

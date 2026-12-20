@@ -148,6 +148,24 @@ import PercolatorProtocol
         #expect(await Self.call(context, "panel_check", #"{"id": "prs"}"#).text?.hasPrefix(#""prs" needs a newer Percolator:"#) == true)
     }
 
+    /// #1478: what each panel's buttons may run, and a check's warnings, quoted (they come from the panel's folder).
+    @Test func theListSaysWhatEachPanelsButtonsMayRunAndACheckListsItsWarnings() async throws {
+        let context = FakeToolContext()
+        await context.setPanels([
+            PanelInfo(name: "a", source: .host, folder: "/a", capabilities: ["open.url", "terminal.run"]),
+            PanelInfo(name: "b", source: .host, folder: "/b", capabilities: []),
+        ])
+        let list = await Self.call(context, "panel_list").text ?? ""
+        #expect(list.contains(#"- "a" (host) at "/a", its buttons may run "open.url", "terminal.run""#), "\(list)")
+        #expect(list.contains(#"- "b" (host) at "/b", its buttons declare no capabilities"#), "\(list)")
+
+        let tree = try Self.tree(#"{"panelAPI":1,"body":{"kind":"empty","title":"E"}}"#)
+        await context.setCheck(PanelCheckResult(tree: tree, milliseconds: 1, warnings: ["The tree runs terminal.run, which panel.json's capabilities doesn't declare: clicking it fails"]))
+        let text = await Self.call(context, "panel_check", #"{"id": "prs"}"#).text ?? ""
+        let warning = #"  "The tree runs terminal.run, which panel.json's capabilities doesn't declare: clicking it fails""#
+        #expect(text.hasSuffix("warnings (fix panel.json's capabilities or the tree):\n" + warning), "\(text)")
+    }
+
     @Test func aCheckWithNeitherTreeNorErrorSaysSo() async {
         let context = FakeToolContext()
         #expect(await Self.call(context, "panel_check", #"{"id": "prs"}"#).text == #""prs" printed nothing to show."#)

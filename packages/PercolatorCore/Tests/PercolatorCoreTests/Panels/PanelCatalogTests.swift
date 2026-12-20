@@ -24,7 +24,7 @@ import Testing
             let folder = root.appending(path: name, directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if let title {
-                try Data(#"{"panelAPI":1,"title":"\#(title)","run":"./run"}"#.utf8).write(to: folder.appending(path: PanelManifest.fileName))
+                try Data(#"{"panelAPI":1,"capabilities":[],"title":"\#(title)","run":"./run"}"#.utf8).write(to: folder.appending(path: PanelManifest.fileName))
             }
             return folder
         }

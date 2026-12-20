@@ -183,6 +183,11 @@ public enum PanelTools {
             line += " (\(panel.source?.rawValue ?? "unknown source")"
             if panel.needsApproval { line += ", waits for the person's approval" }
             line += ") at \(PanelOutline.quoted(panel.folder))"
+            if let capabilities = panel.capabilities {
+                line += capabilities.isEmpty
+                    ? ", its buttons declare no capabilities"
+                    : ", its buttons may run " + capabilities.map(PanelOutline.quoted).joined(separator: ", ")
+            }
             if let error = panel.error { line += ": panel.json error \(PanelOutline.quoted(error))" }
             lines.append(line)
         }
@@ -211,6 +216,10 @@ public enum PanelTools {
             lines += PanelOutline.lines(tree).map { "  " + $0 }
         } else {
             lines.append("\(panel) printed nothing to show.")
+        }
+        if let warnings = result.warnings, !warnings.isEmpty {
+            lines.append("warnings (fix panel.json's capabilities or the tree):")
+            lines += warnings.map { "  " + PanelOutline.quoted($0) }
         }
         if let stderr = result.stderr ?? result.error?.stderr {
             lines.append("stderr (tail):")

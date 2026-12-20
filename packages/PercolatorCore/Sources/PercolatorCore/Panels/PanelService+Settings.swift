@@ -61,6 +61,7 @@ extension PanelService {
                 info.title = manifest.title
                 info.symbol = manifest.symbol
                 info.refresh = PanelRefreshInfo(every: manifest.refresh.every.map(Self.seconds), hidden: manifest.refresh.hidden)
+                info.capabilities = manifest.capabilities
             case .failure(let error):
                 info.error = error.message
             }
@@ -68,7 +69,8 @@ extension PanelService {
                 let approved = project.trustedPanels?[definition.name]
                 info.needsApproval = hash == nil || approved != hash
                 if let hash, approved != hash {
-                    info.approval = PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil)
+                    info.approval = PanelApproval(
+                        panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil, capabilities: info.capabilities)
                 }
             }
             info.lastRun = lastRuns[scope]?[definition.name]

@@ -187,6 +187,8 @@ import Testing
         await host(view { $0.updatedAt = nil }, width: 600)
         await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h", changed: true) }, width: 600)
         await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h") }, width: 600)
+        await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h", capabilities: ["terminal.run", "teleport"]) }, width: 600)
+        await host(view { $0.approval = PanelApproval(panel: "prs", path: "/p", hash: "h", capabilities: []) }, width: 600)
         await host(view { $0.problem = .notFound; $0.error = failure }, width: 600)
         await host(view { $0.problem = .needsNewer; $0.error = failure }, width: 600)
         await host(view { $0.error = failure }, width: 600)

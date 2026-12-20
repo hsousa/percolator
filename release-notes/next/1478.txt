@@ -1,0 +1,1 @@
+NEW: A panel's panel.json now lists the actions its buttons may take beyond the panel (start sessions, run terminal commands, prompt the agent, open web pages), and Percolator refuses any other. Approving a project panel and its page in Settings > Panels show the list. (#1478)

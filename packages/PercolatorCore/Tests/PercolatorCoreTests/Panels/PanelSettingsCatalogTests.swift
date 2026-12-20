@@ -20,7 +20,7 @@ import Testing
         return error.code
     }
 
-    private var bundledManifest: String { #"{"panelAPI":1,"title":"Bundled","run":"./run","refresh":{"every":120,"hidden":"always"}}"# }
+    private var bundledManifest: String { #"{"panelAPI":1,"capabilities":[],"title":"Bundled","run":"./run","refresh":{"every":120,"hidden":"always"}}"# }
 
     @Test func theHostCatalogListsBundledAndHostPanelsWithWhatEachReplaces() async throws {
         let rig = try await Rig.make(bundled: true)
@@ -28,7 +28,7 @@ import Testing
         let bundled = rig.f.temp.url.appending(path: "bundled", directoryHint: .isDirectory)
         try PanelFake.install(at: bundled.appending(path: "prs", directoryHint: .isDirectory), manifest: bundledManifest)
         try PanelFake.install(at: bundled.appending(path: "board", directoryHint: .isDirectory), manifest: bundledManifest)
-        try PanelFake.install(at: rig.hostFolder, manifest: #"{"panelAPI":1,"title":"Mine","run":"./run","refresh":5}"#)
+        try PanelFake.install(at: rig.hostFolder, manifest: #"{"panelAPI":1,"capabilities":[],"title":"Mine","run":"./run","refresh":5}"#)
         // A project panel is never in the host's list.
         try PanelFake.install(at: rig.projectPanels.appending(path: "local", directoryHint: .isDirectory))
 
@@ -54,7 +54,7 @@ import Testing
         #expect(panels[0].error != nil && panels[0].shadows == nil && panels[0].refresh == nil)
         let hash = try PanelFolderHash.hash(of: rig.projectFolder)
         #expect(panels[1].source == .project && panels[1].shadows == .host && panels[1].needsApproval)
-        #expect(panels[1].approval == PanelApproval(panel: "prs", path: rig.projectFolder.path, hash: hash, changed: false))
+        #expect(panels[1].approval == PanelApproval(panel: "prs", path: rig.projectFolder.path, hash: hash, changed: false, capabilities: PanelCommand.Verb.allCases.filter(\.needsCapability).map(\.rawValue)))
         #expect(PanelFake.runs(in: rig.data) == 0)
 
         _ = await rig.trust(hash)
@@ -168,7 +168,7 @@ import Testing
         defer { rig.f.temp.remove() }
         await rig.panels.start(visibility: SessionVisibility(), hub: rig.f.hub)
         let folder = PanelCatalog.projectPanels(in: rig.f.repo).appending(path: "prs", directoryHint: .isDirectory)
-        try PanelFake.install(at: folder, manifest: #"{"panelAPI":1,"title":"P","run":"./run","refresh":{"every":60,"hidden":"always"}}"#)
+        try PanelFake.install(at: folder, manifest: #"{"panelAPI":1,"capabilities":[],"title":"P","run":"./run","refresh":{"every":60,"hidden":"always"}}"#)
         try PanelFake.write(PanelFake.tree("One"), "out.json", in: rig.data)
         let hash = try PanelFolderHash.hash(of: folder)
         _ = await rig.handler.handle(.panelTrust(PanelTrustParams(projectID: rig.session.projectID, panel: "prs", hash: hash)))

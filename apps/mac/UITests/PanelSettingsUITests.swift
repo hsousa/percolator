@@ -5,10 +5,10 @@ import XCTest
 /// Settings > Panels (#1429): the host's pane lists its panels, a panel's page writes and removes its refresh override,
 /// overrides of a panel that is gone are listed and removed; a project's page lists its own panels and approves one.
 final class PanelSettingsUITests: PercolatorUITestCase {
-    private func installPanel(_ name: String, in root: URL) throws {
+    private func installPanel(_ name: String, in root: URL, capabilities: String = "[]") throws {
         let folder = root.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try #"{"panelAPI":1,"title":"Pull requests","run":["/bin/sh","-c","echo warming up >&2; echo '{}'"],"refresh":{"every":60}}"#
+        try #"{"panelAPI":1,"capabilities":\#(capabilities),"title":"Pull requests","run":["/bin/sh","-c","echo warming up >&2; echo '{}'"],"refresh":{"every":60}}"#
             .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
     }
 
@@ -64,7 +64,7 @@ final class PanelSettingsUITests: PercolatorUITestCase {
 
     func testAProjectPagesPanelIsApprovedFromSettings() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
-        try installPanel("local", in: seed.repo.appending(path: ".percolator/panels", directoryHint: .isDirectory))
+        try installPanel("local", in: seed.repo.appending(path: ".percolator/panels", directoryHint: .isDirectory), capabilities: #"["terminal.run"]"#)
         launchApp()
         openProjectSettings()
 
@@ -77,6 +77,11 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         row.click()
         let approve = element("panel-settings-approve")
         XCTAssertTrue(approve.waitForExistence(timeout: 10), "no approval on the panel's page")
+        // #1478: the page says what the panel's buttons can do before it is approved.
+        let capability = element("panel-capability-terminal.run")
+        XCTAssertTrue(capability.exists, "the panel's capabilities aren't listed")
+        let words = "\(capability.value ?? "") \(capability.label)"
+        XCTAssertTrue(words.contains("Run commands in a terminal"), "the capability reads \(words)")
         approve.click()
         _ = try await daemon.poll("the panel approved", timeout: .seconds(10)) {
             try await self.daemon.withConnection { client, _ -> Bool? in

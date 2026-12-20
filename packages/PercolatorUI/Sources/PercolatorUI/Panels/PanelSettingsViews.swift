@@ -171,6 +171,15 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
             }
         }
+        if let lines = PanelCapabilityText.lines(info.capabilities) {
+            Section {
+                ForEach(lines) { line in
+                    Label { Text(verbatim: line.text).accessibilityIdentifier(line.id) } icon: { Image(systemName: "checkmark.circle") }
+                }
+            } header: {
+                Text(verbatim: PanelCapabilityText.title)
+            }
+        }
         if info.error == nil { refresh(info) }
         lastRun(info)
         Section {
@@ -226,6 +235,14 @@ public struct PanelSettingsDetail: View {
         Section {
             Text(verbatim: PanelSettingsPresentation.lastRunSummary(info.lastRun))
                 .accessibilityIdentifier("panel-settings-last-run")
+            // What the author should fix that didn't stop the run (#1478): undeclared verbs, unknown capability names.
+            ForEach(Array((info.lastRun?.warnings ?? []).enumerated()), id: \.offset) { index, warning in
+                Label {
+                    Text(verbatim: warning).accessibilityIdentifier("panel-settings-warning-\(index)")
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                }
+            }
             if PanelSettingsPresentation.hasOutput(info.lastRun) {
                 Button(loc("Show Output")) { showsOutput = true }.accessibilityIdentifier("panel-settings-show-output")
             }

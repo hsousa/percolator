@@ -56,7 +56,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `O_NOFOLLOW`, at most 64 KB. `panel.open` of a name not in scope fails `panelNotFound`.
 - `panel.json`: `panelAPI` (1 ... `PanelTree.currentAPI`, else "needs a newer Percolator"), `title`, `run` (list of
   strings, or one string), optional `symbol`, `timeout` (seconds, default 30, capped at 120), `props` (defaults; a tab's
-  props replace them by key), `refresh` (below), `words` (palette, #1428). Unknown keys are ignored. A bad
+  props replace them by key), `refresh` (below), `words` (palette, #1428), `capabilities` (required, #1478: below). Unknown keys are ignored. A bad
   manifest shows as the tab's run error.
 - `run[0]`: a bare name runs through `/usr/bin/env` (PATH); an absolute path as is; anything else inside the panel's
   folder (`..` escaping it is refused). Arguments are passed as written; the working directory is the session's
@@ -174,6 +174,16 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - `PanelView.acts` (key -> `running | failed(message)`) is daemon state every client draws: busy marks, and a failed
   mark (warning symbol, reason as help and accessibility value) on the button, check, tile or form submit. A new tree
   drops failed entries.
+- Capabilities (#1478): `panel.json`'s `capabilities` (required, `[]` = none; <= 32 strings, kept as written, deduped) lists
+  the verbs that reach past the panel a click may run (`PanelCommand.Verb.needsCapability`: `session.create|open`,
+  `open.url`, `terminal.run`, `agent.prompt`, `composer.insert`); the rest are always allowed. `PanelService.permit`
+  refuses any other (a click or a callback's `then`) `invalidRequest` "This panel doesn't declare <verb> in panel.json's
+  capabilities", shown as the control's failed mark; the set checked is the manifest of the run that drew the tree
+  (`Entry.allowed`). Unknown names are ignored. Only clicks are limited: the program itself runs as the person.
+  Re-approval needs nothing new: `panel.json` is in the hashed folder. `PanelApproval`, `PanelInfo` (list, catalog) carry
+  `capabilities` as written; clients word them (`PercolatorUI` `PanelCapabilityText`). `PanelTreeCheck.capabilityWarnings`
+  (unknown names, undeclared verbs in the tree or its `then`) fills `PanelCheckResult.warnings` and `PanelLastRun.warnings`
+  (tab runs and checks).
 - Confirmation: `confirm.destructive` (nil = the action's style is `destructive`, `PanelConfirm.isDestructive`) sets the
   confirming button's role; nothing else asks.
 

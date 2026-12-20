@@ -74,6 +74,8 @@ actor PanelService {
         var callbackTail: Task<Void, Never>?
         var callbackWork: [UUID: Task<RunOutcome, Never>] = [:]
         var pick: PendingPick?
+        /// What the manifest of the run that drew `view.tree` lets its clicks run (#1478).
+        var allowed: Set<PanelCommand.Verb> = []
     }
 
     let store: StateStore
@@ -355,7 +357,8 @@ actor PanelService {
             let approved = project.trustedPanels?[definition.name]
             guard approved == hash else {
                 setRefresh(target.tabID, panel: nil, scope: .host, spec: nil, checkout: checkout)
-                let approval = PanelApproval(panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil)
+                let approval = PanelApproval(
+                    panel: definition.name, path: definition.folder.path, hash: hash, changed: approved != nil, capabilities: manifest.capabilities)
                 await update(target.tabID) { $0.approval = approval; $0.running = false }
                 return .notRun(ProtocolError(code: .panelUntrusted, message: "Approve \(definition.name) to run it"))
             }
@@ -368,11 +371,14 @@ actor PanelService {
         do {
             let output = try await runner.run(definition, manifest: manifest, event: event, state: tab.state, props: tab.props, context: context)
             let tree = output.tree
-            recordRun(definition.name, scope: scope, PanelLastRun(at: now(), milliseconds: Self.milliseconds(since: started, on: clock), stderr: output.stderr))
+            let warnings = PanelTreeCheck.capabilityWarnings(tree, manifest: manifest)
+            recordRun(definition.name, scope: scope, PanelLastRun(
+                at: now(), milliseconds: Self.milliseconds(since: started, on: clock), stderr: output.stderr, warnings: warnings.isEmpty ? nil : warnings))
             guard isCurrent(target.tabID, generation) else { return .notRun(Self.superseded) }
             let at = now()
             var shown = tree
             shown.then = nil
+            entries[target.tabID]?.allowed = manifest.allowed
             await update(target.tabID) {
                 $0.tree = shown; $0.error = nil; $0.updatedAt = at; $0.running = false
                 // A newer tree settles failed clicks: what they acted on was redrawn.
@@ -537,6 +543,7 @@ actor PanelService {
     /// Runs the clicked verb: a callback with the click's fields (`extra`), then its `then`; any other verb as is.
     private func run(_ verb: PanelVerb, extra: [String: JSONValue], on target: PanelTabTarget, perform: Perform) async throws -> PanelClientEffect? {
         let command = try PanelCommand.parse(verb)
+        try permit(verb, on: target)
         guard case .callback(let id, let arguments) = command else {
             return try await effect(of: perform(command, target), on: target)
         }
@@ -559,7 +566,17 @@ actor PanelService {
         guard next.isChainable else {
             throw ProtocolError(code: .invalidRequest, message: "The panel's then can't be \(then.verb): only one callback runs per click")
         }
+        try permit(then, on: target)
         return try await effect(of: perform(next, target), on: target)
+    }
+
+    /// Refuses a verb that needs declaring (`PanelCommand.Verb.needsCapability`) and the manifest of the tab's tree doesn't
+    /// declare (#1478): the click's failed mark names it.
+    private func permit(_ verb: PanelVerb, on target: PanelTabTarget) throws(ProtocolError) {
+        guard let name = PanelCommand.Verb(rawValue: verb.verb), name.needsCapability else { return }
+        guard entries[target.tabID]?.allowed.contains(name) == true else {
+            throw ProtocolError(code: .invalidRequest, message: "This panel doesn't declare \(name.rawValue) in panel.json's capabilities")
+        }
     }
 
     /// A pick waits for the person (one per tab: a newer one replaces it).

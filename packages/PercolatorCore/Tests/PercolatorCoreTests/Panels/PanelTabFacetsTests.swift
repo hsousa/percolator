@@ -8,7 +8,7 @@ import PercolatorProtocol
 @Suite(.timeLimit(.minutes(1))) struct PanelTabFacetsTests {
     typealias Rig = PanelServiceTests.Rig
 
-    static let manifest = #"{"panelAPI":1,"title":"Pull requests","symbol":"arrow.triangle.pull","run":"./run"}"#
+    static let manifest = #"{"panelAPI":1,"capabilities":[],"title":"Pull requests","symbol":"arrow.triangle.pull","run":"./run"}"#
 
     static func tree(_ title: String, badge: String?) -> String {
         let badgeJSON = badge.map { #","badge":{"text":"\#($0)","role":"attention"}"# } ?? ""
@@ -42,7 +42,7 @@ import PercolatorProtocol
         try rig.write(Self.tree("Two", badge: nil), "out.json")
         await rig.panels.rerun(PanelTabTarget(sessionID: rig.session.id, tabID: opened.id), trigger: .reload)
         _ = try await rig.view(opened) { PanelFake.title($0.tree) == "Two" && !$0.running }
-        #expect(try await storedTab(rig, opened).badge == nil)
+        #expect(try await waitFor { try await storedTab(rig, opened).badge == nil })
         #expect(try await storedTab(rig, opened).title == "Pull requests")
     }
 

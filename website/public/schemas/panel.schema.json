@@ -61,6 +61,23 @@
       "description" : "This schema's URL, for editors; Percolator ignores it.",
       "type" : "string"
     },
+    "capabilities" : {
+      "description" : "The verbs the panel's buttons may run: a click on any other is refused. [] declares none; the program itself isn't limited.",
+      "items" : {
+        "description" : "A verb that reaches past the panel; the others (open.file, panel.open, copy, refresh, callback) need no declaring.",
+        "enum" : [
+          "session.create",
+          "session.open",
+          "open.url",
+          "terminal.run",
+          "agent.prompt",
+          "composer.insert"
+        ],
+        "type" : "string"
+      },
+      "maxItems" : 32,
+      "type" : "array"
+    },
     "panelAPI" : {
       "description" : "The view tree API the program prints.",
       "maximum" : 1,
@@ -149,7 +166,8 @@
   "required" : [
     "panelAPI",
     "title",
-    "run"
+    "run",
+    "capabilities"
   ],
   "title" : "Percolator panel.json",
   "type" : "object"

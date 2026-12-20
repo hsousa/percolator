@@ -8,7 +8,7 @@ final class OpenPaletteUITests: PercolatorUITestCase {
     private func installPanel() throws {
         let folder = daemon.home.appending(path: "panels/issue", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try #"{"panelAPI":1,"title":"Issue","symbol":"number","run":["/bin/sh","-c","echo '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'"],"props":{"issue":1}}"#
+        try #"{"panelAPI":1,"capabilities":[],"title":"Issue","symbol":"number","run":["/bin/sh","-c","echo '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'"],"props":{"issue":1}}"#
             .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
     }
 

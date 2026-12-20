@@ -197,16 +197,16 @@ import Synchronization
     }
 
     @Test func aRunPathOutsideTheFolderIsRefusedAndABareNameUsesPath() async throws {
-        let escaping = try Rig.make(manifest: #"{"panelAPI":1,"title":"T","run":["../../data/run"]}"#)
+        let escaping = try Rig.make(manifest: #"{"panelAPI":1,"capabilities":[],"title":"T","run":["../../data/run"]}"#)
         defer { escaping.temp.remove() }
         #expect(await escaping.failure()?.message == "panel.json's run names ../../data/run, outside the panel's folder")
 
-        let bare = try Rig.make(manifest: #"{"panelAPI":1,"title":"T","run":["sh","-c","echo '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'"]}"#)
+        let bare = try Rig.make(manifest: #"{"panelAPI":1,"capabilities":[],"title":"T","run":["sh","-c","echo '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'"]}"#)
         defer { bare.temp.remove() }
         let printed = try await bare.run().body
         #expect({ if case .loading = printed { true } else { false } }())
 
-        let missing = try Rig.make(manifest: #"{"panelAPI":1,"title":"T","run":"./absent"}"#)
+        let missing = try Rig.make(manifest: #"{"panelAPI":1,"capabilities":[],"title":"T","run":"./absent"}"#)
         defer { missing.temp.remove() }
         #expect(await missing.failure()?.message.hasPrefix("Couldn't run ./absent") == true)
         #expect(throws: PanelRunFailure(message: "panel.json's run names ./, which isn't a program")) {
@@ -216,7 +216,7 @@ import Synchronization
     }
 
     @Test func theScriptRunnerIsLookedUpAtEachRun() async throws {
-        let rig = try Rig.make(manifest: #"{"panelAPI":1,"title":"T","run":["percolator-panels","panel.js"]}"#)
+        let rig = try Rig.make(manifest: #"{"panelAPI":1,"capabilities":[],"title":"T","run":["percolator-panels","panel.js"]}"#)
         defer { rig.temp.remove() }
         let runner = rig.temp.url.appending(path: "bin/percolator-panels")
         try FakeExecutable.install("#!/bin/sh\necho '{\"panelAPI\":1,\"body\":{\"kind\":\"loading\"}}'\n", at: runner)

@@ -367,6 +367,13 @@ enum FakeLine {
         #"{"type":"result","subtype":"success","is_error":true,"result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
     }
 
+    /// A turn Claude finished normally (`terminal_reason` "completed", `stop_reason` "end_turn", no API error) yet
+    /// flagged `is_error` because its process kept an earlier entry in `errors` (#1465): the shape seen live, trimmed.
+    /// `terminal` and `stop` vary the two fields that tell it from a real failure.
+    static func completedFlaggedResult(_ text: String, terminal: String = "completed", stop: String = "end_turn") -> String {
+        #"{"type":"result","subtype":"success","is_error":true,"api_error_status":null,"errors":["[ede_diagnostic] earlier"],"permission_denials":[],"stop_reason":"\#(stop)","terminal_reason":"\#(terminal)","result":"\#(text)","duration_ms":5,"total_cost_usd":0}"#
+    }
+
     /// A `rate_limit_event` in the shape Claude prints (`resetsAt` in epoch seconds); `status` "allowed" is the usual one.
     static func rateLimit(status: String, type: String, resetsAt: Int) -> String {
         #"{"type":"rate_limit_event","rate_limit_info":{"status":"\#(status)","resetsAt":\#(resetsAt),"rateLimitType":"\#(type)","overageStatus":"rejected","isUsingOverage":false},"session_id":"@SESSION@"}"#

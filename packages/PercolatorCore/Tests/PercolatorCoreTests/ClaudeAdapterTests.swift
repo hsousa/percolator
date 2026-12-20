@@ -243,6 +243,72 @@ import PercolatorProtocol
         #expect(adapter.decode(Data(FakeLine.limitResult(text: hostile, status: nil).utf8)).count == 1)
     }
 
+    /// #1465: once a Claude process holds an entry in `errors`, it flags every later result `is_error`, even a turn that
+    /// completed normally. Such a turn is a success.
+    @Test func aCompletedTurnFlaggedIsErrorIsASuccess() throws {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(Data(FakeLine.completedFlaggedResult("The lanes are still running.").utf8))
+        try #require(outputs.count == 1)
+        guard case let .event(.turnCompleted(result)) = outputs[0] else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(!result.isError)
+        #expect(result.subtype == "success")
+        #expect(result.text == "The lanes are still running.")
+    }
+
+    @Test(arguments: [
+        FakeLine.completedFlaggedResult("API Error: 404", terminal: "api_error", stop: "stop_sequence"),
+        FakeLine.completedFlaggedResult("boom", terminal: "aborted_streaming"),
+        FakeLine.completedFlaggedResult("boom", stop: "stop_sequence"),
+        FakeLine.errorResult("Tool failed"),
+        FakeLine.limitResult(text: "boom", status: 500),
+    ])
+    func aFlaggedTurnThatDidNotCompleteNormallyStaysAnError(_ line: String) throws {
+        var adapter = ClaudeAdapter()
+        let outputs = adapter.decode(Data(line.utf8))
+        guard case let .event(.turnCompleted(result)) = outputs.last else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(result.isError)
+    }
+
+    /// A turn a rejected `rate_limit_event` refused stays a limited error, whatever shape its result has.
+    @Test func aCompletedFlaggedTurnARateLimitRefusedStaysALimit() throws {
+        var adapter = ClaudeAdapter()
+        _ = adapter.decode(Data(FakeLine.rateLimit(status: "rejected", type: "five_hour", resetsAt: 1_792_191_600).utf8))
+        let outputs = adapter.decode(Data(FakeLine.completedFlaggedResult("Stopped.").utf8))
+        guard case let .event(.turnCompleted(result)) = outputs.last else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(result.isError)
+        #expect(result.hitLimit == true)
+    }
+
+    /// #814: a refused model is reported, and its turn stays an error, whatever shape the result has.
+    @Test func aCompletedFlaggedTurnWithARefusedModelStaysAnError() throws {
+        var adapter = ClaudeAdapter()
+        let refusal = #"{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"x"}]},"error":"model_not_found"}"#
+        _ = adapter.decode(Data(refusal.utf8))
+        let outputs = adapter.decode(Data(FakeLine.completedFlaggedResult("x").utf8))
+        #expect(outputs.contains(.modelUnavailable))
+        guard case let .event(.turnCompleted(result)) = outputs.last else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(result.isError)
+    }
+
+    /// The public log keeps only an `errors` entry's leading tag: the rest can quote tool output or paths.
+    @Test func errorKindsKeepOnlyTheLeadingTag() {
+        let entries: [JSONValue] = [
+            .string("[ede_diagnostic] result_type=user /Users/me/secret"), .string("failed reading /Users/me/secret"),
+            .string("[" + String(repeating: "a", count: 50) + "] x"), .string("[open"), .number(3),
+        ]
+        #expect(ClaudeAdapter.errorKinds(entries) == ["[ede_diagnostic]", "untagged", "untagged", "untagged", "untagged"])
+    }
+
+    @Test func aCompletedFlaggedLimitTextIsStillALimit() throws {
+        var adapter = ClaudeAdapter()
+        let line = FakeLine.completedFlaggedResult("Usage limit reached, resets 1792191600")
+        let outputs = adapter.decode(Data(line.utf8))
+        #expect(outputs.first == .event(.limitReached(AgentLimit(kind: .other, resetsAt: Date(timeIntervalSince1970: 1_792_191_600)))))
+        guard case let .event(.turnCompleted(result)) = outputs.last else { Issue.record("no turn end: \(outputs)"); return }
+        #expect(result.isError)
+        #expect(result.hitLimit == true)
+    }
+
     // MARK: Message timestamps
 
     private func timestamped(_ type: String, _ stamp: String?, body: String) -> Data {

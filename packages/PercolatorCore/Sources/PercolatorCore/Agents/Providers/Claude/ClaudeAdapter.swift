@@ -203,7 +203,8 @@ struct ClaudeAdapter {
         let answered = json["user_message_uuids"]?.arrayValue?.compactMap(\.stringValue) ?? []
         if !answered.isEmpty { woken.append(.answeredPrompts(answered)) }
         // A turn refused for its model (#814): said right before its end, so the problem is recorded with it.
-        if takeModelNotFound(json, isError: result.isError) { woken.append(.modelUnavailable) }
+        let modelRefused = takeModelNotFound(json, isError: result.isError)
+        if modelRefused { woken.append(.modelUnavailable) }
         let refused = limitRefusedInTurn
         limitRefusedInTurn = false
         // A turn refused by a usage limit: the limit first, so it is recorded before the turn ends.
@@ -212,19 +213,45 @@ struct ClaudeAdapter {
             return window + [.event(.limitReached(limit))] + woken + [.event(.turnCompleted(result))]
         }
         if result.isError, refused { result.hitLimit = true }
+        // #1465: a turn that ended normally despite the flag, once nothing above (limit, refused model) claimed it.
+        if result.hitLimit != true, !modelRefused, Self.isCompletedButFlagged(json) { result.isError = false }
         return window + woken + [.event(.turnCompleted(result))]
     }
 
     private static let logger = Logger(subsystem: "dev.percolator.daemon", category: "claude-result")
 
-    /// Claude can end a turn `is_error` with `subtype` "success" and the agent's own reply as `result` (seen in one session,
-    /// every turn; cause unknown). Logs the line's shape, never its text, so the next occurrence shows what Claude sent:
-    /// every key with its scalar value, `result` as its length, objects and arrays as their size.
+    /// A turn Claude ended normally (`terminal_reason` "completed", `stop_reason` "end_turn", no API error) but flagged
+    /// `is_error` (#1465): once its process holds an entry in `errors`, every later result carries the flag, the agent's
+    /// own reply as `result`. A real failure ends otherwise (`api_error`, `aborted_streaming`, `stop_sequence`) or says
+    /// neither field.
+    private static func isCompletedButFlagged(_ json: JSONValue) -> Bool {
+        json["is_error"]?.boolValue == true && json["subtype"]?.stringValue == "success"
+            && json["terminal_reason"]?.stringValue == "completed" && json["stop_reason"]?.stringValue == "end_turn"
+            && json["api_error_status"]?.intValue == nil
+    }
+
+    /// Longest `errors` entry the private log line keeps.
+    private static let loggedErrorLength = 300
+
+    /// The public face of Claude's `errors` entries: each one's leading `[tag]` (`[ede_diagnostic]`, at most 40
+    /// characters), else "untagged". The rest can quote tool output or paths, so it is never logged public.
+    static func errorKinds(_ errors: [JSONValue]) -> [String] {
+        errors.map { entry in
+            guard let text = entry.stringValue, text.hasPrefix("["), let close = text.firstIndex(of: "]"),
+                  text.distance(from: text.startIndex, to: close) < 40 else { return "untagged" }
+            return String(text[...close])
+        }
+    }
+
+    /// Claude can end a turn `is_error` with `subtype` "success" and the agent's own reply as `result` (#1465). Logs the
+    /// line's shape, never the reply, so an occurrence shows what Claude sent: every key with its scalar value, `result`
+    /// as its length, objects and arrays as their size, `errors` as their kinds; the entries themselves go private.
     private static func logFlaggedSuccess(_ json: JSONValue) {
         guard let object = json.objectValue else { return }
         let fields = object.keys.sorted().map { key -> String in
             let value = object[key] ?? .null
             if key == "result" { return "result=\(value.stringValue?.count ?? 0) chars" }
+            if key == "errors", let errors = value.arrayValue { return "errors=\(errorKinds(errors))" }
             if let string = value.stringValue { return "\(key)=\(string.prefix(60))" }
             if let bool = value.boolValue { return "\(key)=\(bool)" }
             if let int = value.intValue { return "\(key)=\(int)" }
@@ -234,6 +261,10 @@ struct ClaudeAdapter {
             return "\(key)=null"
         }
         logger.log("result flagged is_error with subtype success: \(fields.joined(separator: " "), privacy: .public)")
+        if let errors = object["errors"]?.arrayValue, !errors.isEmpty {
+            let entries = errors.map { String(($0.stringValue ?? "?").prefix(loggedErrorLength)) }
+            logger.log("flagged result errors: \(entries.joined(separator: " | "), privacy: .private)")
+        }
     }
 
     /// Claude reports its rate limit windows as it goes; only one that refuses (not "allowed") means anything.

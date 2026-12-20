@@ -1,1 +1,1 @@
-FIXED: A finished turn no longer shows its whole reply as a red failure. (#1455)
+FIXED: A finished turn no longer shows as a red failure. (#1455, #1465)

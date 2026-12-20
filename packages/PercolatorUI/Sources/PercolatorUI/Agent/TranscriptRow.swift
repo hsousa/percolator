@@ -98,7 +98,7 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
         public let startedAt: Date?
     }
 
-    /// In order; at least two, one a call, when built; a live run may be one call.
+    /// In order; at least two, one a call, when built; a live slot may be one call or one streaming thought.
     public let members: [Member]
     /// Set while the run is the live slot (`TranscriptBuilder.liveRow`).
     public let live: LiveSlot?

@@ -101,6 +101,39 @@ import Testing
         #expect(row.folds.contains { $0.key == "group-a" && $0.inverted && $0.start <= line.rect.minY && $0.end >= line.rect.maxY })
         #expect(row.regions.filter { $0.id == "tool-job-a" }.count == 1)
     }
+
+    static func thought(_ text: String) -> RowLayout {
+        layout(.toolGroup(ToolGroup(members: [.thought(id: "t", text: text, isStreaming: true)], live: .init(startedAt: started))))
+    }
+
+    /// A streaming thought as the slot: the activity line saying "Thinking…", with the bubbles and the turn's clock.
+    @Test func aThoughtSlotIsTheActivityLineSayingThinking() {
+        for text in ["", "Long prose.\n\nAnd more of it."] {
+            let row = Self.thought(text)
+            #expect(row.height(row.expansion { _, byDefault in byDefault }) == Self.activityHeight)
+            #expect(Rows.texts(row).first == "Thinking…")
+            let decorations = row.pieces.flatMap(\.layout.decorations)
+            #expect(decorations.contains { if case .bubbles = $0 { true } else { false } })
+            #expect(decorations.contains { if case .elapsed(let slot) = $0 { slot.start == Self.started } else { false } })
+            #expect(row.regions.first?.id == TurnActivity.rowID)
+        }
+    }
+
+    @Test func aHeadlineThoughtSlotSaysItsLastHeadlineAndOpensToNothing() {
+        let row = Self.thought("**Reading**\n\n**Planning the fix**")
+        #expect(Rows.texts(row).first == "Planning the fix")
+        #expect(row.folds.isEmpty)
+    }
+
+    /// It opens to the thought under the thought's own key, so it stays open once the thought settles into its row.
+    @Test func aThoughtSlotOpensToTheThoughtUnderItsKey() throws {
+        let row = Self.thought("Long prose.\n\nAnd more of it.")
+        #expect(row.id == "t")
+        let fold = try Rows.fold(row, "t")
+        #expect(fold.chevron != nil)
+        #expect(row.height(["t": true]) > row.height(["t": false]))
+        #expect(row.regions.contains { $0.text == "Long prose.\n\nAnd more of it." })
+    }
 }
 
 /// #1353: thoughts after the run's newest call name the slot until the next call starts.

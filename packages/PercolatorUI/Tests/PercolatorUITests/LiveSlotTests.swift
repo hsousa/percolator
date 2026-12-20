@@ -90,9 +90,18 @@ import Testing
         #expect(group?.failedCount == 1)
     }
 
-    @Test func aThoughtAloneIsNoSlot() {
+    /// A thought the turn is streaming is the slot under its own id: no "Thinking…" line over "Percolating…".
+    @Test func aStreamingThoughtIsTheSlotUnderItsId() {
         let rows = Self.rows(Self.conversation([.thinking("hm")]))
-        #expect(rows.map(\.id) == ["u", "m#0", TurnActivity.rowID])
+        #expect(rows.map(\.id) == ["u", "m#0"])
+        #expect(Self.slot(rows.last)?.members == [.thought(id: "m#0", text: "hm", isStreaming: true)])
+    }
+
+    @Test func aThoughtSettlesOnceTheTurnMovesOnOrEnds() {
+        let replied = Self.rows(Self.conversation([.thinking("hm"), .text("so")]))
+        #expect(replied.map(\.id) == ["u", "m#0", "m#1", TurnActivity.rowID])
+        #expect(!replied.contains { Self.slot($0) != nil })
+        #expect(!Self.rows(Self.conversation([.thinking("hm")]), AgentActivity()).contains { Self.slot($0) != nil })
     }
 
     @Test func aQueuedPromptFollowsTheSlot() {

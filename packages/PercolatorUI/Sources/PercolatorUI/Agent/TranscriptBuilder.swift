@@ -58,8 +58,8 @@ public enum TranscriptBuilder {
         return rows
     }
 
-    /// `last`, the conversation's last row, as the turn's live slot (#1316): a run of calls, or a lone one, while the
-    /// agent works and doesn't compact; nil when it isn't one. It keeps its id.
+    /// `last`, the conversation's last row, as the turn's live slot (#1316): a run of calls, a lone one, or a thought
+    /// still streaming, while the agent works and doesn't compact; nil when it isn't one. It keeps its id.
     static func liveRow(_ last: TranscriptRow?, of conversation: Conversation, activity: AgentActivity) -> TranscriptRow? {
         guard TurnActivityRules.shows(activity: activity, conversation: conversation), conversation.compaction?.active != true,
               let last
@@ -68,6 +68,10 @@ public enum TranscriptBuilder {
         switch last {
         case .toolGroup(let group): members = group.members
         case .tool(let tool) where joinsRun(last): members = [.tool(tool)]
+        case .thinking(let id, let text, true):
+            // Streaming is the turn's newest block: no "Thinking…" line over the activity row.
+            return .toolGroup(ToolGroup(members: [.thought(id: id, text: text, isStreaming: true)],
+                                        live: .init(startedAt: activity.turnStartedAt)))
         default: return nil
         }
         // A call an earlier turn left without a result is no part of this one, nor is a run an ended turn closed

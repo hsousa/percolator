@@ -14,6 +14,9 @@ extension ToolLayout {
         let key = group.foldKey
         let line = StatusRowLayout.activityLine(context: context)
         let header = Header.live(group, live: live, line: line, context: context)
+        if group.tools.isEmpty, case .thought(let id, let text, _)? = group.members.last {
+            return thoughtSlot(id: id, text: text, header: header, line: line, version: version, context: context)
+        }
         var build = Build(top: 0)
         build.add(header.piece, at: .zero)
         var headerBottom = header.height
@@ -32,6 +35,38 @@ extension ToolLayout {
         build.regions.insert(AccessibleRegion(id: TurnActivity.rowID, rect: toggle, text: header.label, kind: .toggle, key: key), at: 0)
         return build.row(id: group.id, version: version, context: context, height: stackEnd)
     }
+
+    /// A streaming thought as the live slot: the line, opening to the thought as its row shows it (behind the bar
+    /// under the glyph), under the thought's own key so it stays open once the thought settles into its row. A thought
+    /// of headlines (its last one is the line) or without text has nothing to open.
+    private static func thoughtSlot(id: String, text: String, header: Header, line: StatusRowLayout.ActivityLine,
+                                    version: Int, context: TranscriptLayoutContext) -> RowLayout {
+        var build = Build(top: 0)
+        build.add(header.piece, at: .zero)
+        let toggle = CGRect(x: 0, y: 0, width: context.width, height: header.height)
+        guard !text.isEmpty, ThoughtText.headlines(text) == nil else {
+            build.regions.append(AccessibleRegion(id: TurnActivity.rowID, rect: toggle, text: header.label))
+            return build.row(id: id, version: version, context: context, height: header.height)
+        }
+        let indent = line.textX
+        let thought = TextLayout(
+            ThinkingLayout.thoughtString(ThoughtText.styled(text), size: TranscriptType.thinkingSize(bodySize: context.bodySize)),
+            x: 0, width: max(context.width - indent, 1), lineSpacing: TranscriptType.thinkingLineSpacing)
+        let barX = (LineGeometry(context: context).slot - ThinkingLayout.barWidth) / 2
+        let body = PieceLayout(texts: [.init(layout: thought, origin: CGPoint(x: indent, y: 0), role: .body)], quoteBar: nil,
+                               height: thought.height,
+                               decorations: [.thoughtBar(CGRect(x: barX, y: 0, width: ThinkingLayout.barWidth, height: thought.height))])
+        let top = header.height + Double(Spacing.s)
+        build.add(body, at: CGPoint(x: 0, y: top))
+        let end = top + thought.height
+        build.folds.append(Fold(key: id, expandsByDefault: false, start: header.height, end: end, toggle: toggle,
+                                chevron: header.chevron))
+        build.regions.append(AccessibleRegion(id: TurnActivity.rowID, rect: toggle, text: header.label, kind: .toggle, key: id))
+        build.regions.append(AccessibleRegion(id: nil, rect: CGRect(x: indent, y: top, width: context.width - indent,
+                                                                    height: thought.height),
+                                              text: thought.string.string))
+        return build.row(id: id, version: version, context: context, height: end)
+    }
 }
 
 extension ToolLayout.Header {
@@ -44,8 +79,10 @@ extension ToolLayout.Header {
         let gap = Double(Spacing.m)
         var trailing = ToolLayout.Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
         let call = group.liveCall
+        // A lone thought with nothing to say on one line is "Thinking…", as its row reads.
         let entry = group.liveThought.map { ToolGroupText.Entry(verb: nil, subject: $0) } ?? call.map(ToolGroupText.entry)
-        var spoken = [entry?.verb, entry?.subject].compactMap { $0 }.joined(separator: " ")
+            ?? ToolGroupText.Entry(verb: nil, subject: TurnActivityRules.text(.thinking))
+        var spoken = [entry.verb, entry.subject].compactMap { $0 }.joined(separator: " ")
         if group.failedCount > 0 {
             let text = String(localized: "\(group.failedCount) failed", bundle: #bundle)
             trailing.text(text, size: meta, role: .error, spacing: 0)
@@ -69,8 +106,8 @@ extension ToolLayout.Header {
         let titleX = line.textX
         let string = NSMutableAttributedString()
         let font = TranscriptFonts.system(size: context.bodySize)
-        if let verb = entry?.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
-        string.append(TranscriptText.plain(entry?.subject ?? "", font: font))
+        if let verb = entry.verb { string.append(TranscriptText.plain(verb + " ", font: font, role: .secondary)) }
+        string.append(TranscriptText.plain(entry.subject, font: font))
         let title = TextLayout(string, x: 0, width: max((live.startedAt == nil ? trailing.left : timeX) - gap - titleX, 1),
                                lineSpacing: 0, maxLines: 1, truncation: .end)
         let height = line.height

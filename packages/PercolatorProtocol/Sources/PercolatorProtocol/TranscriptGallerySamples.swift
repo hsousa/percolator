@@ -23,6 +23,10 @@ public enum TranscriptGallerySamples {
             Sample(name: "live: thinking", status: .running, events: [
                 prompt("p", "Why is launch slow?", now), think("t1", "Launch reads every project's settings"),
             ]),
+            // A thought without text has no row: the activity row is the turn's only line.
+            Sample(name: "live: thinking, hidden", status: .running, events: [
+                prompt("p", "Why is launch slow?", now), think("t1", ""),
+            ]),
             Sample(name: "live: writing", status: .running, events: [
                 prompt("p", "Summarise the change.", now), say("m1", "The rows now share one style source, so"),
             ]),

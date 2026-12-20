@@ -40,15 +40,12 @@ struct SessionWorkspaceView: View {
             HStack(spacing: 0) {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        // The strip is a bar over the body (#886): scroll views run under it (and the toolbar) and show
-                        // through its frost; everything else lays out below it.
+                        // The strip sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+                        EditorTabStrip(
+                            facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
+                        )
+                        .tabStripBar()
                         SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
-                            .safeAreaBar(edge: .top, spacing: 0) {
-                                EditorTabStrip(
-                                    facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
-                                )
-                                .tabStripBar()
-                            }
                         if !layout.bottomCollapsed {
                             // One view, so divider and panel slide up and down together (#186).
                             VStack(spacing: 0) {
@@ -99,7 +96,7 @@ struct SessionWorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: facts.projectID, sessionID: facts.sessionID, scene: scene, host: host)
         }
-        // One frosted layer behind the whole toolbar (#886), over every region's content: one layer blurs across the
+        // One frosted layer behind the whole toolbar (#886), over every region's strip: one layer blurs across the
         // regions' edges, where a layer per region stopped hard at the divider (a seam when the regions' content
         // differs). Its bottom fades out over the strips' top edge, whose own frost starts there: two frosts meeting
         // hard drew a line.

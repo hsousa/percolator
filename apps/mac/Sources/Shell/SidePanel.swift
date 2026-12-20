@@ -13,31 +13,34 @@ struct SidePanel: View {
     let frames: TabDropFrames
 
     var body: some View {
-        // The strip is a bar over the body (#886): scroll views run under it (and the toolbar) and show through its frost.
-        Group {
-            if facts.layout.side.isEmpty {
-                ContentUnavailableView {
-                    Label("Nothing Here Yet", systemImage: "sidebar.trailing")
-                } description: {
-                    Text("Open a browser to preview a dev server or a mock next to the conversation.")
-                } actions: {
-                    Button("New Browser Tab") {
-                        guard let session = host.store.session(facts.sessionID) else { return }
-                        Task { await WorkspaceActions(store: host.store, scene: scene).openBrowser(region: .side, in: session) }
-                    }
-                    .accessibilityIdentifier("inspector-open-browser")
-                }
-                .emptyStateFill()
-            } else {
-                SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
-            }
-        }
-        .safeAreaBar(edge: .top, spacing: 0) {
+        // The strip sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+        VStack(spacing: 0) {
             EditorTabStrip(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
                 .tabStripBar()
+            sideBody
         }
         .background(.background)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inspector-panel")
+    }
+
+    @ViewBuilder
+    private var sideBody: some View {
+        if facts.layout.side.isEmpty {
+            ContentUnavailableView {
+                Label("Nothing Here Yet", systemImage: "sidebar.trailing")
+            } description: {
+                Text("Open a browser to preview a dev server or a mock next to the conversation.")
+            } actions: {
+                Button("New Browser Tab") {
+                    guard let session = host.store.session(facts.sessionID) else { return }
+                    Task { await WorkspaceActions(store: host.store, scene: scene).openBrowser(region: .side, in: session) }
+                }
+                .accessibilityIdentifier("inspector-open-browser")
+            }
+            .emptyStateFill()
+        } else {
+            SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
+        }
     }
 }

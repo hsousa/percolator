@@ -16,7 +16,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - No idle SwiftUI `dropDestination`/`onDrop` over an agent surface: it eats Finder drops (`isEnabled: false` keeps registration). Workspace tab destination only while `scene.draggedTab != nil` (`ComposerDropRoutingTests`).
 - Container `HStack` with `reorderContainer`/`dragContainer`/`dropDestination` (and `SessionWorkspaceView`): `.accessibilityElement(children: .contain)` BEFORE those modifiers. Each `.reorderable()` item is wrapped in a `ZStack` (#860: on 27.0 a conditional in an item's subtree traps the drag lift).
 - Sidebar = one flat `List` (`SidebarRow.rows`); daemon owns order (`store.applySidebar`, never reorder locally). Rows carry no `.reorderable`/`.draggable(containerItemID:)`/row-level `onGeometryChange`/row drop destination (breaks click selection): plain `.draggable(payload)`, ONE List-level `dropDestination`. Row content must not change with selection (`NativeSelectionSuppressor`, `SidebarSelectionBackground`). Never a spacer row. Details: internals Sidebar.
-- Tab strips = `.safeAreaBar(edge: .top)` + `tabStripBar()` (`FrostedBar`); toolbar frost = ONE workspace overlay. Read internals Gotchas before touching.
+- Tab strips = a row above the surface + `tabStripBar()`, never in a `.safeAreaBar` (#1485: its scroll view loses clicks; `SafeAreaBarScrollGuardTests`); toolbar frost = ONE workspace overlay. Read internals Gotchas before touching.
 - Pop `NSMenu`s from a main run-loop callout (`CFRunLoopPerformBlock`), never inside a main-actor job.
 - `NSTextInputClient` conformances `@preconcurrency`. Browser `onFocus` closures never capture the view.
 - Popover ScrollView: `Grid`, not `LazyVGrid`; focus writes in a first `.task` are dropped.

@@ -1,0 +1,1 @@
+FIXED: Clicking a tab selects it again after clicking in the conversation or the message field; tab bars now sit above their pane instead of over its content. (#1485)

@@ -323,9 +323,7 @@ private struct CappedWidth: Layout {
 }
 
 extension View {
-    /// A region's top bar over its surface (#886): scrolling content runs under it and shows through frosted. Its own
-    /// material, not the system scroll edge effect: that one never reaches AppKit scroll views (the transcript) and
-    /// isn't drawn for every SwiftUI one either, which left the strip bare over the content.
+    /// A region's top bar, above its surface (never a `.safeAreaBar`, #1485), in the toolbar's frosted material.
     func tabStripBar() -> some View {
         // `background { }` stops at the toolbar: the workspace frosts that in one layer across the regions, fading out
         // over the strips' top edge (two frosts meeting hard drew a line there; stacked, the toolbar went opaque).

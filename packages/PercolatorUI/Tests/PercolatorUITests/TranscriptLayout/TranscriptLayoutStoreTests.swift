@@ -53,6 +53,10 @@ import Testing
         }
     }
 
+    /// Each `layOutNow` build on a thread of its own: a global queue other suites hold up in a loaded full run kept the
+    /// 30 s budget from seeing three tiny builds, and main from every other test (#1505).
+    static let ownThread: TranscriptLayoutStore.NowStart = { work in Thread(block: work).start() }
+
     /// `layOutNow` layouts that block until the test opens them: where a build ends relative to main's wait is the
     /// test's choice, not the scheduler's (#1453). Open before the test ends.
     final class NowLatch: Sendable {
@@ -143,7 +147,7 @@ import Testing
     /// A resize step lays the rows in view out at once: there on return, a queued build of the same version never runs,
     /// another window waiting on it learns it landed, the asker's own earlier callback isn't called (it reads them now).
     @Test func layOutNowLaysOutAtOnceAndServesWhatWasQueued() async throws {
-        let store = TranscriptLayoutStore()
+        let store = TranscriptLayoutStore(nowStart: Self.ownThread)
         let rows = Self.rows(3)
         let versioned = rows.map { ($0, TranscriptItem.row($0).contentVersion) }
         let me = NSObject(), other = NSObject()
@@ -166,7 +170,7 @@ import Testing
     /// Rows not done within the budget land after the step, as a build does.
     @Test func layOutNowLandsWhatMissedTheBudgetLater() async {
         let latch = NowLatch()
-        let store = TranscriptLayoutStore(nowLayout: latch.layout)
+        let store = TranscriptLayoutStore(nowLayout: latch.layout, nowStart: Self.ownThread)
         let rows = Self.rows(4)
         var landed = Set<String>()
         let built = store.layOutNow(rows.map { ($0, TranscriptItem.row($0).contentVersion) }, in: Self.context, budget: .zero) {
@@ -183,7 +187,7 @@ import Testing
     /// ends and lands (#resize: a slow row in view still gets the width the drag rests at).
     @Test func layOutNowDefersARowStillLayingOut() async {
         let latch = NowLatch()
-        let store = TranscriptLayoutStore(nowLayout: latch.layout)
+        let store = TranscriptLayoutStore(nowLayout: latch.layout, nowStart: Self.ownThread)
         let row = Self.rows(1)[0]
         let versioned = [(row, TranscriptItem.row(row).contentVersion)]
         let first = Self.context(width: 500), second = Self.context(width: 480)

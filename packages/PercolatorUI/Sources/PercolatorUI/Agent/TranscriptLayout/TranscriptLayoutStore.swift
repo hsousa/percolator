@@ -13,6 +13,11 @@ import Synchronization
     /// Lays out one row for `layOutNow`, synchronously on another core (a test gates it to place a build before or after
     /// main stops waiting).
     typealias NowLayout = @Sendable (TranscriptRow, Int, TranscriptLayoutContext, TranscriptPieceCache) -> RowLayout
+    /// Starts one `layOutNow` build on another thread: the global queue; tests give each build its own thread, so a
+    /// global pool other tests hold up can't make main wait out its budget (#1505).
+    typealias NowStart = @Sendable (@escaping @Sendable () -> Void) -> Void
+
+    static let globalStart: NowStart = { work in DispatchQueue.global(qos: .userInteractive).async(execute: work) }
 
     /// Contexts kept at once: a window or two, plus the width a resize leaves behind.
     static let maxContexts = 3
@@ -44,6 +49,7 @@ import Synchronization
     /// The built-in builder runs on main too (`layOutNow`); off when a test injects its own `build`.
     private let buildNow: Bool
     private let nowLayout: NowLayout
+    private let nowStart: NowStart
     private let maxConcurrent: Int
     private let pieces = TranscriptPieceCache()
     private var entries: [Slot: Entry] = [:]
@@ -95,7 +101,8 @@ import Synchronization
     }
 
     init(maxConcurrent: Int = ProcessInfo.processInfo.activeProcessorCount, build: Build? = nil,
-         nowLayout: NowLayout? = nil) {
+         nowLayout: NowLayout? = nil, nowStart: @escaping NowStart = TranscriptLayoutStore.globalStart) {
+        self.nowStart = nowStart
         self.nowLayout = nowLayout ?? { row, version, context, pieces in
             TranscriptLayoutBuilder.layout(row, version: version, context: context, pieces: pieces)
         }
@@ -158,7 +165,7 @@ import Synchronization
         let pieces = pieces, nowLayout = nowLayout
         for (index, job) in jobs.enumerated() {
             group.enter()
-            DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            nowStart { [weak self] in
                 let layout = nowLayout(job.row, job.version, job.slot.context, pieces)
                 let late = state.withLock { state in
                     if !state.claimed { state.done[index] = layout }

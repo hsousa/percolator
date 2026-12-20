@@ -38,6 +38,10 @@ Sequences and app-server calls. Invariants: `packages/PercolatorCore/Sources/Per
 - `prepareAttachments` -> `PreparedImage.file` = `ImageNormalizer.compatibleFile`; unsendable -> token replaced by text (`PromptSegments.namingUnsent`). `turn/start` `input` = `text` / `localImage{path}` parts only when attachments exist. History `localImage` -> `AttachmentResolution.pathPlaceholder`; other parts (`url` image) ignored and reset the token run; image-only messages kept (text "").
 - `CodexWire.notice`: `warning`/`guardianWarning`/`configWarning` -> warning; `deprecationNotice` -> info; text capped; blank -> `[]` (`.unrecognized` for deprecation). Live only. A config warning arrives as `configWarning` (at `initialize`) and again as `warning` with the same text (at `thread/start`, 0.166): a connection shows it once.
 
+## Limits
+
+- `account/rateLimits/updated` -> `usageWindows` + a `limitReached` only when it changes. A full window (`usedPercent` 100) is its limit (`.session`/`.weekly` + `resetsAt`). `rate_limit_reached` with none full (rounded, or a sparse snapshot) -> the fullest window seen on this connection (`fullestWindowLimit`, five-hour on a tie), so auto-resume has a reset time (#1504); `workspace_*` types -> `.other`. A turn failed `usageLimitExceeded` uses the snapshot's limit, else the fullest window; `rateLimitExceeded` without one -> `.other`.
+
 ## Launch, config, capabilities (moved from Codex/AGENTS.md)
 
 - Runs `codex app-server --listen stdio://` in the workspace (newline JSON-RPC, stable surface only), with account overlay (`CODEX_HOME`) and config `env`/`agent.env`. `CodexAppServer` = short-lived server used by history, probe, identity, sign-in, naming.

@@ -441,7 +441,13 @@ struct CodexConnection: ProviderConnection {
             fields.streamed = []
             fields.turnID = nil
             if status == "failed", let error = error ?? fields.lastError, Self.isUnauthorized(error) { fields.authFailure = true }
-            let limit = (error ?? fields.lastError).flatMap { Self.isUsageLimit($0) ? fields.limit ?? AgentLimit(kind: .other) : nil }
+            let limit = (error ?? fields.lastError).flatMap { error -> AgentLimit? in
+                guard Self.isUsageLimit(error) else { return nil }
+                // A plan's usage ran out with no full window seen (#1504): the fullest one is it, so it gets a reset time.
+                let fullest = error["codexErrorInfo"]?.stringValue == "usageLimitExceeded"
+                    ? Self.fullestWindowLimit(fiveHour: fields.fiveHour, sevenDay: fields.sevenDay) : nil
+                return fields.limit ?? fullest ?? AgentLimit(kind: .other)
+            }
             let modelNotFound = status == "failed" && (error ?? fields.lastError).map(Self.isModelNotFound) == true
             return (open, fields.lastError, fields.lastAgentText, limit, modelNotFound)
         }
@@ -539,18 +545,22 @@ struct CodexConnection: ProviderConnection {
         if primary != nil || secondary != nil { outputs.append(.usageWindows(fiveHour: primary, sevenDay: secondary)) }
         let reached = snapshot["rateLimitReachedType"]?.stringValue
         let full = { (window: UsageWindow?) in (window?.utilization ?? 0) >= 1 }
-        let limit: AgentLimit? = if full(primary) {
-            AgentLimit(kind: .session, resetsAt: primary?.resetsAt)
-        } else if full(secondary) {
-            AgentLimit(kind: .weekly, resetsAt: secondary?.resetsAt)
-        } else if reached != nil {
-            AgentLimit(kind: .other)
-        } else {
-            nil
-        }
-        let changed = state.lock.withLock { fields in
+        let (limit, changed) = state.lock.withLock { fields in
+            fields.fiveHour = primary ?? fields.fiveHour
+            fields.sevenDay = secondary ?? fields.sevenDay
+            let limit: AgentLimit? = if full(primary) {
+                AgentLimit(kind: .session, resetsAt: primary?.resetsAt)
+            } else if full(secondary) {
+                AgentLimit(kind: .weekly, resetsAt: secondary?.resetsAt)
+            } else if reached == "rate_limit_reached" {
+                Self.fullestWindowLimit(fiveHour: fields.fiveHour, sevenDay: fields.sevenDay) ?? AgentLimit(kind: .other)
+            } else if reached != nil {
+                AgentLimit(kind: .other)
+            } else {
+                nil
+            }
             defer { fields.limit = limit }
-            return fields.limit != limit
+            return (limit, fields.limit != limit)
         }
         if let limit, changed { outputs.append(.event(.limitReached(limit))) }
         return outputs
@@ -610,6 +620,18 @@ struct CodexConnection: ProviderConnection {
         error["codexErrorInfo"]?.stringValue == "modelNotFound"
     }
 
+    /// A plan limit Codex reports with no window reading 100% (#1504: `usedPercent` rounds, or the snapshot is sparse) is
+    /// on the fullest window seen, the five-hour one on a tie, with its reset time so it is resumed at the reset. Nil
+    /// without a window.
+    static func fullestWindowLimit(fiveHour: UsageWindow?, sevenDay: UsageWindow?) -> AgentLimit? {
+        switch (fiveHour, sevenDay) {
+        case let (five?, seven?) where seven.utilization > five.utilization: AgentLimit(kind: .weekly, resetsAt: seven.resetsAt)
+        case let (five?, _): AgentLimit(kind: .session, resetsAt: five.resetsAt)
+        case let (nil, seven?): AgentLimit(kind: .weekly, resetsAt: seven.resetsAt)
+        case (nil, nil): nil
+        }
+    }
+
     /// Whether a `TurnError` says the account ran out of usage.
     static func isUsageLimit(_ error: JSONValue) -> Bool {
         ["usageLimitExceeded", "rateLimitExceeded"].contains(error["codexErrorInfo"]?.stringValue ?? "")
@@ -644,6 +666,9 @@ final class CodexConnectionState: Sendable {
         var authFailure = false
         /// The limit the last rate-limit snapshot showed in force, if any.
         var limit: AgentLimit?
+        /// The last five-hour and weekly windows a snapshot reported (a sparse snapshot keeps them).
+        var fiveHour: UsageWindow?
+        var sevenDay: UsageWindow?
         /// The `configWarning` notices shown on this connection.
         var configWarnings: Set<String> = []
     }

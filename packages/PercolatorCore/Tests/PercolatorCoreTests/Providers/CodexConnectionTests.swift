@@ -468,6 +468,43 @@ enum CodexReplay {
         #expect(other.last == .event(.limitReached(AgentLimit(kind: .other))))
     }
 
+    /// #1504: Codex flags the plan's limit with no window reading 100% (rounded, or a snapshot without windows). The limit
+    /// goes on the fullest window (this snapshot's, else the last seen), with its reset time, so it can be resumed.
+    @Test func aReachedLimitWithNoFullWindowGoesOnTheFullestWindow() {
+        var connection = CodexConnection()
+        func limits(_ text: String) -> [AgentLimit] {
+            Replay.events(connection.decode(line: Replay.line(text))).compactMap { if case .limitReached(let limit) = $0 { limit } else { nil } }
+        }
+        let session = AgentLimit(kind: .session, resetsAt: Date(timeIntervalSince1970: 1_793_497_394))
+        #expect(limits(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":99,"windowDurationMins":300,"resetsAt":1793497394},"secondary":{"usedPercent":29,"windowDurationMins":10080,"resetsAt":1794001235},"rateLimitReachedType":"rate_limit_reached"}}}"#
+        ) == [session])
+        // The weekly window is the fuller one.
+        #expect(limits(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":40,"resetsAt":1793497394},"secondary":{"usedPercent":99,"resetsAt":1794001235},"rateLimitReachedType":"rate_limit_reached"}}}"#
+        ) == [AgentLimit(kind: .weekly, resetsAt: Date(timeIntervalSince1970: 1_794_001_235))])
+        // A sparse snapshot (no windows) after one with windows uses the last seen.
+        #expect(limits(#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":98,"resetsAt":1793497394},"secondary":{"usedPercent":10}}}}"#).isEmpty)
+        #expect(limits(#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"rateLimitReachedType":"rate_limit_reached"}}}"#) == [session])
+        // A workspace's credits or usage have no window: still an other limit.
+        #expect(limits(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":98,"resetsAt":1793497394},"rateLimitReachedType":"workspace_owner_usage_limit_reached"}}}"#
+        ) == [AgentLimit(kind: .other)])
+    }
+
+    /// #1504: a turn refused for usage with no full window seen goes on the fullest window seen, not an other limit.
+    @Test func aTurnRefusedForUsageWithNoFullWindowGoesOnTheFullestWindow() {
+        var connection = CodexConnection()
+        _ = connection.decode(line: Replay.line(
+            #"{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":99,"resetsAt":1793497394},"secondary":{"usedPercent":29,"resetsAt":1794001235}}}}"#
+        ))
+        _ = connection.decode(line: Replay.line(#"{"method":"turn/started","params":{"threadId":"t","turn":{"id":"u","items":[],"status":"inProgress"}}}"#))
+        let events = Replay.events(connection.decode(line: Replay.line(
+            #"{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"u","items":[],"status":"failed","error":{"message":"You've hit your usage limit","codexErrorInfo":"usageLimitExceeded"}}}}"#
+        )))
+        #expect(events.first == .limitReached(AgentLimit(kind: .session, resetsAt: Date(timeIntervalSince1970: 1_793_497_394))))
+    }
+
     /// A sign-in's outcome on an agent's own app-server (another app-server's sign-in, say) is ignored, never unrecognized.
     @Test func aLoginCompletedNotificationOnAnAgentConnectionIsIgnored() {
         var connection = CodexConnection()

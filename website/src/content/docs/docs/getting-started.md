@@ -61,8 +61,8 @@ To use another provider or account, pick it at the top of the settings chip's me
 A session window has three regions.
 
 - **Main.** The agent's transcript and the message box. This is where you read what the agent did, answer its questions and approve what it asks to run.
-- **Side panel.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Inspector (`⌥⌘S`).
-- **Bottom panel.** Terminals open here. Toggle it with Toggle Bottom Panel (`⌘J`).
+- **Side.** Diff, Files, Tasks, browser, simulator and preview tabs open here. Toggle it with Toggle Side Region (`⌥⌘S`).
+- **Bottom.** Terminals open here. Toggle it with Toggle Bottom Region (`⌘J`).
 
 Useful actions, all in the Session menu or the command palette (`⌘K`):
 

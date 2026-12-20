@@ -290,7 +290,7 @@ import Testing
         #expect(button.isHidden, "folded away with the block")
     }
 
-    /// #851: Open in Diff Pane shows only with the surface's opener and a diff block's file under its folder; a press
+    /// #851: Open in Diff Tab shows only with the surface's opener and a diff block's file under its folder; a press
     /// opens that file; Copy is the block's too.
     @Test func openInDiffPaneNeedsAnOpenerAndAFileUnderTheFolder() throws {
         let edit = ToolRow(id: "e", name: "Edit", input: .object(["file_path": .string("/r/p/a.swift"),
@@ -311,7 +311,7 @@ import Testing
         let copy = try #require(cell.copyButtons.first { !$0.isHidden })
         #expect(copy.code == "-a\n+b")
         let exposed = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSButton }
-        let open = try #require(exposed.first { $0.accessibilityLabel() == "Open in Diff Pane" })
+        let open = try #require(exposed.first { $0.accessibilityLabel() == "Open in Diff Tab" })
         #expect(open.accessibilityIdentifier() == "diff-block-open", "id: \(open.accessibilityIdentifier())")
         #expect(open.accessibilityRole() == .button, "role: \(String(describing: open.accessibilityRole()))")
         cell.openDiff = nil

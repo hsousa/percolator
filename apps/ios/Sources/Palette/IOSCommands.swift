@@ -116,7 +116,7 @@ import UIKit
     func openPageInDefaultBrowser() {}
     func toggleWebInspector() {}
     func toggleBottom() {}
-    func toggleInspector() {}
+    func toggleSide() {}
     func cycleTab(_ step: Int) {}
     func goBack() {}
     func goForward() {}

@@ -154,7 +154,7 @@ final class AttachmentsUITests: PercolatorUITestCase {
         app.typeKey("t", modifierFlags: .command)
         let terminal = element("terminal-surface")
         XCTAssertTrue(terminal.waitForExistence(timeout: 30))
-        XCTAssertTrue(element("composer-field").exists, "the composer stays shown above the bottom panel")
+        XCTAssertTrue(element("composer-field").exists, "the composer stays shown above the bottom region")
         terminal.click()
         try putImageOnPasteboard()
         app.typeKey("v", modifierFlags: .command)

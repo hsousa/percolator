@@ -639,7 +639,7 @@ final class TestDaemon: @unchecked Sendable {
         }
     }
 
-    /// Sets `session`'s side panel to `fraction` of the workspace through `layout.apply`, as a divider drag would (new
+    /// Sets `session`'s side region to `fraction` of the workspace through `layout.apply`, as a divider drag would (new
     /// layouts open it at `SessionLayout.defaultSideFraction`, half the window); throws the daemon's refusal.
     func setSideFraction(_ fraction: Double, of session: SessionID) async throws {
         try await withConnection { client, _ in

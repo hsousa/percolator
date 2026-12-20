@@ -77,7 +77,7 @@ The transcript shows the conversation: your messages, the agent's replies, its t
 
 ## The diff
 
-Show Diff (`⌘D`) or `/diff` opens the Diff tab in the side panel. It lists every file the session changed, compared to where the session started. In a worktree that is the branch point. In the project folder it is where the session began. The diff is read-only and updates as files change.
+Show Diff (`⌘D`) or `/diff` opens the Diff tab in the side region. It lists every file the session changed, compared to where the session started. In a worktree that is the branch point. In the project folder it is where the session began. The diff is read-only and updates as files change.
 
 ## Compaction
 

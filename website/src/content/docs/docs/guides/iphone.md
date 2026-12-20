@@ -54,7 +54,7 @@ Everything runs on the Mac. The phone is a thin client for it.
 - **Watch the build queue.** The bottom bar opens the queue of builds and simulators on the host.
 - **Change settings.** A host's page and each project's page hold the settings the Mac exposes for them.
 
-Some Mac features are not on the phone. There is no file browser, and the layout is a single pane with a tab menu instead of tab strips.
+Some Mac features are not on the phone. There is no file browser, and a tab menu picks what shows instead of regions with tab bars.
 
 ## Switch between Macs
 

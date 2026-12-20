@@ -2,7 +2,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-struct BottomPanel: View {
+struct BottomRegion: View {
     let facts: WorkspaceFacts
     let selected: Surface?
     let scene: SceneModel
@@ -10,10 +10,10 @@ struct BottomPanel: View {
     let frames: TabDropFrames
 
     var body: some View {
-        // The strip sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
             HStack {
-                EditorTabStrip(facts: facts, region: .bottom, selected: selected, scene: scene, host: host, frames: frames)
+                TabBar(facts: facts, region: .bottom, selected: selected, scene: scene, host: host, frames: frames)
                 Button("New Terminal", systemImage: "plus") {
                     // The session as it is when clicked.
                     guard let session = host.store.session(facts.sessionID) else { return }
@@ -23,11 +23,11 @@ struct BottomPanel: View {
                 .buttonStyle(.borderless)
                 .padding(.trailing, Spacing.m)
             }
-            .tabStripBar()
+            .tabBarChrome()
             SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
         }
         .background(.background)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("bottom-panel")
+        .accessibilityIdentifier("bottom-region")
     }
 }

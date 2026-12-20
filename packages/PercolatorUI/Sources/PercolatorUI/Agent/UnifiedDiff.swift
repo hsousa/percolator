@@ -32,7 +32,7 @@ public struct DiffBlock: Equatable, Sendable {
         return relative
     }
 
-    /// Whether Open in Diff Pane applies: the path is under `root`.
+    /// Whether Open in Diff Tab applies: the path is under `root`.
     public func isUnder(root: String?) -> Bool {
         guard let path, let root else { return false }
         return Self.relative(path, to: root) != nil

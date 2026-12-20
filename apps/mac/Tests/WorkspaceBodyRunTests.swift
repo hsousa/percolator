@@ -7,7 +7,7 @@ import Testing
 @testable import Percolator_Dev
 
 /// #634: an upsert of the selected session re-runs only the bodies whose inputs it changed. A context-usage tick (the
-/// most frequent upsert while an agent works) re-runs no workspace and no tab strip; the agent surface is rebuilt only
+/// most frequent upsert while an agent works) re-runs no workspace and no tab bar; the agent surface is rebuilt only
 /// when what it shows changed.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct WorkspaceBodyRunTests {
     typealias F = HostScopeFixtures
@@ -21,7 +21,7 @@ import Testing
             status: .running, agents: [Agent(id: agent, conversationID: nil, previousConversationIDs: [])],
             terminals: [TerminalInfo(id: terminal, name: "build", command: nil, cwd: "/", createdAt: Date(timeIntervalSince1970: 0))],
             createdAt: Date(timeIntervalSince1970: 0), lastActivityAt: Date(timeIntervalSince1970: 0),
-            // The terminal's tab is never selected: no terminal lease, only its title in the strip.
+            // The terminal's tab is never selected: no terminal lease, only its title in the tab bar.
             layout: SessionLayout(main: [.agent(agent), .terminal(terminal)], bottom: [.diff], bottomCollapsed: true)
         )
     }
@@ -94,12 +94,12 @@ import Testing
         let window = TestWindow(size: frame.size)
         window.contentView = hosting
         window.show()
-        #expect(await F.eventually { probe.count(.workspace) > 0 && probe.count(.tabStrip(.main)) > 0 && probe.count(.agentSurface) > 0 })
+        #expect(await F.eventually { probe.count(.workspace) > 0 && probe.count(.tabBar(.main)) > 0 && probe.count(.agentSurface) > 0 })
         await settle(probe)
         return Hosted(app: app, link: link, probe: probe, window: window, session: session)
     }
 
-    static let watched: [BodyProbe.Body] = [.workspace, .tabStrip(.main), .tabStrip(.bottom), .surfaceBody, .agentSurface]
+    static let watched: [BodyProbe.Body] = [.workspace, .tabBar(.main), .tabBar(.bottom), .surfaceBody, .agentSurface]
 
     /// Waits until no watched body has run for a quiet window (the first appearance's follow-up updates done). A window
     /// in which one runs starts another; the test's time limit bounds bodies that never settle.
@@ -120,41 +120,41 @@ import Testing
         await settle(hosted.probe)
     }
 
-    @Test func aContextUsageUpsertReRunsNoWorkspaceOrTabStrip() async {
+    @Test func aContextUsageUpsertReRunsNoWorkspaceOrTabBar() async {
         let hosted = await hosted()
         let probe = hosted.probe
-        let workspace = probe.count(.workspace), main = probe.count(.tabStrip(.main))
+        let workspace = probe.count(.workspace), main = probe.count(.tabBar(.main))
         var ticked = hosted.session
         ticked.agents[0].context = ContextUsage(usedTokens: 1200, windowTokens: 200_000)
         await push(ticked, to: hosted)
         #expect(probe.count(.workspace) == workspace)
-        #expect(probe.count(.tabStrip(.main)) == main)
+        #expect(probe.count(.tabBar(.main)) == main)
         await hosted.close()
     }
 
     @Test func aGitSummaryUpsertRebuildsNoAgentSurface() async {
         let hosted = await hosted()
         let probe = hosted.probe
-        let workspace = probe.count(.workspace), main = probe.count(.tabStrip(.main)), agent = probe.count(.agentSurface)
+        let workspace = probe.count(.workspace), main = probe.count(.tabBar(.main)), agent = probe.count(.agentSurface)
         var changed = hosted.session
         changed.git = GitSummary(branch: "main", additions: 3)
         changed.lastActivityAt = Date(timeIntervalSince1970: 60)
         await push(changed, to: hosted)
         #expect(probe.count(.agentSurface) == agent)
         #expect(probe.count(.workspace) == workspace)
-        #expect(probe.count(.tabStrip(.main)) == main)
+        #expect(probe.count(.tabBar(.main)) == main)
         await hosted.close()
     }
 
-    /// The control: a change the strip shows (a terminal's name) does re-run it (its title: `WorkspaceFactsTests`).
+    /// The control: a change the tab bar shows (a terminal's name) does re-run it (its title: `WorkspaceFactsTests`).
     @Test func aTerminalRenameReRunsTheStripThatShowsIt() async {
         let hosted = await hosted()
         let probe = hosted.probe
-        let main = probe.count(.tabStrip(.main))
+        let main = probe.count(.tabBar(.main))
         var renamed = hosted.session
         renamed.terminals[0].name = "tests"
         hosted.link.upsert(renamed)
-        #expect(await F.eventually { probe.count(.tabStrip(.main)) > main })
+        #expect(await F.eventually { probe.count(.tabBar(.main)) > main })
         await hosted.close()
     }
 }

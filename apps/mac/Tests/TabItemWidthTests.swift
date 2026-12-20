@@ -27,7 +27,7 @@ import Testing
             surface: surface, presentation: TabPresentation(surface: surface, session: Self.session),
             isSelected: false, isCloseable: closeable, moveTargets: [], select: {}, close: {}, move: { _ in }
         )
-        // Like the strip: a horizontal ScrollView proposes no width, so the tab takes its ideal width.
+        // Like the tab bar: a horizontal ScrollView proposes no width, so the tab takes its ideal width.
         let view = NSHostingView(rootView: item.fixedSize())
         return view.fittingSize.width
     }

@@ -150,12 +150,12 @@ A session's tabs sit in three regions.
 | Region | Holds by default |
 | --- | --- |
 | Main | The agent, Settings |
-| Side panel | Diff, Files, Tasks, browser, simulator and preview tabs |
-| Bottom panel | Terminals |
+| Side | Diff, Files, Tasks, browser, simulator and preview tabs |
+| Bottom | Terminals |
 
 A new tab opens where its kind belongs. A tab that is already open stays where it is. A second browser, simulator or preview tab opens beside the first.
 
-Drag a tab to move it between regions. Toggle the side panel with Toggle Inspector (`⌥⌘S`) and the bottom panel with Toggle Bottom Panel (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
+Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 

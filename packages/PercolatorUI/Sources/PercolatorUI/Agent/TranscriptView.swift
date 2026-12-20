@@ -20,7 +20,7 @@ public struct TranscriptView: View {
     /// Mirrors the table (same for every agent: the table sets it on its first update).
     @State private var jumpPill = JumpPillState.Mirror()
     @Environment(\.messageActionContext) private var messageActionContext
-    /// How far the transcript runs under a top bar (#886: the Mac's tab strip and toolbar; #1262: the iOS nav bar): its
+    /// How far the transcript runs under a top bar (#886: the Mac's tab bar and toolbar; #1262: the iOS nav bar): its
     /// first row starts below it.
     @State private var obscuredTop = 0.0
     /// How far the composer (the surface's bottom safe-area inset) covers the transcript (#1105): it scrolls behind it.

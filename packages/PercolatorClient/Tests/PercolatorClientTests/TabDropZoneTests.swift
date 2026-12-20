@@ -23,13 +23,13 @@ import PercolatorProtocol
     }
 
     @Test func toggleBeatsEverythingElse() {
-        // Both regions collapsed; the toggles are placed over main's strip and the collapsed regions' areas.
+        // Both regions collapsed; the toggles are placed over main's tab bar and the collapsed regions' areas.
         let g = TabDropGeometry(
             main: CGRect(x: 0, y: 40, width: 1000, height: 760), bottom: nil, side: nil,
             resultBottom: Self.resultBottom, resultSide: Self.resultSide, stripHeight: 30,
             bottomToggle: CGRect(x: 400, y: 760, width: 24, height: 24), sideToggle: CGRect(x: 950, y: 45, width: 24, height: 24),
             container: Self.container)
-        // Side toggle overlaps main's strip (y 40..<70) and the side area (x >= 700).
+        // Side toggle overlaps main's tab bar (y 40..<70) and the side area (x >= 700).
         let sidePoint = CGPoint(x: 960, y: 50)
         #expect(g.main.contains(sidePoint) && TabDropZone.areaRect(for: .side, in: g)?.contains(sidePoint) == true)
         #expect(TabDropZone.target(at: sidePoint, in: g) == .toggle(.side))
@@ -37,8 +37,8 @@ import PercolatorProtocol
         let bottomPoint = CGPoint(x: 410, y: 770)
         #expect(TabDropZone.areaRect(for: .bottom, in: g)?.contains(bottomPoint) == true)
         #expect(TabDropZone.target(at: bottomPoint, in: g) == .toggle(.bottom))
-        // Just outside the toggle the strip/area win again.
-        #expect(TabDropZone.target(at: CGPoint(x: 940, y: 50), in: g) == .strip(.main))
+        // Just outside the toggle the tab bar/area win again.
+        #expect(TabDropZone.target(at: CGPoint(x: 940, y: 50), in: g) == .tabBar(.main))
         #expect(TabDropZone.target(at: CGPoint(x: 410, y: 790), in: g) == .area(.bottom))
     }
 
@@ -58,12 +58,12 @@ import PercolatorProtocol
     }
 
     @Test func stripHeightIsClampedToShortRegion() {
-        // Bottom is 20pt tall (< stripHeight 30) and overlapped by main: points below it are not its strip.
+        // Bottom is 20pt tall (< stripHeight 30) and overlapped by main: points below it are not its tab bar.
         let g = TabDropGeometry(
             main: CGRect(x: 0, y: 40, width: 1000, height: 720), bottom: CGRect(x: 0, y: 500, width: 1000, height: 20), side: nil,
             resultBottom: Self.resultBottom, resultSide: Self.resultSide, stripHeight: 30,
             bottomToggle: nil, sideToggle: nil, container: Self.container)
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 510), in: g) == .strip(.bottom))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 510), in: g) == .tabBar(.bottom))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 525), in: g) == .body(.main))
     }
 
@@ -79,8 +79,8 @@ import PercolatorProtocol
 
     @Test func stripBeatsArea() {
         let g = Self.geo(bottomVisible: false, sideVisible: false)
-        // main strip spans y 40..<70; the trailing x range is also the side area.
-        #expect(TabDropZone.target(at: CGPoint(x: 950, y: 50), in: g) == .strip(.main))
+        // main tab bar spans y 40..<70; the trailing x range is also the side area.
+        #expect(TabDropZone.target(at: CGPoint(x: 950, y: 50), in: g) == .tabBar(.main))
     }
 
     @Test func areaBeatsBody() {
@@ -121,33 +121,33 @@ import PercolatorProtocol
         #expect(TabDropZone.areaRect(for: .side, in: g) == nil)
         #expect(TabDropZone.target(at: CGPoint(x: 400, y: 700), in: g) == .area(.bottom))
         #expect(TabDropZone.target(at: CGPoint(x: 400, y: 300), in: g) == .body(.main))
-        // Under the shown side the side's own strip/body win, never the bottom area.
+        // Under the shown side the side's own tab bar/body win, never the bottom area.
         #expect(TabDropZone.target(at: CGPoint(x: 850, y: 750), in: g) == .body(.side))
-        #expect(TabDropZone.target(at: CGPoint(x: 850, y: 50), in: g) == .strip(.side))
+        #expect(TabDropZone.target(at: CGPoint(x: 850, y: 50), in: g) == .tabBar(.side))
     }
 
     @Test func sideAreaIsTheWouldBeSide() {
         let g = Self.geo(bottomVisible: true, sideVisible: false)
         #expect(TabDropZone.areaRect(for: .side, in: g) == Self.resultSide)
         #expect(TabDropZone.target(at: CGPoint(x: 950, y: 100), in: g) == .area(.side))
-        // Over the shown bottom's body the side area wins; its strip still beats the area.
+        // Over the shown bottom's body the side area wins; its tab bar still beats the area.
         #expect(TabDropZone.target(at: CGPoint(x: 950, y: 790), in: g) == .area(.side))
-        #expect(TabDropZone.target(at: CGPoint(x: 950, y: 570), in: g) == .strip(.bottom))
+        #expect(TabDropZone.target(at: CGPoint(x: 950, y: 570), in: g) == .tabBar(.bottom))
         #expect(TabDropZone.target(at: CGPoint(x: 600, y: 700), in: g) == .body(.bottom))
     }
 
-    /// A short window: the would-be bottom (min height) reaches up over main's strip, which still wins.
+    /// A short window: the would-be bottom (min height) reaches up over main's tab bar, which still wins.
     @Test func mainStripBeatsTheBottomArea() {
         let g = TabDropGeometry(
             main: CGRect(x: 0, y: 40, width: 1000, height: 80), bottom: nil, side: CGRect(x: 700, y: 40, width: 300, height: 80),
             resultBottom: CGRect(x: 0, y: 40, width: 700, height: 80), resultSide: Self.resultSide, stripHeight: 30,
             bottomToggle: nil, sideToggle: nil, container: CGRect(x: 0, y: 0, width: 1000, height: 120))
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 50), in: g) == .strip(.main))
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 69), in: g) == .strip(.main))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 50), in: g) == .tabBar(.main))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 69), in: g) == .tabBar(.main))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 70), in: g) == .area(.bottom))
     }
 
-    /// The narrowest window (`SidePanelWidth`: side 220, main 320): both areas still split the width without overlap.
+    /// The narrowest window (`SideRegionWidth`: side 220, main 320): both areas still split the width without overlap.
     @Test func narrowWindow() {
         let container = CGRect(x: 0, y: 0, width: 540, height: 600)
         let g = TabDropGeometry(
@@ -159,14 +159,14 @@ import PercolatorProtocol
         #expect(TabDropZone.target(at: CGPoint(x: 320, y: 500), in: g) == .area(.side))
         #expect(TabDropZone.target(at: CGPoint(x: 330, y: 200), in: g) == .area(.side))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 200), in: g) == .body(.main))
-        #expect(TabDropZone.target(at: CGPoint(x: 500, y: 50), in: g) == .strip(.main))
+        #expect(TabDropZone.target(at: CGPoint(x: 500, y: 50), in: g) == .tabBar(.main))
     }
 
     @Test func visibleStripsAndBodies() {
         let g = Self.geo(bottomVisible: true, sideVisible: true)
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 55), in: g) == .strip(.main))
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 575), in: g) == .strip(.bottom))
-        #expect(TabDropZone.target(at: CGPoint(x: 800, y: 55), in: g) == .strip(.side))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 55), in: g) == .tabBar(.main))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 575), in: g) == .tabBar(.bottom))
+        #expect(TabDropZone.target(at: CGPoint(x: 800, y: 55), in: g) == .tabBar(.side))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 300), in: g) == .body(.main))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 700), in: g) == .body(.bottom))
         #expect(TabDropZone.target(at: CGPoint(x: 800, y: 400), in: g) == .body(.side))
@@ -174,7 +174,7 @@ import PercolatorProtocol
 
     @Test func stripHeightBoundary() {
         let g = Self.geo(bottomVisible: true, sideVisible: true)
-        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 69), in: g) == .strip(.main))
+        #expect(TabDropZone.target(at: CGPoint(x: 100, y: 69), in: g) == .tabBar(.main))
         #expect(TabDropZone.target(at: CGPoint(x: 100, y: 70), in: g) == .body(.main))
     }
 

@@ -1150,7 +1150,7 @@ import Testing
     static let termID = TerminalID(host: host, local: "t")
     static let term = Surface.terminal(termID)
 
-    /// An agent and the diff in main, a terminal in the bottom panel.
+    /// An agent and the diff in main, a terminal in the bottom region.
     static func workspace(_ local: String = "s", terminal: Surface = term) -> Session {
         var session = Self.session
         session.id = SessionID(host: host, local: local)

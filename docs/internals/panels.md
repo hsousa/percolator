@@ -235,7 +235,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 ## Renderer (#1419)
 
 - Wire it needs (205): a run stores the manifest's `title`/`symbol` and the tree's `badge` on `PanelTab` (published only
-  when changed; a failed run keeps the badge), so a hidden tab and the tab strip draw them; `PanelView.folder` (Reveal
+  when changed; a failed run keeps the badge), so a hidden tab and the tab bar draw them; `PanelView.folder` (Reveal
   Source) and `problem` (`notFound`: no such panel in scope, `needsNewer`: manifest `panelAPI` too new; a broken manifest
   is a plain error). `panel.refresh` reruns a tab as `reload` (panel menu Refresh, banner Retry), person only; a daemon
   older than 205 lacks it, so Refresh and Retry are hidden there (`PanelTabModel.canRefresh`).

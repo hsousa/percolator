@@ -20,7 +20,7 @@ public struct WorkspaceWidth: Equatable, Sendable {
 }
 
 /// The split's divider (#1263): a 1 pt line in a 44 pt hit area, at least 280 pt per pane, halves by default (as the
-/// Mac's side panel); a drag near half snaps onto it (as the Mac's side divider, #820); a release (or fling) past a
+/// Mac's side region); a drag near half snaps onto it (as the Mac's side divider, #820); a release (or fling) past a
 /// pane's minimum closes the split, keeping the other pane. Pure, so the rules are tested.
 public enum WorkspaceSplitGeometry {
     public static let minimumPane = 280.0

@@ -103,7 +103,7 @@ struct RootView: View {
         ) { confirmation in
             Button(confirmation.confirmLabel, role: .destructive) {
                 scene.closeConfirmation = nil
-                // Looked up again: the tab strip's copy of the session may be stale by now.
+                // Looked up again: the tab bar's copy of the session may be stale by now.
                 guard let session = host.store.session(confirmation.sessionID) else { return }
                 let actions = WorkspaceActions(store: host.store, scene: scene)
                 Task { await actions.close(confirmation.surface, in: session) }

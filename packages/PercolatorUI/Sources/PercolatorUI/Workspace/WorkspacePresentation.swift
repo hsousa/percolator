@@ -2,7 +2,7 @@ import Foundation
 import PercolatorClient
 import PercolatorProtocol
 
-/// How a client without tab strips (iOS, #435) presents a session's daemon layout: a title menu per pane (#1262) naming
+/// How a client without tab bars (iOS, #435) presents a session's daemon layout: a title menu per pane (#1262) naming
 /// the tab it shows and listing the open tabs in one flat list (#1284: no area names; main's, then side's, then
 /// bottom's), the pane(s) shown, and every row action as `layout.apply` ops. Pure, so the rules are tested; the daemon's layout stays the only tab list.
 ///

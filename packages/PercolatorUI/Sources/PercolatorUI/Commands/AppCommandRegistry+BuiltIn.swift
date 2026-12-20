@@ -99,12 +99,12 @@ extension AppCommandRegistry {
                 menu: menu(2), accessibilityID: "menu-web-inspector", isEnabled: { $0.canToggleWebInspector },
                 run: { $0.toggleWebInspector() }),
             AppCommand(
-                id: "toggle-bottom-panel", title: text("Toggle Bottom Panel"), symbol: "rectangle.bottomhalf.inset.filled",
+                id: "toggle-bottom-region", title: text("Toggle Bottom Region"), symbol: "rectangle.bottomhalf.inset.filled",
                 shortcut: CommandShortcut("j"), menu: menu(3), isEnabled: session) { $0.toggleBottom() },
             AppCommand(
-                id: "toggle-inspector", title: text("Toggle Inspector"), keywords: ["side panel"],
+                id: "toggle-side-region", title: text("Toggle Side Region"), keywords: ["inspector", "side panel"],
                 symbol: "sidebar.right", shortcut: CommandShortcut("s", [.command, .option]), menu: menu(3), isEnabled: session
-            ) { $0.toggleInspector() },
+            ) { $0.toggleSide() },
             AppCommand(
                 id: "next-tab", title: text("Next Tab"), symbol: "chevron.right", shortcut: CommandShortcut("]", [.command, .option]),
                 menu: menu(4), isEnabled: session) { $0.cycleTab(1) },

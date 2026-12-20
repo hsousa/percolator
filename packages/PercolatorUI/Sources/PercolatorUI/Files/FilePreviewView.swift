@@ -43,7 +43,7 @@ struct FilePreviewView: View {
     /// The path's share of a one-line header before it truncates further: below it, the two-line header.
     private static let headerPathWidth: CGFloat = 80
 
-    /// One line where it fits, else the path over its buttons (#784): a narrow side panel has no room for a titled button
+    /// One line where it fits, else the path over its buttons (#784): a narrow side region has no room for a titled button
     /// and the size, and a header wider than the pane widens the whole tab past it.
     private func headerView(_ header: FilePresentation.Header) -> some View {
         ViewThatFits(in: .horizontal) {

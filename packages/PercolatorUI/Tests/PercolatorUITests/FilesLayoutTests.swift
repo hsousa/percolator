@@ -94,7 +94,7 @@ import Testing
         #expect(laidout.documentWidth >= laidout.preview.width)
     }
 
-    /// The side panel at its minimum (#784): a tree or header wider than the pane spills over the main column.
+    /// The side region at its minimum (#784): a tree or header wider than the pane spills over the main column.
     @Test(arguments: [220.0, 320.0, 400.0])
     func aNarrowPaneHoldsTheTreeAndThePreview(width: Double) async throws {
         let laidout = try await layOut("\(Self.longLine)\n", paneWidth: width, changed: true)

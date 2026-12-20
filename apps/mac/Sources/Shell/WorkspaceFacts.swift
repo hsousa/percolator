@@ -2,11 +2,11 @@ import PercolatorClient
 import PercolatorProtocol
 import PercolatorUI
 
-/// What the workspace and its tab strips show of a session (#634): layout, titles, each tab's presentation. Equal for
+/// What the workspace and its tab bars show of a session (#634): layout, titles, each tab's presentation. Equal for
 /// sessions that differ only in what they don't show (an agent's context usage, git, activity times), so an upsert of
-/// that kind lets SwiftUI skip the workspace and its strips. Actions read the session from the store when they run.
+/// that kind lets SwiftUI skip the workspace and its tab bars. Actions read the session from the store when they run.
 struct WorkspaceFacts: Equatable {
-    /// One tab of a strip, as `TabItem` draws it.
+    /// One tab of a tab bar, as `TabItem` draws it.
     struct Tab: Equatable {
         let surface: Surface
         let presentation: TabPresentation

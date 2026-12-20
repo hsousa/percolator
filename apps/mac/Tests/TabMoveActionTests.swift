@@ -292,11 +292,11 @@ import UniformTypeIdentifiers
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
         let foreign = Self.id(.diff, in: SessionID(host: Self.host, local: "other"))
-        for target in [TabDropTarget.strip(.bottom), .strip(.main), .body(.bottom), .area(.side), .toggle(.side)] {
+        for target in [TabDropTarget.tabBar(.bottom), .tabBar(.main), .body(.bottom), .area(.side), .toggle(.side)] {
             TabDrop.drop([foreign], on: target, before: nil, session: Self.session, scene: scene, actions: actions)
         }
         // A drop of this session's own Diff afterwards still moves (nothing was claimed): one batch, the only one.
-        TabDrop.drop([Self.id(.diff)], on: .strip(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.diff)], on: .tabBar(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
         await Self.settle(link, count: 1)
         #expect(link.applied == [[.moveTab(.diff, to: .bottom, at: 1)]])
         await store.stop()
@@ -309,16 +309,16 @@ import UniformTypeIdentifiers
         scene.mouseIsDown = { true }
         scene.beginTabDrag(.files, from: .main)
         let actions = WorkspaceActions(store: store, scene: scene)
-        // Reorder closure (before Diff), the strip's drop destination, the workspace row's `.strip(.main)`.
-        TabDrop.drop([Self.id(.files)], on: .strip(.main), before: Self.id(.diff), session: Self.session, scene: scene, actions: actions)
-        TabDrop.drop([Self.id(.files)], on: .strip(.main), before: Self.id(.diff), session: Self.session, scene: scene, actions: actions)
-        TabDrop.drop([Self.id(.files)], on: .strip(.main), before: nil, session: Self.session, scene: scene, actions: actions)
+        // Reorder closure (before Diff), the tab bar's drop destination, the workspace row's `.tabBar(.main)`.
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.main), before: Self.id(.diff), session: Self.session, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.main), before: Self.id(.diff), session: Self.session, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.main), before: nil, session: Self.session, scene: scene, actions: actions)
         await Self.settle(link, count: 1)
         #expect(link.applied == [[.moveTab(.files, to: .main, at: 0)]])
         #expect(scene.tabDrag == nil)
         // A quick genuine re-drag of the same tab starts a new drag, which resets the latch: it moves again.
         scene.beginTabDrag(.files, from: .main)
-        TabDrop.drop([Self.id(.files)], on: .strip(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
         await Self.settle(link, count: 2)
         #expect(link.applied.count == 2)
         await store.stop()
@@ -345,9 +345,9 @@ import UniformTypeIdentifiers
         let store = await Self.connectedStore(link)
         let scene = SceneModel()
         let actions = WorkspaceActions(store: store, scene: scene)
-        TabDrop.drop([Self.id(.files)], on: .strip(.bottom), before: nil, session: closed, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.bottom), before: nil, session: closed, scene: scene, actions: actions)
         // The window still shows Files (its close not mirrored yet): sent, refused `notFound`, shown in the alert.
-        TabDrop.drop([Self.id(.files)], on: .strip(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
+        TabDrop.drop([Self.id(.files)], on: .tabBar(.bottom), before: nil, session: Self.session, scene: scene, actions: actions)
         _ = await HostScopeFixtures.eventually { scene.errorMessage != nil }
         #expect(link.applied == [[.moveTab(.files, to: .bottom, at: 1)]])
         #expect(scene.errorMessage != nil)
@@ -361,7 +361,7 @@ import UniformTypeIdentifiers
         let actions = WorkspaceActions(store: store, scene: scene)
         // Files dropped before the bottom's terminal: index 0 there.
         TabDrop.drop(
-            [Self.id(.files)], on: .strip(.bottom), before: Self.id(.terminal(Self.terminal)), session: Self.session,
+            [Self.id(.files)], on: .tabBar(.bottom), before: Self.id(.terminal(Self.terminal)), session: Self.session,
             scene: scene, actions: actions
         )
         await Self.settle(link, count: 1)
@@ -385,7 +385,7 @@ import UniformTypeIdentifiers
             bottom: .zero, side: .zero, layout: SessionLayout(main: [.diff, .files], bottomCollapsed: true, sideCollapsed: true)
         )
         scene.moveTabDrag(to: CGPoint(x: 100, y: 10), in: geometry)
-        #expect(scene.tabDrag?.target == .strip(.main))
+        #expect(scene.tabDrag?.target == .tabBar(.main))
         scene.leaveWorkspaceTabDrag()
         #expect(scene.tabDrag?.target == nil)
         #expect(scene.tabDrag?.pointer == nil)
@@ -400,7 +400,7 @@ import UniformTypeIdentifiers
         #expect(open.main == CGRect(x: 0, y: 0, width: 1000, height: 560))
         #expect(open.bottom == CGRect(x: 0, y: 560, width: 1000, height: 240))
         #expect(open.side == nil)
-        let sideWidth = SidePanelWidth.width(fraction: 0.3, total: 1000)
+        let sideWidth = SideRegionWidth.width(fraction: 0.3, total: 1000)
         #expect(open.resultSide == CGRect(x: 1000 - sideWidth, y: 0, width: sideWidth, height: 800))
         #expect(open.stripHeight == TabDropFrames.stripHeight)
         #expect(open.bottomToggle == nil && open.sideToggle == nil)

@@ -2,7 +2,7 @@ import CoreGraphics
 
 /// Where a drawn row's native views go (#984), in the cell's coordinates: what both cells (Mac `TranscriptDrawnCell`,
 /// iOS `TranscriptDrawnUICell`) place over the painted row. Only decorations of pieces shown in the drawn state count; a
-/// button whose action the surface lacks (Retry, Open in Tasks, Open in Diff Pane) gets no slot.
+/// button whose action the surface lacks (Retry, Open in Tasks, Open in Diff Tab) gets no slot.
 struct TranscriptCellPlacement: Equatable {
     struct Tiles: Equatable {
         var slot: AttachmentRowSlot
@@ -34,7 +34,7 @@ struct TranscriptCellPlacement: Equatable {
     var clipRects: [CGRect] = []
     /// Copy buttons with the code they copy.
     var copies: [Keyed] = []
-    /// Open in Diff Pane buttons with the file they open.
+    /// Open in Diff Tab buttons with the file they open.
     var openDiffs: [Keyed] = []
     /// Chevrons (unturned) with the expansion key each shows: the row's one toggle's, then each fold's not folded away.
     var chevrons: [Keyed] = []

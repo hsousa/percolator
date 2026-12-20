@@ -175,7 +175,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
     public var main: [Surface]
     public var bottom: [Surface]
     public var side: [Surface]
-    /// Share of the detail area's height the bottom panel takes.
+    /// Share of the detail area's height the bottom region takes.
     public var bottomFraction: Double
     /// Share of the window's width the side region (inspector) takes.
     public var sideFraction: Double
@@ -218,7 +218,7 @@ public struct SessionLayout: Codable, Hashable, Sendable {
         return min(max(value, fractionRange.lowerBound), fractionRange.upperBound)
     }
 
-    /// What a session shows before anyone has changed its layout: agents in main, terminals in the bottom panel.
+    /// What a session shows before anyone has changed its layout: agents in main, terminals in the bottom region.
     /// A pure function of the session, so every client derives the same arrangement.
     public static func `default`(for session: Session) -> SessionLayout {
         SessionLayout(

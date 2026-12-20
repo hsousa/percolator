@@ -5,9 +5,9 @@ import SwiftUI
 import Testing
 @testable import Percolator_Dev
 
-/// #819: a shown bottom panel with no tabs keeps its tab strip at the panel's top at the strip's height; the empty
-/// state fills the rest rather than leaving blank space above the strip (which read as an overly tall tab bar).
-@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct EmptyBottomPanelLayoutTests {
+/// #819: a shown bottom region with no tabs keeps its tab bar at the panel's top at the tab bar's height; the empty
+/// state fills the rest rather than leaving blank space above the tab bar (which read as an overly tall tab bar).
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct EmptyBottomRegionLayoutTests {
     typealias F = HostScopeFixtures
     typealias W = WorkspaceBodyRunTests
     static let panel = NSRect(x: 0, y: 0, width: 900, height: 240)
@@ -18,7 +18,7 @@ import Testing
         return session
     }
 
-    /// The strip's bar once the panel, hosted alone at `panel`'s size, has laid out its strip.
+    /// The tab bar's row once the panel, hosted alone at `panel`'s size, has laid out its tab bar.
     func stripBar(bottom: [Surface]) async -> CGRect? {
         let session = Self.session(bottom: bottom)
         let link = W.Link(session: session)
@@ -32,7 +32,7 @@ import Testing
         let frames = TabDropFrames()
         let selected = scene.selection(in: session.id, layout: facts.layout).bottom
         let hosting = NSHostingView(
-            rootView: BottomPanel(facts: facts, selected: selected, scene: scene, host: app.local, frames: frames)
+            rootView: BottomRegion(facts: facts, selected: selected, scene: scene, host: app.local, frames: frames)
                 .frame(width: Self.panel.width, height: Self.panel.height)
                 .coordinateSpace(.named(TabDropFrames.space))
                 .environment(app)
@@ -41,8 +41,8 @@ import Testing
         let window = TestWindow(size: Self.panel.size)
         window.contentView = hosting
         window.show()
-        #expect(await F.eventually { (frames.strips[.bottom]?.bar.height ?? 0) > 0 })
-        let bar = frames.strips[.bottom]?.bar
+        #expect(await F.eventually { (frames.tabBars[.bottom]?.bar.height ?? 0) > 0 })
+        let bar = frames.tabBars[.bottom]?.bar
         window.orderOut(nil)
         window.contentView = nil
         await app.hosts.stopAll()
@@ -55,7 +55,7 @@ import Testing
         #expect(bar?.height == TabDropFrames.stripHeight)
     }
 
-    /// The control: a panel showing a tab lays its strip out the same way.
+    /// The control: a panel showing a tab lays its tab bar out the same way.
     @Test func aPanelWithATabKeepsItsStripAtTheTop() async {
         let bar = await stripBar(bottom: [.diff])
         #expect(bar?.minY == 0)

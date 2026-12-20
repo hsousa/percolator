@@ -165,7 +165,7 @@ public struct CommandContext: Hashable, Sendable {
     func openPageInDefaultBrowser()
     func toggleWebInspector()
     func toggleBottom()
-    func toggleInspector()
+    func toggleSide()
     func cycleTab(_ step: Int)
     /// Back / Forward through the sessions and project pages this window visited (#367).
     func goBack()

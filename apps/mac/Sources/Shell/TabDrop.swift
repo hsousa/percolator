@@ -35,30 +35,30 @@ struct ToggleDropTarget: ViewModifier {
 final class TabDropFrames {
     /// The workspace's coordinate space: every frame, drop location and `TabDragState.pointer` is in it.
     nonisolated static let space = "workspace-row"
-    /// Tab strip height (`EditorTabStrip`).
+    /// Tab bar height (`TabBar`).
     nonisolated static let stripHeight: CGFloat = 32
 
-    /// The whole workspace (main column + side panel).
+    /// The whole workspace (main column + side region).
     var row: CGRect = .zero
-    /// The main column (main region + bottom panel).
+    /// The main column (main region + bottom region).
     var column: CGRect = .zero
-    /// The bottom panel's last frame; used only while the layout shows it.
+    /// The bottom region's last frame; used only while the layout shows it.
     var bottom: CGRect = .zero
-    /// The side panel's last frame; used only while the layout shows it.
+    /// The side region's last frame; used only while the layout shows it.
     var side: CGRect = .zero
-    /// Each shown strip's tab frames, for the slot of a release redirected to another region's strip (#265). Read only
+    /// Each shown tab bar's tab frames, for the slot of a release redirected to another region's tab bar (#265). Read only
     /// in drop callbacks, so not observed.
-    @ObservationIgnored var strips: [LayoutRegion: TabStripFrames] = [:]
+    @ObservationIgnored var tabBars: [LayoutRegion: TabBarFrames] = [:]
 
     func geometry(for layout: SessionLayout) -> TabDropGeometry {
         Self.geometry(row: row, column: column, bottom: bottom, side: side, layout: layout)
     }
 
-    /// The bottom panel's height in a column of `total` points (`SessionWorkspaceView` sizes it with this too).
+    /// The bottom region's height in a column of `total` points (`SessionWorkspaceView` sizes it with this too).
     static func panelHeight(fraction: Double, total: CGFloat) -> CGFloat { max(80, total * fraction) }
 
     /// The hit-test geometry: hidden regions use their would-be rects (bottom across the column at its fraction, side at
-    /// the trailing edge at its `SidePanelWidth`). Toolbar toggles are not in this space: they report themselves
+    /// the trailing edge at its `SideRegionWidth`). Toolbar toggles are not in this space: they report themselves
     /// (`SceneModel.hoverTabDrag`), so the geometry has none.
     static func geometry(row: CGRect, column: CGRect, bottom: CGRect, side: CGRect, layout: SessionLayout) -> TabDropGeometry {
         let shownBottom = layout.bottomCollapsed ? nil : bottom
@@ -68,7 +68,7 @@ final class TabDropFrames {
         let bottomHeight = panelHeight(fraction: layout.bottomFraction, total: column.height)
         let resultBottom = shownBottom
             ?? CGRect(x: column.minX, y: column.maxY - bottomHeight, width: column.width, height: bottomHeight)
-        let sideWidth = SidePanelWidth.width(fraction: layout.sideFraction, total: row.width)
+        let sideWidth = SideRegionWidth.width(fraction: layout.sideFraction, total: row.width)
         let resultSide = shownSide ?? CGRect(x: row.maxX - sideWidth, y: row.minY, width: sideWidth, height: row.height)
         return TabDropGeometry(
             main: main, bottom: shownBottom, side: shownSide, resultBottom: resultBottom, resultSide: resultSide,

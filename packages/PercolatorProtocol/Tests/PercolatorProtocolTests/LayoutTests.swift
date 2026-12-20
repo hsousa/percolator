@@ -110,8 +110,8 @@ import Testing
         #expect(!layout.bottomCollapsed)
     }
 
-    /// #820: a new session's side panel takes half the window; a stored width (dragged or an older default) is kept.
-    @Test func aNewLayoutsSidePanelTakesHalfAndAStoredWidthIsKept() throws {
+    /// #820: a new session's side region takes half the window; a stored width (dragged or an older default) is kept.
+    @Test func aNewLayoutsSideRegionTakesHalfAndAStoredWidthIsKept() throws {
         #expect(SessionLayout.default(for: Self.session()).sideFraction == 0.5)
         #expect(SessionLayout().sideFraction == 0.5)
         let stored = try PercolatorJSON.decoder().decode(SessionLayout.self, from: Data(#"{"sideFraction":0.3}"#.utf8))

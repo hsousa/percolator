@@ -4,7 +4,7 @@ Thin shell (ADR 0002): platform-free logic in Client/UI with package tests; here
 
 `Percolator.xcodeproj` (ADR 0011): synced folders (new files: no edit), settings in `Config/*.xcconfig`. Read `docs/internals/mac-app.md` Project before editing project, xcconfigs or phases.
 
-Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Palette, Features sections, plus the per-feature ones: Browser tab, Preview tab, Open in Default App, Quarantine, Palette forms, Add Project, Unavailable provider, Image size setting, Simulator full-resolution screenshot) before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab strips/frost, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain pill, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
+Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Palette, Features sections, plus the per-feature ones: Browser tab, Preview tab, Open in Default App, Quarantine, Palette forms, Add Project, Unavailable provider, Image size setting, Simulator full-resolution screenshot) before changing: bundle ids/URL scheme/embed scripts/daemon replace, launch + `-UITesting`, tab bars/frost, drag-drop, sidebar, settings window sizing, palette, New Session, commands, menu bar helper, drain pill, daemon start/repair, browser, preview, simulator tabs, screenshots, quarantine.
 
 ## Invariants
 - Debug and Release share no state (ids, scheme `PERCOLATOR_URL_SCHEME`, LaunchAgent, menu bar helper, homes).
@@ -16,7 +16,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - No idle SwiftUI `dropDestination`/`onDrop` over an agent surface: it eats Finder drops (`isEnabled: false` keeps registration). Workspace tab destination only while `scene.draggedTab != nil` (`ComposerDropRoutingTests`).
 - Container `HStack` with `reorderContainer`/`dragContainer`/`dropDestination` (and `SessionWorkspaceView`): `.accessibilityElement(children: .contain)` BEFORE those modifiers. Each `.reorderable()` item is wrapped in a `ZStack` (#860: on 27.0 a conditional in an item's subtree traps the drag lift).
 - Sidebar = one flat `List` (`SidebarRow.rows`); daemon owns order (`store.applySidebar`, never reorder locally). Rows carry no `.reorderable`/`.draggable(containerItemID:)`/row-level `onGeometryChange`/row drop destination (breaks click selection): plain `.draggable(payload)`, ONE List-level `dropDestination`. Row content must not change with selection (`NativeSelectionSuppressor`, `SidebarSelectionBackground`). Never a spacer row. Details: internals Sidebar.
-- Tab strips = a row above the surface + `tabStripBar()`, never in a `.safeAreaBar` (#1485: its scroll view loses clicks; `SafeAreaBarScrollGuardTests`); toolbar frost = ONE workspace overlay. Read internals Gotchas before touching.
+- Tab bars = a row above the surface + `tabBarChrome()`, never in a `.safeAreaBar` (#1485: its scroll view loses clicks; `SafeAreaBarScrollGuardTests`); toolbar frost = ONE workspace overlay. Read internals Gotchas before touching.
 - Pop `NSMenu`s from a main run-loop callout (`CFRunLoopPerformBlock`), never inside a main-actor job.
 - `NSTextInputClient` conformances `@preconcurrency`. Browser `onFocus` closures never capture the view.
 - Popover ScrollView: `Grid`, not `LazyVGrid`; focus writes in a first `.task` are dropped.
@@ -51,7 +51,7 @@ Read `docs/internals/mac-app.md` (Configurations, Launch, Gotchas, Sidebar, Pale
 - Toast Save…: `NSSavePanel` as a sheet on the clicked window.
 - `NotificationController` = the ONE `notificationEvents` consumer.
 - Agent reveal: `SceneSideEffects` → `SceneModel.reveal`; never raise/activate a window or switch its session.
-- No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot` (but the open simulator popover): use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/strips take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
+- No body reads `scene.state` (only `ScenePersistence`) or slot `snapshot` (but the open simulator popover): use `slots.status(for:)`, `scene.isSelected`, `SceneModel` cells. Workspace/panels/tab bars take `WorkspaceFacts`, no `Session` (only `SurfaceBody`); no `.id` on `AgentTab` (ADR 0016; `WorkspaceBodyRunTests`).
 - Palette panel: one per window; dismissed by Esc/⌘K/outside click, NEVER on losing key; keys via `PaletteKeys`, never `onKeyPress`. New Session = palette only (`PaletteLauncher.newSessionPage`), never a second palette.
 - Project page: project settings live only there; no project home.
 - Session naming pane: edits only via `SessionNamingPaneModel.write(for:)`; built-ins `apple`/`cheapest` toggled, never removed.

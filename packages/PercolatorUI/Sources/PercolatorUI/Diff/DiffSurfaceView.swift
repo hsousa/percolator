@@ -191,7 +191,7 @@ public struct DiffSurfaceView: View {
             onFocusGained: onFocusGained,
             onFocusRestored: nil
         )
-        // At most the pane (#1358): over the cards of a side panel at its 220 pt minimum a fixed width spilled out,
+        // At most the pane (#1358): over the cards of a side region at its 220 pt minimum a fixed width spilled out,
         // over the main column. Beside the cards the tab is ≥ `navigatorWidthThreshold`, so it gets the full width.
         .frame(minWidth: 0, maxWidth: DiffNavigatorView.width)
     }

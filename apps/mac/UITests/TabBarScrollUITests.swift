@@ -1,8 +1,8 @@
 import XCTest
 
-/// A region's tab strip scrolls the selected tab into view (#921), as a browser's does.
-final class TabStripScrollUITests: PercolatorUITestCase {
-    /// Terminals open in the bottom region: enough of them overflow its strip. Each new tab is selected, so the strip
+/// A region's tab bar scrolls the selected tab into view (#921), as a browser's does.
+final class TabBarScrollUITests: PercolatorUITestCase {
+    /// Terminals open in the bottom region: enough of them overflow its tab bar. Each new tab is selected, so the tab bar
     /// follows it: the newest tab is hittable, the first one has scrolled out.
     func testANewTabPastTheStripsEdgeScrollsIntoView() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
@@ -26,6 +26,6 @@ final class TabStripScrollUITests: PercolatorUITestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: newest)], timeout: 10), .completed,
             "the newest tab scrolled into view"
         )
-        XCTAssertFalse(tabs.element(boundBy: 0).isHittable, "the strip overflowed: the first tab is scrolled out")
+        XCTAssertFalse(tabs.element(boundBy: 0).isHittable, "the tab bar overflowed: the first tab is scrolled out")
     }
 }

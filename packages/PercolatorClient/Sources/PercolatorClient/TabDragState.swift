@@ -31,8 +31,8 @@ public struct TabDragState: Equatable, Sendable {
         self.target = target
     }
 
-    /// The pointer left the workspace (e.g. up from a strip into the toolbar): no target, unless a toolbar toggle
-    /// already reports itself (its enter can arrive before the strip's exit).
+    /// The pointer left the workspace (e.g. up from a tab bar into the toolbar): no target, unless a toolbar toggle
+    /// already reports itself (its enter can arrive before the tab bar's exit).
     public mutating func leaveWorkspace() {
         if case .toggle = target { return }
         pointer = nil
@@ -56,12 +56,12 @@ public struct TabDragWatchdog: Sendable {
     }
 }
 
-/// One drop, one move: SwiftUI may hand the same drop to a strip's reorder container, its drop destination and the
+/// One drop, one move: SwiftUI may hand the same drop to a tab bar's reorder container, its drop destination and the
 /// workspace's, so the first handler claims the surface and a second claim within `window` is refused.
 ///
 /// Tradeoff: a time window, since a drop's handlers can't be told apart from a new drop. The window holds a genuine
 /// re-drag of the same tab only when nothing resets it: this window's `SceneModel` resets the latch whenever one of
-/// its strips starts a drag (`reset()`, the button is down, so never between one drop's handlers). Only a re-drag
+/// its tab bars starts a drag (`reset()`, the button is down, so never between one drop's handlers). Only a re-drag
 /// started in another window and dropped here within `window` of the last drop of that tab is refused (dropped, the
 /// person drags again).
 public struct TabDropLatch: Sendable {

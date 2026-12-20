@@ -29,20 +29,20 @@ import Testing
         }
     }
 
-    static func stripFrames() -> TabStripFrames {
-        let frames = TabStripFrames()
+    static func barFrames() -> TabBarFrames {
+        let frames = TabBarFrames()
         frames.bar = CGRect(x: 700, y: 0, width: 300, height: 32)
         frames.set(CGRect(x: 712, y: 4, width: 60, height: 24), for: .files)
         frames.set(CGRect(x: 776, y: 4, width: 60, height: 24), for: .terminal(TerminalID(host: HostID(rawValue: "h"), local: "t")))
         return frames
     }
 
-    /// B1 (#265): the insertion line and a release redirected to the strip use one slot rule over its live tab frames.
+    /// B1 (#265): the insertion line and a release redirected to the tab bar use one slot rule over its live tab frames.
     @Test func theInsertionLineMarksTheSlotARedirectedReleaseUses() throws {
-        let frames = Self.stripFrames()
+        let frames = Self.barFrames()
         let surfaces = Array(frames.tabs.keys).sorted { (frames.tabs[$0]?.minX ?? 0) < (frames.tabs[$1]?.minX ?? 0) }
         for x: CGFloat in [705, 741, 742, 790, 900] {
-            let drag = TabDragState(surface: .diff, sourceRegion: .main, target: .strip(.side), pointer: CGPoint(x: x, y: 16))
+            let drag = TabDragState(surface: .diff, sourceRegion: .main, target: .tabBar(.side), pointer: CGPoint(x: x, y: 16))
             let line = try #require(frames.lineSlot(for: drag, region: .side, surfaces: surfaces))
             let release = frames.insertionSlot(pointerX: x, surfaces: surfaces, source: .diff)
             #expect(line == release)
@@ -53,21 +53,21 @@ import Testing
         #expect(frames.insertionSlot(pointerX: 742, surfaces: surfaces, source: .diff).before == surfaces[1])
     }
 
-    /// B1: on the drag's own strip SwiftUI's reorder gap is the cue, so no line; nor without a strip target or pointer.
+    /// B1: on the drag's own tab bar SwiftUI's reorder gap is the cue, so no line; nor without a tab bar target or pointer.
     @Test func noInsertionLineOnTheSourceStripOrOffTheStrip() {
-        let frames = Self.stripFrames()
+        let frames = Self.barFrames()
         let surfaces = Array(frames.tabs.keys)
-        let own = TabDragState(surface: .files, sourceRegion: .side, target: .strip(.side), pointer: CGPoint(x: 720, y: 16))
+        let own = TabDragState(surface: .files, sourceRegion: .side, target: .tabBar(.side), pointer: CGPoint(x: 720, y: 16))
         #expect(frames.lineSlot(for: own, region: .side, surfaces: surfaces) == nil)
         let body = TabDragState(surface: .diff, sourceRegion: .main, target: .body(.side), pointer: CGPoint(x: 720, y: 100))
         #expect(frames.lineSlot(for: body, region: .side, surfaces: surfaces) == nil)
-        let noPointer = TabDragState(surface: .diff, sourceRegion: .main, target: .strip(.side))
+        let noPointer = TabDragState(surface: .diff, sourceRegion: .main, target: .tabBar(.side))
         #expect(frames.lineSlot(for: noPointer, region: .side, surfaces: surfaces) == nil)
         #expect(frames.lineSlot(for: nil, region: .side, surfaces: surfaces) == nil)
     }
 
-    @Test func stripFramesKeepOnlyTheStripsCurrentTabs() {
-        let frames = Self.stripFrames()
+    @Test func stripFramesKeepOnlyTheTabBarsCurrentTabs() {
+        let frames = Self.barFrames()
         frames.keep([.files])
         #expect(Array(frames.tabs.keys) == [.files])
         frames.keep([])

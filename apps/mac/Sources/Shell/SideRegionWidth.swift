@@ -1,9 +1,9 @@
 import CoreGraphics
 import PercolatorProtocol
 
-/// The side panel's width: the session's `sideFraction` of the workspace, never narrower than `minimum` and always
+/// The side region's width: the session's `sideFraction` of the workspace, never narrower than `minimum` and always
 /// leaving the main column `minimumMain` (the panel's minimum wins in a window too narrow for both).
-enum SidePanelWidth {
+enum SideRegionWidth {
     static let minimum: CGFloat = 220
     static let minimumMain: CGFloat = 320
 

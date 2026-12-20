@@ -35,7 +35,7 @@ final class TranscriptDrawnCell: NSView {
     var openTask: ((String) -> Void)? {
         didSet { placeSubviews() }
     }
-    /// Opens the Diff tab on a diff block's file (`TranscriptTable.Input.diffOpener`); nil: no Open in Diff Pane.
+    /// Opens the Diff tab on a diff block's file (`TranscriptTable.Input.diffOpener`); nil: no Open in Diff Tab.
     var openDiff: ((String) -> Void)? {
         didSet { placeSubviews() }
     }
@@ -480,14 +480,14 @@ final class TranscriptDrawnCell: NSView {
         }
     }
 
-    /// The files each shown Open in Diff Pane button opens, by index.
+    /// The files each shown Open in Diff Tab button opens, by index.
     private(set) var openDiffButtons: [TranscriptCellButton] = []
     private var openDiffPaths: [String] = []
 
-    /// An Open in Diff Pane per diff block under the session's folder (#851), its file the block's.
+    /// An Open in Diff Tab per diff block under the session's folder (#851), its file the block's.
     private func placeOpenDiffs(_ opens: [(CGRect, String)]) {
         while openDiffButtons.count < opens.count {
-            let title = String(localized: "Open in Diff Pane", bundle: .module)
+            let title = String(localized: "Open in Diff Tab", bundle: .module)
             let button = TranscriptCellButton(title: "", target: self, action: #selector(openDiffPressed(_:)))
             button.isBordered = false
             button.image = NSImage(systemSymbolName: "arrow.up.right.square", accessibilityDescription: title)

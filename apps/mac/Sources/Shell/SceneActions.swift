@@ -43,7 +43,7 @@ struct SceneActions {
         Task { await workspace.setCollapsed(.bottom, collapsed, in: session) }
     }
 
-    func toggleInspector() {
+    func toggleSide() {
         guard let session = current else { return }
         let collapsed = !session.effectiveLayout.sideCollapsed
         Task { await workspace.setCollapsed(.side, collapsed, in: session) }
@@ -304,7 +304,7 @@ struct SceneActions {
     func openPageInDefaultBrowser() { actions?.openPageInDefaultBrowser() }
     func toggleWebInspector() { actions?.toggleWebInspector() }
     func toggleBottom() { actions?.toggleBottom() }
-    func toggleInspector() { actions?.toggleInspector() }
+    func toggleSide() { actions?.toggleSide() }
     func cycleTab(_ step: Int) { actions?.cycleTab(step) }
     func switchToSession(at index: Int) { actions?.switchToSession(at: index) }
     func goBack() { actions?.goBack() }

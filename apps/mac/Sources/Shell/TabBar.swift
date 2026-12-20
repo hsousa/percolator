@@ -4,7 +4,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A region's tab strip: reorderable tabs with a close button, the same in every region (main, bottom, side). A drop
+/// A region's tab bar: reorderable tabs with a close button, the same in every region (main, bottom, side). A drop
 /// only sends layout ops; the order changes when the daemon's `session.upserted` arrives.
 ///
 /// Tab drag (#265): every tab drags (`dragContainer`, a `TabDragPayload`: session + surface); the
@@ -14,14 +14,14 @@ import SwiftUI
 ///
 /// Draws from `WorkspaceFacts` only (#634): an upsert that changes no tab (a context-usage tick) doesn't re-run it.
 /// Clicks, closes, moves and drops act on the session as the store has it when they run.
-struct EditorTabStrip: View {
+struct TabBar: View {
 
     let facts: WorkspaceFacts
     let region: LayoutRegion
     let selected: Surface?
     let scene: SceneModel
     let host: HostScope
-    /// The workspace's live frames: a drag over this strip reports the pointer in workspace coordinates.
+    /// The workspace's live frames: a drag over this tab bar reports the pointer in workspace coordinates.
     let frames: TabDropFrames
 
     @Environment(\.bodyProbe) private var bodyProbe
@@ -29,14 +29,14 @@ struct EditorTabStrip: View {
 
     var body: some View {
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
-        let _ = bodyProbe?.hit(.tabStrip(region))
+        let _ = bodyProbe?.hit(.tabBar(region))
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
-        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "tabstrip")
+        let _ = Perf.client.emitEvent(Perf.Name.viewBody, "tabbar")
         let tabs = facts.tabs(in: region)
         let surfaces = tabs.map(\.surface)
         let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
         // Tabs are keyed by `TabDragID` (session + surface id) in the reorder, drag and drop containers alike, so a
-        // drop from another session's strip never names this session's same-kind tab.
+        // drop from another session's tab bar never names this session's same-kind tab.
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
@@ -52,18 +52,18 @@ struct EditorTabStrip: View {
                 .reorderable()
             }
             // Tabs opening and closing in this session animate (#186), never a reorder (the drop placed the tab; the
-            // daemon's echo would move it again); another session's strip shows at once (the inner transaction wins).
+            // daemon's echo would move it again); another session's tab bar shows at once (the inner transaction wins).
             .transaction(value: facts.sessionID) { $0.animation = nil }
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: Set(surfaces))
             // Its own accessibility container, inside the drag/drop/reorder containers below (#174): without it the
-            // strip's first reorderable tab took the whole row's frame (every container modifier alone did it), so
+            // tab bar's first reorderable tab took the whole row's frame (every container modifier alone did it), so
             // the tabs after it sat inside it and XCUITest and pointer-driven assistive tools hit the first tab.
             .accessibilityElement(children: .contain)
             .padding(.horizontal, Spacing.m)
             // Every drop (own tab reordered, another region's tab moved here) goes through `TabDrop.drop`: the latch
-            // makes it one batch even when the strip's drop destination or the workspace's sees the same drop.
-            // A release may run here, on the strip the drag started in (the live hover target picks the zone:
-            // `TabDropRouting.reorderRelease`), or on the destination under it (another strip's, the workspace's).
+            // makes it one batch even when the tab bar's drop destination or the workspace's sees the same drop.
+            // A release may run here, on the tab bar the drag started in (the live hover target picks the zone:
+            // `TabDropRouting.reorderRelease`), or on the destination under it (another tab bar's, the workspace's).
             .reorderContainer(for: TabDragPayload.self) { difference in
                 let before: TabDragID? = if case .before(let id) = difference.destination.position { id } else { nil }
                 switch TabDropRouting.reorderRelease(in: region, drag: scene.tabDrag, toEnd: before == nil) {
@@ -101,7 +101,7 @@ struct EditorTabStrip: View {
                     if case .before(let id) = $0.position { id } else { nil }
                 }
                 // Lands where the insertion line says, from the drop's own location: the drag has usually ended by now
-                // (no live pointer), and SwiftUI reports no slot for a tab from another strip.
+                // (no live pointer), and SwiftUI reports no slot for a tab from another tab bar.
                 let before = dropSlot(x: stripOrigin.x + drop.location.x, items: items, surfaces: surfaces) ?? reported
                 self.drop(items.map(\.id), before: before)
             }
@@ -123,51 +123,51 @@ struct EditorTabStrip: View {
         }
         .frame(height: TabDropFrames.stripHeight)
         .scrollBounceBehavior(.basedOnSize)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { stripFrames.bar = $0 }
-        .onAppear { frames.strips[region] = stripFrames }
-        .onChange(of: surfaces, initial: true) { _, surfaces in stripFrames.keep(surfaces) }
-        // The selected tab scrolls into view like a browser's (a link opened a tab past the strip's edge); anchor nil
-        // moves the strip only as far as the tab needs. Next turn: a new tab has no frame yet when it is selected.
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { barFrames.bar = $0 }
+        .onAppear { frames.tabBars[region] = barFrames }
+        .onChange(of: surfaces, initial: true) { _, surfaces in barFrames.keep(surfaces) }
+        // The selected tab scrolls into view like a browser's (a link opened a tab past the tab bar's edge); anchor nil
+        // moves the tab bar only as far as the tab needs. Next turn: a new tab has no frame yet when it is selected.
         .onChange(of: selected, initial: true) { _, selected in
             guard let selected else { return }
             let id = TabDragID(session: facts.sessionID, surface: selected.id)
             Task { @MainActor in withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { proxy.scrollTo(id) } }
         }
-        .onDisappear { if frames.strips[region] === stripFrames { frames.strips[region] = nil } }
+        .onDisappear { if frames.tabBars[region] === barFrames { frames.tabBars[region] = nil } }
         // The insertion line reads the drag itself: pointer updates never re-run this body.
-        .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, frames: stripFrames) }
+        .overlay { TabInsertionLine(scene: scene, region: region, surfaces: surfaces, frames: barFrames) }
         }
     }
 
     /// The bar's and tabs' frames, for the insertion line only.
-    @State private var stripFrames = TabStripFrames()
+    @State private var barFrames = TabBarFrames()
 
     /// The tab container's origin in workspace coordinates (drop locations are local to it). Only read by the drop
     /// callback, so a change re-renders nothing.
     @State private var stripOrigin: CGPoint = .zero
 
-    /// The slot under the live pointer when `target` is another region's strip: that strip's
-    /// `TabStripFrames.insertionSlot`, the rule its insertion line draws; nil: the end.
+    /// The slot under the live pointer when `target` is another region's tab bar: that tab bar's
+    /// `TabBarFrames.insertionSlot`, the rule its insertion line draws; nil: the end.
     private func slot(in target: TabDropTarget) -> TabDragID? {
-        guard case .strip(let other) = target, let drag = scene.tabDrag, let pointer = drag.pointer,
-              let strip = frames.strips[other] else { return nil }
+        guard case .tabBar(let other) = target, let drag = scene.tabDrag, let pointer = drag.pointer,
+              let bar = frames.tabBars[other] else { return nil }
         let surfaces = (current?.effectiveLayout ?? facts.layout).surfaces(in: other)
-        let slot = strip.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface)
+        let slot = bar.insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface)
         return slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) }
     }
 
-    /// The slot a drop of `items` at `x` (workspace) lands in on this strip, by `TabStripFrames.insertionSlot`: `.some(nil)`
+    /// The slot a drop of `items` at `x` (workspace) lands in on this tab bar, by `TabBarFrames.insertionSlot`: `.some(nil)`
     /// is the end; nil when no dropped tab is this session's open surface.
     private func dropSlot(x: CGFloat, items: [TabDragPayload], surfaces: [Surface]) -> TabDragID?? {
         guard let source = items.first(where: { $0.session == facts.sessionID })?.surface else { return nil }
-        let slot = stripFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source)
+        let slot = barFrames.insertionSlot(pointerX: x, surfaces: surfaces, source: source)
         return .some(slot.before.map { TabDragID(session: facts.sessionID, surface: $0.id) })
     }
 
     /// Moves dropped tabs here (reordered when already here), before `before` (the drop's slot; nil: at the end).
     private func drop(_ items: [TabDragID], before: TabDragID?) {
         guard let session = current else { return scene.endTabDrag() }
-        TabDrop.drop(items, on: .strip(region), before: before, session: session, scene: scene, actions: actions)
+        TabDrop.drop(items, on: .tabBar(region), before: before, session: session, scene: scene, actions: actions)
     }
 
     /// `bySurface` and `payloads` come from the same surfaces: an entry is always found (optional for the lookup).
@@ -187,8 +187,8 @@ struct EditorTabStrip: View {
             panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene)
         )
         .modifier(TabDragSourceDim(scene: scene, surface: surface))
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [stripFrames] in
-            stripFrames.set($0, for: surface)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [barFrames] in
+            barFrames.set($0, for: surface)
         }
     }
 
@@ -301,7 +301,7 @@ struct TabItem: View {
 }
 
 /// Sizes its one child to the child's ideal width, at most `limit` (#355). A `.frame(maxWidth:)` would only clamp its own
-/// frame under the strip's scroll view (no width proposed), leaving the title overflowing untruncated; this proposes
+/// frame under the tab bar's scroll view (no width proposed), leaving the title overflowing untruncated; this proposes
 /// the capped width, so the title's `Text` truncates.
 private struct CappedWidth: Layout {
     let limit: CGFloat
@@ -324,15 +324,15 @@ private struct CappedWidth: Layout {
 
 extension View {
     /// A region's top bar, above its surface (never a `.safeAreaBar`, #1485), in the toolbar's frosted material.
-    func tabStripBar() -> some View {
+    func tabBarChrome() -> some View {
         // `background { }` stops at the toolbar: the workspace frosts that in one layer across the regions, fading out
-        // over the strips' top edge (two frosts meeting hard drew a line there; stacked, the toolbar went opaque).
+        // over the tab bars' top edge (two frosts meeting hard drew a line there; stacked, the toolbar went opaque).
         background { FrostedBar() }
             .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-/// Frosted content background, as Xcode's and Safari's toolbars: the blur alone tints the content grey; the panels'
+/// Frosted content background, as Xcode's and Safari's toolbars: the blur alone tints the content grey; the regions'
 /// own background over it keeps the bar the content's colour with the content faint behind it.
 struct FrostedBar: View {
     var body: some View {

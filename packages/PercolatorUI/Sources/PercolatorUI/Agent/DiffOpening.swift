@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Opens the Diff tab on a changed file (#851): the host's closure with the session folder a diff block's file must be
-/// under to offer Open in Diff Pane. nil where the host can't (iOS, a session without a folder).
+/// under to offer Open in Diff Tab. nil where the host can't (iOS, a session without a folder).
 public struct DiffOpener {
     public let root: String
     public let open: @MainActor (String) -> Void

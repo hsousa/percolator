@@ -156,9 +156,9 @@ final class FilesTabUITests: PercolatorUITestCase {
         XCTAssertEqual(previewPath(), "Sources/main.swift")
     }
 
-    /// At ~800 pt the side panel is at its 220 pt minimum (#784): the tab stays inside it, and the workspace's
+    /// At ~800 pt the side region is at its 220 pt minimum (#784): the tab stays inside it, and the workspace's
     /// accessibility frame stays between the sidebar and the window's edge.
-    func testANarrowWindowKeepsTheFilesTabInsideTheSidePanel() async throws {
+    func testANarrowWindowKeepsTheFilesTabInsideTheSideRegion() async throws {
         _ = try await seedWorkspace()
         launchApp(windowFrame: "40 40 800 720 0 0 1440 900 ")
         selectRoot(timeout: 20)
@@ -170,7 +170,7 @@ final class FilesTabUITests: PercolatorUITestCase {
         XCTAssertTrue(element("files-open-in-diff").waitForExistence(timeout: 15))
 
         let window = app.windows.firstMatch.frame
-        let panel = element("inspector-panel").frame.insetBy(dx: -1, dy: 0)
+        let panel = element("side-region").frame.insetBy(dx: -1, dy: 0)
         XCTAssertLessThan(window.width, 850, "the window isn't narrow")
         for id in ["files-surface", "files-tree", "files-preview", "files-open-in-diff", "files-copy-path", "files-reveal"] {
             let frame = element(id).frame

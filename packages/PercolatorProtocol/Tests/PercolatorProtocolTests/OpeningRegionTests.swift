@@ -38,7 +38,7 @@ import Testing
     }
 
     /// The person moved the session's browser tabs to side: a new one joins them; a region the caller names still wins
-    /// (the person's own New Browser Tab in an empty side panel).
+    /// (the person's own New Browser Tab in an empty side region).
     @Test func aNewTabJoinsItsSiblingsUnlessARegionIsNamed() {
         let layout = SessionLayout(main: [.agent(Self.agent)], side: [Self.browserA])
         #expect(layout.openingRegion(for: Self.browserB) == .side)

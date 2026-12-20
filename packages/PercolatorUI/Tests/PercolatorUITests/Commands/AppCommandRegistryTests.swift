@@ -32,7 +32,7 @@ import Testing
     func openPageInDefaultBrowser() { entries.append("openPageInDefaultBrowser") }
     func toggleWebInspector() { entries.append("toggleWebInspector") }
     func toggleBottom() { entries.append("toggleBottom") }
-    func toggleInspector() { entries.append("toggleInspector") }
+    func toggleSide() { entries.append("toggleSide") }
     func cycleTab(_ step: Int) { entries.append("cycleTab \(step)") }
     func goBack() { entries.append("goBack") }
     func goForward() { entries.append("goForward") }
@@ -58,8 +58,8 @@ extension CommandContext {
     }
 
     static let sessionCommands: Set<String> = [
-        "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-panel",
-        "toggle-inspector", "next-tab", "previous-tab",
+        "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-region",
+        "toggle-side-region", "next-tab", "previous-tab",
     ]
 
     // MARK: Menus
@@ -77,7 +77,7 @@ extension CommandContext {
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
-            ["Toggle Bottom Panel ⌘J", "Toggle Inspector ⌥⌘S"],
+            ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S"],
             ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘["],
             ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
@@ -308,7 +308,7 @@ extension CommandContext {
     @Test func aShortcutInADisjointFocusScopeIsNoClash() throws {
         var registry = registry
         let page = AppCommand(id: "page-thing", title: "Thing", shortcut: CommandShortcut("j"), shortcutScope: .browserFocused) { _ in }
-        #expect(throws: AppCommandRegistry.Conflict.self) { try registry.register(page) }  // ⌘J is always Toggle Bottom Panel
+        #expect(throws: AppCommandRegistry.Conflict.self) { try registry.register(page) }  // ⌘J is always Toggle Bottom Region
         let free = AppCommand(id: "page-free", title: "Free", shortcut: CommandShortcut("t", [.command, .option]),
                               shortcutScope: .browserFocused) { _ in }
         try registry.register(free)

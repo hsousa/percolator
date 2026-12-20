@@ -17,7 +17,7 @@ extension TranscriptDrawnCell {
         /// Retry (with `retry`) and Open in Tasks (its task key): native buttons that take no mouse (#765).
         case retry
         case openTask(String)
-        /// A diff block's Open in Diff Pane, by its index among the shown ones (#851).
+        /// A diff block's Open in Diff Tab, by its index among the shown ones (#851).
         case openDiff(Int)
     }
 

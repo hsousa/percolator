@@ -5,11 +5,11 @@ import PercolatorProtocol
 /// What a dragged tab would drop onto.
 public enum TabDropTarget: Hashable, Sendable {
     /// `area` = a collapsed region's would-be rect (`TabDropZone.areaRect`): a drop there opens it.
-    case toggle(LayoutRegion), strip(LayoutRegion), area(LayoutRegion), body(LayoutRegion)
+    case toggle(LayoutRegion), tabBar(LayoutRegion), area(LayoutRegion), body(LayoutRegion)
 
     public var region: LayoutRegion {
         switch self {
-        case .toggle(let r), .strip(let r), .area(let r), .body(let r): r
+        case .toggle(let r), .tabBar(let r), .area(let r), .body(let r): r
         }
     }
 }
@@ -44,14 +44,14 @@ public struct TabDropGeometry: Sendable {
     }
 }
 
-/// Pure hit test. Priority: toggle > strip (visible regions) > collapsed region area (side before bottom, so the side
+/// Pure hit test. Priority: toggle > tab bar (visible regions) > collapsed region area (side before bottom, so the side
 /// owns the shared bottom-trailing corner) > body.
 public enum TabDropZone {
     public static func target(at point: CGPoint, in g: TabDropGeometry) -> TabDropTarget? {
         guard g.container.contains(point) else { return nil }
         if let rect = g.sideToggle, rect.contains(point) { return .toggle(.side) }
         if let rect = g.bottomToggle, rect.contains(point) { return .toggle(.bottom) }
-        for (region, rect) in visible(g) where strip(of: rect, g).contains(point) { return .strip(region) }
+        for (region, rect) in visible(g) where tabBarRect(of: rect, g).contains(point) { return .tabBar(region) }
         for region in [LayoutRegion.side, .bottom] {
             if let area = areaRect(for: region, in: g), area.contains(point) { return .area(region) }
         }
@@ -93,7 +93,7 @@ public enum TabDropZone {
         return list
     }
 
-    private static func strip(of rect: CGRect, _ g: TabDropGeometry) -> CGRect {
+    private static func tabBarRect(of rect: CGRect, _ g: TabDropGeometry) -> CGRect {
         CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(g.stripHeight, rect.height))
     }
 }

@@ -746,7 +746,7 @@ enum ToolLayout {
 }
 
 /// An Edit/Write/fileChange diff (`DiffBlock`, #851): a header strip (the file, relative to the session's folder, with
-/// Open in Diff Pane when it is under it and Copy) over one row per line: an optional old/new line-number gutter (only
+/// Open in Diff Tab when it is under it and Copy) over one row per line: an optional old/new line-number gutter (only
 /// for a diff from hunks), its `+`/`−` mark (secondary, `gutterWidth`) and text (code mono, wrapped, highlighted for the
 /// file's language up to `maxHighlightedLines`), `Spacing.m` in, added and removed lines on a wash. A hunk's `@@` range and
 /// the no-newline marker are dimmed rows. The border is the block's backdrop.
@@ -828,7 +828,7 @@ enum DiffLayout {
                       title: title, titleRect: titleRect, text: spoken.joined(separator: "\n"))
     }
 
-    /// The header strip: the file name (one line, chrome) and, trailing, Open in Diff Pane (a file under `root`) then Copy,
+    /// The header strip: the file name (one line, chrome) and, trailing, Open in Diff Tab (a file under `root`) then Copy,
     /// each a header-high square (a code block's header row).
     private static func header(_ block: DiffBlock, title: String, width: Double, bodySize: Double,
                                root: String?) -> (PieceLayout, titleRect: CGRect) {

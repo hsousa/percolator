@@ -46,11 +46,11 @@ import PercolatorProtocol
     @Test func leavingTheWorkspaceClearsTheTargetButKeepsAToggles() {
         var drag = TabDragState(surface: .diff, sourceRegion: .main)
         drag.move(to: CGPoint(x: 100, y: 50), in: Self.geometry)
-        #expect(drag.target == .strip(.main))
+        #expect(drag.target == .tabBar(.main))
         drag.leaveWorkspace()
         #expect(drag.target == nil)
         #expect(drag.pointer == nil)
-        // The toggle's enter came before the strip's exit: the toggle stays targeted.
+        // The toggle's enter came before the tab bar's exit: the toggle stays targeted.
         drag.hover(.toggle(.bottom))
         drag.leaveWorkspace()
         #expect(drag.target == .toggle(.bottom))

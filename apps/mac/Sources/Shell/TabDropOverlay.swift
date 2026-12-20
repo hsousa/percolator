@@ -91,22 +91,22 @@ private struct TabDropTintRect: View {
     }
 }
 
-// MARK: Strip and toggle feedback
+// MARK: Tab bar and toggle feedback
 
-/// A tab strip's live frames in workspace coordinates (#265), for its insertion line and for the slot of a release
+/// A tab bar's live frames in workspace coordinates (#265), for its insertion line and for the slot of a release
 /// redirected to it. Both go through `insertionSlot`, so the line always marks where the drop lands.
 @MainActor @Observable
-final class TabStripFrames {
-    /// The strip's bar (its scroll view).
+final class TabBarFrames {
+    /// The tab bar's row (its scroll view).
     var bar: CGRect = .zero
-    /// Each tab's frame (scrolled position included), only for the strip's current tabs (`keep`).
+    /// Each tab's frame (scrolled position included), only for the tab bar's current tabs (`keep`).
     var tabs: [Surface: CGRect] = [:]
 
     func set(_ frame: CGRect, for surface: Surface) {
         if tabs[surface] != frame { tabs[surface] = frame }
     }
 
-    /// Drops the frames of tabs no longer in the strip (closed or moved away).
+    /// Drops the frames of tabs no longer in the tab bar (closed or moved away).
     func keep(_ surfaces: [Surface]) {
         guard tabs.keys.contains(where: { !surfaces.contains($0) }) else { return }
         tabs = tabs.filter { surfaces.contains($0.key) }
@@ -121,23 +121,23 @@ final class TabStripFrames {
         )
     }
 
-    /// The insertion line's slot: only while `drag` targets this strip from another region. On its own strip SwiftUI's
+    /// The insertion line's slot: only while `drag` targets this tab bar from another region. On its own tab bar SwiftUI's
     /// reorder opens a gap at its slot, so a line there would be a second, competing cue.
     func lineSlot(for drag: TabDragState?, region: LayoutRegion, surfaces: [Surface]) -> TabInsertionSlot? {
-        guard let drag, drag.target == .strip(region), drag.sourceRegion != region, let pointer = drag.pointer else {
+        guard let drag, drag.target == .tabBar(region), drag.sourceRegion != region, let pointer = drag.pointer else {
             return nil
         }
         return insertionSlot(pointerX: pointer.x, surfaces: surfaces, source: drag.surface)
     }
 }
 
-/// The 2pt accent line at the slot a dragged tab from another region would land in, while the drag targets this strip
-/// (the tint hides then). Fades in/out and slides through `TabDropMotion`. Leaf: the strip itself never reads the drag.
+/// The 2pt accent line at the slot a dragged tab from another region would land in, while the drag targets this tab bar
+/// (the tint hides then). Fades in/out and slides through `TabDropMotion`. Leaf: the tab bar itself never reads the drag.
 struct TabInsertionLine: View {
     let scene: SceneModel
     let region: LayoutRegion
     let surfaces: [Surface]
-    let frames: TabStripFrames
+    let frames: TabBarFrames
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: CGFloat?
 
@@ -164,7 +164,7 @@ struct TabInsertionLine: View {
         }
     }
 
-    /// The line's x in the bar, nil unless a drag from another region targets this strip.
+    /// The line's x in the bar, nil unless a drag from another region targets this tab bar.
     private var slotX: CGFloat? {
         guard let slot = frames.lineSlot(for: scene.tabDrag, region: region, surfaces: surfaces) else {
             return nil

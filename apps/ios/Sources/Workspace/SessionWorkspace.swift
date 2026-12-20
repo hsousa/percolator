@@ -3,7 +3,7 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The selected session (#435): its daemon layout without tab strips. One pane, or a local split of any two tabs (#1263:
+/// The selected session (#435): its daemon layout without tab bars. One pane, or a local split of any two tabs (#1263:
 /// `SessionSplit` in `ClientSceneState`, the default at 900 pt and wider; never the daemon's collapse or fractions) with
 /// a draggable divider. No captions (#1262): every pane scrolls under the glass nav bar, where each pane's title menu
 /// (`TabsMenu`) names its tab, lists every open tab by area and changes the tab set only through the daemon

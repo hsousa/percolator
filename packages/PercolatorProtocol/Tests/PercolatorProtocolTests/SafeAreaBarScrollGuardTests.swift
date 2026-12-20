@@ -3,11 +3,11 @@ import Testing
 
 /// A horizontal `ScrollView` inside a `.safeAreaBar` loses clicks on macOS 27 (#1485): once an AppKit view under the bar
 /// (the composer's text view, the transcript's table) has taken a click, AppKit hit-tests a press on the bar to the
-/// scroll view's platform container and no SwiftUI gesture sees it, so a tab strip's tabs stopped selecting. Tab strips
-/// sit above their surface instead. A `.safeAreaBar` closure names neither `ScrollView(` nor `EditorTabStrip(` (which
+/// scroll view's platform container and no SwiftUI gesture sees it, so a tab bar's tabs stopped selecting. Tab bars
+/// sit above their surface instead. A `.safeAreaBar` closure names neither `ScrollView(` nor `TabBar(` (which
 /// scrolls). Scans the repo via `#filePath`.
 @Suite(.timeLimit(.minutes(1))) struct SafeAreaBarScrollGuardTests {
-    static let forbidden = ["ScrollView(", "EditorTabStrip("]
+    static let forbidden = ["ScrollView(", "TabBar("]
 
     /// 1-based lines of every `.safeAreaBar(` whose content closure names a forbidden token.
     static func scan(_ source: String) -> [Int] {
@@ -48,7 +48,7 @@ import Testing
         let source = """
             Body()
                 .safeAreaBar(edge: .top, spacing: 0) {
-                    EditorTabStrip(facts: facts)
+                    TabBar(facts: facts)
                 }
             Other()
                 .safeAreaBar(edge: .bottom) { HStack { Text("a") } }

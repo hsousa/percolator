@@ -4,9 +4,9 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// A session's workspace: tab strip and main surface on top, a resizable bottom panel, a native inspector, all driven
+/// A session's workspace: tab bar and main surface on top, a resizable bottom region, a side region, all driven
 /// by the daemon's layout. Takes only what it shows (`WorkspaceFacts`, #634): an upsert that changes none of it (a
-/// context-usage tick) re-runs neither this body nor the strips; actions read the session from the store when they run.
+/// context-usage tick) re-runs neither this body nor the tab bars; actions read the session from the store when they run.
 struct SessionWorkspaceView: View {
     let facts: WorkspaceFacts
     let scene: SceneModel
@@ -17,7 +17,7 @@ struct SessionWorkspaceView: View {
     @GestureState private var draggingSide = false
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
     @State private var frames = TabDropFrames()
-    /// How far the toolbar's frost fades out over the strips' top edge: inside their padding above the tabs.
+    /// How far the toolbar's frost fades out over the tab bars' top edge: inside their padding above the tabs.
     private static let toolbarFrostFade = 4.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
@@ -40,17 +40,17 @@ struct SessionWorkspaceView: View {
             HStack(spacing: 0) {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        // The strip sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
-                        EditorTabStrip(
+                        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+                        TabBar(
                             facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
                         )
-                        .tabStripBar()
+                        .tabBarChrome()
                         SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
                         if !layout.bottomCollapsed {
                             // One view, so divider and panel slide up and down together (#186).
                             VStack(spacing: 0) {
                                 divider(height: proxy.size.height)
-                                BottomPanel(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
+                                BottomRegion(facts: facts, selected: selection.bottom, scene: scene, host: host, frames: frames)
                                     .frame(height: bottomHeight(layout: layout, total: proxy.size.height))
                                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: {
                                         frames.bottom = $0
@@ -64,7 +64,7 @@ struct SessionWorkspaceView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.column = $0 }
                 if !layout.sideCollapsed {
                     sideDivider(width: row.size.width, daemon: layout.sideFraction)
-                    SidePanel(facts: facts, selected: selection.side, scene: scene, host: host, frames: frames)
+                    SideRegion(facts: facts, selected: selection.side, scene: scene, host: host, frames: frames)
                         .frame(width: sideWidth(layout: layout, total: row.size.width))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { frames.side = $0 }
                         .transition(.move(edge: .trailing))
@@ -96,9 +96,9 @@ struct SessionWorkspaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: facts.projectID, sessionID: facts.sessionID, scene: scene, host: host)
         }
-        // One frosted layer behind the whole toolbar (#886), over every region's strip: one layer blurs across the
+        // One frosted layer behind the whole toolbar (#886), over every region's tab bar: one layer blurs across the
         // regions' edges, where a layer per region stopped hard at the divider (a seam when the regions' content
-        // differs). Its bottom fades out over the strips' top edge, whose own frost starts there: two frosts meeting
+        // differs). Its bottom fades out over the tab bars' top edge, whose own frost starts there: two frosts meeting
         // hard drew a line.
         .overlay(alignment: .top) {
             // Fade-high at the content's top, grown into the top safe area: the toolbar plus the fade.
@@ -134,7 +134,7 @@ struct SessionWorkspaceView: View {
         .modifier(TypingWindowTitle(facts: facts, titles: host.titleReveals))
         .navigationSubtitle(facts.subtitle)
         // The workspace's frost covers the toolbar (#886): the toolbar's own background would draw its separator above
-        // the main strip whenever no scroll view runs under it (an agent's empty state).
+        // the main tab bar whenever no scroll view runs under it (an agent's empty state).
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
@@ -145,23 +145,23 @@ struct SessionWorkspaceView: View {
                 .accessibilityIdentifier("toolbar-add")
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Toggle Bottom Panel", systemImage: "rectangle.bottomhalf.inset.filled") {
+                Button("Toggle Bottom Region", systemImage: "rectangle.bottomhalf.inset.filled") {
                     withSession { await actions.setCollapsed(.bottom, !layout.bottomCollapsed, in: $0) }
                 }
-                .help("Show or hide the bottom panel (⌘J)")
+                .help("Show or hide the bottom region (⌘J)")
                 .modifier(ToggleDropTarget(region: .bottom, isEnabled: layout.bottomCollapsed, drop: dropOnToggle, scene: scene))
             }
             ToolbarItem(placement: .primaryAction) {
-                Button("Toggle Inspector", systemImage: "sidebar.trailing") {
+                Button("Toggle Side Region", systemImage: "sidebar.trailing") {
                     withSession { await actions.setCollapsed(.side, !layout.sideCollapsed, in: $0) }
                 }
-                .help("Show or hide the inspector (⌥⌘S)")
+                .help("Show or hide the side region (⌥⌘S)")
                 .modifier(ToggleDropTarget(region: .side, isEnabled: layout.sideCollapsed, drop: dropOnToggle, scene: scene))
             }
         }
     }
 
-    /// The workspace-wide tab drop destination: reports the pointer (the live target), drops outside any strip.
+    /// The workspace-wide tab drop destination: reports the pointer (the live target), drops outside any tab bar.
     private var tabDropDestination: some View {
         Color.clear
             .contentShape(Rectangle())
@@ -171,7 +171,7 @@ struct SessionWorkspaceView: View {
                 case .entering, .active:
                     scene.moveTabDrag(to: drop.location, in: frames.geometry(for: currentLayout))
                 case .exiting:
-                    // Onto a strip (whose own destination reports the pointer next) or out of the workspace.
+                    // Onto a tab bar (whose own destination reports the pointer next) or out of the workspace.
                     if TabDropFrames.leavesWorkspace(at: drop.location, row: frames.row) { scene.leaveWorkspaceTabDrag() }
                 default:
                     break
@@ -180,7 +180,7 @@ struct SessionWorkspaceView: View {
             .accessibilityHidden(true)
     }
 
-    /// A tab dropped on the workspace outside any strip: the zone under the drop (a collapsed region's drop area, a
+    /// A tab dropped on the workspace outside any tab bar: the zone under the drop (a collapsed region's drop area, a
     /// region's body or empty state) decides where it goes, appended there; its own region's body does nothing.
     private func dropOnWorkspace(_ items: [TabDragPayload], at location: CGPoint) {
         guard let session = current,
@@ -217,7 +217,7 @@ struct SessionWorkspaceView: View {
         return TabDropFrames.panelHeight(fraction: Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon, total: total)
     }
 
-    /// A thin drag handle between the main surface and the bottom panel. The size follows the drag locally and is
+    /// A thin drag handle between the main surface and the bottom region. The size follows the drag locally and is
     /// sent to the daemon once, when the drag ends.
     private func divider(height: CGFloat) -> some View {
         Divider()
@@ -251,10 +251,10 @@ struct SessionWorkspaceView: View {
 
     private func sideWidth(layout: SessionLayout, total: CGFloat) -> CGFloat {
         let daemon = layout.sideFraction
-        return SidePanelWidth.width(fraction: Self.localFraction(drag: sideDragFraction, daemon: daemon) ?? daemon, total: total)
+        return SideRegionWidth.width(fraction: Self.localFraction(drag: sideDragFraction, daemon: daemon) ?? daemon, total: total)
     }
 
-    /// The drag handle between the main column and the side panel; as `divider(height:)`, sent once the drag ends.
+    /// The drag handle between the main column and the side region; as `divider(height:)`, sent once the drag ends.
     /// The drag snaps onto the default share near it (with an alignment haptic on the way in); a double-click animates
     /// back to it (#820).
     private func sideDivider(width: CGFloat, daemon: Double) -> some View {
@@ -283,7 +283,7 @@ struct SessionWorkspaceView: View {
     }
 
     private func sideFraction(forDragX x: CGFloat, total: CGFloat) -> Double {
-        SidePanelWidth.snapped(SidePanelWidth.fraction(forDragX: x, total: total), total: total)
+        SideRegionWidth.snapped(SideRegionWidth.fraction(forDragX: x, total: total), total: total)
     }
 
     /// Follows the drag; moving onto or off the snap point animates the jump, landing on it taps the trackpad.

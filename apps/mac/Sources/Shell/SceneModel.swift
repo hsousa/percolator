@@ -335,7 +335,7 @@ final class SceneModel {
     @ObservationIgnored private var tabDragWatchdog = TabDragWatchdog()
     @ObservationIgnored private var dropLatch = TabDropLatch()
 
-    /// A strip's tab started dragging. Another surface replaces the drag; the same one keeps its target and pointer.
+    /// A tab bar's tab started dragging. Another surface replaces the drag; the same one keeps its target and pointer.
     /// Ignored once the button is up: a late payload request (the drop's data transfer) must not start a drag again.
     /// A new drag resets the drop latch, so a quick re-drag of the tab just dropped is never refused.
     func beginTabDrag(_ surface: Surface, from region: LayoutRegion) {

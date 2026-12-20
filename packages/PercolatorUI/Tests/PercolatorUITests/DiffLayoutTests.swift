@@ -139,7 +139,7 @@ import Testing
         #expect(navigator.minX < 1 && navigator.width >= 200 && navigator.width <= 320)
     }
 
-    /// The side panel at its 220 pt minimum (#1358): a navigator wider than the pane spills over the main column.
+    /// The side region at its 220 pt minimum (#1358): a navigator wider than the pane spills over the main column.
     @Test(arguments: [220.0, 240.0, 320.0])
     func aNavigatorOverANarrowPaneStaysInsideIt(width: Double) async throws {
         let session = start([Self.summary("a.txt"), Self.summary("Sources/b.txt")])

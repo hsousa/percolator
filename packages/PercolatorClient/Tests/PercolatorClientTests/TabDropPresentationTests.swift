@@ -26,7 +26,7 @@ import PercolatorProtocol
         let geometry = Self.geo(bottomVisible: true, sideVisible: true)
         #expect(TabDropPresentation.label(for: .body(.main), in: geometry) == "Move to Main")
         #expect(TabDropPresentation.label(for: .body(.bottom), in: geometry) == "Move to Bottom")
-        #expect(TabDropPresentation.label(for: .strip(.side), in: geometry) == "Move to Side")
+        #expect(TabDropPresentation.label(for: .tabBar(.side), in: geometry) == "Move to Side")
     }
 
     @Test func labelSaysOpensOnlyForCollapsedTargetOrToggle() {
@@ -53,7 +53,7 @@ import PercolatorProtocol
 
     @Test func tintHidesOverStripsAndWithoutTarget() {
         let geometry = Self.geo(bottomVisible: true, sideVisible: true)
-        #expect(TabDropPresentation.tint(for: .strip(.main), in: geometry) == nil)
+        #expect(TabDropPresentation.tint(for: .tabBar(.main), in: geometry) == nil)
         #expect(TabDropPresentation.tint(for: nil, in: geometry) == nil)
     }
 

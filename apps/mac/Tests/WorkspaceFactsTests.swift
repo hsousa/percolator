@@ -5,7 +5,7 @@ import PercolatorUI
 import Testing
 @testable import Percolator_Dev
 
-/// #634: the workspace, its strips and the agent surface take values that stay equal across upserts that change nothing
+/// #634: the workspace, its tab bars and the agent surface take values that stay equal across upserts that change nothing
 /// they show, so SwiftUI skips them; and change with everything they do show.
 @MainActor @Suite(.timeLimit(.minutes(1))) struct WorkspaceFactsTests {
     static let host = HostID(rawValue: "h")

@@ -6,7 +6,7 @@ import SwiftUI
 @MainActor final class BodyProbe {
     enum Body: Hashable {
         case workspace, surfaceBody, agentSurface
-        case tabStrip(LayoutRegion)
+        case tabBar(LayoutRegion)
     }
 
     private var counts: [Body: Int] = [:]

@@ -35,7 +35,7 @@ final class EditCollapsedUITests: PercolatorUITestCase {
     }
 
     /// #851: an expanded diff names its file (relative to the session's folder), Copy puts the diff on the clipboard, and
-    /// Open in Diff Pane opens the Diff tab.
+    /// Open in Diff Tab opens the Diff tab.
     func testADiffBlockHasAHeaderWithCopyAndOpenInDiffPane() async throws {
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
         // The daemon stores the project's realpath (`/private/var/...`): the agent's file path must read the same to be under it.
@@ -70,8 +70,8 @@ final class EditCollapsedUITests: PercolatorUITestCase {
         assertClipboardPastes("+let value1 = 1")
 
         let open = transcript.buttons.matching(identifier: "diff-block-open").firstMatch
-        XCTAssertTrue(open.waitForExistence(timeout: 10), "a file under the folder offers no Open in Diff Pane")
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "a file under the folder offers no Open in Diff Tab")
         open.click()
-        XCTAssertTrue(element("diff-surface").waitForExistence(timeout: 15), "Open in Diff Pane opened no Diff tab")
+        XCTAssertTrue(element("diff-surface").waitForExistence(timeout: 15), "Open in Diff Tab opened no Diff tab")
     }
 }

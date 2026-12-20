@@ -6,7 +6,7 @@ import XCTest
 final class SimulatorUITests: PercolatorUITestCase {
     override func makeDaemon() throws -> TestDaemon { try TestDaemon(simulators: true) }
 
-    /// The side fraction of the narrow-pane tests (~229 pt of the VM's 1024 pt window): new layouts open the side panel at
+    /// The side fraction of the narrow-pane tests (~229 pt of the VM's 1024 pt window): new layouts open the side region at
     /// half the window (#820), wide enough for the wide toolbar and for a zoomed phone to fit without panning.
     private static let narrowSide = 0.3
 

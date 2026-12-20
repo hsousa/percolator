@@ -29,16 +29,16 @@ final class WorkspaceUITests: PercolatorUITestCase {
     func testANewTerminalOpensABottomTabAndTheShortcutTogglesThePanel() async throws {
         let seed = try await launchAndSelectHome()
         XCTAssertTrue(element("tab-agent:\(seed.sessions[0].agents[0].id)").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("bottom-panel").exists, "no terminals: collapsed by default")
+        XCTAssertFalse(element("bottom-region").exists, "no terminals: collapsed by default")
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment (HOME is the temp home)
-        XCTAssertTrue(element("bottom-panel").exists)
+        XCTAssertTrue(element("bottom-region").exists)
         app.typeKey("j", modifierFlags: .command)
-        waitUntilGone("bottom-panel")
+        waitUntilGone("bottom-region")
         app.typeKey("j", modifierFlags: .command)
-        XCTAssertTrue(element("bottom-panel").waitForExistence(timeout: 5))
+        XCTAssertTrue(element("bottom-region").waitForExistence(timeout: 5))
     }
 
     func testALayoutChangeFromAnotherClientAppearsHere() async throws {
@@ -53,11 +53,11 @@ final class WorkspaceUITests: PercolatorUITestCase {
         let seed = try await launchAndSelectHome()
         // The workspace has rendered its layout (the agent tab is there) before "no inspector" means anything.
         XCTAssertTrue(element("tab-agent:\(seed.sessions[0].agents[0].id)").waitForExistence(timeout: 10))
-        XCTAssertFalse(element("inspector-panel").exists, "collapsed by default")
+        XCTAssertFalse(element("side-region").exists, "collapsed by default")
         let session = seed.sessions[0].id
         try await daemon.withConnection { client, _ in _ = try await client.applyLayout(.setCollapsed(.side, false), to: session) }
-        XCTAssertTrue(element("inspector-panel").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
         try await daemon.withConnection { client, _ in _ = try await client.applyLayout(.setCollapsed(.side, true), to: session) }
-        waitUntilGone("inspector-panel")
+        waitUntilGone("side-region")
     }
 }

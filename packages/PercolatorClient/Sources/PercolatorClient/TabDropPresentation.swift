@@ -15,7 +15,7 @@ public struct TabDropTint: Equatable, Sendable {
     }
 }
 
-/// Where a tab dropped on a strip would go, and the x (workspace coordinates) of its insertion line's centre.
+/// Where a tab dropped on a tab bar would go, and the x (workspace coordinates) of its insertion line's centre.
 public struct TabInsertionSlot: Equatable, Sendable {
     /// The tab it lands before; nil = the end.
     public let before: Surface?
@@ -42,16 +42,16 @@ public enum TabDropPresentation {
         return "Move to \(name)" + (opens(target, in: g) ? " (opens)" : "")
     }
 
-    /// The tint for `target`: its resulting region inset; none over a strip (its insertion line shows instead) or with
+    /// The tint for `target`: its resulting region inset; none over a tab bar (its insertion line shows instead) or with
     /// no target.
     public static func tint(for target: TabDropTarget?, in g: TabDropGeometry) -> TabDropTint? {
         guard let target else { return nil }
-        if case .strip = target { return nil }
+        if case .tabBar = target { return nil }
         let rect = TabDropZone.resultRect(for: target.region, in: g).insetBy(dx: tintInset, dy: tintInset)
         return TabDropTint(region: target.region, rect: rect, label: label(for: target, in: g))
     }
 
-    /// The slot under `pointerX` in a strip whose tabs (in order, workspace frames) are `tabs`: before the first tab
+    /// The slot under `pointerX` in a tab bar whose tabs (in order, workspace frames) are `tabs`: before the first tab
     /// whose midpoint is right of the pointer, else the end. The dragged `source`
     /// tab is skipped. The line sits in the middle of the `gap` between tabs; with no other
     /// tab at `emptyX`.

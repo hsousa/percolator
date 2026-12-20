@@ -2,10 +2,10 @@ import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
-/// The side region: a tab strip over the selected surface, beside the main column. Our own view rather than the
+/// The side region: a tab bar over the selected surface, beside the main column. Our own view rather than the
 /// native `.inspector`, whose column width is the window's (one width across every session, capped) and whose
 /// material differs from the other regions.
-struct SidePanel: View {
+struct SideRegion: View {
     let facts: WorkspaceFacts
     let selected: Surface?
     let scene: SceneModel
@@ -13,15 +13,15 @@ struct SidePanel: View {
     let frames: TabDropFrames
 
     var body: some View {
-        // The strip sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
-            EditorTabStrip(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
-                .tabStripBar()
+            TabBar(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
+                .tabBarChrome()
             sideBody
         }
         .background(.background)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("inspector-panel")
+        .accessibilityIdentifier("side-region")
     }
 
     @ViewBuilder
@@ -36,7 +36,7 @@ struct SidePanel: View {
                     guard let session = host.store.session(facts.sessionID) else { return }
                     Task { await WorkspaceActions(store: host.store, scene: scene).openBrowser(region: .side, in: session) }
                 }
-                .accessibilityIdentifier("inspector-open-browser")
+                .accessibilityIdentifier("side-region-open-browser")
             }
             .emptyStateFill()
         } else {

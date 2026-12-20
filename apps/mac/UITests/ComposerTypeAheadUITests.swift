@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 
 /// Typing with nothing focused goes to the shown agent's composer (#600, #889), however focus was lost: a session picked in
-/// the sidebar, a tab clicked in the strip, the window coming back from another app.
+/// the sidebar, a tab clicked in the tab bar, the window coming back from another app.
 final class ComposerTypeAheadUITests: PercolatorUITestCase {
     private var field: XCUIElement { element("composer-field") }
 
@@ -44,7 +44,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         app.typeKey("t", modifierFlags: .command)
         let terminalTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20))
-        let panel = element("bottom-panel")
+        let panel = element("bottom-region")
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).click()
         reply.click()
@@ -65,7 +65,7 @@ final class ComposerTypeAheadUITests: PercolatorUITestCase {
         let browserTab = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tab-browser:'")).firstMatch
         XCTAssertTrue(browserTab.waitForExistence(timeout: 10))
         XCTAssertTrue(browserTab.staticTexts["Focus Fixture"].waitForExistence(timeout: 20), "the page didn't load")
-        let panel = element("inspector-panel")
+        let panel = element("side-region")
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
         panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).click()
         reply.click()

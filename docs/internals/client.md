@@ -66,7 +66,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 
 ## Tab drag (macOS 27 SwiftUI)
 
-- macOS 27 SwiftUI tab drag: a release runs on the SOURCE strip's `reorderContainer` (`TabDropRouting.reorderRelease`, live `TabDragState.target`) or on another strip's `dropDestination` (drag state usually cleared: slot from the drop location; SwiftUI's `reorderDestination` is nil across strips). The latch keeps it one batch.
+- macOS 27 SwiftUI tab drag: a release runs on the SOURCE tab bar's `reorderContainer` (`TabDropRouting.reorderRelease`, live `TabDragState.target`) or on another tab bar's `dropDestination` (drag state usually cleared: slot from the drop location; SwiftUI's `reorderDestination` is nil across tab bars). The latch keeps it one batch.
 
 ## Demo host (#485)
 - `DemoConnector` (`PercolatorDemo`) makes a fresh `DemoDaemon` + `DemoTransport` per connect and runs the real `DaemonClient.connect(transport:)`: events, agent streams and terminal data frames are the real wire's, so `DaemonStore.client` (agent/terminal sessions) works; wrapping the link in another `DaemonLink` type would break them. The client closing the transport stops the daemon.

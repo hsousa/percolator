@@ -32,7 +32,7 @@ public struct AgentSurfaceInputs: Equatable, Sendable {
     public let providerBlock: ProviderBlock?
     /// The provider banner's Switch offer (#457); nil while the agent isn't in the session (no recovery at all).
     public let switchOffer: ProviderSwitchOffer?
-    /// The session's folder on its host (#851): a diff block's file under it offers Open in Diff Pane; nil while the
+    /// The session's folder on its host (#851): a diff block's file under it offers Open in Diff Tab; nil while the
     /// project is unknown.
     public let workspaceRoot: String?
 

@@ -295,7 +295,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
     private func placeOpenDiffs(_ opens: [TranscriptCellPlacement.Keyed]) {
         openDiffPaths = opens.map(\.value)
         place(&openDiffButtons, at: opens.map(\.rect), make: { [unowned self] in
-            let title = String(localized: "Open in Diff Pane", bundle: .module)
+            let title = String(localized: "Open in Diff Tab", bundle: .module)
             let button = UIButton(type: .system)
             button.setImage(UIImage(systemName: "arrow.up.right.square"), for: .normal)
             button.tintColor = .secondaryLabel

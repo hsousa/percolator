@@ -4,7 +4,7 @@ import PercolatorProtocol
 import Testing
 @testable import PercolatorUI
 
-/// #851: a diff block's header (file, Copy, Open in Diff Pane), its optional line-number gutter and hunk rows.
+/// #851: a diff block's header (file, Copy, Open in Diff Tab), its optional line-number gutter and hunk rows.
 @Suite(.timeLimit(.minutes(1))) struct DiffBlockLayoutTests {
     static func context(root: String? = nil) -> TranscriptLayoutContext {
         TranscriptLayoutContext(width: ToolRowLayoutTests.width, bodySize: TranscriptType.designBodySize, linkingFiles: false, diffRoot: root)

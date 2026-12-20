@@ -1,8 +1,8 @@
 import AppKit
 import PercolatorProtocol
 
-/// A browser tab's favicon (#398) as the tab strip draws it: the daemon's PNG decoded once per distinct bytes (strip
-/// bodies re-run on every session change). Nil = not a valid favicon or not decodable: the strip keeps the globe.
+/// A browser tab's favicon (#398) as the tab bar draws it: the daemon's PNG decoded once per distinct bytes (tab bar
+/// bodies re-run on every session change). Nil = not a valid favicon or not decodable: the tab bar keeps the globe.
 @MainActor
 enum TabFavicon {
     private final class Entry {

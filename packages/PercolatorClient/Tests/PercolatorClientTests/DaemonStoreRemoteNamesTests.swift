@@ -71,7 +71,7 @@ import PercolatorProtocol
         #expect(mirrored?.name == "Evil")
         #expect(mirrored?.terminals.map(\.name) == [Self.cut])
         #expect(mirrored?.browserTabs?.map(\.title) == ["Evil"])
-        // #1419: a panel tab's title and badge are a remote panel program's words on this Mac's tab strip.
+        // #1419: a panel tab's title and badge are a remote panel program's words on this Mac's tab bar.
         #expect(mirrored?.panelTabs?.map(\.title) == ["Evil"])
         #expect(mirrored?.panelTabs?.map(\.badge?.text) == ["Evil"])
         #expect(mirrored?.outcome?.summary == "Evil")

@@ -4,7 +4,7 @@ import PercolatorUI
 import SwiftUI
 
 /// The content of the selected tab. The agent, diff and terminal bodies are the real surfaces. The one layer of the
-/// workspace that follows the whole session (#634): it re-runs on every upsert of it, the workspace and strips above
+/// workspace that follows the whole session (#634): it re-runs on every upsert of it, the workspace and tab bars above
 /// don't; the agent tab below rebuilds its surface only when that surface's inputs changed.
 struct SurfaceBody: View {
     let surface: Surface?
@@ -320,7 +320,7 @@ private struct AgentSurfaceHost: View, Equatable {
         .environment(\.transcriptLayouts, TranscriptLayoutSource(scope: actions.host, agent: agentID))
         // The usage popover re-reads its account's usage when it opens (#826); best effort (an older daemon refuses).
         .environment(\.usageRefresh, UsageRefreshAction { [weak store] key in Task { try? await store?.refreshUsage(key) } })
-        // A diff block's Open in Diff Pane (#851): the Diff tab on the file, the session as it is when clicked.
+        // A diff block's Open in Diff Tab (#851): the Diff tab on the file, the session as it is when clicked.
         .environment(\.diffOpener, inputs.workspaceRoot.map { root in
             DiffOpener(root: root) { [weak store] path in
                 guard let current = store?.session(sessionID), let store,

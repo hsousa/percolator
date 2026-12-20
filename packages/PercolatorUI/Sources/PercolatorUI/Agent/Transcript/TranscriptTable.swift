@@ -91,7 +91,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         var memory: TranscriptMemory?
         var openTask: ((String) -> Void)?
         var taskKeys: [String: String]
-        /// Open in Diff Pane for a diff block (#851); nil: no button, and no root for the layout.
+        /// Open in Diff Tab for a diff block (#851); nil: no button, and no root for the layout.
         var diffOpener: DiffOpener?
         var messageActionContext: MessageActionContext
         var providerInfo: ProviderInfo?

@@ -40,12 +40,12 @@ public struct TabDropMove: Equatable, Sendable {
     }
 }
 
-/// The ONE drop rule for tab drags (#265), used by every handler (strip drop destination, strip reorder container,
+/// The ONE drop rule for tab drags (#265), used by every handler (tab bar drop destination, tab bar reorder container,
 /// workspace body/collapsed area, toolbar toggle). Pure.
 public enum TabDropRouting {
-    /// The moves a drop of `items` on `target` (before the strip slot `before`) asks of `session`, whose current layout
+    /// The moves a drop of `items` on `target` (before the tab bar slot `before`) asks of `session`, whose current layout
     /// is `layout`. Skipped: another session's tab (the same `.diff` id there would move this session's), a tab no longer
-    /// open (closed mid-drag), a drop on its own region's body (the strip reorders, the body never does), and a tab
+    /// open (closed mid-drag), a drop on its own region's body (the tab bar reorders, the body never does), and a tab
     /// `claim` refuses (another handler of the same drop took it: exactly one batch per drop). `before` resolves against
     /// the whole layout (`TabMove` appends when it isn't in the target region).
     public static func moves(
@@ -63,15 +63,15 @@ public enum TabDropRouting {
         return moves
     }
 
-    /// What the source strip's reorder container does with a release. At runtime (VM-lane UI test, #265) SwiftUI hands
-    /// a release to the reorder container the drag started in (`.end` when the pointer left the strip), unless the
-    /// destination under it (another strip's, #450) performs it. So the live hover target
-    /// (fed by the workspace's drop-session updates) decides: its own strip → the reorder; another zone → that zone;
+    /// What the source tab bar's reorder container does with a release. At runtime (VM-lane UI test, #265) SwiftUI hands
+    /// a release to the reorder container the drag started in (`.end` when the pointer left the tab bar), unless the
+    /// destination under it (another tab bar's, #450) performs it. So the live hover target
+    /// (fed by the workspace's drop-session updates) decides: its own tab bar → the reorder; another zone → that zone;
     /// no zone → cancel. No live drag (state already cleared: watchdog, session or host switch) → the reorder SwiftUI
-    /// reported only for a slot before a tab (`toEnd` false: the pointer was on this strip); an end-of-strip release is
-    /// also what SwiftUI reports for every release off the strip, so without the live target it cancels rather than
-    /// turn a cross-region drop into a move to the end. A blank-strip drop while the drag lasts has target
-    /// `.strip(region)` and still reorders to the end.
+    /// reported only for a slot before a tab (`toEnd` false: the pointer was on this tab bar); a release at the tab bar's end is
+    /// also what SwiftUI reports for every release off the tab bar, so without the live target it cancels rather than
+    /// turn a cross-region drop into a move to the end. A drop on a blank tab bar while the drag lasts has target
+    /// `.tabBar(region)` and still reorders to the end.
     public enum ReorderRelease: Equatable, Sendable {
         case reorder, redirect(TabDropTarget), cancel
     }
@@ -79,7 +79,7 @@ public enum TabDropRouting {
     public static func reorderRelease(in region: LayoutRegion, drag: TabDragState?, toEnd: Bool) -> ReorderRelease {
         guard let drag else { return toEnd ? .cancel : .reorder }
         guard let target = drag.target else { return .cancel }
-        return target == .strip(region) ? .reorder : .redirect(target)
+        return target == .tabBar(region) ? .reorder : .redirect(target)
     }
 
     /// The open surface with `id` in any region of `layout`.

@@ -30,22 +30,22 @@ import PercolatorProtocol
     }
 
     @Test(arguments: [
-        TabDropTarget.strip(.main), .strip(.bottom), .body(.bottom), .area(.side), .toggle(.side)
+        TabDropTarget.tabBar(.main), .tabBar(.bottom), .body(.bottom), .area(.side), .toggle(.side)
     ])
     func anotherSessionsTabIsIgnoredOnEveryTarget(_ target: TabDropTarget) {
         let latch = Claims()
         // Session X's Diff has the same id as this session's: dropping it here must never move this session's.
         #expect(Self.moves([Self.id(.diff, in: Self.other)], on: target, latch: latch).isEmpty)
         // Nothing was claimed: this session's own Diff still drops.
-        #expect(!Self.moves([Self.id(.diff)], on: .strip(.bottom), latch: latch).isEmpty)
+        #expect(!Self.moves([Self.id(.diff)], on: .tabBar(.bottom), latch: latch).isEmpty)
     }
 
     @Test func aDropReachingTheReorderContainerAndTheDropDestinationsMovesOnce() {
         let latch = Claims()
-        // The strip's reorder closure, then its drop destination, then the workspace row (`.strip` from the hit test).
-        let first = Self.moves([Self.id(.files)], on: .strip(.main), before: Self.id(.diff), latch: latch)
-        let second = Self.moves([Self.id(.files)], on: .strip(.main), before: Self.id(.diff), latch: latch)
-        let third = Self.moves([Self.id(.files)], on: .strip(.main), latch: latch)
+        // The tab bar's reorder closure, then its drop destination, then the workspace row (`.tab bar` from the hit test).
+        let first = Self.moves([Self.id(.files)], on: .tabBar(.main), before: Self.id(.diff), latch: latch)
+        let second = Self.moves([Self.id(.files)], on: .tabBar(.main), before: Self.id(.diff), latch: latch)
+        let third = Self.moves([Self.id(.files)], on: .tabBar(.main), latch: latch)
         #expect(first == [TabDropMove(surface: .files, region: .main, before: .diff)])
         #expect(second.isEmpty)
         #expect(third.isEmpty)
@@ -57,18 +57,18 @@ import PercolatorProtocol
                 in: .main, drag: TabDragState(surface: .diff, sourceRegion: .main, target: target), toEnd: toEnd
             )
         }
-        #expect(release(.strip(.main)) == .reorder)
-        // A blank-strip drop (end of the strip) while the drag lasts still reorders to the end.
-        #expect(release(.strip(.main), toEnd: true) == .reorder)
-        #expect(release(.strip(.side)) == .redirect(.strip(.side)))
+        #expect(release(.tabBar(.main)) == .reorder)
+        // A drop on a blank tab bar (end of the tab bar) while the drag lasts still reorders to the end.
+        #expect(release(.tabBar(.main), toEnd: true) == .reorder)
+        #expect(release(.tabBar(.side)) == .redirect(.tabBar(.side)))
         #expect(release(.area(.side), toEnd: true) == .redirect(.area(.side)))
         #expect(release(.body(.bottom)) == .redirect(.body(.bottom)))
         #expect(release(.body(.main)) == .redirect(.body(.main)))
         #expect(release(nil) == .cancel)
     }
 
-    /// No live drag state: a slot before a tab (pointer on the strip) reorders; an end-of-strip release, which is also
-    /// what SwiftUI reports for any release off the strip, cancels instead of moving the tab to the end.
+    /// No live drag state: a slot before a tab (pointer on the tab bar) reorders; a release at the tab bar's end, which is also
+    /// what SwiftUI reports for any release off the tab bar, cancels instead of moving the tab to the end.
     @Test func withoutDragStateOnlyASlotBeforeATabReorders() {
         #expect(TabDropRouting.reorderRelease(in: .main, drag: nil, toEnd: false) == .reorder)
         #expect(TabDropRouting.reorderRelease(in: .main, drag: nil, toEnd: true) == .cancel)
@@ -76,7 +76,7 @@ import PercolatorProtocol
 
     @Test func aDropOnTheBlankStripAreaReordersToTheEnd() {
         let latch = Claims()
-        #expect(Self.moves([Self.id(.diff)], on: .strip(.main), latch: latch)
+        #expect(Self.moves([Self.id(.diff)], on: .tabBar(.main), latch: latch)
             == [TabDropMove(surface: .diff, region: .main, before: nil)])
     }
 
@@ -94,21 +94,21 @@ import PercolatorProtocol
     @Test func aTabClosedMidDragDropsNothing() {
         let latch = Claims()
         let closed = SessionLayout(main: [.diff], bottom: [.terminal(Self.terminal)], side: [])
-        #expect(Self.moves([Self.id(.files)], on: .strip(.bottom), layout: closed, latch: latch).isEmpty)
+        #expect(Self.moves([Self.id(.files)], on: .tabBar(.bottom), layout: closed, latch: latch).isEmpty)
     }
 
     @Test func theSlotResolvesAgainstTheWholeLayout() {
         var latch = Claims()
         // Before a tab of the target region.
-        #expect(Self.moves([Self.id(.files)], on: .strip(.bottom), before: Self.id(.terminal(Self.terminal)), latch: latch)
+        #expect(Self.moves([Self.id(.files)], on: .tabBar(.bottom), before: Self.id(.terminal(Self.terminal)), latch: latch)
             == [TabDropMove(surface: .files, region: .bottom, before: .terminal(Self.terminal))])
         // A slot naming a tab that is gone, or another session's, appends.
         latch = Claims()
-        #expect(Self.moves([Self.id(.files)], on: .strip(.bottom), before: Self.id(.settings), latch: latch)
+        #expect(Self.moves([Self.id(.files)], on: .tabBar(.bottom), before: Self.id(.settings), latch: latch)
             == [TabDropMove(surface: .files, region: .bottom, before: nil)])
         latch = Claims()
         let foreignSlot = Self.id(.terminal(Self.terminal), in: Self.other)
-        #expect(Self.moves([Self.id(.files)], on: .strip(.bottom), before: foreignSlot, latch: latch)
+        #expect(Self.moves([Self.id(.files)], on: .tabBar(.bottom), before: foreignSlot, latch: latch)
             == [TabDropMove(surface: .files, region: .bottom, before: nil)])
     }
 

@@ -205,7 +205,7 @@ extension RefCountedSessions where Key == AgentID, Session == AgentSession {
         self.init(warmCapacity: warmCapacity) { agent in
             AgentSession(
                 agent: agent, source: { store.client }, topic: SessionTopic(store, session: { store.sessionID(forAgent: agent) }),
-                checkLink: { await store.checkLink() })
+                checkLink: { await store.checkLink() }, startingPrompts: store.startingPrompts)
         }
     }
 }

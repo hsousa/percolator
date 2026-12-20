@@ -187,8 +187,7 @@ import PercolatorProtocol
                 return await create(prompt: text, attachments: attachments) ? .sent : .refused(refusal)
             },
             persistText: { [weak self] in self?.storedPrompt = $0 },
-            persistAttachments: { _ in },
-            clearsOnSend: false)
+            persistAttachments: { _ in })
         let draft = ComposerDraft(text: text, attachments: ComposerAttachments(), uploads: uploads, hooks: hooks)
         draft.onEmptied = { [weak self, uploads] in self?.discard(uploads) }
         return draft
@@ -370,7 +369,7 @@ import PercolatorProtocol
         }
     }
 
-    /// After a create: the next ⌘N starts over on this project (the composer empties itself once the send returns).
+    /// After a create: the next ⌘N starts over on this project (the composer emptied as the send started).
     private func reset() {
         workspace = .projectDefault
         pickedTarget = nil

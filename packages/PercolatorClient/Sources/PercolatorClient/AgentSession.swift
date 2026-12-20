@@ -80,8 +80,14 @@ public final class AgentSession {
     /// Prompts sent during a turn, held by the daemon until it ends (empty when none).
     public var queue: PromptQueue { conversation.queue ?? PromptQueue() }
     /// A prompt `send` handed to the daemon that the conversation doesn't show yet (no new prompt, no new queued one):
-    /// the transcript draws it faded. Gone once it lands, or when the send is refused.
-    public private(set) var sending: UserMessage?
+    /// the transcript draws it faded. Gone once it lands, or when the send is refused. Else a new session's first prompt
+    /// (`StartingPrompts`), until the conversation shows a prompt or the agent couldn't start.
+    public var sending: UserMessage? {
+        ownSending ?? startingPrompts?.prompt(for: agentID)
+    }
+    /// The prompt `send` handed to the daemon, until the conversation shows it.
+    private var ownSending: UserMessage?
+    @ObservationIgnored private let startingPrompts: StartingPrompts?
     /// What the conversation already held when `sending` was sent.
     @ObservationIgnored private var heldBeforeSend = (prompt: String?.none, queued: Set<String>())
     /// Task keys whose stop was asked for and not yet reported: the UI disables their Stop button. A mark expires after
@@ -141,9 +147,11 @@ public final class AgentSession {
         stopTimeout: Duration = .seconds(10),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         topic: SessionTopic? = nil,
-        checkLink: @escaping @MainActor () async -> Void = {}
+        checkLink: @escaping @MainActor () async -> Void = {},
+        startingPrompts: StartingPrompts? = nil
     ) {
         hold = TopicHold(topic)
+        self.startingPrompts = startingPrompts
         linkCheck = checkLink
         self.stopTimeout = stopTimeout
         agentID = agent
@@ -209,13 +217,13 @@ public final class AgentSession {
         lastSendError = nil
         let id = "sending-" + UUID().uuidString.lowercased()
         heldBeforeSend = (lastPromptID, Set(state.queue?.items.map(\.id) ?? []))
-        sending = UserMessage(
+        ownSending = UserMessage(
             id: id, text: text, parentToolUseID: nil, attachments: attachments.isEmpty ? nil : attachments)
         // `info` is the client's, for the row above: the daemon fills its own.
         let wire = attachments.map { PromptAttachment(number: $0.number, id: $0.id) }
-        let sent = await perform(.message) { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
-        if !sent, sending?.id == id { sending = nil }
-        return sent
+        let accepted = await perform(.message) { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
+        if !accepted, ownSending?.id == id { ownSending = nil }
+        return accepted
     }
 
     /// The newest top-level prompt's id.
@@ -226,12 +234,15 @@ public final class AgentSession {
         return nil
     }
 
-    /// Drops `sending` once the conversation shows it, in the publish that does.
+    /// Drops `sending` once the conversation shows it, in the publish that does (a first prompt: any prompt, queued or not).
     private func noteSendLanded() {
-        guard sending != nil else { return }
         let prompt = lastPromptID
+        if let startingPrompts, startingPrompts.prompt(for: agentID) != nil, prompt != nil || !(state.queue?.items.isEmpty ?? true) {
+            startingPrompts.remove(agentID)
+        }
+        guard ownSending != nil else { return }
         let queued = state.queue?.items.contains { !heldBeforeSend.queued.contains($0.id) } ?? false
-        if queued || (prompt != nil && prompt != heldBeforeSend.prompt) { sending = nil }
+        if queued || (prompt != nil && prompt != heldBeforeSend.prompt) { ownSending = nil }
     }
 
     public func interrupt() async {

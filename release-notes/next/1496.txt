@@ -1,0 +1,1 @@
+FIXED mac,ios: A new session shows your first message, faded, as soon as it opens, and New Session's composer is empty if you reopen it while the session starts. (#1496)

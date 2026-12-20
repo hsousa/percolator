@@ -32,20 +32,14 @@ public final class ComposerDraft {
         /// (re-pin the agent's transcript, clear its start error), run here so it runs with no composer showing the agent.
         /// The composer never runs its own `onSend` for a draft.
         public var didSend: @MainActor () -> Void
-        /// The composer empties as a send starts, the host showing the prompt from then on (the transcript's faded row);
-        /// what is refused comes back. False (New Session, with nowhere else to show it): it empties on success.
-        public var clearsOnSend = true
-
         public init(
             send: @escaping @MainActor (String, [PromptAttachment], String?) async -> SendOutcome,
             persistText: @escaping @MainActor (String) -> Void,
             persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
             imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
             derive: (@MainActor (AttachmentID, ImageSizePreset) async throws -> AttachmentInfo)? = nil,
-            didSend: @escaping @MainActor () -> Void = {},
-            clearsOnSend: Bool = true
+            didSend: @escaping @MainActor () -> Void = {}
         ) {
-            self.clearsOnSend = clearsOnSend
             self.send = send
             self.persistText = persistText
             self.persistAttachments = persistAttachments
@@ -113,9 +107,8 @@ public final class ComposerDraft {
     private var loading = 0
     /// Kept, sending or reading attachments: the composer takes no other press.
     public var isBusy: Bool { pendingSend != nil || isSending || loading > 0 }
-    /// What the composer still holds waits (a kept press, attachments being read, or a send that empties it on
-    /// success): it shows the spinner.
-    public var showsProgress: Bool { pendingSend != nil || loading > 0 || (isSending && !hooks.clearsOnSend) }
+    /// What the composer still holds waits (a kept press, attachments being read): it shows the spinner.
+    public var showsProgress: Bool { pendingSend != nil || loading > 0 }
 
     /// The agent's upload states, applied as they change, for as long as both the draft and the uploads exist.
     private func follow() {
@@ -275,7 +268,7 @@ public final class ComposerDraft {
     }
 
     /// Sends `prompt` with `outgoing`. The text empties if it is still the prompt, and every item the draft has goes (a
-    /// slash command leaves them): as the send starts with `Hooks.clearsOnSend`, else once sent. Refused: what went comes
+    /// slash command leaves them) as the send starts. Refused: what went comes
     /// back (`putBack`), and `attachmentNotFound` marks that item missing.
     @discardableResult
     func send(_ prompt: String, attachments outgoing: [PromptAttachment], declining: String? = nil) async -> Bool {
@@ -289,19 +282,18 @@ public final class ComposerDraft {
             return attachment
         }
         let numbers = Set(attachments.items.map(\.number))
-        let early = hooks.clearsOnSend ? clear(prompt, removing: numbers) : nil
+        let taken = clear(prompt, removing: numbers)
         let outcome = await hooks.send(prompt, described, declining)
         isSending = false
         sendingText = nil
         switch outcome {
         case .sent:
-            let cleared = early ?? clear(prompt, removing: numbers)
-            if cleared.text { hooks.persistText(text) }
-            for token in cleared.items.compactMap(\.token) { uploads.cancel(token) }
+            if taken.text { hooks.persistText(text) }
+            for token in taken.items.compactMap(\.token) { uploads.cancel(token) }
             changed()
             return true
         case .refused(let error):
-            if let early { putBack(early, prompt: prompt) }
+            putBack(taken, prompt: prompt)
             ComposerAttachmentFlow.noteRefusal(error, in: &attachments)
             changed()
             return false

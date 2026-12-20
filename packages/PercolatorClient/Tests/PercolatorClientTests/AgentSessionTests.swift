@@ -78,6 +78,32 @@ import Testing
         await session.stop()
     }
 
+    /// A new session's first prompt shows from before the stream is live until the conversation shows a prompt; then it
+    /// is gone from the store too, so a later empty conversation (a /clear) never shows it again.
+    @Test(.timeLimit(.minutes(1)))
+    func aNewSessionsFirstPromptShowsUntilTheConversationHasItems() async throws {
+        let source = FakeAgentSource()
+        let (stream, events) = FakeAgentSource.makeStream()
+        source.enqueue(.stream(Self.snapshot(seq: 1), stream))
+        let starting = StartingPrompts()
+        let first = try #require(StartingPrompts.message(text: "go", attachments: nil))
+        starting.set(first, for: Self.agent)
+        let session = AgentSession(
+            agent: Self.agent, source: { source }, flushInterval: .zero, backoff: Backoff(initial: .milliseconds(1), maximum: .milliseconds(1)),
+            startingPrompts: starting)
+        #expect(session.sending == first, "shown before the stream is live")
+        session.start()
+        await waitUntil { session.phase == .live }
+        #expect(session.sending == first, "an empty snapshot keeps it")
+        events.yield(Self.event(2, .notice(AgentNotice(level: .info, text: "warming up", sentAt: nil))))
+        await waitUntil { session.hasItems }
+        #expect(session.sending == first, "an item that isn't the prompt keeps it")
+        events.yield(Self.event(3, Self.user("u", "go")))
+        await waitUntil { session.sending == nil }
+        #expect(starting.prompt(for: Self.agent) == nil)
+        await session.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aSentPromptIsHeldUntilTheConversationShowsIt() async {
         let source = FakeAgentSource()

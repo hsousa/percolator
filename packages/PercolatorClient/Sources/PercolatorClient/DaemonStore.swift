@@ -358,7 +358,10 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     }
 
     /// Called once when the session a create minted the id of is first listed (its event, or the answer if that came first).
-    private var listWaiters: [SessionID: @MainActor (Session) -> Void] = [:]
+    @ObservationIgnored private var listWaiters: [SessionID: @MainActor (Session) -> Void] = [:]
+
+    /// New sessions' first prompts until their conversations show them (`AgentSession.sending`).
+    @ObservationIgnored public let startingPrompts = StartingPrompts()
 
     /// Replaces every session (a Welcome, a project's removal): only the ids that differ reach `applySessions`.
     private func setSessions(_ updated: [SessionID: Session]) {
@@ -381,6 +384,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
             if old != new { changed.append((old, new)) }
         }
         guard !changed.isEmpty else { return }
+        startingPrompts.settle(changed)
         let at = Date()
         let byActivity = sidebar.sessionSort == .recentActivity
         func footprint(_ session: Session?) -> SidebarModel.Footprint? {
@@ -915,10 +919,29 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         let params = SessionCreateParams(
             projectID: projectID, name: name, workspace: workspace, accountID: accountID, prompt: prompt, autoName: autoName, provider: provider,
             settings: settings, agentID: agentID, attachments: attachments, sessionID: sessionID)
-        if let sessionID, let onListed { listWaiters[sessionID] = onListed }
+        // The first prompt shows (faded) in the core agent's transcript from the listing on, until the conversation has it.
+        let first = StartingPrompts.message(text: prompt, attachments: attachments)
+        var startingAgent: AgentID?
+        if let sessionID, first != nil || onListed != nil {
+            listWaiters[sessionID] = { [weak self] session in
+                if let first, let agent = session.coreAgentID {
+                    startingAgent = agent
+                    self?.startingPrompts.set(first, for: agent)
+                }
+                onListed?(session)
+            }
+        }
         defer { if let sessionID { listWaiters[sessionID] = nil } }
-        guard case .sessionCreated(let created) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
+        let created: SessionCreated
+        do {
+            guard case .sessionCreated(let answer) = try await send(.sessionCreate(params)) else { throw ClientError.unexpectedResponse }
+            created = answer
+        } catch {
+            if let startingAgent { startingPrompts.remove(startingAgent) }
+            throw error
+        }
         if sessionStore[created.session.id] == nil { setSession(created.session) }
+        if created.promptError != nil, let startingAgent { startingPrompts.remove(startingAgent) }
         return CreatedSession(session: created.session, promptError: created.promptError)
     }
 

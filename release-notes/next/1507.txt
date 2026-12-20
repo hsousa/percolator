@@ -1,0 +1,1 @@
+INTERNAL: The terminal resubscribe tests gate only data frames, so a hub event can't stand in for a blocked send. (#1507)

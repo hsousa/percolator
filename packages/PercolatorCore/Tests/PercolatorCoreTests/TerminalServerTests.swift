@@ -192,7 +192,9 @@ final class StalledClient: @unchecked Sendable {
     func close() { connection.cancel() }
 }
 
-/// A transport whose sends, once armed, are counted and wait for `release()` and ignore cancellation, like `FramedConnection.send`.
+/// A transport whose terminal data sends, once armed, are counted and wait for `release()` and ignore cancellation, like
+/// `FramedConnection.send`. Only data frames: a welcomed connection also forwards hub events, and a parked event frame
+/// would stand in for the stream's blocked send (#1507).
 private final class GatedTransport: FrameTransport, @unchecked Sendable {
     let frames: AsyncThrowingStream<Frame, any Error>
     private let feed: AsyncThrowingStream<Frame, any Error>.Continuation
@@ -253,7 +255,7 @@ private final class GatedTransport: FrameTransport, @unchecked Sendable {
         let tag = Self.tag(frame)
         if let tag { state.withLock { $0.log.append("enter:\(tag)") } }
         defer { if let tag { state.withLock { $0.log.append("exit:\(tag)") } } }
-        guard state.withLock({ state in
+        guard frame.kind == .data, state.withLock({ state in
             if state.counting { state.armedSends += 1 }
             return state.armed
         }) else { return }
@@ -467,8 +469,7 @@ struct TerminalRig {
             _ = await rig.f.terminals.write(Data("echo OLD2\n".utf8), to: id)
             try transport.receive(3, .terminalSubscribe(TerminalSubscribeParams(terminalID: id, streamID: 2)))
             // The response must wait for the blocked stream-1 send: it cannot go out while that send is in flight.
-            try await Task.sleep(for: .milliseconds(300))
-            #expect(!transport.log.contains("enter:stream2"))
+            #expect(await staysFalse(for: .milliseconds(300)) { transport.log.contains("enter:stream2") })
             transport.release()
             #expect(await TerminalProbe.eventually { transport.log.contains("exit:stream2") })
             _ = await rig.f.terminals.write(Data("echo END\n".utf8), to: id)

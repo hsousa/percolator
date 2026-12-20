@@ -478,6 +478,11 @@ public struct PaletteFooter: Sendable {
         return context.destination.title
     }
 
+    /// The destination chip's symbol, beside `destinationTitle` (#1489).
+    public var destinationSymbol: String? {
+        destinationTitle == nil ? nil : context.destination.symbol
+    }
+
     /// ⇥ or a chip tap in a `cyclesDestination` scope: the next destination (Auto → Tab → Side → Bottom), the selection
     /// kept. False elsewhere.
     @discardableResult public func cycleDestination() -> Bool {

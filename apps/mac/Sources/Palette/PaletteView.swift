@@ -69,11 +69,11 @@ struct PaletteView: View {
             if model.isSearching {
                 ProgressView().controlSize(.small)
             }
-            if let destination = model.destinationTitle {
+            if let destination = model.destinationTitle, let symbol = model.destinationSymbol {
                 Button {
                     model.cycleDestination()
                 } label: {
-                    Label(destination, systemImage: "rectangle.split.2x1")
+                    Label(destination, systemImage: symbol)
                         .font(.callout)
                 }
                 .buttonStyle(.plain)

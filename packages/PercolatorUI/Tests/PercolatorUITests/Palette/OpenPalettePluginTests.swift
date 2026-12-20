@@ -67,10 +67,16 @@ import Testing
         source.kinds = [.terminal]
         let model = model()
         #expect(model.destinationTitle == "Auto")
+        #expect(model.destinationSymbol == "rectangle.split.2x1")
         let selected = model.selectedID
-        for expected in ["Tab", "Side", "Bottom", "Auto", "Tab"] {
+        let expected: [(String, String)] = [
+            ("Tab", "rectangle.inset.filled"), ("Side", "sidebar.right"), ("Bottom", "rectangle.bottomthird.inset.filled"),
+            ("Auto", "rectangle.split.2x1"), ("Tab", "rectangle.inset.filled"),
+        ]
+        for (title, symbol) in expected {
             #expect(model.handle(.tab))
-            #expect(model.destinationTitle == expected)
+            #expect(model.destinationTitle == title)
+            #expect(model.destinationSymbol == symbol, "the chip's symbol follows ⇥")
         }
         #expect(model.selectedID == selected, "cycling keeps the selection")
         #expect(model.scope?.id == "open", "⇥ never leaves the scope")
@@ -97,7 +103,7 @@ import Testing
         #expect(model.rows.isEmpty, "nothing in the empty state")
         model.query = "open…"
         #expect(model.rows.first?.id == "open:scope")
-        #expect(model.destinationTitle == nil && !model.footer.cyclesDestination)
+        #expect(model.destinationTitle == nil && model.destinationSymbol == nil && !model.footer.cyclesDestination)
         #expect(!model.cycleDestination())
         #expect(model.handle(.enter))
         #expect(model.scope?.id == "open")
@@ -234,6 +240,7 @@ import Testing
     @Test func destinationsMapToRegions() {
         #expect(PaletteDestination.allCases.map(\.region) == [nil, .main, .side, .bottom])
         #expect(PaletteDestination.bottom.next == .auto)
+        #expect(Set(PaletteDestination.allCases.map(\.symbol)).count == PaletteDestination.allCases.count, "each place its own symbol")
     }
 
     @Test func theMenusOpenTabPaletteRunsItsHostsOpener() {

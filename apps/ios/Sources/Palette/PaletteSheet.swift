@@ -197,9 +197,9 @@ struct PaletteBody: View {
         ScrollView(.horizontal) {
             HStack(spacing: Spacing.s) {
                 // Open…'s destination (#1428): a tap moves it on, as ⇥ does.
-                if let destination = model.destinationTitle {
+                if let destination = model.destinationTitle, let symbol = model.destinationSymbol {
                     Button { model.cycleDestination() } label: {
-                        chipLabel(Text("\(Image(systemName: "rectangle.split.2x1")) \(destination)"), selected: true)
+                        chipLabel(Text("\(Image(systemName: symbol)) \(destination)"), selected: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Opens in \(destination)")

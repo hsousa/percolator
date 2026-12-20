@@ -59,6 +59,16 @@ public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// The chip's SF Symbol (#1489): where the tab lands; Auto = a split, the layout decides.
+    public var symbol: String {
+        switch self {
+        case .auto: "rectangle.split.2x1"
+        case .tab: "rectangle.inset.filled"
+        case .side: "sidebar.right"
+        case .bottom: "rectangle.bottomthird.inset.filled"
+        }
+    }
+
     /// The one ⇥ (or a chip tap) moves to, wrapping.
     public var next: PaletteDestination {
         let all = Self.allCases

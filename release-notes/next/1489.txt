@@ -1,0 +1,1 @@
+INTERNAL: Palette: the Open… destination chip's symbol follows Auto/Tab/Side/Bottom. (#1489)

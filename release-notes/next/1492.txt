@@ -1,0 +1,1 @@
+INTERNAL: My issues panel: Sort picker (updated, created, number, comments), sorted in the script. (#1492)

@@ -21,8 +21,8 @@ const INSTALL_URL = "https://cli.github.com/";
 const DEFAULT_PROMPT = "Work on {repo}#{n}: {title}\n{url}";
 const DEFAULT_ASK_PROMPT = "Look at GitHub issue {repo}#{n} ({title}): {url}";
 const VIEW_FIELDS = "assignees,author,body,createdAt,labels,milestone,number,state,title,updatedAt,url";
-const SEARCH_FIELDS = "author,commentsCount,labels,number,repository,state,title,updatedAt,url";
-const LIST_FIELDS = "author,labels,number,state,title,updatedAt,url";
+const SEARCH_FIELDS = "author,commentsCount,createdAt,labels,number,repository,state,title,updatedAt,url";
+const LIST_FIELDS = "author,createdAt,labels,number,state,title,updatedAt,url";
 const HOST = "github.com";
 
 const SCOPES = [
@@ -35,6 +35,14 @@ const STATES = [
   { value: "open", title: "Open" },
   { value: "closed", title: "Closed" },
   { value: "all", title: "All" },
+];
+// Newest or highest first, sorted here over the fetched list (never gh's --sort), so changing it fetches nothing.
+// `gh issue list` has no comment count short of every comment's body: "This Repo" has no Comments sort.
+const SORTS = [
+  { value: "updated", title: "Updated", key: (i) => i.updatedAt || "" },
+  { value: "created", title: "Created", key: (i) => i.createdAt || "" },
+  { value: "number", title: "Number", key: (i) => i.number },
+  { value: "comments", title: "Comments", key: (i) => i.comments, searchOnly: true },
 ];
 
 function render(input) {
@@ -82,7 +90,8 @@ function render(input) {
   }
   if (issuesResult.failed) return tree(toolbar(query, []), null, error("Couldn't Load Issues", issuesResult.failed));
   if (!parsed) return tree(toolbar(query, []), null, error("Couldn't Load Issues", "gh printed something that isn't a list of issues."));
-  const issues = parsed.sort((a, b) => compare(b.updatedAt || "", a.updatedAt || "") || compare(a.id, b.id));
+  const sort = SORTS.find((s) => s.value === query.sort);
+  const issues = parsed.sort((a, b) => compare(sort.key(b), sort.key(a)) || compare(b.updatedAt || "", a.updatedAt || "") || compare(a.id, b.id));
   if (!listed) {
     store(lists, key, { issues: issuesResult.output, labels: labelsResult && labelsResult.output != null ? labelsResult.output : null, at: Date.now() });
     saveCache(LISTS_FILE, "lists", lists, MAX_CACHED_LISTS);
@@ -137,14 +146,20 @@ function readQuery(input) {
   const repo = githubRepo(object(input.context).repo);
   let scope = SCOPES.some((s) => s.value === state.scope) ? state.scope : "assigned";
   if (scope === "repo" && !repo) scope = "assigned";
+  const sorts = sortsFor(scope);
   return {
     scope,
     repo,
+    sort: sorts.some((s) => s.value === state.sort) ? state.sort : "updated",
     state: STATES.some((s) => s.value === state.state) ? state.state : "open",
     label: typeof state.label === "string" && state.label !== "" ? state.label : null,
     text: typeof state.query === "string" && state.query.trim() !== "" ? state.query : null,
     props: object(input.props),
   };
+}
+
+function sortsFor(scope) {
+  return SORTS.filter((s) => !s.searchOnly || scope !== "repo");
 }
 
 function issuesArguments(query) {
@@ -230,6 +245,7 @@ function parseIssues(text, repo) {
       author: typeof object(e.author).login === "string" ? e.author.login : null,
       isOpen: String(e.state).toLowerCase() !== "closed",
       updatedAt: typeof e.updatedAt === "string" ? e.updatedAt : null,
+      createdAt: typeof e.createdAt === "string" ? e.createdAt : null,
       comments: Number.isInteger(e.commentsCount) ? e.commentsCount : 0,
       labels: parseLabels(e.labels) || [],
     }];
@@ -261,6 +277,8 @@ function toolbar(query, labels) {
     { kind: "picker", id: "state", title: "State", value: query.state, options: STATES },
     { kind: "picker", id: "label", title: "Label", value: query.label || "",
       options: [{ value: "", title: "All Labels" }, ...names.map((n) => ({ value: n, title: n }))] },
+    { kind: "picker", id: "sort", title: "Sort", value: query.sort,
+      options: sortsFor(query.scope).map((s) => ({ value: s.value, title: s.title })) },
     { kind: "search", id: "query", placeholder: "Filter", ...(query.text ? { value: query.text } : {}) },
   ];
 }
@@ -271,7 +289,7 @@ function emptyMessage(query) {
   return SCOPES.find((s) => s.value === query.scope).empty.replace("{state}", state);
 }
 
-// One section per repository in recency order; "This Repo" is one section named after it.
+// One section per repository, placed where its first issue falls in the chosen sort; "This Repo" is one section named after it.
 function list(issues, query, details) {
   const sections = [];
   if (query.scope === "repo") {
@@ -298,7 +316,9 @@ function row(issue, query, details) {
   const badges = issue.labels.slice(0, MAX_BADGES).map((l) => (tint(l.color) ? { text: l.name, tint: tint(l.color) } : { text: l.name }));
   if (badges.length) result.badges = badges;
   const accessories = [];
-  if (issue.updatedAt) accessories.push({ kind: "date", value: issue.updatedAt });
+  // The date the list is sorted by: created under Created, else updated.
+  const date = query.sort === "created" ? issue.createdAt : issue.updatedAt;
+  if (date) accessories.push({ kind: "date", value: date });
   if (issue.comments > 0) accessories.push({ kind: "count", value: issue.comments, symbol: "bubble.left" });
   if (accessories.length) result.accessories = accessories;
   // A detail is cached without its buttons: they carry this tab's props, never the tab's that fetched it.

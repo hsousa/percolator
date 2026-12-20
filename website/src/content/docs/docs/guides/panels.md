@@ -51,7 +51,10 @@ Saving any file in a panel's folder reruns its open tabs at once, so you can edi
 **My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
 you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, or **This Repo**: the
 session's own repository's issues, when its remote is on GitHub. Filter by state (open, closed, all), by label and by
-text. Labels keep their GitHub colours, and the tab's badge counts the open issues shown.
+text. **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
+**Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
+Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
+shown.
 
 Select an issue to read it. Its buttons and context menu open it in a browser tab, **Start Session** on it in the
 project with that repository (you pick the project when several match), **Ask Agent** about it, or **Insert

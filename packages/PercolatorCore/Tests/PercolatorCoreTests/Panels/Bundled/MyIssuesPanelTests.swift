@@ -197,6 +197,90 @@ import Testing
         #expect(!gh.calls.contains { $0.starts(with: ["label", "list"]) })
     }
 
+    // MARK: - Sort
+
+    /// Two repositories whose issues interleave differently under each sort.
+    static let sortJSON = """
+    [{"commentsCount":1,"createdAt":"2026-12-01T00:00:00Z","number":3,"repository":{"nameWithOwner":"me/app"},"state":"open",
+      "title":"A3","updatedAt":"2026-12-18T00:00:00Z","url":"https://github.com/me/app/issues/3"},
+     {"commentsCount":9,"createdAt":"2026-12-15T00:00:00Z","number":20,"repository":{"nameWithOwner":"me/tool"},"state":"open",
+      "title":"T20","updatedAt":"2026-12-17T00:00:00Z","url":"https://github.com/me/tool/issues/20"},
+     {"commentsCount":0,"createdAt":"2026-12-10T00:00:00Z","number":50,"repository":{"nameWithOwner":"me/app"},"state":"open",
+      "title":"A50","updatedAt":"2026-12-16T00:00:00Z","url":"https://github.com/me/app/issues/50"},
+     {"commentsCount":2,"number":5,"repository":{"nameWithOwner":"me/tool"},"state":"open",
+      "title":"T5","updatedAt":"2026-12-15T00:00:00Z","url":"https://github.com/me/tool/issues/5"}]
+    """
+
+    @Test(arguments: [
+        ("updated", ["me/app", "me/tool"], ["me/app#3", "me/app#50", "me/tool#20", "me/tool#5"]),
+        // T5 has no creation date: it sorts last.
+        ("created", ["me/tool", "me/app"], ["me/tool#20", "me/tool#5", "me/app#50", "me/app#3"]),
+        ("number", ["me/app", "me/tool"], ["me/app#50", "me/app#3", "me/tool#20", "me/tool#5"]),
+        ("comments", ["me/tool", "me/app"], ["me/tool#20", "me/tool#5", "me/app#3", "me/app#50"]),
+    ])
+    func eachSortOrdersRowsNewestOrHighestFirstAndSectionsByTheirFirstRow(sort: String, sections: [String], ids: [String]) throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.sortJSON))])
+        let tree = try render(PrintedTree.input(state: ["sort": .string(sort)]), gh)
+        #expect(try PrintedTree.problems(tree).isEmpty)
+        #expect(tree["body"]?["sections"]?.arrayValue?.compactMap { $0["title"]?.stringValue } == sections)
+        #expect(PrintedTree.rows(tree).compactMap { $0["id"]?.stringValue } == ids)
+        #expect(PrintedTree.toolbar(tree, "sort")?["value"] == .string(sort))
+        // gh is asked for the creation date and never told the sort.
+        let call = try #require(gh.calls.first)
+        let fields = try #require(call.firstIndex(of: "--json").map { call[$0 + 1] })
+        #expect(fields.split(separator: ",").contains("createdAt"))
+        #expect(!call.contains(sort) || sort == "updated")
+    }
+
+    @Test func thePickerDefaultsToUpdatedAndTheRowDateFollowsTheSort() throws {
+        let gh = FakeCommands([(["search", "issues"], .json(Self.sortJSON))])
+        let tree = try render(PrintedTree.input(state: ["sort": .string("oldest")]), gh)
+        let picker = try #require(PrintedTree.toolbar(tree, "sort"))
+        #expect(picker["kind"] == .string("picker"))
+        #expect(picker["value"] == .string("updated"))
+        #expect(picker["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["updated", "created", "number", "comments"])
+        let date = { (row: JSONValue?) in row?["accessories"]?.arrayValue?.first { $0["kind"] == .string("date") }?["value"] }
+        #expect(date(PrintedTree.rows(tree).first) == .string("2026-12-18T00:00:00Z"))
+        let created = try render(PrintedTree.input(state: ["sort": .string("created")]), FakeCommands([(["search", "issues"], .json(Self.sortJSON))]))
+        #expect(date(PrintedTree.rows(created).first) == .string("2026-12-15T00:00:00Z"))
+    }
+
+    @Test func thisRepoHasNoCommentsSortAndAStoredOneFallsBackToUpdated() throws {
+        let json = """
+        [{"createdAt":"2026-12-01T00:00:00Z","number":1,"state":"OPEN","title":"Old","updatedAt":"2026-12-18T00:00:00Z","url":"https://github.com/me/app/issues/1"},
+         {"createdAt":"2026-12-10T00:00:00Z","number":2,"state":"OPEN","title":"New","updatedAt":"2026-12-12T00:00:00Z","url":"https://github.com/me/app/issues/2"}]
+        """
+        for (sort, value, ids) in [("comments", "updated", ["me/app#1", "me/app#2"]), ("created", "created", ["me/app#2", "me/app#1"])] {
+            let gh = FakeCommands([(["issue", "list"], .json(json)), (["label", "list"], .json("[]"))])
+            let tree = try render(PrintedTree.input(state: ["scope": .string("repo"), "sort": .string(sort)], repo: Self.repo), gh)
+            let picker = try #require(PrintedTree.toolbar(tree, "sort"))
+            #expect(picker["value"] == .string(value))
+            #expect(picker["options"]?.arrayValue?.compactMap { $0["value"]?.stringValue } == ["updated", "created", "number"])
+            #expect(PrintedTree.rows(tree).compactMap { $0["id"]?.stringValue } == ids)
+            let list = try #require(gh.calls.first { $0.starts(with: ["issue", "list"]) })
+            #expect(list.firstIndex(of: "--json").map { list[$0 + 1].split(separator: ",").contains("createdAt") } == true)
+        }
+    }
+
+    @Test func changingTheSortReusesTheListHoweverOld() throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        _ = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json(Self.sortJSON))]), cache: temp.url)
+        // Older than the five minutes a toolbar change otherwise trusts.
+        let file = temp.url.appending(path: "lists.json")
+        let old = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: #""at":"#, with: #""at":1,"was":"#)
+        try Data(old.utf8).write(to: file)
+        let state: JSONValue = .object(["kind": .string("state")])
+        for sort in ["number", "comments", "created", "updated"] {
+            let gh = FakeCommands(fallback: .failed("rate limited"))
+            let tree = try render(PrintedTree.input(event: state, state: ["sort": .string(sort)]), gh, cache: temp.url)
+            #expect(gh.calls.isEmpty, "\(sort) fetched")
+            #expect(PrintedTree.rows(tree).count == 4)
+        }
+        let number = try render(PrintedTree.input(event: state, state: ["sort": .string("number")]), FakeCommands(fallback: .failed("x")), cache: temp.url)
+        #expect(PrintedTree.rows(number).first?["id"] == .string("me/app#50"))
+    }
+
     // MARK: - Actions
 
     @Test func eachRowOffersOpenStartAskAndInsert() async throws {

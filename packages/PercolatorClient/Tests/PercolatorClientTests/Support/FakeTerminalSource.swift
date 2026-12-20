@@ -9,7 +9,7 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
         /// A stream whose first `replayBytes` bytes are the daemon's scrollback replay.
         case replay(UInt64, AsyncStream<TerminalEvent>)
         /// A 198+ daemon's attach (#1386): the first `bytes` are the mirror's VT snapshot, and the daemon answers queries.
-        case snapshot(UInt64, AsyncStream<TerminalEvent>)
+        case snapshot(UInt64, AsyncStream<TerminalEvent>, cols: UInt16 = 80, rows: UInt16 = 24)
         case failure(ProtocolError)
         case networkFailure
     }
@@ -53,8 +53,8 @@ final class FakeTerminalSource: TerminalSource, @unchecked Sendable {
             return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: 0, cols: 80, rows: 24, info: Self.info), events)
         case .replay(let bytes, let events)?:
             return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 100, replayEnd: 100 + bytes, cols: 80, rows: 24, info: Self.info), events)
-        case .snapshot(let bytes, let events)?:
-            return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: bytes, cols: 80, rows: 24, info: Self.info, snapshot: true), events)
+        case .snapshot(let bytes, let events, let cols, let rows)?:
+            return (TerminalSubscription(terminalID: terminal, streamID: 1, replayStart: 0, replayEnd: bytes, cols: cols, rows: rows, info: Self.info, snapshot: true), events)
         case .failure(let error)?: throw error
         case .networkFailure?, nil: throw ClientError.connectionClosed
         }

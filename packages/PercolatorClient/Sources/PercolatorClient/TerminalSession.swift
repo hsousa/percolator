@@ -114,6 +114,8 @@ public final class TerminalSession: FollowingSession {
     @ObservationIgnored private let outgoingContinuation: AsyncStream<Outgoing>.Continuation
     @ObservationIgnored private let outgoingStream: AsyncStream<Outgoing>
     @ObservationIgnored private var lastSize: (cols: Int, rows: Int)?
+    /// The size the current attach's snapshot was taken at, until the first resize after that attach (#1506).
+    @ObservationIgnored private var snapshotSize: (cols: UInt16, rows: UInt16)?
     /// The last attach came from a mirror snapshot (#1386): the daemon answers queries, renderers answer none.
     @ObservationIgnored private(set) var daemonAnswersQueries = false
     /// The terminal's session topic, held from the first attach until `stop` (#226).
@@ -267,7 +269,15 @@ public final class TerminalSession: FollowingSession {
                         failure = (error as? ProtocolError)?.message ?? String(describing: error)
                     }
                 case .resize(let cols, let rows):
-                    try? await source.resize(terminal: terminalID, cols: cols, rows: rows)
+                    let resized = (try? await source.resize(terminal: terminalID, cols: cols, rows: rows)) != nil
+                    // A snapshot repaints the screen at the size it was taken at: fed to a renderer of another size, its
+                    // blank rows scroll the top lines (a new shell's first output) out of view, and output that doesn't
+                    // redraw on SIGWINCH never comes back (#1506). Once the daemon has the renderer's size, a fresh
+                    // snapshot paints it right. Only the first resize after an attach: a drag never reattaches.
+                    if let taken = snapshotSize {
+                        snapshotSize = nil
+                        if resized, taken.cols != cols || taken.rows != rows { reattach(cause: "snapshotSize") }
+                    }
                 }
             }
         }
@@ -300,6 +310,7 @@ public final class TerminalSession: FollowingSession {
         running.cancel()
         phase = .connecting
         failure = nil
+        snapshotSize = nil
         task = Task {
             // The old stream must stop feeding before the new replay repaints.
             await running.value
@@ -339,6 +350,7 @@ public final class TerminalSession: FollowingSession {
                     failure = nil
                     // Before the repaint: the snapshot and every later byte parse under the new daemon's rule.
                     followAnswerRule(of: subscription)
+                    snapshotSize = subscription.isSnapshot ? (subscription.cols, subscription.rows) : nil
                     repaint()
                     // The daemon may hold another client's size by now (or never got ours while disconnected).
                     if let lastSize { outgoingContinuation.yield(.resize(cols: UInt16(lastSize.cols), rows: UInt16(lastSize.rows))) }

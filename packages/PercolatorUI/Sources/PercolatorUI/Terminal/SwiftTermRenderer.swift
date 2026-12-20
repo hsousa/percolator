@@ -278,6 +278,13 @@ final class SwiftTermRenderer: TerminalView, TerminalViewDelegate, TerminalRende
     }
 
     private var responderObservation: NSKeyValueObservation?
+
+    /// A click focuses the terminal (#1506). With Metal the click hits SwiftTerm's render surface, a subview that refuses
+    /// first responder, so AppKit's click-to-focus never reaches this view: typing went on to whatever had focus.
+    override func mouseDown(with event: NSEvent) {
+        if window?.firstResponder !== self { window?.makeFirstResponder(self) }
+        super.mouseDown(with: event)
+    }
     #else
     override func didMoveToWindow() {
         super.didMoveToWindow()

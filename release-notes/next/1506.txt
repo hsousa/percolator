@@ -1,0 +1,1 @@
+INTERNAL: A new terminal shows its first output and takes focus on click with Metal; Files names line up in the accessibility tree. (#1506)

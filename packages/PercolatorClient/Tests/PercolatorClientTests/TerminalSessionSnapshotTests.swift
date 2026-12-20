@@ -29,6 +29,35 @@ import PercolatorProtocol
         await session.stop()
     }
 
+    /// #1506: a snapshot taken at the daemon's 80x24 fed to a 95x9 renderer scrolls its top rows out of view. The first
+    /// resize after the attach reaches the daemon, then the session reattaches once for a snapshot at the renderer's size;
+    /// later resizes (a drag) and a matching first one don't.
+    @Test func aSnapshotOfAnotherSizeIsTakenAgainOnceTheDaemonHasTheRenderersSize() async {
+        let source = FakeTerminalSource()
+        let (first, firstContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        let (second, secondContinuation) = AsyncStream.makeStream(of: TerminalEvent.self)
+        source.enqueue(.snapshot(5, first))
+        source.enqueue(.snapshot(5, second, cols: 95, rows: 9))
+        let session = make(source)
+        let sink = RecordingSink()
+        session.bind(sink)
+        session.start()
+        firstContinuation.yield(.output(Data("READY".utf8)))
+        await settleTerminal { sink.log.contains("READY") }
+        session.resize(cols: 95, rows: 9)
+        await settleTerminal { source.attaches == 2 }
+        #expect(source.resizes.first == "95x9", "the daemon has the size before the second attach")
+        secondContinuation.yield(.output(Data("READY".utf8)))
+        await settleTerminal { sink.log.filter { $0 == "READY" }.count == 2 }
+        #expect(sink.log == ["<reset>", "READY", "<reset>", "READY"])
+        session.resize(cols: 100, rows: 9)
+        await settleTerminal { source.resizes.contains("100x9") }
+        #expect(await staysFalse(for: .milliseconds(100)) { source.attaches > 2 })
+        firstContinuation.finish()
+        secondContinuation.finish()
+        await session.stop()
+    }
+
     /// The flag is set before the repaint, so no byte of the snapshot parses under the old rule.
     @Test func theFlagIsSetBeforeTheReset() async {
         let source = FakeTerminalSource()

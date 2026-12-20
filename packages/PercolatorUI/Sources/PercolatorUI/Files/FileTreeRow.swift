@@ -72,6 +72,9 @@ public struct FileTreeRow: View {
             // A folder's whole line toggles it (the host makes folder rows unselectable). Not the failure line below (its
             // Retry would toggle too). Indented here so the indent is part of the line.
             .padding(.leading, geometry.leading(depth: row.depth))
+            // The name stays its own element: a file line (no chevron button) otherwise folds into it, giving the name
+            // the whole line's frame (#1506).
+            .accessibilityElement(children: .contain)
             .contentShape(.rect)
             .simultaneousGesture(TapGesture().onEnded(onToggle), isEnabled: toggles)
             if let failure = row.failure {

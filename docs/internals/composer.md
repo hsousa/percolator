@@ -52,6 +52,7 @@ How the agent composer field works: undo, key routing, image size menu, slash po
 - Drawn by `SlashPopoverLayer` via `.overlayPreferenceValue` at GLOBAL frames minus the layer origin. An `Anchor`/`proxy[anchor]` gave a wrong x.
 - The anchor (`ComposerAnchor`) must match the same offset AND the same text before it, else `.pending` (draw nothing).
 - The side depends on geometry only (preferred height = max possible), so typing never flips it.
+- The list shows whole rows only (`listHeight`). A command's detail (`SlashRow.detailText`) = hint + description, never the name: Mac footer for the highlighted row (fixed two-line room, so the highlight never resizes it); iOS a one-line subtitle in each row and no footer (`SlashDetailPlacement`; a footer left ~1.5 rows on a folded Duo).
 - Anchors are reported deferred (`anchorTask`), never in the update pass.
 
 ## Session slash commands (#923)

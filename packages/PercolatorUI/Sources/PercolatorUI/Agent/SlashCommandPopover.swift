@@ -2,8 +2,9 @@ import PercolatorProtocol
 import SwiftUI
 
 /// The composer's slash-command list: compact rows (name with the matched characters emphasised, source tag), the
-/// highlighted one tinted with the accent colour (as the palette's selection) and scrolled into view, at most `SlashPopoverPlacement.maxVisibleRows` tall, then a footer with
-/// the highlighted command's `/name hint` and description; at most `ContentWidth.slashPopover` wide. Keys live in
+/// highlighted one tinted with the accent colour (as the palette's selection) and scrolled into view, at most `SlashPopoverPlacement.maxVisibleRows` whole rows tall; each
+/// command's argument hint and description in a footer for the highlighted one or as each row's subtitle
+/// (`SlashDetailPlacement`); at most `ContentWidth.slashPopover` wide. Keys live in
 /// `Composer`; the agent surface floats it above the composer (`SlashPopoverLayer`); moving the pointer over a row highlights it, a
 /// click picks (as Return does).
 struct SlashCommandPopover: View {
@@ -20,6 +21,7 @@ struct SlashCommandPopover: View {
     let onPick: (SlashRow) -> Void
     /// The room it may take (`SlashPopoverPlacement.maxHeight`): the list shortens to fit beside the footer.
     var maxHeight: CGFloat = .greatestFiniteMagnitude
+    var detailPlacement = SlashDetailPlacement.current
     /// The footer's measured height (divider included), 0 without one.
     @State private var footerHeight: CGFloat = 0
     /// Scales with Dynamic Type (the callout name and caption tag fit at every size).
@@ -31,10 +33,10 @@ struct SlashCommandPopover: View {
 
     var body: some View {
         let current = rows.indices.contains(highlighted) ? rows[highlighted] : nil
-        let footer = current.flatMap(SlashDetailFooter.init(row:))
+        let footer = detailPlacement == .footer ? current.flatMap(SlashDetailFooter.init(row:)) : nil
         // The footer's room is kept while any row has one, so moving the highlight never resizes the popover: the
         // popover is bottom-anchored, and a footer coming or going would move the rows under the pointer.
-        let reservesFooter = rows.contains { SlashDetailFooter(row: $0) != nil }
+        let reservesFooter = detailPlacement == .footer && rows.contains { $0.detailText != nil }
         // Up to `maxVisibleRows`, fewer (one at least) when `maxHeight` less the footer leaves less room.
         let listHeight = SlashPopoverPlacement.listHeight(
             rowCount: rows.count, rowHeight: rowHeight, padding: Spacing.xs, available: maxHeight - footerHeight)
@@ -71,7 +73,9 @@ struct SlashCommandPopover: View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 Button { onPick(row) } label: {
-                    SlashCommandRow(row: row, providerName: providerName, isHighlighted: index == highlighted, height: rowHeight)
+                    SlashCommandRow(
+                        row: row, providerName: providerName, isHighlighted: index == highlighted, height: rowHeight,
+                        showsSubtitle: detailPlacement == .subtitle)
                 }
                 .buttonStyle(.plain)
                 .onContinuousHover(coordinateSpace: .global) { phase in
@@ -94,10 +98,21 @@ private struct SlashCommandRow: View {
     let providerName: String
     let isHighlighted: Bool
     let height: CGFloat
+    /// Its hint and description under the name (`SlashDetailPlacement.subtitle`).
+    let showsSubtitle: Bool
 
     var body: some View {
         HStack(spacing: Spacing.m) {
-            Text(name).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(name).font(.callout.monospaced()).lineLimit(1).truncationMode(.tail)
+                if showsSubtitle, let detail = row.detailText {
+                    Text(detail.attributed(hintFont: .caption.monospaced()))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
             Spacer(minLength: Spacing.m)
             tag
                 .font(.caption2)
@@ -145,52 +160,59 @@ private struct SlashCommandRow: View {
     }
 }
 
-/// The highlighted command's `/name hint` over its description (two lines' room, so every footer is as tall); none when the
-/// command has neither.
+/// The highlighted command's argument hint and description (`SlashDetailPlacement.footer`), two lines' room so every
+/// footer is as tall; none when the command has neither.
 private struct SlashDetailFooter: View {
-    let name: String
-    let hint: String?
-    let description: String?
+    let detail: SlashDetailText?
 
     /// Reserves a footer's height where the highlighted command has none.
     /// Its description is a space, not empty: an empty `Text` reserves no lines, so the placeholder came out shorter than a
     /// described footer, and highlighting a row without one shrank the popover under the pointer (a click then hit the row
     /// above).
-    static var placeholder: Self { Self(name: "", hint: nil, description: " ") }
+    static var placeholder: Self { Self(detail: SlashDetailText(hint: nil, description: " ")) }
 
-    private init(name: String, hint: String?, description: String?) {
-        self.name = name
-        self.hint = hint
-        self.description = description
+    private init(detail: SlashDetailText) {
+        self.detail = detail
     }
 
     init?(row: SlashRow) {
-        let hint = row.argumentHint.flatMap { $0.isEmpty ? nil : $0 }
-        let description = row.detail?.description.flatMap { $0.isEmpty ? nil : $0 }
-        guard hint != nil || description != nil else { return nil }
-        self.name = row.name
-        self.hint = hint
-        self.description = description
+        guard let detail = row.detailText else { return nil }
+        self.detail = detail
     }
-
-    private var usage: String { hint.map { "/\(name) \($0)" } ?? "/\(name)" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.xxs) {
-            Text(verbatim: usage)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-            Text(verbatim: description ?? "").font(.callout).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.s)
-        .accessibilityElement(children: .ignore)
-        // A hint-only row has no description: its usage is the label then.
-        .accessibilityLabel(Text(verbatim: description ?? usage))
-        .accessibilityValue(Text(verbatim: hint ?? ""))
-        .accessibilityIdentifier("slash-detail")
+        Text(detail?.attributed(hintFont: .callout.monospaced()) ?? "")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(2, reservesSpace: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Spacing.m)
+            .padding(.vertical, Spacing.s)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: detail?.accessibilityLabel ?? ""))
+            .accessibilityValue(Text(verbatim: detail?.hint ?? ""))
+            .accessibilityIdentifier("slash-detail")
     }
+}
+
+extension SlashDetailText {
+    /// The hint in `hintFont`, then the description in the surrounding font.
+    func attributed(hintFont: Font) -> AttributedString {
+        var result = AttributedString()
+        if let hint {
+            var part = AttributedString(hint)
+            part.font = hintFont
+            result.append(part)
+        }
+        if let description {
+            if hint != nil { result.append(AttributedString("  ")) }
+            result.append(AttributedString(description))
+        }
+        return result
+    }
+
+    /// A hint-only row has no description: its hint is the label then.
+    var accessibilityLabel: String { description ?? hint ?? "" }
 }
 
 extension View {

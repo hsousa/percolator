@@ -274,10 +274,40 @@ import PercolatorProtocol
         #expect(SlashPopoverPlacement.maxVisibleRows == 5)
         #expect(list(5, 1000) == 5 * 24 + 8)
         #expect(list(20, 1000) == 5 * 24 + 8, "at most five rows (the rest scroll)")
-        #expect(list(20, 100) == 100, "a short window shortens the list")
+        #expect(list(20, 100) == 3 * 24 + 8, "a short window shortens the list to the whole rows that fit")
+        #expect(list(20, 3 * 24 + 8) == 3 * 24 + 8, "an exact fit keeps every row")
+        #expect(list(2, 100) == 2 * 24 + 8, "a short list still takes only its own height")
         #expect(list(20, 10) == 24 + 8, "one row at least")
         #expect(list(20, -50) == 24 + 8, "even with no room at all")
+        #expect(list(20, .nan) == 24 + 8, "an unmeasured room counts as none")
         #expect(list(0, 1000) == 8, "no rows: just the padding")
+        #expect(list(0, 0) == 8)
+    }
+
+    @Test func theDetailIsTheHintAndDescriptionNeverTheName() {
+        let detail = { (description: String?, hint: String?) in
+            SlashRow(name: "ptr:issue", isNative: false, provider: "claude",
+                     detail: SlashCommandDetail(name: "ptr:issue", description: description, argumentHint: hint),
+                     matchedOffsets: []).detailText
+        }
+        #expect(detail("Work on an issue", "<n>") == SlashDetailText(hint: "<n>", description: "Work on an issue"))
+        #expect(detail("Work on an issue", nil) == SlashDetailText(hint: nil, description: "Work on an issue"))
+        #expect(detail("", "<n>") == SlashDetailText(hint: "<n>", description: nil), "empty counts as none")
+        #expect(detail(nil, "") == nil, "neither: no detail")
+        #expect(SlashRow(name: "x", isNative: true, provider: "claude", detail: nil, matchedOffsets: []).detailText == nil)
+        #expect(detail("Work", "<n>")?.accessibilityLabel == "Work")
+        #expect(detail(nil, "<n>")?.accessibilityLabel == "<n>", "a hint-only row reads its hint")
+    }
+
+    @Test func iOSShowsEachRowsDetailAndTheMacTheHighlightedOnesFooter() {
+        #if os(iOS)
+        #expect(SlashDetailPlacement.current == .subtitle)
+        #expect(SlashPopoverPlacement.footerEstimate == 0, "no footer to make room for")
+        #expect(SlashPopoverPlacement.rowHeight >= 44, "a touch target")
+        #else
+        #expect(SlashDetailPlacement.current == .footer)
+        #expect(SlashPopoverPlacement.footerEstimate > 0)
+        #endif
     }
 
     @Test func theRowsTextLinesUpWithTheField() {

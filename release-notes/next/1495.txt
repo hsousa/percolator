@@ -1,0 +1,1 @@
+FIXED: Slash commands show more choices, with their descriptions, on small screens. (#1495)

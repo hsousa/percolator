@@ -18,6 +18,33 @@ struct SlashRow: Equatable, Identifiable {
     /// What the popover exposes to accessibility: `builtIn` or the provider id.
     var accessibilityValue: String { isNative ? "builtIn" : provider }
     var argumentHint: String? { detail?.argumentHint }
+    /// The argument hint and description the popover shows with the row (never the name: the row shows it); nil without
+    /// either.
+    var detailText: SlashDetailText? {
+        let hint = argumentHint.flatMap { $0.isEmpty ? nil : $0 }
+        let description = detail?.description.flatMap { $0.isEmpty ? nil : $0 }
+        guard hint != nil || description != nil else { return nil }
+        return SlashDetailText(hint: hint, description: description)
+    }
+}
+
+/// A row's argument hint (monospaced, first) and description, as the popover's footer or the row's subtitle shows them.
+struct SlashDetailText: Equatable {
+    let hint: String?
+    let description: String?
+}
+
+/// Where the popover shows a command's `SlashDetailText`: in a footer for the highlighted row (a pointer or the arrow keys
+/// move the highlight), or as each row's subtitle (touch: you scan and tap, there is no highlight to follow, and a footer
+/// left no room for rows on a short screen).
+enum SlashDetailPlacement: Equatable {
+    case footer, subtitle
+
+    #if os(iOS)
+    static let current = Self.subtitle
+    #else
+    static let current = Self.footer
+    #endif
 }
 
 /// How a row matched the query: the shared matcher's tiers (`PaletteMatcher`).
@@ -40,9 +67,10 @@ enum SlashPopoverPlacement {
         max(0, capsuleTop - gap - topMargin)
     }
 
-    /// A row's height before Dynamic Type scaling: compact for a pointer, the 44 pt minimum touch target on iOS.
+    /// A row's height before Dynamic Type scaling: compact for a pointer; on iOS above the 44 pt minimum touch target, room
+    /// for the name over its subtitle (`SlashDetailPlacement.subtitle`).
     #if os(iOS)
-    static let rowHeight: CGFloat = 44
+    static let rowHeight: CGFloat = 52
     #else
     static let rowHeight: CGFloat = 24
     #endif
@@ -50,12 +78,17 @@ enum SlashPopoverPlacement {
     /// The most rows the list shows before it scrolls (#824: few, the most used first).
     static let maxVisibleRows = 5
 
-    /// The row list's height: `rowCount` rows up to `maxVisibleRows`, plus `padding` above and below; shortened to
-    /// `available` but never below one row (or below the whole list when it is shorter).
+    /// The row list's height: `rowCount` rows up to `maxVisibleRows`, plus `padding` above and below; shortened to the
+    /// whole rows that fit in `available` (never a row cut in half) but never below one row.
     static func listHeight(rowCount: Int, rowHeight: CGFloat, padding: CGFloat, available: CGFloat) -> CGFloat {
-        let ideal = CGFloat(min(rowCount, maxVisibleRows)) * rowHeight + 2 * padding
-        let minimum = min(ideal, rowHeight + 2 * padding)
-        return max(minimum, min(ideal, available))
+        let rowHeight = max(0, finite(rowHeight)), padding = max(0, finite(padding))
+        let wanted = CGFloat(max(0, min(rowCount, maxVisibleRows)))
+        var shown = wanted
+        if rowHeight > 0 {
+            let fitting = ((finite(available) - 2 * padding) / rowHeight).rounded(.down)
+            shown = min(wanted, max(1, fitting))
+        }
+        return shown * rowHeight + 2 * padding
     }
 
     /// Kept clear between a popover flipped below its line and the surface's bottom.
@@ -68,8 +101,9 @@ enum SlashPopoverPlacement {
         CGFloat(maxVisibleRows) * max(0, finite(rowHeight)) + 2 * Spacing.xs + footerEstimate
     }
 
-    /// A footer's usual height (usage line + two description lines + padding), an estimate.
-    static let footerEstimate: CGFloat = 60
+    /// A footer's usual height (two lines of hint and description + padding), an estimate; none where rows show their
+    /// detail as a subtitle.
+    static let footerEstimate: CGFloat = SlashDetailPlacement.current == .footer ? 50 : 0
     /// The narrowest the popover gets before its edge leaves the token's `/` (moves left) to keep this much width.
     static let minWidth: CGFloat = 240
 

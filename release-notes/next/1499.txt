@@ -1,0 +1,1 @@
+INTERNAL: A panel refresh trigger that arrives before a new tab's first run ends is no longer lost. (#1499)

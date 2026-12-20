@@ -73,6 +73,15 @@ final class PanelRefreshScheduler: Sendable {
         }
     }
 
+    /// The tab's first run read its `plan` (#1499): triggers count from now on, before `ran` (one during the run keeps a
+    /// hidden `backoff` tab stale, else fires and waits for the run). A tab already known keeps its plan until `ran`.
+    func planned(_ id: PanelTabID, plan: Plan) {
+        state.withLock { state in
+            guard !state.stopped, state.tabs[id] == nil else { return }
+            state.tabs[id] = Tab(plan: plan)
+        }
+    }
+
     /// The tab's mode changed (a host override set or cleared) without a run: its backoff starts over and its timer counts
     /// from its last run under `plan` (due already: fires at once).
     func replan(_ id: PanelTabID, plan: Plan) {

@@ -730,6 +730,8 @@ actor PanelService {
         entry.panel = panel
         entry.scope = scope
         entry.refresh = spec
+        // Known before the first run's end (`ran` waits for its facets): a session event meanwhile isn't lost (#1499).
+        scheduler.planned(tab, plan: panel.flatMap { panel in spec.map { plan(panel: panel, scope: scope, spec: $0) } } ?? .none)
         let paths = spec?.watch ?? []
         // FSEvents reports canonical paths (`/private/var/…`): `realpath`, as `resolvingSymlinksInPath` drops `/private`.
         let root = paths.isEmpty ? "" : (realpath(checkout.path, nil).map { defer { free($0) }; return String(cString: $0) } ?? checkout.path)

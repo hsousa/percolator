@@ -155,6 +155,25 @@ import Testing
         #expect(await waitFor { rig.fired.all == [rig.tab] })
     }
 
+    /// #1499: the first run's end (`ran`) waits for the tab's facets; a trigger before it isn't lost once the plan is read.
+    @Test func aTriggerDuringTheFirstRunCountsOnceItsPlanIsKnown() async throws {
+        let rig = Rig()
+        rig.scheduler.planned(rig.tab, plan: rig.plan(nil))
+        rig.scheduler.trigger(rig.tab)
+        #expect(rig.scheduler.isStale(rig.tab))
+        rig.scheduler.planned(rig.tab, plan: rig.plan(nil, .paused)) // known already: `ran` sets the plan
+        rig.scheduler.ran(rig.tab, plan: rig.plan(nil))
+        rig.scheduler.setVisible([rig.tab])
+        #expect(await waitFor { rig.fired.all == [rig.tab] })
+
+        let other = PanelTabID(host: HostID(rawValue: "h"), local: "o")
+        rig.scheduler.planned(other, plan: rig.plan(nil, .always))
+        rig.scheduler.trigger(other)
+        await rig.clock.waitForSleeper(dueWithin: PanelRefreshScheduler.defaultCoalesce)
+        rig.clock.advance(by: PanelRefreshScheduler.defaultCoalesce)
+        #expect(await waitFor { rig.fired.all == [rig.tab, other] })
+    }
+
     @Test func aTriggerOnAHiddenAlwaysTabRuns() async throws {
         let rig = Rig()
         rig.scheduler.ran(rig.tab, plan: rig.plan(nil, .always))

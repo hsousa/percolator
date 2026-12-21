@@ -1,0 +1,2 @@
+NEW mac: A new look for the session window: the sidebar and the space around the regions are one glass surface, each region is a rounded card on it, tab bars are solid with an accent underline on the selected tab, and nothing scrolls under them. (#1501)
+INTERNAL ios: Shared code only: the tab drop rules and the Mac transcript lost the frosted-bar inset; nothing changes on iOS. (#1501)

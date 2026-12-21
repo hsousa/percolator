@@ -10,6 +10,61 @@ final class WorkspaceUITests: PercolatorUITestCase {
         return seed
     }
 
+    /// Tab bars head every region card, solid, above their surface (#1501): a tab still takes the click after the
+    /// composer or the transcript took one (#1485: a tab bar in a `.safeAreaBar` lost it), in main, side and bottom.
+    func testTabsTakeClicksAfterTheComposerAndTranscriptInEveryRegion() async throws {
+        try installFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let session = seed.sessions[0].id
+        let agentTab = "tab-agent:\(seed.sessions[0].agents[0].id)"
+        try await daemon.withConnection { client, _ in
+            _ = try await client.applyLayout(
+                [.openTab(.diff, in: .main, at: nil), .openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)],
+                to: session
+            )
+        }
+        launchApp()
+        selectRootAgent(timeout: 20)
+        XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
+        sendPrompt("hello") // a transcript to click
+        let transcript = app.scrollViews["transcript"].firstMatch
+        let reply = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS 'Hello from Claude'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 20))
+        app.typeKey("t", modifierFlags: .command)
+        let terminalTab = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
+        XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment
+
+        element(agentTab).click()
+        assertSelected(agentTab)
+        let composer = element("composer-field")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.click()
+        element("tab-diff").click()
+        assertSelected("tab-diff")
+
+        element(agentTab).click()
+        assertSelected(agentTab)
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        transcript.click()
+        element("tab-files").click()
+        assertSelected("tab-files")
+        composer.click()
+        terminalTab.click()
+        assertSelected(terminalTab, "the bottom tab bar's terminal")
+    }
+
+    private func assertSelected(_ id: String) {
+        let tab = element(id)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "no \(id)")
+        assertSelected(tab, id)
+    }
+
+    private func assertSelected(_ tab: XCUIElement, _ name: String) {
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [selected], timeout: 5), .completed, "\(name) not selected")
+    }
+
     func testDiffTabOpensWithTheShortcutAndClosesWithItsButton() async throws {
         _ = try await launchAndSelectHome()
         app.typeKey("d", modifierFlags: .command)

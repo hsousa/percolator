@@ -19,6 +19,8 @@ struct RootView: View {
         NavigationSplitView {
             SidebarView(scene: scene, host: host)
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 400)
+                // One surface with the gutters (#1501): the chrome over the sidebar's glass, no seam at its edge.
+                .background { SidebarChrome().ignoresSafeArea().accessibilityHidden(true) }
         } detail: {
             // Keyed on the scope: a rebuilt scope (new store) or a fallback to This Mac tears the detail down.
             DetailView(scene: scene, host: host)
@@ -26,6 +28,11 @@ struct RootView: View {
                 // The restart pill's popover (#1248) hangs here, outside the `.id`: the toolbar item can't hold it.
                 .overlay(alignment: .top) { DaemonRestartPopoverAnchor() }
         }
+        .readsWindowCorners()
+        // The window chrome (#1501): the sidebar's material behind the toolbar and the workspace's gutters, the region
+        // cards floating on it. Behind the split view, never inside the workspace: AppKit sends a drag to the topmost
+        // NSView under the pointer, and one under the (layer-drawn) tab bars took their drops.
+        .background { WindowChrome().ignoresSafeArea().accessibilityHidden(true) }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 ConnectionBanner()

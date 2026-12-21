@@ -172,8 +172,9 @@ final class TabMoveUITests: PercolatorUITestCase {
         XCTAssertTrue(terminalTab.waitForExistence(timeout: 20))
         let panel = element("bottom-region")
         XCTAssertTrue(panel.waitForExistence(timeout: 5))
-        // The terminal's body, well below the panel's tab bar.
-        drag(tabTitle("diff"), to: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        // The terminal's body, well below the panel's tab bar and left of the collapsed side's drop area (its default
+        // half of the workspace starts at the panel's centre).
+        drag(tabTitle("diff"), to: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.7)))
         let layout = try await waitForLayout("Diff moved into the bottom", of: session) { $0.bottom.contains(.diff) }
         XCTAssertFalse(layout.main.contains(.diff))
     }

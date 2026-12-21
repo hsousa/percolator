@@ -45,7 +45,6 @@ struct SidebarFooter: View {
         let scrolls = cards && SidebarFooterModel.showsScroll(rows: rows, snapshot: host.slots.shown)
         let height = scrolls ? SidebarFooterMetrics.height(content: contentHeight, sidebar: sidebarHeight) : 0
         VStack(spacing: 0) {
-            Divider()
             HostFooterRow(scene: scene)
             if scrolls {
                 ScrollView {
@@ -71,9 +70,10 @@ struct SidebarFooter: View {
                 .frame(height: height)
             }
         }
-        // Material backing (the top `Divider` is its hairline): the list is inset by the footer's height
-        // (`safeAreaInset`), so rows scrolling under it are blurred instead of showing through (#597).
-        .background(.bar)
+        // A card in the chrome's gutters, as a region is (#1501); opaque, so the rows the list scrolls under it hide.
+        .regionCard()
+        .padding(RegionCard.gutter)
+        .windowCorners(leading: true, trailing: false)
         .onChange(of: height) { onHeightChange(height) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar-footer")

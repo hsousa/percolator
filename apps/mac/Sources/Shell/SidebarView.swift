@@ -248,6 +248,7 @@ struct SidebarView: View {
 
     var body: some View {
         content
+            // The footer card floats over the list's end (#1501): rows scroll under it, and show in its gutters.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 SidebarFooter(scene: scene, host: host, sidebarHeight: sidebarHeight, onHeightChange: { footerHeight = $0 })
             }

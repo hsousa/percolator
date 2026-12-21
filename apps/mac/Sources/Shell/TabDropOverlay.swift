@@ -54,7 +54,7 @@ private struct TabDropTintLayer: View {
     @State private var shown: TabDropTint?
 
     var body: some View {
-        let tint = TabDropPresentation.tint(for: scene.tabDrag?.target, in: geometry)
+        let tint = Self.card(TabDropPresentation.tint(for: scene.tabDrag?.target, in: geometry), in: geometry)
         ZStack(alignment: .topLeading) {
             if let shown {
                 TabDropTintRect(tint: shown)
@@ -70,12 +70,23 @@ private struct TabDropTintLayer: View {
     }
 }
 
-/// The resulting region: accent 25% fill, 2pt accent border, radius 8, with a centred pill naming the move.
+extension TabDropTintLayer {
+    /// The tint over exactly the region's card (#1501): main's hit rect also holds the gutter above a shown bottom
+    /// region (its resize handle), which the card leaves out.
+    static func card(_ tint: TabDropTint?, in geometry: TabDropGeometry) -> TabDropTint? {
+        guard let tint, tint.region == .main, let bottom = geometry.bottom else { return tint }
+        var rect = tint.rect
+        rect.size.height = max(0, bottom.minY - RegionCard.gutter - rect.minY)
+        return TabDropTint(region: tint.region, rect: rect, label: tint.label)
+    }
+}
+
+/// The resulting region's card: accent 25% fill, 2pt accent border, the card's corners, a centred pill naming the move.
 private struct TabDropTintRect: View {
     let tint: TabDropTint
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8)
+        let shape = RegionCard.shape
         Text(tint.label)
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.white)
@@ -84,7 +95,8 @@ private struct TabDropTintRect: View {
             .background(Color.accentColor, in: .capsule)
             .frame(width: max(0, tint.rect.width), height: max(0, tint.rect.height))
             .background(Color.accentColor.opacity(0.25), in: shape)
-            .overlay { shape.strokeBorder(Color.accentColor, lineWidth: 2) }
+            // 2 pt inside: a concentric shape has no `strokeBorder`, so twice the line, its outer half clipped off.
+            .overlay { shape.stroke(Color.accentColor, lineWidth: 4).clipShape(shape) }
             .offset(x: tint.rect.minX, y: tint.rect.minY)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("tab-drop-tint")

@@ -284,7 +284,7 @@ import Testing
     /// What the agent's layouts did while it was away.
     enum Away { case kept, dropped, changedAboveHeld }
 
-    /// The window around the transcript, as in the app: tall, under a title bar it frosts (`obscuredTop`), scrollers.
+    /// The window around the transcript, as in the app: tall, under a full-size title bar, scrollers.
     enum Shape { case tall, tallUnderTitleBar, tallLegacyScrollers, heightFollowsSession }
 
     /// Hundreds of unevenly sized rows: the app's shape (prompts, tool calls, replies, tall tables) then prose.

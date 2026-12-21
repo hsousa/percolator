@@ -21,8 +21,6 @@ struct TranscriptTable: NSViewRepresentable {
     let memory: TranscriptMemory?
     /// The row a jump found, to scroll to once.
     var reveal: TranscriptReveal?
-    /// How far the scroll view runs under a top bar (#886): added to the top spacer, the scroller starts below it.
-    var obscuredTop = 0.0
     /// How far the composer covers the scroll view's bottom (#1105): added to the bottom spacer, the scroller ends above it.
     var obscuredBottom = 0.0
     /// Mirrors "not pinned" and the pill's visibility for the pill (#850); written on the next run-loop turn, never
@@ -41,7 +39,6 @@ struct TranscriptTable: NSViewRepresentable {
         coordinator.core.jumpPill = $jumpPill
         coordinator.core.environmentReducesMotion = context.environment.accessibilityReduceMotion
         coordinator.textMotion = context.environment.textMotion
-        coordinator.setObscuredTop(obscuredTop)
         coordinator.setObscuredBottom(obscuredBottom)
         coordinator.setPanesResizing(context.environment.panesResizing)
         coordinator.update(TranscriptTableCoordinator.Input(
@@ -394,15 +391,6 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     }
 
     // MARK: Scrolling
-
-    /// How far the scroll view runs under a top bar (#886): the top spacer grows by it and the scroller starts below
-    /// it, so the first row opens clear of the bar and scrolls under it.
-    func setObscuredTop(_ inset: Double) {
-        let inset = max(0, inset.rounded())
-        guard inset != core.obscuredTop else { return }
-        scrollView?.scrollerInsets.top = inset
-        _ = core.setObscuredTop(inset)
-    }
 
     /// How far the composer covers the scroll view's bottom (#1105): the bottom spacer grows by it and the scroller
     /// ends above it, so the last row rests above the bubble and scrolls under it.

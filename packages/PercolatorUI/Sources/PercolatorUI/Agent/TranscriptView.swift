@@ -20,9 +20,11 @@ public struct TranscriptView: View {
     /// Mirrors the table (same for every agent: the table sets it on its first update).
     @State private var jumpPill = JumpPillState.Mirror()
     @Environment(\.messageActionContext) private var messageActionContext
-    /// How far the transcript runs under a top bar (#886: the Mac's tab bar and toolbar; #1262: the iOS nav bar): its
-    /// first row starts below it.
+    #if os(iOS)
+    /// How far the transcript runs under the nav bar (#1262): its first row starts below it. The Mac has none (#1501:
+    /// nothing scrolls under its bars).
     @State private var obscuredTop = 0.0
+    #endif
     /// How far the composer (the surface's bottom safe-area inset) covers the transcript (#1105): it scrolls behind it.
     @State private var obscuredBottom = 0.0
     /// Runs under the bottom safe-area inset (the agent surface's composer, #1105); elsewhere (Tasks detail) it ends there.
@@ -79,16 +81,14 @@ public struct TranscriptView: View {
         TranscriptTable(
             rows: rows, isTurnActive: isTurnActive, retry: retry, showsLoadEarlier: hasMore, isLoadingOlder: isLoadingOlder,
             loadOlder: loadOlder, followRequest: requests.followRequest, jumpRequest: requests.jumpRequest,
-            memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, obscuredBottom: obscuredBottom,
+            memory: requests.transcript, reveal: requests.reveal, obscuredBottom: obscuredBottom,
             jumpPill: $jumpPill
         )
         // On the table's scroll view only: the pill above is a sibling, so a query for `transcript` never matches it.
         .accessibilityIdentifier("transcript")
-        // Scrolls under a top bar (#886): the bar's frost shows the transcript through it. Extends only when the table
-        // meets the top edge (no banner above it); the inset it runs under becomes the table's top spacer. Likewise
-        // under the composer (#1105, below).
-        .ignoresSafeArea(.container, edges: scrollsUnderBottom ? [.top, .bottom] : .top)
-        .onGeometryChange(for: Double.self) { Double($0.safeAreaInsets.top) } action: { obscuredTop = $0 }
+        // Nothing scrolls under a bar on the Mac (#1501): its tab bar sits above the transcript, solid. Scrolls under the
+        // composer (#1105): the inset it runs under becomes the table's bottom spacer.
+        .ignoresSafeArea(.container, edges: scrollsUnderBottom ? .bottom : [])
         .onGeometryChange(for: Double.self) { [scrollsUnderBottom] proxy in scrollsUnderBottom ? Double(proxy.safeAreaInsets.bottom) : 0 } action: { obscuredBottom = $0 }
         #else
         // The id is the collection view's own (set by its coordinator): never on the representable (two matches).
@@ -98,7 +98,7 @@ public struct TranscriptView: View {
             memory: requests.transcript, reveal: requests.reveal, obscuredTop: obscuredTop, obscuredBottom: obscuredBottom,
             jumpPill: $jumpPill
         )
-        // Scrolls under the glass nav bar (#1262, as the Mac's under its top bar, #886): extends only when the view meets
+        // Scrolls under the glass nav bar (#1262): extends only when the view meets
         // the top edge; the inset it runs under becomes the top spacer. Scrolls behind the glass composer (#1105, the
         // surface's bottom safe-area inset), the home indicator and the keyboard: the inset it runs under (all of them)
         // becomes the bottom spacer. Ignoring the container alone at the bottom, the frame stopped at the keyboard while

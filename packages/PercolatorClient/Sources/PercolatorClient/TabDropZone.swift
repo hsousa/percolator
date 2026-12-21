@@ -56,6 +56,8 @@ public enum TabDropZone {
             if let area = areaRect(for: region, in: g), area.contains(point) { return .area(region) }
         }
         for (region, rect) in visible(g).reversed() where rect.contains(point) { return .body(region) }
+        // The gutter between the main column and the side card (#1501) is the side's, so no strip refuses a drop.
+        if let side = g.side, (g.main.maxX..<side.minX).contains(point.x) { return .body(.side) }
         return nil
     }
 

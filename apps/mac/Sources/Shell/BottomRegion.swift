@@ -10,7 +10,7 @@ struct BottomRegion: View {
     let frames: TabDropFrames
 
     var body: some View {
-        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+        // A card (#1501); the tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
             HStack {
                 TabBar(facts: facts, region: .bottom, selected: selected, scene: scene, host: host, frames: frames)
@@ -26,7 +26,7 @@ struct BottomRegion: View {
             .tabBarChrome()
             SurfaceBody(surface: selected, sessionID: facts.sessionID, scene: scene, host: host)
         }
-        .background(.background)
+        .regionCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bottom-region")
     }

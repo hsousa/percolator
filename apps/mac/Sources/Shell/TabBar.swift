@@ -40,7 +40,7 @@ struct TabBar: View {
         let payloads = surfaces.map { TabDragPayload(session: facts.sessionID, surface: $0) }
         ScrollViewReader { proxy in
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.xs) {
+            HStack(spacing: 2) {
                 // Over the payloads themselves: the reorder container matches its items by `TabDragPayload` identity.
                 ForEach(payloads) { payload in
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
@@ -59,7 +59,7 @@ struct TabBar: View {
             // tab bar's first reorderable tab took the whole row's frame (every container modifier alone did it), so
             // the tabs after it sat inside it and XCUITest and pointer-driven assistive tools hit the first tab.
             .accessibilityElement(children: .contain)
-            .padding(.horizontal, Spacing.m)
+            .padding(.horizontal, Spacing.s)
             // Every drop (own tab reordered, another region's tab moved here) goes through `TabDrop.drop`: the latch
             // makes it one batch even when the tab bar's drop destination or the workspace's sees the same drop.
             // A release may run here, on the tab bar the drag started in (the live hover target picks the zone:
@@ -218,6 +218,7 @@ struct TabBar: View {
 struct TabItem: View {
     /// The widest a tab gets (#355): a longer title truncates at the tail, its full text in the tooltip.
     static let maxWidth: CGFloat = 200
+    @State private var isHovered = false
 
     let surface: Surface
     let presentation: TabPresentation
@@ -236,8 +237,9 @@ struct TabItem: View {
             content
         }
         .padding(.horizontal, Spacing.m)
-        .padding(.vertical, Spacing.xs)
-        .background(isSelected ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 6))
+        .frame(height: TabDropFrames.stripHeight)
+        .background { look }
+        .onHover { isHovered = $0 }
         .help(presentation.title)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
@@ -263,6 +265,29 @@ struct TabItem: View {
         .accessibilityAction(named: "Select Tab", select)
     }
 
+    /// A 2 pt line on the bar's hairline (#1501): accent under the selected tab, grey under the pointer.
+    @ViewBuilder
+    private var look: some View {
+        if isSelected || isHovered {
+            Capsule().fill(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary)).frame(height: 2)
+                .padding(.horizontal, Spacing.s)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+
+    private func title(_ weight: Font.Weight) -> some View {
+        Text(presentation.title)
+            .font(.callout)
+            .fontWeight(weight)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var symbolStyle: AnyShapeStyle {
+        if presentation.isExited { return AnyShapeStyle(.secondary) }
+        return isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
+    }
+
     private var content: some View {
         HStack(spacing: Spacing.s) {
             if let favicon = presentation.favicon.flatMap(TabFavicon.image) {
@@ -272,12 +297,12 @@ struct TabItem: View {
                     .frame(width: 14, height: 14)
             } else {
                 Image(systemName: presentation.symbol)
-                    .foregroundStyle(presentation.isExited ? .secondary : .primary)
+                    .foregroundStyle(symbolStyle)
             }
-            Text(presentation.title)
-                .font(.callout)
-                .lineLimit(1)
-                .truncationMode(.tail)
+            // Sized by its semibold (selected) form either way, so selecting a tab never shifts the tab bar.
+            title(.semibold)
+                .hidden()
+                .overlay(alignment: .leading) { title(isSelected ? .semibold : .regular) }
             if let badge = presentation.badge {
                 PanelTabBadgeView(badge: badge)
             }
@@ -303,7 +328,7 @@ struct TabItem: View {
 /// Sizes its one child to the child's ideal width, at most `limit` (#355). A `.frame(maxWidth:)` would only clamp its own
 /// frame under the tab bar's scroll view (no width proposed), leaving the title overflowing untruncated; this proposes
 /// the capped width, so the title's `Text` truncates.
-private struct CappedWidth: Layout {
+struct CappedWidth: Layout {
     let limit: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -319,23 +344,5 @@ private struct CappedWidth: Layout {
     private func capped(_ proposal: ProposedViewSize, _ child: LayoutSubview) -> ProposedViewSize {
         let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width
         return ProposedViewSize(width: min(ideal, proposal.width ?? ideal, limit), height: proposal.height)
-    }
-}
-
-extension View {
-    /// A region's top bar, above its surface (never a `.safeAreaBar`, #1485), in the toolbar's frosted material.
-    func tabBarChrome() -> some View {
-        // `background { }` stops at the toolbar: the workspace frosts that in one layer across the regions, fading out
-        // over the tab bars' top edge (two frosts meeting hard drew a line there; stacked, the toolbar went opaque).
-        background { FrostedBar() }
-            .overlay(alignment: .bottom) { Divider() }
-    }
-}
-
-/// Frosted content background, as Xcode's and Safari's toolbars: the blur alone tints the content grey; the regions'
-/// own background over it keeps the bar the content's colour with the content faint behind it.
-struct FrostedBar: View {
-    var body: some View {
-        Rectangle().fill(.background.opacity(0.7)).background(.ultraThinMaterial)
     }
 }

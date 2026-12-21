@@ -1,4 +1,5 @@
 import PercolatorClient
+import PercolatorProtocol
 import PercolatorUI
 import SwiftUI
 
@@ -14,14 +15,26 @@ struct DetailView: View {
             hostState: HostStateModel(host.connection), keepsBrowserPage: scene.holdsShownBrowserPage(in: session),
             project: scene.selectedProjectID, projectFound: project != nil
         )
+        if let session, detail == .session {
+            // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
+            // shows, so an upsert that changes none of that skips it (#634).
+            SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects), scene: scene, host: host)
+        } else {
+            // Every other detail is one card on the window chrome too (#1501), like the workspace's regions.
+            other(detail: detail, project: project)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .regionCard()
+                .regionGutters()
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        }
+    }
+
+    @ViewBuilder
+    private func other(detail: SceneModel.Detail, project: Project?) -> some View {
         if detail == .hostUnavailable {
             HostStateView(connection: host.connection)
         } else if let project, detail == .project {
             ProjectPage(project: project, scene: scene, host: host)
-        } else if let session, detail == .session {
-            // Follows the whole session (this body re-runs on every upsert of it); the workspace gets only what it
-            // shows, so an upsert that changes none of that skips it (#634).
-            SessionWorkspaceView(facts: WorkspaceFacts(session: session, projects: host.store.projects), scene: scene, host: host)
         } else if detail == .notFound {
             ContentUnavailableView(
                 "Session Not Found", systemImage: "questionmark.folder",

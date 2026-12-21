@@ -17,8 +17,6 @@ struct SessionWorkspaceView: View {
     @GestureState private var draggingSide = false
     /// Live region frames for the tab drag (#265); only drag callbacks and `TabDropOverlay` read them.
     @State private var frames = TabDropFrames()
-    /// How far the toolbar's frost fades out over the tab bars' top edge: inside their padding above the tabs.
-    private static let toolbarFrostFade = 4.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.bodyProbe) private var bodyProbe
     @Environment(\.openTabPalette) private var openTabPalette
@@ -40,12 +38,16 @@ struct SessionWorkspaceView: View {
             HStack(spacing: 0) {
                 GeometryReader { proxy in
                     VStack(spacing: 0) {
-                        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
-                        TabBar(
-                            facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
-                        )
-                        .tabBarChrome()
-                        SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
+                        // A card (#1501); the tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll
+                        // view lost clicks).
+                        VStack(spacing: 0) {
+                            TabBar(
+                                facts: facts, region: .main, selected: selection.main, scene: scene, host: host, frames: frames
+                            )
+                            .tabBarChrome()
+                            SurfaceBody(surface: selection.main, sessionID: facts.sessionID, scene: scene, host: host)
+                        }
+                        .regionCard()
                         if !layout.bottomCollapsed {
                             // One view, so divider and panel slide up and down together (#186).
                             VStack(spacing: 0) {
@@ -87,6 +89,9 @@ struct SessionWorkspaceView: View {
             .animation(Motion.toggle(reduceMotion: reduceMotion), value: layout.bottomCollapsed)
             .environment(\.panesResizing, draggingSide)
         }
+        // The gutters around the cards (#1501), the window chrome showing through: outside the row, so every frame, drag
+        // and drop zone above is measured on the cards' area alone.
+        .regionGutters()
         // The view is reused across sessions: showing another session's layout (panels shown or collapsed, sizes) is
         // instant; only toggling them within a session animates.
         .transaction(value: facts.sessionID) { transaction in
@@ -95,25 +100,6 @@ struct SessionWorkspaceView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             TrustBanner(projectID: facts.projectID, sessionID: facts.sessionID, scene: scene, host: host)
-        }
-        // One frosted layer behind the whole toolbar (#886), over every region's tab bar: one layer blurs across the
-        // regions' edges, where a layer per region stopped hard at the divider (a seam when the regions' content
-        // differs). Its bottom fades out over the tab bars' top edge, whose own frost starts there: two frosts meeting
-        // hard drew a line.
-        .overlay(alignment: .top) {
-            // Fade-high at the content's top, grown into the top safe area: the toolbar plus the fade.
-            FrostedBar()
-                .mask {
-                    VStack(spacing: 0) {
-                        Rectangle()
-                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Self.toolbarFrostFade)
-                    }
-                }
-                .ignoresSafeArea(.container, edges: .top)
-                .frame(height: Self.toolbarFrostFade, alignment: .top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
         }
         .onChange(of: facts.sessionID) { // the view is reused across sessions: a drag is per session
             dragFraction = nil
@@ -133,11 +119,19 @@ struct SessionWorkspaceView: View {
         .accessibilityIdentifier("workspace")
         .modifier(TypingWindowTitle(facts: facts, titles: host.titleReveals))
         .navigationSubtitle(facts.subtitle)
-        // The workspace's frost covers the toolbar (#886): the toolbar's own background would draw its separator above
-        // the main tab bar whenever no scroll view runs under it (an agent's empty state).
+        // The toolbar sits on the window chrome (#1501): its own background would draw a separator above the cards.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // The slim toolbar row (#1501): title and subtitle on one line, drawn by the item below; the window keeps them
+        // (`navigationTitle`/`navigationSubtitle`: Window menu, accessibility) without drawing them stacked.
+        .toolbar(removing: .title)
         // Not `toolbar(id:)`: a customizable toolbar crashes AppKit on macOS 27 when a session is selected (#173).
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                ToolbarTitle(facts: facts, titles: host.titleReveals)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            // The controls stay at the trailing edge, the title at the leading one.
+            ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {
                 // Everything openable, panels too, with where it goes (#1428).
                 Button("Add", systemImage: "plus") { openTabPalette?() }
@@ -217,21 +211,23 @@ struct SessionWorkspaceView: View {
         return TabDropFrames.panelHeight(fraction: Self.localFraction(drag: dragFraction, daemon: daemon) ?? daemon, total: total)
     }
 
-    /// A thin drag handle between the main surface and the bottom region. The size follows the drag locally and is
+    /// The drag handle between the main card and the bottom region's. The size follows the drag locally and is
     /// sent to the daemon once, when the drag ends.
     private func divider(height: CGFloat) -> some View {
-        Divider()
+        // The gutter between the cards (#1501), its drag area a little taller.
+        Color.clear
+            .frame(height: RegionCard.gutter)
             .overlay {
                 Rectangle()
                     .fill(.clear)
-                    .frame(height: 8)
+                    .frame(height: RegionCard.handle)
                     .contentShape(Rectangle())
                     .pointerStyle(.rowResize)
                     .gesture(
                         DragGesture(coordinateSpace: .named("workspace"))
-                            .onChanged { value in dragFraction = fraction(forDragY: value.location.y, height: height) }
+                            .onChanged { value in dragFraction = fraction(forDragY: cardTop(value.location.y), height: height) }
                             .onEnded { value in
-                                let fraction = fraction(forDragY: value.location.y, height: height)
+                                let fraction = fraction(forDragY: cardTop(value.location.y), height: height)
                                 dragFraction = fraction
                                 guard let session = current else { return }
                                 Task { [id = session.id] in
@@ -258,11 +254,12 @@ struct SessionWorkspaceView: View {
     /// The drag snaps onto the default share near it (with an alignment haptic on the way in); a double-click animates
     /// back to it (#820).
     private func sideDivider(width: CGFloat, daemon: Double) -> some View {
-        Divider()
+        Color.clear
+            .frame(width: RegionCard.gutter)
             .overlay {
                 Rectangle()
                     .fill(.clear)
-                    .frame(width: 8)
+                    .frame(width: RegionCard.handle)
                     .contentShape(Rectangle())
                     .pointerStyle(.columnResize)
                     .highPriorityGesture(TapGesture(count: 2).onEnded {
@@ -283,8 +280,12 @@ struct SessionWorkspaceView: View {
     }
 
     private func sideFraction(forDragX x: CGFloat, total: CGFloat) -> Double {
-        SideRegionWidth.snapped(SideRegionWidth.fraction(forDragX: x, total: total), total: total)
+        let edge = RegionCard.cardEdge(forHandleAt: x)
+        return SideRegionWidth.snapped(SideRegionWidth.fraction(forDragX: edge, total: total), total: total)
     }
+
+    /// The bottom card's top for a pointer holding its gutter (#1501).
+    private func cardTop(_ y: CGFloat) -> CGFloat { RegionCard.cardEdge(forHandleAt: y) }
 
     /// Follows the drag; moving onto or off the snap point animates the jump, landing on it taps the trackpad.
     private func dragSide(to fraction: Double, shown: Double) {
@@ -316,6 +317,41 @@ struct SessionWorkspaceView: View {
         guard height > 0 else { return SessionLayout.defaultBottomFraction }
         let range = SessionLayout.fractionRange
         return min(max(Double((height - offset) / height), range.lowerBound), range.upperBound)
+    }
+}
+
+/// The toolbar's title (#1501): the session's name, typing in as the window title does, then its subtitle, one line.
+private struct ToolbarTitle: View {
+    let facts: WorkspaceFacts
+    let titles: TitleRevealCenter
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.textMotion) private var textMotion
+
+    var body: some View {
+        let animated = Motion.animatesText(reduceMotion: reduceMotion, textMotion: textMotion)
+        // Title over subtitle, as the window's own title draws them.
+        VStack(alignment: .leading, spacing: 0) {
+            Text(titles.title(for: facts.sessionID, name: facts.title, animated: animated))
+                .font(.headline)
+            if !facts.subtitle.isEmpty {
+                Text(facts.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1)
+        // Truncates before the region toggles would go into the overflow (they are tab drop targets too).
+        .modifier(CappedTitle())
+        .padding(.horizontal, Spacing.xs)
+        // The window's own title already says it (accessibility reads that).
+        .accessibilityHidden(true)
+    }
+}
+
+/// The toolbar title's widest: a session's long name and branch truncate rather than push the toggles out.
+private struct CappedTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        CappedWidth(limit: 420) { content }
     }
 }
 

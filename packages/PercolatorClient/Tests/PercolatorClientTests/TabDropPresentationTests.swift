@@ -45,10 +45,10 @@ import PercolatorProtocol
     @Test func tintShowsTheResultingRegionInset() {
         let geometry = Self.geo(bottomVisible: false, sideVisible: false)
         let tint = TabDropPresentation.tint(for: .area(.side), in: geometry)
-        #expect(tint == TabDropTint(region: .side, rect: Self.resultSide.insetBy(dx: 4, dy: 4), label: "Move to Side (opens)"))
+        #expect(tint == TabDropTint(region: .side, rect: Self.resultSide, label: "Move to Side (opens)"))
         let toggle = TabDropPresentation.tint(for: .toggle(.bottom), in: geometry)
-        #expect(toggle?.rect == Self.resultBottom.insetBy(dx: 4, dy: 4))
-        #expect(TabDropPresentation.tint(for: .body(.main), in: geometry)?.rect == geometry.main.insetBy(dx: 4, dy: 4))
+        #expect(toggle?.rect == Self.resultBottom)
+        #expect(TabDropPresentation.tint(for: .body(.main), in: geometry)?.rect == geometry.main)
     }
 
     @Test func tintHidesOverStripsAndWithoutTarget() {
@@ -61,7 +61,7 @@ import PercolatorProtocol
     @Test func anAreaTintsTheWouldBeRegion() {
         let geometry = Self.geo(bottomVisible: false, sideVisible: true)
         let tint = TabDropPresentation.tint(for: .area(.bottom), in: geometry)
-        #expect(tint == TabDropTint(region: .bottom, rect: Self.resultBottom.insetBy(dx: 4, dy: 4), label: "Move to Bottom (opens)"))
+        #expect(tint == TabDropTint(region: .bottom, rect: Self.resultBottom, label: "Move to Bottom (opens)"))
     }
 
     // MARK: Insertion slot

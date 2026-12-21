@@ -13,13 +13,13 @@ struct SideRegion: View {
     let frames: TabDropFrames
 
     var body: some View {
-        // The tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
+        // A card (#1501); the tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
             TabBar(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
                 .tabBarChrome()
             sideBody
         }
-        .background(.background)
+        .regionCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("side-region")
     }

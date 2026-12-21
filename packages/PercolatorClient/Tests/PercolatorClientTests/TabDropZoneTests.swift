@@ -57,6 +57,19 @@ import PercolatorProtocol
         #expect(TabDropZone.target(at: CGPoint(x: 699, y: 400), in: g) == .body(.main))
     }
 
+    /// The cards stand apart (#1501): a drop on the gutter beside the side card still lands, at every height.
+    @Test func theGutterBesideTheSideTakesDropsForIt() {
+        let g = TabDropGeometry(
+            main: CGRect(x: 0, y: 40, width: 694, height: 520), bottom: CGRect(x: 0, y: 566, width: 694, height: 234),
+            side: Self.resultSide, resultBottom: Self.resultBottom, resultSide: Self.resultSide, stripHeight: 30,
+            bottomToggle: nil, sideToggle: nil, container: Self.container)
+        for y in [50.0, 300, 700] {
+            #expect(TabDropZone.target(at: CGPoint(x: 694, y: y), in: g) == .body(.side))
+            #expect(TabDropZone.target(at: CGPoint(x: 699.5, y: y), in: g) == .body(.side))
+        }
+        #expect(TabDropZone.target(at: CGPoint(x: 693, y: 300), in: g) == .body(.main))
+    }
+
     @Test func stripHeightIsClampedToShortRegion() {
         // Bottom is 20pt tall (< stripHeight 30) and overlapped by main: points below it are not its tab bar.
         let g = TabDropGeometry(

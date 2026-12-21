@@ -29,9 +29,6 @@ public struct TabInsertionSlot: Equatable, Sendable {
 
 /// What the tab drag overlay draws (#265), pure: the app's views only place it. All rects in `TabDropGeometry`'s space.
 public enum TabDropPresentation {
-    /// The tint's inset from the resulting region's edges.
-    public static let tintInset: CGFloat = 4
-
     /// "Move to Main/Bottom/Side", with " (opens)" when the region is collapsed now (a toggle target always is).
     public static func label(for target: TabDropTarget, in g: TabDropGeometry) -> String {
         let name = switch target.region {
@@ -42,12 +39,12 @@ public enum TabDropPresentation {
         return "Move to \(name)" + (opens(target, in: g) ? " (opens)" : "")
     }
 
-    /// The tint for `target`: its resulting region inset; none over a tab bar (its insertion line shows instead) or with
+    /// The tint for `target`: exactly its resulting region (#1501: regions are cards, the tint covers one); none over a tab bar (its insertion line shows instead) or with
     /// no target.
     public static func tint(for target: TabDropTarget?, in g: TabDropGeometry) -> TabDropTint? {
         guard let target else { return nil }
         if case .tabBar = target { return nil }
-        let rect = TabDropZone.resultRect(for: target.region, in: g).insetBy(dx: tintInset, dy: tintInset)
+        let rect = TabDropZone.resultRect(for: target.region, in: g)
         return TabDropTint(region: target.region, rect: rect, label: label(for: target, in: g))
     }
 

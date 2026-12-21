@@ -68,6 +68,9 @@ import SwiftUI
     var onTurnFoldToggle: (() -> Void)?
     /// True while that update runs: the view plays its change (`TranscriptFoldSlide`).
     var isTogglingFold = false
+    /// Ends the slide under way should its animation never complete (`runFoldSlide`), and its clock (tests).
+    var foldSlideEnd: Task<Void, Never>?
+    var foldSlideClock: any Clock<Duration> = ContinuousClock()
     /// How long main waits at most for an opening fold's rows to lay out.
     var foldBudget = Duration.milliseconds(80)
     /// The rows before folding (nil: the host doesn't fold): rows a closed fold hides keep their state and can be revealed.
@@ -178,6 +181,7 @@ import SwiftUI
         endScrollAnimation()
         stopFollow()
         clearHighlight()
+        endFoldSlide()
         rowState.onChange = nil
     }
 
@@ -276,7 +280,7 @@ import SwiftUI
     func retarget() {
         keepInMemory()
         agentEpoch += 1
-        viewport?.endFoldSlide()
+        endFoldSlide()
         pendingHeightChanges.removeAll()
         expansions.removeAll()
         layouts.drawn.removeAll()
@@ -418,19 +422,8 @@ import SwiftUI
         isAdjusting = false
         observeGeometry()
         if let slide {
-            viewport.runFoldSlide(top: viewport.top(ofItem: slide.item), growth: rowsEnd - slide.end,
-                                  duration: Motion.toggleDuration(reduceMotion: reduceMotion))
+            runFoldSlide(from: slide)
         }
-    }
-
-    /// A turn fold's change (#1508) is about to be made: the first item it moves and where the rows end, for the view to
-    /// play it. Nil: not one, or under Reduce Motion.
-    private func beginFoldSlide(_ diff: TranscriptItemDiff) -> (item: Int, end: Double)? {
-        guard isTogglingFold, !diff.isFullReplace, let viewport else { return nil }
-        viewport.endFoldSlide()
-        guard !reduceMotion, let item = [diff.inserted.first, diff.removed.first].compactMap({ $0 }).min() else { return nil }
-        viewport.beginFoldSlide(top: viewport.top(ofItem: item))
-        return (item, rowsEnd)
     }
 
     /// Where the items end, the bottom padding (#913) aside: never the document's height (a table stretches to its view).

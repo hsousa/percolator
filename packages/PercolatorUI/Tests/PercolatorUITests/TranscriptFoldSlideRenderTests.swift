@@ -24,6 +24,7 @@ import Testing
         let probe = await Probe(model)
         let coordinator = try #require(probe.coordinator)
         coordinator.reduceMotionOverride = false
+        coordinator.core.foldBudget = .seconds(10)  // a loaded machine misses the app's, and rows land mid-slide (#1520)
         await probe.scroll(to: 0)
         await probe.settle { !coordinator.hasPendingLandings }
         return (probe, coordinator)

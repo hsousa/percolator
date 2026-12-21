@@ -373,6 +373,61 @@ import Testing
     }
 }
 
+/// #1520: with the display off a slide's animation never completes; the core's clock ends it, so its rows show again.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TurnFoldSlideEndTests {
+    typealias H = TranscriptHostCoreTests
+    typealias F = TurnFoldingTests
+
+    private func opened() async -> (TranscriptHostCore, H.FakeViewport, ManualClock) {
+        let (core, viewport) = H.pinnedAtBottom()
+        let clock = ManualClock()
+        core.foldSlideClock = clock
+        let rows = TranscriptRows([F.prompt("u"), F.tool("a"), F.reply("r")])
+        let refold = { [unowned core] in _ = H.update(core, Array(core.foldTurns(rows, isTurnActive: false))) }
+        core.onTurnFoldToggle = refold
+        refold()
+        viewport.drain()
+        core.rowState.toggle("turn-fold-u", default: false)
+        await clock.waitForSleepers(1)
+        return (core, viewport, clock)
+    }
+
+    @Test func aSlideWhoseAnimationNeverCompletesEnds() async {
+        let (core, viewport, clock) = await opened()
+        clock.advance(by: .seconds(Motion.toggleDuration))
+        #expect(await staysFalse(for: .milliseconds(100)) { !viewport.foldSlidePlays }, "cut before its animation could end it")
+        clock.advance(by: TranscriptHostCore.foldSlideGrace)
+        #expect(await waitFor { !viewport.foldSlidePlays })
+        core.close()
+    }
+
+    @Test func anEarlierSlidesTimerNeverEndsALaterOne() async {
+        let (core, viewport, clock) = await opened()
+        clock.advance(by: .seconds(Motion.toggleDuration))
+        let first = core.foldSlideEnd
+        core.rowState.toggle("turn-fold-u", default: false)
+        #expect(viewport.foldSlides.count == 2)
+        await first?.value
+        await clock.waitForSleepers(1)
+        clock.advance(by: TranscriptHostCore.foldSlideGrace)
+        #expect(await staysFalse(for: .milliseconds(100)) { !viewport.foldSlidePlays })
+        clock.advance(by: .seconds(Motion.toggleDuration))
+        #expect(await waitFor { !viewport.foldSlidePlays })
+        core.close()
+    }
+
+    /// Another agent, or the host going away: the slide ends at once and nothing waits.
+    @Test(arguments: [true, false]) func leavingEndsItAndItsTimer(retargets: Bool) async {
+        let (core, viewport, _) = await opened()
+        let timer = core.foldSlideEnd
+        #expect(timer != nil)
+        if retargets { core.retarget() } else { core.close() }
+        #expect(!viewport.foldSlidePlays)
+        #expect(timer?.isCancelled == true && core.foldSlideEnd == nil)
+        core.close()
+    }
+}
+
 /// #1508: what a fold's change plays: never past the view's bottom, closing the reverse of opening.
 @Suite(.timeLimit(.minutes(1))) struct TranscriptFoldSlideTests {
     @Test func theEdgeStopsAtTheViewsBottom() throws {

@@ -398,7 +398,7 @@ extension TranscriptHostCore {
             // A row a closed turn fold hides (#1508): open the fold; the update it makes reveals the row.
             if let fold = foldHiding(reveal.rowID), !rowState.isExpanded(fold, default: false) {
                 rowState.setExpanded(fold, true)
-                viewport.endFoldSlide()  // the view goes to the row: nothing to play where it was
+                endFoldSlide()  // the view goes to the row: nothing to play where it was
             }
             return
         }

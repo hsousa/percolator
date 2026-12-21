@@ -62,8 +62,13 @@ import Testing
         /// What a turn fold's change asked to play (#1508).
         var foldSlides: [(top: Double, growth: Double, duration: Double)] = []
         func beginFoldSlide(top: Double) {}
-        func runFoldSlide(top: Double, growth: Double, duration: Double) { foldSlides.append((top, growth, duration)) }
-        func endFoldSlide() {}
+        /// The slide under way: its animation never completes here, as with the display off (#1520).
+        var foldSlidePlays = false
+        func runFoldSlide(top: Double, growth: Double, duration: Double) {
+            foldSlides.append((top, growth, duration))
+            foldSlidePlays = true
+        }
+        func endFoldSlide() { foldSlidePlays = false }
         func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
             heightNotes.append(items)
             events.append("heights")

@@ -46,14 +46,16 @@ import PercolatorProtocol
         #expect(Slug.make(input) == expected)
     }
 
-    @Test func hostIdentityIsCreatedOnceAndPersisted() throws {
+    /// A Debug and a Release daemon on one Mac get different ids; an id already stored is kept by both.
+    @Test(arguments: [(false, "hugos-mac-studio"), (true, "hugos-mac-studio-dev")])
+    func hostIdentityIsCreatedOnceAndPersisted(debug: Bool, expected: String) throws {
         let temp = try TempDir()
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url)
         try paths.createDirectories()
-        let first = try HostIdentity.loadOrCreate(paths: paths, hostName: "Hugos-Mac-Studio.local")
-        #expect(first == HostID(rawValue: "hugos-mac-studio"))
-        let second = try HostIdentity.loadOrCreate(paths: paths, hostName: "Renamed.local")
+        let first = try HostIdentity.loadOrCreate(paths: paths, hostName: "Hugos-Mac-Studio.local", debug: debug)
+        #expect(first == HostID(rawValue: expected))
+        let second = try HostIdentity.loadOrCreate(paths: paths, hostName: "Renamed.local", debug: !debug)
         #expect(second == first)
     }
 }

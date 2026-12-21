@@ -92,8 +92,10 @@ import PercolatorProtocol
 
     public static let projectStepID = "new-session-choose-project"
 
-    /// The project step: the host's projects, each opening New Session on it (`open` builds the page then).
-    public static func projectStep(_ projects: [Project], open: @escaping @MainActor @Sendable (ProjectID) -> PalettePage?) -> PalettePage {
+    /// The project step: `host`'s projects, each opening New Session on it (`open` builds the page then).
+    public static func projectStep(
+        _ projects: [Project], on host: HostRef, open: @escaping @MainActor @Sendable (ProjectID) -> PalettePage?
+    ) -> PalettePage {
         let items = projects.map { project in
             PaletteItem(
                 id: "\(projectStepID)-\(project.id)", title: project.name, subtitle: project.path, symbol: "folder",
@@ -101,7 +103,7 @@ import PercolatorProtocol
                 actions: [PaletteAction(id: "choose", title: String(localized: "Choose", bundle: #bundle), effect: .pushPage {
                     open(project.id)
                 })],
-                projectMark: PaletteProjectMark(project))
+                projectMark: PaletteProjectMark(project, host: host))
         }
         return PalettePage(id: projectStepID, title: String(localized: "New Session", bundle: #bundle), content: .list(items))
     }

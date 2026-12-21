@@ -94,8 +94,8 @@ public struct PaletteFooter: Sendable {
     public static let maxRecentRows = 5
 
     public private(set) var context: PaletteContext
-    /// The icon cache of the host a project lives on (image icons on project rows); set by the app that opens the palette.
-    @ObservationIgnored public var projectIcons: @MainActor @Sendable (ProjectID) -> ProjectIconCache? = { _ in nil }
+    /// A host's icon cache (image icons on project rows); set by the app that opens the palette.
+    @ObservationIgnored public var projectIcons: @MainActor @Sendable (HostRef) -> ProjectIconCache? = { _ in nil }
     /// The text of the root, scope or pushed list (not the action list's: `fieldText`).
     public var query = "" { didSet { if query != oldValue { refresh(resettingSelection: true) } } }
     public private(set) var scope: PaletteScope? {

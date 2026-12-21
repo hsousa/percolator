@@ -6,10 +6,13 @@ import SwiftUI
 /// folder. Built from `Project`; drawn by `PaletteProjectMarkView`.
 public struct PaletteProjectMark: Equatable, Sendable {
     public let project: ProjectID
+    /// The connection the project was read from: its `HostID` isn't unique across hosts, so the image is asked by this.
+    public let host: HostRef
     public let icon: ProjectIcon
     public let tint: String?
 
-    public init(_ project: Project) {
+    public init(_ project: Project, host: HostRef) {
+        self.host = host
         self.project = project.id
         icon = ProjectIcon(resolved: project.settings?.effectiveIcon)
         tint = ProjectTint.shown(project.settings)
@@ -17,9 +20,9 @@ public struct PaletteProjectMark: Equatable, Sendable {
 }
 
 extension EnvironmentValues {
-    /// The icon cache of the host a project lives on, for an image icon's bytes; nil = none known (the tile falls back to
+    /// A host's icon cache, for an image icon's bytes; nil = none known (the tile falls back to
     /// the default glyph). Set by each app's palette host.
-    @Entry public var paletteProjectIcons: @MainActor @Sendable (ProjectID) -> ProjectIconCache? = { _ in nil }
+    @Entry public var paletteProjectIcons: @MainActor @Sendable (HostRef) -> ProjectIconCache? = { _ in nil }
 }
 
 /// The project's tile at palette-row size. Decorative: the row's title names the project.
@@ -39,7 +42,7 @@ public struct PaletteProjectMarkView: View {
         geometry.tileCornerRadius = size * 0.25
         geometry.tileSymbolSize = size * 0.55
         var image: ProjectTileImage?
-        if case .image(let token) = mark.icon, let data = icons(mark.project)?.image(for: mark.project, token: token) {
+        if case .image(let token) = mark.icon, let data = icons(mark.host)?.image(for: mark.project, token: token) {
             image = ProjectTileImage(project: mark.project, data: data)
         }
         return ProjectTile(icon: mark.icon, tint: mark.tint, image: image)

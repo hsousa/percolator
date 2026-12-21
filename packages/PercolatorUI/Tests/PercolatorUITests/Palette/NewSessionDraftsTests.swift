@@ -154,7 +154,7 @@ import Testing
 
     @Test func theProjectStepListsTheProjectsAndOpensNewSessionOnThePick() throws {
         var opened: [ProjectID] = []
-        let page = NewSessionDrafts.projectStep([app, site]) { project in
+        let page = NewSessionDrafts.projectStep([app, site], on: .local) { project in
             opened.append(project)
             return PalettePage(id: "new-session", title: "New Session", content: .list([]))
         }

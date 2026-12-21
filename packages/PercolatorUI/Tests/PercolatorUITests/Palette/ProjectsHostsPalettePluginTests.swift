@@ -29,6 +29,13 @@ import Testing
         #expect(projectItems(in: F.context(scope: .all)).count == 3)
     }
 
+    /// Two hosts may report the same `HostID` (and so equal project ids): each mark names the connection it came from.
+    @Test func marksCarryTheirHostWhenHostIDsCollide() {
+        source.projects[.local] = [F.project("p", name: "App")]
+        source.projects[F.studio] = [F.project("p", name: "App")]
+        #expect(projectItems(in: F.context(scope: .all)).map(\.projectMark?.host) == [.local, F.studio])
+    }
+
     /// #916: one Add Project row for the host in scope (never per project), pushing the browser step; with All hosts it
     /// is the window's host.
     @Test func offersAddProjectOnTheWindowsHost() throws {

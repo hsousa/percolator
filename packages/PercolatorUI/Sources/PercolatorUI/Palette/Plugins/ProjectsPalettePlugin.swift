@@ -42,7 +42,7 @@ import PercolatorProtocol
         PaletteItem(
             id: Self.itemID(project.id, on: host), title: project.name, subtitle: Self.shortPath(project.path), symbol: "folder",
             section: Self.section.id, keywords: ["project"], host: host, actions: actions(for: project, host: host),
-            projectMark: PaletteProjectMark(project))
+            projectMark: PaletteProjectMark(project, host: host))
     }
 
     private func actions(for project: Project, host: HostRef) -> [PaletteAction] {

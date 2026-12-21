@@ -68,7 +68,10 @@ public struct NewSessionView: View {
 
     private var header: some View {
         HStack(spacing: Spacing.s) {
-            step(draft.project?.name ?? String(localized: "Project", bundle: #bundle), symbol: "folder", mark: draft.project.map(PaletteProjectMark.init), id: "palette-new-session-project") {
+            step(
+                draft.project?.name ?? String(localized: "Project", bundle: #bundle), symbol: "folder",
+                mark: draft.project.map { PaletteProjectMark($0, host: draft.host) }, id: "palette-new-session-project"
+            ) {
                 model.pushPage(draft.projectPage)
             }
             Text(verbatim: "·").foregroundStyle(.secondary)

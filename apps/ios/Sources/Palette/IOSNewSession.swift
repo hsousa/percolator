@@ -15,7 +15,7 @@ import PercolatorUI
         }
         guard !store.projects.isEmpty else { return nil }
         let drafts = shell.newSessionDrafts
-        return NewSessionDrafts.projectStep(store.projects) { project in
+        return NewSessionDrafts.projectStep(store.projects, on: host) { project in
             drafts.draft(on: host, source: store, project: project).map { wire($0, shell: shell) }
         }
     }

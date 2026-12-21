@@ -21,7 +21,7 @@ public extension NewSessionDraft {
                 actions: [PaletteAction(id: "choose", title: String(localized: "Choose", bundle: #bundle), effect: .apply { [weak self] in
                     self?.setProject(project.id)
                 })],
-                isChecked: project.id == projectID, projectMark: PaletteProjectMark(project))
+                isChecked: project.id == projectID, projectMark: PaletteProjectMark(project, host: host))
         }
         return PalettePage(id: "new-session-projects", title: String(localized: "Project", bundle: #bundle), content: .list(items))
     }

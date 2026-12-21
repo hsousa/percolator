@@ -121,7 +121,7 @@ final class MediaInbox: Sendable {
 
     var messages: [SimulatorLaneMessage] { state.withLock { $0.lane } }
     var frames: [(seq: UInt32, keyframe: Bool, payload: Data)] {
-        messages.compactMap { if case let .frame(seq, key, _, payload, _, _) = $0 { (seq, key, payload) } else { nil } }
+        messages.compactMap { if case let .frame(seq, key, _, payload, _, _, _) = $0 { (seq, key, payload) } else { nil } }
     }
     var configs: [SimulatorLaneMessage] { messages.filter { if case .config = $0 { true } else { false } } }
     var ended: [BrowserMediaEnded] { state.withLock { $0.ended } }
@@ -485,7 +485,7 @@ final class MediaInbox: Sendable {
             #expect(rig.host.waiting(.open) == 1, "one connect for both")
             rig.host.release(.open)
             let sent = await rig.sent()
-            let tabs = sent.compactMap { if case let .encode(tab, _, _, _, _) = $0 { tab } else { nil } }
+            let tabs = sent.compactMap { if case let .encode(tab, _, _, _, _, _) = $0 { tab } else { nil } }
             #expect(sent.count == 2 && Set(tabs) == ["t1", "t2"])
         }
     }

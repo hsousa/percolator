@@ -57,7 +57,7 @@ import Testing
         #expect(rig.session.phase == .attaching)
         let opened = try #require(await stream(rig))
         #expect(rig.topics.calls == [.follow(Self.key.session)])
-        #expect(rig.source.attaches == [BrowserMediaAttachParams(tabID: Self.key.tab, maxPixels: 1280 * 720, maxFps: 60, codecs: [.h264])])
+        #expect(rig.source.attaches == [BrowserMediaAttachParams(tabID: Self.key.tab, maxPixels: 1280 * 720, maxFps: 60, codecs: [.h264], stills: true)])
         #expect(opened.lane.streamID == rig.source.streamID)
         #expect(await opened.sent.all.first == .start(version: SimulatorLaneMessage.laneVersion, epoch: 1, maxLongSide: 0, codecPrefs: [.h264]))
         #expect(rig.session.phase == .streaming)

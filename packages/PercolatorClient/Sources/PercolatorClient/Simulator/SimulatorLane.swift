@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PercolatorProtocol
 import Synchronization
@@ -10,6 +11,31 @@ public protocol SimulatorFrameSink: Sendable {
     func configure(_ config: SimulatorLaneConfig) async
     /// `false` = the frame could not be decoded.
     func decode(_ frame: SimulatorEncodedFrame) async -> Bool
+    /// A browser page's lossless picture (#1521), decoded off the frames' path: may run while `configure` or `decode` does.
+    /// nil = not a usable picture.
+    func prepareStill(_ still: BrowserStill) async -> CGImage?
+    /// A prepared still over the video / the video alone again; never while `configure` or `decode` runs.
+    func showStill(_ image: CGImage) async
+    func hideStill() async
+}
+
+extension SimulatorFrameSink {
+    public func prepareStill(_: BrowserStill) async -> CGImage? { nil }
+    public func showStill(_: CGImage) async {}
+    public func hideStill() async {}
+}
+
+/// A settled page as a PNG (#1521).
+public struct BrowserStill: Equatable, Sendable {
+    public var width: Int
+    public var height: Int
+    public var png: Data
+
+    public init(width: Int, height: Int, png: Data) {
+        self.width = width
+        self.height = height
+        self.png = png
+    }
 }
 
 public struct SimulatorLaneConfig: Equatable, Sendable {
@@ -175,13 +201,13 @@ public actor SimulatorLane {
             awaitingKeyframe = true
             keyframeRequested = false
             setState(.streaming)
-        case let .frame(seq, keyframe, ptsUs, payload, _, _):
+        case let .frame(seq, keyframe, ptsUs, payload, _, _, _):
             await receiveFrame(SimulatorEncodedFrame(seq: seq, keyframe: keyframe, ptsUs: ptsUs, payload: payload))
         case let .stop(reason):
             guard acceptsTraffic else { return }
             configured = false
             setState(.stopped(reason))
-        case .start, .ack, .keyframeRequest:
+        case .start, .ack, .keyframeRequest, .still, .stillAck:
             break
         }
     }

@@ -33,6 +33,18 @@ import Testing
         }
     }
 
+    /// v219 (#1521): omitted by older clients and when nil; anything but a Bool reads as nil, never fails the attach.
+    @Test func attachCarriesStills() throws {
+        let plain = BrowserMediaAttachParams(tabID: tab, maxPixels: 4096, maxFps: 30, codecs: [.h264])
+        #expect(try json(plain) == #"{"codecs":[2],"maxFps":30,"maxPixels":4096,"tabID":"mac:t1"}"#)
+        var asking = plain
+        asking.stills = true
+        #expect(try json(asking) == #"{"codecs":[2],"maxFps":30,"maxPixels":4096,"stills":true,"tabID":"mac:t1"}"#)
+        #expect(try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(json(asking).utf8)) == asking)
+        let odd = #"{"codecs":[2],"maxFps":30,"maxPixels":4096,"stills":"yes","tabID":"mac:t1"}"#
+        #expect(try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(odd.utf8)) == plain)
+    }
+
     @Test func unknownNumericCodecsDroppedNonNumericRejected() throws {
         let raw = #"{"tabID":"mac:t1","maxPixels":4096,"maxFps":30,"codecs":[9,2,"x"]}"#
         #expect(throws: (any Error).self) { try PercolatorJSON.decoder().decode(BrowserMediaAttachParams.self, from: Data(raw.utf8)) }

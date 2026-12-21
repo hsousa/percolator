@@ -36,7 +36,7 @@ extension WireSurfaceTests {
             "BrowserInputParams": keys(BrowserInputParams(tabID: Self.browserTab, args: ["a": "b"], remote: remote, surface: .inspector)),
             "BrowserViewerAttachParams": keys(BrowserViewerAttachParams(tabID: Self.browserTab, attached: true, surface: .inspector)),
             "BrowserMediaAttachParams": keys(BrowserMediaAttachParams(tabID: Self.browserTab, maxPixels: 4096, maxFps: 30, codecs: [.h264],
-                                                                      surface: .inspector)),
+                                                                      surface: .inspector, stills: true)),
             "BrowserViewerEvent.cursor": keys(event(.cursor(1))),
             "BrowserViewerEvent.caret": keys(event(.caret(caret))),
             "BrowserViewerEvent.keyUnhandled": keys(event(.keyUnhandled(BrowserHostKeyUnhandled(code: 1, chars: "a", mods: 8)))),

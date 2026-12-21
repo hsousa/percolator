@@ -83,6 +83,7 @@ actor BrowserMedia {
         /// The inspector's epoch (inspector sessions): only its own close ends it.
         let inspectorEpoch: Int?
         var sender: BrowserMediaSender
+        var still = BrowserStillSender()
         /// The current host encoder; nil before `start`, while no media connection runs, and while parked.
         var sid: String?
         var send: LaneSend?
@@ -181,6 +182,10 @@ actor BrowserMedia {
 
     func sid(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> String? {
         sessions[Key(connection: connection, tab: tab, surface: surface)]?.sid
+    }
+
+    func stillPending(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> Bool {
+        sessions[Key(connection: connection, tab: tab, surface: surface)]?.still.isSending ?? false
     }
 
     func outboxBytes(connection: UUID, tab: BrowserTabID, surface: BrowserSurface = .page) -> Int {
@@ -288,13 +293,18 @@ actor BrowserMedia {
             guard epoch == session.epoch, session.started else { return }
             let actions = sessions[key]?.sender.ack(seq: seq, now: laneClock.elapsed()) ?? []
             perform(actions, key)
+            deliver(key)
+        case let .stillAck(epoch, content, index):
+            guard epoch == session.epoch, session.started else { return }
+            sessions[key]?.still.ack(content: content, index: index, now: laneClock.elapsed())
+            deliver(key)
         case .keyframeRequest:
             guard session.started else { return }
             let actions = sessions[key]?.sender.keyframeRequested(now: laneClock.elapsed()) ?? []
             perform(actions, key)
         case .stop:
             end(key, .detached, notify: false)
-        case .config, .frame:
+        case .config, .frame, .still:
             return
         }
     }
@@ -495,11 +505,12 @@ actor BrowserMedia {
         session.sid = sid
         session.parked = false
         session.outbox = []
+        session.still.cancel()
         session.configKey = nil
         sessions[key] = session
         sids[sid] = key
         enqueue(.send(.encode(tab: session.hostTab, sid: sid, bitrate: session.sender.bitrate, fps: session.params.maxFps,
-                              maxPixels: session.params.maxPixels)))
+                              maxPixels: session.params.maxPixels, stills: session.params.stills == true)))
     }
 
     private func restartStarted() async {
@@ -552,6 +563,14 @@ actor BrowserMedia {
         }
         guard session.started, !session.parked, session.send != nil else { return }
         let now = laneClock.elapsed()
+        if record.isStill {
+            guard session.params.stills == true else { return }
+            session.still.offer(record, bitrate: session.sender.bitrate)
+            sessions[key] = session
+            deliver(key)
+            return
+        }
+        session.still.videoCame(content: record.content)
         // A slow viewer (the host may encode a few frames past a `hold`): the queue holds at most the hold budget plus one
         // frame; past that frames go and a keyframe is due.
         if session.queuedBytes > holdBytes(session) {
@@ -560,7 +579,8 @@ actor BrowserMedia {
             perform(actions, key)
             return
         }
-        let (outgoing, actions) = session.sender.admit(record, generation: session.sender.generation, now: now)
+        let (outgoing, actions) = session.sender.admit(record, generation: session.sender.generation, now: now,
+                                                          linkShared: session.still.isOnLink(now: now))
         if let outgoing { session.outbox.append(outgoing) }
         sessions[key] = session
         perform(actions, key)
@@ -591,6 +611,7 @@ actor BrowserMedia {
             }
             session.parked = true
             session.outbox = []
+            session.still.cancel()
             sessions[key] = session
             // The page came back while `isLive` ran, or before this record (its `ctx` after the `tab.crashed`): that
             // `pageReady` saw no parked session.
@@ -635,15 +656,30 @@ actor BrowserMedia {
                 session.configKey = config
             }
             frames.append(SimulatorLaneMessage.frame(seq: next.seq, keyframe: record.isKeyframe, ptsUs: record.ptsUs, payload: payload,
-                                                     refresh: record.isRefresh, region: record.crop).frame(streamID: session.streamID))
-            session.inFlight = true
-            sessions[key] = session
-            let token = session.token, timeout = stallTimeout, clock = laneClock
-            Task {
-                let outcome = await LaneDelivery.send(frames, via: send, within: timeout, clock: clock)
-                self.delivered(key, token: token, outcome)
-            }
+                                                     refresh: record.isRefresh, region: record.crop,
+                                                     content: session.params.stills == true ? record.content : nil)
+                .frame(streamID: session.streamID))
+            sendInFlight(frames, key, session, via: send)
             return
+        }
+        deliverStill(key)
+    }
+
+    /// A piece of the still, only when nothing of the video waits or is held back.
+    private func deliverStill(_ key: Key) {
+        guard var session = sessions[key], !session.inFlight, session.outbox.isEmpty, !session.sender.held, let send = session.send,
+              let piece = session.still.next(epoch: session.epoch, now: laneClock.elapsed()) else { return }
+        sessions[key] = session
+        sendInFlight([SimulatorLaneMessage.still(piece).frame(streamID: session.streamID)], key, session, via: send)
+    }
+
+    private func sendInFlight(_ frames: [Frame], _ key: Key, _ session: Session, via send: @escaping LaneSend) {
+        sessions[key] = session
+        sessions[key]?.inFlight = true
+        let token = session.token, timeout = stallTimeout, clock = laneClock
+        Task {
+            let outcome = await LaneDelivery.send(frames, via: send, within: timeout, clock: clock)
+            self.delivered(key, token: token, outcome)
         }
     }
 
@@ -700,6 +736,7 @@ actor BrowserMedia {
             // An abandon dropped every unacked frame: queued ones are deltas of that gap (useless until the recovery
             // frame the sender now waits for), so they go too.
             if unacked > 0, session.sender.unackedCount == 0, !actions.isEmpty { session.outbox = [] }
+            session.still.dropIfSlow(now: now)
             if rate { actions += session.sender.rateTick(now: now) }
             sessions[key] = session
             perform(actions, key)

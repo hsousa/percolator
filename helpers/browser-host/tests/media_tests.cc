@@ -1,5 +1,6 @@
 // Tests for media_channel.h (#317): record codec (golden bytes, bounds, garbage/truncation/oversize), control-line
 // parsing (exact key sets, ranges, hostile tokens), per-sid backlog (2 MiB lost-until-keyframe, 64 MiB connection cap).
+#include <algorithm>
 #include <cstring>
 #include <random>
 #include <string>
@@ -143,7 +144,68 @@ static void TestRecordLimitsAccepted() {
         !IsValidSid(std::string(33, 'a')));
 }
 
+// Content id and stills (#1521).
+static void TestStillRecords() {
+  MediaRecord r, back;
+  std::string_view payload;
+  r.sid = "m1";
+  r.flags = kMediaKeyframe | kMediaCrop | kMediaContent;
+  r.crop[3] = 7;
+  r.content = 0xdeadbeef;
+  auto bytes = EncodeMediaRecord(r, "x");
+  CHECK(bytes && DecodeMediaRecord(*bytes, &back, &payload) && back.content == 0xdeadbeef && back.crop[3] == 7 && payload == "x");
+  for (size_t n = 0; bytes && n < bytes->size(); n++) CHECK_CTX(!DecodeMediaRecord(bytes->substr(0, n), &back, &payload), std::to_string(n).c_str());
+  r.flags = 0;
+  bytes = EncodeMediaRecord(r, "x");
+  CHECK(bytes && DecodeMediaRecord(*bytes, &back, &payload) && back.content == 0);  // not written without the flag
+  // Only a still may pass the frame limit, up to its own.
+  std::string big(kMaxMediaPayload + 1, 'p'), over(kMaxStillPayload + 1, 'p');
+  CHECK(!EncodeMediaRecord(r, big));
+  r.flags = kMediaStill | kMediaContent;
+  bytes = EncodeMediaRecord(r, big);
+  CHECK(bytes && DecodeMediaRecord(*bytes, &back, &payload) && payload.size() == big.size() && !EncodeMediaRecord(r, over));
+}
+
+static void TestPngSize() {
+  std::string png("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x08\x98\0\0\x07\x08", 24);
+  auto size = PngSize(png);
+  CHECK(size && size->first == 2200 && size->second == 1800);
+  for (size_t n = 0; n < png.size(); n++) CHECK_CTX(!PngSize(png.substr(0, n)), std::to_string(n).c_str());
+  std::string zero = png, wide = png, jpeg = png;
+  zero[18] = zero[19] = '\0';
+  wide[17] = '\x01';  // 67736
+  jpeg[1] = 'J';
+  CHECK(!PngSize(zero) && !PngSize(wide) && !PngSize(jpeg));
+}
+
+static void TestSettleRules() {
+  CHECK(SettleBitrate(300e3) == 1.2e6 && SettleBitrate(4e6) == 16e6 && SettleBitrate(16e6) == 50e6);
+  CHECK(SettleBitrate(80e6) == 80e6);  // never lowers it
+  StillPacer p;
+  CHECK(p.delay() == StillPacer::kStillDelay);
+  p.Changed(1);  // no still out: nothing learnt
+  CHECK(p.delay() == StillPacer::kStillDelay);
+  // Outdated at once, over and over: the wait doubles up to the cap.
+  double want = StillPacer::kStillDelay;
+  for (int i = 0; i < 8; i++) {
+    p.Captured(10 + i);
+    p.Changed(10.5 + i);
+    want = std::min(want * 2, StillPacer::kMaxStillDelay);
+    CHECK(p.delay() == want);
+    p.Changed(10.6 + i);  // counted once per still
+    CHECK(p.delay() == want);
+  }
+  p.Captured(30);
+  p.Changed(31);  // lasted
+  CHECK(p.delay() == StillPacer::kStillDelay);
+}
+
 static void TestControlParsing() {
+  auto st = [](const char* v) {
+    return ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "60"}, {"maxPixels", "2073600"}, {"stills", v}}));
+  };
+  CHECK(st("true") && st("true")->stills && st("false") && !st("false")->stills && !st("") && !st("1"));
+  CHECK(!ParseMediaControl(Req("rate", {{"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "30"}, {"stills", "true"}})));
   auto e = ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "60"}, {"maxPixels", "2073600"}}));
   CHECK(e && e->kind == MediaControl::Kind::Encode && e->tab == "t1" && e->max_pixels == 2073600);
   CHECK(!ParseMediaControl(Req("encode", {{"tab", "t1"}, {"sid", "m1"}, {"bitrate", "4000000"}, {"fps", "61"}, {"maxPixels", "2073600"}})));
@@ -245,6 +307,25 @@ static void TestBacklog() {
   MediaBacklog big;
   for (int i = 0; i < 40; i++) big.Offer("s" + std::to_string(i), kMediaLostAt, true);
   CHECK(big.OverConnectionLimit());
+}
+
+static void TestStillBacklog() {
+  using V = MediaBacklog::Verdict;
+  MediaBacklog b;
+  CHECK(b.OfferStill("a", 5 << 20) == V::Queue && b.Total() == 5 << 20 && b.Queued("a") == 0);
+  CHECK(b.Offer("a", kMediaLostAt, false) == V::Queue);  // video's own limit is untouched
+  CHECK(b.OfferStill("a", 1) == V::Drop && !b.IsLost("a"));  // one waiting at a time
+  b.StillSent("a", 5 << 20);
+  CHECK(b.Total() == kMediaLostAt && b.OfferStill("a", 7) == V::Queue);
+  CHECK(b.Offer("a", 1, false) == V::Lost);
+  b.StillSent("a", 7);
+  CHECK(b.OfferStill("a", 7) == V::Drop && b.IsLost("a"));  // behind: never readmits
+  CHECK(b.OfferStill("z", 9) == V::Queue);
+  b.Forget("z");
+  b.Forget("a");
+  CHECK(b.Total() == 0);
+  b.StillSent("a", 7);
+  CHECK(b.Total() == 0);
 }
 
 static void TestBacklogEdges() {
@@ -433,5 +514,9 @@ int main() {
   TestControlEdges();
   TestBacklog();
   TestBacklogEdges();
+  TestStillBacklog();
+  TestStillRecords();
+  TestPngSize();
+  TestSettleRules();
   return pbh_test::TestExit("media");
 }

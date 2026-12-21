@@ -41,6 +41,38 @@ import Testing
         }
     }
 
+    /// v219 (#1521): exact bytes both ways; a short or empty piece, or one past its count, is no message.
+    @Test func stillAndContentGoldens() {
+        let chunk = LaneStillChunk(epoch: 2, content: 0x0102_0304, index: 1, count: 3, width: 640, height: 480, bytes: Data([9, 8]))
+        let still: [UInt8] = [7, 0, 0, 0, 2, 1, 2, 3, 4, 0, 1, 0, 3, 2, 0x80, 1, 0xE0, 9, 8]
+        #expect(SimulatorLaneMessage.still(chunk).frame(streamID: Self.sid) == frame(body: still))
+        #expect(decode(frame(body: still)) == .still(chunk))
+        for length in 1 ..< 18 { #expect(decode(frame(body: Array(still.prefix(length)))) == nil, "\(length) bytes") }
+        var bad = still
+        bad[10] = 3  // index == count
+        #expect(decode(frame(body: bad)) == nil)
+        bad = still
+        bad.replaceSubrange(13 ... 14, with: [0, 0])  // no width
+        #expect(decode(frame(body: bad)) == nil)
+
+        let ack: [UInt8] = [8, 0, 0, 0, 2, 1, 2, 3, 4, 0, 1]
+        #expect(SimulatorLaneMessage.stillAck(epoch: 2, content: 0x0102_0304, index: 1).frame(streamID: Self.sid) == frame(body: ack))
+        #expect(decode(frame(body: ack)) == .stillAck(epoch: 2, content: 0x0102_0304, index: 1))
+        #expect(decode(frame(body: ack + [0])) == nil)
+        #expect(decode(frame(body: Array(ack.dropLast()))) == nil)
+
+        let shown: [UInt8] = [3, 0, 0, 0, 5, 0x11, 0, 0, 0, 0, 0, 0, 0, 7, 1, 2, 3, 4, 0xAB]
+        let message = SimulatorLaneMessage.frame(seq: 5, keyframe: true, ptsUs: 7, payload: Data([0xAB]), content: 0x0102_0304)
+        #expect(message.frame(streamID: Self.sid) == frame(body: shown))
+        #expect(decode(frame(body: shown)) == message)
+        #expect(decode(frame(body: Array(shown.prefix(17)))) == nil)
+        // Without a content id the bytes are the older ones.
+        #expect(SimulatorLaneMessage.frame(seq: 5, keyframe: true, ptsUs: 7, payload: Data([0xAB])).frame(streamID: Self.sid)
+            == frame(body: [3, 0, 0, 0, 5, 1, 0, 0, 0, 0, 0, 0, 0, 7, 0xAB]))
+        roundTrip(.frame(seq: 1, keyframe: false, ptsUs: 1, payload: Data([1]), refresh: true, region: LaneRegion(x: 1, y: 2, w: 3, h: 4),
+                         content: .max))
+    }
+
     @Test func ackGolden() {
         let frame = SimulatorLaneMessage.ack(epoch: 1, seq: 1, receiptUs: 2).frame(streamID: Self.sid)
         let expected: [UInt8] = [0x40, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0x04, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2]
@@ -138,8 +170,8 @@ import Testing
     }
 
     @Test func unknownFrameFlagBitsAreIgnoredAndRegionBoundsChecked() {
-        // bit2 (hevc, reserved) and bits 4-7 ignored; payload starts right after pts.
-        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0xF4, 0, 0, 0, 0, 0, 0, 0, 2, 7]))
+        // bit2 (hevc, reserved) and bits 5-7 ignored; payload starts right after pts.
+        #expect(decode(frame(body: [3, 0, 0, 0, 1, 0xE4, 0, 0, 0, 0, 0, 0, 0, 2, 7]))
             == .frame(seq: 1, keyframe: false, ptsUs: 2, payload: Data([7])))
         // bit3 set with fewer than 8 bytes left: garbage, nil.
         #expect(decode(frame(body: [3, 0, 0, 0, 1, 0x08, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0])) == nil)

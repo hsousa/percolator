@@ -11,16 +11,20 @@ public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
     public var codecs: [SimulatorCodec]
     /// v83 (#416): nil = the page; an unknown value fails decoding.
     public var surface: BrowserSurface?
+    /// v219 (#1521): the viewer takes lossless stills of a settled page (lane `still`, content ids on frames). nil = no.
+    public var stills: Bool?
 
-    public init(tabID: BrowserTabID, maxPixels: Int, maxFps: Int, codecs: [SimulatorCodec], surface: BrowserSurface? = nil) {
+    public init(tabID: BrowserTabID, maxPixels: Int, maxFps: Int, codecs: [SimulatorCodec], surface: BrowserSurface? = nil,
+                stills: Bool? = nil) {
         self.tabID = tabID
         self.maxPixels = maxPixels
         self.maxFps = maxFps
         self.codecs = codecs
         self.surface = surface
+        self.stills = stills
     }
 
-    private enum CodingKeys: String, CodingKey { case tabID, maxPixels, maxFps, codecs, surface }
+    private enum CodingKeys: String, CodingKey { case tabID, maxPixels, maxFps, codecs, surface, stills }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -29,6 +33,7 @@ public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
         maxFps = try c.decode(Int.self, forKey: .maxFps)
         codecs = try c.decode([UInt8].self, forKey: .codecs).compactMap(SimulatorCodec.init(rawValue:))
         surface = try c.decodeIfPresent(BrowserSurface.self, forKey: .surface)
+        stills = try? c.decodeIfPresent(Bool.self, forKey: .stills)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -38,6 +43,7 @@ public struct BrowserMediaAttachParams: Codable, Hashable, Sendable {
         try c.encode(maxFps, forKey: .maxFps)
         try c.encode(codecs.map(\.rawValue), forKey: .codecs)
         try c.encodeIfPresent(surface, forKey: .surface)
+        try c.encodeIfPresent(stills, forKey: .stills)
     }
 }
 

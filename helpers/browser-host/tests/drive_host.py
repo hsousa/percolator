@@ -18,7 +18,7 @@
 # forms refused), editing keys + commands (tab rk, PBH_REMOTE_KEYS=1 alone), 1 MiB selection cap, no page yet / destroyed / unknown tab. Media (#317): second connection handshake, per-viewer
 # keyframes within each budget, keyframe asks paced, retired sid / unknown tab / destroyed tab / renderer crash ended
 # records, queued encode, still page (tests/page/still.html: keyframe, again after stop + restart, second viewer), media
-# connection closed while frames flow (cast stops, reconnect works). PBH_MEDIA_STRESS=N: only the media rounds, N times. PBH_DISMISS_LOOP=N: after the native helpers are defined, only N rounds of the dismiss block (fresh origin dN.localhost each).
+# connection closed while frames flow (cast stops, reconnect works), still picture (#1521). PBH_MEDIA_STRESS=N: only the media rounds, N times. PBH_DISMISS_LOOP=N: after the native helpers are defined, only N rounds of the dismiss block (fresh origin dN.localhost each).
 # Native UI (#344, host run with --native-timeout 3, page tests/page/native.html): select hook engaged (stats
 # select_hook), parked window (off all displays, invisible, sharing none, AX-hidden when pbhtool is trusted, ctx +
 # screencast flow), no viewer = policy for menu/select/file/permission with no event, date/time/colour pickers never
@@ -330,7 +330,9 @@ class Media:
                 sl = body[0]; sid = body[1:1 + sl].decode(); o = 1 + sl
                 flags = body[o]; w = int.from_bytes(body[o + 9:o + 11], "big"); h = int.from_bytes(body[o + 11:o + 13], "big")
                 ltr = int.from_bytes(body[o + 13:o + 21], "big"); o += 21 + (8 if flags & 8 else 0)
-                self.recs.append({"sid": sid, "flags": flags, "w": w, "h": h, "ltr": ltr, "payload": body[o:], "at": time.time()})
+                content = None
+                if flags & 0x10: content = int.from_bytes(body[o:o + 4], "big"); o += 4
+                self.recs.append({"sid": sid, "flags": flags, "content": content, "w": w, "h": h, "ltr": ltr, "payload": body[o:], "at": time.time()})
             self.buf = b
     def ctl(self, op, **args):
         self.mc.sendall((json.dumps({"id": 0, "op": op, "args": {k: str(v) for k, v in args.items()}}) + "\n").encode())
@@ -641,6 +643,7 @@ def media_round(x, op_secs):
     r4e = m.recv(lambda r: r["sid"] == v4 and r["flags"] == 0x80)
     check(r4e and r4e["payload"] == b"tabClosed", "media session of a destroyed tab ended tabClosed %s" % ((r4e and r4e["payload"]),))
     media_still(m, x)
+    media_picture(m, x)
     # The media connection goes while v2's frames flow (t1 animates): every session ends, the cast stops, and a new
     # connection (the daemon reconnecting) works.
     m.recs.clear()
@@ -664,6 +667,31 @@ def media_round(x, op_secs):
     time.sleep(0.5)
     st = req("stats")["result"]
     check(st.get("media") == "0" and st.get("media_sessions") == "0", "media connection closed: no session left %s" % {k: st.get(k) for k in ("media", "media_sessions")})
+
+def media_picture(m, x):
+    # #1521: a viewer that asks for stills gets one PNG of the settled page at the page's own pixels, of the content its
+    # newest frame shows, and no more while the page stays (the capture itself makes Chromium cast an identical frame).
+    # One that doesn't ask gets no still and no content id.
+    mp = "mp" + x
+    mk = mark()
+    req("tab.create", id=mp, url=ORIGIN + "/still.html", w=400, h=300)
+    check(wait_event(ev("loading", mp, loading="false"), mk, timeout=15) is not None, "still picture: page loaded")
+    a, b = "pa" + x, "pb" + x
+    m.ctl("encode", tab=mp, sid=a, bitrate=4000000, fps=30, maxPixels=400 * 300 * 4, stills="true")
+    m.ctl("encode", tab=mp, sid=b, bitrate=4000000, fps=30, maxPixels=400 * 300 * 4)
+    s = m.recv(lambda r: r["sid"] == a and r["flags"] & 0x20, timeout=10, diag="still picture")
+    png = s["payload"] if s else b""
+    size = (int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big"))
+    check(s and png[:8] == b"\x89PNG\r\n\x1a\n" and size == (s["w"], s["h"]) and size[0] >= 400 and size[0] * 3 == size[1] * 4,
+          "still picture: a PNG of the page at its own pixels %s, %d bytes" % (size, len(png)))
+    m.recv(lambda r: False, timeout=3)
+    video = [r for r in m.recs if r["sid"] == a and not r["flags"] & 0x20]
+    check(video and s and video[-1]["content"] == s["content"], "still picture: of the newest frame's content")
+    check(not [r for r in m.recs if r["sid"] == a and r["flags"] & 0x20], "still picture: one only while the page stays")
+    plain = [r for r in m.recs if r["sid"] == b]
+    check(plain and not [r for r in plain if r["flags"] & 0x30], "still picture: none, and no content ids, unasked")
+    m.ctl("stop", sid=a); m.ctl("stop", sid=b)
+    req("tab.destroy", mp)
 
 def media_still(m, x):
     # A still page (tests/page/still.html, nothing animates): Chromium casts on change only. The first session gets a

@@ -6,7 +6,7 @@ struct BrowserMediaSender: Sendable {
     struct Limits: Sendable, Equatable {
         var startBitrate = 4_000_000
         var minBitrate = 300_000
-        var maxBitrate = 16_000_000
+        var maxBitrate = 50_000_000
         /// Unacked bytes above `bitrate x holdWindow` hold the host encoder.
         var holdWindow: Duration = .milliseconds(100)
         /// Oldest unacked frame older than this (strictly): drop it and every later one.
@@ -40,6 +40,10 @@ struct BrowserMediaSender: Sendable {
         let bytes: Int
         let sentAt: Duration
         let keyframe: Bool
+        /// The same picture again, encoded over the bitrate by the host (a settled page's pass, #1521).
+        let repeats: Bool
+        /// Its latency tells the video's rate: nothing else was on the link ahead of it.
+        let measures: Bool
     }
 
     private struct Sample: Sendable {
@@ -70,6 +74,7 @@ struct BrowserMediaSender: Sendable {
     private var samples: [Sample] = []
     private var lastTick: Duration?
     private var lastSentBitrate: Int
+    private var lastContent: UInt32?
 
     init(limits: Limits = Limits()) {
         self.limits = limits
@@ -83,8 +88,9 @@ struct BrowserMediaSender: Sendable {
 
     mutating func setNextSequenceForTesting(_ n: UInt64) { nextN = n }
 
-    /// A host record of `generation`: sent (with its seq) or dropped, plus actions for the host.
-    mutating func admit(_ record: HostMediaRecord, generation gen: Int, now: Duration) -> (send: Outgoing?, actions: [Action]) {
+    /// A host record of `generation`: sent (with its seq) or dropped, plus actions for the host. `linkShared`: pieces of a still
+    /// are on the way ahead of it.
+    mutating func admit(_ record: HostMediaRecord, generation gen: Int, now: Duration, linkShared: Bool = false) -> (send: Outgoing?, actions: [Action]) {
         guard gen == generation else { return (nil, []) }
         switch need {
         case .keyframe where !record.isKeyframe: return (nil, [])
@@ -99,7 +105,10 @@ struct BrowserMediaSender: Sendable {
             keyframeAcked = false
         }
         if record.ltr != 0 { ltrs.append(Token(n: n, token: record.ltr)) }
-        unacked.append(Pending(n: n, bytes: record.payload.count, sentAt: now, keyframe: record.isKeyframe))
+        let repeats = record.content != nil && record.content == lastContent
+        lastContent = record.content
+        let measures = !repeats && !linkShared && !unacked.contains(where: \.repeats)
+        unacked.append(Pending(n: n, bytes: record.payload.count, sentAt: now, keyframe: record.isKeyframe, repeats: repeats, measures: measures))
         let actions = holdAction().map { [$0] } ?? []
         return (Outgoing(seq: UInt32(truncatingIfNeeded: n), record: record), actions)
     }
@@ -110,7 +119,7 @@ struct BrowserMediaSender: Sendable {
         let done = unacked.remove(at: index)
         if done.keyframe { keyframeAcked = true }
         // A receipt before the send (clock skew, reordering) counts as zero latency, never a negative floor.
-        samples.append(Sample(at: now, latency: max(.zero, now - done.sentAt), bytes: done.bytes))
+        if done.measures { samples.append(Sample(at: now, latency: max(.zero, now - done.sentAt), bytes: done.bytes)) }
         samples.removeAll { now - $0.at > limits.minLatencyWindow }
         var actions: [Action] = []
         // Tokens of frames before the first unacked one: that frame and every earlier one reached the viewer.
@@ -204,6 +213,7 @@ struct BrowserMediaSender: Sendable {
         unacked.removeAll()
         ltrs.removeAll()
         keyframeAcked = false
+        lastContent = nil
         lastRequest = nil
     }
 

@@ -28,6 +28,7 @@ typedef struct {
   uint64_t encodedMicros;  // when it came out of the encoder (host clock)
   int width, height;
   uint64_t ltr;  // the frame's LTR token + 1 (0: not an LTR frame)
+  uint32_t content;  // as given with the frame
 } PBHFrameInfo;
 
 typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
@@ -40,7 +41,9 @@ typedef void (^PBHEncoderOutput)(NSData *avcc, PBHFrameInfo info);
 // (not a rate-control drop) makes the next one a keyframe.
 // Output is called on the main queue.
 - (instancetype)initWithBitrate:(int)bitsPerSecond fps:(int)fps maxPixels:(int)maxPixels output:(PBHEncoderOutput)output;
-- (void)encodePixelBuffer:(CVPixelBufferRef)buffer;
+- (void)encodePixelBuffer:(CVPixelBufferRef)buffer;  // content 0
+// `content` = which picture this is (#1521): comes out in PBHFrameInfo.content.
+- (void)encodePixelBuffer:(CVPixelBufferRef)buffer content:(uint32_t)content;
 - (void)requestKeyframe;
 - (void)requestRefresh;
 // Tokens (as in PBHFrameInfo.ltr = token + 1) of LTR frames the viewer has. Only tokens this session issued since its

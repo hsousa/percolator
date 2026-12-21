@@ -7,6 +7,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
+#import <VideoToolbox/VideoToolbox.h>
 
 #include <functional>
 #include <string>
@@ -14,6 +15,7 @@
 
 #import "../src/media_session.h"
 #import "../src/screencast.h"
+#include "../src/media_channel.h"
 #include "test_main.h"
 
 extern "C" void PBHLogNS(NSString *fmt, ...) {
@@ -27,12 +29,14 @@ extern "C" void PBHLogNS(NSString *fmt, ...) {
 @interface FakeChannel : NSObject <PBHCastChannel>
 @property(nonatomic) NSMutableArray<NSString *> *methods;
 @property(nonatomic) NSMutableArray<NSDictionary *> *params;
+@property(nonatomic) NSMutableArray<void (^)(BOOL, NSData *)> *waiting;  // calls with a `then`, unanswered
 @end
 @implementation FakeChannel
 - (instancetype)init {
   if ((self = [super init])) {
     _methods = [NSMutableArray array];
     _params = [NSMutableArray array];
+    _waiting = [NSMutableArray array];
   }
   return self;
 }
@@ -40,6 +44,20 @@ extern "C" void PBHLogNS(NSString *fmt, ...) {
   [_methods addObject:method];
   [_params addObject:params ? params : @{}];
   return (int)_methods.count;
+}
+- (int)send:(NSString *)method
+       params:(NSDictionary *)params
+    sessionId:(NSString *)sessionId
+         then:(void (^)(BOOL, NSData *))then {
+  (void)sessionId;
+  [_waiting addObject:[then copy]];
+  return [self send:method params:params];
+}
+- (void)answer:(BOOL)ok json:(NSString *)json {
+  void (^then)(BOOL, NSData *) = _waiting.firstObject;
+  if (!then) return;
+  [_waiting removeObjectAtIndex:0];
+  then(ok, [json dataUsingEncoding:NSUTF8StringEncoding]);
 }
 - (int)count:(NSString *)method {
   int n = 0;
@@ -76,9 +94,10 @@ CVPixelBufferRef MakeBuffer(int w, int h, uint8_t shade) {
   return pb;
 }
 
-// A Page.screencastFrame params object: a w x h JPEG of one shade, sessionId last (as Chromium writes it).
+// A Page.screencastFrame params object: a w x h JPEG of one shade without a colour profile, sessionId last (as Chromium
+// writes it).
 NSData *ScreencastFrame(int w, int h, uint8_t shade, int sessionId) {
-  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
   CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipFirst);
   CGContextSetRGBFillColor(ctx, shade / 255.0, 0.5, 1 - shade / 255.0, 1);
   CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
@@ -91,6 +110,17 @@ NSData *ScreencastFrame(int w, int h, uint8_t shade, int sessionId) {
   CGImageRelease(img);
   CGContextRelease(ctx);
   CGColorSpaceRelease(cs);
+  // ImageIO always writes a profile: its APP2 segment goes.
+  const uint8_t *b = (const uint8_t *)jpeg.bytes;
+  for (NSUInteger at = 2; at + 4 < jpeg.length && b[at] == 0xff && b[at + 1] != 0xda;) {
+    NSUInteger n = 2 + ((NSUInteger)b[at + 2] << 8 | b[at + 3]);
+    if (b[at + 1] == 0xe2) {
+      [jpeg replaceBytesInRange:NSMakeRange(at, n) withBytes:NULL length:0];
+      b = (const uint8_t *)jpeg.bytes;
+    } else {
+      at += n;
+    }
+  }
   NSString *json = [NSString stringWithFormat:@"{\"data\":\"%@\",\"metadata\":{\"timestamp\":0},\"sessionId\":%d}",
                                               [jpeg base64EncodedStringWithOptions:0], sessionId];
   return [json dataUsingEncoding:NSUTF8StringEncoding];
@@ -101,6 +131,7 @@ struct Out {
   bool key = false;
   int w = 0, h = 0;
   uint64_t ltr = 0;
+  uint32_t content = 0;
 };
 
 struct Collector {
@@ -109,7 +140,7 @@ struct Collector {
     Collector *me = this;
     return ^(NSString *sid, NSData *avcc, PBHFrameInfo info) {
       (void)avcc;
-      me->frames.push_back({sid.UTF8String, (bool)info.keyframe, info.width, info.height, info.ltr});
+      me->frames.push_back({sid.UTF8String, (bool)info.keyframe, info.width, info.height, info.ltr, info.content});
     };
   }
   size_t CountFor(const std::string &sid) const {
@@ -277,6 +308,7 @@ void TestFanOut() {
   @autoreleasepool {
     FakeChannel *ch = [FakeChannel new];
     PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+    cast.settleDelay = 60;  // counts single encodes
     cast.restartDelay = 0.05;
     Collector c;
     NSSize page = NSMakeSize(640, 400);
@@ -386,6 +418,7 @@ void TestResizeRestart() {
 void TestOpRunBesideSessions() {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  cast.settleDelay = 60;  // counts single encodes
   cast.restartDelay = 0.05;
   int opFrames = 0;
   int *opp = &opFrames;
@@ -452,6 +485,7 @@ void TestOpRunBesideSessions() {
 void TestLatestPaced() {
   FakeChannel *ch = [FakeChannel new];
   PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  cast.settleDelay = 60;  // counts single encodes
   Collector c;
   [cast addSession:Session(c, @"p", 320 * 200) pagePixels:NSMakeSize(320, 200)];
   [cast frame:ScreencastFrame(320, 200, 50, 1)];
@@ -477,6 +511,241 @@ void TestLatestPaced() {
   CHECK(c.CountFor("p") <= n1 + 1 && !cast.casting);
 }
 
+NSString *PngJson(int w, int h) {
+  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate(NULL, (size_t)w, (size_t)h, 8, 0, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipFirst);
+  CGImageRef img = CGBitmapContextCreateImage(ctx);
+  NSMutableData *png = [NSMutableData data];
+  CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, CFSTR("public.png"), 1, NULL);
+  CGImageDestinationAddImage(dst, img, NULL);
+  CGImageDestinationFinalize(dst);
+  CFRelease(dst);
+  CGImageRelease(img);
+  CGContextRelease(ctx);
+  CGColorSpaceRelease(cs);
+  return [NSString stringWithFormat:@"{\"data\":\"%@\"}", [png base64EncodedStringWithOptions:0]];
+}
+
+struct Shot {
+  std::string sid;
+  int w, h;
+  uint32_t content;
+};
+
+// A settled page (#1521): the last frame encoded kSettlePasses more times at the raised bitrate, all the same content;
+// the same picture cast again is no change; a new picture takes the viewer's own bitrate back and starts over.
+void TestSettledPasses() {
+  FakeChannel *ch = [FakeChannel new];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  Collector c;
+  [cast addSession:Session(c, @"s", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  PBHMediaSession *s = [cast sessionNamed:@"s"];
+  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  Spin(3, [&] { return s.lastContent == 1; });
+  CHECK(s.lastContent == 1 && s.passesLeft == pbh::kSettlePasses && !s.settling);
+  Spin(3, [&] { return s.passesLeft == 0; });
+  CHECK(s.passesLeft == 0 && s.settling && s.bitrate == 2000000);
+  Spin(0.2);
+  CHECK(c.frames.size() >= 2 && c.LastFor("s")->content == 1);  // rate control may drop some passes
+  // Chromium casting the same picture again (a screenshot does that): acked, not a change.
+  CFTimeInterval at = s.lastEncodeAt;
+  [cast frame:ScreencastFrame(640, 400, 40, 2)];
+  Spin(0.3);
+  CHECK([ch count:@"Page.screencastFrameAck"] == 2 && s.lastContent == 1 && s.lastEncodeAt == at && s.passesLeft == 0);
+  // A new picture.
+  [cast frame:ScreencastFrame(640, 400, 200, 3)];
+  Spin(3, [&] { return s.lastContent == 2; });
+  CHECK(s.lastContent == 2 && !s.settling && s.passesLeft == pbh::kSettlePasses);
+  // Held during a pass: the pass is skipped and the passes stop; release resumes the ones left, never all of them.
+  Spin(3, [&] { return s.passesLeft == pbh::kSettlePasses - 2; });
+  s.held = YES;
+  Spin(0.2);
+  int left = s.passesLeft;
+  CHECK(left > 0 && left < pbh::kSettlePasses && s.dirty);
+  s.held = NO;
+  CHECK([cast encodeLatestFor:@"s"] && s.passesLeft == left);
+  Spin(3, [&] { return s.passesLeft == 0; });
+  CHECK(s.passesLeft == 0);
+  // A keyframe on the settled page goes at the viewer's bitrate and starts the passes over.
+  [s requestKeyframe];
+  Spin(0.05);
+  CHECK([cast encodeLatestFor:@"s"]);
+  Spin(3, [&] { return !s.recoveryAsked; });
+  CHECK(!s.settling && s.passesLeft == pbh::kSettlePasses && s.lastContent == 2);
+  [cast stopAll];
+  Spin(0.3);  // the scheduled pass finds no cast
+}
+
+// Two viewers, one held through the other's passes: its own wait for it.
+void TestPassesWaitForAHeldViewer() {
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Collector c;
+  [cast addSession:Session(c, @"fast", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  [cast addSession:Session(c, @"slow", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  PBHMediaSession *fast = [cast sessionNamed:@"fast"], *slow = [cast sessionNamed:@"slow"];
+  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  Spin(3, [&] { return slow.lastContent == 1; });
+  slow.held = YES;
+  Spin(3, [&] { return fast.passesLeft == 0; });
+  CHECK(fast.passesLeft == 0 && slow.passesLeft == pbh::kSettlePasses && slow.dirty);
+  slow.held = NO;
+  CHECK([cast encodeLatestFor:@"slow"]);
+  Spin(3, [&] { return slow.passesLeft == 0; });
+  CHECK(slow.passesLeft == 0);
+  [cast stopAll];
+}
+
+// A caret blinking every 0.4 s: after a few blinks it costs one frame each, no passes; a page that then rests gets them.
+void TestPassesBackOff() {
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:[FakeChannel new]];
+  Collector c;
+  [cast addSession:Session(c, @"s", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  PBHMediaSession *s = [cast sessionNamed:@"s"];
+  int left = 0;
+  for (int blink = 0; blink < 6; blink++) {
+    [cast frame:ScreencastFrame(640, 400, blink % 2 ? 40 : 200, blink + 1)];
+    Spin(0.4);
+    left = s.passesLeft;
+  }
+  CHECK(s.lastContent == 6 && left == pbh::kSettlePasses);
+  Spin(4, [&] { return s.passesLeft == 0; });
+  CHECK(s.passesLeft == 0);
+  [cast stopAll];
+}
+
+void TestStills() {
+  FakeChannel *ch = [FakeChannel new];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  std::vector<Shot> shots, *sp = &shots;
+  cast.onStill = ^(NSString *sid, NSData *png, int w, int h, uint32_t content) {
+    CHECK(png.length > 24);
+    sp->push_back({sid.UTF8String, w, h, content});
+  };
+  NSString *const kShot = @"Page.captureScreenshot";
+  Collector c;
+  // No viewer takes stills: none taken.
+  [cast addSession:Session(c, @"old", 640 * 400) pagePixels:NSMakeSize(640, 400)];
+  [cast frame:ScreencastFrame(640, 400, 40, 1)];
+  Spin(0.5);
+  CHECK([ch count:kShot] == 0);
+  // One joins the settled page: taken at once, for it alone, at the page's own size.
+  PBHMediaSession *a = Session(c, @"a", 320 * 200);
+  a.stills = YES;
+  [cast addSession:a pagePixels:NSZeroSize];
+  Spin(2, [&] { return [ch count:kShot] == 1; });
+  CHECK([ch count:kShot] == 1 && [[ch last:kShot][@"format"] isEqualToString:@"png"]);
+  [ch answer:YES json:PngJson(1280, 800)];
+  Spin(2, [&] { return !shots.empty(); });
+  CHECK(shots.size() == 1 && shots[0].sid == "a" && shots[0].w == 1280 && shots[0].h == 800 && shots[0].content == 1);
+  // The frame that taking it caused shows the same picture: no loop.
+  [cast frame:ScreencastFrame(640, 400, 40, 2)];
+  Spin(0.6);
+  CHECK([ch count:kShot] == 1 && shots.size() == 1);
+  Spin(0.6);  // the still lasted: the next change waits the short delay again
+  // The page changes while one is taken: that one is dropped, the new picture gets its own.
+  [cast frame:ScreencastFrame(640, 400, 90, 3)];
+  Spin(2, [&] { return [ch count:kShot] == 2; });
+  [cast frame:ScreencastFrame(640, 400, 140, 4)];
+  Spin(2, [&] { return a.lastContent == 3; });
+  [ch answer:YES json:PngJson(1280, 800)];
+  Spin(2, [&] { return [ch count:kShot] == 3; });
+  CHECK(shots.size() == 1 && [ch count:kShot] == 3);
+  // Refused, or not a PNG: no still, and not asked again for this picture.
+  [ch answer:NO json:@"{\"code\":-32000}"];
+  Spin(0.5);
+  CHECK(shots.size() == 1 && [ch count:kShot] == 3);
+  // The cast ends while one is taken: nothing comes out, and the next cast takes its own.
+  [cast frame:ScreencastFrame(640, 400, 190, 5)];
+  Spin(2, [&] { return [ch count:kShot] == 4; });
+  [cast stopAll];
+  PBHMediaSession *b = Session(c, @"b", 320 * 200);
+  b.stills = YES;
+  [cast addSession:b pagePixels:NSZeroSize];
+  [cast frame:ScreencastFrame(640, 400, 190, 6)];
+  Spin(2, [&] { return b.lastContent == 5; });
+  [ch answer:YES json:PngJson(1280, 800)];
+  Spin(3, [&] { return [ch count:kShot] == 5; });
+  CHECK(shots.size() == 1 && [ch count:kShot] == 5);
+  [ch answer:YES json:PngJson(1280, 800)];
+  Spin(2, [&] { return shots.size() == 2; });
+  CHECK(shots.size() == 2 && shots[1].sid == "b" && shots[1].content == 5);
+  [cast stopAll];
+}
+
+// Chromium's JPEG has the display's pixels and no profile. Said in the stream (SPS -> format description): sRGB with no
+// or an sRGB space, P3 for a P3 display, both with the pixels as they are; a display far from both is converted to P3.
+void TestColour() {
+  FakeChannel *ch = [FakeChannel new];
+  PBHScreencast *cast = [[PBHScreencast alloc] initWithDevTools:ch];
+  __block CGColorSpaceRef space = NULL;
+  cast.pageColorSpace = ^CGColorSpaceRef {
+    return space;
+  };
+  CGColorSpaceRef spaces[4] = {NULL, CGColorSpaceCreateWithName(kCGColorSpaceSRGB), CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3),
+                               CGColorSpaceCreateWithName(kCGColorSpaceROMMRGB)};
+  for (int round = 0; round < 4; round++) {
+    space = spaces[round];
+    bool p3 = round >= 2;
+    NSMutableArray<NSData *> *keys = [NSMutableArray array];
+    PBHMediaSession *s = [[PBHMediaSession alloc] initWithSid:@"c" bitrate:8000000 fps:60 maxPixels:0
+                                                       output:^(NSString *, NSData *avcc, PBHFrameInfo info) {
+                                                         if (info.keyframe) [keys addObject:avcc];
+                                                       }];
+    [cast addSession:s pagePixels:NSMakeSize(640, 400)];
+    [cast frame:ScreencastFrame(640, 400, 255, 1)];  // (255, 128, 0)
+    Spin(3, [&] { return keys.count > 0; });
+    NSData *key = keys.firstObject;
+    CHECK(key != nil);
+    if (!key) return;
+    // SPS + PPS lead the keyframe, each after a 4-byte length.
+    const uint8_t *bytes = (const uint8_t *)key.bytes;
+    auto len = [](const uint8_t *q) { return (size_t)q[0] << 24 | (size_t)q[1] << 16 | (size_t)q[2] << 8 | q[3]; };
+    size_t spsLen = len(bytes), ppsLen = len(bytes + 4 + spsLen);
+    const uint8_t *sets[2] = {bytes + 4, bytes + 8 + spsLen};
+    size_t sizes[2] = {spsLen, ppsLen};
+    CMVideoFormatDescriptionRef fmt = NULL;
+    CHECK(CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, 2, sets, sizes, 4, &fmt) == noErr);
+    NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fmt);
+    CHECK([ext[(__bridge NSString *)kCMFormatDescriptionExtension_ColorPrimaries]
+        isEqual:(__bridge NSString *)(p3 ? kCMFormatDescriptionColorPrimaries_P3_D65 : kCMFormatDescriptionColorPrimaries_ITU_R_709_2)]);
+    CHECK([ext[(__bridge NSString *)kCMFormatDescriptionExtension_TransferFunction]
+        isEqual:(__bridge NSString *)kCMFormatDescriptionTransferFunction_sRGB]);
+    CHECK([ext[(__bridge NSString *)kCMFormatDescriptionExtension_YCbCrMatrix]
+        isEqual:(__bridge NSString *)kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2]);
+    // Decoded back: (255,128,0) as it was, but for ProPhoto (out of P3: clipped, its green moves).
+    size_t skip = 8 + spsLen + ppsLen;
+    CMBlockBufferRef block = NULL;
+    CMBlockBufferCreateWithMemoryBlock(NULL, NULL, key.length - skip, NULL, NULL, 0, key.length - skip,
+                                       kCMBlockBufferAssureMemoryNowFlag, &block);
+    CMBlockBufferReplaceDataBytes(bytes + skip, block, 0, key.length - skip);
+    CMSampleBufferRef sample = NULL;
+    CMSampleBufferCreateReady(NULL, block, fmt, 1, 0, NULL, 0, NULL, &sample);
+    VTDecompressionSessionRef dec = NULL;
+    VTDecompressionSessionCreate(NULL, fmt, NULL,
+                                 (__bridge CFDictionaryRef) @{(__bridge NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA)},
+                                 NULL, &dec);
+    __block int r = -1, g = -1, b = -1;
+    VTDecompressionSessionDecodeFrameWithOutputHandler(dec, sample, 0, NULL, ^(OSStatus st, VTDecodeInfoFlags, CVImageBufferRef img, CMTime, CMTime) {
+      if (st != noErr || !img) return;
+      CVPixelBufferLockBaseAddress(img, kCVPixelBufferLock_ReadOnly);
+      const uint8_t *q = (const uint8_t *)CVPixelBufferGetBaseAddress(img) + 100 * CVPixelBufferGetBytesPerRow(img) + 400;
+      b = q[0], g = q[1], r = q[2];
+      CVPixelBufferUnlockBaseAddress(img, kCVPixelBufferLock_ReadOnly);
+    });
+    VTDecompressionSessionWaitForAsynchronousFrames(dec);
+    bool kept = abs(r - 255) <= 5 && abs(g - 128) <= 5 && b <= 6;
+    CHECK_CTX(r >= 0 && kept == (round < 3),
+              ([NSString stringWithFormat:@"round %d: %d %d %d", round, r, g, b].UTF8String));
+    VTDecompressionSessionInvalidate(dec);
+    CFRelease(dec);
+    CFRelease(sample);
+    CFRelease(block);
+    CFRelease(fmt);
+    [cast stopAll];
+  }
+  for (CGColorSpaceRef used : spaces) CGColorSpaceRelease(used);
+}
+
 }  // namespace
 
 int main() {
@@ -489,6 +758,11 @@ int main() {
     TestResizeRestart();
     TestOpRunBesideSessions();
     TestLatestPaced();
+    TestSettledPasses();
+    TestPassesWaitForAHeldViewer();
+    TestPassesBackOff();
+    TestStills();
+    TestColour();
   }
   return pbh_test::TestExit("media_session");
 }

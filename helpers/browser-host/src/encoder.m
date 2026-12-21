@@ -13,7 +13,7 @@ static uint64_t hostMicros(void) {
 }
 
 @interface PBHEncoder ()
-- (void)emit:(CMSampleBufferRef)sample refresh:(BOOL)refresh;
+- (void)emit:(CMSampleBufferRef)sample refresh:(BOOL)refresh content:(uint32_t)content;
 @end
 
 // The session's output refcon: the encoder, weakly. VideoToolbox keeps it
@@ -32,6 +32,7 @@ static uint64_t hostMicros(void) {
   int _width, _height;  // encoded size
   int _srcW, _srcH;     // source size the session was made for
   int _maxPixels;
+  CFStringRef _primaries;  // of the session's frames (a CoreVideo constant)
   BOOL _wantKey, _wantRefresh;
   BOOL _anyAcked;
   NSMutableArray<NSNumber *> *_acked;
@@ -131,11 +132,14 @@ static uint64_t hostMicros(void) {
 static const NSUInteger kIssuedCap = 64;
 
 enum { kRecoveryKey = 1, kRecoveryRefresh = 2 };
+// A frame's refcon: recovery in the low 2 bits, its content above.
+static const int kContentShift = 2;
 
 static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTEncodeInfoFlags flags, CMSampleBufferRef sample) {
   PBHEncoder *enc = ((__bridge PBHEncoderBox *)refcon).encoder;
   if (!enc) return;
-  intptr_t recovery = (intptr_t)frameRefcon;
+  uint64_t refValue = (uint64_t)(uintptr_t)frameRefcon;
+  int recovery = (int)(refValue & 3);
   if (status != noErr || !sample || (flags & kVTEncodeInfo_FrameDropped)) {
     // A dropped keyframe or refresh: ask again with the next frame. A P
     // frame that failed with an error (not a drop: noErr and no sample, or the
@@ -150,7 +154,15 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
     if (recovery == kRecoveryRefresh) dispatch_async(dispatch_get_main_queue(), ^{ [w requestRefresh]; });
     return;
   }
-  [enc emit:sample refresh:recovery == kRecoveryRefresh];
+  [enc emit:sample refresh:recovery == kRecoveryRefresh content:(uint32_t)(refValue >> kContentShift)];
+}
+
+// P3 when the buffer says so, else BT.709 (= sRGB's).
+static CFStringRef PrimariesOf(CVPixelBufferRef buffer) {
+  CFTypeRef said = CVBufferCopyAttachment(buffer, kCVImageBufferColorPrimariesKey, NULL);
+  BOOL p3 = said && CFEqual(said, kCVImageBufferColorPrimaries_P3_D65);
+  if (said) CFRelease(said);
+  return p3 ? kCVImageBufferColorPrimaries_P3_D65 : kCVImageBufferColorPrimaries_ITU_R_709_2;
 }
 
 - (BOOL)start:(int)srcW height:(int)srcH {
@@ -207,6 +219,10 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
   // Keyframes only when asked (a new viewer, a lost frame).
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFNumberRef) @(INT32_MAX));
   VTSessionSetProperty(_session, kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, kCFBooleanTrue);
+  // The frames' colours (screencast.mm decode) said in the stream, or a viewer guesses BT.709 video gamma.
+  VTSessionSetProperty(_session, kVTCompressionPropertyKey_ColorPrimaries, _primaries);
+  VTSessionSetProperty(_session, kVTCompressionPropertyKey_TransferFunction, kCMFormatDescriptionTransferFunction_sRGB);
+  VTSessionSetProperty(_session, kVTCompressionPropertyKey_YCbCrMatrix, kCMFormatDescriptionYCbCrMatrix_ITU_R_709_2);
   // Long-term references for loss recovery (tokens belong to this session).
   _ltrEnabled = VTSessionSetProperty(_session, kVTCompressionPropertyKey_EnableLTR, kCFBooleanTrue) == noErr;
   _anyAcked = NO;
@@ -227,8 +243,14 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
 }
 
 - (void)encodePixelBuffer:(CVPixelBufferRef)buffer {
+  [self encodePixelBuffer:buffer content:0];
+}
+
+- (void)encodePixelBuffer:(CVPixelBufferRef)buffer content:(uint32_t)content {
   int w = (int)CVPixelBufferGetWidth(buffer), h = (int)CVPixelBufferGetHeight(buffer);
-  if (!_session || w != _srcW || h != _srcH) {
+  CFStringRef primaries = PrimariesOf(buffer);
+  if (!_session || w != _srcW || h != _srcH || !CFEqual(primaries, _primaries)) {
+    _primaries = primaries;
     // After a failure, a second before trying again (not every frame).
     if (!_session && _failedAt > 0 && CFAbsoluteTimeGetCurrent() - _failedAt < gRetryInterval && w == _srcW && h == _srcH) return;
     if (![self start:w height:h]) return;
@@ -265,9 +287,10 @@ static void outputCallback(void *refcon, void *frameRefcon, OSStatus status, VTE
     }
   }
   if (_wantKey) opts[(__bridge NSString *)kVTEncodeFrameOptionKey_ForceKeyFrame] = @YES;
-  intptr_t recovery = _wantKey ? kRecoveryKey : refresh ? kRecoveryRefresh : 0;
+  uint64_t recovery = _wantKey ? kRecoveryKey : refresh ? kRecoveryRefresh : 0;
+  void *refcon = (void *)(uintptr_t)((uint64_t)content << kContentShift | recovery);
   _wantKey = _wantRefresh = NO;
-  OSStatus s = VTCompressionSessionEncodeFrame(_session, src, pts, kCMTimeInvalid, (__bridge CFDictionaryRef)opts, (void *)recovery, NULL);
+  OSStatus s = VTCompressionSessionEncodeFrame(_session, src, pts, kCMTimeInvalid, (__bridge CFDictionaryRef)opts, refcon, NULL);
   if (s != noErr) {
     PBHLogNS(@"encoder: encode %d", (int)s);
     _wantKey = YES;
@@ -283,7 +306,7 @@ static void appendNAL(NSMutableData *out, const void *bytes, size_t len) {
 }
 
 // On VideoToolbox's thread.
-- (void)emit:(CMSampleBufferRef)sample refresh:(BOOL)refresh {
+- (void)emit:(CMSampleBufferRef)sample refresh:(BOOL)refresh content:(uint32_t)content {
   BOOL key = YES;
   uint64_t ltr = 0;
   CFArrayRef atts = CMSampleBufferGetSampleAttachmentsArray(sample, false);
@@ -320,7 +343,8 @@ static void appendNAL(NSMutableData *out, const void *bytes, size_t len) {
                         .encodedMicros = hostMicros(),
                         .width = dim.width,
                         .height = dim.height,
-                        .ltr = ltr};
+                        .ltr = ltr,
+                        .content = content};
   PBHEncoderOutput o = _output;
   // _gen is only written by start: (main), after the previous session finished all its frames (invalidate).
   uint64_t gen = _gen;

@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// One host media record (#317, host `media_channel.h`).
 struct HostMediaRecord: Equatable, Sendable {
-    static let keyframe: UInt8 = 1, refresh: UInt8 = 2, hevc: UInt8 = 4, crop: UInt8 = 8, ended: UInt8 = 0x80
+    static let keyframe: UInt8 = 1, refresh: UInt8 = 2, hevc: UInt8 = 4, crop: UInt8 = 8, content: UInt8 = 0x10, still: UInt8 = 0x20, ended: UInt8 = 0x80
     var sid: String
     var flags: UInt8
     var ptsUs: UInt64
@@ -13,16 +13,19 @@ struct HostMediaRecord: Equatable, Sendable {
     var ltr: UInt64
     /// Present only with the `crop` flag (decode); encode writes it (zeros when nil) only with that flag.
     var crop: LaneRegion?
-    /// AVCC (4-byte lengths); for an `ended` record the reason text.
+    /// Changes when the page's pixels do (#1521); present only with the `content` flag (encodes with `stills`).
+    var content: UInt32?
+    /// AVCC (4-byte lengths); for an `ended` record the reason text, for a `still` a PNG (no video).
     var payload: Data
     var isKeyframe: Bool { flags & Self.keyframe != 0 }
     var isRefresh: Bool { flags & Self.refresh != 0 }
+    var isStill: Bool { flags & Self.still != 0 }
     var isEnded: Bool { flags & Self.ended != 0 }
 }
 
 /// Daemon → host control line on the media connection (host `ParseMediaControl`: exact args, decimal text).
 enum HostMediaControl: Equatable, Sendable {
-    case encode(tab: String, sid: String, bitrate: Int, fps: Int, maxPixels: Int)
+    case encode(tab: String, sid: String, bitrate: Int, fps: Int, maxPixels: Int, stills: Bool = false)
     case rate(sid: String, bitrate: Int, fps: Int)
     case keyframe(sid: String), refresh(sid: String), stop(sid: String)
     /// Token + 1 values as the records carry them.
@@ -40,7 +43,7 @@ enum HostMediaControl: Equatable, Sendable {
     var isValid: Bool {
         guard HostMediaCodec.isValidSid(sid) else { return false }
         switch self {
-        case let .encode(tab, _, bitrate, fps, maxPixels): return !tab.isEmpty && Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
+        case let .encode(tab, _, bitrate, fps, maxPixels, _): return !tab.isEmpty && Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
                 && Self.maxPixelsRange.contains(maxPixels)
         case let .rate(_, bitrate, fps): return Self.bitrateRange.contains(bitrate) && Self.fpsRange.contains(fps)
         case let .ltr(_, tokens): return (1 ... HostMediaCodec.maxLtrTokens).contains(tokens.count) && !tokens.contains(0)
@@ -50,7 +53,7 @@ enum HostMediaControl: Equatable, Sendable {
 
     var sid: String {
         switch self {
-        case let .encode(_, sid, _, _, _), let .rate(sid, _, _), let .keyframe(sid), let .refresh(sid), let .stop(sid),
+        case let .encode(_, sid, _, _, _, _), let .rate(sid, _, _), let .keyframe(sid), let .refresh(sid), let .stop(sid),
              let .ltr(sid, _), let .hold(sid, _):
             sid
         }
@@ -70,8 +73,9 @@ enum HostMediaControl: Equatable, Sendable {
 
     var args: [String: String] {
         switch self {
-        case let .encode(tab, sid, bitrate, fps, maxPixels):
+        case let .encode(tab, sid, bitrate, fps, maxPixels, stills):
             ["tab": tab, "sid": sid, "bitrate": String(bitrate), "fps": String(fps), "maxPixels": String(maxPixels)]
+                .merging(stills ? ["stills": "true"] : [:]) { $1 }
         case let .rate(sid, bitrate, fps): ["sid": sid, "bitrate": String(bitrate), "fps": String(fps)]
         case let .keyframe(sid), let .refresh(sid), let .stop(sid): ["sid": sid]
         case let .ltr(sid, tokens): ["sid": sid, "tokens": tokens.map(String.init).joined(separator: ",")]
@@ -81,13 +85,15 @@ enum HostMediaControl: Equatable, Sendable {
 }
 
 /// The media connection's wire (#317): host → daemon binary records
-/// `u32 len (bytes after len) | u8 sidLen | sid | u8 flags | u64 ptsUs | u16 w | u16 h | u64 ltr | [4 x u16 crop] | payload`
+/// `u32 len (bytes after len) | u8 sidLen | sid | u8 flags | u64 ptsUs | u16 w | u16 h | u64 ltr | [4 x u16 crop] | [u32 content] | payload`
 /// (big-endian, = host `EncodeMediaRecord`/`DecodeMediaRecord`), daemon → host NDJSON control lines.
 enum HostMediaCodec {
     static let maxPayload = SimulatorWire.maxFramePayload
+    /// A `still` record's (host `kMaxStillPayload`).
+    static let maxStillPayload = SimulatorWire.maxStillBytes
     static let maxSidLength = 32
     static let maxLtrTokens = 64
-    static let maxRecord = 4 + 1 + 32 + 1 + 8 + 2 + 2 + 8 + 8 + maxPayload
+    static let maxRecord = 4 + 1 + 32 + 1 + 8 + 2 + 2 + 8 + 8 + 4 + maxStillPayload
     enum Failure: Error, Equatable { case oversize, malformed }
 
     /// = host `IsValidSid`: `^[A-Za-z0-9_-]{1,32}$`.
@@ -150,9 +156,16 @@ enum HostMediaCodec {
             guard let x = next(2), let y = next(2), let w = next(2), let h = next(2) else { return nil }
             crop = LaneRegion(x: UInt16(x), y: UInt16(y), w: UInt16(w), h: UInt16(h))
         }
-        guard range.upperBound - position <= maxPayload else { return nil }
+        var content: UInt32?
+        if flags & HostMediaRecord.content != 0 {
+            guard let value = next(4) else { return nil }
+            content = UInt32(value)
+        }
+        let limit = flags & HostMediaRecord.still != 0 ? maxStillPayload : maxPayload
+        guard range.upperBound - position <= limit else { return nil }
         return HostMediaRecord(sid: String(decoding: sidBytes, as: UTF8.self), flags: flags, ptsUs: pts, width: UInt16(width),
-                               height: UInt16(height), ltr: ltr, crop: crop, payload: Data(data[position ..< range.upperBound]))
+                               height: UInt16(height), ltr: ltr, crop: crop, content: content,
+                               payload: Data(data[position ..< range.upperBound]))
     }
 
     private static func readBE(_ data: Data, at index: Data.Index, bytes: Int) -> UInt64 {
@@ -169,7 +182,8 @@ enum HostMediaCodec {
     static func encode(_ record: HostMediaRecord) -> Data {
         let sid = Data(record.sid.utf8)
         let hasCrop = record.flags & HostMediaRecord.crop != 0
-        let length = 1 + sid.count + 1 + 8 + 2 + 2 + 8 + (hasCrop ? 8 : 0) + record.payload.count
+        let hasContent = record.flags & HostMediaRecord.content != 0
+        let length = 1 + sid.count + 1 + 8 + 2 + 2 + 8 + (hasCrop ? 8 : 0) + (hasContent ? 4 : 0) + record.payload.count
         var data = Data(capacity: 4 + length)
         appendBE(UInt64(length), bytes: 4, to: &data)
         data.append(UInt8(truncatingIfNeeded: sid.count))
@@ -183,6 +197,7 @@ enum HostMediaCodec {
             let crop = record.crop ?? LaneRegion(x: 0, y: 0, w: 0, h: 0)
             for value in [crop.x, crop.y, crop.w, crop.h] { appendBE(UInt64(value), bytes: 2, to: &data) }
         }
+        if hasContent { appendBE(UInt64(record.content ?? 0), bytes: 4, to: &data) }
         data.append(record.payload)
         return data
     }

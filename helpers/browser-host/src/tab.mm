@@ -1097,9 +1097,13 @@ class TabManagerImpl final : public TabManager {
     r.w = static_cast<uint16_t>(std::clamp(info.width, 0, 65535));
     r.h = static_cast<uint16_t>(std::clamp(info.height, 0, 65535));
     r.ltr = info.ltr;
+    PBHMediaSession* s = SessionFor(sid);
+    if (s.stills) {
+      r.flags |= kMediaContent;
+      r.content = info.content;
+    }
     std::optional<std::string> rec =
         EncodeMediaRecord(r, std::string_view(static_cast<const char*>(avcc.bytes), avcc.length));
-    PBHMediaSession* s = SessionFor(sid);
     if (!rec) {
       Log("media: %s frame of %lu bytes over the record limit dropped", sid.c_str(), static_cast<unsigned long>(avcc.length));
       // A keyframe asked again would be as big: a keyframe over the limit halves the session's pixel budget (the
@@ -1112,6 +1116,20 @@ class TabManagerImpl final : public TabManager {
       return;
     }
     if (media_->Send(sid, std::move(*rec), info.keyframe) == MediaSink::Result::Lost) [s requestKeyframe];
+  }
+
+  // A settled page's lossless picture (#1521) -> one still record. Dropped when the viewer is behind: never asked again.
+  void SendStill(const std::string& sid, NSData* png, int w, int h, uint32_t content) {
+    MediaRecord r;
+    r.sid = sid;
+    r.flags = kMediaStill | kMediaContent;
+    r.w = static_cast<uint16_t>(w);
+    r.h = static_cast<uint16_t>(h);
+    r.content = content;
+    std::optional<std::string> rec = EncodeMediaRecord(r, std::string_view(static_cast<const char*>(png.bytes), png.length));
+    if (!rec || media_->Send(sid, std::move(*rec), false) != MediaSink::Result::Queued) {
+      Log("media: %s still of %lu bytes dropped", sid.c_str(), static_cast<unsigned long>(png.length));
+    }
   }
 
  private:
@@ -1231,6 +1249,7 @@ class TabManagerImpl final : public TabManager {
                                                          if (gManager) gManager->SendFrame(sid, avcc, info);
                                                        }];
     s.held = held;
+    s.stills = c.stills;
     s.onFailed = ^{
       if (gManager) gManager->MediaEncoderFailed(sid, gen);
     };
@@ -2529,6 +2548,14 @@ void Tab::StartDevTools() {
   devtools = [[PBHDevTools alloc] initWithBrowser:browser];
   cast = [[PBHScreencast alloc] initWithDevTools:devtools];
   cast.label = NS(id);
+  __weak PBHShadowWindow* w = window;
+  cast.pageColorSpace = ^CGColorSpaceRef {
+    NSColorSpace* space = w.screen.colorSpace ?: NSScreen.screens.firstObject.colorSpace;  // parked: the main display's
+    return space.CGColorSpace;
+  };
+  cast.onStill = ^(NSString* sid, NSData* png, int width, int height, uint32_t content) {
+    if (gManager) gManager->SendStill(Std(sid), png, width, height, content);
+  };
   // The screencast's frames never reach the owner here; other events only once it sent a cdp call on this tab.
   // Weak: the screencast holds the devtools, the devtools hold this block (a strong capture leaked both per tab).
   __weak PBHScreencast* c = cast;

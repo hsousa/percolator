@@ -25,7 +25,8 @@ import PercolatorProtocol
 /// `init` is main-actor (`AVSampleBufferDisplayLayer` is UI-actor); configure/decode run anywhere, one at a time (the
 /// lane serialises them).
 public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
-    public let displayLayer: AVSampleBufferDisplayLayer
+    public var displayLayer: AVSampleBufferDisplayLayer { stillHost }
+    let stillHost: StillHostLayer
     /// The layers' renderers attached to one synchronizer; each layer is fed through its `LaneFeed`.
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private let receiver: any LaneFeed
@@ -67,11 +68,12 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
     }
 
     @MainActor public init() {
-        displayLayer = AVSampleBufferDisplayLayer()
-        displayLayer.videoGravity = .resizeAspect
+        stillHost = StillHostLayer()
+        stillHost.addStill()
+        stillHost.videoGravity = .resizeAspect
         mirrorLayer = AVSampleBufferDisplayLayer()
         mirrorLayer.videoGravity = .resizeAspect
-        receiver = Self.feed(displayLayer.sampleBufferRenderer, synchronizer)
+        receiver = Self.feed(stillHost.sampleBufferRenderer, synchronizer)
         mirrorReceiver = Self.feed(mirrorLayer.sampleBufferRenderer, synchronizer)
     }
 
@@ -173,6 +175,21 @@ public final class LaneDecoder: SimulatorFrameSink, @unchecked Sendable {
         }
         feedMirror(frame)
         return true
+    }
+
+    // MARK: Stills (#1521)
+
+    public func prepareStill(_ still: BrowserStill) async -> CGImage? { StillImage.decode(still) }
+
+    public func showStill(_ image: CGImage) async { setStill(image) }
+
+    public func hideStill() async { setStill(nil) }
+
+    /// In call order, never waiting for the main thread: a busy one must not hold up the frames.
+    private func setStill(_ image: CGImage?) {
+        DispatchQueue.main.async { [stillHost] in
+            MainActor.assumeIsolated { stillHost.show(image) }
+        }
     }
 
     // MARK: Test seams

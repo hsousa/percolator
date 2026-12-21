@@ -105,7 +105,7 @@ extension RealBrowserHostTests {
                         switch message {
                         case let .config(_, w, h, _, _, _, _):
                             s.received.append(Received(item: .config(width: Int(w), height: Int(h)), receiptUs: now))
-                        case let .frame(seq, key, pts, payload, refresh, _):
+                        case let .frame(seq, key, pts, payload, refresh, _, _):
                             s.received.append(Received(item: .frame(seq: seq, keyframe: key, refresh: refresh, ptsUs: pts, bytes: payload.count),
                                                        receiptUs: now))
                             guard let epoch = s.attached?.epoch else { return nil }

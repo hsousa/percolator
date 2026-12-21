@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PercolatorProtocol
 import Synchronization
@@ -48,11 +49,28 @@ public actor BrowserMediaLane {
     private enum Inbox: Sendable {
         case wire(SimulatorLaneMessage)
         case gapExpired(Int)
+        /// The sink decoded a still; or its turn to show came while the stream was starting over.
+        case prepared(Still)
     }
 
     private enum Job: Sendable {
-        case configure(SimulatorLaneConfig, generation: Int)
-        case decode(SimulatorEncodedFrame, generation: Int)
+        /// `again`: a fresh decoder for the same stream, whose shown still stays right.
+        case configure(SimulatorLaneConfig, again: Bool, generation: Int)
+        case decode(SimulatorEncodedFrame, content: UInt32?, generation: Int)
+        case show(Still, generation: Int)
+    }
+
+    /// A decoded still; `id` counts them in this lane.
+    private struct Still: Sendable {
+        let id: Int
+        let content: UInt32
+        let image: CGImage
+    }
+
+    /// A frame and the content id it came with.
+    private struct Incoming {
+        let frame: SimulatorEncodedFrame
+        let content: UInt32?
     }
 
     private enum Outcome { case decoded, failed, skipped }
@@ -75,7 +93,7 @@ public actor BrowserMediaLane {
     private var config: SimulatorLaneConfig?
     /// The next seq to decode; nil = none known (waiting for a keyframe to start from).
     private var expected: UInt32?
-    private var buffer: [UInt32: SimulatorEncodedFrame] = [:]
+    private var buffer: [UInt32: Incoming] = [:]
     private var needKey = true
     private var lastKeyframeRequest: Duration?
     private var failures = 0
@@ -83,6 +101,11 @@ public actor BrowserMediaLane {
     private var queuedDecodes = 0
     private var generation = 0
     private var gapToken = 0
+    private var assembly = BrowserStillAssembly()
+    private var lastStill = 0
+    /// Prepared, not shown yet: it shows only while the newest frame received is of its content.
+    private var readyStill: Still?
+    private var newest: (seq: UInt32, content: UInt32?)?
 
     public init(streamID: UInt32, epoch: UInt32, sink: any SimulatorFrameSink, clock: any Clock<Duration> = ContinuousClock(),
                 receiptClock: @escaping @Sendable () -> UInt64, send: @escaping @Sendable (SimulatorLaneMessage) async -> Void) {
@@ -110,18 +133,38 @@ public actor BrowserMediaLane {
             }
         }
         Task { [weak self, sink] in
+            // What the shown still is of. The daemon's config makes any still old (content ids may start again), so does a
+            // new lane on the same sink.
+            var shown: UInt32?
+            var fresh = true
             for await job in jobStream {
                 guard let self else { return }
                 switch job {
-                case let .configure(config, generation):
+                case let .configure(config, again, generation):
                     guard self.isLive(generation) else { continue }
+                    if !again { fresh = true }
                     await sink.configure(config)
-                case let .decode(frame, generation):
+                case let .show(still, generation):
+                    guard self.isLive(generation) else {
+                        // The host sends a page's still once: it waits for the keyframe that starts the stream again.
+                        self.inbox.yield(.prepared(still))
+                        continue
+                    }
+                    await sink.showStill(still.image)
+                    shown = still.content
+                    fresh = false
+                case let .decode(frame, content, generation):
                     guard self.isLive(generation) else {
                         await self.jobDone(.skipped, keyframe: frame.keyframe, generation: generation)
                         continue
                     }
                     let ok = await sink.decode(frame)
+                    // Once the newer page is in: hiding first would show the older video.
+                    if ok, fresh || (shown != nil && shown != content) {
+                        await sink.hideStill()
+                        shown = nil
+                        fresh = false
+                    }
                     await self.jobDone(ok ? .decoded : .failed, keyframe: frame.keyframe, generation: generation)
                 }
             }
@@ -183,6 +226,8 @@ public actor BrowserMediaLane {
 
     /// Test seam: frames waiting for an earlier seq.
     var bufferedCount: Int { buffer.count }
+    /// Test seam: a prepared still waiting for its page's frame.
+    var hasReadyStill: Bool { readyStill != nil }
 
     private func receive(_ message: Inbox) async {
         guard !isFinished else { return }
@@ -190,6 +235,10 @@ public actor BrowserMediaLane {
         case .gapExpired(let token):
             guard token == gapToken, !buffer.isEmpty else { return }
             await dropAll()
+        case .prepared(let still):
+            guard still.id == lastStill else { return }
+            readyStill = still
+            showReadyStill()
         case .wire(let wire):
             switch wire {
             case let .config(codec, width, height, scale, orientation, configEpoch, sets):
@@ -199,16 +248,23 @@ public actor BrowserMediaLane {
                 self.config = config
                 retire()
                 failures = 0
-                jobs.yield(.configure(config, generation: generation))
+                newest = nil
+                assembly.reset()
+                readyStill = nil
+                lastStill += 1
+                jobs.yield(.configure(config, again: false, generation: generation))
                 setState(.streaming)
-            case let .frame(seq, keyframe, ptsUs, payload, refresh, _):
-                await receiveFrame(SimulatorEncodedFrame(seq: seq, keyframe: keyframe, ptsUs: ptsUs, payload: payload),
-                                   refresh: refresh)
+            case let .frame(seq, keyframe, ptsUs, payload, refresh, _, content):
+                let frame = SimulatorEncodedFrame(seq: seq, keyframe: keyframe, ptsUs: ptsUs, payload: payload)
+                await receiveFrame(Incoming(frame: frame, content: content), refresh: refresh)
+                showReadyStill()
+            case let .still(piece):
+                await receiveStill(piece)
             case .stop:
                 // The browser lane ends with the `browser.media.ended` envelope; a lane `stop` is a straggler of v1
                 // simulator semantics: ignored.
                 break
-            case .start, .ack, .keyframeRequest:
+            case .start, .ack, .keyframeRequest, .stillAck:
                 break
             }
         }
@@ -222,8 +278,39 @@ public actor BrowserMediaLane {
         }
     }
 
-    private func receiveFrame(_ frame: SimulatorEncodedFrame, refresh: Bool) async {
+    /// Every piece of this epoch is acked at receipt (the daemon paces on it), used or not.
+    private func receiveStill(_ piece: LaneStillChunk) async {
+        guard acceptsTraffic, config != nil, piece.epoch == epoch else { return }
+        if let whole = assembly.add(piece) {
+            lastStill += 1
+            readyStill = nil
+            let id = lastStill, sink = sink, inbox = inbox
+            // Off this actor and the decode task: frames go on while a big picture is decoded.
+            Task {
+                guard let image = await sink.prepareStill(BrowserStill(width: whole.width, height: whole.height, png: whole.png)) else { return }
+                inbox.yield(.prepared(Still(id: id, content: whole.content, image: image)))
+            }
+        }
+        await send(.stillAck(epoch: epoch, content: piece.content, index: piece.index))
+    }
+
+    /// Behind the frames already handed to the decoder. The page may have changed since the still was taken: then never.
+    private func showReadyStill() {
+        guard let still = readyStill, let content = newest?.content else { return }
+        if content != still.content {
+            // Content ids only grow within a config: an older page's still is of no use any more.
+            if Int32(bitPattern: content &- still.content) > 0 { readyStill = nil }
+            return
+        }
+        guard !needKey else { return }
+        readyStill = nil
+        jobs.yield(.show(still, generation: generation))
+    }
+
+    private func receiveFrame(_ incoming: Incoming, refresh: Bool) async {
         guard acceptsTraffic, config != nil else { return }
+        let frame = incoming.frame
+        if newest.map({ Int32(bitPattern: frame.seq &- $0.seq) > 0 }) ?? true { newest = (frame.seq, incoming.content) }
         // Receipt: every current-epoch frame acked before ordering or decoding, late ones too (a duplicate, a frame of
         // a hole already jumped): the daemon ignores duplicate/unknown acks and its rate control sees every arrival.
         await send(.ack(epoch: epoch, seq: frame.seq, receiptUs: receiptClock()))
@@ -231,7 +318,7 @@ public actor BrowserMediaLane {
         guard let expected else {
             if frame.keyframe {
                 self.expected = frame.seq
-                await feed(frame)
+                await feed(incoming)
                 await drain()
             } else {
                 await requestKeyframe()
@@ -241,7 +328,7 @@ public actor BrowserMediaLane {
         let distance = Int32(bitPattern: frame.seq &- expected)
         if distance < 0 { return }  // filled meanwhile (another await ran)
         if distance == 0 {
-            await feed(frame)
+            await feed(incoming)
             await drain()
             return
         }
@@ -251,11 +338,11 @@ public actor BrowserMediaLane {
             // The jumped hole's timer goes with it: frames still waiting behind a new hole get a full `maxGap`.
             cancelGap()
             self.expected = frame.seq
-            await feed(frame)
+            await feed(incoming)
             await drain()
             return
         }
-        buffer[frame.seq] = frame
+        buffer[frame.seq] = incoming
         if buffer.count > Self.maxBuffered {
             await dropAll()
         } else if gapTask.withLock({ $0 == nil }) {
@@ -264,7 +351,8 @@ public actor BrowserMediaLane {
     }
 
     /// Hands `frame` (the expected one) to the decode task, or skips it while a keyframe is needed.
-    private func feed(_ frame: SimulatorEncodedFrame) async {
+    private func feed(_ incoming: Incoming) async {
+        let frame = incoming.frame
         expected = frame.seq &+ 1
         if needKey, !frame.keyframe {
             await requestKeyframe()
@@ -272,15 +360,15 @@ public actor BrowserMediaLane {
         }
         if frame.keyframe { needKey = false }
         queuedDecodes += 1
-        jobs.yield(.decode(frame, generation: generation))
+        jobs.yield(.decode(frame, content: incoming.content, generation: generation))
         if queuedDecodes > Self.maxQueuedDecodes { await dropAll() }  // the decoder can't keep up
     }
 
     private func drain() async {
         var advanced = false
-        while let next = expected, let frame = buffer.removeValue(forKey: next) {
+        while let next = expected, let incoming = buffer.removeValue(forKey: next) {
             advanced = true
-            await feed(frame)
+            await feed(incoming)
             guard acceptsTraffic, expected != nil else { return }
         }
         if buffer.isEmpty {
@@ -339,7 +427,7 @@ public actor BrowserMediaLane {
                 rebuildsWithoutDecode += 1
                 failures = 0
                 retire()
-                jobs.yield(.configure(config, generation: generation))
+                jobs.yield(.configure(config, again: true, generation: generation))
             }
             await requestKeyframe()
         }

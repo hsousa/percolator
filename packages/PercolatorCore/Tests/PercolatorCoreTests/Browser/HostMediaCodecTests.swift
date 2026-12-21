@@ -118,7 +118,7 @@ import PercolatorProtocol
         var three = Data([0xFF, 0xFF, 0xFF])
         #expect(try HostMediaCodec.take(&three).isEmpty)
         #expect(three.count == 3)
-        #expect(HostMediaCodec.maxRecord == 4 + 1 + 32 + 1 + 8 + 2 + 2 + 8 + 8 + SimulatorWire.maxFramePayload)
+        #expect(HostMediaCodec.maxRecord == 4 + 1 + 32 + 1 + 8 + 2 + 2 + 8 + 8 + 4 + SimulatorWire.maxStillBytes)
     }
 
     @Test func aPayloadOverTheLimitInsideTheBoundIsMalformed() {
@@ -191,6 +191,34 @@ import PercolatorProtocol
             == [1, 2, 4, 8, 0x80])
     }
 
+    /// #1521, host `TestStillRecords`: the content id after the crop, a still's own payload limit.
+    @Test func contentAndStillRecords() throws {
+        let still = HostMediaRecord(sid: "m1", flags: HostMediaRecord.content | HostMediaRecord.still, ptsUs: 1, width: 2, height: 3, ltr: 0,
+                                    crop: nil, content: 0xDEAD_BEEF, payload: Data([7]))
+        let expected: [UInt8] = [0, 0, 0, 29, 2, 0x6D, 0x31, 0x30, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0,
+                                 0xDE, 0xAD, 0xBE, 0xEF, 7]
+        #expect(Array(HostMediaCodec.encode(still)) == expected)
+        var buffer = Data(expected)
+        #expect(try HostMediaCodec.take(&buffer) == [still] && still.isStill && !still.isEnded)
+        var both = HostMediaRecord(sid: "m1", flags: HostMediaRecord.crop | HostMediaRecord.content, ptsUs: 1, width: 2, height: 3, ltr: 0,
+                                   crop: LaneRegion(x: 1, y: 2, w: 3, h: 4), content: 9, payload: Data([7]))
+        buffer = HostMediaCodec.encode(both)
+        #expect(try HostMediaCodec.take(&buffer) == [both])
+        both.crop = nil
+        both.payload = Data()
+        // Its content id cut short.
+        var short = Data(Self.be32(UInt32(1 + 2 + Self.tail.count + 3)) + [2, 0x61, 0x62, 0x10] + Self.tail.dropFirst() + [0, 0, 0])
+        #expect(throws: HostMediaCodec.Failure.malformed) { try HostMediaCodec.take(&short) }
+
+        var large = still
+        large.payload = Data(count: HostMediaCodec.maxPayload + 1)
+        buffer = HostMediaCodec.encode(large)
+        #expect(try HostMediaCodec.take(&buffer).first?.payload.count == large.payload.count)
+        large.flags = HostMediaRecord.content
+        buffer = HostMediaCodec.encode(large)
+        #expect(throws: HostMediaCodec.Failure.malformed) { try HostMediaCodec.take(&buffer) }
+    }
+
     @Test func sidRulesMatchTheHost() {
         #expect(HostMediaCodec.isValidSid("a") && HostMediaCodec.isValidSid("A-z_09"))
         #expect(HostMediaCodec.isValidSid(String(repeating: "a", count: 32)))
@@ -213,6 +241,8 @@ import PercolatorProtocol
         let rows: [(HostMediaControl, String, [String: String])] = [
             (.encode(tab: "t", sid: "s", bitrate: 100_000, fps: 1, maxPixels: 4096), "encode",
              ["tab": "t", "sid": "s", "bitrate": "100000", "fps": "1", "maxPixels": "4096"]),
+            (.encode(tab: "t", sid: "s", bitrate: 100_000, fps: 1, maxPixels: 4096, stills: true), "encode",
+             ["tab": "t", "sid": "s", "bitrate": "100000", "fps": "1", "maxPixels": "4096", "stills": "true"]),
             (.rate(sid: "s", bitrate: 2_000_000, fps: 30), "rate", ["sid": "s", "bitrate": "2000000", "fps": "30"]),
             (.keyframe(sid: "s"), "keyframe", ["sid": "s"]),
             (.refresh(sid: "s"), "refresh", ["sid": "s"]),

@@ -7,6 +7,7 @@ covers:
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/Layout.swift
   - packages/PercolatorProtocol/Sources/PercolatorProtocol/OpeningRegion.swift
   - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserHostTransport.swift
+  - packages/PercolatorCore/Sources/PercolatorCore/Browser/BrowserStillSender.swift
 ---
 
 Every session has tabs. Besides the conversation, a session can show a browser, an iOS simulator, files, a diff and terminals. You and your agents share the browser and the simulator. What the agent sees is what you see, and either of you can drive.
@@ -20,6 +21,10 @@ Web Inspector docks below the page in the same tab, so you can debug without lea
 ### Dev servers
 
 A session's local servers, such as a dev server an agent or one of your terminals started, are listed in an empty browser tab and in the toolbar's **Dev Servers** popover. Click one to open it. This also works when you look at a session on another Mac.
+
+### Tabs on another Mac
+
+A browser tab of a session on another Mac, or on your iPhone, is a video of the page. It stays light while the page moves. As soon as the page rests, the video is replaced by an exact picture of it, so text and colors look the way they do on that Mac. On a slow connection the picture is skipped and the video sharpens instead.
 
 ### Agents and the browser
 

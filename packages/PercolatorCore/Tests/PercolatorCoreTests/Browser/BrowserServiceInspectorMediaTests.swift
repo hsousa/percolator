@@ -25,7 +25,7 @@ extension BrowserServiceInspectorTests {
     }
 
     func encodedTabs(_ rig: Rig) -> [String] {
-        rig.fake.medias.flatMap(\.sent).compactMap { if case let .encode(tab, _, _, _, _) = $0 { tab } else { nil } }
+        rig.fake.medias.flatMap(\.sent).compactMap { if case let .encode(tab, _, _, _, _, _) = $0 { tab } else { nil } }
     }
 
     @Test func inspectorVideoNeedsTheOpenInspectorAndEncodesItsSurface() async throws {
@@ -101,7 +101,7 @@ extension BrowserServiceInspectorTests {
             try await rig.service.reload(rig.target, origin: .person)
             #expect(await pollUntil { await rig.client.launchCount == 2 })
             #expect(await pollUntil { encodedTabs(rig).last == rig.tab.local && rig.fake.medias.count >= 2 })
-            #expect(rig.fake.medias.last.map { $0.sent.allSatisfy { if case let .encode(tab, _, _, _, _) = $0 { tab == rig.tab.local } else { true } } } == true)
+            #expect(rig.fake.medias.last.map { $0.sent.allSatisfy { if case let .encode(tab, _, _, _, _, _) = $0 { tab == rig.tab.local } else { true } } } == true)
             #expect(inbox.ended.count == 4)
         }
     }

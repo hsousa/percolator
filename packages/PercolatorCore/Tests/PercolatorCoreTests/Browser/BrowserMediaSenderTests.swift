@@ -188,7 +188,7 @@ import Testing
     }
 
     @Test func rateChangesUnder2PercentAreNotSentAndMaxCaps() {
-        var s = BrowserMediaSender(limits: .init(startBitrate: 15_900_000))
+        var s = BrowserMediaSender(limits: .init(startBitrate: 15_900_000, maxBitrate: 16_000_000))
         _ = s.admit(rec(key: true, bytes: 10), generation: 0, now: ms(0))
         _ = s.ack(seq: 0, now: ms(1))
         _ = s.admit(rec(bytes: 10), generation: 0, now: ms(10))
@@ -197,8 +197,68 @@ import Testing
         #expect(s.bitrate == 16_000_000)
     }
 
+    /// A frame sent behind a still's pieces or a settled page's pass, and a pass itself, says nothing about the video's rate
+    /// (#1521): late acks of any of them cut nothing, one of a frame alone on the link does.
+    @Test func onlyFramesAloneOnTheLinkAreMeasured() {
+        func picture(_ content: UInt32, key: Bool = false) -> HostMediaRecord {
+            var record = rec(key: key)
+            record.content = content
+            return record
+        }
+        func rate(_ second: HostMediaRecord, shared: Bool = false, passFirst: Bool = false) -> Int {
+            var s = BrowserMediaSender()
+            _ = s.admit(picture(1, key: true), generation: 0, now: ms(0))
+            _ = s.ack(seq: 0, now: ms(5))
+            if passFirst { _ = s.admit(picture(1), generation: 0, now: ms(9)) }
+            _ = s.rateTick(now: ms(9))
+            let before = s.bitrate
+            _ = s.admit(second, generation: 0, now: ms(10), linkShared: shared)
+            _ = s.ack(seq: passFirst ? 2 : 1, now: ms(310))
+            _ = s.rateTick(now: ms(400))
+            return s.bitrate - before
+        }
+        #expect(rate(picture(2)) < 0)
+        #expect(rate(picture(2), shared: true) == 0)
+        #expect(rate(picture(1)) == 0, "a pass")
+        #expect(rate(picture(2), passFirst: true) == 0, "behind a pass")
+        #expect(rate(rec()) < 0, "no content ids: every frame counts")
+        #expect(BrowserMediaSender.Limits().maxBitrate == 50_000_000)
+    }
+
+    /// A settled page's 12 passes at 4 x the rate, on a link just as fast as the rate with a long way to go: the hold spaces
+    /// them out, so none is abandoned (which would ask for a refresh and start them again) and the rate stays.
+    @Test(arguments: [50, 150]) func passesOnALinkAtItsRateNeverAbandon(rtt: Int) {
+        var s = BrowserMediaSender()
+        var linkFree = 0.0, acks: [(seq: UInt32, at: Double)] = [], passes = 0, held = false, now = 0
+        func send(_ bytes: Int, key: Bool) {
+            var record = rec(key: key, bytes: bytes)
+            record.content = 1
+            let (out, actions) = s.admit(record, generation: 0, now: ms(now))
+            guard let out else { return }
+            linkFree = max(linkFree, Double(now)) + Double(bytes * 8) / 4000
+            acks.append((out.seq, linkFree + Double(rtt)))
+            if actions.contains(.hold(true)) { held = true }
+        }
+        send(60_000, key: true)
+        while now < 5000, passes < 12 || !acks.isEmpty {
+            now += 1
+            while let first = acks.first, first.at <= Double(now) {
+                acks.removeFirst()
+                if s.ack(seq: first.seq, now: ms(now)).contains(.hold(false)) { held = false }
+            }
+            if now >= 100, now.isMultiple(of: 33), !held, passes < 12 {
+                passes += 1
+                send(33_000, key: false)
+            }
+            if now.isMultiple(of: 100) { #expect(s.pace(now: ms(now)).isEmpty, "abandoned at \(now) ms") }
+            if now.isMultiple(of: 200) { _ = s.rateTick(now: ms(now)) }
+        }
+        #expect(passes == 12 && acks.isEmpty)
+        #expect(s.bitrate >= 4_000_000)
+    }
+
     @Test func rateGateComparesAgainstTheLastSentRate() {
-        var s = BrowserMediaSender(limits: .init(startBitrate: 15_700_000))
+        var s = BrowserMediaSender(limits: .init(startBitrate: 15_700_000, maxBitrate: 16_000_000))
         _ = s.admit(rec(key: true, bytes: 10), generation: 0, now: ms(0))
         _ = s.ack(seq: 0, now: ms(10))
         #expect(s.rateTick(now: ms(200)).isEmpty)              // 16 M cap: +1.9 % of 15.7 M, unsent

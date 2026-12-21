@@ -8,6 +8,8 @@
 
 - Remote media (`BrowserMedia.swift`, `BrowserRemoteInput.swift`): `maxPixels` 4096...4096*2304, `maxFps` 1...60; `BrowserMediaEndReason` unknown -> `.stopped`. `BrowserInputParams.remote` omitted when nil (v73 payloads stay byte-identical); remote connections send `remote` only. Positions are fractions 0...1; `modifiers` order shift 1, control 2, option 4, command 8 (`maxModifiers` 15 = host `kMaxRemoteMods`; the local `BrowserHostInput.modsMask` is 31, +Caps Lock 16); `validated()` clamps positions and wheel (+-10) and refuses non-finite, long strings (key.text <= `maxCharsBytes`), control chars, and commands not a unique list of <= `maxCommands` 8 from `allowedCommands` (= host `kRemoteCommands`, checked by `hostAllowlistMatches`); a `modifierKeys` code (#545, = host `IsRemoteModifier`) must be exactly its key (name, no text/commands, not `char`). `copy`/`cut` answer `.browserSelection` (<= 1 MiB).
 
+- Stills (219, #1521): `BrowserMediaAttachParams.stills` (malformed -> nil); only then lane `frame` flag 0x10 + u32 content id (after the region) and tag 7 `still` (epoch, content, index, count, w, h, bytes; whole <= `SimulatorWire.maxStillBytes` 8 MiB), answered by tag 8 `stillAck`. An older daemon ignores the field and sends neither.
+
 ## Disk
 
 - `disk.lowSpace` event (106, #803): `DiskLowSpace{volumePath, freeBytes, thresholdBytes, freedBytes, trashedSlots, stillLow}`, all required; one-shot, no state, no `NotificationKind` (no session); tools never get it. `DiskLowSpaceWireTests`.

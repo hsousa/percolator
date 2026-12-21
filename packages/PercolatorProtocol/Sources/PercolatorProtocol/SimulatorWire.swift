@@ -6,6 +6,8 @@ public enum SimulatorWire {
     public static let streamMask: UInt32 = 0xC000_0000
     public static func isVideoStream(_ id: UInt32) -> Bool { id & streamMask == streamFlag }
     public static let maxFramePayload = 4 * 1024 * 1024
+    /// A whole browser still (PNG, all its chunks; #1521).
+    public static let maxStillBytes = 8 * 1024 * 1024
 }
 
 /// Shared-memory frame ring layout (#289). Constants only; little-endian native.
@@ -79,6 +81,27 @@ public struct LaneStartOptions: Equatable, Hashable, Sendable {
     var isEmpty: Bool { region == nil && outputWidth == nil && outputHeight == nil }
 }
 
+/// One piece of a lossless picture (PNG) of a settled browser page (#1521): `content` = the content id of the frames
+/// showing the same page. Pieces come in order, `index` 0..<`count`; `width` x `height` = the picture's pixels.
+public struct LaneStillChunk: Equatable, Hashable, Sendable {
+    public var epoch: UInt32
+    public var content: UInt32
+    public var index: UInt16
+    public var count: UInt16
+    public var width: UInt16
+    public var height: UInt16
+    public var bytes: Data
+    public init(epoch: UInt32, content: UInt32, index: UInt16, count: UInt16, width: UInt16, height: UInt16, bytes: Data) {
+        self.epoch = epoch
+        self.content = content
+        self.index = index
+        self.count = count
+        self.width = width
+        self.height = height
+        self.bytes = bytes
+    }
+}
+
 /// One message on a simulator video stream (#289): a `FrameKind.data` frame whose `TerminalData` header (offset 0) is
 /// followed by a tag byte and a big-endian body. Decoding is bounds-checked and never traps. Encoding traps
 /// (`precondition`) on more than 255 `codecPrefs` or `parameterSets`, or a parameter set over 65535 bytes: dropping
@@ -87,16 +110,20 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
     case start(version: UInt8, epoch: UInt32, maxLongSide: UInt16, codecPrefs: [SimulatorCodec], options: LaneStartOptions? = nil)
     case config(codec: SimulatorCodec, pixelWidth: UInt16, pixelHeight: UInt16, displayScale: Float,
                 orientationDegrees: UInt16, epoch: UInt32, parameterSets: [Data])
-    case frame(seq: UInt32, keyframe: Bool, ptsUs: UInt64, payload: Data, refresh: Bool = false, region: LaneRegion? = nil)
+    case frame(seq: UInt32, keyframe: Bool, ptsUs: UInt64, payload: Data, refresh: Bool = false, region: LaneRegion? = nil,
+               /// Changes when the page's pixels do (#1521); only on a stream attached with `stills`.
+               content: UInt32? = nil)
     /// `epoch` = the stream's `start` epoch: an ack of an older stream never credits a newer one.
     case ack(epoch: UInt32, seq: UInt32, receiptUs: UInt64)
     case keyframeRequest
     case stop(SimulatorLaneStopReason)
+    case still(LaneStillChunk)
+    case stillAck(epoch: UInt32, content: UInt32, index: UInt16)
 
     public static let laneVersion: UInt8 = 1
 
     private enum Tag: UInt8 {
-        case start = 1, config, frame, ack, keyframeRequest, stop
+        case start = 1, config, frame, ack, keyframeRequest, stop, still, stillAck
     }
 
     public func frame(streamID: UInt32) -> Frame {
@@ -135,12 +162,13 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
                 body.appendBE(UInt16(set.count))
                 body.append(set)
             }
-        case let .frame(seq, keyframe, ptsUs, payload, refresh, region):
+        case let .frame(seq, keyframe, ptsUs, payload, refresh, region, content):
             body.append(Tag.frame.rawValue)
             body.appendBE(seq)
-            body.append((keyframe ? 1 : 0) | (refresh ? 2 : 0) | (region != nil ? 8 : 0))
+            body.append((keyframe ? 1 : 0) | (refresh ? 2 : 0) | (region != nil ? 8 : 0) | (content != nil ? 16 : 0))
             body.appendBE(ptsUs)
             if let region { body.appendRegion(region) }
+            if let content { body.appendBE(content) }
             body.append(payload)
         case let .ack(epoch, seq, receiptUs):
             body.append(Tag.ack.rawValue)
@@ -152,6 +180,20 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
         case let .stop(reason):
             body.append(Tag.stop.rawValue)
             body.append(reason.rawValue)
+        case let .still(chunk):
+            body.append(Tag.still.rawValue)
+            body.appendBE(chunk.epoch)
+            body.appendBE(chunk.content)
+            body.appendBE(chunk.index)
+            body.appendBE(chunk.count)
+            body.appendBE(chunk.width)
+            body.appendBE(chunk.height)
+            body.append(chunk.bytes)
+        case let .stillAck(epoch, content, index):
+            body.append(Tag.stillAck.rawValue)
+            body.appendBE(epoch)
+            body.appendBE(content)
+            body.appendBE(index)
         }
         return TerminalData(streamID: streamID, offset: 0, bytes: body).frame()
     }
@@ -203,14 +245,8 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
             self = .config(codec: codec, pixelWidth: width, pixelHeight: height, displayScale: Float(bitPattern: scale),
                            orientationDegrees: orientation, epoch: epoch, parameterSets: sets)
         case .frame:
-            guard let seq = reader.u32(), let flags = reader.u8(), let pts = reader.u64() else { return nil }
-            var region: LaneRegion?
-            if flags & 8 != 0 {
-                guard let parsed = reader.region() else { return nil }
-                region = parsed
-            }
-            self = .frame(seq: seq, keyframe: flags & 1 != 0, ptsUs: pts, payload: Data(reader.rest()),
-                          refresh: flags & 2 != 0, region: region)
+            guard let frame = Self.frame(from: &reader) else { return nil }
+            self = frame
         case .ack:
             guard let epoch = reader.u32(), let seq = reader.u32(), let receipt = reader.u64(), reader.isAtEnd else { return nil }
             self = .ack(epoch: epoch, seq: seq, receiptUs: receipt)
@@ -220,7 +256,32 @@ public enum SimulatorLaneMessage: Equatable, Sendable {
         case .stop:
             guard let raw = reader.u8(), reader.isAtEnd else { return nil }
             self = .stop(SimulatorLaneStopReason(rawValue: raw) ?? .normal)
+        case .still:
+            guard let epoch = reader.u32(), let content = reader.u32(), let index = reader.u16(), let count = reader.u16(),
+                  let width = reader.u16(), let height = reader.u16(), index < count, width > 0, height > 0, !reader.isAtEnd
+            else { return nil }
+            self = .still(LaneStillChunk(epoch: epoch, content: content, index: index, count: count, width: width, height: height,
+                                         bytes: Data(reader.rest())))
+        case .stillAck:
+            guard let epoch = reader.u32(), let content = reader.u32(), let index = reader.u16(), reader.isAtEnd else { return nil }
+            self = .stillAck(epoch: epoch, content: content, index: index)
         }
+    }
+
+    private static func frame(from reader: inout LaneByteReader) -> Self? {
+        guard let seq = reader.u32(), let flags = reader.u8(), let pts = reader.u64() else { return nil }
+        var region: LaneRegion?
+        if flags & 8 != 0 {
+            guard let parsed = reader.region() else { return nil }
+            region = parsed
+        }
+        var content: UInt32?
+        if flags & 16 != 0 {
+            guard let parsed = reader.u32() else { return nil }
+            content = parsed
+        }
+        return .frame(seq: seq, keyframe: flags & 1 != 0, ptsUs: pts, payload: Data(reader.rest()),
+                      refresh: flags & 2 != 0, region: region, content: content)
     }
 }
 

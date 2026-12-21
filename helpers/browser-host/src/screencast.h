@@ -9,7 +9,15 @@
 // What the screencast sends to the page (Page.startScreencast, Page.stopScreencast, Page.screencastFrameAck).
 @protocol PBHCastChannel <NSObject>
 - (int)send:(NSString *)method params:(NSDictionary *)params;
+// `then` gets the result (or error) as raw JSON; returns 0 (and never calls it) when the call couldn't be sent.
+- (int)send:(NSString *)method
+       params:(NSDictionary *)params
+    sessionId:(NSString *)sessionId
+         then:(void (^)(BOOL ok, NSData *json))then;
 @end
+
+// A settled page's lossless picture for one viewer: a PNG at the page's own pixels, showing `content`.
+typedef void (^PBHStillOutput)(NSString *sid, NSData *png, int width, int height, uint32_t content);
 
 // Page.startScreencast (JPEG) -> decoded off the main thread into BGRA IOSurface pixel buffers (newest frame wins
 // while one decodes) -> fanned out, at most 60 frames a second, to every encoder session (media_session.h): the media
@@ -19,12 +27,21 @@
 // Cast size: pbh::CastBox of the media sessions' maxPixels and the op's box over the page (media_channel.h
 // CastSizer): the first session starts the cast at once, the last removal stops it at once, a changed box (sessions
 // added/removed, page resized) restarts it debounced (restartDelay).
+// A decoded frame equal to the last one is no change (a screenshot makes Chromium cast the same picture again). Settled
+// pages (#1521, media_channel.h SettleBitrate/StillPacer): settleDelay after the last change every media session gets
+// kSettlePasses more encodes of the last frame at a raised bitrate; a still (Page.captureScreenshot, PNG) follows for the
+// sessions that take them.
 @interface PBHScreencast : NSObject
 - (instancetype)initWithDevTools:(id<PBHCastChannel>)devtools;
 @property(nonatomic, copy) NSString *label;
 @property(nonatomic) int bitrate;  // the op's bits/s (default 4 Mbit/s)
 @property(nonatomic) int quality;  // JPEG quality asked of Chromium, 1...100 (default 85)
 @property(nonatomic) double restartDelay;  // debounce of a size change, s (default 0.15; tests shorten it)
+@property(nonatomic) double settleDelay;   // s after the last change (default pbh::kSettleDelay; tests move it)
+// The colour space of the page's pixels: Chromium casts display pixels as a JPEG without a profile. Main thread; nil block
+// or NULL = sRGB.
+@property(nonatomic, copy) CGColorSpaceRef (^pageColorSpace)(void);
+@property(nonatomic, copy) PBHStillOutput onStill;  // main thread
 @property(nonatomic, readonly) BOOL casting;
 // The op's encoded frames (AVCC, main queue). Unset: counted only.
 @property(nonatomic, copy) PBHEncoderOutput onFrame;

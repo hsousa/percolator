@@ -34,7 +34,19 @@ typedef void (^PBHMediaOutput)(NSString *sid, NSData *avcc, PBHFrameInfo info);
 @property(nonatomic, readonly) CFTimeInterval lastEncodeAt;
 // PBHScreencast's deferred encodeLatestFor: is scheduled (one at a time per session).
 @property(nonatomic) BOOL latestPending;
-- (void)encode:(CVPixelBufferRef)pb;  // skipped (dirty) while held; nothing after invalidate
+- (void)encode:(CVPixelBufferRef)pb;  // content 0
+// `content` = which picture this is (PBHFrameInfo.content). Skipped (dirty) while held; nothing after invalidate.
+- (void)encode:(CVPixelBufferRef)pb content:(uint32_t)content;
+// The content last handed to the encoder (0 = none), and whether a keyframe or refresh was asked since.
+@property(nonatomic, readonly) uint32_t lastContent;
+@property(nonatomic, readonly) BOOL recoveryAsked;
+// Settled page (#1521, PBHScreencast): passes still to encode, and the encoder at pbh::SettleBitrate meanwhile (`bitrate`
+// stays the viewer's).
+@property(nonatomic) int passesLeft;
+@property(nonatomic) BOOL settling;
+// This viewer takes lossless stills; `stillContent` = the last one it was given (0 = none).
+@property(nonatomic) BOOL stills;
+@property(nonatomic) uint32_t stillContent;
 - (void)requestKeyframe;
 - (void)requestRefresh;
 - (void)setRate:(int)bitrate fps:(int)fps;

@@ -86,6 +86,7 @@ struct SocketServer::State : std::enable_shared_from_this<SocketServer::State> {
     std::string sid;
     std::string bytes;
     bool ended = false;  // kMediaEnded: the sid's last record; its accounting goes once written
+    bool still = false;  // kMediaStill: accounted apart (MediaBacklog::OfferStill)
   };
 
   const std::string token;
@@ -670,7 +671,11 @@ void SocketServer::State::FlushMedia() {
     if (media_off == rec->bytes.size()) {
       media_out.pop_front();
       media_off = 0;
-      media_backlog.Sent(rec->sid, rec->bytes.size());
+      if (rec->still) {
+        media_backlog.StillSent(rec->sid, rec->bytes.size());
+      } else {
+        media_backlog.Sent(rec->sid, rec->bytes.size());
+      }
       if (rec->ended) media_backlog.Forget(rec->sid);
     }
   }
@@ -719,7 +724,8 @@ SocketServer::MediaSend SocketServer::SendMedia(const std::string& sid, std::str
     // Flags byte: after u32 len and the sid (u8 length + bytes); EncodeMediaRecord's layout.
     size_t at = record.size() > 4 ? 5 + static_cast<uint8_t>(record[4]) : record.size();
     bool ended = at < record.size() && (static_cast<uint8_t>(record[at]) & kMediaEnded);
-    switch (s->media_backlog.Offer(sid, record.size(), keyframe, ended)) {
+    bool still = at < record.size() && (static_cast<uint8_t>(record[at]) & kMediaStill);
+    switch (still ? s->media_backlog.OfferStill(sid, record.size()) : s->media_backlog.Offer(sid, record.size(), keyframe, ended)) {
       case MediaBacklog::Verdict::Drop:
         s->media_dropped++;
         return MediaSend::Dropped;
@@ -730,7 +736,7 @@ SocketServer::MediaSend SocketServer::SendMedia(const std::string& sid, std::str
         break;
     }
     if (!s->media_backlog.OverConnectionLimit()) {
-      s->media_out.push_back(std::make_shared<State::MediaOut>(State::MediaOut{sid, std::move(record), ended}));
+      s->media_out.push_back(std::make_shared<State::MediaOut>(State::MediaOut{sid, std::move(record), ended, still}));
     } else {
       // The daemon stopped reading media altogether: close the queue now (later sends = NoChannel), drop the
       // connection on the server queue.

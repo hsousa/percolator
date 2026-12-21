@@ -15,6 +15,7 @@ How-it-works for per-session models and hosts. Invariants: `packages/PercolatorC
 
 - `BrowserMediaSession` holds the topic from first join to `stop`. `tabGone` is NOT "tab closed" (`tab.dropped` sends it): caller checks the tab.
 - `startTimeout` 5 s; second timeout in a row -> `.startTimedOut`.
+- Stills (#1521): the lane acks each `still` piece at receipt, `BrowserStillAssembly` joins them, the sink decodes the PNG off the frames' path (`prepareStill`), and it shows only while the newest frame received has its content id. Hidden AFTER a frame of other content (or the first after a `config`: ids may start again) decodes, never before: the older video would show through. A decoder rebuilt mid-page keeps the still; a new lane starts over.
 - `stop()` waits for in-flight attaches (<= `attachWaitLimit` 5 s) before ONE detach (daemon runs requests concurrently; a detach could overtake an attach). `BrowserMediaSuccession` stops an old session's late detach ending a newer session's attach.
 
 ## Simulator (#289, #290, #348, #351)

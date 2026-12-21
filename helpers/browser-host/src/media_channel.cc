@@ -26,6 +26,8 @@ bool GetBe(std::string_view in, size_t* pos, int bytes, uint64_t* out) {
   return true;
 }
 
+size_t PayloadLimit(uint8_t flags) { return flags & kMediaStill ? kMaxStillPayload : kMaxMediaPayload; }
+
 bool SidArg(const ArgMap& args, std::string* out) {
   auto it = args.find("sid");
   if (it == args.end() || !IsValidSid(it->second)) return false;
@@ -60,6 +62,23 @@ bool TokensArg(const std::string& v, std::vector<uint64_t>* out) {
 
 }  // namespace
 
+std::optional<std::pair<int, int>> PngSize(std::string_view png) {
+  constexpr std::string_view kHead("\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+  uint64_t w = 0, h = 0;
+  size_t pos = kHead.size();
+  if (png.substr(0, pos) != kHead || !GetBe(png, &pos, 4, &w) || !GetBe(png, &pos, 4, &h)) return std::nullopt;
+  if (w == 0 || h == 0 || w > 65535 || h > 65535) return std::nullopt;
+  return std::pair<int, int>(static_cast<int>(w), static_cast<int>(h));
+}
+
+double SettleBitrate(double bitrate) { return std::max(bitrate, std::min(bitrate * 4, kMaxSettleBitrate)); }
+
+void StillPacer::Changed(double now) {
+  if (!captured_) return;
+  delay_ = now - *captured_ < kStillWorth ? std::min(delay_ * 2, kMaxStillDelay) : kStillDelay;
+  captured_.reset();
+}
+
 bool IsValidSid(std::string_view sid) {
   if (sid.empty() || sid.size() > kMaxSidLength) return false;
   for (char c : sid) {
@@ -70,9 +89,9 @@ bool IsValidSid(std::string_view sid) {
 }
 
 std::optional<std::string> EncodeMediaRecord(const MediaRecord& r, std::string_view payload) {
-  if (!IsValidSid(r.sid) || payload.size() > kMaxMediaPayload) return std::nullopt;
-  bool crop = (r.flags & kMediaCrop) != 0;
-  size_t len = 1 + r.sid.size() + 1 + 8 + 2 + 2 + 8 + (crop ? 8 : 0) + payload.size();
+  if (!IsValidSid(r.sid) || payload.size() > PayloadLimit(r.flags)) return std::nullopt;
+  bool crop = (r.flags & kMediaCrop) != 0, content = (r.flags & kMediaContent) != 0;
+  size_t len = 1 + r.sid.size() + 1 + 8 + 2 + 2 + 8 + (crop ? 8 : 0) + (content ? 4 : 0) + payload.size();
   std::string out;
   out.reserve(4 + len);
   PutBe(&out, len, 4);
@@ -86,6 +105,7 @@ std::optional<std::string> EncodeMediaRecord(const MediaRecord& r, std::string_v
   if (crop) {
     for (uint16_t c : r.crop) PutBe(&out, c, 2);
   }
+  if (content) PutBe(&out, r.content, 4);
   out.append(payload);
   return out;
 }
@@ -111,7 +131,11 @@ bool DecodeMediaRecord(std::string_view bytes, MediaRecord* out, std::string_vie
       c = static_cast<uint16_t>(v);
     }
   }
-  if (bytes.size() - pos > kMaxMediaPayload) return false;
+  if (r.flags & kMediaContent) {
+    if (!GetBe(bytes, &pos, 4, &v)) return false;
+    r.content = static_cast<uint32_t>(v);
+  }
+  if (bytes.size() - pos > PayloadLimit(r.flags)) return false;
   *payload = bytes.substr(pos);
   *out = std::move(r);
   return true;
@@ -131,6 +155,11 @@ std::optional<MediaControl> ParseMediaControl(const Request& req) {
         !RangeArg(a, "fps", 1, kMaxMediaFps, &c.fps) ||
         !RangeArg(a, "maxPixels", kMinMediaPixels, kMaxCastArea, &c.max_pixels)) {
       return std::nullopt;
+    }
+    if (auto stills = a.find("stills"); stills != a.end()) {
+      if (stills->second != "true" && stills->second != "false") return std::nullopt;
+      c.stills = stills->second == "true";
+      keys++;
     }
   } else if (req.op == "rate") {
     c.kind = MediaControl::Kind::Rate;
@@ -176,6 +205,22 @@ MediaBacklog::Verdict MediaBacklog::Offer(const std::string& sid, size_t bytes, 
   return Verdict::Queue;
 }
 
+MediaBacklog::Verdict MediaBacklog::OfferStill(const std::string& sid, size_t bytes) {
+  Entry& e = entries_[sid];
+  if (e.lost || e.still > 0) return Verdict::Drop;
+  e.still = bytes;
+  total_ += bytes;
+  return Verdict::Queue;
+}
+
+void MediaBacklog::StillSent(const std::string& sid, size_t bytes) {
+  auto it = entries_.find(sid);
+  if (it == entries_.end()) return;
+  size_t n = std::min(bytes, it->second.still);
+  it->second.still -= n;
+  total_ -= n;
+}
+
 void MediaBacklog::Sent(const std::string& sid, size_t bytes) {
   auto it = entries_.find(sid);
   if (it == entries_.end()) return;
@@ -187,7 +232,7 @@ void MediaBacklog::Sent(const std::string& sid, size_t bytes) {
 void MediaBacklog::Forget(const std::string& sid) {
   auto it = entries_.find(sid);
   if (it == entries_.end()) return;
-  total_ -= it->second.queued;
+  total_ -= it->second.queued + it->second.still;
   entries_.erase(it);
 }
 

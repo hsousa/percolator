@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -314,7 +315,8 @@ public final class BrowserMediaSession {
 
     private func attachOnce(_ id: Int) async -> Outcome {
         guard let source = provider() else { return .retry(streamed: false) }
-        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: key.wireSurface)
+        let params = BrowserMediaAttachParams(tabID: key.tab, maxPixels: maxPixels, maxFps: maxFps, codecs: [.h264], surface: key.wireSurface,
+                                              stills: true)
         attachSentOn = source
         attachSeq += 1
         let seq = attachSeq
@@ -618,6 +620,10 @@ private final class SizeSink: SimulatorFrameSink, Sendable {
         if ok, let lane, pictured.withLock({ first in defer { first = true }; return !first }) { await onPicture(lane) }
         return ok
     }
+
+    func prepareStill(_ still: BrowserStill) async -> CGImage? { await inner.prepareStill(still) }
+    func showStill(_ image: CGImage) async { await inner.showStill(image) }
+    func hideStill() async { await inner.hideStill() }
 }
 
 public typealias BrowserMediaSessionRegistry = RefCountedSessions<BrowserTabKey, BrowserMediaSession>

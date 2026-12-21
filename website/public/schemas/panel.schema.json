@@ -1,5 +1,77 @@
 {
   "$defs" : {
+    "option" : {
+      "additionalProperties" : false,
+      "description" : "One choice of a segmented control or picker.",
+      "properties" : {
+        "symbol" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        },
+        "value" : {
+          "type" : "string"
+        }
+      },
+      "required" : [
+        "value",
+        "title"
+      ],
+      "type" : "object"
+    },
+    "prop" : {
+      "additionalProperties" : false,
+      "description" : "One prop: its default and how it is edited on the form that opens the panel and in Settings.",
+      "properties" : {
+        "ask" : {
+          "description" : "Ask for it when a person opens the panel; otherwise it is applied silently.",
+          "type" : "boolean"
+        },
+        "default" : {
+          "description" : "Its value until one is set in Settings; an object default goes here too.",
+          "examples" : [
+            "open"
+          ]
+        },
+        "help" : {
+          "description" : "A footnote under the field.",
+          "maxLength" : 500,
+          "type" : "string"
+        },
+        "kind" : {
+          "description" : "How it is edited (default: toggle for a true or false default, else text).",
+          "enum" : [
+            "text",
+            "textarea",
+            "picker",
+            "toggle"
+          ],
+          "type" : "string"
+        },
+        "label" : {
+          "description" : "Shown instead of the name.",
+          "examples" : [
+            "State"
+          ],
+          "maxLength" : 200,
+          "type" : "string"
+        },
+        "options" : {
+          "description" : "A picker's choices.",
+          "items" : {
+            "$ref" : "#/$defs/option"
+          },
+          "maxItems" : 100,
+          "minItems" : 1,
+          "type" : "array"
+        }
+      },
+      "required" : [
+        "default"
+      ],
+      "type" : "object"
+    },
     "refresh" : {
       "additionalProperties" : false,
       "description" : "When an open tab reruns on its own.",
@@ -85,10 +157,30 @@
       "type" : "integer"
     },
     "props" : {
-      "description" : "Props and their defaults: a tab's own props (from panel.open) replace them by key.",
+      "additionalProperties" : {
+        "oneOf" : [
+          {
+            "$ref" : "#/$defs/prop"
+          },
+          {
+            "description" : "Shorthand for a plain default.",
+            "type" : [
+              "string",
+              "number",
+              "boolean",
+              "array",
+              "null"
+            ]
+          }
+        ]
+      },
+      "description" : "Props by name. A run gets the default, or the value set in Settings, or the tab's own (from panel.open).",
       "examples" : [
         {
-          "state" : "open"
+          "state" : {
+            "ask" : true,
+            "default" : "open"
+          }
         }
       ],
       "type" : "object"

@@ -3,12 +3,12 @@ import PercolatorProtocol
 import XCTest
 
 /// Settings > Panels (#1429): the host's pane lists its panels, a panel's page writes and removes its refresh override,
-/// overrides of a panel that is gone are listed and removed; a project's page lists its own panels and approves one.
+/// overrides of a panel that is gone are listed and removed; its silent props are set and reset (#1486); a project's page lists its own panels and approves one.
 final class PanelSettingsUITests: PercolatorUITestCase {
-    private func installPanel(_ name: String, in root: URL, capabilities: String = "[]") throws {
+    private func installPanel(_ name: String, in root: URL, capabilities: String = "[]", props: String = "{}") throws {
         let folder = root.appending(path: name, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try #"{"panelAPI":1,"capabilities":\#(capabilities),"title":"Pull requests","run":["/bin/sh","-c","echo warming up >&2; echo '{}'"],"refresh":{"every":60}}"#
+        try #"{"panelAPI":1,"capabilities":\#(capabilities),"title":"Pull requests","run":["/bin/sh","-c","echo warming up >&2; echo '{}'"],"refresh":{"every":60},"props":\#(props)}"#
             .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
     }
 
@@ -60,6 +60,49 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         element("panel-settings-output-done").click()
         XCTAssertTrue(waitGone(output), "Done didn't close the output")
         XCTAssertTrue(element("panel-settings-reveal").exists, "This Mac's panel offers Reveal in Finder")
+    }
+
+    func testAPanelsSilentPropsAreSetAndReset() async throws {
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let props = #"{"limit":10,"drafts":false,"prompt":{"default":"Work on {n}","kind":"textarea","label":"Prompt"}}"#
+        try installPanel("prs", in: daemon.home.appending(path: "panels", directoryHint: .isDirectory), props: props)
+        launchApp()
+        openSettings(tab: "Panels", pane: "panels-pane")
+        let row = element("panel-settings-row-prs")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the host's panel isn't listed")
+        row.click()
+
+        let limit = element("panel-settings-prop-limit")
+        XCTAssertTrue(limit.waitForExistence(timeout: 10), "no field for the limit prop")
+        limit.click()
+        limit.typeKey("a", modifierFlags: .command)
+        limit.typeText("25\r")
+        try await waitForProps(["limit": .number(25)])
+        element("panel-settings-prop-drafts").click()
+        try await waitForProps(["limit": .number(25), "drafts": .bool(true)])
+
+        // A textarea is sent on leaving it.
+        let prompt = element("panel-settings-prop-prompt")
+        prompt.click()
+        prompt.typeKey("a", modifierFlags: .command)
+        prompt.typeText("Fix {n}\rfirst")
+        limit.click()
+        try await waitForProps(["limit": .number(25), "drafts": .bool(true), "prompt": .string("Fix {n}\nfirst")])
+
+        for name in ["limit", "drafts", "prompt"] {
+            let reset = element("panel-settings-prop-\(name)-reset")
+            XCTAssertTrue(reset.waitForExistence(timeout: 10), "no Reset to Default for \(name)")
+            reset.click()
+            XCTAssertTrue(waitGone(reset), "\(name) wasn't reset")
+        }
+        try await waitForProps(nil)
+        XCTAssertEqual(limit.value as? String, "10", "the default isn't shown again")
+    }
+
+    private func waitForProps(_ props: [String: JSONValue]?) async throws {
+        _ = try await daemon.poll("panels.props.prs = \(String(describing: props))", timeout: .seconds(10)) {
+            try await self.hostSettings()?.panelProps?["prs"] == props ? true : nil
+        }
     }
 
     func testAProjectPagesPanelIsApprovedFromSettings() async throws {

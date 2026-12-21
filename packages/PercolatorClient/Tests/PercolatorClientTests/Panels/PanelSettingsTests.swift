@@ -90,6 +90,52 @@ import PercolatorProtocol
         #expect(unset == host[0].keys)
     }
 
+    /// #1486: a prop's row shows the value in force; a saved one that no longer fits is listed apart, and written per scope.
+    @Test func propsShowTheirValueInForceAndUnusedValuesApart() async throws {
+        var panel = info("prs", .host)
+        panel.propFields = [
+            PanelProp(name: "limit", defaultValue: .number(10)), PanelProp(name: "note", defaultValue: .string("d"), kind: .textarea),
+            PanelProp(name: "repo", defaultValue: .string("x"), ask: true),
+        ]
+        var all = settings(projects: ["p1": PanelOverrides(props: ["prs": ["repo": .string("project")]])])
+        all.panelProps = ["prs": ["limit": .string("many"), "note": .string("mine"), "gone": .array([.number(1)]), "a.b": .bool(true)]]
+
+        let rows = P.propRows(panel, scope: .host, settings: all)
+        #expect(rows.map(\.id) == ["limit", "note", "repo"])
+        #expect(rows.map(\.value) == [.number(10), .string("mine"), .string("x")] && rows.map(\.isSet) == [false, true, false])
+        let unused = P.unusedPropValues(panel, scope: .host, settings: all)
+        #expect(unused.map(\.id) == ["gone", "limit"] && unused.map(\.value) == ["[1]", "many"])
+        #expect(P.propRows(panel, scope: .project(project), settings: all).map(\.value) == [.number(10), .string("d"), .string("project")])
+        #expect(P.unusedPropValues(panel, scope: .project(project), settings: all).isEmpty)
+        // An older daemon says no props; a broken panel.json leaves nothing to judge by.
+        #expect(P.propRows(info("prs", .host), scope: .host, settings: nil).isEmpty)
+        var broken = info("prs", .host)
+        broken.error = "bad"
+        #expect(P.unusedPropValues(broken, scope: .host, settings: all).isEmpty)
+
+        var writes: [String] = []
+        for scope in [P.Scope.host, .project(project)] {
+            let model = PanelSettingsModel(
+                scope: scope, catalog: { [] }, approve: { _, _ in }, setSetting: { key, value in writes.append("\(key)=\(value)") })
+            try await model.setProp("prs", "limit", .number(5))
+            try await model.setProp("prs", "limit", nil)
+        }
+        #expect(writes == [
+            "panels.props.prs.limit=\(HostSettingValue.json(.number(5)))", "panels.props.prs.limit=\(HostSettingValue.unset)",
+            "panels.project.p1.props.prs.limit=\(HostSettingValue.json(.number(5)))", "panels.project.p1.props.prs.limit=\(HostSettingValue.unset)",
+        ])
+    }
+
+    @Test func aMissingPanelsPropsAreRemovedWithItsOtherOverrides() {
+        var all = settings(every: ["gone": 120], projects: ["p1": PanelOverrides(props: ["left": ["x": .bool(true)]])])
+        all.panelProps = ["gone": ["b": .number(1), "a": .number(2)], "prs": ["x": .number(1)]]
+        let host = P.missingOverrides([info("prs", .host)], scope: .host, settings: all)
+        #expect(host.map(\.panel) == ["gone"] && host[0].summary == "Every 2 min, 2 props")
+        #expect(host[0].keys == [HostSettingKey.panelEvery("gone"), HostSettingKey.panelProp("gone", "a"), HostSettingKey.panelProp("gone", "b")])
+        let mine = P.missingOverrides([], scope: .project(project), settings: all)
+        #expect(mine.map(\.summary) == ["1 prop"] && mine[0].keys == [HostSettingKey.projectPanelProp(project, "left", "x")])
+    }
+
     @Test func wordsForIntervalsRunsAndOutput() {
         #expect([5, 30, 60, 90, 300, 3600, 5400, 86_400].map(P.interval) == ["5 s", "30 s", "1 min", "1 min 30 s", "5 min", "1 h", "1 h 30 min", "24 h"])
         #expect(P.intervalChoices(current: 300) == P.intervalPresets)

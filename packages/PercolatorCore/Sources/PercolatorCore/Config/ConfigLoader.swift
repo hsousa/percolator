@@ -315,8 +315,8 @@ public struct ConfigLoader: Sendable {
     }
 
     /// What `PanelsConfig` drops from a raw global `panels` value (#1418, #1429): one issue per `refresh` entry that
-    /// isn't a known mode, per `every` entry that isn't a whole number, the same inside each `projects.<id>`, and one for
-    /// a value that isn't a map at all.
+    /// isn't a known mode, per `every` entry that isn't a whole number, per `props` entry that isn't a table, the same
+    /// inside each `projects.<id>`, and one for a value that isn't a map at all.
     static func panelsIssues(_ panels: [String: Any], file: String) -> [ConfigIssue] {
         var issues = panelOverrideIssues(panels, prefix: "panels", file: file)
         guard let projects = panels["projects"], !(projects is NSNull) else { return issues }
@@ -329,7 +329,7 @@ public struct ConfigLoader: Sendable {
                 continue
             }
             issues += panelOverrideIssues(table, prefix: "panels.projects.\(id)", file: file)
-            for key in table.keys.sorted() where key != "refresh" && key != "every" {
+            for key in table.keys.sorted() where !["refresh", "every", "props"].contains(key) {
                 issues.append(ConfigIssue(file: file, message: #"Unknown key "panels.projects.\#(id).\#(key)""#))
             }
         }
@@ -357,6 +357,15 @@ public struct ConfigLoader: Sendable {
                 }
             } else {
                 issues.append(ConfigIssue(file: file, message: #""\#(prefix).every" isn't a map of panel names to seconds; ignored"#))
+            }
+        }
+        if let props = table["props"], !(props is NSNull) {
+            if let map = props as? [String: Any] {
+                issues += map.sorted { $0.key < $1.key }.compactMap { name, value in
+                    value is [String: Any] ? nil : ConfigIssue(file: file, message: #""\#(prefix).props.\#(name)" isn't a table of prop values; ignored"#)
+                }
+            } else {
+                issues.append(ConfigIssue(file: file, message: #""\#(prefix).props" isn't a map of panel names to prop values; ignored"#))
             }
         }
         return issues

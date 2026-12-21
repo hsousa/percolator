@@ -525,18 +525,23 @@ public struct SimulatorsConfig: Codable, Sendable, Equatable {
 
 /// `panels` (ADR 0050, #1418, #1429, global only): `refresh` maps a panel name to how its tabs refresh while hidden
 /// (`backoff`, `always`, `paused`), `every` to its interval in seconds, both overriding a host or bundled panel's
-/// manifest; `projects` holds a project's own panels' overrides by project local id, apart from the host's. An entry of
-/// the wrong type is dropped (`ConfigLoader` reports it).
+/// manifest, `props` to the values set for its props (#1486, any JSON); `projects` holds a project's own panels'
+/// overrides by project local id, apart from the host's. An entry of the wrong type is dropped (`ConfigLoader` reports it).
 public struct PanelsConfig: Codable, Sendable, Equatable {
     public var refresh: [String: PanelRefreshMode]?
     public var every: [String: Int]?
+    public var props: [String: [String: JSONValue]]?
     public var projects: [String: PanelOverrides]?
 
-    enum CodingKeys: String, CodingKey, CaseIterable { case refresh, every, projects }
+    enum CodingKeys: String, CodingKey, CaseIterable { case refresh, every, props, projects }
 
-    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, projects: [String: PanelOverrides]? = nil) {
+    public init(
+        refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil,
+        projects: [String: PanelOverrides]? = nil
+    ) {
         self.refresh = refresh
         self.every = every
+        self.props = props
         self.projects = projects
     }
 
@@ -544,6 +549,7 @@ public struct PanelsConfig: Codable, Sendable, Equatable {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         refresh = (try? container?.decodeIfPresent([String: LenientMode].self, forKey: .refresh))?.compactMapValues(\.value)
         every = (try? container?.decodeIfPresent([String: LenientInt].self, forKey: .every))?.compactMapValues(\.value)
+        props = (try? container?.decodeIfPresent([String: LenientProps].self, forKey: .props))?.compactMapValues(\.value)
         projects = (try? container?.decodeIfPresent([String: LenientOverrides].self, forKey: .projects))?.compactMapValues(\.value)
     }
 
@@ -559,6 +565,13 @@ public struct PanelsConfig: Codable, Sendable, Equatable {
         var value: Int?
 
         init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Int.self) }
+    }
+
+    /// One panel's prop values, nil when not a table.
+    struct LenientProps: Decodable {
+        var value: [String: JSONValue]?
+
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode([String: JSONValue].self) }
     }
 
     /// A project's entry that may not be a table (nil then); `PanelOverrides` drops its own bad entries.
@@ -776,6 +789,7 @@ public struct PercolatorConfig: Codable, Sendable, Equatable {
             panels: panels == nil && overlay.panels == nil ? nil : PanelsConfig(
                 refresh: (panels?.refresh ?? [:]).merging(overlay.panels?.refresh ?? [:]) { _, new in new },
                 every: (panels?.every ?? [:]).merging(overlay.panels?.every ?? [:]) { _, new in new },
+                props: (panels?.props ?? [:]).merging(overlay.panels?.props ?? [:]) { _, new in new },
                 projects: (panels?.projects ?? [:]).merging(overlay.panels?.projects ?? [:]) { _, new in new })
         )
     }

@@ -98,12 +98,12 @@ struct PanelRunner: Sendable {
     }
 
     func run(
-        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, props: [String: JSONValue]?,
-        context: PanelContext
+        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, saved: [String: JSONValue] = [:],
+        props: [String: JSONValue]?, context: PanelContext
     ) async throws -> PanelRunOutput {
         var input: [String: JSONValue] = ["event": event, "context": context.json]
         input["state"] = .object(state ?? [:])
-        input["props"] = .object((manifest.props ?? [:]).merging(props ?? [:]) { _, own in own })
+        input["props"] = .object(manifest.props(saved: saved, own: props))
         let stdin = try JSONEncoder().encode(JSONValue.object(input))
         let runner = if let scriptRunner, manifest.run.first == Self.scriptRunnerName { await BlockingIO.runToCompletion(scriptRunner) } else { URL?.none }
         let (executable, arguments) = try Self.command(manifest.run, folder: panel.folder, scriptRunner: runner)

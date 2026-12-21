@@ -12,12 +12,13 @@ import PercolatorProtocol
         defer { temp.remove() }
         let paths = PercolatorPaths(root: temp.url.appending(path: "home", directoryHint: .isDirectory))
         try paths.createRoot()
-        try Data(#"{"panels":{"refresh":{"ci":"paused"}}}"#.utf8).write(to: paths.configFile)
+        try Data(#"{"panels":{"refresh":{"ci":"paused"},"props":{"ci":{"repo":"a/b"}}}}"#.utf8).write(to: paths.configFile)
         let daemon = try await Daemon(
             paths: paths, version: "test", environment: StubClaude.environment, terminalShell: nil, registry: ProcessGroupRegistry(),
             xcslotBinary: nil)
         try await daemon.start()
         #expect(await daemon.panels.overridesInForce == ["ci": .paused])
+        #expect(await daemon.panels.overrides.savedProps(for: "ci", in: .host) == ["repo": .string("a/b")])
 
         try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.panelRefresh("ci"), value: .string("always")))
         #expect(await waitFor { await daemon.panels.overridesInForce == ["ci": .always] })
@@ -45,12 +46,13 @@ import PercolatorProtocol
         let other = ProjectID(host: project.id.host, local: "other")
         try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanel(project.id, .every, "prs"), value: .int(60)))
         try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanel(other, .every, "prs"), value: .int(90)))
+        try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.projectPanelProp(project.id, "prs", "repo"), value: .json(.string("mine"))))
         await daemon.panels.recordRun("prs", scope: .project(project.id), PanelLastRun(at: Date()))
         await daemon.panels.recordRun("prs", scope: .host, PanelLastRun(at: Date()))
 
         _ = try await admin.request(.projectRemove(ProjectRemoveParams(projectID: project.id, removeWorktrees: false, force: false)))
         let text = try String(contentsOf: paths.configFile, encoding: .utf8)
-        #expect(!text.contains(project.id.local) && text.contains("other"))
+        #expect(!text.contains(project.id.local) && !text.contains("mine") && text.contains("other"))
         #expect(await daemon.panels.lastRunCount == 1)
     }
 }

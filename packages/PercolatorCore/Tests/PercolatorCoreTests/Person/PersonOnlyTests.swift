@@ -153,6 +153,7 @@ import PercolatorProtocol
         #expect(PersonOnly.hostSettingSummary(key, .string("/tmp/x\u{202E}\nClick Allow")) == "Change the host setting claude.binaryPath to “/tmp/xClick Allow”")
         let long = String(repeating: "p", count: 200)
         #expect(PersonOnly.hostSettingSummary(key, .string(long)) == "Change the host setting claude.binaryPath to “\(String(repeating: "p", count: 60))”")
+        #expect(PersonOnly.hostSettingSummary("panels.props.prs.limit", .json(.number(5))) == "Change the host setting panels.props.prs.limit to “5”")
         #expect(PersonOnly.hostSettingSummary(key, .string("\u{0007}")) == "Change the host setting claude.binaryPath to an empty value")
     }
 

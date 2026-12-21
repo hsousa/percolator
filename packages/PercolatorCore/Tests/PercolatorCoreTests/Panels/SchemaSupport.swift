@@ -62,6 +62,8 @@ struct SchemaValidator {
                     check(field, fieldSchema, "\(path).\(key)", &errors)
                 } else if schema["additionalProperties"] == .bool(false) {
                     errors.append("\(path): unknown key \(key)")
+                } else if let others = schema["additionalProperties"], others.objectValue != nil {
+                    check(field, others, "\(path).\(key)", &errors)
                 }
             }
             for (key, needs) in schema["dependentRequired"]?.objectValue ?? [:] where object[key] != nil {

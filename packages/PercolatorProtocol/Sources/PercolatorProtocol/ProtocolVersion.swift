@@ -321,7 +321,11 @@ public enum ProtocolVersion {
 ///      `QueuedPromptTarget.deliver` (optional), `QueuedPrompt.delivered|quickReply`, `UserMessage.midTurn|quickReply`,
 ///      `Agent.deliversMidTurn` (optional, lossy); agent event `quickReply` (`QuickReply`)
 /// 217: `Snapshot.databaseProblem` (`DatabaseProblem`, optional, lossy): why the host's stored projects aren't shown (#1515)
-    public static let current = 217
+/// 218: panel props (#1486, ADR 0055): `PanelInfo.propFields` (`[PanelProp]`, optional, lossy) and `propValues`
+///      (every prop's value in force; `props` = only the asked ones');
+///      `HostSettings.panelProps` and `PanelOverrides.props` (optional, lossy) + host setting keys
+///      `panels.props.<panel>.<prop>` and `panels.project.<id>.props.<panel>.<prop>`; `HostSettingValue.json`
+    public static let current = 218
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

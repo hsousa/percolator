@@ -58,8 +58,12 @@ enum PanelSchema {
                     exclusiveMin: 0, example: 60),
                 "props": [
                     "type": "object",
-                    "description": "Props and their defaults: a tab's own props (from panel.open) replace them by key.",
-                    "examples": [["state": "open"]],
+                    "description": "Props by name. A run gets the default, or the value set in Settings, or the tab's own (from panel.open).",
+                    "additionalProperties": oneOf([
+                        ref("prop"),
+                        ["type": ["string", "number", "boolean", "array", "null"], "description": "Shorthand for a plain default."],
+                    ]),
+                    "examples": [["state": ["default": "open", "ask": true]]],
                 ],
                 "refresh": [
                     "description": "When an open tab reruns on its own: an interval in seconds, or an object.",
@@ -95,8 +99,27 @@ enum PanelSchema {
                     enumeration(
                         PanelRefreshSpec.Event.allCases.map(\.rawValue), "git: the session's git state changed; agent: an agent finished a turn."),
                     "Session events that rerun the tab."),
-            ])]
+            ]),
+            "prop": object(
+                "One prop: its default and how it is edited on the form that opens the panel and in Settings.",
+                [
+                    "default": ["description": "Its value until one is set in Settings; an object default goes here too.", "examples": ["open"]],
+                    "ask": boolean("Ask for it when a person opens the panel; otherwise it is applied silently."),
+                    "kind": enumeration(
+                        PanelPropKind.allCases.map(\.rawValue), "How it is edited (default: toggle for a true or false default, else text)."),
+                    "label": string("Shown instead of the name.", maxLength: 200, example: "State"),
+                    "help": string("A footnote under the field.", maxLength: 500),
+                    "options": list(ref("option"), "A picker's choices.", minItems: 1, maxItems: PanelPropsSpec.maxOptions),
+                ],
+                required: ["default"]),
+            "option": option]
         return root.value
+    }
+
+    private static var option: Node {
+        object(
+            "One choice of a segmented control or picker.",
+            ["value": string(), "title": string(), "symbol": string()], required: ["value", "title"])
     }
 
     // MARK: - View tree
@@ -140,9 +163,7 @@ enum PanelSchema {
                 ],
                 required: ["title"]),
             "action": action(kind: nil),
-            "option": object(
-                "One choice of a segmented control or picker.",
-                ["value": string(), "title": string(), "symbol": string()], required: ["value", "title"]),
+            "option": option,
             "toolbarItem": oneOf(["segmented", "picker", "search", "toggle", "button"].map { ref("toolbar.\($0)") }),
             "toolbar.segmented": choice(kind: "segmented"),
             "toolbar.picker": choice(kind: "picker"),

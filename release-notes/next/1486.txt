@@ -1,0 +1,2 @@
+NEW: Panels can take inputs without asking each time: every panel's inputs are set in Settings > Panels, and My issues' prompts are edited there. Panels ask on opening only for the inputs their author marks. (#1486)
+INTERNAL: protocol 218: panel prop descriptors (panel.json props with default, ask, kind, label, help, options), panels.props host settings and the json setting value. (#1486)

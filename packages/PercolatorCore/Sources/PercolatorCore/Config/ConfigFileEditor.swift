@@ -17,15 +17,20 @@ struct ConfigFileEditor: Sendable {
         case string(String)
         case bool(Bool)
         case int(Int)
+        /// A finite number that isn't an `Int`.
+        case number(Double)
         /// Members in order.
         case object([(String, JSONValue)])
         case array([JSONValue])
+        case null
 
         static func == (lhs: JSONValue, rhs: JSONValue) -> Bool {
             switch (lhs, rhs) {
             case let (.string(a), .string(b)): a == b
             case let (.bool(a), .bool(b)): a == b
             case let (.int(a), .int(b)): a == b
+            case let (.number(a), .number(b)): a == b
+            case (.null, .null): true
             case let (.object(a), .object(b)): a.elementsEqual(b) { $0.0 == $1.0 && $0.1 == $1.1 }
             case let (.array(a), .array(b)): a == b
             default: false
@@ -175,6 +180,8 @@ struct ConfigFileEditor: Sendable {
         case let .string(string): encode(string)
         case let .bool(flag): flag ? "true" : "false"
         case let .int(number): String(number)
+        case let .number(number): String(number)
+        case .null: "null"
         case let .object(members): "{" + members.map { "\(encode($0.0)): \(encode($0.1))" }.joined(separator: ", ") + "}"
         case let .array(items): "[" + items.map { encode($0) }.joined(separator: ", ") + "]"
         }

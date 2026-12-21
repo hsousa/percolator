@@ -115,6 +115,10 @@ public struct HostSettings: Codable, Hashable, Sendable {
     /// apart from the host panels' so a project panel of the same name never shares them. Nil from an older daemon or when
     /// none is set; lossy. Added in 213.
     public var projectPanels: [String: PanelOverrides]?
+    /// The global config's `panels.props`: the prop values set for each host or bundled panel, by panel then prop name
+    /// (#1486, ADR 0055), as saved: one that no longer fits its prop is ignored (`PanelProp.value(saved:)`). Nil from an
+    /// older daemon or when none is set; lossy. Added in 218.
+    public var panelProps: [String: [String: JSONValue]]?
 
     public init(
         autoName: AutoName, xcslotShims: Bool, userShimsInstalled: Bool? = nil, appleModelAvailable: Bool? = nil,
@@ -126,7 +130,8 @@ public struct HostSettings: Codable, Hashable, Sendable {
         pushAwayAfterMinutes: Int? = nil, pushLockCountsAsAway: Bool? = nil,
         xcslotSimBootCap: Int? = nil, xcslotSimBootCapAuto: Int? = nil,
         simulatorServices: [SimulatorServicesState.Service]? = nil, keepAwake: Bool? = nil,
-        panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil
+        panelRefresh: [String: PanelRefreshMode]? = nil, panelEvery: [String: Int]? = nil, projectPanels: [String: PanelOverrides]? = nil,
+        panelProps: [String: [String: JSONValue]]? = nil
     ) {
         self.autoName = autoName
         self.xcslotShims = xcslotShims
@@ -155,13 +160,14 @@ public struct HostSettings: Codable, Hashable, Sendable {
         self.panelRefresh = panelRefresh
         self.panelEvery = panelEvery
         self.projectPanels = projectPanels
+        self.panelProps = panelProps
     }
 
     private enum CodingKeys: String, CodingKey {
         case autoName, xcslotShims, xcslotSimIsolation, xcslotSimIdleShutdownMinutes, userShimsInstalled, appleModelAvailable, binaryPaths, agentDefaults, cliDefaults, legacyAgentDefaults
         case autoCompactAfter, idleCompaction, autoResumeOnLimit, planApproval, maxLiveChildren, unavailableModels, browserPublicSites, name
         case pushAwayAfterMinutes, pushLockCountsAsAway, xcslotSimBootCap, xcslotSimBootCapAuto, simulatorServices, keepAwake, panelRefresh
-        case panelEvery, projectPanels
+        case panelEvery, projectPanels, panelProps
     }
 
     public init(from decoder: any Decoder) throws {
@@ -195,6 +201,7 @@ public struct HostSettings: Codable, Hashable, Sendable {
         panelEvery = (try? container.decodeIfPresent([String: PanelOverrides.LossyInt].self, forKey: .panelEvery))?.map { $0.compactMapValues(\.value) }
         projectPanels = (try? container.decodeIfPresent([String: PanelOverrides.LossyEntry].self, forKey: .projectPanels))?
             .map { $0.compactMapValues(\.value) }
+        panelProps = (try? container.decodeIfPresent([String: PanelOverrides.LossyProps].self, forKey: .panelProps))?.map { $0.compactMapValues(\.value) }
     }
 
     /// A `panelRefresh` value that may be a mode this build doesn't know (nil then).
@@ -232,20 +239,23 @@ public struct HostSettings: Codable, Hashable, Sendable {
         try container.encodeIfPresent(panelRefresh, forKey: .panelRefresh)
         try container.encodeIfPresent(panelEvery, forKey: .panelEvery)
         try container.encodeIfPresent(projectPanels, forKey: .projectPanels)
+        try container.encodeIfPresent(panelProps, forKey: .panelProps)
     }
 }
 
-/// A `host.setSetting` value. Wire: `{"bool": true}`, `{"int": 4}`, `{"string": "x"}`, `{"strings": ["a"]}`, `{"unset": true}`
-/// (exactly one key). Added in 65 (#212).
+/// A `host.setSetting` value. Wire: `{"bool": true}`, `{"int": 4}`, `{"string": "x"}`, `{"strings": ["a"]}`, `{"json": 1.5}`,
+/// `{"unset": true}` (exactly one key). Added in 65 (#212); `json` in 218 (#1486).
 public enum HostSettingValue: Codable, Hashable, Sendable {
     case bool(Bool)
     case int(Int)
     case string(String)
     case strings([String])
+    /// Any JSON but null: a panel prop's value.
+    case json(JSONValue)
     /// Removes the key (the built-in default applies).
     case unset
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case bool, int, string, strings, unset }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case bool, int, string, strings, json, unset }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -258,6 +268,7 @@ public enum HostSettingValue: Codable, Hashable, Sendable {
         case .int: self = .int(try container.decode(Int.self, forKey: .int))
         case .string: self = .string(try container.decode(String.self, forKey: .string))
         case .strings: self = .strings(try container.decode([String].self, forKey: .strings))
+        case .json: self = .json(try container.decode(JSONValue.self, forKey: .json))
         case .unset:
             guard try container.decode(Bool.self, forKey: .unset) else {
                 throw DecodingError.dataCorruptedError(forKey: .unset, in: container, debugDescription: "unset must be true")
@@ -273,6 +284,7 @@ public enum HostSettingValue: Codable, Hashable, Sendable {
         case .int(let value): try container.encode(value, forKey: .int)
         case .string(let value): try container.encode(value, forKey: .string)
         case .strings(let value): try container.encode(value, forKey: .strings)
+        case .json(let value): try container.encode(value, forKey: .json)
         case .unset: try container.encode(true, forKey: .unset)
         }
     }
@@ -394,8 +406,25 @@ public enum HostSettingKey {
         return String(key.dropFirst(panelEveryPrefix.count))
     }
     private static let panelEveryPrefix = "panels.every."
-    /// What a `panels.project.<id>.…` key sets: the refresh mode or the interval.
-    public enum ProjectPanelSetting: String, Sendable, CaseIterable { case refresh, every }
+    /// `panels.props.<panel>.<prop>` (#1486): the value of a host or bundled panel's prop (`HostSettingValue.json`), or
+    /// unset (the manifest's default). A prop name holds no dot, a panel's may. Added in 218.
+    public static func panelProp(_ panel: String, _ prop: String) -> String { "\(panelPropsPrefix)\(panel).\(prop)" }
+    /// The panel and prop a `panels.props.<panel>.<prop>` key names (unvalidated), else nil.
+    public static func panelProp(fromKey key: String) -> (panel: String, prop: String)? {
+        key.hasPrefix(panelPropsPrefix) ? panelProp(fromTail: String(key.dropFirst(panelPropsPrefix.count))) : nil
+    }
+    /// `<panel>.<prop>`, split at the last dot; also the `panel` of a `ProjectPanelSetting.props` key.
+    public static func panelProp(fromTail tail: String) -> (panel: String, prop: String)? {
+        guard let dot = tail.lastIndex(of: "."), dot > tail.startIndex, tail.index(after: dot) < tail.endIndex else { return nil }
+        return (String(tail[..<dot]), String(tail[tail.index(after: dot)...]))
+    }
+    private static let panelPropsPrefix = "panels.props."
+    /// What a `panels.project.<id>.…` key sets: the refresh mode, the interval or (218) a prop's value.
+    public enum ProjectPanelSetting: String, Sendable, CaseIterable { case refresh, every, props }
+    /// `panels.project.<project local id>.props.<panel>.<prop>` (#1486): `panelProp(_:_:)` of a project's own panel.
+    public static func projectPanelProp(_ project: ProjectID, _ panel: String, _ prop: String) -> String {
+        projectPanel(project, .props, "\(panel).\(prop)")
+    }
     /// `panels.project.<project local id>.refresh|every.<name>` (#1429): a project panel's overrides, the values of
     /// `panelRefresh(_:)`/`panelEvery(_:)`, kept apart from the host panels'. Added in 213.
     public static func projectPanel(_ project: ProjectID, _ setting: ProjectPanelSetting, _ panel: String) -> String {
@@ -425,27 +454,30 @@ public enum HostSettingKey {
     }
 }
 
-/// One project's panel overrides in the global config's `panels.projects.<id>` (#1429): refresh mode and interval in
-/// seconds by panel name. Lossy: an entry of the wrong type is dropped. Added in 213.
+/// One project's panel overrides in the global config's `panels.projects.<id>` (#1429): refresh mode, interval in seconds
+/// and (218, #1486) prop values, by panel name. Lossy: an entry of the wrong type is dropped. Added in 213.
 public struct PanelOverrides: Codable, Hashable, Sendable {
     public var refresh: [String: PanelRefreshMode]?
     public var every: [String: Int]?
+    public var props: [String: [String: JSONValue]]?
 
-    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil) {
+    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil) {
         self.refresh = refresh
         self.every = every
+        self.props = props
     }
 
-    private enum CodingKeys: String, CodingKey { case refresh, every }
+    private enum CodingKeys: String, CodingKey { case refresh, every, props }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         refresh = (try? container.decodeIfPresent([String: LossyMode].self, forKey: .refresh))?.map { $0.compactMapValues(\.value) }
         every = (try? container.decodeIfPresent([String: LossyInt].self, forKey: .every))?.map { $0.compactMapValues(\.value) }
+        props = (try? container.decodeIfPresent([String: LossyProps].self, forKey: .props))?.map { $0.compactMapValues(\.value) }
     }
 
     /// No override set.
-    public var isEmpty: Bool { (refresh ?? [:]).isEmpty && (every ?? [:]).isEmpty }
+    public var isEmpty: Bool { (refresh ?? [:]).isEmpty && (every ?? [:]).isEmpty && (props ?? [:]).isEmpty }
 
     struct LossyMode: Decodable {
         var value: PanelRefreshMode?
@@ -456,6 +488,12 @@ public struct PanelOverrides: Codable, Hashable, Sendable {
     struct LossyEntry: Decodable {
         var value: PanelOverrides?
         init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(PanelOverrides.self) }
+    }
+
+    /// One panel's prop values, nil when not an object.
+    struct LossyProps: Decodable {
+        var value: [String: JSONValue]?
+        init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode([String: JSONValue].self) }
     }
 
     struct LossyInt: Decodable {

@@ -94,6 +94,7 @@ public enum PersonOnly: Hashable, Sendable {
         case .int(let number): "to \(number)"
         case .string(let text): "to \(quoted(text, or: "an empty value"))"
         case .strings(let texts): texts.isEmpty ? "to nothing" : "to \(listing(texts.map { quoted($0, or: "an empty value") }, max: 3))"
+        case .json(let value): "to \(quoted(PanelProp.text(of: value), or: "an empty value"))"
         case .unset: "back to its default"
         }
         return "Change the host setting \(key) \(change)"

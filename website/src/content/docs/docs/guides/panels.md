@@ -42,7 +42,7 @@ Panels come from three places:
   yours replaces it there, and one of yours replaces a bundled panel of the same name.
 
 The folder's name is the panel's name. Open a panel from the toolbar's **+**, or type its title in the command palette
-(`⌘K`). If the panel takes props, the palette asks for them first.
+(`⌘K`). If the panel asks for [props](#props), the palette shows them on a form first.
 
 Saving any file in a panel's folder reruns its open tabs at once, so you can edit and watch.
 
@@ -64,14 +64,13 @@ Without `gh` the tab offers to install it; signed out, **Sign In** runs `gh auth
 every five minutes while shown.
 
 **Start Session** starts with `Work on owner/repo#42: <title>` and the issue's link; **Ask Agent** asks the agent to
-look at the issue. The text filter narrows the list as you type, matching any part of a word in the title, number,
+look at the issue. Change both prompts in **Settings > Panels > My issues**, under Props; `{n}`, `{repo}`, `{title}` and
+`{url}` are replaced. The text filter narrows the list as you type, matching any part of a word in the title, number,
 repository, author or labels.
 
 My issues is an ordinary [JavaScript panel](#javascript-panels). To change it, copy its folder,
-`~/.percolator/bundled-panels/my-issues`, to `~/.percolator/panels/my-issues` and edit the copy. To change the prompts,
-edit them at the top of `my-issues.js`, or add `prompt` and `askPrompt` props to its `panel.json`; `{n}`, `{repo}`,
-`{title}` and `{url}` are replaced. Your copy replaces the bundled one. It also makes a good starting point
-for a panel over another tool's command line.
+`~/.percolator/bundled-panels/my-issues`, to `~/.percolator/panels/my-issues` and edit the copy. Your copy replaces the
+bundled one. It also makes a good starting point for a panel over another tool's command line.
 
 ## A first panel
 
@@ -117,12 +116,55 @@ Open **Hello** from the palette. If the program fails, the tab says why and show
 | `run` | yes | The program: `"./panel.py"`, or a list such as `["python3", "panel.py", "--fast"]`. A path with a `/` is inside the panel's folder and can't leave it; a bare name is looked up on `PATH`, except `percolator-panels`, Percolator's [JavaScript runner](#javascript-panels). Arguments are passed as written, never through a shell. |
 | `symbol` | no | An SF Symbol name for the tab. |
 | `timeout` | no | Seconds a run may take: 30 by default, at most 120. A run that takes longer is stopped. |
-| `props` | no | Inputs and their defaults, such as `{"state": "open"}`. A tab opened with its own props replaces these by key. |
+| `props` | no | Inputs and their defaults, such as `{"state": "open"}`; see [Props](#props). |
 | `refresh` | no | When an open tab reruns on its own; see [Refresh](#refresh). |
 | `words` | no | Extra words the palette matches, up to 32. |
 
 Unknown keys are ignored, so `$schema` is free for your editor. The program runs in the session's folder (its
 checkout); find your own files through `PERCOLATOR_PANEL_DIR`.
+
+### Props
+
+Each key of `props` is one input. Its value is either a plain default (anything but an object) or an object that also
+says how to edit it:
+
+```json
+{
+  "panelAPI": 1,
+  "title": "Pull requests",
+  "run": "./prs.py",
+  "capabilities": [],
+  "props": {
+    "limit": 20,
+    "state": {
+      "default": "open",
+      "ask": true,
+      "kind": "picker",
+      "label": "State",
+      "options": [ { "value": "open", "title": "Open" }, { "value": "all", "title": "All" } ]
+    },
+    "prompt": { "default": "Review {url}", "kind": "textarea", "help": "{url} is replaced." }
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `default` | Required. The value until another is set. A default that is itself an object goes here too: `{"default": {}}`. |
+| `ask` | `true` asks for it on a form each time you open the panel. Otherwise it is applied silently. |
+| `kind` | `text`, `textarea` (several lines), `picker` (with `options`) or `toggle`. Without it: `toggle` for a `true` or `false` default, else `text`. |
+| `label` | Shown instead of the key. |
+| `help` | A footnote under the field. |
+| `options` | A picker's choices, up to 100: `value` (text) and `title`. |
+
+A mistake here, or a prop name with a dot, shows as the panel's error.
+
+Every prop, asked or not, can be set in **Settings > Panels**, on the panel's page (a project's own panels: **Panels**
+in the project's settings). A run gets the default, or the value set there, or the one the tab was opened with. Changing
+one reruns the panel's open tabs, and **Reset to Default** goes back to the default. A saved value that no longer fits,
+because the panel changed, is ignored and listed there so you can remove it.
+
+Values are saved as plain text and agents can read them, so don't use props for passwords or tokens.
 
 ## What the program reads
 
@@ -149,7 +191,7 @@ Standard input is one JSON object:
   for clicks `callback` or `detail` (see [Callbacks](#callbacks)).
 - `state` holds the values of the toolbar's controls by id. It is stored with the tab, so it survives a restart and is
   the same on every device.
-- `props` are the manifest's defaults with the tab's own props on top.
+- `props` are the manifest's defaults, then the values set in Settings, then the tab's own; see [Props](#props).
 - `context` describes where the tab is. `repo` is the `origin` remote, else the first one.
 
 The same facts are in the environment: `PERCOLATOR_HOST`, `PERCOLATOR_PROJECT`, `PERCOLATOR_PROJECT_ID`,

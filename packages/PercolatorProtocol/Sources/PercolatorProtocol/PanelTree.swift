@@ -267,6 +267,12 @@ public struct PanelOption: Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey { case value, title, symbol }
 
+    public init(value: String, title: String, symbol: String? = nil) {
+        self.value = value
+        self.title = title
+        self.symbol = symbol
+    }
+
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         value = try container.decode(String.self, forKey: .value)

@@ -225,16 +225,59 @@ import Testing
 
     // MARK: Props
 
-    @Test func aDefaultShowsAsItsTextAndTypedValuesKeepTheirKinds() {
-        #expect(OpenPanelProps.text(of: .string("a/b")) == "a/b")
-        #expect(OpenPanelProps.text(of: .number(1)) == "1")
-        #expect(OpenPanelProps.text(of: .bool(true)) == "true")
-        #expect(OpenPanelProps.text(of: .array([.number(1)])) == "[1]")
-        #expect(OpenPanelProps.text(of: .null) == "null")
-        let defaults: [String: JSONValue] = ["n": .number(1), "s": .string("x"), "b": .bool(false), "o": .null]
-        let typed = OpenPanelProps.values(["n": "7", "s": "123", "b": "true", "o": "not json"], defaults: defaults)
-        #expect(typed == ["n": .number(7), "s": .string("123"), "b": .bool(true), "o": .string("not json")])
-        #expect(OpenPanelProps.values([:], defaults: defaults) == defaults, "an untouched form sends the defaults")
+    /// #1486: only asked props are on the form, edited as their kinds, prefilled with the values in force; the tab keeps those.
+    @Test func onlyAskedPropsAreOnTheFormWithTheValuesInForce() async {
+        var panel = PanelInfo(name: "prs", title: "PRs", source: .host, folder: "/p/prs")
+        panel.propFields = [
+            PanelProp(name: "drafts", defaultValue: .bool(false), kind: .toggle, ask: true),
+            PanelProp(name: "limit", defaultValue: .number(10), ask: true, label: "Limit", help: "How many"),
+            PanelProp(name: "note", defaultValue: .string("n"), kind: .textarea, ask: true),
+            PanelProp(name: "silent", defaultValue: .string("s")),
+            PanelProp(
+                name: "state", defaultValue: .string("open"), kind: .picker, ask: true,
+                options: [PanelOption(value: "open", title: "Open"), PanelOption(value: "all", title: "All")]),
+        ]
+        panel.props = ["drafts": .bool(true), "limit": .number(5), "note": .string("n"), "state": .string("all")]
+        source.panels = [panel]
+        let model = model()
+        #expect(await waitFor { model.rows.count == 1 })
+        model.handle(.enter)
+        let fields = model.form?.fields ?? []
+        #expect(fields.map(\.id) == ["drafts", "limit", "note", "state"])
+        #expect(fields.map(\.kind) == [
+            .toggle, .text, .textarea, .menu([.init(id: "open", title: "Open"), .init(id: "all", title: "All")]),
+        ])
+        #expect(fields.map(\.label) == ["drafts", "Limit", "note", "state"] && fields.map(\.help) == [nil, "How many", nil, nil])
+        #expect(model.formValues == ["drafts": "true", "limit": "5", "note": "n", "state": "all"])
+        #expect(model.formFocus == "limit", "a switch or menu takes no focus")
+
+        model.formValues["limit"] = "many"
+        #expect(model.formValidation.problems == ["limit": "Enter a number."] && !model.formValidation.canSubmit)
+        model.handle(.enter)
+        #expect(actions.log.isEmpty, "a value of the wrong type isn't sent")
+        model.formValues["limit"] = "7"
+        model.handle(.enter)
+        #expect(await waitFor { actions.openedProps.count == 1 })
+        #expect(actions.openedProps == [["drafts": .bool(true), "limit": .number(7), "note": .string("n"), "state": .string("all")]])
+    }
+
+    @Test func anUntouchedFieldKeepsItsExactValue() {
+        let any = PanelProp(name: "x", defaultValue: .null, ask: true)
+        #expect(OpenPanelProps.values(["x": "null"], of: [any], shown: [:]) == ["x": .null])
+        #expect(OpenPanelProps.values(["x": "123"], of: [any], shown: ["x": .string("123")]) == ["x": .string("123")])
+        #expect(OpenPanelProps.values(["x": "124"], of: [any], shown: ["x": .string("123")]) == ["x": .number(124)])
+        #expect(OpenPanelProps.values([:], of: [any], shown: ["x": .bool(true)]) == ["x": .bool(true)])
+    }
+
+    @Test func aPanelWithOnlySilentPropsOpensAtOnce() async {
+        var panel = PanelInfo(name: "prs", source: .host, folder: "/p/prs")
+        panel.propFields = [PanelProp(name: "note", defaultValue: .string("n"), kind: .textarea)]
+        source.panels = [panel]
+        let model = model()
+        #expect(await waitFor { model.rows.count == 1 })
+        model.handle(.enter)
+        #expect(await waitFor { actions.openedProps.count == 1 })
+        #expect(actions.openedProps == [nil] && model.form == nil)
     }
 
     @Test func destinationsMapToRegions() {

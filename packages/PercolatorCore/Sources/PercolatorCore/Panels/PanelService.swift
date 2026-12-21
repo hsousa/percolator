@@ -88,8 +88,9 @@ actor PanelService {
     let clock: any Clock<Duration>
     private let scheduler: PanelRefreshScheduler
     private var entries: [PanelTabID: Entry] = [:]
-    /// `HostSettings.panelRefresh|panelEvery|projectPanels`: the host's overrides of the manifests' `refresh` (#1418, #1429).
-    private var overrides = PanelOverrideSet()
+    /// `HostSettings.panelRefresh|panelEvery|panelProps|projectPanels`: the host's overrides of the manifests' `refresh` (#1418,
+    /// #1429) and prop defaults (#1486).
+    private(set) var overrides = PanelOverrideSet()
     /// Each panel's last run (a tab's or a check's), per scope and name (#1429); memory only.
     var lastRuns: [PanelScope: [String: PanelLastRun]] = [:]
     /// Each followed session's git summary and running agents, to tell its `git` and `agent` events.
@@ -369,7 +370,10 @@ actor PanelService {
         let context = PanelContext(host: hostID, project: project, session: session, checkout: checkout, branch: Self.branch(of: session))
         let started = Self.instant(clock)
         do {
-            let output = try await runner.run(definition, manifest: manifest, event: event, state: tab.state, props: tab.props, context: context)
+            // Read at the start of the run: a value set during it runs the tab again (`setOverrides`).
+            let saved = overrides.savedProps(for: definition.name, in: scope)
+            let output = try await runner.run(
+                definition, manifest: manifest, event: event, state: tab.state, saved: saved, props: tab.props, context: context)
             let tree = output.tree
             let warnings = PanelTreeCheck.capabilityWarnings(tree, manifest: manifest)
             recordRun(definition.name, scope: scope, PanelLastRun(
@@ -663,9 +667,12 @@ actor PanelService {
         scheduler.setVisible(tabs)
     }
 
-    /// The host's overrides changed (#1418, #1429): every tab with a refresh is re-planned.
+    /// The host's overrides changed (#1418, #1429): every tab with a refresh is re-planned, and a tab whose panel's prop
+    /// values changed runs again (#1486).
     func setOverrides(settings: HostSettings) {
-        setOverrides(PanelOverrideSet(refresh: settings.panelRefresh ?? [:], every: settings.panelEvery ?? [:], projects: settings.projectPanels ?? [:]))
+        setOverrides(PanelOverrideSet(
+            refresh: settings.panelRefresh ?? [:], every: settings.panelEvery ?? [:], props: settings.panelProps ?? [:],
+            projects: settings.projectPanels ?? [:]))
     }
 
     /// Only the host panels' refresh modes changed (tests).
@@ -677,11 +684,18 @@ actor PanelService {
 
     private func setOverrides(_ set: PanelOverrideSet) {
         guard set != overrides else { return }
+        let before = overrides
         overrides = set
         for (id, entry) in entries {
             guard let panel = entry.panel, let spec = entry.refresh else { continue }
             scheduler.replan(id, plan: plan(panel: panel, scope: entry.scope, spec: spec))
         }
+        let stale = entries.compactMap { id, entry -> PanelTabTarget? in
+            guard let panel = entry.panel,
+                  before.savedProps(for: panel, in: entry.scope) != set.savedProps(for: panel, in: entry.scope) else { return nil }
+            return PanelTabTarget(sessionID: entry.view.sessionID, tabID: id)
+        }
+        for target in stale { schedule(target, trigger: .reload) }
     }
 
     /// A session changed: its tabs listening to `git` rerun when its git summary did, those listening to `agent` when one

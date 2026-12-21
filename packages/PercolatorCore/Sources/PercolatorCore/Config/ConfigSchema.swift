@@ -129,7 +129,7 @@ extension PanelsConfig: ConfigTable {
     static func schema(of key: CodingKeys) -> ConfigSchema {
         switch key {
         // Panel names (project ids for `projects`), each value checked by `ConfigLoader` (`panelsIssues`).
-        case .refresh, .every, .projects: .userKeyed
+        case .refresh, .every, .props, .projects: .userKeyed
         }
     }
 }

@@ -34,7 +34,7 @@ Recipe, new wire message/field: bump `ProtocolVersion.current`; add the new vers
 - Frozen handshake fields (`Hello.restartWhenIdle`, `VersionMismatch.drain`, `DaemonShutdownParams.holdNewWork`): wrong type = nil, missing hold = hold.
 - Retired: `Project.homeSessionID`, `Surface.home` (decodes `.unknown`, `droppingRetiredHome()`), `AgentSetProviderParams.clearConversation` (kept on the wire, ignored), browser-site approvals (only `browserSites.clear` live, ADR 0039).
 - `Welcome.unverified`, `person.approval.origin`: display only, never trust. `Hello.personTicket` invalid -> nil, never encoded. No `NotificationKind` for person approval (`HostNotification` needs a session; clients notify from the event).
-- Host settings: `HostSettingValue` one of `bool/int/string/strings/unset`; key allowlist enforced by daemon; `Snapshot.hostSettings` malformed -> nil, never fails welcome.
+- Host settings: `HostSettingValue` one of `bool/int/string/strings/json/unset`; key allowlist enforced by daemon; `Snapshot.hostSettings` malformed -> nil, never fails welcome.
 - `session.removed` only for a `.creating` session whose checkout failed; sessions otherwise end archived.
 - `SidebarOp` coding pinned by golden JSON: case/label rename = wire break.
 - `Perf` (not wire): signposts; read `docs/internals/perf.md` before adding/renaming one.

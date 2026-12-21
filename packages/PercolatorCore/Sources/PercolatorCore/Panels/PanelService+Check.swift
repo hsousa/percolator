@@ -21,7 +21,7 @@ extension PanelService {
             case .success(let manifest):
                 info.title = manifest.title
                 info.symbol = manifest.symbol
-                info.props = manifest.props?.isEmpty == false ? manifest.props : nil
+                describeProps(of: manifest, named: definition.name, in: PanelScope(definition, in: project.id), on: &info)
                 info.capabilities = manifest.capabilities
             case .failure(let error):
                 info.error = error.message
@@ -72,8 +72,10 @@ extension PanelService {
         guard !stopped else { throw ProtocolError(code: .unsupported, message: "Percolator is stopping") }
         let started = Self.instant(clock)
         let id = UUID()
+        let scope = PanelScope(definition, in: project.id)
+        let saved = overrides.savedProps(for: definition.name, in: scope)
         let run = Task { [state = params.state, props = params.props] in
-            try await runner.run(definition, manifest: manifest, event: event, state: state, props: props, context: context)
+            try await runner.run(definition, manifest: manifest, event: event, state: state, saved: saved, props: props, context: context)
         }
         checks[id] = run
         let result = await withTaskCancellationHandler { await run.result } onCancel: { run.cancel() }
@@ -81,7 +83,6 @@ extension PanelService {
         if case .failure(let error) = result, error is CancellationError { throw CancellationError() }
         let milliseconds = Self.milliseconds(since: started, on: clock)
         // A check is the panel's newest run too (#1429).
-        let scope = PanelScope(definition, in: project.id)
         switch result {
         case .success(let output):
             let warnings = PanelTreeCheck.capabilityWarnings(output.tree, manifest: manifest)

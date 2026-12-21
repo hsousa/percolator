@@ -21,13 +21,20 @@ struct PanelManifest: Sendable, Equatable {
     /// When the tab reruns on its own (#1418): interval, hidden mode, watched paths, session events.
     var refresh: PanelRefreshSpec = .none
     var timeout: Duration
-    /// Declared props with their defaults: a tab's own props replace them by key.
-    var props: [String: JSONValue]?
+    /// Declared props by name (`PanelPropsSpec`, ADR 0055), nil when there are none.
+    var props: [PanelProp]?
     /// Extra words the palette matches (#1428).
     var words: [String]?
     /// `capabilities` as written (trimmed, duplicates dropped): the effectful verbs its clicks may run (#1478). Required:
     /// `[]` declares none.
     var capabilities: [String] = []
+
+    /// What a run gets as `props`: each declared one's default, or its value set in Settings (`saved`) where that fits, then
+    /// the tab's `own` by key.
+    func props(saved: [String: JSONValue], own: [String: JSONValue]?) -> [String: JSONValue] {
+        let declared = Dictionary(uniqueKeysWithValues: (props ?? []).map { ($0.name, $0.value(saved: saved[$0.name])) })
+        return declared.merging(own ?? [:]) { _, own in own }
+    }
 
     /// The verbs that need declaring (`PanelCommand.Verb.needsCapability`) this manifest declares.
     var allowed: Set<PanelCommand.Verb> {
@@ -64,10 +71,7 @@ struct PanelManifest: Sendable, Equatable {
             let capped = min(seconds, Double(maxTimeout.components.seconds))
             manifest.timeout = .milliseconds(Int64((capped * 1000).rounded(.up)))
         }
-        if let props = object["props"] {
-            guard case .object(let declared) = props else { throw .invalid("panel.json's props is an object of defaults") }
-            manifest.props = declared.isEmpty ? nil : declared
-        }
+        manifest.props = try PanelPropsSpec.parse(object["props"])
         if case .array(let words)? = object["words"] {
             let kept = words.compactMap { $0.stringValue.flatMap { clean($0, limit: 100) } }
             manifest.words = kept.isEmpty ? nil : Array(kept.prefix(32))
@@ -109,7 +113,7 @@ struct PanelManifest: Sendable, Equatable {
     }
 
     /// `text` trimmed, nil when empty, longer than `limit` or holding a control character.
-    private static func clean(_ text: String, limit: Int) -> String? {
+    static func clean(_ text: String, limit: Int) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= limit,
             !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })

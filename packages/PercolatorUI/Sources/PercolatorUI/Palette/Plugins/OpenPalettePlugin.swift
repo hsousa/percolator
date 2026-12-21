@@ -33,7 +33,8 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
 }
 
 /// The palette's Open… (#1428): everything the window's session can open, the host's built-in tabs then its panels, with
-/// a destination chip (Auto / Tab / Side / Bottom, ⇥ cycles it). A panel declaring props asks for them on a form first.
+/// a destination chip (Auto / Tab / Side / Bottom, ⇥ cycles it). A panel with props its `panel.json` asks for
+/// (`ask`, #1486) shows them on a form first.
 /// Panels load once per palette (`prepare`); one whose `panel.json` doesn't parse isn't offered.
 @MainActor public final class OpenPalettePlugin: PalettePlugin {
     public static let section = PaletteSection(id: "open", title: paletteText("Open"), order: 25)
@@ -115,10 +116,11 @@ public enum PaletteOpenKind: String, CaseIterable, Hashable, Sendable {
             subtitle: panel.needsApproval ? paletteText("Panel · Needs approval") : paletteText("Panel"), symbol: symbol,
             section: Self.section.id, keywords: [name],
             actions: Self.actions(from: destination, symbol: symbol) { region in
-                if let props = panel.props, !props.isEmpty {
+                let asked = OpenPanelProps.asked(panel)
+                if !asked.isEmpty {
                     return .push(PalettePage(
                         id: "open-panel:\(name)", title: panel.title ?? name,
-                        content: .form(OpenPanelProps.form(props) { values in
+                        content: .form(OpenPanelProps.form(asked, values: panel.props ?? [:]) { values in
                             await actions.openPanel(name, props: values, region: region, in: session, on: host)
                         })))
                 }
@@ -143,39 +145,48 @@ extension PaletteDestination {
     }
 }
 
-/// A panel's declared props as Open…'s form (#1428): one text field per prop, by name, holding its default; what's typed
-/// goes back as JSON where it parses (a string default always stays a string), else as the text.
+/// A panel's asked props as Open…'s form (#1428, #1486): one field per prop, edited as its kind, holding the value in
+/// force (Settings' or the default). The tab keeps every asked prop; the others stay silent.
 public enum OpenPanelProps {
+    /// The props to ask for. A daemon before 218 says no `propFields`: every prop, as text.
+    public static func asked(_ panel: PanelInfo) -> [PanelProp] {
+        if let fields = panel.propFields { return fields.filter(\.ask) }
+        return (panel.props ?? [:]).sorted { $0.key < $1.key }.map { PanelProp(name: $0.key, defaultValue: $0.value, ask: true) }
+    }
+
     public static func form(
-        _ defaults: [String: JSONValue], open: @escaping @MainActor @Sendable ([String: JSONValue]) async -> String?
+        _ props: [PanelProp], values: [String: JSONValue], open: @escaping @MainActor @Sendable ([String: JSONValue]) async -> String?
     ) -> PaletteForm {
-        let fields = defaults.keys.sorted().map { key in
-            PaletteFormField(id: key, label: key, initial: text(of: defaults[key] ?? .null))
+        let fields = props.map { prop in
+            PaletteFormField(
+                id: prop.name, label: prop.title, initial: PanelProp.text(of: values[prop.name] ?? prop.defaultValue), kind: kind(of: prop),
+                help: prop.help, isExact: true)
         }
-        return PaletteForm(fields: fields, submitTitle: paletteText("Open")) { values in
-            await open(Self.values(values.values, defaults: defaults))
-        }
-    }
-
-    /// A default as the field shows it: a string as itself, anything else as compact JSON.
-    public static func text(of value: JSONValue) -> String {
-        if case .string(let string) = value { return string }
-        guard let data = try? PercolatorJSON.encoder().encode(value) else { return "" }
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// The typed `values` as props: a prop whose default is a string stays a string; any other parses as JSON, else
-    /// is the text. Every declared prop is sent (an untouched one with its shown default).
-    public static func values(_ values: [String: String], defaults: [String: JSONValue]) -> [String: JSONValue] {
-        defaults.reduce(into: [:]) { result, entry in
-            let typed = values[entry.key] ?? text(of: entry.value)
-            if case .string = entry.value {
-                result[entry.key] = .string(typed)
-            } else if let parsed = try? PercolatorJSON.decoder().decode(JSONValue.self, from: Data(typed.utf8)) {
-                result[entry.key] = parsed
-            } else {
-                result[entry.key] = .string(typed)
+        return PaletteForm(fields: fields, submitTitle: paletteText("Open"), validate: { typed in
+            let problems = props.reduce(into: [String: String]()) { problems, prop in
+                if prop.parse(typed[prop.name] ?? "") == nil { problems[prop.name] = PanelPropText.problem(prop) }
             }
+            return PaletteFormValidation(problems: problems, canSubmit: problems.isEmpty)
+        }, submit: { typed in
+            await open(Self.values(typed.values, of: props, shown: values))
+        })
+    }
+
+    private static func kind(of prop: PanelProp) -> PaletteFormField.Kind {
+        switch prop.kind {
+        case .text: .text
+        case .textarea: .textarea
+        case .toggle: .toggle
+        case .picker: .menu((prop.options ?? []).map { PaletteFormField.Option(id: $0.value, title: $0.title) })
+        }
+    }
+
+    /// The typed `values` as the props a tab keeps; a field left as `shown` keeps that value exactly.
+    static func values(_ values: [String: String], of props: [PanelProp], shown: [String: JSONValue]) -> [String: JSONValue] {
+        props.reduce(into: [:]) { result, prop in
+            let before = shown[prop.name] ?? prop.defaultValue
+            let typed = values[prop.name] ?? PanelProp.text(of: before)
+            result[prop.name] = typed == PanelProp.text(of: before) ? before : prop.parse(typed)
         }
     }
 }

@@ -110,8 +110,8 @@ public struct PanelSettingsRowLabel: View {
     }
 }
 
-/// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), the refresh
-/// while hidden and interval overrides (host settings; Default removes them), its last run with Show Output, and where
+/// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), its
+/// props (`PanelPropsSections`), the refresh while hidden and interval overrides (host settings; Default removes them), its last run with Show Output, and where
 /// it lives (Reveal in Finder on This Mac, else Copy Path). Reads its own catalog on appear.
 public struct PanelSettingsDetail: View {
     let name: String
@@ -180,6 +180,7 @@ public struct PanelSettingsDetail: View {
                 Text(verbatim: PanelCapabilityText.title)
             }
         }
+        PanelPropsSections(info: info, model: model, settings: store.hostSettings, editable: editable, run: run)
         if info.error == nil { refresh(info) }
         lastRun(info)
         Section {

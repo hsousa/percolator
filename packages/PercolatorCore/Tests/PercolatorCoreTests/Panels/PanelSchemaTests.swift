@@ -208,6 +208,31 @@ import PercolatorProtocol
         #expect(!Self.manifest.errors(.object(["panelAPI": .number(1), "title": .string("T"), "run": .array([])])).isEmpty)
     }
 
+    /// #1486: each field of a prop's descriptor is one the parser reads, and a mistake fails both.
+    @Test func thePropObjectHasExactlyTheFieldsTheParserReads() throws {
+        let prop = try #require(Self.manifest.root["$defs"]?["prop"])
+        #expect(Set((prop["properties"]?.objectValue ?? [:]).keys) == ["default", "ask", "kind", "label", "help", "options"])
+        func manifest(_ prop: JSONValue) -> JSONValue {
+            .object([
+                "panelAPI": .number(1), "title": .string("T"), "run": .string("./p"), "capabilities": .array([]),
+                "props": .object(["state": prop]),
+            ])
+        }
+        let options = JSONValue.array([.object(["value": .string("open"), "title": .string("Open")])])
+        let picker = JSONValue.object([
+            "default": .string("open"), "ask": .bool(true), "kind": .string("picker"), "label": .string("State"), "help": .string("Which"),
+            "options": options,
+        ])
+        for good in [picker, .string("open"), .number(3), .bool(true), .array([]), .null, .object(["default": .object([:])])] {
+            #expect(Self.manifest.errors(manifest(good)).isEmpty, "\(good): \(Self.manifest.errors(manifest(good)))")
+            _ = try PanelManifest.parse(Self.data(manifest(good)))
+        }
+        for bad in [JSONValue.object([:]), picker.removing("default"), picker.adding("kind", .string("slider")), picker.adding("ask", .string("yes")), picker.adding("options", .array([]))] {
+            #expect(!Self.manifest.errors(manifest(bad)).isEmpty, "\(bad)")
+            #expect(throws: PanelManifestError.self) { try PanelManifest.parse(Self.data(manifest(bad))) }
+        }
+    }
+
     // MARK: - Shipped copies
 
     @Test func theWebsitesCopiesAreCurrent() throws {
@@ -336,7 +361,7 @@ import PercolatorProtocol
             switch key {
             case "properties", "$defs":
                 for child in (value.objectValue ?? [:]).values { walkSchemas(child, visit) }
-            case "items", "not": walkSchemas(value, visit)
+            case "items", "not", "additionalProperties": walkSchemas(value, visit)
             case "oneOf", "anyOf": for child in value.arrayValue ?? [] { walkSchemas(child, visit) }
             default: break
             }

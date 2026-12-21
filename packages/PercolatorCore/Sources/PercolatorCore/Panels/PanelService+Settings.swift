@@ -12,11 +12,12 @@ enum PanelScope: Hashable, Sendable {
     }
 }
 
-/// The host's panel overrides in force (#1418, #1429): `panels.refresh|every.<name>` for host and bundled panels,
+/// The host's panel overrides in force (#1418, #1429, #1486): `panels.refresh|every|props.<name>` for host and bundled panels,
 /// `panels.projects.<local id>` for each project's own.
 struct PanelOverrideSet: Equatable, Sendable {
     var refresh: [String: PanelRefreshMode] = [:]
     var every: [String: Int] = [:]
+    var props: [String: [String: JSONValue]] = [:]
     var projects: [String: PanelOverrides] = [:]
 
     /// The interval (seconds) and mode set for `panel` of `scope`, nil where none is.
@@ -24,6 +25,14 @@ struct PanelOverrideSet: Equatable, Sendable {
         switch scope {
         case .host: (every[panel], refresh[panel])
         case .project(let project): (projects[project.local]?.every?[panel], projects[project.local]?.refresh?[panel])
+        }
+    }
+
+    /// The prop values set for `panel` of `scope`, as saved (`PanelProp.value(saved:)` ignores one that doesn't fit).
+    func savedProps(for panel: String, in scope: PanelScope) -> [String: JSONValue] {
+        switch scope {
+        case .host: props[panel] ?? [:]
+        case .project(let project): projects[project.local]?.props?[panel] ?? [:]
         }
     }
 
@@ -62,6 +71,7 @@ extension PanelService {
                 info.symbol = manifest.symbol
                 info.refresh = PanelRefreshInfo(every: manifest.refresh.every.map(Self.seconds), hidden: manifest.refresh.hidden)
                 info.capabilities = manifest.capabilities
+                describeProps(of: manifest, named: definition.name, in: scope, on: &info)
             case .failure(let error):
                 info.error = error.message
             }
@@ -76,6 +86,16 @@ extension PanelService {
             info.lastRun = lastRuns[scope]?[definition.name]
             return info
         }
+    }
+
+    /// The declared props and the values they have now, before any tab's own.
+    func describeProps(of manifest: PanelManifest, named panel: String, in scope: PanelScope, on info: inout PanelInfo) {
+        guard let props = manifest.props else { return }
+        info.propFields = props
+        let values = manifest.props(saved: overrides.savedProps(for: panel, in: scope), own: nil)
+        info.propValues = values
+        let asked = Set(props.filter(\.ask).map(\.name))
+        info.props = asked.isEmpty ? nil : values.filter { asked.contains($0.key) }
     }
 
     /// Whole seconds, rounded up (a manifest's interval is kept in ms).

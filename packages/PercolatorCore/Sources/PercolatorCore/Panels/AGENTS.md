@@ -1,6 +1,6 @@
 # Panels (daemon): discovery, trust, runner (ADR 0050)
 
-Read `docs/internals/panels.md` Runner, Refresh and Actions before changing discovery order, the folder hash, stdin/env, limits, rerun triggers, refresh timing, verbs, clicks or callbacks.
+Read `docs/internals/panels.md` Runner, Props, Refresh and Actions before changing discovery order, props, the folder hash, stdin/env, limits, rerun triggers, refresh timing, verbs, clicks or callbacks.
 
 - `PanelService` is the ONE runner of panel programs; nothing else spawns them. One run per tab: a new one cancels the old (`generation`), an old result is never applied. A failed run keeps the last good tree.
 - Trust: a `.project` panel runs only while `PanelFolderHash` of its folder equals `Project.trustedPanels[name]` (persistence-only, stripped from restored backups). Set only by `panel.trust` with the hash the person was shown (re-hashed at approval; mismatch `panelUntrusted`), never re-pinned by the daemon. `panel.trust`, `panel.act`, `panel.refresh` and `panel.setState` are tool-denied (not in `RequestHandler.allows`); never add them. Tools get only `panel.list|check|open|view` of their own session (#1426).
@@ -10,7 +10,8 @@ Read `docs/internals/panels.md` Runner, Refresh and Actions before changing disc
 - Panel folders and `panel.json` are read without following symlinks (`PanelCatalog`); blocking reads go through `BlockingIO`.
 - Limits: `PanelManifest.maxTimeout`, `PanelRunner.outputLimit`, `PanelFolderHash.maxEntries/maxBytes`. Never raise one to make a panel work.
 - Background refresh (#1418): `PanelRefreshScheduler` only says when; `PanelService` runs. A background refresh never cancels a run in flight (`dirty`); every path that drops a tab's entry goes through `drop` (timer and path watch end). Timing takes the injected clock only.
-- Settings (#1429): overrides and last runs are per `PanelScope` (host+bundled share the host's, a project panel has its project's); never apply one scope's to the other. `panel.catalog` lists one scope, never runs a program; last runs are memory only and `forget(project:)` drops a removed project's.
+- Props (#1486, ADR 0055): `PanelManifest.props(saved:own:)` is the ONE precedence rule; a saved value is judged at read (`PanelProp.value(saved:)`), never at write.
+- Settings (#1429): overrides (prop values too) and last runs are per `PanelScope` (host+bundled share the host's, a project panel has its project's); never apply one scope's to the other. `panel.catalog` lists one scope, never runs a program; last runs are memory only and `forget(project:)` drops a removed project's.
 - Bare `RequestHandler`s (tests) have no `PanelService`: any name opens, nothing runs, `panel.list` is empty, `panel.trust`, `panel.act` and `panel.check` are `unsupported`.
 - `panel.check` (#1426) runs through `PanelService.check` only: never an entry, view or verb; the trust gate is the tab run's; `stop()` ends checks in flight (`checks`); a read-only agent's non-`open`/`state` event is refused (`toolPanelCheckRefusal`).
 - Pictures (#1427, ADR 0052): only `PanelRenderers` asks a client to draw; a `panel.render` goes to ONE connection, its answer is accepted only from it with its single-use token; a render never runs a verb, callback or `panel.act`; `panel.render.answer` stays tool-denied. A missing picture is `pictureProblem`, never a check error.

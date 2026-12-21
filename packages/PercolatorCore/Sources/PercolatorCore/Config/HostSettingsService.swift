@@ -128,7 +128,8 @@ actor HostSettingsService {
             simulatorServices: SimulatorServiceSettings(global: config.simulatorServices).services(drift: nil),
             keepAwake: config.keepAwake, panelRefresh: config.panelRefresh.isEmpty ? nil : config.panelRefresh,
             panelEvery: config.panelEvery.isEmpty ? nil : config.panelEvery,
-            projectPanels: config.projectPanels.isEmpty ? nil : config.projectPanels
+            projectPanels: config.projectPanels.isEmpty ? nil : config.projectPanels,
+            panelProps: config.panelProps.isEmpty ? nil : config.panelProps
         )
     }
 
@@ -255,8 +256,9 @@ actor HostSettingsService {
     /// Validates, writes, then refreshes. `invalidRequest` for an unknown key or pool, or a bad value (nothing written);
     /// `configFileInvalid` when `config.json` can't be edited (untouched); `internalError` for I/O.
     func set(_ params: HostSettingParams) async throws(ProtocolError) {
-        let references = loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global?.sessions?.autoName?.references ?? []
-        try await apply(try Self.edit(for: params, existingReferences: references, providers: await providers()))
+        let global = loader.loadWithTrust(repositoryRoot: nil, approvedHash: nil).layers.global
+        try await apply(try Self.edit(
+            for: params, existingReferences: global?.sessions?.autoName?.references ?? [], providers: await providers(), panels: global?.panels))
     }
 
     private func apply(_ edit: Edit) async throws(ProtocolError) {
@@ -371,13 +373,45 @@ actor HostSettingsService {
         }
     }
 
+    /// A panel prop's value (#1486) under `table`: any JSON but null, the panel's values together within
+    /// `PanelProp.maxValueBytes`. Whether it fits the prop is judged where it is read (`PanelProp.value(saved:)`): the panel
+    /// may change after.
+    private static func panelPropEdit(
+        _ table: [String], _ target: (panel: String, prop: String), saved: [String: JSONValue]?, _ params: HostSettingParams
+    ) throws(ProtocolError) -> Edit {
+        guard (try? PanelTabs.validate(name: target.panel)) != nil else { throw invalid("\(target.panel) isn't a panel name") }
+        guard PanelProp.isValid(name: target.prop) else { throw invalid("\(target.prop) isn't a prop name") }
+        let keyPath = table + ["props", target.panel, target.prop]
+        switch params.value {
+        case .unset: return .config(keyPath, nil)
+        case .json(let value) where value != .null:
+            var values = saved ?? [:]
+            values[target.prop] = value
+            guard PanelTab.fits(values) else { throw invalid("A panel's prop values hold at most \(PanelProp.maxValueBytes) bytes") }
+            return .config(keyPath, configValue(value))
+        default: throw invalid("\(params.key) doesn't take \(describe(params.value))")
+        }
+    }
+
+    static func configValue(_ value: JSONValue) -> ConfigFileEditor.JSONValue {
+        switch value {
+        case .null: .null
+        case .bool(let flag): .bool(flag)
+        case .number(let number): Int(exactly: number).map { .int($0) } ?? .number(number)
+        case .string(let text): .string(text)
+        case .array(let items): .array(items.map(configValue))
+        case .object(let members): .object(members.sorted { $0.key < $1.key }.map { ($0.key, configValue($0.value)) })
+        }
+    }
+
     /// `panels.every` bounds in seconds: `PanelRefreshSpec`'s clamp (10 s to a day).
     static let panelEveryRange = 10...86_400
 
     /// Pure: the change `params` asks for, or `invalidRequest`. `existingReferences` = the global layer's, whose `label`
-    /// and `resolve` stay with a pattern that is kept; `providers` = the host's, for agent default efforts and modes.
+    /// and `resolve` stay with a pattern that is kept; `providers` = the host's, for agent default efforts and
+    /// modes; `panels` = the global layer's, whose prop values count towards a panel's limit.
     static func edit(
-        for params: HostSettingParams, existingReferences: [ReferenceConfig] = [], providers: [ProviderInfo] = []
+        for params: HostSettingParams, existingReferences: [ReferenceConfig] = [], providers: [ProviderInfo] = [], panels: PanelsConfig? = nil
     ) throws(ProtocolError) -> Edit {
         let key = params.key
         if let target = HostSettingKey.agentDefault(fromKey: key) {
@@ -402,9 +436,17 @@ actor HostSettingsService {
             // #1429: the global `panels.every`; unset = the panel's manifest decides.
             return try panelEdit(["panels"], .every, panel: panel, params)
         }
+        if let target = HostSettingKey.panelProp(fromKey: key) {
+            // #1486: the global `panels.props`; unset = the panel's manifest decides.
+            return try panelPropEdit(["panels"], target, saved: panels?.props?[target.panel], params)
+        }
         if let target = HostSettingKey.projectPanel(fromKey: key) {
             // #1429: a project panel's overrides, kept apart from the host's under `panels.projects.<id>`.
             guard !target.project.contains("."), !target.project.contains("/") else { throw invalid("\(target.project) isn't a project id") }
+            if target.setting == .props {
+                guard let prop = HostSettingKey.panelProp(fromTail: target.panel) else { throw invalid("\(key) names no prop") }
+                return try panelPropEdit(["panels", "projects", target.project], prop, saved: panels?.projects?[target.project]?.props?[prop.panel], params)
+            }
             return try panelEdit(["panels", "projects", target.project], target.setting, panel: target.panel, params)
         }
         switch (key, params.value) {
@@ -606,6 +648,7 @@ actor HostSettingsService {
         case .int: "a number"
         case .string: "a string"
         case .strings: "a list"
+        case .json: "JSON"
         case .unset: "unset"
         }
     }

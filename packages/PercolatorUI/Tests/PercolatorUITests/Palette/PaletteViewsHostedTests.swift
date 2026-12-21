@@ -29,6 +29,9 @@ import Testing
                 PaletteFormField(id: "where", label: "Workspace", initial: "a",
                                  kind: .choice([.init(id: "a", title: "Same"), .init(id: "b", title: "New worktree")])),
                 PaletteFormField(id: "name", label: "Name", initial: "x"),
+                PaletteFormField(id: "note", label: "Note", initial: "a\nb", kind: .textarea, help: "Sent first"),
+                PaletteFormField(id: "state", label: "State", initial: "all", kind: .menu([.init(id: "all", title: "All")])),
+                PaletteFormField(id: "drafts", label: "Drafts", initial: "true", kind: .toggle),
             ],
             submitTitle: "Fork",
             validate: { _ in PaletteFormValidation(problems: ["name": "Taken"]) }
@@ -45,6 +48,29 @@ import Testing
         #expect(model.formValues["where"] == "a")
         #expect(model.formValidation.problems == ["name": "Taken"])
         window.contentView = nil
+    }
+
+    /// #1486: a form taller than the palette scrolls its fields; the submit button stays inside.
+    @Test func aLongFormFitsTheHeightItGets() async {
+        let fields = (0..<6).map { PaletteFormField(id: "f\($0)", label: "F\($0)", initial: String(repeating: "x\n", count: 8), kind: .textarea) }
+        func height(_ fields: [PaletteFormField]) async -> CGFloat {
+            let form = PaletteForm(fields: fields, submitTitle: "Open") { _ in nil }
+            let model = PaletteModel(plugins: [], context: PaletteContext(windowHost: .local, hosts: []),
+                                     page: PalettePage(id: "f", title: "F", content: .form(form)))
+            var height: CGFloat = 0
+            let view = PaletteFormView(model: model, form: form).environment(\.paletteGeometry, .mac)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .frame(width: 500, height: 420, alignment: .top)
+            let window = TestWindow(width: 500, height: 420)
+            window.contentView = NSHostingView(rootView: view)
+            window.show()
+            await runMainLoop(for: 0.2)
+            window.close()
+            return height
+        }
+        #expect(await height(fields) <= 420)
+        let short = await height([PaletteFormField(id: "name", label: "Name")])
+        #expect(short > 0 && short < 200, "a short form keeps its own height: \(short)")
     }
 
     @Test func theResultListLaysOutGroupedOnTouch() {

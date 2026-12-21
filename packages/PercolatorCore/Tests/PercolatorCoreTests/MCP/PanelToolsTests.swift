@@ -64,6 +64,25 @@ import PercolatorProtocol
         #expect(await Self.call(context, "panel_list", #"{"x": 1}"#).isError == true)
     }
 
+    /// #1486: an agent sees each prop's value in force, its choices and which ones a person is asked.
+    @Test func theListSaysEachPropsValueAndWhichAreAsked() async {
+        let context = FakeToolContext()
+        var info = PanelInfo(name: "prs", source: .host, folder: "/h/prs")
+        info.propFields = [
+            PanelProp(name: "note", defaultValue: .string("d"), kind: .textarea, help: "Sent\nfirst"),
+            PanelProp(
+                name: "state", defaultValue: .string("open"), kind: .picker, ask: true,
+                options: [PanelOption(value: "open", title: "Open"), PanelOption(value: "all", title: "All")]),
+            PanelProp(name: "unread", defaultValue: .number(3)),
+        ]
+        info.propValues = ["note": .string("mine"), "state": .string("all")]
+        await context.setPanels([info])
+        let text = await Self.call(context, "panel_list").text ?? ""
+        #expect(text.contains(#"    prop "note" (textarea) = "mine": "Sent first""#), "\(text)")
+        #expect(text.contains(#"    prop "state" (picker, asked when a person opens it) = "all", one of "open", "all""#), "\(text)")
+        #expect(text.contains(#"    prop "unread" (text) = 3"#), "\(text)")
+    }
+
     @Test func anUnavailableContextFailsEveryToolNamingTheVariable() async {
         let harness = MCPHarness(registry: .panel(), context: MCPLaunch.context(environment: [:]))
         for (id, name) in Self.panelToolNames.enumerated() {

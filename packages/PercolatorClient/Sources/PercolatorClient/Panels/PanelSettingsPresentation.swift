@@ -3,7 +3,7 @@ import PercolatorProtocol
 
 /// Settings > Panels (#1429): the rules every app draws the panels list and detail page with. Host Settings lists the
 /// host's panels (Bundled, This Mac); a project's settings list its own. Overrides are host settings: host and bundled
-/// panels' under `panels.refresh|every.<name>`, a project's own under `panels.project.<id>.…`, never mixed.
+/// panels' under `panels.refresh|every|props.<name>`, a project's own under `panels.project.<id>.…`, never mixed.
 public enum PanelSettingsPresentation {
     /// Whose panels a page lists.
     public enum Scope: Hashable, Sendable {
@@ -44,6 +44,21 @@ public enum PanelSettingsPresentation {
         public var id: String { panel }
     }
 
+    /// One declared prop (#1486, ADR 0055): its value before a tab's own, and whether that one was set in Settings.
+    public struct PropRow: Hashable, Sendable, Identifiable {
+        public var prop: PanelProp
+        public var value: JSONValue
+        public var isSet: Bool
+        public var id: String { prop.name }
+    }
+
+    /// A value set in Settings that runs ignore: its prop is gone or takes something else now.
+    public struct UnusedPropValue: Hashable, Sendable, Identifiable {
+        public var name: String
+        public var value: String
+        public var id: String { name }
+    }
+
     /// The host setting keys of `panel`'s overrides in `scope`.
     public static func refreshKey(_ panel: String, in scope: Scope) -> String {
         switch scope {
@@ -57,6 +72,39 @@ public enum PanelSettingsPresentation {
         case .host: HostSettingKey.panelEvery(panel)
         case .project(let project): HostSettingKey.projectPanel(project, .every, panel)
         }
+    }
+
+    public static func propKey(_ panel: String, _ prop: String, in scope: Scope) -> String {
+        switch scope {
+        case .host: HostSettingKey.panelProp(panel, prop)
+        case .project(let project): HostSettingKey.projectPanelProp(project, panel, prop)
+        }
+    }
+
+    /// The prop values set in `scope`, by panel then prop.
+    static func savedProps(in scope: Scope, settings: HostSettings?) -> [String: [String: JSONValue]] {
+        switch scope {
+        case .host: settings?.panelProps ?? [:]
+        case .project(let project): settings?.projectPanels?[project.local]?.props ?? [:]
+        }
+    }
+
+    /// `info`'s props to edit, in the daemon's order; empty for a panel without any and from a daemon before 218.
+    public static func propRows(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> [PropRow] {
+        let saved = savedProps(in: scope, settings: settings)[info.name] ?? [:]
+        return (info.propFields ?? []).map { prop in
+            PropRow(prop: prop, value: prop.value(saved: saved[prop.name]), isSet: saved[prop.name].map(prop.accepts) ?? false)
+        }
+    }
+
+    /// The values kept for `info` that runs ignore, by name; none while its `panel.json` doesn't load (nothing to judge by).
+    public static func unusedPropValues(_ info: PanelInfo, scope: Scope, settings: HostSettings?) -> [UnusedPropValue] {
+        guard info.error == nil else { return [] }
+        let props = Dictionary((info.propFields ?? []).map { ($0.name, $0) }) { first, _ in first }
+        return (savedProps(in: scope, settings: settings)[info.name] ?? [:])
+            .filter { PanelProp.isValid(name: $0.key) && props[$0.key]?.accepts($0.value) != true }
+            .sorted { $0.key < $1.key }
+            .map { UnusedPropValue(name: $0.key, value: PanelProp.text(of: $0.value)) }
     }
 
     /// The overrides set for `panel` in `scope`.
@@ -202,7 +250,8 @@ public enum PanelSettingsPresentation {
             refresh = settings?.projectPanels?[project.local]?.refresh ?? [:]
             every = settings?.projectPanels?[project.local]?.every ?? [:]
         }
-        let names = Set(refresh.keys).union(every.keys).subtracting(present)
+        let props = savedProps(in: scope, settings: settings).mapValues { $0.keys.filter(PanelProp.isValid(name:)).sorted() }.filter { !$0.value.isEmpty }
+        let names = Set(refresh.keys).union(every.keys).union(props.keys).subtracting(present)
         return names.sorted().map { name in
             var summary: [String] = []
             var keys: [String] = []
@@ -213,6 +262,10 @@ public enum PanelSettingsPresentation {
             if let seconds = every[name] {
                 summary.append("every \(interval(seconds))")
                 keys.append(everyKey(name, in: scope))
+            }
+            if let set = props[name] {
+                summary.append(set.count == 1 ? "1 prop" : "\(set.count) props")
+                keys += set.map { propKey(name, $0, in: scope) }
             }
             let text = summary.joined(separator: ", ")
             return MissingOverride(panel: name, summary: text.prefix(1).uppercased() + text.dropFirst(), keys: keys)

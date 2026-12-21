@@ -55,8 +55,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   checkout holds it. A panel is a real directory (not a symlink) with a valid name; its `panel.json` is read with
   `O_NOFOLLOW`, at most 64 KB. `panel.open` of a name not in scope fails `panelNotFound`.
 - `panel.json`: `panelAPI` (1 ... `PanelTree.currentAPI`, else "needs a newer Percolator"), `title`, `run` (list of
-  strings, or one string), optional `symbol`, `timeout` (seconds, default 30, capped at 120), `props` (defaults; a tab's
-  props replace them by key), `refresh` (below), `words` (palette, #1428), `capabilities` (required, #1478: below). Unknown keys are ignored. A bad
+  strings, or one string), optional `symbol`, `timeout` (seconds, default 30, capped at 120), `props` (Props below), `refresh` (below), `words` (palette, #1428), `capabilities` (required, #1478: below). Unknown keys are ignored. A bad
   manifest shows as the tab's run error.
 - `run[0]`: a bare name runs through `/usr/bin/env` (PATH); an absolute path as is; anything else inside the panel's
   folder (`..` escaping it is refused). Arguments are passed as written; the working directory is the session's
@@ -87,6 +86,22 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (`layout.apply` `closeTab`), archiving its session (children too) or removing its project cancels its run and drops
   its view and unused watches; daemon stop waits for every program to go and refuses new runs. Views are memory-only: after a
   restart a tab runs again on its next `panel.view`.
+
+## Props (#1486, ADR 0055)
+
+- `props.<name>` = a descriptor `{default, ask, kind, label, help, options}` or, any value but an object, shorthand for a
+  plain default (`PanelPropsSpec`, strict; an object without `default` is an error). `kind`: `text`, `textarea`,
+  `picker` (needs `options`, 1 ... 100), `toggle`; default `toggle` for a bool, else `text`. Names hold no dot (the last part
+  of a settings key), <= 100 characters.
+- Value of a run (`PanelManifest.props(saved:own:)`): default < the scope's saved value < the tab's own by key. A saved
+  value is judged when read (`PanelProp.accepts`), never when written: one that no longer fits counts as unset.
+- Saved values: host settings `panels.props.<panel>.<prop>` and `panels.project.<local id>.props.<panel>.<prop>`
+  (`HostSettingValue.json`, any JSON but null; <= 16 KB per panel), scoped, stored and removed as the refresh overrides
+  below. A change reruns the open tabs of that panel (`reload`), hidden ones too.
+- `PanelInfo.propFields` = the declared props, `propValues` = their values in force, `props` = the asked ones' only (an app
+  from before 218 shows a form for all of `props`). Open… asks only for `ask` props, prefilled,
+  and the tab keeps those; a tool's or button's `panel.open` never asks. Agents see values in `panel_list` and can't
+  change them (`host.setSetting` is tool-denied).
 
 ## Refresh (#1418)
 

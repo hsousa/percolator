@@ -12,6 +12,12 @@ import Testing
         return try PanelManifest.parse(data)
     }
 
+    private static func quoted(_ value: JSONValue) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return String(decoding: try encoder.encode(value), as: UTF8.self)
+    }
+
     /// A shipped folder with one panel of `files`.
     private func source(_ temp: TempDir, _ files: [String: String] = ["panel.json": #"{"panelAPI":1,"capabilities":[],"title":"A","run":["percolator-panels","a.js"]}"#, "a.js": "function render() {}"]) throws -> URL {
         let source = temp.url.appending(path: "shipped", directoryHint: .isDirectory)
@@ -40,8 +46,13 @@ import Testing
         }
         let issues = try manifest(BundledPanels.sourceTree, "my-issues")
         #expect(issues.title == "My issues")
-        // No props: opening it never stops at a props step. A copy may add `prompt`/`askPrompt`.
-        #expect(issues.props == nil)
+        // Silent props (#1486): opening it never stops at a form, and Settings starts from the texts the script falls back to.
+        let props = try #require(issues.props)
+        #expect(props.map(\.name) == ["askPrompt", "prompt"] && props.allSatisfy { $0.kind == .textarea && !$0.ask })
+        let script = try String(contentsOf: BundledPanels.sourceTree.appending(path: "my-issues/my-issues.js"), encoding: .utf8)
+        for (prop, constant) in zip(props, ["DEFAULT_ASK_PROMPT", "DEFAULT_PROMPT"]) {
+            #expect(script.contains("const \(constant) = \(try Self.quoted(prop.defaultValue));"), "\(prop.name)")
+        }
         #expect(issues.refresh != .none)
     }
 

@@ -12,6 +12,7 @@ covers:
   - apps/mac/Sources/Shell/ProjectPanelsSection.swift
   - apps/ios/Sources/Shell/PanelsSettingsPage.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelSettingsViews.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Panels/PanelPropsSettings.swift
   - packages/PercolatorClient/Sources/PercolatorClient/Panels/PanelSettingsPresentation.swift
 ---
 
@@ -249,15 +250,17 @@ Set `keep`, `olderThanDays` or both. A rule that would delete every match is ref
 | --- | --- | --- |
 | `refresh.<panel name>` | `"backoff"`, `"always"` or `"paused"` | How that panel's tabs refresh while hidden, overriding the panel's own choice. Any other value is dropped. |
 | `every.<panel name>` | whole seconds, 10 to 86400 | How often that panel refreshes, overriding the panel's own interval. Any other value is dropped. |
+| `props.<panel name>.<prop>` | any value but `null` | The value of one of that panel's [props](/percolator/docs/guides/panels/#props), instead of its default. One that doesn't fit the prop is ignored. |
 | `projects.<project id>.refresh.<panel name>` | as `refresh` | The same for a project's own panel. A Mac-wide override never applies to a project panel of the same name. |
 | `projects.<project id>.every.<panel name>` | as `every` | |
+| `projects.<project id>.props.<panel name>.<prop>` | as `props` | |
 
 You rarely edit these by hand. **Settings > Panels** lists the panels on a host: the bundled ones and your own in
 `~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
 `.percolator/panels` in its folder, are under **Panels** in the project's settings, where you can also approve one that
 waits for approval. Each panel's page lists what its buttons can do (its
-[capabilities](/percolator/docs/guides/panels/#capabilities)), sets how it refreshes while hidden and how often (Default
-removes the key), shows its last run with its output and any warnings, and shows where its folder is.
+[capabilities](/percolator/docs/guides/panels/#capabilities)), edits its props, sets how it refreshes while hidden and how
+often, shows its last run with its output and any warnings, and shows where its folder is.
 
-Choosing Default removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
+Choosing Default or **Reset to Default** removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

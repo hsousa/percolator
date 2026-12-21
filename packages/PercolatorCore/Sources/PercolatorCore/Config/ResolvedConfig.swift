@@ -228,6 +228,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var panelRefresh: [String: PanelRefreshMode]
     /// `panels.every` (#1429, global only): each host or bundled panel's interval override in seconds by name.
     public var panelEvery: [String: Int]
+    /// `panels.props` (#1486, global only): the prop values set for each host or bundled panel, by panel then prop name.
+    public var panelProps: [String: [String: JSONValue]]
     /// `panels.projects` (#1429, global only): each project's own panels' overrides by the project id's local part.
     public var projectPanels: [String: PanelOverrides]
 
@@ -236,11 +238,14 @@ public struct ResolvedConfig: Sendable, Equatable {
         simulatorServices = config.simulators?.services ?? [:]
         panelRefresh = config.panels?.refresh ?? [:]
         panelEvery = config.panels?.every ?? [:]
+        panelProps = (config.panels?.props ?? [:]).filter { !$0.value.isEmpty }
         // An empty map reads as none, so a hand-edited `{}` never publishes an empty entry.
         projectPanels = (config.panels?.projects ?? [:]).compactMapValues { overrides in
+            let props = (overrides.props ?? [:]).filter { !$0.value.isEmpty }
             let normalized = PanelOverrides(
                 refresh: overrides.refresh?.isEmpty == false ? overrides.refresh : nil,
-                every: overrides.every?.isEmpty == false ? overrides.every : nil)
+                every: overrides.every?.isEmpty == false ? overrides.every : nil,
+                props: props.isEmpty ? nil : props)
             return normalized.isEmpty ? nil : normalized
         }
         lowSpaceGB = config.disk?.lowSpace

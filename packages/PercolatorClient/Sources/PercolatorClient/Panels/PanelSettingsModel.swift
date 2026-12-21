@@ -81,6 +81,11 @@ public final class PanelSettingsModel {
         try await setSetting(PanelSettingsPresentation.everyKey(panel, in: scope), seconds.map { .int($0) } ?? .unset)
     }
 
+    /// The value of the panel's prop (#1486); nil = the manifest's default (the key is removed).
+    public func setProp(_ panel: String, _ prop: String, _ value: JSONValue?) async throws {
+        try await setSetting(PanelSettingsPresentation.propKey(panel, prop, in: scope), value.map { .json($0) } ?? .unset)
+    }
+
     /// Removes the overrides of a panel that isn't there anymore.
     public func remove(_ missing: PanelSettingsPresentation.MissingOverride) async throws {
         for key in missing.keys { try await setSetting(key, .unset) }

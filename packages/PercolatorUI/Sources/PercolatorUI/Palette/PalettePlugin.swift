@@ -354,6 +354,12 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
         case text
         /// One of `options` (the value is the option's id); drawn as segments, never takes keyboard focus.
         case choice([Option])
+        /// Several lines of text (↵ still submits; ⌥↵ adds a line).
+        case textarea
+        /// One of `options`, however many: a menu.
+        case menu([Option])
+        /// `"true"` or `"false"`, drawn as a switch.
+        case toggle
     }
 
     /// Shown only while field `id` holds `value`.
@@ -373,9 +379,14 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
     public let initial: String
     public let kind: Kind
     public let shownWhen: Condition?
+    /// A footnote under the field.
+    public let help: String?
+    /// Kept as typed: no keyboard capitals or corrections (iOS).
+    public let isExact: Bool
 
     public init(
-        id: String, label: String, placeholder: String = "", initial: String = "", kind: Kind = .text, shownWhen: Condition? = nil
+        id: String, label: String, placeholder: String = "", initial: String = "", kind: Kind = .text, shownWhen: Condition? = nil,
+        help: String? = nil, isExact: Bool = false
     ) {
         self.id = id
         self.label = label
@@ -383,9 +394,11 @@ public struct PaletteFormField: Identifiable, Hashable, Sendable {
         self.initial = initial
         self.kind = kind
         self.shownWhen = shownWhen
+        self.help = help
+        self.isExact = isExact
     }
 
-    public var takesFocus: Bool { kind == .text }
+    public var takesFocus: Bool { kind == .text || kind == .textarea }
 
     public func isShown(for values: [String: String]) -> Bool {
         guard let shownWhen else { return true }

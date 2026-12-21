@@ -1,0 +1,109 @@
+#if os(macOS)
+import AppKit
+import PercolatorClient
+import PercolatorProtocol
+import SwiftUI
+import Testing
+@testable import PercolatorUI
+
+/// A panel's props on its Settings page (#1486), hosted: every kind lays out, set or not, with unused values below; a page
+/// without props adds nothing. Writing them is `PanelSettingsUITests`.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct PanelPropsSettingsHostedTests {
+    private func height(_ info: PanelInfo, _ settings: HostSettings?) async -> CGFloat {
+        let model = PanelSettingsModel(scope: .host, catalog: { [] }, approve: { _, _ in }, setSetting: { _, _ in Issue.record("wrote on its own") })
+        let sections = VStack { PanelPropsSections(info: info, model: model, settings: settings, editable: true) { work in Task { try? await work() } } }
+        let window = TestWindow(width: 500, height: 900)
+        let hosting = NSHostingView(rootView: sections)
+        window.contentView = hosting
+        window.show()
+        await runMainLoop(for: 0.1)
+        let height = hosting.fittingSize.height
+        window.close()
+        await runMainLoop(for: 0.05)
+        return height
+    }
+
+    @Test func everyKindLaysOutSetOrNotAndUnusedValuesFollow() async {
+        var info = PanelInfo(name: "prs", source: .host, folder: "/p/prs")
+        let bare = await height(info, nil)
+        info.propFields = [
+            PanelProp(name: "drafts", defaultValue: .bool(false), kind: .toggle),
+            PanelProp(name: "limit", defaultValue: .number(10), help: "How many"),
+            PanelProp(name: "note", defaultValue: .string("a\nb"), kind: .textarea, label: "Note"),
+            PanelProp(name: "state", defaultValue: .string("open"), kind: .picker, options: [PanelOption(value: "open", title: "Open")]),
+        ]
+        let defaults = await height(info, nil)
+        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
+        settings.panelProps = ["prs": ["limit": .number(5)]]
+        let set = await height(info, settings)
+        settings.panelProps?["prs"]?["gone"] = .string("x")
+        let unused = await height(info, settings)
+        #expect(bare < defaults && defaults < set && set < unused, "\(bare) \(defaults) \(set) \(unused)")
+    }
+
+    private func row(_ value: JSONValue, default fallback: JSONValue = .number(10)) -> PanelSettingsPresentation.PropRow {
+        let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", propFields: [PanelProp(name: "x", defaultValue: fallback)])
+        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true)
+        settings.panelProps = ["prs": ["x": value]]
+        return PanelSettingsPresentation.propRows(info, scope: .host, settings: settings)[0]
+    }
+
+    @Test func typedTextIsSentOnceAndTextOfTheWrongKindStaysWithWhy() {
+        let row = row(.number(5))
+        var draft = PanelPropDraft(row)
+        #expect(draft.draft.text == "5" && draft.commit(row) == nil)
+        draft.draft.text = "many"
+        #expect(draft.commit(row) == nil && draft.problem == "Enter a number." && draft.draft.text == "many")
+        draft.draft.text = "7"
+        #expect(draft.commit(row)?.value == .number(7) && draft.problem == nil)
+        #expect(draft.commit(row) == nil, "leaving the field after Return sends nothing more")
+        // `null` typed for a null default unsets it.
+        let any = self.row(.string("a"), default: .null)
+        var null = PanelPropDraft(any)
+        null.draft.text = "null"
+        let sent = null.commit(any)
+        #expect(sent != nil && sent?.value == nil)
+    }
+
+    @Test func aRefusedTextCanBeSentAgainAndARefusedResetShowsTheKeptValue() throws {
+        let row = row(.number(5))
+        var draft = PanelPropDraft(row)
+        draft.draft.text = "7"
+        let committed = draft.commit(row)
+        let sent = try #require(committed)
+        draft.refused(sent)
+        #expect(draft.draft.text == "7" && draft.commit(row)?.value == .number(7))
+
+        var reset = PanelPropDraft(row)
+        reset.draft.text = "many"
+        let back = reset.reset(row)
+        #expect(back.value == nil && reset.draft.text == "10" && reset.commit(row) == nil, "a reset drops what was typed")
+        reset.refused(back)
+        #expect(reset.draft.text == "5" && !reset.draft.isDirty)
+        // Text typed while the write was on its way stays.
+        let late = reset.reset(row)
+        reset.draft.text = "8"
+        reset.refused(late)
+        #expect(reset.draft.text == "8")
+    }
+
+    @Test func aValueFromTheHostReplacesOnlyUntouchedText() {
+        let row = row(.number(5))
+        var draft = PanelPropDraft(row)
+        draft.follow(.number(6), isEditing: true)
+        #expect(draft.draft.text == "6")
+        draft.draft.text = "many"
+        _ = draft.commit(row)
+        draft.follow(.number(7), isEditing: true)
+        #expect(draft.draft.text == "many" && draft.problem != nil)
+        draft.follow(.number(8), isEditing: false)
+        #expect(draft.draft.text == "8" && draft.problem == nil)
+    }
+
+    @Test func aProblemSaysWhatTheValueIs() {
+        let defaults: [JSONValue] = [.number(1), .bool(true), .array([]), .object([:]), .string("x")]
+        let texts = defaults.map { PanelPropText.problem(PanelProp(name: "x", defaultValue: $0)) }
+        #expect(texts == ["Enter a number.", "Enter true or false.", "Enter a JSON list.", "Enter a JSON object.", "This isn't a value it takes."])
+    }
+}
+#endif

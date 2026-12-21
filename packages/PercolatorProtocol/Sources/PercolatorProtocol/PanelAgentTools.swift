@@ -30,8 +30,9 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     public var error: String?
     /// A project panel the person hasn't approved at its folder's current hash: it doesn't run until they do.
     public var needsApproval: Bool
-    /// The manifest's declared props with their defaults, what an opener asks for before `panel.open`; nil when it
-    /// declares none. Added in 211 (#1428).
+    /// What an opener asks for before `panel.open`, with the values to prefill: the props marked `ask` and their values in
+    /// force (before 218: every declared prop and its default); nil when there are none. Only the asked ones, so an app from
+    /// before 218 doesn't ask for silent props either. Added in 212 (#1428).
     public var props: [String: JSONValue]?
     /// `panel.catalog` only: the weaker source a panel of the same name is defined in, which this one replaces (a host
     /// panel over a bundled one, a project panel over a host or bundled one); nil when it replaces none. Added in 213 (#1429).
@@ -47,11 +48,17 @@ public struct PanelInfo: Codable, Hashable, Sendable {
     /// The manifest's `capabilities`: the effectful verbs its clicks may run (`panel.json`, #1478), as written; nil when
     /// `panel.json` doesn't parse. Added in 215 (#1478).
     public var capabilities: [String]?
+    /// The declared props by name, each with its default and how it is edited (#1486); nil when the manifest declares none
+    /// or from an older daemon. Added in 218.
+    public var propFields: [PanelProp]?
+    /// The value in force of every declared prop: the one set in Settings, else the default (#1486). Added in 218.
+    public var propValues: [String: JSONValue]?
 
     public init(
         name: String, title: String? = nil, symbol: String? = nil, source: Source?, folder: String, error: String? = nil,
         needsApproval: Bool = false, props: [String: JSONValue]? = nil, shadows: Source? = nil, refresh: PanelRefreshInfo? = nil,
-        lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil, capabilities: [String]? = nil
+        lastRun: PanelLastRun? = nil, approval: PanelApproval? = nil, capabilities: [String]? = nil, propFields: [PanelProp]? = nil,
+        propValues: [String: JSONValue]? = nil
     ) {
         self.name = name
         self.title = title
@@ -66,10 +73,13 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         self.lastRun = lastRun
         self.approval = approval
         self.capabilities = capabilities
+        self.propFields = propFields
+        self.propValues = propValues
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval, capabilities
+        case name, title, symbol, source, folder, error, needsApproval, props, shadows, refresh, lastRun, approval, capabilities, propFields
+        case propValues
     }
 
     /// Tolerant: an unknown source and malformed optional fields read nil, a missing `needsApproval` false.
@@ -88,6 +98,8 @@ public struct PanelInfo: Codable, Hashable, Sendable {
         lastRun = container.lossy(forKey: .lastRun)
         approval = container.lossy(forKey: .approval)
         capabilities = container.lossy(forKey: .capabilities)
+        propFields = container.decodeLossyList(PanelProp.self, forKey: .propFields)
+        propValues = container.lossy(forKey: .propValues)
     }
 }
 

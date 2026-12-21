@@ -975,8 +975,8 @@ public actor SessionManager {
         }
         let checked = try await agents.checkAttachments(attachments, agent: params.agentID, in: current)
         try await deliver(
-            params.text, attachments: checked, declining: params.declining, origin: origin, next: next, agent: params.agentID, in: current,
-            project: project)
+            params.text, attachments: checked, declining: params.declining, delivery: params.delivery, origin: origin, next: next,
+            agent: params.agentID, in: current, project: project)
     }
 
     /// Opens a terminal in the session's workspace. Takes the shared terminal guard: concurrent opens in one session are

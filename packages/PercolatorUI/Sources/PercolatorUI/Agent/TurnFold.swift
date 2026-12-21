@@ -96,9 +96,7 @@ enum TurnFolding {
         return out + rows[tailStart...]
     }
 
-    static func isPrompt(_ row: TranscriptRow) -> Bool {
-        if case .prompt = row { true } else { false }
-    }
+    static func isPrompt(_ row: TranscriptRow) -> Bool { row.startsTurn }
 
     /// Where the rows that never fold start: the trailing run of the activity line, queued and sending prompts, the
     /// agent's exit, the task card and pending questions.
@@ -106,6 +104,10 @@ enum TurnFolding {
         var index = rows.count
         for row in rows.reversed() {
             switch row {
+            // A waiting message's goes with it; a read one's belongs to its turn.
+            case .quickReply:
+                guard let above = rows.dropLast(rows.count - index + 1).last, case .queued = above else { return index }
+                index -= 1
             case .activity, .queued, .sending, .agentExit, .todos, .pendingQuestion: index -= 1
             default: return index
             }
@@ -169,13 +171,13 @@ enum TurnFolding {
         TurnFooterText.isErrorTone(result) || result.hitLimit == true
     }
 
-    /// Rows a closed fold still shows: the live slot, a subagent's card, an answered question, an exit or a provider's
-    /// notice.
+    /// Rows a closed fold still shows: the live slot, a subagent's card, an answered question, a message the turn read and
+    /// its quick reply (#1512), an exit or a provider's notice.
     static func keeps(_ row: TranscriptRow) -> Bool {
         switch row {
         case .toolGroup(let group): group.live != nil
         case .tool(let tool): ToolSummary.isSubagent(tool.name) || tool.name == AnsweredQuestions.toolName
-        case .exit, .agentNotice: true
+        case .exit, .agentNotice, .prompt, .quickReply: true
         default: false
         }
     }

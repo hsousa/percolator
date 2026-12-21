@@ -106,6 +106,23 @@ struct CodexConnection: ProviderConnection {
         return CodexWire.request(id: turn.requestID, method: CodexWire.turnStart, params: params)
     }
 
+    /// `turn/steer` on the running turn, answered under the turn's request id; nil before Codex named the turn or after it
+    /// ended. Codex has the message in the thread once it answers, whatever becomes of the turn.
+    func delivery(_ turn: TurnRequest) -> Data? {
+        let ids = state.lock.withLock { ($0.threadID, $0.turnID) }
+        guard let threadID = ids.0, let turnID = ids.1 else { return nil }
+        return CodexWire.request(id: turn.requestID, method: CodexWire.turnSteer, params: [
+            "threadId": .string(threadID), "expectedTurnId": .string(turnID), "input": .array(Self.input(turn)),
+        ])
+    }
+
+    /// Codex names no capability: assumed until it says it doesn't know the request (`lacksDeliveries`).
+    func takesDeliveries(initialized response: ProviderResponse) -> Bool { true }
+
+    func lacksDeliveries(_ failure: ProviderFailure) -> Bool {
+        failure.refused && failure.message.contains("unknown variant `\(CodexWire.turnSteer)`")
+    }
+
     /// `turn/start`'s `input`: the turn's text, or with attachments its `parts` in order as `text` and `localImage{path}`
     /// items (an image that couldn't be prepared is named by its path in the text).
     static func input(_ turn: TurnRequest) -> [JSONValue] {

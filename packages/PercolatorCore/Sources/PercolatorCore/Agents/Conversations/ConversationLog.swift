@@ -273,16 +273,16 @@ actor ConversationLog {
         }
     }
 
-    /// The last position of the turn holding `found`: its result or exit, or the item before the next top-level prompt
+    /// The last position of the turn holding `found`: its result or exit, or the item before the next turn's prompt
     /// (a turn interrupted without a result), whichever comes first; else the conversation's last item (the provider fork keeps no more).
     private static func turnEnd(after found: (conversationID: String, position: Int), in store: ConversationStore) throws -> Int {
         let id = found.conversationID
         let end = try store.firstPosition(of: ["turnResult", "processExit"], from: found.position, in: id)
-        // A subagent's prompt is a `.user` item inside the turn, not the next turn's.
+        // A subagent's prompt and a message the running turn read (#1512) are `.user` items inside the turn, not the next turn's.
         let decoder = PercolatorJSON.decoder()
         let nextPrompt = try store.items(of: id, kind: "user", from: found.position + 1).first { row in
             guard case .user(let message) = try? decoder.decode(ConversationItem.self, from: row.payload) else { return false }
-            return message.parentToolUseID == nil
+            return message.startsTurn
         }.map { $0.position - 1 }
         if let cut = [end, nextPrompt].compactMap(\.self).min() { return cut }
         return try store.nextPosition(of: id) - 1

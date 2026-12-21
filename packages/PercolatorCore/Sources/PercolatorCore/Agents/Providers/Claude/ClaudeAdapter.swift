@@ -30,9 +30,7 @@ struct ClaudeAdapter {
     ]
 
     /// Top-level types that carry nothing a conversation renders (`rate_limit_event` has its own branch in `decode`).
-    /// `command_lifecycle`: a queued command changing state, a scheduled one (a `/loop` wakeup, whose prompt arrives as
-    /// its own line) or a prompt sent with a `uuid` (the answering result says what the daemon needs).
-    static let ignoredTypes: Set<String> = ["keep_alive", "command_lifecycle"]
+    static let ignoredTypes: Set<String> = ["keep_alive"]
 
     /// Longest elapsed time a `tool_progress` line may report (about 31 years); a larger one is clamped to it.
     static let maxElapsedSeconds = 1_000_000_000
@@ -151,6 +149,7 @@ struct ClaudeAdapter {
             if subtype == "code_change_published", let notice = Self.codeChangeNotice(json, sentAt: sentAt()) { return [.event(.notice(notice))] }
             if subtype == "status" { return compactionStatus(json) }
             if subtype == "permission_check_status" { return Self.permissionCheck(json).map { [.event(.toolActivity($0))] } ?? [] }
+            if subtype == "quick_reply" { return Self.quickReply(json).map { [.quickReply($0)] } ?? [] }
             if subtype == "permission_denied" { return [.event(.notice(Self.permissionDenial(json)))] }
             return Self.ignoredSystemSubtypes.contains(subtype) ? [] : [.event(.unrecognized(Self.capped(json)))]
         case "stream_event":
@@ -179,9 +178,28 @@ struct ClaudeAdapter {
             return [.controlCancelled(requestID: id)]
         default:
             if type == "rate_limit_event" { return rateLimitOutputs(json) }
+            if type == "command_lifecycle" { return mode == .stream ? Self.lifecycle(json) : [] }
             if type == "tool_progress" { return Self.toolProgress(json).map { [.event(.toolActivity($0))] } ?? [] }
             return Self.ignoredTypes.contains(type) ? [] : [.event(.unrecognized(Self.capped(json)))]
         }
+    }
+
+    /// What the `initialize` answer's `capabilities` name when Claude answers a message sent mid-turn (#1512). Internal to
+    /// Claude Code: without it messages queue in the daemon.
+    static let quickReplyCapability = "quick_reply_v1"
+
+    /// A `quick_reply` line (#1512): the answer to a message sent with `quick_reply`; nil without its id or text.
+    private static func quickReply(_ json: JSONValue) -> QuickReply? {
+        guard let id = json["message_uuid"]?.stringValue, let text = json["text"]?.stringValue,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return QuickReply(messageID: id, text: QuickReply.capped(text))
+    }
+
+    /// A message changing state in Claude's own queue: only `started` (a turn read it) says anything. The runner
+    /// ignores an id it didn't deliver (a prompt that started a turn, a `/loop` wakeup).
+    private static func lifecycle(_ json: JSONValue) -> [ProviderOutput] {
+        guard json["state"]?.stringValue == "started", let id = json["command_uuid"]?.stringValue else { return [] }
+        return [.deliveryRead(promptID: id)]
     }
 
     /// A `result` line: the turn's end, after what it says about the turn (context window, woken, answered prompts,
@@ -833,9 +851,9 @@ struct ClaudeAdapter {
 
     // MARK: Messages to Claude (each one NDJSON line, newline included)
 
-    static func userMessage(_ turn: TurnRequest) -> Data {
+    static func userMessage(_ turn: TurnRequest, quickReply: Bool = false) -> Data {
         guard !turn.attachments.isEmpty else {
-            return userLine(.string(turn.plainText), promptID: turn.promptID)
+            return userLine(.string(turn.plainText), promptID: turn.promptID, quickReply: quickReply)
         }
         var blocks: [JSONValue] = []
         func appendText(_ text: String) {
@@ -863,13 +881,15 @@ struct ClaudeAdapter {
                 ]))
             }
         }
-        return userLine(.array(blocks), promptID: turn.promptID)
+        return userLine(.array(blocks), promptID: turn.promptID, quickReply: quickReply)
     }
 
     /// `uuid` makes Claude name the prompt in the result that answers it (`user_message_uuids`).
-    private static func userLine(_ content: JSONValue, promptID: String?) -> Data {
+    /// `quickReply`: a message into the running turn, which Claude also answers at once (`quick_reply`).
+    private static func userLine(_ content: JSONValue, promptID: String?, quickReply: Bool = false) -> Data {
         var message: [String: JSONValue] = ["type": .string("user"), "message": .object(["role": .string("user"), "content": content])]
         if let promptID { message["uuid"] = .string(promptID) }
+        if quickReply { message["quick_reply"] = .bool(true) }
         return line(.object(message))
     }
 
@@ -913,6 +933,11 @@ struct ClaudeAdapter {
             "type": .string("control_request"), "request_id": .string(requestID),
             "request": .object(["subtype": .string("stop_task"), "task_id": .string(taskID)]),
         ]))
+    }
+
+    /// Drops message `id` from Claude's queue (#1512): answers `cancelled` false once a turn read it.
+    static func cancelMessage(_ id: String, requestID: String) -> Data {
+        controlRequest(requestID, ["subtype": .string("cancel_async_message"), "message_uuid": .string(id)])
     }
 
     static func interrupt(requestID: String) -> Data {

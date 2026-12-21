@@ -9,6 +9,51 @@ public enum PromptOrigin: String, Codable, Hashable, Sendable {
     case agentFollowUp
 }
 
+/// Where a message sent while a turn runs goes (#1512). Unknown values decode as nil (`afterTurn`). Added in 216.
+public enum PromptDelivery: String, Codable, Hashable, Sendable {
+    /// Into the running turn, when the agent takes it (`Agent.deliversMidTurn`); otherwise it queues.
+    case now
+    /// Into the queue, for after the turn.
+    case afterTurn
+
+    /// Whether `text` may go into a running turn: not a slash command (`/name`, arguments on any line), which the provider
+    /// runs only as a turn of its own. A path (`/usr/bin …`) is a message.
+    public static func takes(_ text: String) -> Bool {
+        let trimmed = text.drop { $0.isWhitespace }
+        guard trimmed.first == "/" else { return true }
+        let name = trimmed.dropFirst().prefix { !$0.isWhitespace }
+        return name.isEmpty || !name.allSatisfy { $0.isLetter || $0.isNumber || ":-_.".contains($0) }
+    }
+}
+
+/// A provider's short answer to a message delivered into a running turn, said before the turn reads it (#1512).
+public struct QuickReply: Codable, Hashable, Sendable {
+    /// The most text a reply keeps, in UTF-8 bytes: replies ride the queue beside its text (`PromptQueue.maxEncodedBytes`).
+    public static let maxTextBytes = 4096
+
+    /// The message it answers (`UserMessage.id`, `QueuedPrompt.id`).
+    public var messageID: String
+    public var text: String
+
+    public init(messageID: String, text: String) {
+        self.messageID = messageID
+        self.text = text
+    }
+
+    /// `text` cut to `maxTextBytes` on a character boundary.
+    public static func capped(_ text: String) -> String {
+        guard text.utf8.count > maxTextBytes else { return text }
+        var kept = ""
+        var bytes = 0
+        for character in text {
+            bytes += character.utf8.count
+            if bytes > maxTextBytes { break }
+            kept.append(character)
+        }
+        return kept
+    }
+}
+
 /// A prompt the person sent while the agent was busy; the daemon holds it until the turn ends. Added in 33.
 public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var id: String
@@ -20,9 +65,17 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
     public var origin: PromptOrigin?
     /// Added in 187: on an `agentCompaction` prompt, the agent's `next` (what the compaction notice shows); else nil.
     public var next: String?
+    /// Added in 216 (#1512): the message went to the provider for the running turn, which hasn't read it yet; nil for one
+    /// that waits for the turn to end.
+    public var delivered: Bool?
+    /// Added in 216: the provider's answer to a delivered message (`QuickReply.text`).
+    public var quickReply: String?
+
+    public var isDelivered: Bool { delivered == true }
 
     public init(
-        id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil, origin: PromptOrigin? = nil, next: String? = nil
+        id: String, text: String, queuedAt: Date, attachments: [PromptAttachment]? = nil, origin: PromptOrigin? = nil, next: String? = nil,
+        delivered: Bool? = nil, quickReply: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -30,9 +83,11 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
         self.attachments = attachments
         self.origin = origin
         self.next = next
+        self.delivered = delivered
+        self.quickReply = quickReply
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments, origin, next }
+    private enum CodingKeys: String, CodingKey { case id, text, queuedAt, attachments, origin, next, delivered, quickReply }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -42,6 +97,8 @@ public struct QueuedPrompt: Codable, Hashable, Sendable, Identifiable {
         attachments = container.decodeLossyAttachments(forKey: .attachments)
         origin = (try? container.decodeIfPresent(PromptOrigin.self, forKey: .origin)) ?? nil
         next = (try? container.decodeIfPresent(String.self, forKey: .next)) ?? nil
+        delivered = (try? container.decodeIfPresent(Bool.self, forKey: .delivered)) ?? nil
+        quickReply = ((try? container.decodeIfPresent(String.self, forKey: .quickReply)) ?? nil).map(QuickReply.capped)
     }
 }
 
@@ -64,7 +121,7 @@ public struct PromptQueue: Codable, Hashable, Sendable {
     /// each item's keys, quotes and date and the queue's own keys, plus each item's attachments at worst (every name and MIME
     /// byte escaped at 6, a 64-byte id, ~200 bytes of keys and numbers). A reader may refuse anything larger.
     static let maxAttachmentEncodedBytes = 64 + (AttachmentLimits.maxNameBytes + AttachmentLimits.maxMimeTypeBytes) * 6 + 200
-    public static let maxEncodedBytes = maxTotalTextBytes * 6 + maxItems * (maxIDBytes * 6 + 128)
+    public static let maxEncodedBytes = maxTotalTextBytes * 6 + maxItems * (maxIDBytes * 6 + 160 + QuickReply.maxTextBytes * 6)
         + maxItems * AttachmentLimits.maxPerPrompt * maxAttachmentEncodedBytes + 64
 
     public var items: [QueuedPrompt]
@@ -116,10 +173,14 @@ private struct LossyQueuedPrompt: Decodable {
 public struct QueuedPromptTarget: Codable, Hashable, Sendable {
     public var agentID: AgentID
     public var id: String
+    /// Added in 216 (#1512), read by `agent.queueSendNow` only: true delivers the prompt into the running turn; nil
+    /// interrupts the turn for it.
+    public var deliver: Bool?
 
-    public init(agentID: AgentID, id: String) {
+    public init(agentID: AgentID, id: String, deliver: Bool? = nil) {
         self.agentID = agentID
         self.id = id
+        self.deliver = deliver
     }
 }
 

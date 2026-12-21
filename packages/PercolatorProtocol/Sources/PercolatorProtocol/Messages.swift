@@ -681,12 +681,29 @@ public struct AgentPromptParams: Codable, Hashable, Sendable {
     /// Added in 133 (#930): the pending request the person saw when they typed this. While it is still pending, the daemon
     /// interrupts the turn, denies every pending request and sends this as the next turn; otherwise a plain prompt.
     public var declining: String?
+    /// Added in 216 (#1512): where it goes while a turn runs; nil (an older client) queues it for after the turn.
+    public var delivery: PromptDelivery?
 
-    public init(agentID: AgentID, text: String, attachments: [PromptAttachment]? = nil, declining: String? = nil) {
+    public init(
+        agentID: AgentID, text: String, attachments: [PromptAttachment]? = nil, declining: String? = nil, delivery: PromptDelivery? = nil
+    ) {
         self.agentID = agentID
         self.text = text
         self.attachments = attachments
         self.declining = declining
+        self.delivery = delivery
+    }
+
+    private enum CodingKeys: String, CodingKey { case agentID, text, attachments, declining, delivery }
+
+    /// An unknown `delivery` reads as nil, so the message queues instead of failing the request.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        agentID = try container.decode(AgentID.self, forKey: .agentID)
+        text = try container.decode(String.self, forKey: .text)
+        attachments = try container.decodeIfPresent([PromptAttachment].self, forKey: .attachments)
+        declining = try container.decodeIfPresent(String.self, forKey: .declining)
+        delivery = (try? container.decodeIfPresent(PromptDelivery.self, forKey: .delivery)) ?? nil
     }
 }
 

@@ -48,6 +48,7 @@ struct ConversationJournal {
         case .toolActivity(let report): pending.toolIDs.insert(report.toolUseID)
         // A notice naming a call (#812) shows on that call's row.
         case .notice(let notice): if let id = notice.toolUseID { pending.toolIDs.insert(id) }
+        case .quickReply(let reply): noteUser(reply.messageID, in: conversation)
         case .turnCompleted, .processExited: pending.toolIDs.formUnion(activity)
         case .conversationCleared: noteReset()
         default: break
@@ -85,6 +86,13 @@ struct ConversationJournal {
     /// Streaming only ever touches recent messages, so search from the end (as `Conversation.apply` does).
     private mutating func noteAssistant(_ id: String, in conversation: Conversation) {
         guard let offset = conversation.items.lastIndex(where: { if case .assistant(let message) = $0 { message.id == id } else { false } })
+        else { return }
+        let index = conversation.baseIndex + offset
+        noteItems(index ..< index + 1)
+    }
+
+    private mutating func noteUser(_ id: String, in conversation: Conversation) {
+        guard let offset = conversation.items.lastIndex(where: { if case .user(let message) = $0 { message.id == id } else { false } })
         else { return }
         let index = conversation.baseIndex + offset
         noteItems(index ..< index + 1)

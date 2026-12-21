@@ -126,7 +126,7 @@ final class PendingQuestionInsertion {
         guard hidesAll || !pendingTools.isEmpty else { return [] }
         var hidden: [Int] = []
         for (offset, row) in rows.reversed().enumerated() {
-            if case .prompt = row { break }
+            if row.startsTurn { break }
             guard case .tool(let tool) = row, tool.name == AnsweredQuestions.toolName, tool.result == nil, tool.denial == nil,
                   hidesAll || pendingTools.contains(tool.id) else { continue }
             hidden.append(rows.count - 1 - offset)

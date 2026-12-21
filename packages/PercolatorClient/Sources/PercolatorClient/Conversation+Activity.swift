@@ -21,12 +21,15 @@ public struct AgentActivity: Equatable, Sendable {
     public var turnStartedAt: Date?
     /// The provider refused the model the last turn ran with, and where it came from (#814); nil when none.
     public var modelProblem: AgentModelProblem?
+    /// The running turn takes messages (`Agent.deliversMidTurn`, #1512).
+    public var deliversMidTurn: Bool
 
     public init(
         isTurnActive: Bool = false, lastExit: AgentExit? = nil, limit: AgentLimit? = nil,
-        isWaiting: Bool = false, turnStartedAt: Date? = nil, modelProblem: AgentModelProblem? = nil
+        isWaiting: Bool = false, turnStartedAt: Date? = nil, modelProblem: AgentModelProblem? = nil, deliversMidTurn: Bool = false
     ) {
         self.modelProblem = modelProblem
+        self.deliversMidTurn = deliversMidTurn
         self.isTurnActive = isTurnActive
         self.lastExit = lastExit
         self.limit = limit
@@ -43,7 +46,7 @@ public struct AgentActivity: Equatable, Sendable {
         self.init(
             isTurnActive: session.status == .running || session.status == .waiting, lastExit: agent.lastExit,
             limit: agent.limit, isWaiting: session.status == .waiting, turnStartedAt: agent.turnStartedAt,
-            modelProblem: agent.modelProblem
+            modelProblem: agent.modelProblem, deliversMidTurn: agent.deliversMidTurn == true
         )
     }
 }
@@ -73,7 +76,7 @@ extension Conversation {
     /// synthetic line ("[Request interrupted by user]"); one with attachments may start with its token (#130).
     public var lastPromptMessage: UserMessage? {
         for item in items.reversed() {
-            if case let .user(message) = item, message.parentToolUseID == nil,
+            if case let .user(message) = item, message.startsTurn,
                !message.text.hasPrefix("[") || !(message.attachments ?? []).isEmpty {
                 return message
             }
@@ -108,11 +111,12 @@ extension Conversation {
     }
 
     /// The last item that isn't output this build can't read (`unrecognized`) or a provider's informational line
-    /// (`notice`), so neither can change what the transcript appears to end with.
+    /// (`notice`), nor a message the turn read on its way (#1512), so none can change what the transcript appears to end with.
     public var lastRecognizedItem: (offset: Int, item: ConversationItem)? {
         for (offset, item) in items.enumerated().reversed() {
             switch item {
             case .unrecognized, .notice: continue
+            case .user(let message) where message.midTurn == true: continue
             default: break
             }
             return (offset, item)

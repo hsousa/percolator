@@ -36,6 +36,8 @@ enum JumpPillState {
     static func counts(_ row: TranscriptRow) -> Bool {
         switch row {
         case .activity, .queued, .sending, .todos, .pendingQuestion, .turnFold: false
+        // A waiting message's waits with it (and gets another id once read).
+        case .quickReply(let id, _): !id.hasPrefix(TranscriptRow.queuedQuickReplyPrefix)
         default: true
         }
     }

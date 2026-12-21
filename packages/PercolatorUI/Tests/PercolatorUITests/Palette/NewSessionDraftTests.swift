@@ -449,7 +449,7 @@ import Testing
         #expect(draft.prompt == "Old prompt")
         draft.seed("From the banner")
         #expect(draft.prompt == "From the banner")
-        #expect(await draft.composerAgent.sendTyped("Go", attachments: [], declining: nil))
+        #expect(await draft.composerAgent.sendTyped("Go", attachments: [], declining: nil, delivery: .now))
         #expect(source.created.map(\.prompt) == ["Go"])
         await draft.composerAgent.interrupt()
         #expect(draft.composerAgent.slashCommands.isEmpty && draft.composerAgent.failure == nil)

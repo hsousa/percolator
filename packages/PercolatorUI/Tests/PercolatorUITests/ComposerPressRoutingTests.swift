@@ -20,7 +20,7 @@ import Testing
         #expect(Routing.action(for: .returnKey, modifiers: .shift, composing: false) == .newline)
         #expect(Routing.action(for: .returnKey, modifiers: .command, composing: false) == .submit)
         #expect(Routing.action(for: .returnKey, modifiers: [.shift, .command], composing: false) == .submit)
-        #expect(Routing.action(for: .returnKey, modifiers: .option, composing: false) == .submit)
+        #expect(Routing.action(for: .returnKey, modifiers: .option, composing: false) == .offer(.optionReturn, otherwise: .submit))
     }
 
     /// Modified arrows and Esc are the text view's (⌥↑ moves by paragraph, Control-P isn't the popover's).

@@ -3,6 +3,7 @@ import AppKit
 import Foundation
 import PercolatorClient
 import PercolatorProtocol
+import SwiftUI
 import Testing
 
 @testable import PercolatorUI
@@ -128,6 +129,47 @@ import Testing
         let bare = Composer(session: session, isTurnActive: false, focus: .constant(false), initialText: "/eff", model: ComposerModel())
         #expect(bare.onPick == nil)
         #expect(bare.slashRows?.contains { $0.name == "effort" } != true)
+    }
+
+    // MARK: Delivery (#1512)
+
+    /// The SwiftUI twin of a quick reply's row: the label over the text.
+    @Test func aQuickReplyViewShowsItsLabelOverItsText() {
+        func height(_ view: some View) -> CGFloat { NSHostingView(rootView: view.frame(width: 400)).fittingSize.height }
+        #expect(height(QuickReplyView(id: "quick-reply-m", text: "Soon.")) > height(MarkdownBlock(text: "Soon.", isStreaming: true)) + Spacing.xs)
+    }
+
+    final class SendingAgent: ComposerAgent {
+        let agentID = ComposerWiringTests.agent
+        let slashCommands: [String] = []
+        let failure: String? = nil
+        let sendNotConnected = false
+        let pendingRequestID: String? = nil
+        var sent: [(text: String, delivery: PromptDelivery)] = []
+        func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery) async -> Bool {
+            sent.append((text, delivery))
+            return true
+        }
+        func interrupt() async {}
+    }
+
+    /// Send goes into the running turn, ⌥Return after it; without the choice the key is the field's.
+    @Test func optionReturnSendsAfterTheTurnWhereThatIsAChoice() async {
+        func composer(_ agent: SendingAgent, _ text: String, choosing: Bool = true) -> Composer {
+            Composer(session: agent, isTurnActive: true, focus: .constant(false), initialText: text, onClear: {}, model: ComposerModel(),
+                     choosesDelivery: choosing)
+        }
+        let agent = SendingAgent()
+        composer(agent, "now").send()
+        #expect(await waitFor { agent.sent.count == 1 })
+        #expect(composer(agent, "later").handleAfterTurnKey(.optionReturn))
+        #expect(await waitFor { agent.sent.count == 2 })
+        #expect(agent.sent.map(\.text) == ["now", "later"])
+        #expect(agent.sent.map(\.delivery) == [.now, .afterTurn])
+        #expect(!composer(agent, "later", choosing: false).handleAfterTurnKey(.optionReturn))
+        #expect(!composer(agent, "later").handleAfterTurnKey(.returnKey))
+        #expect(!composer(agent, "/cl").handleAfterTurnKey(.optionReturn), "the popover is up")
+        #expect(agent.sent.count == 2)
     }
 
     @Test func attachPutsTheTokenAtTheConvertedCaretAndTheCaretAfterIt() throws {

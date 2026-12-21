@@ -21,6 +21,11 @@ enum ProviderOutput: Equatable, Sendable {
     /// Right before a turn's `turnCompleted`: the prompts (`TurnRequest.promptID`) that turn answered (Claude: the
     /// result's `user_message_uuids`), one folded into a turn already running included (#992).
     case answeredPrompts([String])
+    /// The running turn (or the one the provider starts for it) took a delivered message (`ProviderConnection.delivery`,
+    /// #1512): its `TurnRequest.promptID`.
+    case deliveryRead(promptID: String)
+    /// The provider's quick answer to a delivered message, said beside the turn (Claude: `quick_reply`).
+    case quickReply(QuickReply)
     /// Right before a turn's `turnCompleted`: the provider refused the turn's model as not found (Claude
     /// `model_not_found` / 404 `not_found_error`, Codex `modelNotFound`), never another error (#814). The supervisor
     /// names the model and its layer (`Agent.modelProblem`).
@@ -226,6 +231,19 @@ protocol ProviderConnection: Sendable {
 
     /// A user prompt (a new turn).
     func prompt(_ turn: TurnRequest) -> Data
+    /// `turn` as a message into the running turn (#1512); nil when the provider can't take one now. How its fate comes back:
+    /// its answer (Codex), or `ProviderOutput.deliveryRead`.
+    func delivery(_ turn: TurnRequest) -> Data?
+    /// Whether the process that answered `initialize` with `response` takes `delivery` messages.
+    func takesDeliveries(initialized response: ProviderResponse) -> Bool
+    /// A message still unread when its turn ends starts a turn of its own in the provider, unasked (Claude).
+    var runsUnreadDeliveries: Bool { get }
+    /// Whether a refused delivery says this provider version has no such request, so none is tried again.
+    func lacksDeliveries(_ failure: ProviderFailure) -> Bool
+    /// Asks for the unread message `promptID` back, under `requestID`; nil when the provider can't give one back.
+    func recall(promptID: String, requestID: String) -> Data?
+    /// Whether a successful answer to `recall` says the message is back (false: the turn already read it).
+    func wasRecalled(_ response: ProviderResponse) -> Bool
     /// Asks the current turn to stop. Fire and forget: the id is fresh (`percolator-<uuid>`) and no answer is awaited.
     func interrupt() -> Data
     /// `interrupt` under `requestID`, for a provider whose success answer means the request was taken but not that a
@@ -285,6 +303,12 @@ extension ProviderConnection {
     mutating func beginTurn(idleCompaction: Bool) {}
     func isCommandCall(_ use: ToolUse) -> Bool { false }
     var hasAccountCheck: Bool { false }
+    func delivery(_ turn: TurnRequest) -> Data? { nil }
+    func takesDeliveries(initialized response: ProviderResponse) -> Bool { false }
+    var runsUnreadDeliveries: Bool { false }
+    func lacksDeliveries(_ failure: ProviderFailure) -> Bool { false }
+    func recall(promptID: String, requestID: String) -> Data? { nil }
+    func wasRecalled(_ response: ProviderResponse) -> Bool { false }
     func accountCheck(requestID: String) -> Data? { nil }
     func accountCheckSaysSignedOut(_ response: ProviderResponse) -> Bool { false }
 }

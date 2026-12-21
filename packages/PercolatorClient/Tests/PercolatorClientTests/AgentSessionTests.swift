@@ -451,6 +451,9 @@ import Testing
         #expect(session.decisions.tools.isEmpty)
         #expect(await session.sendTyped("instead", declining: "r1"))
         #expect(source.recorded.declined == [nil, nil, "r0", "r1"])
+        // #1512: a typed message goes into the running turn unless it was asked to wait; any other send says nothing.
+        #expect(await session.sendTyped("after", declining: nil, delivery: .afterTurn))
+        #expect(source.recorded.deliveries == [nil, .now, .now, .now, .afterTurn])
         #expect(session.decisions.tools == ["t-r1": .denied, "t-r2": .denied])
         await session.stop()
     }

@@ -232,11 +232,13 @@ extension Composer {
     func markMissing(_ id: AttachmentID) { draft?.markMissing(id) }
 
     /// Ready → sends now; waiting for uploads → the draft keeps the press until they finish (even with this view gone).
-    func sendOrWait(_ prompt: String) {
+    func sendOrWait(_ prompt: String, _ delivery: PromptDelivery) {
         guard let draft else {
-            sendPrompt(prompt, attachments: [])
+            sendPrompt(prompt, attachments: [], delivery)
             return
         }
-        if case .send(let outgoing) = draft.press(prompt, declining: session.pendingRequestID) { sendPrompt(prompt, attachments: outgoing) }
+        if case .send(let outgoing) = draft.press(prompt, .init(declining: session.pendingRequestID, delivery: delivery)) {
+            sendPrompt(prompt, attachments: outgoing, delivery)
+        }
     }
 }

@@ -84,6 +84,15 @@ Trust (#518, ADR 0007): `claude -p` has no folder-trust dialog, so a workspace's
 - Memory: `judgedFinished[agent] = message id`; `isJudgedFinished` holds only while that is still the final message, so any new message drops it. Idle compaction reads it (`IdleCompactionRules.skip(judgedFinished:)` -> `.finished`, after `inTurn`).
 - Installed in `Daemon.makeNamer` next to the namer (`autoName: false`, i.e. tests, = no judge).
 
+## Messages into the running turn (#1512)
+- `Agent.deliversMidTurn` = the running process takes them: Claude's `initialize` answer names `quick_reply_v1`; Codex until `turn/steer` is an unknown method. Per process (it follows the CLI's version), cleared at restart and exit; never on `ProviderInfo`.
+- A delivered message stays in the stored `PromptQueue`, marked `delivered`, until the turn reads it. Read -> the row (`UserMessage.midTurn`, with any `quickReply` so far) and the dequeue are one transaction, like a queued prompt's. So a crash never loses it.
+- Read = Claude's `command_lifecycle` `started`; Codex's answer to `turn/steer` (its ended turn refuses, and the message is queued again).
+- Turn interrupted, failed or its process gone with a message unread: the mark goes, the queue pauses. A loaded queue drops every mark (`PromptQueueLog.load`). A turn that ends with one unread: Claude runs it itself at once as its own turn, so its row starts one (no `midTurn`). After a failed turn it is asked back first; Claude may be faster, then it runs. The runner holds that owed turn (`awaitsUnreadTurn`, `unreadTurnGrace` 10 s, restarted by output).
+- Recall (Cancel, Edit, Interrupt and send) = Claude's `cancel_async_message`: `cancelled: false` = already read. Codex can't recall.
+- A quick reply (`system`/`quick_reply`) goes on the queued prompt or, once read, on its row (event `quickReply`); one after its turn's rows were flushed isn't stored.
+- `UserMessage.startsTurn` (Protocol) = THE turn boundary: never test `parentToolUseID == nil` for one.
+
 ## Queue dispatch (#1002)
 - `popQueueHead` takes the head from memory only: the stored queue keeps it (and then loads paused, whatever `resume` says).
 - `AgentSupervisor.startTurn(queued:)` -> runner publishes the prompt row tagged (`ConversationHub.publish(queued:)`) -> `ConversationLog` writes the row and `dequeuePrompt` in one `DaemonDatabase.write`.

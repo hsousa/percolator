@@ -55,6 +55,33 @@ import Testing
         #expect(Self.folds(out).first?.isExpanded == true)
     }
 
+    // MARK: Messages into the turn (#1512)
+
+    static func midTurn(_ id: String) -> TranscriptRow {
+        .prompt(UserMessage(id: id, text: id, parentToolUseID: nil, midTurn: true))
+    }
+
+    /// A message the turn read shows where it was read, with its quick reply; the turn stays one fold.
+    @Test func aMessageIntoTheTurnStaysInItAndShows() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.midTurn("m"), .quickReply(id: "quick-reply-m", text: "Soon"),
+                    Self.tool("b"), Self.reply("r"), Self.footer()]
+        let closed = Self.fold(rows)
+        #expect(closed.map(\.id) == ["u", "turn-fold-u", "m", "quick-reply-m", "r"])
+        #expect(try #require(Self.folds(closed).first).steps == 2)
+        #expect(Self.folds(closed).count == 1)
+        #expect(Self.fold(rows, open: ["turn-fold-u"]).map(\.id) == ["u", "turn-fold-u", "a", "m", "quick-reply-m", "b", "r"])
+    }
+
+    /// One not read yet waits below the turn with its quick reply; one read last belongs to the turn.
+    @Test func aQuickReplyFollowsItsMessage() {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "q", queuedAt: Self.at, delivered: true), paused: false)
+        let reply = TranscriptRow.quickReply(id: "quick-reply-q", text: "Soon")
+        #expect(TurnFolding.tailStart([Self.prompt("u"), Self.tool("a"), queued, reply]) == 2)
+        #expect(TurnFolding.tailStart([Self.prompt("u"), Self.tool("a"), Self.midTurn("q"), reply]) == 4)
+        #expect(TurnFolding.tailStart([Self.prompt("u"), Self.midTurn("q"), reply, queued]) == 3)
+        #expect(TurnFolding.tailStart([reply]) == 1)
+    }
+
     @Test func aTurnHidingNothingHasNoFoldAndNoQuietFooter() {
         #expect(Self.fold([Self.prompt("u"), Self.reply("r"), Self.footer()]).map(\.id) == ["u", "r"])
     }

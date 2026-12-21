@@ -52,6 +52,18 @@ public enum TranscriptGallerySamples {
                     QueuedPrompt(id: "q2", text: "And write a release note.", queuedAt: now),
                 ])),
             ]),
+            Sample(name: "live: messages into the turn", status: .running, events: [
+                prompt("p", "Refactor the settings pane.", now),
+                use("m1", bash("a", "swift build", "Build")),
+                .toolResult(ToolResult(toolUseID: "a", content: "Build complete", isError: false, truncated: false)),
+                .userMessage(UserMessage(id: "q1", text: "How far along are you?", parentToolUseID: nil, sentAt: now, midTurn: true)),
+                .quickReply(QuickReply(messageID: "q1", text: "The toggles are done; the build is next.")),
+                say("m2", "The build passes. Now the text fields."),
+                .queueChanged(PromptQueue(items: [
+                    QueuedPrompt(id: "q2", text: "Keep the old labels.", queuedAt: now, delivered: true, quickReply: "Will do: the labels stay."),
+                    QueuedPrompt(id: "q3", text: "And write a release note.", queuedAt: now),
+                ])),
+            ]),
             Sample(name: "waiting: approval", status: .waiting, pending: .approval, events: [
                 prompt("p", "Clean the build folder.", now),
                 use("m1", bash("a", "rm -rf .build", "Delete the build folder")),

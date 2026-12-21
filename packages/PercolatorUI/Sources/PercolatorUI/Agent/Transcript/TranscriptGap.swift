@@ -36,7 +36,7 @@ enum TranscriptGap {
     static func kind(of row: TranscriptRow) -> Kind {
         switch row {
         case .prompt, .sending, .queued: .prompt
-        case .text: .prose
+        case .text, .quickReply: .prose
         case .thinking, .toolGroup: .work
         case .turnFold: .summary
         case .tool(let tool): QuestionRecord.make(for: tool) == nil ? .work : .card
@@ -54,12 +54,12 @@ enum TranscriptGap {
         }
     }
 
-    /// Under a queued prompt with another waiting message below, or last: its strip always shows (Send now), so the strip
+    /// Under a queued prompt with another waiting message or its quick reply below, or last: its strip always shows (Send now), so the strip
     /// alone would touch the next bubble or the composer.
     static let queued = message + related
 
     static func between(_ above: TranscriptRow, _ below: TranscriptRow) -> Double {
-        if case .queued = above, kind(of: below) == .prompt { return queued }
+        if case .queued = above, [.prompt, .prose].contains(kind(of: below)) { return queued }
         return between(kind(of: above), kind(of: below))
     }
 

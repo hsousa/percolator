@@ -48,7 +48,7 @@ public enum TodoState {
 
     /// The first top-level prompt in `items` (a subagent's prompt has a parent call): its message id.
     static func firstPrompt(in items: some Collection<ConversationItem>) -> String? {
-        for case .user(let message) in items where message.parentToolUseID == nil { return message.id }
+        for case .user(let message) in items where message.startsTurn { return message.id }
         return nil
     }
 

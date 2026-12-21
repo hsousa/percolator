@@ -110,10 +110,15 @@ public struct ForkAction: Sendable {
 }
 
 /// What the host does for a queued message's actions; each closure gets the `QueuedPrompt` id. Closures can't be
-/// compared, so the host bumps `revision` whenever `canEdit`, `locked` (or a closure's meaning) changes: the transcript
+/// compared, so the host bumps `revision` whenever `canEdit`, `deliversNow`, `locked` (or a closure's meaning) changes: the transcript
 /// table refreshes its cells (each a hosting root of its own) when it does.
 public struct QueueActions: Sendable {
+    /// Starts it now, interrupting a running turn.
     public var sendNow: @MainActor @Sendable (String) -> Void
+    /// Sends it into the running turn (#1512); offered while `deliversNow`.
+    public var deliver: @MainActor @Sendable (String) -> Void = { _ in }
+    /// The running turn takes messages.
+    public var deliversNow = false
     public var cancel: @MainActor @Sendable (String) -> Void
     public var edit: @MainActor @Sendable (String) -> Void
     /// False while the composer holds text: Edit would overwrite the draft, so it shows disabled.

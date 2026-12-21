@@ -56,7 +56,7 @@ import PercolatorProtocol
         let lines = try ClaudeFixtures.lines("absorbed-prompt")
         let queue = lines.filter { String(decoding: $0, as: UTF8.self).contains(#""type":"command_lifecycle""#) }
         #expect(!queue.isEmpty)
-        for line in queue { #expect(adapter.decode(line).isEmpty) }
+        for line in queue { #expect(!adapter.decode(line).contains { if case .event = $0 { true } else { false } }) }
     }
 
     /// A result naming only other prompts ran ahead of this one (#757): the turn goes on.

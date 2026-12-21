@@ -25,6 +25,9 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     /// A prompt waiting for the running turn to end (`Conversation.queue`), after every other row but `agentExit`;
     /// `paused` is the queue's hold. Never a `.prompt`: it isn't sent yet, so the transcript doesn't follow it.
     case queued(QueuedPrompt, paused: Bool)
+    /// The agent's quick reply to a message sent into its running turn (#1512), right under that message's row (queued or
+    /// read): id `quick-reply-<message id>`, `queued-quick-reply-…` while the message waits.
+    case quickReply(id: String, text: String)
     /// A prompt on its way to the daemon (`AgentSession.sending`), drawn faded where it will land: after the activity
     /// row and the queued prompts.
     case sending(UserMessage)
@@ -46,7 +49,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
         case .pendingQuestion(let pending): pending.id
         case .prompt(let message), .sending(let message): message.id
         case .text(let id, _, _, _, _), .thinking(let id, _, _), .turn(let id, _, _), .exit(let id, _), .notice(let id, _),
-             .agentNotice(let id, _): id
+             .agentNotice(let id, _), .quickReply(let id, _): id
         case .tool(let tool): tool.id
         case .toolGroup(let group): group.id
         case .turnFold(let fold): fold.id
@@ -57,6 +60,22 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
 }
 
 extension TranscriptRow {
+    static let queuedQuickReplyPrefix = "queued-quick-reply-"
+
+    /// Waiting under a queued message it has an id of its own, like that message's row: once read both move above the
+    /// activity line, and a row that keeps its id while changing order reloads the whole table.
+    static func quickReplyRow(to messageID: String, _ text: String?, isQueued: Bool = false) -> TranscriptRow? {
+        text.flatMap {
+            guard !ComposerState.isEmpty($0) else { return nil }
+            return .quickReply(id: (isQueued ? queuedQuickReplyPrefix : "quick-reply-") + messageID, text: $0.trimmingBlankLines)
+        }
+    }
+
+    /// A prompt that starts a turn: one the running turn read (`UserMessage.midTurn`, #1512) is a row inside it.
+    var startsTurn: Bool {
+        if case .prompt(let message) = self { message.midTurn != true } else { false }
+    }
+
     /// The tool calls this row draws: a call's own, a group's members; none for other rows. Nested rows not included.
     var toolRows: [ToolRow] {
         switch self {

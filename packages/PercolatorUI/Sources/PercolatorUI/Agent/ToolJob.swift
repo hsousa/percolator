@@ -76,7 +76,8 @@ enum ToolJobRules {
             index = rows.index(before: index)
             let row = rows[index]
             switch row {
-            case .prompt, .turn, .exit: return nil
+            case .prompt where row.startsTurn: return nil
+            case .turn, .exit: return nil
             default: break
             }
             if let tool = row.toolRows.last(where: { $0.isRunning && $0.kind == .command }) {

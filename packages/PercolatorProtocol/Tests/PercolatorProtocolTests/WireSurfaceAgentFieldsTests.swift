@@ -719,6 +719,10 @@ extension WireSurfaceTests {
             "context", "conversationID", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
             "provider", "runningTasks", "settings", "turn", "turnStartedAt",
         ],
+        216: [
+            "context", "conversationID", "deliversMidTurn", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
+            "provider", "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentFields() throws {
@@ -728,7 +732,7 @@ extension WireSurfaceTests {
             limit: AgentLimit(kind: .session), settings: AgentSettings(model: "m"), effective: AgentSettings(model: "m"),
             context: ContextUsage(usedTokens: 1), runningTasks: 1, provider: .claude,
             turnStartedAt: Date(timeIntervalSince1970: 0), pendingRequest: PendingRequestSummary(requestID: "r", kind: .approval, tool: "Bash"),
-            modelProblem: AgentModelProblem(model: "m", source: .agent)
+            modelProblem: AgentModelProblem(model: "m", source: .agent), deliversMidTurn: true
         )
         let json = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(agent)) as? [String: Any]
         #expect(Self.agentFields[ProtocolVersion.current] == json?.keys.sorted())

@@ -90,6 +90,13 @@ public struct Conversation: Codable, Hashable, Sendable {
             self.info = info
         case .userMessage(let message):
             items.append(.user(message))
+            // A delivered message the turn just read (#1512): its row takes over from its queue entry at once.
+            if var queue, queue.items.contains(where: { $0.id == message.id }) {
+                queue.items.removeAll { $0.id == message.id }
+                self.queue = queue.isEmpty ? nil : queue
+            }
+        case .quickReply(let reply):
+            setQuickReply(reply)
         case .messageStarted(let start):
             _ = assistantIndex(start.messageID, parentToolUseID: start.parentToolUseID)
         case .blockStarted(let start):
@@ -167,6 +174,14 @@ public struct Conversation: Codable, Hashable, Sendable {
         if let elapsed = report.elapsedSeconds { merged.elapsedSeconds = elapsed }
         if let checking = report.checkingPermission { merged.checkingPermission = checking ? true : nil }
         toolActivity[id] = merged.elapsedSeconds == nil && merged.checkingPermission == nil ? nil : merged
+    }
+
+    /// The newest prompt with the reply's id gets it (a later reply replaces it); one that isn't here is dropped.
+    private mutating func setQuickReply(_ reply: QuickReply) {
+        guard let index = items.lastIndex(where: { if case let .user(message) = $0 { message.id == reply.messageID } else { false } }),
+              case var .user(message) = items[index] else { return }
+        message.quickReply = QuickReply.capped(reply.text)
+        items[index] = .user(message)
     }
 
     private mutating func upsert(_ task: AgentTask) {

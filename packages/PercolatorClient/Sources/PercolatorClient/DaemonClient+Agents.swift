@@ -5,9 +5,12 @@ import PercolatorProtocol
 extension DaemonClient {
     /// Sends a prompt to `agent`; the answer arrives on its conversation stream.
     /// `declining` (#930): see `AgentPromptParams.declining`.
-    public func prompt(_ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, to agent: AgentID) async throws {
+    /// `delivery` (#1512): see `AgentPromptParams.delivery`.
+    public func prompt(
+        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, delivery: PromptDelivery? = nil, to agent: AgentID
+    ) async throws {
         try await expectAccepted(.agentPrompt(AgentPromptParams(
-            agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments, declining: declining)))
+            agentID: agent, text: text, attachments: attachments.isEmpty ? nil : attachments, declining: declining, delivery: delivery)))
     }
 
     public func interrupt(_ agent: AgentID) async throws {
@@ -45,9 +48,9 @@ extension DaemonClient {
         try await expectAccepted(.taskStop(TaskStopParams(agentID: agent, taskID: taskID)))
     }
 
-    /// Starts a queued prompt now.
-    public func queueSendNow(agent: AgentID, id: String) async throws {
-        try await expectAccepted(.agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: id)))
+    /// Starts a queued prompt now; with `deliver` a running turn takes it instead of being interrupted.
+    public func queueSendNow(agent: AgentID, id: String, deliver: Bool = false) async throws {
+        try await expectAccepted(.agentQueueSendNow(QueuedPromptTarget(agentID: agent, id: id, deliver: deliver ? true : nil)))
     }
 
     /// Drops a queued prompt.

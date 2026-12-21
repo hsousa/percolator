@@ -13,6 +13,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         var prompts: [String] = []
         var promptAttachments: [[PromptAttachment]] = []
         var declined: [String?] = []
+        var deliveries: [PromptDelivery?] = []
         var interrupts = 0
         var responses: [String] = []
         /// `follow` and `unsubscribe` calls in order.
@@ -21,7 +22,7 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         var historyLimits: [Int?] = []
         var stops: [String] = []
         var outputOffsets: [Int?] = []
-        /// `sendNow:<id>`, `cancel:<id>`, `take:<id>` in call order.
+        /// `sendNow:<id>`, `deliver:<id>`, `cancel:<id>`, `take:<id>` in call order.
         var queueCalls: [String] = []
     }
     private let steps = Mutex<[Step]>([])
@@ -122,10 +123,10 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         }
     }
 
-    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {
+    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery?, to agent: AgentID) async throws {
         try await answerOrHang()
         if let error = sendError.withLock({ $0 }) { throw error }
-        state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments); $0.declined.append(declining) }
+        state.withLock { $0.prompts.append(text); $0.promptAttachments.append(attachments); $0.declined.append(declining); $0.deliveries.append(delivery) }
     }
 
     func interrupt(_ agent: AgentID) async throws {
@@ -165,9 +166,9 @@ final class FakeAgentSource: AgentConversationSource, Sendable {
         return try next.get()
     }
 
-    func queueSendNow(agent: AgentID, id: String) async throws {
+    func queueSendNow(agent: AgentID, id: String, deliver: Bool) async throws {
         try await answerOrHang()
-        state.withLock { $0.queueCalls.append("sendNow:\(id)") }
+        state.withLock { $0.queueCalls.append(deliver ? "deliver:\(id)" : "sendNow:\(id)") }
         if let error = queueError.withLock({ $0 }) { throw error }
     }
 

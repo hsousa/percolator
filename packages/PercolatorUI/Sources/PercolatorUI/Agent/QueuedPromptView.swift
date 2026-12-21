@@ -1,8 +1,8 @@
 import PercolatorProtocol
 import SwiftUI
 
-/// A prompt waiting for the running turn to end: the prompt block, dimmed, with a caption saying it is queued (and
-/// whether the queue is held). Its actions come from `MessageChrome` like any top-level message's.
+/// A prompt waiting for the running turn to end, or sent into it and not read yet (#1512): the prompt block, dimmed, with
+/// a caption saying which (and whether the queue is held). Its actions come from `MessageChrome` like any top-level message's.
 struct QueuedPromptView: View {
     let prompt: QueuedPrompt
     let paused: Bool
@@ -15,12 +15,13 @@ struct QueuedPromptView: View {
     /// The queued look: the prompt's own block, faded so it reads as not sent yet.
     nonisolated static let opacity = 0.55
 
-    nonisolated static func caption(paused: Bool) -> String {
-        paused ? String(localized: "Queued · paused", bundle: #bundle) : String(localized: "Queued", bundle: #bundle)
+    nonisolated static func caption(paused: Bool, delivered: Bool = false) -> String {
+        if delivered { return String(localized: "Delivered", bundle: #bundle) }
+        return paused ? String(localized: "Queued · paused", bundle: #bundle) : String(localized: "Queued", bundle: #bundle)
     }
 
     var body: some View {
-        let caption = Self.caption(paused: paused)
+        let caption = Self.caption(paused: paused, delivered: prompt.isDelivered)
         VStack(alignment: .trailing, spacing: Spacing.xs) {
             PromptBlock(message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments))
                 .opacity(Self.opacity)

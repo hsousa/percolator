@@ -413,6 +413,7 @@ import Testing
         case .taskUpdated: "taskUpdated"
         case .conversationCleared: "conversationCleared"
         case .queueChanged: "queueChanged"
+        case .quickReply: "quickReply"
         case .notice: "notice"
         case .toolActivity: "toolActivity"
         case .compaction: "compaction"
@@ -439,6 +440,7 @@ import Testing
             .taskUpdated(AgentTask(id: "t", kind: .command, title: "", startedAt: Date(timeIntervalSince1970: 0))),
             .conversationCleared,
             .queueChanged(PromptQueue()),
+            .quickReply(QuickReply(messageID: "m", text: "")),
             .notice(AgentNotice(level: .info, text: "")),
             .toolActivity(ToolActivity(toolUseID: "t")),
             .compaction(CompactionActivity(active: true)),
@@ -638,6 +640,7 @@ import Testing
         213: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         214: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
         215: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
+        216: ["user", "assistant", "turnResult", "processExit", "notice", "unrecognized"],
     ]
 
     @Test func currentVersionMatchesItsPinnedConversationItems() throws {
@@ -816,6 +819,7 @@ import Testing
         213: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         214: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
         215: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
+        216: ["waiting", "finished", "stopped", "limitReached", "limitReset", "terminal", "browserApproval", "reportedDone", "reportedBlocked", "reportedFailed", "reportedHandoff", "test"],
     ]
 
     @Test func currentVersionMatchesItsPinnedNotificationKinds() {
@@ -1420,6 +1424,7 @@ import Testing
         213: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         214: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
         215: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
+        216: ["agent", "diff", "terminal", "tasks", "settings", "files", "browser", "simulator", "preview", "panel"],
     ]) { $1 }
 
     @Test func currentVersionMatchesItsPinnedSurfaceKinds() throws {
@@ -1661,6 +1666,7 @@ extension WireSurfaceTests {
         213: [64, 96, 96],
         214: [64, 96, 96],
         215: [64, 96, 96],
+        216: [64, 96, 96],
     ]
 }
 
@@ -1851,5 +1857,6 @@ extension WireSurfaceTests {
         213: ["mac", "ios", "cli", "test", "tool"],
         214: ["mac", "ios", "cli", "test", "tool"],
         215: ["mac", "ios", "cli", "test", "tool"],
+        216: ["mac", "ios", "cli", "test", "tool"],
     ]
 }

@@ -105,6 +105,11 @@ final class ConversationRecorder: Sendable {
            let index = turn.fold.items.lastIndex(where: { if case let .assistant(message) = $0 { message.id == id } else { false } }) {
             turn.dirty.insert(index)
         }
+        // A quick reply (#1512) to a message of an earlier turn isn't stored: its turn's rows are written.
+        if case .quickReply(let reply) = event,
+           let index = turn.fold.items.lastIndex(where: { if case let .user(message) = $0 { message.id == reply.messageID } else { false } }) {
+            turn.dirty.insert(index)
+        }
         turn.dirty.formUnion(before..<after)
         switch event {
         case .turnCompleted, .processExited:

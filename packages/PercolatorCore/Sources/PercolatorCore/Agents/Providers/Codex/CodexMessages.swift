@@ -15,6 +15,8 @@ enum CodexWire {
     static let threadResume = "thread/resume"
     static let turnStart = "turn/start"
     static let turnInterrupt = "turn/interrupt"
+    /// A message into the running turn (#1512); refused when `expectedTurnId` isn't the active turn.
+    static let turnSteer = "turn/steer"
     /// Lookups, through a short-lived app-server (`CodexHistory`). None resumes the thread: Codex (0.165.0)
     /// refuses a second writer while the agent's own server or another process holds it, and these reads work
     /// without one, from any process.

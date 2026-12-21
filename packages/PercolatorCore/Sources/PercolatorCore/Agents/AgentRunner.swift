@@ -60,13 +60,22 @@ enum AgentRunnerUpdate: Equatable, Sendable {
     /// true before everything a housekeeping turn (`TurnKind.idleCompaction`, #449) reports, false right after its end
     /// (its last update): what comes between changes no turn state the person sees.
     case housekeeping(Bool)
+    /// Whether the running process takes messages into a running turn (`Agent.deliversMidTurn`, #1512); false when it ends.
+    case deliversMidTurn(Bool)
+    /// A turn read delivered message `id`: its row is published, and written with its removal from the stored queue.
+    case deliveryRead(String)
+    /// The provider's quick answer to a delivered message no turn read yet.
+    case deliveryReplied(QuickReply)
+    /// Delivered messages no turn will read: back to waiting in the queue. `paused`: their turn was cut short, so nothing
+    /// sends them until the person does.
+    case deliveriesReturned([String], paused: Bool)
 
     /// Whether this reports status (usage, context, catalog, commands, plan, settings) rather than the turn's lifecycle.
     var isStatus: Bool {
         switch self {
-        case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL: true
+        case .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective, .cacheTTL, .deliversMidTurn: true
         case .turnStarted, .waitingForUser, .resumed, .turnEnded, .quietTurnStarted, .quietTurnEnded, .sessionIdentified, .exited, .authFailed, .limitReached, .runningTasks,
-             .pendingRequest, .housekeeping, .modelUnavailable: false
+             .pendingRequest, .housekeeping, .modelUnavailable, .deliveryRead, .deliveryReplied, .deliveriesReturned: false
         }
     }
 }
@@ -284,7 +293,7 @@ actor AgentRunner {
     private let registry: ProcessGroupRegistry
     private let tasks: TaskBook
     private let deliveries = DeliveryQueue()
-    private var process: ManagedProcess?
+    private(set) var process: ManagedProcess?
     /// The command calls `commandLogOwner` streamed (#1101); a new process starts a new log.
     private var commandLog = CommandCallLog()
     private weak var commandLogOwner: ManagedProcess?
@@ -299,11 +308,21 @@ actor AgentRunner {
     /// Builds a fresh connection for each spawn.
     private let makeConnection: @Sendable () -> any ProviderConnection
     /// The running (or last) process's codec; replaced with each spawn.
-    private var connection: any ProviderConnection
+    private(set) var connection: any ProviderConnection
     private var pending: [String: PermissionRequest] = [:]
     /// `pending`'s ids in the order the requests arrived (a dictionary has none), for the summary's first request.
     private var pendingOrder: [String] = []
     private var inTurn = false
+    /// Messages sent into the running turn that no turn read yet, in the order sent (`AgentRunner+Delivery`, #1512).
+    var unread: [UnreadDelivery] = []
+    /// The running process takes deliveries (`ProviderConnection.takesDeliveries`).
+    var takesDeliveries = false
+    /// Messages a turn of this process read: a quick reply that comes after goes to the transcript.
+    var readDeliveries: Set<String> = []
+    /// The last turn ended with messages unread and the provider is about to start one for them (`runsUnreadDeliveries`):
+    /// the runner holds that turn until it reads the first.
+    var awaitsUnreadTurn = false
+    var unreadTurnTimer: Task<Void, Never>?
     /// The turn in flight is one the agent started on its own while idle (`beginWokenTurn`, #484); nil otherwise.
     private var wokenTurn: WokenTurn?
     /// The person interrupted the quiet woken turn (an interrupt, Send now): its error result is theirs, not news.
@@ -461,7 +480,7 @@ actor AgentRunner {
         }
     }
 
-    private func enqueue(_ update: AgentRunnerUpdate) {
+    func enqueue(_ update: AgentRunnerUpdate) {
         deliveries.push(update)
     }
 
@@ -741,6 +760,8 @@ actor AgentRunner {
             interruptUnsent = true
             return
         }
+        // First, or the provider would run what the stopped turn didn't read.
+        recallUnread(from: process)
         interruptRequestID = requestID
         try? process.write(message)
     }
@@ -769,7 +790,7 @@ actor AgentRunner {
         }
     }
 
-    private func cancelInterruptGrace() {
+    func cancelInterruptGrace() {
         interruptGraceTimer?.cancel()
         interruptGraceTimer = nil
         interruptGraceGeneration += 1
@@ -1031,6 +1052,7 @@ actor AgentRunner {
 
     private func received(_ outcome: Result<JSONValue, ProviderFailure>, for kind: ProviderRequestKind, from source: ManagedProcess) {
         guard source === process, case .success(let payload) = outcome else { return }
+        if kind == .initialize { setTakesDeliveries(connection.takesDeliveries(initialized: payload)) }
         switch connection.parse(payload, for: kind) {
         case let .initialized(models, commands, details, plan, mode):
             if !models.isEmpty { enqueue(.catalog(models)) }
@@ -1181,6 +1203,7 @@ actor AgentRunner {
     private func abandon(_ source: ManagedProcess) async {
         guard source === process else { return }
         process = nil
+        endDeliveries()
         promptPublished = false
         let reader = self.reader
         self.reader = nil
@@ -1212,6 +1235,7 @@ actor AgentRunner {
         guard source === process else { return }
         // Still talking: an interrupted turn may be winding down.
         if case .event(let event) = message, interruptGraceTimer != nil, Self.isTurnOutput(event) { armInterruptGrace(on: source) }
+        if case .event(let event) = message, awaitsUnreadTurn, Self.isTurnOutput(event) { armUnreadTurnGrace() }
         switch message {
         case .event(.turnCompleted) where isAbandonedResult:
             abandonedPrompt = nil
@@ -1271,12 +1295,22 @@ actor AgentRunner {
                 // Without a turn to end, nothing else clears the owner's summary.
                 if hadPending, !inTurn { enqueue(.pendingRequest(nil)) }
                 // A running task's progress (or the person's own interrupt of it): nothing the person needs to hear about.
-                let quiet = wokenTurn == .quiet && taskNotificationResult && !taskEndedSinceTurn && (!result.isError || wokenInterrupted)
+                // Nor is a turn the provider ran before the one it owes unread messages (#1512).
+                let quiet = (wokenTurn == .quiet && taskNotificationResult && !taskEndedSinceTurn && (!result.isError || wokenInterrupted))
+                    || (awaitsUnreadTurn && !result.isError)
                 taskEndedSinceTurn = false
                 defer { endWokenTurn() }
                 guard inTurn else { return }
                 inTurn = false
+                let runsUnread = !unread.isEmpty && connection.runsUnreadDeliveries
+                if !runsUnread { returnUnread(paused: false) }
                 enqueue(quiet ? .quietTurnEnded : .turnEnded(succeeded: !result.isError))
+                if runsUnread {
+                    awaitUnreadTurn()
+                    // What stopped this turn may stop that one: asked back, unless the provider was faster.
+                    if result.isError { recallUnread(from: source) }
+                    return
+                }
                 scheduleIdleTimer()
                 if silentTurn {
                     // Housekeeping done: the process (and its MCP server) has no reason to stay for the idle timeout.
@@ -1322,6 +1356,10 @@ actor AgentRunner {
             taskNotificationResult = true
         case .answeredPrompts(let prompts):
             answeredPrompts = prompts
+        case .deliveryRead(let promptID):
+            deliveryRead(promptID)
+        case .quickReply(let reply):
+            deliveryReplied(reply)
         case .modelUnavailable:
             // Nobody sees a housekeeping turn: its refusal comes back on the person's next turn.
             if !silentTurn { enqueue(.modelUnavailable(ran: lastSettings?.model)) }
@@ -1339,6 +1377,8 @@ actor AgentRunner {
                !connection.stillQueued(afterInterrupt: answer).contains(where: { $0 == promptID }) {
                 armInterruptGrace(on: source)
             }
+            // Here, in the order of the provider's output: the control channel's waiters resume whenever.
+            settleDelivery(requestID, result)
             guard let control else { return }
             Task { await control.resolve(requestID, result) }
         }
@@ -1409,6 +1449,7 @@ actor AgentRunner {
         detachControl()
         cancelIdleTimer()
         cancelInterruptGrace()
+        endDeliveries()
         answeredPrompts = []
         abandonedPrompt = nil
         publishTasks(tasks.endProcess(at: now()))
@@ -1493,13 +1534,13 @@ extension AgentRunner {
     /// A turn the agent started on its own: `quiet` shows nothing yet (`.quietTurnStarted`), `shown` reported `.turnStarted`.
     enum WokenTurn: Sendable { case quiet, shown }
 
-    private func cancelIdleTimer() {
+    func cancelIdleTimer() {
         idleTimer?.cancel()
         idleTimer = nil
         timerGeneration += 1
     }
 
-    private func scheduleIdleTimer() {
+    func scheduleIdleTimer() {
         cancelIdleTimer()
         let timeout = idleTimeout
         let generation = timerGeneration
@@ -1590,6 +1631,7 @@ extension AgentRunner {
         cancelIdleTimer()
         self.process = nil
         reader = nil
+        endDeliveries()
         pending.removeAll()
         pendingOrder.removeAll()
         detachControl()
@@ -1601,6 +1643,49 @@ extension AgentRunner {
             await self?.finishRetiring(id)
         }
     }
+}
+
+// What `AgentRunner+Delivery` needs of the turn's private state (same file).
+extension AgentRunner {
+    /// Whether a message can go into the running turn now: a person's turn (never housekeeping, an agent-requested
+    /// compaction or a turn that shows nothing yet), its prompt sent and no interrupt under way. The provider's own turn
+    /// for unread messages takes more of them.
+    var canDeliver: Bool {
+        guard inTurn, !starting, takesDeliveries, !silentTurn, process?.termination == nil, process != nil else { return false }
+        guard interruptRequestID == nil, !interruptUnsent, wokenTurn != .quiet else { return false }
+        return wokenTurn != nil || turnOrigin == nil
+    }
+
+    /// Claims the turn the provider starts for unread messages, before anything else can start one.
+    func claimUnreadTurn(first promptID: String) {
+        inTurn = true
+        promptPublished = true
+        turnOrigin = nil
+        turnCacheTTL = nil
+        refusedHandler = nil
+        turnGeneration += 1
+        self.promptID = promptID
+        connection.beginTurn(idleCompaction: false)
+    }
+
+    /// No message is left for the claimed turn, so none comes.
+    func releaseUnreadTurn() {
+        inTurn = false
+        interruptRequestID = nil
+        cancelInterruptGrace()
+        enqueue(.quietTurnEnded)
+        scheduleIdleTimer()
+        if retireWhenIdle { retireNowIfIdle() }
+    }
+
+    func setTurnPrompt(_ promptID: String) { self.promptID = promptID }
+
+    var controlChannel: ControlChannel? { control }
+    var conversations: ConversationHub { hub }
+    var agent: AgentID { agentID }
+    var deliveryClock: any Clock<Duration> { clock }
+    func timestamp() -> Date { now() }
+    func waitForReports() async { await flushReports() }
 }
 
 extension AgentRunner {

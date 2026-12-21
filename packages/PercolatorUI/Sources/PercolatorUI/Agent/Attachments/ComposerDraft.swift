@@ -15,11 +15,23 @@ public final class ComposerDraft {
         case refused(ProtocolError?)
     }
 
+    /// What Send was pressed with, kept with a press that waits for uploads.
+    public struct SendTerms: Sendable {
+        /// The request pending then, which the message declines (#930).
+        public var declining: String?
+        /// Into the running turn, or after it (#1512).
+        public var delivery = PromptDelivery.now
+
+        public init(declining: String? = nil, delivery: PromptDelivery = .now) {
+            self.declining = declining
+            self.delivery = delivery
+        }
+    }
+
     /// What the draft asks of its host.
     public struct Hooks {
-        /// Sends a prompt for the agent (the host holds the agent's session for the call). The last value is the request the
-        /// message declines (#930: the one pending when Send was pressed).
-        public var send: @MainActor (String, [PromptAttachment], String?) async -> SendOutcome
+        /// Sends a prompt for the agent (the host holds the agent's session for the call).
+        public var send: @MainActor (String, [PromptAttachment], SendTerms) async -> SendOutcome
         /// The draft's text changed here (a send cleared it): the host's stored draft follows.
         public var persistText: @MainActor (String) -> Void
         /// What the host keeps of the attachments changed (`Persisted`: ready items and numbering, not upload progress).
@@ -33,7 +45,7 @@ public final class ComposerDraft {
         /// The composer never runs its own `onSend` for a draft.
         public var didSend: @MainActor () -> Void
         public init(
-            send: @escaping @MainActor (String, [PromptAttachment], String?) async -> SendOutcome,
+            send: @escaping @MainActor (String, [PromptAttachment], SendTerms) async -> SendOutcome,
             persistText: @escaping @MainActor (String) -> Void,
             persistAttachments: @escaping @MainActor (ComposerAttachments) -> Void,
             imageSize: @escaping @MainActor () -> ImageSizePreset = { .original },
@@ -81,7 +93,7 @@ public final class ComposerDraft {
     /// The prompt of the send in flight (`PendingShortcuts.shouldResignComposerFocus`).
     @ObservationIgnored private(set) var sendingText: String?
     /// What a kept press declines (#930), read when it was pressed.
-    @ObservationIgnored private var pendingDeclining: String?
+    @ObservationIgnored private var pendingTerms = SendTerms()
 
     /// The strip's × took the last item (#908: a New Session draft discards what it staged).
     @ObservationIgnored var onEmptied: (@MainActor () -> Void)?
@@ -256,13 +268,13 @@ public final class ComposerDraft {
     // MARK: Sending
 
     /// Send pressed with `prompt`: `.send` → the caller sends now (`send`); `.wait` → kept until the uploads finish.
-    func press(_ prompt: String, declining: String? = nil) -> ComposerAttachmentFlow.Press {
+    func press(_ prompt: String, _ terms: SendTerms = SendTerms()) -> ComposerAttachmentFlow.Press {
         guard !isBusy else { return .none }
         text = prompt
         let press = ComposerAttachmentFlow.press(prompt, attachments: attachments)
         if press == .wait {
             pendingSend = prompt
-            pendingDeclining = declining
+            pendingTerms = terms
         }
         return press
     }
@@ -271,7 +283,7 @@ public final class ComposerDraft {
     /// slash command leaves them) as the send starts. Refused: what went comes
     /// back (`putBack`), and `attachmentNotFound` marks that item missing.
     @discardableResult
-    func send(_ prompt: String, attachments outgoing: [PromptAttachment], declining: String? = nil) async -> Bool {
+    func send(_ prompt: String, attachments outgoing: [PromptAttachment], _ terms: SendTerms = SendTerms()) async -> Bool {
         isSending = true
         sendingText = prompt
         hooks.didSend()
@@ -283,7 +295,7 @@ public final class ComposerDraft {
         }
         let numbers = Set(attachments.items.map(\.number))
         let taken = clear(prompt, removing: numbers)
-        let outcome = await hooks.send(prompt, described, declining)
+        let outcome = await hooks.send(prompt, described, terms)
         isSending = false
         sendingText = nil
         switch outcome {
@@ -338,8 +350,8 @@ public final class ComposerDraft {
         case .send(let outgoing):
             pendingSend = nil
             isSending = true // busy from here, not only once the task runs
-            let declining = pendingDeclining
-            Task { await send(pending, attachments: outgoing, declining: declining) }
+            let terms = pendingTerms
+            Task { await send(pending, attachments: outgoing, terms) }
         }
     }
 

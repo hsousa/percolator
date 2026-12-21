@@ -335,7 +335,7 @@ public final class IncrementalTranscript {
             // A reply's `sentAt` is its turn's footer time (`TranscriptBuilder.lastReplyTime`): the footer follows it.
             if case .assistant(let message) = items[offset], message.parentToolUseID == nil {
                 for next in offset + 1 ..< itemCount {
-                    if case .user(let user) = items[next], user.parentToolUseID == nil { break }
+                    if case .user(let user) = items[next], user.startsTurn { break }
                     if case .turnResult = items[next] { dirty.insert(itemOwner[next]); break }
                 }
             }
@@ -643,7 +643,7 @@ public final class IncrementalTranscript {
 
     private func noteKind(of row: TranscriptRow, at position: Int, appending: Bool) {
         switch row {
-        case .prompt: Self.insert(position, into: &prompts, appending: appending)
+        case .prompt where row.startsTurn: Self.insert(position, into: &prompts, appending: appending)
         case .text(_, _, _, .some, let forkable):
             Self.insert(position, into: &replies, appending: appending)
             if forkable { Self.insert(position, into: &marked, appending: appending) }

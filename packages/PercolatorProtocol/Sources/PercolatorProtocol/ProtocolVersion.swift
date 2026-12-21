@@ -317,7 +317,10 @@ public enum ProtocolVersion {
 /// 214: `SimulatorState.listProblem` (optional, lossy): the daemon's device list failed, `devices` may be stale (#1477)
 /// 215: panel capabilities (#1478): `PanelApproval.capabilities`, `PanelInfo.capabilities`, `PanelCheckResult.warnings`,
 ///      `PanelLastRun.warnings` (optional, lossy)
-    public static let current = 215
+/// 216: messages into a running turn (#1512): `AgentPromptParams.delivery` (`PromptDelivery` now|afterTurn, optional, lossy),
+///      `QueuedPromptTarget.deliver` (optional), `QueuedPrompt.delivered|quickReply`, `UserMessage.midTurn|quickReply`,
+///      `Agent.deliversMidTurn` (optional, lossy); agent event `quickReply` (`QuickReply`)
+    public static let current = 216
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

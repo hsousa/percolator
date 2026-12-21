@@ -26,10 +26,12 @@ extension ComposerDraft.Hooks {
             }
         }
         return ComposerDraft.Hooks(
-            send: { text, attachments, declining in
+            send: { text, attachments, terms in
                 let lease = SessionLease.acquire(agent, from: sessions)
                 defer { lease.release() }
-                if await lease.session.sendTyped(text, attachments: attachments, declining: declining) { return .sent }
+                if await lease.session.sendTyped(
+                    text, attachments: attachments, declining: terms.declining, delivery: terms.delivery
+                ) { return .sent }
                 return .refused(lease.session.lastSendError)
             },
             persistText: persistText, persistAttachments: persistAttachments, imageSize: imageSize, derive: derive,

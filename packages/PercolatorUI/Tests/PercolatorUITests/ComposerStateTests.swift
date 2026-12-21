@@ -225,6 +225,24 @@ import Testing
         #expect(empty.revision != typed.revision)
     }
 
+    /// #1512: the choice between now and after the turn is there only while the turn takes messages, and the rows' Send now
+    /// refreshes with it.
+    @Test func deliveryIsAChoiceOnlyWhileARunningTurnTakesMessages() {
+        let running = AgentActivity(isTurnActive: true, deliversMidTurn: true)
+        #expect(AgentSurfaceRules.deliversNow(running, pendingRequests: 0))
+        #expect(!AgentSurfaceRules.deliversNow(running, pendingRequests: 1), "typing declines the request")
+        #expect(!AgentSurfaceRules.deliversNow(AgentActivity(isTurnActive: true, isWaiting: true, deliversMidTurn: true), pendingRequests: 0))
+        #expect(!AgentSurfaceRules.deliversNow(AgentActivity(isTurnActive: true), pendingRequests: 0))
+        #expect(!AgentSurfaceRules.deliversNow(AgentActivity(deliversMidTurn: true), pendingRequests: 0))
+        let locks: [ComposerDisabledReason?] = [nil, .providerUnavailable]
+        let revisions = locks.flatMap { lock in
+            [true, false].flatMap { empty in
+                [true, false].map { AgentSurfaceRules.queueEditState(composerEmpty: empty, locked: lock, deliversNow: $0).revision }
+            }
+        }
+        #expect(Set(revisions).count == 8)
+    }
+
     /// While locked (an unavailable provider, #235) Edit is never offered, and every change of the lock changes the revision whatever the composer holds, so the cells' Send now and Edit (and their
     /// reason) refresh.
     @Test func editIsNeverOfferedWhileLockedAndTheRevisionFollowsTheLock() {

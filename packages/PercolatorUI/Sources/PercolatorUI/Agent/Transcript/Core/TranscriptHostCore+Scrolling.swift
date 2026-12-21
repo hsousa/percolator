@@ -365,7 +365,7 @@ extension TranscriptHostCore {
         for row in unfoldedRows {
             if case .prompt(let message) = row {
                 if message.id == rowID { return nil }  // a prompt never folds
-                prompt = message.id
+                if row.startsTurn { prompt = message.id }
             }
             guard row.id == rowID || row.toolRows.contains(where: { $0.id == rowID }) else { continue }
             guard let prompt else { return nil }

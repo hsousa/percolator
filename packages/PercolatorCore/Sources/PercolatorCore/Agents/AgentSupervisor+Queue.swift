@@ -167,7 +167,7 @@ extension AgentSupervisor {
     /// it stays at the head until the transaction writing its conversation row removes it (#1002): a crash before that
     /// loads it queued and paused. The caller ends the dispatch with `finishDispatch` or `restoreQueueHead`.
     func popQueueHead(agent agentID: AgentID, in session: Session) -> QueuedPrompt? {
-        guard let head = queue(of: agentID, in: session).items.first else { return nil }
+        guard let head = queue(of: agentID, in: session).items.first?.undelivered else { return nil }
         dispatching[agentID] = head
         mutateQueue(agentID, in: session) { queue in
             queue.items.removeFirst()

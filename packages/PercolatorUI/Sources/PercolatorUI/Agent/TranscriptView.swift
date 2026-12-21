@@ -165,6 +165,7 @@ struct TranscriptRowView: View {
             RawJSONTile(value: value, caption: "Unrecognized output")
         case .agentNotice(_, let notice): AgentNoticeRow(notice: notice)
         case .queued(let prompt, let paused): QueuedPromptView(prompt: prompt, paused: paused, rowID: row.id)
+        case .quickReply(let id, let text): QuickReplyView(id: id, text: text)
         case .sending(let message): PromptBlock(message: message).opacity(QueuedPromptView.opacity)
         case .activity(let activity): TurnActivityRow(activity: activity)
         // Both transcripts draw it (`TodoCardLayout`); a subagent's rows never hold one.

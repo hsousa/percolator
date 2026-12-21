@@ -251,7 +251,7 @@ extension SlashPopoverRules {
         case .softReturn: .complete(current)
         case .escape: .dismiss
         // ⇧⇥ is the composer's (the mode cycle), popover or not; history keys come only after ↑/↓ were left.
-        case .backTab, .history: .ignore
+        case .backTab, .history, .optionReturn: .ignore
         }
     }
 

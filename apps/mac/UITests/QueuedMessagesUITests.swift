@@ -123,6 +123,50 @@ final class QueuedMessagesUITests: PercolatorUITestCase {
         XCTAssertTrue(wait(element("composer-interrupt"), "exists == false"), "the turn never ended")
     }
 
+    private func quickReply(_ number: Int) -> XCUIElement {
+        transcript().staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "Quick reply \(number).")).firstMatch
+    }
+
+    /// #1512: a message sent while the turn runs goes into it (Delivered, with the agent's quick reply), Send's menu keeps
+    /// one for after the turn, and Send now hands that one over too; the turn reads both and never stops.
+    func testMessagesGoIntoTheRunningTurn() async throws {
+        try installDeliveringFakeClaude()
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        launchApp()
+        selectRootAgent()
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("first")
+        element("composer-send").click()
+        XCTAssertTrue(element("composer-interrupt").waitForExistence(timeout: 20), "the first turn never started")
+        XCTAssertTrue(waitForDraft(withoutText: "first"))
+
+        field.click()
+        field.typeText("second")
+        field.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(caption().waitForExistence(timeout: 20), "the message never showed")
+        XCTAssertTrue(waitForCaption("Delivered"), "caption: \(captionText())")
+        XCTAssertTrue(quickReply(1).waitForExistence(timeout: 10), "no quick reply under the message")
+        XCTAssertTrue(wait(action("interrupt-send"), "hittable == true", timeout: 10))
+        XCTAssertFalse(action("send-now").exists, "a delivered message still offers Send now")
+
+        field.click()
+        field.typeText("third")
+        element("composer-send").rightClick()
+        let after = app.menuItems["Send after this turn"].firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 5), "Send's menu has no Send after this turn")
+        after.click()
+        XCTAssertTrue(wait(action("send-now"), "hittable == true", timeout: 20), "the third message isn't queued")
+        XCTAssertFalse(quickReply(2).exists, "a queued message reached the agent")
+
+        action("send-now").click()
+        XCTAssertTrue(quickReply(2).waitForExistence(timeout: 20), "Send now didn't deliver")
+        XCTAssertTrue(wait(caption(), "exists == false"), "a read message is still waiting: \(captionText())")
+        for text in ["second", "third"] { XCTAssertTrue(transcript().staticTexts[text].firstMatch.exists, "\(text) left the transcript") }
+        XCTAssertTrue(element("composer-interrupt").exists, "the turn was interrupted")
+    }
+
     func testInterruptPausesQueue() async throws {
         try await queueSecondWhileBusy()
         app.typeKey(".", modifierFlags: .command)

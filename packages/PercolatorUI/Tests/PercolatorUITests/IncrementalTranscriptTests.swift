@@ -139,6 +139,13 @@ import Testing
         step(Self.user("u1"), activity: running)
         step(Self.start("m1"), Self.block("m1", 0, .text("")))
         step(Self.delta("m1", 0, "Hel"))
+        // #1512: a message delivered into the turn, its quick reply, then the turn reads it; a late quick reply too.
+        var sent = QueuedPrompt(id: "mid", text: "mid", queuedAt: driver.now, delivered: true)
+        step(.queueChanged(PromptQueue(items: [sent])))
+        sent.quickReply = "soon"
+        step(.queueChanged(PromptQueue(items: [sent])))
+        step(.userMessage(UserMessage(id: "mid", text: "mid", parentToolUseID: nil, midTurn: true, quickReply: "soon")), .queueChanged(PromptQueue()))
+        step(.quickReply(QuickReply(messageID: "mid", text: "done")))
         step(Self.delta("m1", 0, "lo"))
         step(Self.block("m1", 1, Self.tool("t1")))
         step(.toolActivity(ToolActivity(toolUseID: "t1", elapsedSeconds: 4)))
@@ -369,6 +376,12 @@ import Testing
                     let error = Bool.random(using: &random)
                     driver.apply(Self.turn(error: error))
                     driver.activity = AgentActivity(limit: error && Bool.random(using: &random) ? AgentLimit(kind: .weekly) : nil)
+                case 82 where stepIndex.isMultiple(of: 2):
+                    // A message into the turn (#1512), its quick reply with it, later or never.
+                    let id = "mid\(stepIndex)"
+                    driver.apply(.userMessage(UserMessage(
+                        id: id, text: id, parentToolUseID: nil, midTurn: true, quickReply: Bool.random(using: &random) ? "soon" : nil)))
+                    if Bool.random(using: &random) { driver.apply(.quickReply(QuickReply(messageID: id, text: "late"))) }
                 case 82:
                     driver.apply(.unrecognized(.string("odd")))
                 case 83 ..< 85:
@@ -376,7 +389,9 @@ import Testing
                     let target = Bool.random(using: &random) ? tools.randomElement(using: &random) : "t\(stepIndex + Int.random(in: 1 ..< 6, using: &random))"
                     driver.apply(.notice(AgentNotice(level: .warning, text: "denied \(stepIndex)", toolUseID: target)))
                 case 85 ..< 88:
-                    let items = Bool.random(using: &random) ? [QueuedPrompt(id: "q\(stepIndex)", text: "q", queuedAt: driver.now)] : []
+                    let items = Bool.random(using: &random) ? [QueuedPrompt(
+                        id: "q\(stepIndex)", text: "q", queuedAt: driver.now, delivered: Bool.random(using: &random) ? true : nil,
+                        quickReply: Bool.random(using: &random) ? "soon" : nil)] : []
                     driver.apply(.queueChanged(PromptQueue(items: items, paused: Bool.random(using: &random))))
                 case 88 ..< 90:
                     driver.activity.isTurnActive.toggle()
@@ -481,14 +496,14 @@ import Testing
         }
 
         func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) { (snapshot, events) }
-        func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {}
+        func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery?, to agent: AgentID) async throws {}
         func interrupt(_ agent: AgentID) async throws {}
         func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {}
         func unsubscribe(agent: AgentID) async throws {}
         func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage { throw ClientError.connectionClosed }
         func stopTask(agent: AgentID, taskID: String) async throws {}
         func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput { throw ClientError.connectionClosed }
-        func queueSendNow(agent: AgentID, id: String) async throws {}
+        func queueSendNow(agent: AgentID, id: String, deliver: Bool) async throws {}
         func queueCancel(agent: AgentID, id: String) async throws {}
         func queueTake(agent: AgentID, id: String) async throws -> QueueTaken { throw ClientError.connectionClosed }
     }

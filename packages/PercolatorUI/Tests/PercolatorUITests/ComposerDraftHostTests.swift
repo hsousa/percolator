@@ -41,7 +41,7 @@ import Testing
         #expect(recorded.persisted == [ComposerAttachments()])
         #expect(recorded.afterSends == 1)
         // A send goes through the agent's shared session (here without a link: refused), whose lease is released.
-        guard case .refused = await hooks.send("hi", [], nil) else {
+        guard case .refused = await hooks.send("hi", [], .init()) else {
             Issue.record("sent without a link")
             return
         }

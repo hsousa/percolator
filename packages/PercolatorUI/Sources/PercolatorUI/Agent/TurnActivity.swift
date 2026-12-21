@@ -119,7 +119,8 @@ enum TurnActivityRules {
         if streamingEmptyThought { return .thinking }
         let last = turn.last {
             switch $0 {
-            case .notice, .agentNotice: false
+            // A prompt in here is one the turn read on its way (#1512).
+            case .notice, .agentNotice, .prompt, .quickReply: false
             default: true
             }
         }
@@ -140,7 +141,8 @@ enum TurnActivityRules {
     private static func inFlight<Rows: BidirectionalCollection<TranscriptRow>>(_ rows: Rows) -> Rows.SubSequence {
         let boundary = rows.lastIndex {
             switch $0 {
-            case .prompt, .turn, .exit: true
+            case .prompt: $0.startsTurn
+            case .turn, .exit: true
             default: false
             }
         }

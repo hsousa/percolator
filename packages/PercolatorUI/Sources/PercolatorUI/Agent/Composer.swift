@@ -117,8 +117,9 @@ enum ComposerState {
     var sendNotConnected: Bool { get }
     /// The request a message typed now would decline (#930), read when Send is pressed.
     var pendingRequestID: String? { get }
-    /// True when it was sent (the composer then empties a text that still holds it).
-    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool
+    /// True when it was sent (the composer then empties a text that still holds it). `delivery`: into the running turn when
+    /// the agent takes it there, or after it (#1512).
+    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery) async -> Bool
     func interrupt() async
 }
 
@@ -228,6 +229,8 @@ struct Composer: View {
     var meetsTranscript = false
     /// ↑/↓ through the agent's prompts and queue (#613); nil: the arrows only move the caret.
     var history: ComposerHistorySource?
+    /// A message sent now goes into the running turn (#1512): Send's menu and ⌥Return offer to send it after the turn.
+    var choosesDelivery = false
     /// Attachments (#130); nil: no + menu, paste, drop or strip.
     let attachmentsInput: ComposerAttachmentsInput?
     // Only state that is the same for every agent (ADR 0016); per-agent state is `model`'s.
@@ -256,8 +259,9 @@ struct Composer: View {
         commandDetails: [String: SlashCommandDetail] = [:], typeAhead: Bool = false, typeAheadKeptDigits: Int = 0,
         typeAheadClaimsClicks: Bool = true, surfaceHasFocus: Bool = false,
         commandUsage: [String: SlashCommandUse] = [:], onSlashCommandUsed: ((String) -> Void)? = nil,
-        meetsTranscript: Bool = false, history: ComposerHistorySource? = nil
+        meetsTranscript: Bool = false, history: ComposerHistorySource? = nil, choosesDelivery: Bool = false
     ) {
+        self.choosesDelivery = choosesDelivery
         self.meetsTranscript = meetsTranscript
         self.history = history
         self.commandDetails = commandDetails
@@ -557,7 +561,7 @@ struct Composer: View {
     /// (and can't be pressed again); a send under way shows in the transcript, not here.
     private var sendButton: some View {
         let enabled = ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled)
-        return Button(action: send) {
+        return Button { send() } label: {
             Label { Text("Send", bundle: .module) } icon: {
                 if draft?.showsProgress == true {
                     ProgressView().controlSize(.small)
@@ -570,8 +574,23 @@ struct Composer: View {
         }
         .labelStyle(.iconOnly).buttonStyle(.plain).font(.body.weight(.semibold)).foregroundStyle(.white)
         .disabled(!enabled)
-        .help(Text("Send (Return)", bundle: .module))
+        .help(choosesDelivery ? Text("Send (Return), or after this turn (Option-Return)", bundle: .module) : Text("Send (Return)", bundle: .module))
         .accessibilityIdentifier("composer-send")
+        // Right-click, or a long press on iOS (#1512).
+        .contextMenu {
+            if choosesDelivery {
+                Button { send(.afterTurn) } label: { Label { Text("Send after this turn", bundle: .module) } icon: { Image(systemName: "clock") } }
+                    .disabled(!enabled)
+                    .accessibilityIdentifier("composer-send-after-turn")
+            }
+        }
+    }
+
+    /// ⌥Return (#1512): sends after the running turn where that is a choice; false leaves the key to the field.
+    func handleAfterTurnKey(_ key: ComposerKey) -> Bool {
+        guard key == .optionReturn, choosesDelivery, SlashPopoverRules.submitsOnReturn(popoverShowing: slashRows != nil) else { return false }
+        send(.afterTurn)
+        return true
     }
 
     /// A key the field hands over (`ComposerKey`: bare, no marked text; the field adds Shift-Return's line itself): ↑/↓
@@ -645,7 +664,7 @@ struct Composer: View {
         model.setSelection(ComposerSelection(insertionPoint: pick.caret, in: pick.text), in: target)
     }
 
-    func send() {
+    func send(_ delivery: PromptDelivery = .now) {
         guard ComposerState.canSend(text: text, attachments: attachments, isSending: isBusy, isDisabled: isDisabled) else { return }
         let prompt = text
         let known = knownCommands
@@ -657,10 +676,10 @@ struct Composer: View {
         switch action {
         case .send:
             model.notice = nil
-            sendOrWait(prompt)
+            sendOrWait(prompt, delivery)
         case .sendWithNotice(let name):
             model.notice = .unknownCommand(name)
-            sendOrWait(prompt)
+            sendOrWait(prompt, delivery)
         case .reject(let message):
             model.notice = .invalid(message)
         case .choose(let command, let choices):
@@ -686,8 +705,8 @@ struct Composer: View {
 
     /// Sends `prompt` with `outgoing` from this agent's model (`ComposerModel.send`): its answer lands on this agent
     /// whichever the composer shows by then.
-    func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment]) {
-        model.send(prompt, attachments: outgoing, session: session, in: target, onSend: onSend)
+    func sendPrompt(_ prompt: String, attachments outgoing: [PromptAttachment], _ delivery: PromptDelivery) {
+        model.send(prompt, attachments: outgoing, delivery: delivery, session: session, in: target, onSend: onSend)
     }
 
     /// A validated settings pick (typed or chosen): `onPick` surfaces a refusal itself, so the draft clears either way (unless

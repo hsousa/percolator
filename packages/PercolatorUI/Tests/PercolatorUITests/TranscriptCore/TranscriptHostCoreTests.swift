@@ -356,6 +356,16 @@ import Testing
         #expect(Self.update(Self.make().0, rows, memory: asked, follow: 1).0.resumed == nil)
     }
 
+    /// #1512: a message the running turn read lands wherever the person is reading; a prompt starting a turn is followed.
+    @Test func aMessageReadByTheTurnDoesntMoveTheReader() {
+        let (core, _) = Self.make()
+        let rows = [TranscriptRow.prompt(UserMessage(id: "u", text: "one", parentToolUseID: nil)), Self.text("a")]
+        Self.update(core, rows)
+        let mid = rows + [.prompt(UserMessage(id: "mid", text: "how far?", parentToolUseID: nil, midTurn: true)), .quickReply(id: "quick-reply-mid", text: "Halfway.")]
+        #expect(!Self.update(core, mid).0.follow)
+        #expect(Self.update(core, mid + [.prompt(UserMessage(id: "u2", text: "two", parentToolUseID: nil))]).0.follow)
+    }
+
     /// Another host taking an agent's memory asks the one holding it to keep first.
     @Test func aSecondHostTakesTheMemoryFromTheFirst() {
         let memory = TranscriptMemory()

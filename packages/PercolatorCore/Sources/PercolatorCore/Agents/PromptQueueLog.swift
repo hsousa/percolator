@@ -45,6 +45,8 @@ struct PromptQueueLog: Sendable {
               let row = Self.decode(data), var queue = row.queue, !queue.isEmpty
         else { return PromptQueue() }
         if row.resume != true { queue.paused = true }
+        // The process a delivered prompt went to is gone, and no turn read it (its row would have taken it out).
+        queue.items = queue.items.map(\.undelivered)
         return queue
     }
 

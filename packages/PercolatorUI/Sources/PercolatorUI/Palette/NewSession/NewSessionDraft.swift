@@ -396,7 +396,7 @@ import PercolatorProtocol
     var sendNotConnected: Bool { false }
     var pendingRequestID: String? { nil }
 
-    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {
+    func sendTyped(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery) async -> Bool {
         await draft?.create(prompt: text, attachments: attachments) ?? false
     }
 

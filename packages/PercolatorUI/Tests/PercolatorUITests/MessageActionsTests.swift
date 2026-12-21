@@ -189,6 +189,65 @@ import Testing
         #expect(MessageActions.actions(for: target, context: context).map(\.id) == ["copy", "cancel", "send-now"])
     }
 
+    // MARK: Into the running turn (#1512)
+
+    private func deliveringContext(_ recorder: QueueRecorder, locked: ComposerDisabledReason? = nil) -> MessageActionContext {
+        var context = queueContext(recorder, locked: locked)
+        context.queue?.deliversNow = true
+        context.queue?.deliver = { recorder.calls.append("deliver:\($0)") }
+        return context
+    }
+
+    private func queuedTarget(text: String = "then run the tests", delivered: Bool? = nil) throws -> MessageTarget {
+        try #require(MessageTarget(row: .queued(QueuedPrompt(id: "q1", text: text, queuedAt: .distantPast, delivered: delivered), paused: false)))
+    }
+
+    /// Send now goes into the turn, so interrupting it is its own action.
+    @Test func sendNowDeliversWhileTheTurnTakesMessages() throws {
+        let recorder = QueueRecorder()
+        let actions = MessageActions.actions(for: try queuedTarget(), context: deliveringContext(recorder))
+        #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now", "interrupt-send"])
+        actions.suffix(2).forEach { $0.perform() }
+        #expect(recorder.calls == ["deliver:q1", "send-now:q1"])
+        #expect(actions[3].detail != actions[4].detail)
+    }
+
+    /// The turn already has it: only Interrupt and send is left, whether or not the turn still takes messages.
+    @Test func aDeliveredMessageOffersOnlyInterruptAndSend() throws {
+        for delivers in [true, false] {
+            let recorder = QueueRecorder()
+            let context = delivers ? deliveringContext(recorder) : queueContext(recorder)
+            let target = try queuedTarget(delivered: true)
+            #expect(target.delivered)
+            let actions = MessageActions.actions(for: target, context: context)
+            #expect(actions.map(\.id) == ["copy", "edit", "cancel", "interrupt-send"])
+            #expect(actions.last?.style == .labeled)
+            actions.last?.perform()
+            #expect(recorder.calls == ["send-now:q1"])
+        }
+    }
+
+    /// A slash command can't go into a turn: its Send now interrupts, as before.
+    @Test func aQueuedCommandIsNeverDelivered() throws {
+        let recorder = QueueRecorder()
+        let actions = MessageActions.actions(for: try queuedTarget(text: " /compact"), context: deliveringContext(recorder))
+        #expect(actions.map(\.id) == ["copy", "edit", "cancel", "send-now"])
+        actions.last?.perform()
+        #expect(recorder.calls == ["send-now:q1"])
+    }
+
+    @Test func whileLockedNeitherSendWorks() throws {
+        let actions = MessageActions.actions(for: try queuedTarget(), context: deliveringContext(QueueRecorder(), locked: .providerUnavailable))
+        #expect(actions.filter(\.isEnabled).map(\.id) == ["copy", "cancel"])
+    }
+
+    @Test func aQuickReplyIsCopiedAndReadLikeAReply() throws {
+        let target = try #require(MessageTarget(row: .quickReply(id: "quick-reply-u", text: "On it.")))
+        #expect(target.kind == .reply && target.text == "On it." && !target.forkable)
+        let context = readerContext(MessageReader(synthesizer: SilentSpeechSynthesizer()))
+        #expect(MessageActions.actions(for: target, context: context).map(\.id) == ["copy", "read-aloud"])
+    }
+
     /// The queue's actions belong to queued rows only.
     @Test func promptsAndRepliesNeverGetQueueActions() {
         for kind in [MessageKind.prompt, .reply] {

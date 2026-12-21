@@ -330,6 +330,31 @@ import Testing
         #expect(Self.forkable(idle) == ["m1#0", "m2#0"])
     }
 
+    // MARK: Messages into the turn (#1512)
+
+    /// The turn reads the message and goes on: its row and quick reply sit there, and only the turn's last reply forks.
+    @Test func aMessageTheTurnReadDoesntEndIt() {
+        let message = UserMessage(id: "mid", text: "how far?", parentToolUseID: nil, midTurn: true, quickReply: "Halfway.")
+        let conversation = Conversation(items: [
+            Self.user("u1", "one"), Self.finished("m1", [.text("a")]), .user(message), Self.finished("m2", [.text("b")]), Self.done,
+        ])
+        let rows = TranscriptBuilder.rows(from: conversation, markingForkPoints: true)
+        #expect(Self.forkable(rows) == ["m2#0"])
+        #expect(rows.prefix(5).map(\.id) == ["u1", "m1#0", "mid", "quick-reply-mid", "m2#0"])
+        #expect(rows.filter(\.startsTurn).map(\.id) == ["u1"])
+    }
+
+    /// One it has but hasn't read waits below with its quick reply, under an id of the waiting row's own.
+    @Test func aDeliveredMessagesQuickReplyShowsUnderIt() {
+        let queue = PromptQueue(items: [
+            QueuedPrompt(id: "mid", text: "how far?", queuedAt: .distantPast, delivered: true, quickReply: "Halfway."),
+            QueuedPrompt(id: "q", text: "next", queuedAt: .distantPast),
+        ])
+        let rows = TranscriptBuilder.rows(from: Conversation(items: [Self.user("u1", "one")], queue: queue), activity: AgentActivity(isTurnActive: true))
+        #expect(rows.map(\.id) == ["u1", "queued-mid", "queued-quick-reply-mid", "queued-q"])
+        #expect(TranscriptRow.quickReplyRow(to: "mid", nil) == nil)
+    }
+
     @Test func queuedPromptsDontEndARunningTurn() {
         let conversation = Conversation(
             items: [Self.user("u1", "one"), Self.finished("m1", [.text("a")])],

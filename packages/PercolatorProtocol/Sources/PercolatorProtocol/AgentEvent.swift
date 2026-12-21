@@ -47,6 +47,9 @@ public enum AgentEvent: Hashable, Sendable {
     case conversationCleared
     /// The agent's prompt queue changed: carries the whole queue, folded into `Conversation.queue`. Added in 33.
     case queueChanged(PromptQueue)
+    /// The provider's quick answer to a message already in the transcript (`UserMessage.quickReply`; one still queued has it
+    /// in `queueChanged`). Added in 216 (#1512).
+    case quickReply(QuickReply)
     /// An informational, warning, or error line from the agent CLI; appended to the transcript as `ConversationItem.notice`. Added in 47.
     case notice(AgentNotice)
     /// What a running tool call is doing: an update folded into `Conversation.toolActivity`, never a transcript item. Added in 97.
@@ -173,16 +176,29 @@ public struct UserMessage: Codable, Hashable, Sendable {
     /// What the prompt attached: each with its token number and `info`, in order of first placement (appended ones last),
     /// one per number. Added in 53 (#130).
     public var attachments: [PromptAttachment]?
+    /// The running turn read this message where it stands (#1512): it doesn't start a turn (`startsTurn`). Added in 216.
+    public var midTurn: Bool?
+    /// The provider's quick answer to a message sent while it worked (`QuickReply.text`). Added in 216.
+    public var quickReply: String?
 
-    public init(id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil, attachments: [PromptAttachment]? = nil) {
+    /// Whether this is a prompt that begins a turn: top level, and not read by a turn already running. THE rule for
+    /// everything that splits a conversation into turns.
+    public var startsTurn: Bool { parentToolUseID == nil && midTurn != true }
+
+    public init(
+        id: String, text: String, parentToolUseID: String?, sentAt: Date? = nil, attachments: [PromptAttachment]? = nil,
+        midTurn: Bool? = nil, quickReply: String? = nil
+    ) {
         self.id = id
         self.text = text
         self.parentToolUseID = parentToolUseID
         self.sentAt = sentAt
         self.attachments = attachments
+        self.midTurn = midTurn
+        self.quickReply = quickReply
     }
 
-    private enum CodingKeys: String, CodingKey { case id, text, parentToolUseID, sentAt, attachments }
+    private enum CodingKeys: String, CodingKey { case id, text, parentToolUseID, sentAt, attachments, midTurn, quickReply }
 
     /// Tolerant `attachments`: a malformed entry is dropped, a non-list is nil; the message itself always decodes.
     public init(from decoder: any Decoder) throws {
@@ -192,6 +208,8 @@ public struct UserMessage: Codable, Hashable, Sendable {
         parentToolUseID = try container.decodeIfPresent(String.self, forKey: .parentToolUseID)
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
         attachments = container.decodeLossyAttachments(forKey: .attachments)
+        midTurn = (try? container.decodeIfPresent(Bool.self, forKey: .midTurn)) ?? nil
+        quickReply = ((try? container.decodeIfPresent(String.self, forKey: .quickReply)) ?? nil).map(QuickReply.capped)
     }
 }
 
@@ -563,6 +581,7 @@ extension AgentEvent {
         case .taskUpdated: "taskUpdated"
         case .conversationCleared: "conversationCleared"
         case .queueChanged: "queueChanged"
+        case .quickReply: "quickReply"
         case .notice: "notice"
         case .toolActivity: "toolActivity"
         case .compaction: "compaction"
@@ -618,6 +637,7 @@ extension AgentEvent: Codable {
         case "taskUpdated": .taskUpdated(try container.decode(AgentTask.self, forKey: .value))
         case "conversationCleared": .conversationCleared
         case "queueChanged": .queueChanged(try container.decode(PromptQueue.self, forKey: .value))
+        case "quickReply": .quickReply(try container.decode(QuickReply.self, forKey: .value))
         case "notice": .notice(try container.decode(AgentNotice.self, forKey: .value))
         case "toolActivity": .toolActivity(try container.decode(ToolActivity.self, forKey: .value))
         case "compaction": .compaction(try container.decode(CompactionActivity.self, forKey: .value))
@@ -648,6 +668,7 @@ extension AgentEvent: Codable {
         case .taskUpdated(let value): try container.encode(value, forKey: .value)
         case .conversationCleared: break
         case .queueChanged(let value): try container.encode(value, forKey: .value)
+        case .quickReply(let value): try container.encode(value, forKey: .value)
         case .notice(let value): try container.encode(value, forKey: .value)
         case .toolActivity(let value): try container.encode(value, forKey: .value)
         case .compaction(let value): try container.encode(value, forKey: .value)

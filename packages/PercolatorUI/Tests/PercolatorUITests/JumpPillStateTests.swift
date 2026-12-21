@@ -56,6 +56,14 @@ import Testing
         #expect(JumpPillState.unseen(after: "a", in: rows) == 1)
     }
 
+    /// #1512: a quick reply counts once its message is read; waiting, its id is about to change.
+    @Test func aWaitingQuickReplyIsNoNewRow() {
+        let waiting = TranscriptRow.quickReplyRow(to: "q", "Soon", isQueued: true)
+        let read = TranscriptRow.quickReplyRow(to: "q", "Soon")
+        #expect(JumpPillState.unseen(after: "a", in: [text("a")] + [waiting].compactMap(\.self)) == 0)
+        #expect(JumpPillState.unseen(after: "a", in: [text("a")] + [read].compactMap(\.self)) == 1)
+    }
+
     // MARK: dot
 
     @Test func aTurnEndingSetsTheDot() {

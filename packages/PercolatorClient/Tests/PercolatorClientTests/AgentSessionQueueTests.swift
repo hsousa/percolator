@@ -51,6 +51,17 @@ import Testing
         await session.stop()
     }
 
+    /// #1512: Send now into the running turn is its own request; a plain one interrupts.
+    @Test(.timeLimit(.minutes(1)))
+    func sendNowIntoTheTurnAsksForADelivery() async {
+        let source = FakeAgentSource()
+        let (session, _) = await makeSession(source, queue: Self.queue("a", "b"))
+        #expect(await session.sendNow("a", deliver: true))
+        #expect(await session.sendNow("b"))
+        #expect(source.recorded.queueCalls == ["deliver:a", "sendNow:b"])
+        await session.stop()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func takeReturnsTheTextAndAttachments() async {
         let source = FakeAgentSource()

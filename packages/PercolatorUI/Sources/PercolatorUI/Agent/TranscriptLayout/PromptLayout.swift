@@ -18,6 +18,7 @@ enum PromptLayout {
     struct Queued: Sendable {
         let rowID: String
         let paused: Bool
+        var delivered = false
     }
 
     static func make(id: String, message: UserMessage, queued: Queued? = nil, sending: Bool = false, version: Int,
@@ -28,7 +29,7 @@ enum PromptLayout {
         if sending { block.dim(QueuedPromptView.opacity) }
         if let queued {
             block.dim(QueuedPromptView.opacity)
-            let caption = QueuedPromptView.caption(paused: queued.paused)
+            let caption = QueuedPromptView.caption(paused: queued.paused, delivered: queued.delivered)
             let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
             let text = TextLayout(TranscriptText.plain(caption, font: font, role: .secondary), x: 0,
                                   width: .greatestFiniteMagnitude, lineSpacing: 0)
@@ -64,7 +65,7 @@ enum PromptLayout {
                        context: TranscriptLayoutContext) -> RowLayout {
         make(id: rowID,
              message: UserMessage(id: prompt.id, text: prompt.text.trimmingBlankLines, parentToolUseID: nil, attachments: prompt.attachments),
-             queued: .init(rowID: rowID, paused: paused), version: version, context: context)
+             queued: .init(rowID: rowID, paused: paused, delivered: prompt.isDelivered), version: version, context: context)
     }
 
     /// The bubble and the attachment row, both states, from `top`.

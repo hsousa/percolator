@@ -93,10 +93,10 @@ import Testing
     }
 
     /// A scheduled command's lifecycle (a `/loop` wakeup firing, as seen live): bookkeeping, never `.unrecognized`.
-    @Test func commandLifecycleLinesAreIgnored() {
+    @Test func commandLifecycleLinesShowNothing() {
         let line = #"{"command_uuid":"dd9f9f10-9bdb-47fc-b9e0-69dd0ea04636","scheduled_for":1795099980000,"session_id":"s1","#
             + #""state":"started","type":"command_lifecycle","uuid":"240ae8a4","wakeup_source":"loop_wakeup"}"#
-        #expect(decode(line).isEmpty)
+        #expect(decode(line) == [.deliveryRead(promptID: "dd9f9f10-9bdb-47fc-b9e0-69dd0ea04636")])
         #expect(decode(line, mode: .transcript).isEmpty)
     }
 

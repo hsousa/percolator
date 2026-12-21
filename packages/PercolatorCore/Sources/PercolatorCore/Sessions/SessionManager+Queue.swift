@@ -48,9 +48,10 @@ extension SessionManager {
     /// text joins the queue (resuming it if it was paused, and starting its head now when no turn runs); otherwise it starts
     /// the turn. A head that can't start fails this prompt with the start's error: the head goes back (the queue paused) and
     /// this text leaves the queue again, so the composer that keeps it never sends it twice. `declining` (#930): see
-    /// `declineAndSendNext`.
+    /// `declineAndSendNext`. `delivery` `.now` (#1512): into the running turn, past what waits, when the agent takes it.
     func deliver(
-        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, origin: PromptOrigin? = nil, next: String? = nil,
+        _ text: String, attachments: [PromptAttachment] = [], declining: String? = nil, delivery: PromptDelivery? = nil,
+        origin: PromptOrigin? = nil, next: String? = nil,
         agent agentID: AgentID, in session: Session, project: Project
     ) async throws {
         let queue = await agents.queue(of: agentID, in: session)
@@ -72,6 +73,10 @@ extension SessionManager {
         defer { queueOperations.remove(session.id) }
         if inTurn { await afterTurnCheck?() }
         let queuedID = try await agents.enqueuePrompt(text, attachments: attachments, origin: origin, next: next, agent: agentID, in: session)
+        if inTurn, delivery == .now, declining == nil, await agents.deliverQueued(queuedID, agent: agentID, in: session) {
+            if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
+            return
+        }
         if inTurn {
             if queue.paused { await agents.setQueuePaused(false, agent: agentID, in: session) }
         }
@@ -109,6 +114,8 @@ extension SessionManager {
     /// Makes queued prompt `target.id` the next turn. While a turn runs it is interrupted, and its end (whatever the outcome)
     /// starts this prompt if it is still queued then; otherwise the prompt starts now, and a start that fails answers with
     /// its error (the prompt back at the head, the queue paused). `notFound` if it isn't queued.
+    /// `target.deliver` (#1512): a running turn takes it instead of being interrupted; when it can't, the turn's end starts
+    /// it. A delivered message is taken back before the turn is interrupted (`invalidRequest` once the turn read it).
     public func queueSendNow(_ target: QueuedPromptTarget) async throws {
         let session = try await sessionForQueue(target.agentID)
         try await beginOperation(on: session.id)
@@ -129,9 +136,23 @@ extension SessionManager {
         case .missing: throw ProtocolError(code: .invalidRequest, message: "\(current.name)'s workspace is missing")
         default: break
         }
+        if !draining, target.deliver != true { try await agents.recallDelivered(target.id, agent: agent.id, in: current) }
         try await agents.moveQueuedToHead(target.id, agent: agent.id, in: current)
         // Draining (#494): first in line after the restart, but nothing interrupted or started now.
         guard !draining else { return }
+        if target.deliver == true, await agents.isInTurn(agent.id) {
+            let delivered = await agents.deliverQueued(target.id, agent: agent.id, in: current)
+            let queue = await agents.queue(of: agent.id, in: current)
+            if delivered || queue.items.contains(where: { $0.id == target.id && $0.isDelivered }) {
+                if queue.paused { await agents.setQueuePaused(false, agent: agent.id, in: current) }
+                return
+            }
+            // Its end starts it, whatever the outcome (it may be winding down from an interrupt). Ended meanwhile: now, below.
+            if await agents.isInTurn(agent.id) {
+                sendNowArmed[agent.id] = target.id
+                return
+            }
+        }
         if await agents.isInTurn(agent.id) {
             // Armed before the interrupt: the turn may end at any moment from here on, and its end must find it armed.
             sendNowArmed[agent.id] = target.id
@@ -141,9 +162,11 @@ extension SessionManager {
         }
     }
 
-    /// Removes queued prompt `target.id`; `notFound` if it isn't queued (dispatched or removed meanwhile).
+    /// Removes queued prompt `target.id`; `notFound` if it isn't queued (dispatched or removed meanwhile). A delivered one is
+    /// taken back from the provider first (`invalidRequest` once a turn read it, #1512).
     public func queueCancel(_ target: QueuedPromptTarget) async throws {
         let session = try await sessionForQueue(target.agentID)
+        try await agents.recallDelivered(target.id, agent: target.agentID, in: session)
         let removed = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
         if removed.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
     }
@@ -152,6 +175,7 @@ extension SessionManager {
     /// isn't queued (dispatched or removed meanwhile).
     public func queueTake(_ target: QueuedPromptTarget) async throws -> QueueTaken {
         let session = try await sessionForQueue(target.agentID)
+        try await agents.recallDelivered(target.id, agent: target.agentID, in: session)
         let taken = try await agents.removeQueued(target.id, agent: target.agentID, in: session)
         if taken.origin == .agentCompaction { await agents.removeAgentFollowUps(agent: target.agentID, in: session) }
         return QueueTaken(text: taken.text, attachments: taken.attachments)

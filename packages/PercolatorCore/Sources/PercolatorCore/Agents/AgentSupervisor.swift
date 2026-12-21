@@ -348,7 +348,7 @@ actor AgentSupervisor {
     private static func providerID(of agent: Agent) -> ProviderID { agent.resolvedProvider }
 
     /// The provider that runs `agent`; nil when its id isn't registered (a launch then fails with `providerUnavailable`).
-    private func provider(for agent: Agent) -> (any AgentProvider)? {
+    func provider(for agent: Agent) -> (any AgentProvider)? {
         providers[Self.providerID(of: agent)]
     }
 
@@ -547,6 +547,9 @@ actor AgentSupervisor {
 
     /// Whether the agent's runner is in a turn (claimed by a `startTurn`, not yet ended).
     func isInTurn(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isInTurn ?? false }
+
+    /// The agent's runner, if it ever ran (`AgentSupervisor+Delivery`).
+    func existingRunner(_ agentID: AgentID) -> AgentRunner? { runners[agentID] }
 
     /// Whether the agent's running turn is an agent-requested compaction (#1333).
     func isAgentCompacting(_ agentID: AgentID) async -> Bool { await runners[agentID]?.isAgentCompacting ?? false }
@@ -792,6 +795,7 @@ actor AgentSupervisor {
             if on { silentTurns.insert(agentID) } else { silentTurns.remove(agentID) }
             return
         }
+        if await recordDelivery(update, agent: agentID, session: sessionID) { return }
         // Told to the handler once the store has it. A housekeeping turn's end, whatever its outcome, lets the prompts
         // queued behind it go (#449).
         let silent = silentTurns.contains(agentID)
@@ -862,7 +866,8 @@ actor AgentSupervisor {
                     // A late summary after the turn ended or the process exited would outlive what it describes.
                     guard session.agents[index].turn != nil || holdsTurn else { return }
                     session.agents[index].pendingRequest = summary
-                case .quietTurnStarted, .authFailed, .limitReached, .modelUnavailable, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
+                case .deliversMidTurn, .deliveryRead, .deliveryReplied, .deliveriesReturned,
+                     .quietTurnStarted, .authFailed, .limitReached, .modelUnavailable, .contextUsage, .contextWindow, .usageWindows, .catalog, .commands, .commandDetails, .plan, .effective,
                      .cacheTTL, .housekeeping:
                     break
                 }
@@ -1378,6 +1383,15 @@ extension AgentSupervisor {
             await hostCache.recordUsage(fiveHour, sevenDay, account: await usageAccount(agent: agentID, session: sessionID), at: now())
         case .plan(let plan):
             await hostCache.recordPlan(plan, account: await usageAccount(agent: agentID, session: sessionID), at: now())
+        case .deliversMidTurn(let delivers):
+            do {
+                _ = try await store.updateSession(sessionID) { session in
+                    guard session.status != .archived, let index = session.agents.firstIndex(where: { $0.id == agentID }) else { return }
+                    session.agents[index].deliversMidTurn = delivers ? true : nil
+                }
+            } catch {
+                Self.logger.error("Couldn't record that \(agentID, privacy: .public) takes messages mid-turn: \(error.localizedDescription, privacy: .public)")
+            }
         case .contextUsage, .contextWindow, .effective:
             if case let .contextWindow(window, model) = update {
                 // Under what was launched (the agent's effective model, e.g. with a `[1m]` suffix), else the assistant's model.
@@ -1435,15 +1449,16 @@ extension AgentSupervisor {
 // Outside the actor body to keep it short (same file: they reach its private state).
 extension AgentSupervisor {
     /// At startup: no task survives a restart (`TaskBook` loads running ones as stopped), so no stored count does either; nor
-    /// does a refused model (#814: live only, the next turn says again). Archived sessions are left as they are.
+    /// does a refused model (#814: live only, the next turn says again) or what a dead process could do (#1512). Archived sessions are left as they are.
     func restoreRunningTasks() async {
         for session in await store.snapshot.sessions where session.status != .archived
-            && session.agents.contains(where: { $0.runningTasks != nil || $0.modelProblem != nil }) {
+            && session.agents.contains(where: { $0.runningTasks != nil || $0.modelProblem != nil || $0.deliversMidTurn != nil }) {
             do {
                 try await store.updateSession(session.id) { session in
                     for index in session.agents.indices {
                         session.agents[index].runningTasks = nil
                         session.agents[index].modelProblem = nil
+                        session.agents[index].deliversMidTurn = nil
                     }
                 }
             } catch {

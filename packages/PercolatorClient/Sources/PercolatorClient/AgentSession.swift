@@ -5,14 +5,14 @@ import PercolatorProtocol
 /// What `AgentSession` needs from a daemon connection. `DaemonClient` is the real one; tests script their own.
 public protocol AgentConversationSource: Sendable {
     func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>)
-    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws
+    func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery?, to agent: AgentID) async throws
     func interrupt(_ agent: AgentID) async throws
     func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws
     func unsubscribe(agent: AgentID) async throws
     func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage
     func stopTask(agent: AgentID, taskID: String) async throws
     func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput
-    func queueSendNow(agent: AgentID, id: String) async throws
+    func queueSendNow(agent: AgentID, id: String, deliver: Bool) async throws
     func queueCancel(agent: AgentID, id: String) async throws
     func queueTake(agent: AgentID, id: String) async throws -> QueueTaken
 }
@@ -195,7 +195,7 @@ public final class AgentSession {
     /// Sends a prompt. False (with `failure` set) if the daemon refused it or there is no connection.
     @discardableResult
     public func send(_ text: String, attachments: [PromptAttachment] = []) async -> Bool {
-        await send(text, attachments: attachments, declining: nil)
+        await send(text, attachments: attachments, declining: nil, delivery: nil)
     }
 
     /// The request a message typed now would decline (the oldest pending one).
@@ -203,17 +203,17 @@ public final class AgentSession {
 
     /// A message the person typed in the composer: `declining`, the `pendingRequestID` read when they pressed Send, is
     /// declined if still pending and the message goes next (#930, `AgentPromptParams.declining`). The app's own prompts
-    /// use `send`.
+    /// use `send`. `delivery` (#1512): into the running turn when the agent takes it there, or after it.
     @discardableResult
-    public func sendTyped(_ text: String, attachments: [PromptAttachment] = [], declining: String?) async -> Bool {
+    public func sendTyped(_ text: String, attachments: [PromptAttachment] = [], declining: String?, delivery: PromptDelivery = .now) async -> Bool {
         // Read before the send: the requests are gone once it is answered.
         let declined = pendingRequests.contains { $0.id == declining } ? pendingRequests : []
-        let sent = await send(text, attachments: attachments, declining: declining)
+        let sent = await send(text, attachments: attachments, declining: declining, delivery: delivery)
         if sent { for request in declined { decisions.recordTool(toolUseID: request.toolUseID, decision: .deny(message: nil)) } }
         return sent
     }
 
-    private func send(_ text: String, attachments: [PromptAttachment], declining: String?) async -> Bool {
+    private func send(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery?) async -> Bool {
         lastSendError = nil
         let id = "sending-" + UUID().uuidString.lowercased()
         heldBeforeSend = (lastPromptID, Set(state.queue?.items.map(\.id) ?? []))
@@ -221,7 +221,7 @@ public final class AgentSession {
             id: id, text: text, parentToolUseID: nil, attachments: attachments.isEmpty ? nil : attachments)
         // `info` is the client's, for the row above: the daemon fills its own.
         let wire = attachments.map { PromptAttachment(number: $0.number, id: $0.id) }
-        let accepted = await perform(.message) { try await $0.prompt(text, attachments: wire, declining: declining, to: self.agentID) }
+        let accepted = await perform(.message) { try await $0.prompt(text, attachments: wire, declining: declining, delivery: delivery, to: self.agentID) }
         if !accepted, ownSending?.id == id { ownSending = nil }
         return accepted
     }
@@ -249,11 +249,11 @@ public final class AgentSession {
         _ = await perform(.interrupt) { try await $0.interrupt(self.agentID) }
     }
 
-    /// Starts a queued prompt now (the daemon interrupts the turn). False (with `failure` set) if refused; `notFound` (it
+    /// Starts a queued prompt now (the daemon interrupts the turn), or with `deliver` sends it into the running turn (#1512). False (with `failure` set) if refused; `notFound` (it
     /// already left the queue) is false but not a failure.
     @discardableResult
-    public func sendNow(_ id: String) async -> Bool {
-        await perform(.queue, ignoring: .notFound) { try await $0.queueSendNow(agent: self.agentID, id: id) }
+    public func sendNow(_ id: String, deliver: Bool = false) async -> Bool {
+        await perform(.queue, ignoring: .notFound) { try await $0.queueSendNow(agent: self.agentID, id: id, deliver: deliver) }
     }
 
     /// Drops a queued prompt. `notFound` (it already left the queue) is not a failure.

@@ -69,6 +69,14 @@ import Testing
         #expect(Self.target([C.prompt("u0"), .tool(Self.tool("old")), Self.end, C.reply("r")]) == nil)
     }
 
+    /// #1512: a message the turn read is inside it.
+    @Test func aMessageIntoTheTurnKeepsTheCallsJob() {
+        let mid = TranscriptRow.prompt(UserMessage(id: "mid", text: "how far?", parentToolUseID: nil, midTurn: true))
+        #expect(Self.target([C.prompt("u0"), .tool(Self.tool("a")), mid]) == "a")
+        let question = TranscriptRow.tool(Self.tool("q", AnsweredQuestions.toolName))
+        #expect(PendingQuestionInsertion.hiddenIndices([C.prompt("u0"), question, mid], pending: [], isTurnActive: true) == [1])
+    }
+
     @Test func rowsAfterTheTurnDoNotHideItsCall() {
         let rows: [TranscriptRow] = [
             C.prompt("u0"), .tool(Self.tool("a")), .activity(TurnActivity(status: .working, startedAt: nil)),

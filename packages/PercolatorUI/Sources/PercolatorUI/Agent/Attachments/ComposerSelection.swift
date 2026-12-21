@@ -37,8 +37,9 @@ extension ComposerSelection {
 /// Keys the field hands to `onKey` before acting on them (slash popover); `true` = handled.
 /// `softReturn`: the iOS on-screen keyboard's Return (no modifiers, never sends: Send is the button). `history`: a bare
 /// ↑ (`older`) or ↓ the popover left, with where the caret is (#613, `ComposerHistory`).
+/// `optionReturn`: ⌥Return, send after the running turn (#1512).
 enum ComposerKey: Hashable {
-    case up, down, tab, backTab, escape, returnKey, softReturn
+    case up, down, tab, backTab, escape, returnKey, softReturn, optionReturn
     case history(older: Bool, caret: ComposerCaretEdge)
 }
 

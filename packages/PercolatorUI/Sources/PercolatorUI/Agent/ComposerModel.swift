@@ -183,7 +183,7 @@ final class ComposerModel {
     /// Sends `prompt` with `outgoing`. With a draft the send and its answer are the draft's; without one, the text
     /// empties at once (only while it holds the prompt) and a refused prompt comes back. Either way only this agent's.
     func send(
-        _ prompt: String, attachments outgoing: [PromptAttachment], session: any ComposerAgent, in target: Target,
+        _ prompt: String, attachments outgoing: [PromptAttachment], delivery: PromptDelivery = .now, session: any ComposerAgent, in target: Target,
         onSend: () -> Void = {}
     ) {
         isSending = true
@@ -202,9 +202,9 @@ final class ComposerModel {
         }
         Task {
             let sent = if let draft = target.draft {
-                await draft.send(prompt, attachments: outgoing, declining: declining)
+                await draft.send(prompt, attachments: outgoing, .init(declining: declining, delivery: delivery))
             } else {
-                await session.sendTyped(prompt, attachments: [], declining: declining)
+                await session.sendTyped(prompt, attachments: [], declining: declining, delivery: delivery)
             }
             if !sent, cleared {
                 let typed = text(in: target)

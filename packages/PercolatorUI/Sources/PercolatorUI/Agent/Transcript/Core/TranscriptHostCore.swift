@@ -228,7 +228,8 @@ import SwiftUI
             update.memory?.holder = memoryHolder  // the same agent's new state object: this host keeps into it
         }
         memory = update.memory
-        let promptID = update.rows.last { if case .prompt = $0 { true } else { false } }?.id
+        // Not a message the running turn read (#1512): it was followed when sent, and may land while the person reads above.
+        let promptID = update.rows.last(where: \.startsTurn)?.id
         landedSentPrompt = PromptSpring.landsSent(from: rows, to: update.rows) ? promptID : nil
         if hasUpdated {
             begun.follow = update.followRequest != lastFollowRequest || (update.isTurnActive && !lastTurnActive)

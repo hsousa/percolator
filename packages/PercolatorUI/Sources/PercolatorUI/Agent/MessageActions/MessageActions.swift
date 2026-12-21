@@ -5,7 +5,7 @@ import PercolatorProtocol
 public enum MessageKind: Hashable, Sendable {
     case prompt
     case reply
-    /// A prompt waiting for the running turn to end (`TranscriptRow.queued`).
+    /// A prompt waiting for the running turn to end, or for that turn to read it (`TranscriptRow.queued`).
     case queued
 }
 
@@ -24,10 +24,12 @@ public struct MessageTarget: Hashable, Sendable {
     public var messageID: String?
     /// A reply that ends a finished turn (`TranscriptRow.text`'s `forkable`): Fork is offered on it.
     public var forkable: Bool
+    /// A queued message sent into the running turn, not read yet (#1512).
+    public var delivered: Bool
 
     public init(
         rowID: String, kind: MessageKind, text: String, isStreaming: Bool, sentAt: Date? = nil, queuedID: String? = nil,
-        messageID: String? = nil, forkable: Bool = false
+        messageID: String? = nil, forkable: Bool = false, delivered: Bool = false
     ) {
         self.rowID = rowID
         self.kind = kind
@@ -37,6 +39,7 @@ public struct MessageTarget: Hashable, Sendable {
         self.queuedID = queuedID
         self.messageID = messageID
         self.forkable = forkable
+        self.delivered = delivered
     }
 
     /// Nil for rows that aren't a prompt, a reply or a queued prompt.
@@ -50,7 +53,8 @@ public struct MessageTarget: Hashable, Sendable {
             )
         case .queued(let prompt, _):
             // Not sent yet, so no send time (the caption says it's queued).
-            self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id)
+            self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered)
+        case .quickReply(let id, let text): self.init(rowID: id, kind: .reply, text: text, isStreaming: false)
         case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion,
              .sending, .turnFold:
             return nil
@@ -133,7 +137,7 @@ public enum MessageActions {
             actions.append(readAloud(for: target, reader: reader))
         }
         if target.kind == .queued, let queuedID = target.queuedID, let queue = context.queue {
-            actions += queueActions(queuedID: queuedID, queue: queue)
+            actions += queueActions(target, queuedID: queuedID, queue: queue)
         }
         return actions
     }
@@ -141,9 +145,11 @@ public enum MessageActions {
     /// A queued message's Edit, Cancel and Send now, each calling the host with the prompt's id. Edit moves the text into
     /// the composer, so it waits for an empty one rather than overwrite a draft. While locked (the conversation is in a
     /// terminal, or its provider can't run, #235) only Cancel works: nothing can be sent and the composer is disabled; Edit
-    /// and Send now say why.
+    /// and Send now say why. While the running turn takes messages (#1512) Send now sends it there and Interrupt and send is
+    /// its own action, the only one left to a message the turn already has; a slash command can't go into a turn.
     @MainActor
-    private static func queueActions(queuedID: String, queue: QueueActions) -> [MessageAction] {
+    private static func queueActions(_ target: MessageTarget, queuedID: String, queue: QueueActions) -> [MessageAction] {
+        let delivers = queue.deliversNow && PromptDelivery.takes(target.text)
         let lockDetail: String? = switch queue.locked {
         case .providerUnavailable:
             String(localized: "This agent's provider isn't available on this host, so nothing can be sent.", bundle: #bundle)
@@ -156,7 +162,7 @@ public enum MessageActions {
         } else {
             String(localized: "Clear the composer to edit.", bundle: #bundle)
         }
-        let actions = [
+        var actions = [
             MessageAction(
                 id: "edit",
                 title: String(localized: "Edit", bundle: #bundle),
@@ -168,20 +174,36 @@ public enum MessageActions {
             MessageAction(
                 id: "cancel",
                 title: String(localized: "Cancel", bundle: #bundle),
-                detail: String(localized: "Removes this message from the queue.", bundle: #bundle),
+                detail: target.delivered
+                    ? String(localized: "Takes this message back, unless the agent already read it.", bundle: #bundle)
+                    : String(localized: "Removes this message from the queue.", bundle: #bundle),
                 symbol: "xmark",
                 perform: { queue.cancel(queuedID) }
             ),
-            MessageAction(
+        ]
+        let interrupts = String(localized: "Stops the current turn and sends this message.", bundle: #bundle)
+        if !target.delivered {
+            actions.append(MessageAction(
                 id: "send-now",
                 title: String(localized: "Send now", bundle: #bundle),
-                detail: lockDetail ?? String(localized: "Stops the current turn and sends this message.", bundle: #bundle),
+                detail: lockDetail ?? (delivers ? String(localized: "Sends this message into the current turn.", bundle: #bundle) : interrupts),
                 symbol: "paperplane",
                 style: .labeled,
                 isEnabled: lockDetail == nil,
+                perform: { delivers ? queue.deliver(queuedID) : queue.sendNow(queuedID) }
+            ))
+        }
+        if target.delivered || delivers {
+            actions.append(MessageAction(
+                id: "interrupt-send",
+                title: String(localized: "Interrupt and send", bundle: #bundle),
+                detail: lockDetail ?? interrupts,
+                symbol: "stop.circle",
+                style: target.delivered ? .labeled : .icon,
+                isEnabled: lockDetail == nil,
                 perform: { queue.sendNow(queuedID) }
-            ),
-        ]
+            ))
+        }
         return actions.filter { queue.offersEdit || $0.id != "edit" }
     }
 

@@ -230,6 +230,33 @@ func near(_ lhs: Double, _ rhs: Double) -> Bool { abs(lhs - rhs) < 0.001 }
             != TranscriptItem.row(.queued(queued, paused: true)).contentVersion)
     }
 
+    /// #1512: one the running turn has says so, whether or not the queue is held.
+    @Test func aDeliveredPromptSaysSo() throws {
+        var queued = QueuedPrompt(id: "q1", text: "later", queuedAt: Date(timeIntervalSince1970: 0))
+        let before = TranscriptItem.row(.queued(queued, paused: false)).contentVersion
+        queued.delivered = true
+        let row = try Self.layout(.queued(queued, paused: true))
+        #expect(row.regions.last?.text == QueuedPromptView.caption(paused: false, delivered: true))
+        #expect(row.regions.last?.text != QueuedPromptView.caption(paused: false))
+        #expect(TranscriptItem.row(.queued(queued, paused: false)).contentVersion != before)
+    }
+
+    /// #1512: a quick reply is an agent's text across the row, secondary, under its label.
+    @Test func aQuickReplyIsSecondaryTextUnderItsLabel() throws {
+        let row = try Self.layout(.quickReply(id: "quick-reply-m", text: "Nearly **there**."))
+        #expect(Self.bubbles(row).isEmpty)
+        #expect(row.regions.first?.text == QuickReplyView.label)
+        let texts = row.pieces.flatMap(\.layout.texts)
+        #expect(texts.map(\.layout.string.string) == [QuickReplyView.label, "Nearly there."])
+        #expect(texts.flatMap(\.layout.lines).flatMap(\.runs).allSatisfy { $0.role == .secondary })
+        let body = try #require(row.pieces.last)
+        #expect(near(body.origin.x, 0))
+        #expect(body.origin.y > row.pieces[0].layout.height)
+        #expect(!row.fadesIn)
+        #expect(try Self.layout(.quickReply(id: "queued-quick-reply-m", text: "a")).fadesIn)
+        #expect(TranscriptItem.row(.quickReply(id: "q", text: "a")).contentVersion != TranscriptItem.row(.quickReply(id: "q", text: "b")).contentVersion)
+    }
+
     // MARK: Subagent
 
     /// A subagent's task prompt is secondary text across the row, no bubble.

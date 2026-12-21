@@ -30,6 +30,10 @@ extension ComposerNSTextView {
             }
             if bare, onKey?(.returnKey) == true { return }
             onSubmit?()
+        // ⌥Return: after the running turn where that is a choice (#1512), else a line.
+        case #selector(insertNewlineIgnoringFieldEditor(_:)):
+            if modifiers == .option, onKey?(.optionReturn) == true { return }
+            super.doCommand(by: selector)
         case #selector(moveUp(_:)), #selector(moveDown(_:)):
             let older = selector == #selector(moveUp(_:))
             if bare, onKey?(older ? .up : .down) == true { return }

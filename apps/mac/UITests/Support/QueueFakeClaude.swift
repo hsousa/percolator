@@ -38,4 +38,41 @@ extension PercolatorUITestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         try writeConfig(binary: script)
     }
+
+    /// Installs a fake `claude` whose first turn runs forever and takes messages (#1512): each is answered with
+    /// `Quick reply <n>.`, and the second one makes the turn read both.
+    func installDeliveringFakeClaude() throws {
+        var lines = try String(contentsOf: Self.textTurnFixture, encoding: .utf8).split(separator: "\n").map(String.init)
+        lines.removeLast()
+        let turn = daemon.home.appending(path: "busy-turn.jsonl")
+        try (lines.joined(separator: "\n") + "\n").write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-delivering")
+        try #"""
+        #!/bin/zsh -f
+        n=0
+        ids=()
+        while IFS= read -r input; do
+          if [[ $input == *'"subtype":"initialize"'* ]]; then
+            request=${${input#*\"request_id\":\"}%%\"*}
+            print -r -- "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$request\",\"response\":{\"capabilities\":[\"quick_reply_v1\"],\"models\":[]}}}"
+          elif [[ $input == *'"type":"control_request"'* ]]; then
+            :
+          elif (( n == 0 )); then
+            n=1
+            cat \#(turn.path)
+          else
+            id=${${input#*\"uuid\":\"}%%\"*}
+            ids+=($id)
+            print -r -- "{\"type\":\"system\",\"subtype\":\"quick_reply\",\"message_uuid\":\"$id\",\"text\":\"Quick reply $n.\"}"
+            n=$(( n + 1 ))
+            if (( n == 3 )); then
+              for id in $ids; do print -r -- "{\"type\":\"command_lifecycle\",\"command_uuid\":\"$id\",\"state\":\"started\"}"; done
+            fi
+          fi
+        done
+
+        """#.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+    }
 }

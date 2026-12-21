@@ -86,6 +86,14 @@ import Testing
         #expect(TranscriptGap.between(first, second) == MessageActions.stripHeight + TranscriptGap.related)
     }
 
+    /// #1512: its quick reply under it clears the strip too; the reply itself is spaced as prose.
+    @Test func aQuickReplyUnderAWaitingMessageClearsItsStrip() {
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "a", text: "one", queuedAt: .now, delivered: true), paused: false)
+        let reply = TranscriptRow.quickReply(id: "quick-reply-a", text: "Soon")
+        #expect(TranscriptGap.between(queued, reply) == MessageActions.stripHeight + TranscriptGap.related)
+        #expect(TranscriptGap.kind(of: reply) == .prose)
+    }
+
     /// Last, its strip keeps clear of the composer; any other last row keeps `bottom`.
     @Test func aLastQueuedMessageHasSpaceUnderTheStrip() {
         let queued = TranscriptRow.queued(QueuedPrompt(id: "a", text: "one", queuedAt: .now), paused: false)

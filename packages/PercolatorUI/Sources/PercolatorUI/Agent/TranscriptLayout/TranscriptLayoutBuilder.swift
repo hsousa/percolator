@@ -126,6 +126,8 @@ enum TranscriptLayoutBuilder {
             PromptLayout.make(id: row.id, message: message, sending: true, version: version, context: context)
         case .queued(let prompt, let paused):
             PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: version, context: context)
+        case .quickReply(let id, let text):
+            quickReply(id: id, text: text, version: version, context: context, pieces: pieces, markdown: markdown)
         case .turn(let id, let result, let at):
             StatusRowLayout.turn(id: id, result: result, at: at, version: version, context: context)
         case .turnFold(let fold): StatusRowLayout.turnFold(fold, version: version, context: context)
@@ -159,11 +161,23 @@ enum TranscriptLayoutBuilder {
         return row
     }
 
+    /// A quick reply (`QuickReplyView`, #1512): a reply's Markdown, its prose secondary, under a small label.
+    private static func quickReply(id: String, text: String, version: Int, context: TranscriptLayoutContext,
+                                   pieces: TranscriptPieceCache, markdown: MarkdownBlockCache) -> RowLayout {
+        var row = reply(id: id, text: text, isStreaming: false, version: version, context: context, pieces: pieces,
+                        markdown: markdown, secondary: true, label: QuickReplyView.label)
+        row.sweepsIn = false
+        // Read (or loaded) it just stands: it already faded in while it waited.
+        row.fadesIn = id.hasPrefix(TranscriptRow.queuedQuickReplyPrefix)
+        return row
+    }
+
     /// An agent reply: its blocks `Spacing.m` apart (`AgentMarkdownBlocks`), no vertical insets: the host spaces rows (`TranscriptGap`).
-    /// `secondary`: its prose in the secondary style (a subagent's task prompt); `firstRegionID` names its first region.
+    /// `secondary`: its prose in the secondary style (a subagent's task prompt); `firstRegionID` names its first region;
+    /// `label`: a caption over the blocks, outside what copying the row takes.
     private static func reply(id: String, text: String, isStreaming: Bool, version: Int, context: TranscriptLayoutContext,
                               pieces: TranscriptPieceCache, markdown: MarkdownBlockCache, secondary: Bool = false,
-                              firstRegionID: String? = nil) -> RowLayout {
+                              firstRegionID: String? = nil, label: String? = nil) -> RowLayout {
         // A streaming reply's text changes every chunk: its parses would flood the shared cache (#553). Its parser (#738)
         // parses only the tail after its last block boundary, its unfinished end closed as the streaming render closes it.
         let blocks: [AgentMarkdownBlock]
@@ -189,6 +203,14 @@ enum TranscriptLayoutBuilder {
                                                 style: context.style)
             keys.append(key)
             return pieces.piece(key, make: make)
+        }
+        if let label {
+            let font = TranscriptFonts.system(size: TranscriptType.size(.caption, bodySize: context.bodySize))
+            let line = TextLayout(TranscriptText.plain(label, font: font, role: .secondary), x: 0, width: context.width, lineSpacing: 0)
+            placed.append(.init(layout: PieceLayout(texts: [.init(layout: line, origin: .zero, role: .chrome)], quoteBar: nil, height: line.height),
+                                origin: .zero, quoteBarAbove: 0))
+            regions.append(AccessibleRegion(id: "label-\(id)", rect: CGRect(x: 0, y: 0, width: context.width, height: line.height), text: label))
+            y = line.height + Double(Spacing.xs)
         }
         for (blockIndex, block) in blocks.enumerated() {
             if blockIndex > 0 { y += Double(Spacing.m) }

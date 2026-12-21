@@ -30,6 +30,18 @@ struct ClaudeConnection: ProviderConnection {
         ClaudeAdapter.userMessage(turn)
     }
 
+    func delivery(_ turn: TurnRequest) -> Data? { ClaudeAdapter.userMessage(turn, quickReply: true) }
+
+    func takesDeliveries(initialized response: ProviderResponse) -> Bool {
+        response["capabilities"]?.arrayValue?.contains(.string(ClaudeAdapter.quickReplyCapability)) ?? false
+    }
+
+    var runsUnreadDeliveries: Bool { true }
+
+    func recall(promptID: String, requestID: String) -> Data? { ClaudeAdapter.cancelMessage(promptID, requestID: requestID) }
+
+    func wasRecalled(_ response: ProviderResponse) -> Bool { response["cancelled"]?.boolValue ?? false }
+
     func interrupt() -> Data {
         interrupt(requestID: Self.freshRequestID())
     }

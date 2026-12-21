@@ -35,13 +35,15 @@ final class GatedAttachmentTransport: AttachmentTransport {
     var outcome: ComposerDraft.SendOutcome = .sent
     /// How often the draft ran its after-send step (`Hooks.didSend`), each with the sends started by then.
     var afterSends: [Int] = []
+    var deliveries: [PromptDelivery] = []
     private let signal = AsyncStream<String>.makeStream()
 
     var hooks: ComposerDraft.Hooks {
         ComposerDraft.Hooks(
-            send: { [self] text, attachments, declining in
+            send: { [self] text, attachments, terms in
                 sent.append((text, attachments))
-                declined.append(declining)
+                declined.append(terms.declining)
+                deliveries.append(terms.delivery)
                 signal.continuation.yield(text)
                 return outcome
             },
@@ -148,13 +150,15 @@ final class Once<T: Sendable>: Sendable {
         let host = DraftHost(), transport = GatedAttachmentTransport()
         let draft = Self.make(host, transport: transport)
         let text = Self.attached(draft)
-        #expect(draft.press(text, declining: "r1") == .wait)
+        #expect(draft.press(text, .init(declining: "r1", delivery: .afterTurn)) == .wait)
         transport.finish(with: Self.info)
         #expect(await host.nextSend() == text)
         await expectEventually("the send's answer") { !draft.isBusy }
         #expect(host.declined == ["r1"])
         #expect(await draft.send("plain", attachments: []))
         #expect(host.declined == ["r1", nil])
+        // #1512: and goes when it was meant to then.
+        #expect(host.deliveries == [.afterTurn, .now])
     }
 
     /// #800: a kept press resolving while no composer shows the agent still runs the after-send step (re-pin, start error

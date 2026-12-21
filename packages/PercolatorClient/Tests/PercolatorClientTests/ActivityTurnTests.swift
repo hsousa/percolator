@@ -26,4 +26,13 @@ import PercolatorProtocol
         #expect(activity.turnStartedAt == nil)
         #expect(AgentActivity(agent: agent, in: nil).turnStartedAt == nil)
     }
+
+    /// #1512: only an agent that says so takes messages into its turn (an older daemon says nothing).
+    @Test func theActivityTellsWhetherTheTurnTakesMessages() {
+        var session = Fixtures.session("main", in: Fixtures.project())
+        let agent = session.agents[0].id
+        #expect(!AgentActivity(agent: agent, in: session).deliversMidTurn)
+        session.agents[0].deliversMidTurn = true
+        #expect(AgentActivity(agent: agent, in: session).deliversMidTurn)
+    }
 }

@@ -132,6 +132,24 @@ struct SubagentPrompt: View {
     }
 }
 
+/// The agent's quick reply to a message sent into its running turn (#1512): its label, then Markdown in the secondary
+/// style, at the leading edge like any reply (drawn: `TranscriptLayoutBuilder.quickReply`).
+struct QuickReplyView: View {
+    let id: String
+    let text: String
+
+    nonisolated static var label: String { String(localized: "Quick reply", bundle: #bundle) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(verbatim: Self.label).font(.caption).foregroundStyle(.secondary)
+            MarkdownBlock(text: text, isStreaming: true).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+}
+
 /// Takes the whole proposed width and places its one child against the trailing edge, proposing it `fraction` of that
 /// width; the child may be narrower (a bubble hugging short text). Unlike `containerRelativeFrame`, this resolves against
 /// the proposal, so it works where the row is measured by fitting size (a transcript cell).

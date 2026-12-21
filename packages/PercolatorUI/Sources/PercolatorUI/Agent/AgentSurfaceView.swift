@@ -382,7 +382,8 @@ public struct AgentSurfaceView: View {
                 typeAheadKeptDigits: PendingShortcuts.keptDigits(pending: facts.pendingRequests, surfaceHasFocus: hasSurfaceFocus),
                 typeAheadClaimsClicks: PendingShortcuts.claimsClicks(pendingRequests: facts.pendingRequests.count, surfaceHasFocus: hasSurfaceFocus),
                 surfaceHasFocus: hasSurfaceFocus, commandUsage: commandUsage, onSlashCommandUsed: onSlashCommandUsed,
-                meetsTranscript: meetsTranscript, history: composerHistory
+                meetsTranscript: meetsTranscript, history: composerHistory,
+                choosesDelivery: AgentSurfaceRules.deliversNow(activity, pendingRequests: facts.pendingRequests.count)
             )
             // A click in the composer chooses it even when `composerFocused` doesn't change (the field already first
             // responder while this surface wasn't the chosen one).
@@ -481,7 +482,8 @@ public struct AgentSurfaceView: View {
         // Locked = nothing can be sent: an unavailable provider (#235); the actions say why.
         let locked = AgentSurfaceRules.composerDisabled(block: providerBlock)
         let surface = self.surface
-        let edit = AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked)
+        let deliversNow = AgentSurfaceRules.deliversNow(activity, pendingRequests: session.pendingRequests.count)
+        let edit = AgentSurfaceRules.queueEditState(composerEmpty: surface.composer.isEmpty, locked: locked, deliversNow: deliversNow)
         let target = composerTarget
         // Focuses the composer only while it still shows this agent when the take is answered (#794).
         let focus = shown.focus($composerFocused, for: session.agentID)
@@ -503,6 +505,11 @@ public struct AgentSurfaceView: View {
             canEdit: edit.canEdit, locked: locked, revision: edit.revision
         )
         actions.offersEdit = Composer.hasField
+        actions.deliversNow = deliversNow
+        actions.deliver = { [session] id in
+            surface.follow()
+            Task { await session.sendNow(id, deliver: true) }
+        }
         return actions
     }
 }
@@ -569,16 +576,24 @@ enum AgentSurfaceRules {
     /// What Fork's revision follows: whether a turn is running (the last reply only becomes a fork point when it ends).
     static func forkRevision(isTurnActive: Bool) -> Int { isTurnActive ? 1 : 0 }
 
+    /// Whether a message sent now goes into the running turn (#1512), so the person can choose to send it after instead: not
+    /// while a request waits (typing declines it and starts a turn, #930).
+    static func deliversNow(_ activity: AgentActivity, pendingRequests: Int) -> Bool {
+        activity.isTurnActive && activity.deliversMidTurn && !activity.isWaiting && pendingRequests == 0
+    }
+
     /// A queued message's Edit is offered only on an empty composer (it would overwrite a draft otherwise) and never while
     /// sending is locked (unavailable provider; nor is Send now). The revision follows both inputs
     /// (each lock reason its own bit), so the transcript refreshes its cells exactly when Edit or Send now (or the reason
     /// they show) changes.
-    static func queueEditState(composerEmpty: Bool, locked: ComposerDisabledReason?) -> (canEdit: Bool, revision: Int) {
+    static func queueEditState(
+        composerEmpty: Bool, locked: ComposerDisabledReason?, deliversNow: Bool = false
+    ) -> (canEdit: Bool, revision: Int) {
         let lockBits = switch locked {
         case .providerUnavailable: 4
         case nil: 0
         }
-        return (composerEmpty && locked == nil, (composerEmpty ? 1 : 0) | lockBits)
+        return (composerEmpty && locked == nil, (composerEmpty ? 1 : 0) | (deliversNow ? 2 : 0) | lockBits)
     }
 
     /// The queued prompt ↑ on an empty composer takes first (#613): the newest, through the queue row's Edit and its gates

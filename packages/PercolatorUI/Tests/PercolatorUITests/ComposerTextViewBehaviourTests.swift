@@ -234,14 +234,18 @@ import Testing
         // An arrow carries the numeric-pad/function flags: still bare.
         try stand.key(String(UnicodeScalar(UInt16(NSUpArrowFunctionKey))!), code: 126, modifiers: [.numericPad, .function])
         #expect(stand.keys == [.up])
-        // Option-Return adds a line, like Shift-Return.
+        // Option-Return is offered (#1512: send after this turn); left, it adds a line, like Shift-Return.
         stand.field.moveToEndOfDocument(nil)
         try stand.step { try stand.key(returnKey, code: 36, modifiers: .option) }
         #expect(stand.field.modelText == "ab\ncd\n")
         // Escape (a key press, whichever command the bindings make of it) reaches onKey.
         try stand.key("\u{1B}", code: 53)
-        #expect(stand.keys == [.up, .escape])
+        #expect(stand.keys == [.up, .optionReturn, .escape])
         #expect(stand.submits == 0)
+        // Taken: no line.
+        stand.handles = [.optionReturn]
+        try stand.key(returnKey, code: 36, modifiers: .option)
+        #expect(stand.field.modelText == "ab\ncd\n")
     }
 
     /// ↑/↓ the popover leaves go to the prompt history with the caret's visual-line edge (#613); one it leaves too moves

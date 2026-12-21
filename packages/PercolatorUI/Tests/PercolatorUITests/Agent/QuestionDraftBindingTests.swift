@@ -32,14 +32,14 @@ import Testing
         }
 
         func follow(agent: AgentID) async throws -> (snapshot: ConversationSnapshot, events: AsyncStream<AgentStreamEvent>) { (snapshot, events) }
-        func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, to agent: AgentID) async throws {}
+        func prompt(_ text: String, attachments: [PromptAttachment], declining: String?, delivery: PromptDelivery?, to agent: AgentID) async throws {}
         func interrupt(_ agent: AgentID) async throws {}
         func respond(to requestID: String, decision: PermissionDecision, agent: AgentID) async throws {}
         func unsubscribe(agent: AgentID) async throws {}
         func history(agent: AgentID, before: Int, limit: Int?) async throws -> AgentHistoryPage { throw ClientError.connectionClosed }
         func stopTask(agent: AgentID, taskID: String) async throws {}
         func taskOutput(agent: AgentID, taskID: String, offset: Int?) async throws -> TaskOutput { throw ClientError.connectionClosed }
-        func queueSendNow(agent: AgentID, id: String) async throws {}
+        func queueSendNow(agent: AgentID, id: String, deliver: Bool) async throws {}
         func queueCancel(agent: AgentID, id: String) async throws {}
         func queueTake(agent: AgentID, id: String) async throws -> QueueTaken { throw ClientError.connectionClosed }
     }

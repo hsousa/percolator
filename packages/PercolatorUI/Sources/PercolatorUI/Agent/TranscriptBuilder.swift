@@ -105,7 +105,10 @@ public enum TranscriptBuilder {
         }
         if let queue = conversation.queue {
             // An agent's own compaction prompts (#1333) are no one's message: the compaction notice is their only row.
-            rows.append(contentsOf: queue.items.filter { $0.origin == nil }.map { .queued($0, paused: queue.paused) })
+            for item in queue.items where item.origin == nil {
+                rows.append(.queued(item, paused: queue.paused))
+                if let reply = TranscriptRow.quickReplyRow(to: item.id, item.quickReply, isQueued: true) { rows.append(reply) }
+            }
         }
         if let sending { rows.append(.sending(trimmed(sending))) }
         if !activity.isTurnActive, sending == nil, let exit = activity.lastExit {
@@ -155,7 +158,7 @@ public enum TranscriptBuilder {
     }
 
     /// Each finished turn's last finalized reply row made `forkable` (#147): the last `.text` with a `sentAt` before each
-    /// `.prompt`, and the last one overall unless a turn is running. A reply without `sentAt` got no final line (an
+    /// `.prompt` that starts a turn, and the last one overall unless a turn is running. A reply without `sentAt` got no final line (an
     /// interrupted turn's streamed-only text), so the daemon may not have saved it: the turn's earlier finalized reply, if
     /// any, is its fork point instead. Top-level rows only: a subagent's rows live in `ToolRow.children`.
     static func markingForkPoints(_ rows: [TranscriptRow], isTurnActive: Bool) -> [TranscriptRow] {
@@ -169,7 +172,7 @@ public enum TranscriptBuilder {
         }
         for index in rows.indices {
             switch rows[index] {
-            case .prompt: markLastReply()
+            case .prompt where rows[index].startsTurn: markLastReply()
             case .text(_, _, _, .some, _): lastReply = index
             default: break
             }
@@ -278,7 +281,7 @@ public enum TranscriptBuilder {
         return top.first {
             switch items[$0] {
             case .turnResult, .processExit: true
-            case .user(let message): message.parentToolUseID == nil
+            case .user(let message): message.startsTurn
             default: false
             }
         } ?? 0
@@ -298,7 +301,7 @@ public enum TranscriptBuilder {
         // Only the latest turn's own result: no top-level prompt after it.
         for offset in top {
             if offset <= last { break }
-            if case .user(let message) = items[offset], message.parentToolUseID == nil { return nil }
+            if case .user(let message) = items[offset], message.startsTurn { return nil }
         }
         // A run of limited turns is one limit (#1398): the banner speaks for its first result, the rest have no footer.
         var first = last
@@ -317,7 +320,7 @@ public enum TranscriptBuilder {
         guard !key.isEmpty else { return nil }
         for index in stride(from: offset - 1, through: 0, by: -1) {
             switch items[index] {
-            case .user(let message) where message.parentToolUseID == nil: return nil
+            case .user(let message) where message.startsTurn: return nil
             case .processExit: return nil
             case .turnResult(let result):
                 return result.hitLimit == true && errorTextKey(result.text ?? "") == key ? index : nil
@@ -361,7 +364,7 @@ public enum TranscriptBuilder {
     static func lastReplyTime(before offset: Int, _ context: Context) -> Date? {
         for index in stride(from: offset - 1, through: 0, by: -1) {
             switch context.items[index] {
-            case .user(let message) where message.parentToolUseID == nil: return nil
+            case .user(let message) where message.startsTurn: return nil
             // A reply belongs to the turn result that follows it, not to a later one.
             case .turnResult: return nil
             case .assistant(let message) where message.parentToolUseID == nil:
@@ -380,6 +383,7 @@ public enum TranscriptBuilder {
             case .user(let message):
                 if message.parentToolUseID == nil, message.isInterruptMarker { continue }
                 rows.append(.prompt(trimmed(message)))
+                if let reply = TranscriptRow.quickReplyRow(to: message.id, message.quickReply) { rows.append(reply) }
             case .assistant(let message):
                 let hidden = hidesErrorReply(at: offset, in: context.items) ? message.blocks.count - 1 : nil
                 for (index, block) in message.blocks.enumerated() where index != hidden {

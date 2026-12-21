@@ -54,6 +54,17 @@ import Testing
         #expect(TranscriptBuilder.rows(from: conversation, activity: Self.running).map(\.id) == ["u"])
     }
 
+    /// #1512: a message the turn read doesn't start it over: the reply above it is still being written.
+    @Test func aMessageIntoTheTurnLeavesItsStatus() {
+        var conversation = Conversation(items: [Builder.user("u", "go")])
+        conversation.apply(.messageStarted(MessageStart(messageID: "m", parentToolUseID: nil)))
+        conversation.apply(.blockStarted(BlockStart(messageID: "m", index: 0, block: .text("Nearly"))))
+        conversation.apply(.userMessage(UserMessage(id: "mid", text: "how far?", parentToolUseID: nil, midTurn: true, quickReply: "Halfway.")))
+        let rows = Self.rows(conversation)
+        #expect(rows.last == .activity(TurnActivity(status: .writing, startedAt: Self.started)))
+        #expect(rows.contains(.text(id: "m#0", text: "Nearly", isStreaming: true)))
+    }
+
     // MARK: Running calls (#1316)
 
     static let bash = Conversation(items: [Builder.user("u", "go"), Builder.assistant("m", [use("t", "Bash")])])

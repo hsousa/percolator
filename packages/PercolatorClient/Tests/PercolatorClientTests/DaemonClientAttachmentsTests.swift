@@ -52,6 +52,20 @@ import Testing
         await client.close()
     }
 
+    /// #1512: where a message goes rides its request; a plain Send now says nothing (older daemons know no other).
+    @Test func aDeliveryRidesThePromptAndSendNow() async throws {
+        let (client, log, _) = await Self.serve { _ in .accepted }
+        try await client.prompt("hi", attachments: [], delivery: .afterTurn, to: Self.agent)
+        try await client.queueSendNow(agent: Self.agent, id: "q", deliver: true)
+        try await client.queueSendNow(agent: Self.agent, id: "q")
+        #expect(log.requests.withLock { $0 }.suffix(3) == [
+            .agentPrompt(AgentPromptParams(agentID: Self.agent, text: "hi", delivery: .afterTurn)),
+            .agentQueueSendNow(QueuedPromptTarget(agentID: Self.agent, id: "q", deliver: true)),
+            .agentQueueSendNow(QueuedPromptTarget(agentID: Self.agent, id: "q")),
+        ])
+        await client.close()
+    }
+
     @Test func refusalsThrowTheProtocolErrorAndAClosedClientThrowsConnectionClosed() async throws {
         let (client, _, _) = await Self.serve { _ in .failure(ProtocolError(code: .attachmentTooLarge, message: "big")) }
         let error = await #expect(throws: ProtocolError.self) { _ = try await client.beginAttachment(agent: Self.agent, name: "a", mimeType: "x", size: 1) }

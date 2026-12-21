@@ -46,7 +46,7 @@ struct TranscriptCollection: UIViewRepresentable {
             linkPreviewer: context.environment.linkPreviewer, providerInfo: context.environment.providerInfo, transcriptAttachments: context.environment.transcriptAttachments,
             transcriptFiles: context.environment.transcriptFiles, transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp, pendingQuestionHost: context.environment.pendingQuestionHost,
-            reveal: reveal))
+            reveal: reveal, foldsTurns: context.environment.transcriptFoldsTurns))
     }
 
     static func dismantleUIView(_ view: TranscriptCollectionView, coordinator: TranscriptCollectionCoordinator) {
@@ -150,6 +150,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         var catchesUp = false
         var pendingQuestionHost: PendingQuestionHost?
         var reveal: TranscriptReveal?
+        /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
+        var foldsTurns = false
     }
 
     let core: TranscriptHostCore
@@ -178,6 +180,9 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     private var pendingHost: PendingQuestionHost?
     private(set) var pendingCards: [String: TranscriptPendingQuestionView] = [:]
     private var followLink: CADisplayLink?
+    /// A turn fold's change (#1508): what was in view before it, then the pictures playing it.
+    private var foldPicture: UIView?
+    private var foldSlide: TranscriptFoldSlideView?
     /// The jump flash's tint (#1085, `TranscriptTable+Highlight`'s twin): the collection view's own, over the row.
     private(set) var highlightView: UIView?
     private var widthPassScheduled = false
@@ -193,6 +198,15 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         switchWatch = SessionSwitchWatch(probe: switchProbe)
         super.init()
         core.viewport = self
+        core.onTurnFoldToggle = { [weak self] in self?.refold() }
+    }
+
+    /// The last update's input: a turn fold opened or closed updates again with it (#1508).
+    private var lastInput: Input?
+
+    private func refold() {
+        // The newest input: one a focused pending card deferred, else the last applied.
+        if let input = deferredInput ?? lastInput { update(input) }
     }
 
     // MARK: Setup
@@ -261,13 +275,15 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
     }
 
     private func applyUpdate(_ input: Input) {
+        lastInput = input
         core.counters.updates += 1
         // Another agent (ADR 0016): everything below runs as a new host's first update.
         let retargets = core.hasUpdated && input.transcriptLayouts?.agent != core.layoutSource?.agent
         if retargets { retarget() }
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let begun = core.begin(TranscriptHostCore.Update(
-            rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
+            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns),
+            isTurnActive: input.isTurnActive, followRequest: input.followRequest,
             jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
             reveal: input.reveal))
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
@@ -292,7 +308,9 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         core.providerInfo = providerInfo
         core.diffRoot = diffOpener?.root
         pendingHost = input.pendingQuestionHost  // before the rows: a cell made for them shows it
-        let diff = core.applyRows(input.rows, leading: leading, replacing: retargets, resuming: begun.resumed)
+        // Folded again: a resumed agent's open folds are restored in `begin`.
+        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns)
+        let diff = core.applyRows(rows, leading: leading, replacing: retargets, resuming: begun.resumed)
         updatePendingCards()
         core.rowsApplied()
         if contextChanged, !diff.isFullReplace { refreshCells(nil, turning: false) }
@@ -673,6 +691,47 @@ extension TranscriptCollectionCoordinator: TranscriptViewport {
         }
     }
 
+    func beginFoldSlide(top: Double) {
+        endFoldSlide()
+        guard let collectionView, collectionView.window != nil else { return }
+        let strip = foldStrip(top: top, in: collectionView)
+        guard strip.height >= 1 else { return }
+        foldPicture = collectionView.resizableSnapshotView(from: strip, afterScreenUpdates: false, withCapInsets: .zero)
+    }
+
+    func runFoldSlide(top: Double, growth: Double, duration: Double) {
+        guard let before = foldPicture, let collectionView else { return }
+        foldPicture = nil
+        let strip = foldStrip(top: top, in: collectionView)
+        guard duration > 0, let slide = TranscriptFoldSlide(top: Double(strip.minY), viewBottom: Double(strip.maxY),
+                                                            width: Double(strip.width), growth: growth),
+              let after = collectionView.resizableSnapshotView(from: strip, afterScreenUpdates: true, withCapInsets: .zero)
+        else { return }
+        let covered = collectionView.visibleCells.filter { $0.frame.minY >= strip.minY - 0.5 }.map(\.contentView)
+        let view = TranscriptFoldSlideView(slide, open: slide.opens ? after : before, closed: slide.opens ? before : after,
+                                           covering: covered)
+        collectionView.addSubview(view)
+        foldSlide = view
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            view.end()
+        } completion: { [weak self, weak view] _ in
+            if let self, let view, self.foldSlide === view { self.endFoldSlide() }
+        }
+    }
+
+    func endFoldSlide() {
+        foldPicture = nil
+        foldSlide?.uncover()
+        foldSlide = nil
+    }
+
+    /// What is in view under `top`.
+    private func foldStrip(top: Double, in collectionView: UICollectionView) -> CGRect {
+        let visible = collectionView.bounds
+        let top = max(CGFloat(top), visible.minY)
+        return CGRect(x: 0, y: top, width: visible.width, height: max(visible.maxY - top, 0))
+    }
+
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
         guard let collectionView else { return }
         geometry.topInset = core.topInset
@@ -808,6 +867,50 @@ private struct UncheckedWork: @unchecked Sendable {
     let work: @MainActor () -> Void
     init(_ work: @escaping @MainActor () -> Void) { self.work = work }
 }
+
+/// A turn fold's change playing over its rows (`TranscriptFoldSlide`); touches go through it.
+final class TranscriptFoldSlideView: UIView {
+    let slide: TranscriptFoldSlide
+    /// The open turn's picture, uncovered from the top; the closed one's, moving with that edge.
+    private let uncovered = UIView(), closed: UIView
+    private let covered: [UIView]
+
+    init(_ slide: TranscriptFoldSlide, open: UIView, closed: UIView, covering covered: [UIView]) {
+        self.slide = slide
+        self.closed = closed
+        self.covered = covered
+        super.init(frame: slide.strip)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        clipsToBounds = true
+        layer.zPosition = 1  // above the cells, which the collection view adds later
+        uncovered.clipsToBounds = true
+        uncovered.autoresizesSubviews = false
+        uncovered.frame = slide.uncovered(ended: false)
+        open.frame = CGRect(origin: .zero, size: slide.strip.size)
+        closed.frame = slide.moved(ended: false)
+        uncovered.addSubview(open)
+        addSubview(uncovered)
+        addSubview(closed)
+        for view in covered { view.alpha = 0 }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// To the end, in the current animation block.
+    func end() {
+        uncovered.frame = slide.uncovered(ended: true)
+        closed.frame = slide.moved(ended: true)
+    }
+
+    /// Gone, the rows showing again.
+    func uncover() {
+        for view in covered { view.alpha = 1 }
+        removeFromSuperview()
+    }
+}
+
 /// A picture of a removed row fading out over the content (#186); touches go through it.
 final class TranscriptFadeGhost: UIView {
     override init(frame: CGRect) {

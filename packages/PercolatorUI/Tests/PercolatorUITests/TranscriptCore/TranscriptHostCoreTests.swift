@@ -59,6 +59,11 @@ import Testing
             faded.append(fading)
             noteAll()
         }
+        /// What a turn fold's change asked to play (#1508).
+        var foldSlides: [(top: Double, growth: Double, duration: Double)] = []
+        func beginFoldSlide(top: Double) {}
+        func runFoldSlide(top: Double, growth: Double, duration: Double) { foldSlides.append((top, growth, duration)) }
+        func endFoldSlide() {}
         func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
             heightNotes.append(items)
             events.append("heights")

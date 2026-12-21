@@ -127,6 +127,7 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
     func testATapTogglesAToolLine() async throws {
         let app = try await openAgent(.long)
         XCTAssertTrue(transcriptText(app, containing: Self.longTurnEnd).waitForExistence(timeout: 30), app.debugDescription)
+        transcript(app).openTurnFolds()
         let tool = transcript(app).descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "tool-line-")).firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), app.debugDescription)
@@ -142,6 +143,7 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
     func testAToolGroupExpandsInlineToItsCallsAndACallToItsBody() async throws {
         let app = try await openAgent(.toolRun)
         XCTAssertTrue(transcriptText(app, containing: "Ran the checks").waitForExistence(timeout: 30), app.debugDescription)
+        transcript(app).openTurnFolds()
         func any(_ id: String) -> XCUIElement { transcript(app).descendants(matching: .any)[id].firstMatch }
         let group = any("tool-group-toolu_g1")
         XCTAssertTrue(group.waitForExistence(timeout: 10), "five calls in a row are no group: \(app.debugDescription)")

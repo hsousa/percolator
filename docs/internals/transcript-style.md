@@ -54,6 +54,9 @@ A one-line row: tool line, activity mark, task row, compact notice.
 - Built by `LineGeometry` (drawn: `mark`, `glyphRect`, `textX`, `textTop`) and its SwiftUI twin `LineStack` + `RowIcon` /
   `LineGlyph`. Lines: tool, tool group (its live entry and job lines hang at `textX`), subagent header, activity (the
   bubbles are the glyph square), thinking (its bar under the slot's middle), notice, exit, turn footer mark.
+- Turn fold (#1508): a line. States: finished (`clock` mark, "Worked for …"), running (`clock`, "Working" + the turn's time ticking after it, `ElapsedSlot` from the prompt's send),
+  with failures (trailing "N failed" + triangle in `statusError`), open and closed (its chevron). Words secondary;
+  trailing steps, `+N −M`, failures; hover = started/finished time and cost; gap = `TranscriptGap.message` to whatever is next to it. Opening/closing plays `TranscriptFoldSlide`. Keys `line.turnFold`, `.live`, `.failed`.
 
 ### Card
 
@@ -136,7 +139,7 @@ state (`line.tool.failed`, `card.todos.live`, `request.spawn`, `content.diff`, �
 - Fixtures: each `TranscriptGallerySamples` sample (Protocol; the same events the demo home's "transcript gallery"
   project shows, Core `DemoTranscriptSeed`) folded and built as the agent surface builds rows (grouped, live row, task
   card, pending cards). What isn't an agent event (a prompt being sent, a paused queue, decision marks, slot jobs, spawn
-  plans, held messages) is added on top as `client: …`/`waiting: …` entries.
+  plans, held messages, turn folds) is added on top as `client: …`/`waiting: …` entries.
 - `keys(of:)` reads each key from the row's state; it is an exhaustive switch, so a new `TranscriptRow` case doesn't
   compile until it has keys. Expanded/collapsed and folded/unfolded are no keys: every layout holds both states.
 - `TranscriptGalleryTests`: the fixtures draw exactly `coverage`; every row case appears. `TranscriptGalleryRenderTests`

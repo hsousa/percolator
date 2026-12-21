@@ -115,6 +115,7 @@ final class TranscriptFileLinksUITests: PercolatorUITestCase {
         expectPreview(named: "shot.png", "Open in Sidebar didn't open the picture's preview")
 
         // A tool result's picture opens the viewer as well; Escape closes it.
+        openTurnFolds(in: transcript)
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_read").firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10))
         tool.click()

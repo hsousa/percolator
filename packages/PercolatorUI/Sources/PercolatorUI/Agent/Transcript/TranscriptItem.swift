@@ -102,6 +102,17 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         case .pendingQuestion(let pending):
             hasher.combine(13)
             hasher.combine(pending.payload)
+        case .turnFold(let fold):
+            hasher.combine(15)
+            hasher.combine(fold.id)
+            // Not whether it is open: its layout is the same, and its chevron turns with the row state.
+            hasher.combine(fold.startedAt)
+            hasher.combine(fold.result)
+            hasher.combine(fold.at)
+            hasher.combine(fold.steps)
+            hasher.combine(fold.changes?.added)
+            hasher.combine(fold.changes?.removed)
+            hasher.combine(fold.failed)
         }
     }
 

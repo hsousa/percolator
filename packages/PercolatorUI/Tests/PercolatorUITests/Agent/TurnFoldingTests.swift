@@ -1,0 +1,367 @@
+import Foundation
+import PercolatorClient
+import PercolatorProtocol
+import Testing
+@testable import PercolatorUI
+
+/// #1508: each turn's work folds under its prompt, its answer and what needs the person kept below.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TurnFoldingTests {
+    static let start = Date(timeIntervalSince1970: 1_793_008_000)
+    static func prompt(_ id: String) -> TranscriptRow {
+        var message = UserMessage(id: id, text: id, parentToolUseID: nil)
+        message.sentAt = start
+        return .prompt(message)
+    }
+    static func reply(_ id: String) -> TranscriptRow { .text(id: id, text: id, isStreaming: false) }
+    static func call(_ id: String, _ name: String = "Bash", command: String? = nil, failed: Bool? = false,
+                     children: [TranscriptRow] = []) -> ToolRow {
+        let input: JSONValue = command.map { .object(["command": .string($0)]) } ?? .object([:])
+        let result = failed.map { ToolResult(toolUseID: id, content: "out", isError: $0, truncated: false) }
+        return ToolRow(id: id, name: name, input: input, result: result, children: children)
+    }
+    static func tool(_ id: String, _ name: String = "Bash", command: String? = nil, failed: Bool? = false) -> TranscriptRow {
+        .tool(call(id, name, command: command, failed: failed))
+    }
+    static let ok = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 252_000, costUSD: 0.03)
+    static let failed = TurnResult(isError: true, subtype: "error_max_turns", text: "Too many turns", durationMs: 5_000, costUSD: nil)
+    static let at = Date(timeIntervalSince1970: 1_793_008_252)
+    static func footer(_ result: TurnResult = ok) -> TranscriptRow { .turn(id: "t", result, at: at) }
+
+    static func fold(_ rows: [TranscriptRow], open: Set<String> = [], active: Bool = false) -> [TranscriptRow] {
+        TurnFolding.rows(rows, isExpanded: { open.contains($0) }, isTurnActive: active)
+    }
+
+    static func folds(_ rows: [TranscriptRow]) -> [TurnFold] {
+        rows.compactMap { if case .turnFold(let fold) = $0 { fold } else { nil } }
+    }
+
+    @Test func aFinishedTurnFoldsItsWorkAndKeepsItsAnswer() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.tool("b"), Self.reply("r2"), Self.footer()]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "r2"])
+        let fold = try #require(Self.folds(out).first)
+        #expect(fold.steps == 2)
+        #expect(fold.result == Self.ok)
+        #expect(fold.at == Self.at)
+        #expect(fold.startedAt == Self.start)
+        #expect(!fold.isLive && !fold.isExpanded)
+        #expect(fold.failed == 0)
+    }
+
+    @Test func anOpenedTurnShowsItsRowsInOrderWithoutTheQuietFooter() {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.tool("b"), Self.reply("r2"), Self.footer()]
+        let out = Self.fold(rows, open: ["turn-fold-u"])
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "a", "r1", "b", "r2"])
+        #expect(Self.folds(out).first?.isExpanded == true)
+    }
+
+    @Test func aTurnHidingNothingHasNoFoldAndNoQuietFooter() {
+        #expect(Self.fold([Self.prompt("u"), Self.reply("r"), Self.footer()]).map(\.id) == ["u", "r"])
+    }
+
+    /// A failed or interrupted turn still ends on its footer, open or closed; the fold carries its result too.
+    @Test func aFooterThatReportsSomethingStays() {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r"), Self.footer(Self.failed)]
+        #expect(Self.fold(rows).map(\.id) == ["u", "turn-fold-u", "r", "t"])
+        #expect(Self.fold(rows, open: ["turn-fold-u"]).map(\.id) == ["u", "turn-fold-u", "a", "r", "t"])
+        let limit = TurnResult(isError: true, subtype: "error", text: "limit", durationMs: 1, costUSD: nil, hitLimit: true)
+        #expect(Self.fold([Self.prompt("u"), Self.tool("a"), Self.footer(limit)]).map(\.id) == ["u", "turn-fold-u", "t"])
+    }
+
+    /// A subagent's card, an answered question, an exit and a provider's notice show with the fold closed; the steps
+    /// count the subagent's own calls.
+    @Test func aClosedFoldKeepsWhatTheTurnAskedAndWhatHappened() throws {
+        let subagent = TranscriptRow.tool(Self.call("s", "Task", children: [Self.tool("s1"), Self.tool("s2")]))
+        let question = Self.tool("q", "AskUserQuestion")
+        let notice = TranscriptRow.agentNotice(id: "n", AgentNotice(level: .warning, text: "slow"))
+        let exit = TranscriptRow.exit(id: "x", ProcessExit(status: 1, signaled: false, message: nil))
+        let rows = [Self.prompt("u"), Self.tool("a"), subagent, question, notice, Self.tool("b"), exit]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "s", "q", "n", "x"])
+        #expect(try #require(Self.folds(out).first).steps == 6)
+    }
+
+    /// The last turn is live while one runs: its own key, no result; the live slot and the tail stay below it.
+    @Test func aRunningTurnFoldsUnderItsOwnKey() throws {
+        let live = TranscriptRow.toolGroup(ToolGroup(members: [.tool(Self.call("c", failed: nil))], live: .init(startedAt: nil)))
+        let activity = TranscriptRow.activity(TurnActivity(status: .working, startedAt: nil))
+        let queued = TranscriptRow.queued(QueuedPrompt(id: "q", text: "q", queuedAt: .distantPast), paused: false)
+        let rows = [Self.prompt("u0"), Self.tool("a"), Self.reply("r0"), Self.footer(),
+                    Self.prompt("u1"), Self.tool("b"), Self.reply("r1"), live, activity, queued]
+        let out = Self.fold(rows, active: true)
+        #expect(out.map(\.id) == ["u0", "turn-fold-u0", "r0", "u1", "turn-fold-u1#live", "r1", "c", TurnActivity.rowID, "queued-q"])
+        let fold = try #require(Self.folds(out).last)
+        #expect(fold.isLive && fold.result == nil)
+        // The same rows once the turn ended: the finished key, so a fold opened while it ran is closed.
+        #expect(Self.fold(rows, open: ["turn-fold-u1#live"], active: false).map(\.id).contains("turn-fold-u1"))
+        #expect(Self.fold(rows, open: ["turn-fold-u1#live"], active: true).map(\.id).contains("a") == false)
+        #expect(Self.fold(rows, open: ["turn-fold-u1#live"], active: true).map(\.id).contains("b"))
+    }
+
+    /// A turn whose footer came is over though the next prompt is still on its way (sending, queued).
+    @Test func anEndedTurnIsNeverLive() throws {
+        let sending = TranscriptRow.sending(UserMessage(id: "s", text: "next", parentToolUseID: nil))
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r"), Self.footer(), sending]
+        let fold = try #require(Self.folds(Self.fold(rows, open: ["turn-fold-u"], active: true)).first)
+        #expect(!fold.isLive && fold.isExpanded && fold.result == Self.ok)
+    }
+
+    /// Earlier replies alone are no work to fold: the turn shows as it is.
+    @Test func aTurnOfRepliesHasNoFold() {
+        let rows = [Self.prompt("u"), Self.reply("r1"), Self.reply("r2"), Self.footer()]
+        #expect(Self.fold(rows).map(\.id) == ["u", "r1", "r2"])
+    }
+
+    /// A page starting mid-turn keeps its rows, but a quiet footer (nothing to merge it into).
+    @Test func aQuietFooterBeforeTheFirstPromptGoes() {
+        let rows = [Self.tool("a"), Self.reply("r"), Self.footer(), Self.prompt("u"), Self.reply("r2")]
+        #expect(Self.fold(rows).map(\.id) == ["a", "r", "u", "r2"])
+        #expect(Self.fold([Self.reply("r"), Self.footer(Self.failed)]).map(\.id) == ["r", "t"])
+    }
+
+    @Test func rowsBeforeTheFirstPromptStay() {
+        let rows = [Self.tool("a"), Self.reply("r"), Self.prompt("u"), Self.tool("b"), Self.reply("r2")]
+        #expect(Self.fold(rows).map(\.id) == ["a", "r", "u", "turn-fold-u", "r2"])
+        #expect(Self.fold([Self.tool("a"), Self.reply("r")]).map(\.id) == ["a", "r"])
+    }
+
+    /// A failure counts while no later call of its kind (a command: its program) succeeded.
+    @Test func onlyFailuresNothingRecoveredCount() {
+        typealias F = TurnFolding
+        let fixedTest = [Self.call("1", command: "swift test --x", failed: true), Self.call("2", command: "swift build", failed: false)]
+        #expect(F.unrecovered(fixedTest) == 0)
+        let otherProgram = [Self.call("1", command: "git push", failed: true), Self.call("2", command: "ls", failed: false)]
+        #expect(F.unrecovered(otherProgram) == 1)
+        let edits = [Self.call("1", "Edit", failed: true), Self.call("2", "Edit", failed: false)]
+        #expect(F.unrecovered(edits) == 0)
+        let failsLast = [Self.call("1", "Edit", failed: false), Self.call("2", "Edit", failed: true)]
+        #expect(F.unrecovered(failsLast) == 1)
+        let stillRunning = [Self.call("1", "Edit", failed: true), Self.call("2", "Edit", failed: nil)]
+        #expect(F.unrecovered(stillRunning) == 1)
+        // The program past `cd <dir> &&` and environment assignments; Codex's `cmd` too.
+        let cdFirst = [Self.call("1", command: "cd pkg && swift test", failed: true), Self.call("2", command: "cd pkg && ls", failed: false)]
+        #expect(F.unrecovered(cdFirst) == 1)
+        #expect(F.kind(of: Self.call("1", command: "A=1 B=2 swift test")) == "Bash swift")
+        let codex = ToolRow(id: "c", name: "exec_command", input: .object(["cmd": .string("git push")]), result: nil, children: [])
+        #expect(F.kind(of: codex) == "exec_command git")
+    }
+
+    @Test func theFoldSaysHowLongWhenAndWhatItCost() {
+        let en = Locale(identifier: "en_GB"), utc = TimeZone(identifier: "UTC")!
+        func fold(live: Bool, result: TurnResult?) -> TurnFold {
+            TurnFold(promptID: "u", isLive: live, isExpanded: false, startedAt: Self.start, result: result, at: Self.at, steps: 1,
+                     changes: nil, failed: 0)
+        }
+        #expect(TurnFoldText.title(fold(live: false, result: Self.ok)) == "Worked for 4m 12s")
+        #expect(TurnFoldText.title(fold(live: false, result: nil)) == "Worked")
+        #expect(TurnFoldText.title(fold(live: true, result: nil)) == "Working")
+        #expect(TurnFoldText.steps(fold(live: true, result: nil)) == "1 step")
+        #expect(TurnFoldText.tooltip(fold(live: false, result: Self.ok), showsCost: true, now: Self.at, locale: en, timeZone: utc)
+            == "Finished 09:50 · $0.03")
+        #expect(TurnFoldText.tooltip(fold(live: false, result: Self.ok), showsCost: false, now: Self.at, locale: en, timeZone: utc)
+            == "Finished 09:50")
+        #expect(TurnFoldText.tooltip(fold(live: true, result: nil), showsCost: true, now: Self.at, locale: en, timeZone: utc)
+            == "Started 09:46")
+    }
+
+    @Test func foldKeysNameTheirPrompt() {
+        #expect(TurnFold.promptID(ofKey: "turn-fold-u1#live") == "u1")
+        #expect(TurnFold.promptID(ofKey: "turn-fold-u1") == "u1")
+        #expect(TurnFold.promptID(ofKey: "group-u1") == nil)
+    }
+}
+
+/// #1508: the incremental fold equals the reference pass, and its change hint stays true.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TurnFoldInsertionTests {
+    typealias T = IncrementalTranscriptTests
+    typealias Driver = T.Driver
+
+    /// Scripted session with folds opened and closed on the way: the output equals the reference and the table's
+    /// patch from its hint makes the same list as comparing every item.
+    @Test func theOutputFollowsTheReferenceAndItsHintHolds() {
+        var driver = Driver()
+        let transcript = IncrementalTranscript(showingActivity: true, groupingToolCalls: true)
+        let insertion = TurnFoldInsertion()
+        var open: Set<String> = []
+        var previous: TranscriptRows?
+        var patched = 0
+        func step(_ events: AgentEvent..., running: Bool = true, sourceLocation: SourceLocation = #_sourceLocation) {
+            driver.activity = AgentActivity(isTurnActive: running)
+            for event in events { driver.apply(event) }
+            driver.publish()
+            let rows = insertion.rows(driver.build(transcript), isExpanded: { open.contains($0) }, isTurnActive: running)
+            let reference = TurnFolding.rows(driver.reference(showingActivity: true, groupingToolCalls: true),
+                                             isExpanded: { open.contains($0) }, isTurnActive: running)
+            #expect(Array(rows) == reference, sourceLocation: sourceLocation)
+            if let previous, let changes = rows.changes, changes.previous == previous.generation {
+                for index in 0 ..< min(changes.stablePrefix, rows.count, previous.count) {
+                    #expect(rows[index].id == previous[index].id, sourceLocation: sourceLocation)
+                    if rows[index] != previous[index] {
+                        #expect(changes.changed.contains(index), "row \(index) changed unflagged", sourceLocation: sourceLocation)
+                    }
+                }
+                if changes.stablePrefix > 0 { patched += 1 }
+            }
+            previous = rows
+        }
+        step(T.user("u0"))
+        step(T.start("m0"), T.block("m0", 0, T.tool("c0")))
+        step(T.result("c0"), T.start("m1"), T.block("m1", 0, .text("")), T.delta("m1", 0, "looking"))
+        step(T.start("m2"), T.block("m2", 0, T.tool("c1")))
+        step(T.result("c1", error: true), T.start("m3"), T.block("m3", 0, .text("")), T.delta("m3", 0, "done"))
+        open.insert("turn-fold-u0#live")
+        step(T.delta("m3", 0, " now"))
+        step(T.turn(), running: false)
+        open.insert("turn-fold-u0")
+        step(running: false)
+        step(T.user("u1"))
+        step(T.start("m4"), T.block("m4", 0, T.tool("c2")))
+        open.remove("turn-fold-u0")
+        step(T.result("c2"), T.start("m5"), T.block("m5", 0, .text("")), T.delta("m5", 0, "ok"))
+        step(T.turn(error: true), running: false)
+        step(T.user("u2"))
+        step(T.start("m6"), T.block("m6", 0, .text("")), T.delta("m6", 0, "chat"))
+        step(T.turn(), running: false)
+        step(.conversationCleared, running: false)
+        // The second and third turns patch (the first starts at row 0: folding it again keeps no prefix).
+        #expect(patched >= 5)
+    }
+
+    /// The same base and folds again is the same output (the table compares nothing); a fold toggled is a new one whose
+    /// hint keeps the turns above it.
+    @Test func theSameInputIsTheSameOutputAndAToggleKeepsTheTurnsAbove() {
+        typealias F = TurnFoldingTests
+        let rows = [F.prompt("u0"), F.tool("a"), F.reply("r0"), F.prompt("u1"), F.tool("b"), F.reply("r1")]
+        let base = TodoCardInsertionTests.base(rows, generation: 9_300_001, changes: nil)
+        let insertion = TurnFoldInsertion()
+        var open: Set<String> = []
+        let first = insertion.rows(base, isExpanded: { open.contains($0) }, isTurnActive: false)
+        let again = insertion.rows(base, isExpanded: { open.contains($0) }, isTurnActive: false)
+        #expect(again.generation == first.generation)
+        open.insert("turn-fold-u1")
+        let opened = insertion.rows(base, isExpanded: { open.contains($0) }, isTurnActive: false)
+        #expect(Array(opened) == F.fold(rows, open: open))
+        #expect(opened.changes == TranscriptRowChanges(previous: first.generation, stablePrefix: 3, changed: []))
+    }
+}
+
+/// #1508: the fold's line: its words, trailing counts, toggle over the whole line and the hover text.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TurnFoldLayoutTests {
+    typealias L = StatusRowLayoutTests
+
+    static func fold(live: Bool = false, failed: Int = 0, changes: ToolSummary.ChangeCounts? = nil) -> TurnFold {
+        TurnFold(promptID: "u", isLive: live, isExpanded: false, startedAt: TurnFoldingTests.start, result: TurnFoldingTests.ok,
+                 at: TurnFoldingTests.at, steps: 12, changes: changes, failed: failed)
+    }
+
+    /// A running turn's time ticks after "Working" from the prompt's send (the cell draws it); a finished one says it.
+    @Test func aRunningFoldTicksFromThePrompt() throws {
+        func slots(_ fold: TurnFold) throws -> [ElapsedSlot] {
+            try L.layout(.turnFold(fold)).pieces.flatMap(\.layout.decorations).compactMap {
+                if case .elapsed(let slot) = $0 { slot } else { nil }
+            }
+        }
+        let live = try slots(Self.fold(live: true))
+        #expect(live.map(\.start) == [TurnFoldingTests.start])
+        #expect(live.allSatisfy { !$0.rightAligned })
+        #expect(try slots(Self.fold()).isEmpty)
+    }
+
+    @Test func itReadsTheTurnAndTogglesItsKey() throws {
+        let row = try L.layout(.turnFold(Self.fold(failed: 1, changes: .init(added: 40, removed: 3))))
+        #expect(L.texts(row).first == "Worked for 4m 12s")
+        #expect(Set(L.texts(row)).isSuperset(of: ["12 steps", "+40", "−3", "1 failed"]))
+        let toggle = try #require(row.regions.first { $0.kind == .toggle })
+        #expect(toggle.key == "turn-fold-u" && toggle.id == "turn-fold-u")
+        #expect(toggle.text == "Worked for 4m 12s, 12 steps, +40 −3, 1 failed")
+        #expect(row.folds.map(\.key) == ["turn-fold-u"])
+        let tips = row.pieces.flatMap(\.layout.decorations).compactMap { if case .toolTip(_, let text) = $0 { text } else { nil } }
+        #expect(tips.count == 1 && tips[0].hasPrefix("Finished "))
+    }
+
+    /// The diff tells a fold that changed (opened, more steps, a failure) from one that didn't.
+    @Test func itsContentVersionFollowsWhatItDraws() {
+        func version(_ fold: TurnFold) -> Int { TranscriptItem.row(.turnFold(fold)).contentVersion }
+        let fold = Self.fold(failed: 1, changes: .init(added: 1, removed: 2))
+        #expect(version(fold) == version(Self.fold(failed: 1, changes: .init(added: 1, removed: 2))))
+        #expect(version(fold) != version(Self.fold(failed: 2, changes: .init(added: 1, removed: 2))))
+        #expect(version(fold) != version(Self.fold(live: true, failed: 1, changes: .init(added: 1, removed: 2))))
+    }
+
+    @Test func aRunningTurnSaysItWorks() throws {
+        let row = try L.layout(.turnFold(Self.fold(live: true)))
+        #expect(L.texts(row).first == "Working")
+        #expect(row.id == "turn-fold-u#live")
+        #expect(!L.texts(row).contains { $0.contains("failed") })
+    }
+}
+
+/// #1508: opening or closing a turn fold makes the host update again (rows come and go), not re-measure a row.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct TurnFoldHostTests {
+    @Test func aFoldToggleRefoldsAndOtherTogglesDoNot() {
+        let core = TranscriptHostCore()
+        var refolds = 0
+        core.onTurnFoldToggle = { refolds += 1 }
+        core.rowState.toggle("turn-fold-u", default: false)
+        core.rowState.toggle("turn-fold-u#live", default: false)
+        core.rowState.toggle("group-a", default: false)
+        #expect(refolds == 2)
+        typealias F = TurnFoldingTests
+        let rows = TranscriptRows([F.prompt("u"), F.tool("a"), F.reply("r")])
+        #expect(core.foldTurns(rows, isTurnActive: false).map(\.id) == ["u", "turn-fold-u", "a", "r"])
+        // No fold hides a row before the first prompt, nor one of a turn the shown rows have no fold for.
+        _ = core.foldTurns(TranscriptRows([F.tool("x"), F.prompt("u"), F.tool("a"), F.reply("r")]), isTurnActive: false)
+        #expect(core.foldHiding("x") == nil && core.foldHiding("gone") == nil)
+        #expect(core.foldHiding("a") == nil, "no rows applied: no fold shown")
+        core.close()
+    }
+
+    /// Opening or closing a fold plays its change from under its line by what the document grew or shrank; nothing under
+    /// Reduce Motion, nor for an update that isn't a toggle.
+    @Test func aFoldTogglePlaysItsChange() throws {
+        typealias H = TranscriptHostCoreTests
+        typealias F = TurnFoldingTests
+        let (core, viewport) = H.pinnedAtBottom()
+        var rows = TranscriptRows([F.prompt("u"), F.tool("a"), F.reply("r")])
+        let refold = { _ = H.update(core, Array(core.foldTurns(rows, isTurnActive: false))) }
+        core.onTurnFoldToggle = { refold() }
+        refold()
+        viewport.drain()
+        #expect(viewport.foldSlides.isEmpty)
+        let top = viewport.top(ofItem: try #require(core.indexByID["r"]))
+        core.rowState.toggle("turn-fold-u", default: false)
+        #expect(core.rows.map(\.id) == ["u", "turn-fold-u", "a", "r"], "opened: the call shows")
+        let grown = viewport.top(ofItem: try #require(core.indexByID["r"])) - top
+        let slide = try #require(viewport.foldSlides.last)
+        #expect(grown > 0 && slide.growth == grown && slide.top == top)
+        #expect(slide.duration == Motion.toggleDuration(reduceMotion: false))
+        core.rowState.toggle("turn-fold-u", default: false)
+        #expect(viewport.foldSlides.last?.growth == -grown)
+        rows.append(H.text("s"))
+        refold()
+        core.reduceMotionOverride = true
+        core.rowState.toggle("turn-fold-u", default: false)
+        #expect(viewport.foldSlides.count == 2)
+        core.close()
+    }
+}
+
+/// #1508: what a fold's change plays: never past the view's bottom, closing the reverse of opening.
+@Suite(.timeLimit(.minutes(1))) struct TranscriptFoldSlideTests {
+    @Test func theEdgeStopsAtTheViewsBottom() throws {
+        let short = try #require(TranscriptFoldSlide(top: 100, viewBottom: 500, width: 300, growth: 60))
+        #expect(short.strip == CGRect(x: 0, y: 100, width: 300, height: 400))
+        #expect(short.uncovered(ended: false).height == 0 && short.uncovered(ended: true).height == 60)
+        #expect(short.moved(ended: false).minY == 0 && short.moved(ended: true).minY == 60)
+        let tall = try #require(TranscriptFoldSlide(top: 100, viewBottom: 500, width: 300, growth: 9000))
+        #expect(tall.moved(ended: true).minY == 400)
+        let closing = try #require(TranscriptFoldSlide(top: 100, viewBottom: 500, width: 300, growth: -60))
+        #expect(closing.uncovered(ended: false) == short.uncovered(ended: true))
+        #expect(closing.moved(ended: true) == short.moved(ended: false))
+    }
+
+    @Test func nothingInViewPlaysNothing() {
+        #expect(TranscriptFoldSlide(top: 500, viewBottom: 500, width: 300, growth: 60) == nil)
+        #expect(TranscriptFoldSlide(top: 100, viewBottom: 500, width: 300, growth: 0) == nil)
+    }
+}

@@ -16,20 +16,6 @@ import Testing
         TurnFooterText.text(for: result, showsCost: showsCost, at: at, now: now, locale: en, timeZone: utc)
     }
 
-    @Test func aSuccessfulTurnShowsAFooterOnlyFromThirtySeconds() {
-        #expect(!TurnFooterText.isShown(Self.ok(29.9)))
-        #expect(TurnFooterText.isShown(Self.ok(30)))
-        #expect(!TurnFooterText.isShown(TurnResult(isError: false, subtype: "success", text: nil, durationMs: nil, costUSD: 1)))
-    }
-
-    @Test func failuresInterruptsAndPastLimitsAlwaysShow() {
-        let failed = TurnResult(isError: true, subtype: "error_max_turns", text: "Too many", durationMs: 100, costUSD: nil)
-        #expect(TurnFooterText.isShown(failed))
-        let interrupted = TurnResult(isError: true, subtype: "interrupted", text: nil, durationMs: 100, costUSD: nil)
-        #expect(TurnFooterText.isShown(interrupted))
-        #expect(TurnFooterText.isShown(Self.limited("x", durationMs: 1)))
-    }
-
     @Test func workedForFormatsMinutesAndHours() {
         #expect(Self.text(Self.ok(30), at: nil) == "Worked for 30s")
         #expect(Self.text(Self.ok(252), at: nil) == "Worked for 4m 12s")
@@ -225,7 +211,8 @@ import Testing
         #expect(Self.footers(AgentActivity(isTurnActive: true, limit: limit)) == ["Overloaded", "usage limit reached"])
     }
 
-    @Test func aShortSuccessfulTurnGetsNoFooterRowAndALongOneCarriesItsReplyTime() {
+    /// #1508: every turn ends in a footer row (the turn fold merges a quiet one in), carrying its last reply's time.
+    @Test func everyTurnGetsAFooterRowCarryingItsReplyTime() {
         let reply = AssistantMessage(id: "a1", parentToolUseID: nil, blocks: [.text("hi")], sentAt: Self.at)
         func turns(_ seconds: Double) -> [TranscriptRow] {
             let items: [ConversationItem] = [.user(UserMessage(id: "u1", text: "one", parentToolUseID: nil)), .assistant(reply),
@@ -234,8 +221,7 @@ import Testing
                 if case .turn = $0 { true } else { false }
             }
         }
-        #expect(turns(29.9).isEmpty)
-        guard case let .turn(_, _, at)? = turns(30).first else { Issue.record("no footer row"); return }
+        guard case let .turn(_, _, at)? = turns(2).first else { Issue.record("no footer row"); return }
         #expect(at == Self.at)
     }
 }

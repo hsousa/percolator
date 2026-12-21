@@ -3,18 +3,6 @@ import PercolatorProtocol
 import SwiftUI
 
 enum TurnFooterText {
-    /// A successful turn shows a footer only when it ran at least this long, seconds.
-    static let minimumSuccessSeconds = 30.0
-
-    /// Whether a turn gets a footer row: failures, interrupts and past limits always; a success only when it ran
-    /// `minimumSuccessSeconds` or more (no duration: not known to be long, so no row). A turn the limit banner speaks
-    /// for gets none (`TranscriptBuilder`).
-    static func isShown(_ result: TurnResult) -> Bool {
-        if result.hitLimit == true || result.isError { return true }
-        guard let ms = result.durationMs else { return false }
-        return Double(ms) / 1000 >= minimumSuccessSeconds
-    }
-
     /// Failed turns read in the error tone; a turn that hit a usage limit (#1079) was a wait, not a failure.
     static func isErrorTone(_ result: TurnResult) -> Bool {
         result.isError && result.hitLimit != true
@@ -68,7 +56,7 @@ enum TurnFooterText {
         return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
     }
 
-    private static func clock(_ at: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
+    static func clock(_ at: Date, now: Date, locale: Locale, timeZone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         var style: Date.FormatStyle = .dateTime.locale(locale)

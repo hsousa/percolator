@@ -41,6 +41,12 @@ import Foundation
     /// the removed items (old indices, within `diff.removed`) that fade out over `Motion.toggleDuration`; the rest of
     /// the change is instant.
     func apply(_ diff: TranscriptItemDiff, mode: TranscriptCommitMode, fading: IndexSet)
+    /// A turn fold is about to open or close (#1508): keeps a picture of what is in view under `top`. Ends one under way.
+    func beginFoldSlide(top: Double)
+    /// The rows changed and are in their places: plays the change from that picture (`TranscriptFoldSlide`).
+    func runFoldSlide(top: Double, growth: Double, duration: Double)
+    /// The rows themselves show again at once.
+    func endFoldSlide()
     /// `items` (and the view's top inset, `includingTop`) changed height; over `duration` (0: at once), `completion`
     /// when the animation ends. The view's geometry is the new one at once.
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?)

@@ -59,7 +59,8 @@ public enum TranscriptBuilder {
     }
 
     /// `last`, the conversation's last row, as the turn's live slot (#1316): a run of calls, a lone one, or a thought
-    /// still streaming, while the agent works and doesn't compact; nil when it isn't one. It keeps its id.
+    /// still streaming, while the agent works and doesn't compact; nil when it isn't one. It keeps its id. Its clock is
+    /// the running call's own (#1508), none while no call runs.
     static func liveRow(_ last: TranscriptRow?, of conversation: Conversation, activity: AgentActivity) -> TranscriptRow? {
         guard TurnActivityRules.shows(activity: activity, conversation: conversation), conversation.compaction?.active != true,
               let last
@@ -70,8 +71,7 @@ public enum TranscriptBuilder {
         case .tool(let tool) where joinsRun(last): members = [.tool(tool)]
         case .thinking(let id, let text, true):
             // Streaming is the turn's newest block: no "Thinking…" line over the activity row.
-            return .toolGroup(ToolGroup(members: [.thought(id: id, text: text, isStreaming: true)],
-                                        live: .init(startedAt: activity.turnStartedAt)))
+            return .toolGroup(ToolGroup(members: [.thought(id: id, text: text, isStreaming: true)], live: .init(startedAt: nil)))
         default: return nil
         }
         // A call an earlier turn left without a result is no part of this one, nor is a run an ended turn closed
@@ -79,7 +79,8 @@ public enum TranscriptBuilder {
         guard members.contains(where: { $0.tool.map { !$0.isAbandoned } ?? false }),
               !turnEnded(after: members, in: conversation.items)
         else { return nil }
-        return .toolGroup(ToolGroup(members: members, live: .init(startedAt: activity.turnStartedAt)))
+        let running = ToolGroup(members: members).runningTool
+        return .toolGroup(ToolGroup(members: members, live: .init(startedAt: running?.startedAt)))
     }
 
     /// The rows after the conversation's own (`body`): the live activity row when `showingActivity` (#579) and `body`
@@ -208,23 +209,23 @@ public enum TranscriptBuilder {
     }
 
     /// `rows` with each run of consecutive `joinsRun` rows holding 2+ steps, one a call, made one `.toolGroup` (#580,
-    /// #1291); every other row, a lone call and a run of thoughts alone as they were. A run ends at any other row (text,
-    /// a notice, a prompt, a turn's end, an exit, an answered question): rows with no row (an empty thought, #578) never
-    /// split one. A run's last step, when a thought followed by a reply (`.text`), keeps its own row after the run
-    /// (#1293: the conclusion stays visible beside a collapsed group).
+    /// #1291); a lone call as it was. A run ends at any other row (text, a notice, a prompt, a turn's end, an exit, an
+    /// answered question): rows with no row (an empty thought, #578) never split one. Thoughts have no row of their own
+    /// (#1508): with a call they are the group's steps; a run of thoughts alone has none, except a thought still
+    /// streaming (the live slot says it).
     static func grouping(_ rows: [TranscriptRow]) -> [TranscriptRow] {
         var out: [TranscriptRow] = []
         out.reserveCapacity(rows.count)
         var run: [ToolGroup.Member] = []
-        func endRun(beforeReply: Bool = false) {
-            var conclusion: TranscriptRow?
-            if beforeReply, case .thought? = run.last { conclusion = run.removeLast().row }
+        func endRun() {
             if run.count > 1, run.contains(where: { $0.tool != nil }) {
                 out.append(.toolGroup(ToolGroup(members: run)))
             } else {
-                out += run.map(\.row)
+                for member in run {
+                    if case .thought(_, _, false) = member { continue }
+                    out.append(member.row)
+                }
             }
-            if let conclusion { out.append(conclusion) }
             run = []
         }
         for row in rows {
@@ -232,7 +233,7 @@ public enum TranscriptBuilder {
             case .tool(let tool) where joinsRun(row): run.append(.tool(tool))
             case .thinking(let id, let text, let isStreaming): run.append(.thought(id: id, text: text, isStreaming: isStreaming))
             default:
-                if case .text = row { endRun(beforeReply: true) } else { endRun() }
+                endRun()
                 out.append(row)
             }
         }
@@ -403,7 +404,7 @@ public enum TranscriptBuilder {
                         rows.append(.tool(ToolRow(
                             id: use.id, name: use.name, input: use.input, result: result, children: nested,
                             activity: result == nil ? context.activity[use.id] : nil, denial: context.denials[use.id],
-                            isAbandoned: isAbandoned
+                            isAbandoned: isAbandoned, startedAt: message.sentAt
                         )))
                         // A subagent block has no body to say why: its reason follows it as a notice row.
                         if ToolSummary.isSubagent(use.name), let denial = context.denials[use.id] {
@@ -414,7 +415,8 @@ public enum TranscriptBuilder {
                 }
             case .turnResult(let result):
                 let repeatsLimit = result.hitLimit == true && previousLimitResult(before: offset, in: context.items) != nil
-                if context.limitTurn != offset, !repeatsLimit, TurnFooterText.isShown(result) {
+                // Every turn ends in its footer: the turn fold (#1508) merges a quiet one in, or drops it with nothing to fold.
+                if context.limitTurn != offset, !repeatsLimit {
                     rows.append(.turn(id: "item-\(context.base + offset)", result, at: lastReplyTime(before: offset, context)))
                 }
             case .processExit(let exit): rows.append(.exit(id: "item-\(context.base + offset)", exit))

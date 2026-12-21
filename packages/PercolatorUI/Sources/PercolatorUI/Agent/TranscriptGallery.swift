@@ -29,6 +29,7 @@ enum TranscriptGallery {
         "line.turn.done", "line.turn.interrupted", "line.turn.error", "line.turn.limit",
         "line.notice.info", "line.notice.warning", "line.notice.error",
         "line.exit", "line.agentExit",
+        "line.turnFold", "line.turnFold.live", "line.turnFold.failed",
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
         "card.todos", "card.todos.live", "card.todos.done",
@@ -59,6 +60,8 @@ enum TranscriptGallery {
                 [result.subtype == "interrupted" ? "line.turn.interrupted" : result.isError ? "line.turn.error" : "line.turn.done"]
             }
         case .exit: ["line.exit"]
+        case .turnFold(let fold):
+            Set([fold.isLive ? "line.turnFold.live" : "line.turnFold"] + (fold.failed > 0 ? ["line.turnFold.failed"] : []))
         case .agentExit: ["line.agentExit"]
         case .notice: ["content.raw"]
         case .agentNotice(_, let notice): ["line.notice.\(notice.level.rawValue)"]
@@ -142,6 +145,14 @@ enum TranscriptGallery {
                 ToolJobRules.apply(ToolJob(line: "Queued behind 2 jobs", status: "Waiting for a slot", isWaiting: true),
                                    toolID: "b", to: row)
             }),
+            // #1508: the agent surface folds each turn's work; these show the fold closed, running and opened.
+            Entry(name: "client: folded turn", rows: TurnFolding.rows(sample("every settled row"), isExpanded: { _ in false },
+                                                                    isTurnActive: false)),
+            Entry(name: "client: folded running turn", rows: TurnFolding.rows(
+                // The first settled turn as if it still ran: up to its footer.
+                Array(sample("every settled row").prefix { if case .turn = $0 { false } else { true } }),
+                isExpanded: { _ in false }, isTurnActive: true
+            )),
             Entry(name: "waiting: spawn plan", rows: [.pendingQuestion(PendingQuestion(spawn: PendingSpawnPlan(
                 sessionID: sessionID, sessionName: "transcript style", plan: SpawnPlan(
                     id: "plan", summary: "Split the epic", items: [

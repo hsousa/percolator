@@ -87,10 +87,6 @@ public final class IncrementalTranscript {
         var starts = false
         var ends = false
         var empty = true
-        /// Ends in a thought: a reply after it takes the thought out of its run (#1293, `TranscriptBuilder.grouping`).
-        var endsInThought = false
-        /// Starts with reply text.
-        var startsReply = false
 
         init() {}
 
@@ -98,8 +94,6 @@ public final class IncrementalTranscript {
             starts = rows.first.map(TranscriptBuilder.joinsRun) ?? false
             ends = rows.last.map(TranscriptBuilder.joinsRun) ?? false
             empty = rows.isEmpty
-            if case .thinking? = rows.last { endsInThought = true }
-            if case .text? = rows.first { startsReply = true }
         }
     }
 
@@ -478,10 +472,10 @@ public final class IncrementalTranscript {
         var entries: [Built]
     }
 
-    /// A run of calls crosses from an entry with `left` edge into the one after it with `right`, or a reply right after
-    /// the run's last thought takes it out (#1293): the run's rows depend on what follows.
+    /// A run of calls crosses from an entry with `left` edge into the one after it with `right`: the run's rows depend on
+    /// what follows.
     private static func joins(_ left: Edge, _ right: Edge) -> Bool {
-        left.ends && (right.starts || right.empty || (left.endsInThought && right.startsReply))
+        left.ends && (right.starts || right.empty)
     }
 
     /// Consecutive items' rows (`flats`, the first being item `first`) as entries: an item joins the entry before it when

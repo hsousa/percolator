@@ -551,6 +551,19 @@ import Testing
         #expect(!cell.isTicking)
     }
 
+    /// A tick redraws where the time is: a right-aligned time (the live line's) grows leftwards from its slot, so the
+    /// whole line redraws; a left-aligned one from its slot on.
+    @Test func aTickRedrawsWhereTheTimeDraws() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 40)
+        let start = Date()
+        let right = ElapsedSlot(x: 360, baseline: 14, fontSize: 11, start: start, rightAligned: true)
+        let left = ElapsedSlot(x: 120, baseline: 14, fontSize: 11, start: start, rightAligned: false)
+        #expect(TranscriptDrawnCell.elapsedDirtyRect(right, piece: CGPoint(x: 0, y: 4), contentX: 10, bounds: bounds)
+            == CGRect(x: 10, y: 4, width: 390, height: 36))
+        #expect(TranscriptDrawnCell.elapsedDirtyRect(left, piece: .zero, contentX: 10, bounds: bounds)
+            == CGRect(x: 130, y: 0, width: 270, height: 40))
+    }
+
     // MARK: Attachments
 
     static func attachments(read: @escaping @MainActor (AttachmentID) async throws -> AttachmentData,

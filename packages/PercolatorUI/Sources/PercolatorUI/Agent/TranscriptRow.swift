@@ -36,6 +36,8 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     /// A question the agent waits on (#939): the very last row, after the task card, added by `PendingQuestionInsertion`
     /// (Mac); its tool call hides meanwhile. A live hosted card, never drawn.
     case pendingQuestion(PendingQuestion)
+    /// A turn's work folded under its prompt (#1508), added by `TurnFoldInsertion`.
+    case turnFold(TurnFold)
 
     public var id: String {
         switch self {
@@ -47,6 +49,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
              .agentNotice(let id, _): id
         case .tool(let tool): tool.id
         case .toolGroup(let group): group.id
+        case .turnFold(let fold): fold.id
         case .agentExit: "agent-exit"
         case .queued(let prompt, _): "queued-\(prompt.id)"
         }
@@ -94,7 +97,7 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
 
     /// The turn's live slot (#1316): the run the working turn's transcript ends in.
     public struct LiveSlot: Equatable, Sendable {
-        /// The turn's start, the slot's clock; nil shows no time.
+        /// When the running call started, the slot's clock (#1508); nil shows no time.
         public let startedAt: Date?
     }
 
@@ -155,6 +158,9 @@ public struct ToolGroup: Equatable, Identifiable, Sendable {
         }
         return nil
     }
+    /// The line under the live slot while a call runs (#1508): the run's newest thought that says something on one
+    /// line (thoughts have no rows of their own); nil while no call runs (`liveThought` is the slot's line then).
+    var liveSubtitle: String? { runningTool == nil ? nil : latestThought }
 }
 
 /// A tool call with its result and, for a subagent (`Task`), the nested transcript it produced.
@@ -176,11 +182,15 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// Its turn ended without a result (an interrupt, a daemon restart): none is coming. A subagent's calls only
     /// with their parent: a background one works past the turn (`TranscriptBuilder.endedTurnsOffset`).
     public let isAbandoned: Bool
+    /// When the agent made the call: its message's `sentAt` (#1508: the live slot's clock); nil when unknown.
+    public let startedAt: Date?
 
     public init(
         id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
-        denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil, isAbandoned: Bool = false
+        denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil, isAbandoned: Bool = false,
+        startedAt: Date? = nil
     ) {
+        self.startedAt = startedAt
         self.isAbandoned = isAbandoned
         self.decision = decision
         self.job = job
@@ -196,13 +206,13 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// The same call carrying `decision`.
     func marked(_ decision: DecisionMark?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job, isAbandoned: isAbandoned)
+                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt)
     }
 
     /// The same call carrying `job`.
     func withJob(_ job: ToolJob?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job, isAbandoned: isAbandoned)
+                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt)
     }
 
     /// Still running: no result, not denied (a denied call never runs, whether or not its result came) and its turn not

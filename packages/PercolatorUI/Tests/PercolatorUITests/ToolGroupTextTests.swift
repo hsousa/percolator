@@ -58,19 +58,21 @@ import Testing
 
     @Test func kindsReadInTheOrderTheyFirstRanWithSingulars() {
         let header = Self.header(Self.call("Read"), Self.call("Bash"), Self.call("Read"), Self.call("Edit"))
-        #expect(header == "Read 2 files, ran a command, edited a file")
+        #expect(header == "Read 2 files, ran a command, 1 other step")
     }
 
-    @Test func pastThreeKindsTheRestAreCountedAsCalls() {
+    /// #1508: two kinds are named; the rest are counted as steps.
+    @Test func pastTwoKindsTheRestAreCountedAsSteps() {
         let header = Self.header(
             Self.call("Bash"), Self.call("Read"), Self.call("Edit"), Self.call("Grep"), Self.call("WebFetch"), Self.call("Grep")
         )
-        #expect(header == "Ran a command, read a file, edited a file, +3 more")
+        #expect(header == "Ran a command, read a file, 4 other steps")
     }
 
     @Test(arguments: [
         ("WebFetch", "Fetched a page"), ("Skill", "Ran a skill"), ("Task", "Ran a subagent"), ("Agent", "Ran a subagent"), ("TodoWrite", "Updated todos"), ("TaskUpdate", "Updated todos"),
-        ("imageView", "Viewed an image"), ("mcp__percolator__browser_click", "Used the browser"), ("mcp__other__thing", "Used a tool"),
+        ("imageView", "Viewed an image"), ("mcp__percolator__browser_click", "Used the browser"), ("mcp__other__thing", "Used thing"),
+        ("Monitor", "Watched a background task"), ("ToolSearch", "Loaded tools"),
     ])
     func everyKindHasItsPhrase(_ name: String, _ phrase: String) {
         #expect(Self.header(Self.call(name), Self.call("Bash")) == phrase + ", ran a command")
@@ -84,6 +86,10 @@ import Testing
         #expect(Self.header(Self.call("mcp__percolator__browser_click"), Self.call("mcpToolCall", ["server": .string("percolator"), "tool": .string("browser_open")]))
             == "Used the browser")
         #expect(Self.header(Self.call("x"), Self.call("y")) == "Used 2 tools")
+        #expect(Self.header(Self.call("x"), Self.call("x")) == "Used x")
+        #expect(Self.header(Self.call("Monitor"), Self.call("Monitor")) == "Watched 2 background tasks")
+        #expect(Self.header(Self.call("Monitor", done: false), Self.call("Read")).hasPrefix("Watching a background task"))
+        #expect(Self.header(Self.call("Monitor"), Self.call("Monitor", done: false)).hasPrefix("Watching 2 background tasks"))
         #expect(Self.header(Self.call("Grep"), Self.call("Bash")) == "Ran a search, ran a command")
     }
 
@@ -91,14 +97,40 @@ import Testing
     @Test func aRunningKindSaysRunning() {
         let header = Self.header(Self.call("Bash"), Self.call("Read"), Self.call("Bash", done: false))
         #expect(header == "Running 2 commands, read a file")
-        #expect(Self.header(Self.call("Edit", done: false), Self.call("x", done: false)) == "Editing a file, using a tool")
+        #expect(Self.header(Self.call("Edit", done: false), Self.call("x", done: false)) == "Editing a file, using x")
         #expect(Self.header(Self.call("TodoWrite", done: false), Self.call("mcp__percolator__browser_open", done: false))
             == "Updating todos, using the browser")
         #expect(Self.header(Self.call("Grep", done: false), Self.call("WebFetch", done: false), Self.call("Skill", done: false),
                             Self.call("imageView", done: false))
-            == "Running a search, fetching a page, running a skill, +1 more")
+            == "Running a search, fetching a page, 2 other steps")
         #expect(Self.header(Self.call("imageView", done: false), Self.call("Read")) == "Viewing an image, read a file")
         #expect(Self.header(Self.call("imageView"), Self.call("imageView", done: false)) == "Viewing 2 images")
+    }
+
+    /// #1508: a skill with its name says it.
+    @Test func aNamedSkillSaysItsName() {
+        #expect(Self.header(Self.call("Skill", ["skill": .string("code-review")]), Self.call("Bash")) == "Ran /code-review, ran a command")
+        #expect(Self.header(Self.call("Skill", ["skill": .string("code-review")], done: false), Self.call("Bash"))
+            == "Running /code-review, ran a command")
+    }
+
+    /// #1508: a group of one command (beside its thoughts) reads as that command's entry.
+    @Test func aOneCommandGroupReadsAsItsCommand() {
+        let call = Self.call("Bash", ["command": .string("scripts/test.sh --ios")])
+        let group = ToolGroup(members: [.thought(id: "t", text: "**Checking**", isStreaming: false), .tool(call)])
+        #expect(ToolGroupText.header(group) == "Ran scripts/test.sh --ios")
+        #expect(ToolGroupText.latest(group) == nil)
+    }
+
+    /// #1508: the newest call's subject trails a finished group's header; none while it works (the thought says it).
+    @Test func theNewestCallTrailsTheHeader() {
+        let group = ToolGroup(tools: [Self.call("Read", ["file_path": .string("/a/Model.swift")]),
+                                      Self.call("Bash", ["command": .string("scripts/test.sh --guards")])])
+        #expect(ToolGroupText.latest(group) == "scripts/test.sh --guards")
+        let working = ToolGroup(members: [.thought(id: "t", text: "**Testing**", isStreaming: false),
+                                          .tool(Self.call("Bash", ["command": .string("make")], done: false)),
+                                          .tool(Self.call("Read"))])
+        #expect(ToolGroupText.latest(working) == nil)
     }
 
     @Test func aDeniedCallIsNotRunning() {
@@ -110,8 +142,11 @@ import Testing
 
     @Test func anEntryIsAVerbAndItsSubject() {
         #expect(ToolGroupText.entry(Self.call("Bash", ["command": .string("ls -la\nmore")])) == .init(verb: "Ran", subject: "ls -la"))
+        // A description is a sentence of its own: no verb ("Running Rerun the suites" read wrong), running or not.
         #expect(ToolGroupText.entry(Self.call("Bash", ["command": .string("ls"), "description": .string("List files\nin here")]))
-            == .init(verb: "Ran", subject: "List files"))
+            == .init(verb: nil, subject: "List files"))
+        #expect(ToolGroupText.entry(Self.call("Bash", ["command": .string("ls"), "description": .string("Rerun the suites")],
+                                              done: false)) == .init(verb: nil, subject: "Rerun the suites"))
         #expect(ToolGroupText.entry(Self.call("Read", ["file_path": .string("/a/b.swift")])) == .init(verb: "Read", subject: "b.swift"))
         #expect(ToolGroupText.entry(Self.call("Edit", ["file_path": .string("/a/c.swift")])) == .init(verb: "Edited", subject: "c.swift"))
         #expect(ToolGroupText.entry(Self.call("Write", ["file_path": .string("/a/d.swift")])) == .init(verb: "Wrote", subject: "d.swift"))

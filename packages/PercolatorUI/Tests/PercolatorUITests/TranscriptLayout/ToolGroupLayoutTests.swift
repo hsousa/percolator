@@ -37,8 +37,8 @@ import Testing
         #expect(fold.toggle == CGRect(x: 0, y: 0, width: Rows.width, height: fold.toggle.height))
         let chevron = try #require(fold.chevron)
         #expect(abs(chevron.maxX - Rows.width) < 0.5 && chevron.midY == fold.toggle.midY)
-        #expect(Rows.texts(row).first == "Ran 2 commands")
-        #expect(row.regions.first == AccessibleRegion(id: "tool-group-a", rect: fold.toggle, text: "Ran 2 commands", kind: .toggle,
+        #expect(Rows.texts(row).first == "Ran 2 commands · List b", "#1508: the newest call trails the counts")
+        #expect(row.regions.first == AccessibleRegion(id: "tool-group-a", rect: fold.toggle, text: "Ran 2 commands, List b", kind: .toggle,
                                                       key: "group-a"))
         #expect(row.id == "group-a")
     }
@@ -55,7 +55,7 @@ import Testing
         #expect(row.regions.contains { $0.id == "tool-line-a" && $0.kind == .toggle && $0.key == "a" })
         #expect(row.regions.contains { $0.id == "tool-line-b" && $0.kind == .toggle && $0.key == "b" })
         let texts = Rows.texts(row)
-        #expect(texts.contains("Ran List a") && texts.contains("Ran List b"))
+        #expect(texts.contains("List a") && texts.contains("List b"))
         let bar = try #require(row.backdrops.first { $0.kind == .fill(.quaternary) })
         #expect(bar.rect.width == 1 && bar.rect.maxY == group.end)
         // The whole group opening adds its band; a member opening adds its body, only while the group is open.
@@ -94,7 +94,7 @@ import Testing
         let row = Self.layout(tools)
         let live = try #require(row.folds.first { $0.inverted })
         #expect(live.key == "group-a" && live.height > 0)
-        #expect(Rows.texts(row).first == "Running 2 commands")
+        #expect(Rows.texts(row).first == "Running 2 commands · List b")
         let ended = Self.layout([Self.call("a", description: "List a"), Self.call("b", description: "List b")])
         #expect(!ended.folds.contains { $0.inverted }, "no live line once the run ends")
         let closed = row.height(["group-a": false]), opened = row.height(["group-a": true, "a": false, "b": false])
@@ -115,7 +115,8 @@ import Testing
         #expect(failed.role == .body)
         #expect(header.layout.texts.contains { $0.layout.string.string == "2 failed" })
         #expect(header.layout.decorations.contains { if case .symbol(let s) = $0 { s.tint == .error } else { false } })
-        #expect(row.regions.first?.text == "Ran 3 commands, 2 failed")
+        let spoken = try #require(row.regions.first?.text)
+        #expect(spoken.hasPrefix("Ran 3 commands, ") && spoken.hasSuffix(", 2 failed"))
         let clean = Self.layout(Self.two)
         #expect(!Rows.texts(clean).contains { $0.hasSuffix("failed") })
     }
@@ -172,7 +173,7 @@ import Testing
         let thought = try #require(row.regions.first { $0.text == "Checking the subagent next." })
         #expect(thought.rect.minY > a.toggle.maxY && thought.rect.maxY < sub.toggle.minY, "the thought sits between its calls")
         #expect(abs(thought.rect.minX - a.toggle.minX) < 0.5, "the thought nests where the calls do")
-        #expect(texts.first == "Ran a command, ran a subagent")
+        #expect(texts.first == "Ran a command, ran a subagent · Look around")
     }
 
     /// While a call runs, the header is the newest thought; done, the counts with the edits' "+N −M" after them.
@@ -185,7 +186,7 @@ import Testing
         let changes = try #require(ToolSummary(edit).changes)
         let done = Self.layout(members: [.thought(id: "t", text: "**Writing**", isStreaming: false), .tool(edit), .tool(Self.call("b"))])
         let texts = Rows.texts(done)
-        #expect(texts.first == "Edited a file, ran a command")
+        #expect(texts.first?.hasPrefix("Edited a file, ran a command · ") == true)
         #expect(texts.contains(changes.addedText) && texts.contains(changes.removedText))
         #expect(done.regions.first?.text.hasSuffix(", \(changes.addedText) \(changes.removedText)") == true)
     }

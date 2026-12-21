@@ -302,6 +302,8 @@ import Testing
         var textMotion = false
         /// The rows are a warm agent's catch-up (#637).
         var catchesUp = false
+        /// Finished turns fold (#1508), as on the agent surface.
+        var foldsTurns = false
         var typeAheadLink: ComposerTypeAheadLink?
         /// The agent's layout store (ADR 0014); nil: the table keeps its own.
         var layouts: TranscriptLayoutSource?
@@ -348,6 +350,7 @@ import Testing
                 .environment(\.textMotion, model.textMotion)
                 .environment(\.panesResizing, model.panesResizing)
                 .environment(\.transcriptCatchesUp, model.catchesUp)
+                .environment(\.transcriptFoldsTurns, model.foldsTurns)
                 .environment(\.transcriptFiles, model.files)
                 .environment(\.openTask, model.openTask)
                 .environment(\.taskKeysByToolUse, model.taskKeys)

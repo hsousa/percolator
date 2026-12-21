@@ -127,19 +127,26 @@ extension TranscriptHostCore {
     /// land); rows slower than that land after it. The rest wait for the resize to end (`requestLayoutsIfStale`).
     func layOutInView(waiting budget: Duration) {
         guard let viewport, viewport.hasView else { return }
-        let rows: [(TranscriptRow, Int)] = viewport.itemsInView().compactMap { index in
-            guard index < items.count, case .row(let row) = items[index] else { return nil }
-            return (row, versions[index])
-        }
-        guard !rows.isEmpty else { return }
-        let built = layoutStore.layOutNow(rows, in: layoutContext, for: self, budget: budget) { [weak self, epoch = agentEpoch] id in
-            if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
-        }
+        let built = layOutNow(IndexSet(integersIn: viewport.itemsInView()), waiting: budget)
         guard !built.isEmpty else { return }
-        counters.layoutsNow += built.count
         // Their cells show them now (the caller notes the heights); a landing an earlier request waited for finds them
         // shown already.
         viewport.refreshCells(IndexSet(built.compactMap { indexByID[$0] }), turning: false)
+    }
+
+    /// `indices`' rows lay out now, in parallel, waiting up to `budget`; returns those done, slower ones land later.
+    @discardableResult func layOutNow(_ indices: IndexSet, waiting budget: Duration) -> Set<String> {
+        guard width > 0 else { return [] }
+        let rows: [(TranscriptRow, Int)] = indices.compactMap { index in
+            guard index < items.count, case .row(let row) = items[index] else { return nil }
+            return (row, versions[index])
+        }
+        guard !rows.isEmpty else { return [] }
+        let built = layoutStore.layOutNow(rows, in: layoutContext, for: self, budget: budget) { [weak self, epoch = agentEpoch] id in
+            if let self, self.agentEpoch == epoch { self.layoutLanded(id) }
+        }
+        counters.layoutsNow += built.count
+        return built
     }
 
     /// The column, the file linking or the store changed (a dropped store's successor included): every row is asked for

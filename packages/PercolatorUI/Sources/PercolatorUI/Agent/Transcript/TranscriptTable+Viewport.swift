@@ -114,6 +114,62 @@ extension TranscriptTableCoordinator: TranscriptViewport {
         }
     }
 
+    func beginFoldSlide(top: Double) {
+        endFoldSlide()
+        guard let tableView, tableView.window != nil else { return }
+        foldPicture = picture(of: foldStrip(top: top, in: tableView), in: tableView)
+    }
+
+    func runFoldSlide(top: Double, growth: Double, duration: Double) {
+        guard let before = foldPicture, let tableView else { return }
+        foldPicture = nil
+        let strip = foldStrip(top: top, in: tableView)
+        guard duration > 0, let slide = TranscriptFoldSlide(top: Double(strip.minY), viewBottom: Double(strip.maxY),
+                                                            width: Double(strip.width), growth: growth) else { return }
+        tableView.layoutSubtreeIfNeeded()
+        guard let after = picture(of: strip, in: tableView) else { return }
+        // The rows under it show again when it ends.
+        let shown = tableView.rows(in: strip)
+        let covered = (shown.lowerBound ..< shown.upperBound).compactMap { row in
+            tableView.rect(ofRow: row).minY >= strip.minY - 0.5 ? tableView.rowView(atRow: row, makeIfNecessary: false) : nil
+        }
+        let view = TranscriptFoldSlideView(slide, open: slide.opens ? after : before, closed: slide.opens ? before : after,
+                                           covering: covered)
+        tableView.addSubview(view)
+        foldSlide = view
+        let ended = UncheckedCompletion { [weak self, weak view] in
+            if let self, let view, self.foldSlide === view { self.endFoldSlide() }
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = Self.heightTiming
+            view.end()
+        } completionHandler: {
+            MainActor.assumeIsolated { ended.work?() }
+        }
+    }
+
+    func endFoldSlide() {
+        foldPicture = nil
+        foldSlide?.uncover()
+        foldSlide = nil
+    }
+
+    /// What is in view under `top`.
+    private func foldStrip(top: Double, in tableView: NSTableView) -> NSRect {
+        let visible = tableView.visibleRect
+        let top = max(CGFloat(top), visible.minY)
+        return NSRect(x: 0, y: top, width: tableView.bounds.width, height: max(visible.maxY - top, 0))
+    }
+
+    private func picture(of strip: NSRect, in tableView: NSTableView) -> NSImage? {
+        guard strip.height >= 1, strip.width >= 1, let image = tableView.bitmapImageRepForCachingDisplay(in: strip) else { return nil }
+        tableView.cacheDisplay(in: strip, to: image)
+        let picture = NSImage(size: strip.size)
+        picture.addRepresentation(image)
+        return picture
+    }
+
     func noteHeights(ofItems items: IndexSet, includingTop: Bool, duration: Double, completion: (@MainActor () -> Void)?) {
         guard let tableView else { return }
         var rows = Self.tableRows(items)
@@ -186,6 +242,60 @@ extension TranscriptTableCoordinator: TranscriptViewport {
 /// A picture of a removed row fading out over the document (#186); clicks go through it.
 final class TranscriptFadeGhost: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// A turn fold's change playing over its rows (`TranscriptFoldSlide`); clicks go through it.
+final class TranscriptFoldSlideView: NSView {
+    let slide: TranscriptFoldSlide
+    /// The open turn's picture, uncovered from the top; the closed one's, moving with that edge.
+    let uncovered = FlippedClip(), closed = NSImageView()
+    private let covered: [NSView]
+
+    init(_ slide: TranscriptFoldSlide, open: NSImage, closed image: NSImage, covering covered: [NSView]) {
+        self.slide = slide
+        self.covered = covered
+        super.init(frame: slide.strip)
+        wantsLayer = true
+        clipsToBounds = true
+        setAccessibilityElement(false)
+        let still = NSImageView(frame: NSRect(origin: .zero, size: slide.strip.size))
+        for (view, image) in [(still, open), (closed, image)] {
+            view.image = image
+            view.imageScaling = .scaleNone
+            view.imageAlignment = .alignTopLeft
+            view.setAccessibilityElement(false)
+        }
+        uncovered.clipsToBounds = true
+        uncovered.autoresizesSubviews = false
+        uncovered.frame = slide.uncovered(ended: false)
+        closed.frame = slide.moved(ended: false)
+        uncovered.addSubview(still)
+        addSubview(uncovered)
+        addSubview(closed)
+        for view in covered { view.alphaValue = 0 }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// To the end, in the current animation context.
+    func end() {
+        uncovered.animator().frame = slide.uncovered(ended: true)
+        closed.animator().frame = slide.moved(ended: true)
+    }
+
+    /// Gone, the rows showing again.
+    func uncover() {
+        for view in covered { view.alphaValue = 1 }
+        removeFromSuperview()
+    }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    final class FlippedClip: NSView {
+        override var isFlipped: Bool { true }
+    }
 }
 
 /// A main-actor block handed through an API that takes a plain one (the run loop, an animation's completion).

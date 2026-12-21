@@ -55,7 +55,8 @@ struct TranscriptTable: NSViewRepresentable {
             transcriptFiles: context.environment.transcriptFiles,
             transcriptLayouts: context.environment.transcriptLayouts,
             catchesUp: context.environment.transcriptCatchesUp,
-            pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal
+            pendingQuestionHost: context.environment.pendingQuestionHost, reveal: reveal,
+            foldsTurns: context.environment.transcriptFoldsTurns
         ))
     }
 
@@ -104,6 +105,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         /// What the hosted pending question rows need (#939); nil: they show nothing.
         var pendingQuestionHost: PendingQuestionHost?
         var reveal: TranscriptReveal?
+        /// Each turn's work folds under its prompt (#1508, `transcriptFoldsTurns`).
+        var foldsTurns = false
     }
 
     typealias Counters = TranscriptHostCore.Counters
@@ -143,6 +146,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     let wheelRouter = TranscriptWheelRouter()
     /// The pinned view's slide frames (#233, `TranscriptHostCore+Follow`).
     var followLink: CADisplayLink?
+    /// A turn fold's change (#1508): what was in view before it, then the pictures playing it.
+    var foldPicture: NSImage?
+    var foldSlide: TranscriptFoldSlideView?
     private var lastWidth = 0.0
     private var widthPassScheduled = false
     /// A pane drag resizes the transcript (`setPanesResizing`): treated as a live resize.
@@ -167,6 +173,14 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         super.init()
         core.viewport = self
         core.memoryHolderOverride = self
+        core.onTurnFoldToggle = { [weak self] in self?.refold() }
+    }
+
+    /// The last update's input: a turn fold opened or closed updates again with it (#1508).
+    private var lastInput: Input?
+
+    private func refold() {
+        if let lastInput { update(lastInput) }
     }
 
     // MARK: Setup
@@ -241,6 +255,7 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
     // MARK: Updates
 
     func update(_ input: Input) {
+        lastInput = input
         let signpost = Perf.transcript.beginInterval(Perf.Name.transcriptUpdate, id: Perf.transcript.makeSignpostID())
         defer { Perf.transcript.endInterval(Perf.Name.transcriptUpdate, signpost) }
         counters.updates += 1
@@ -249,7 +264,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         if retargets { retarget() }
         let leading = input.showsLoadEarlier && input.loadOlder != nil ? 1 : 0
         let begun = core.begin(TranscriptHostCore.Update(
-            rows: input.rows, isTurnActive: input.isTurnActive, followRequest: input.followRequest,
+            rows: core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns),
+            isTurnActive: input.isTurnActive, followRequest: input.followRequest,
             jumpRequest: input.jumpRequest, memory: input.memory, catchesUp: input.catchesUp, showsLoadEarlier: leading == 1,
             reveal: input.reveal))
         if !input.rows.isEmpty { switchWatch.mark(.transcriptFill) }
@@ -283,7 +299,9 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         core.providerInfo = providerInfo
         core.diffRoot = diffOpener?.root
         pendingQuestions.host = input.pendingQuestionHost  // before the rows: a cell made for them shows it
-        let diff = core.applyRows(input.rows, leading: leading, replacing: retargets, resuming: begun.resumed)
+        // Folded again: a resumed agent's open folds are restored in `begin`.
+        let rows = core.foldTurns(input.rows, isTurnActive: input.isTurnActive, folds: input.foldsTurns)
+        let diff = core.applyRows(rows, leading: leading, replacing: retargets, resuming: begun.resumed)
         updatePendingQuestions()
         core.rowsApplied()
         // A full replace reloaded every cell with this context already: only the chrome is left to tell.

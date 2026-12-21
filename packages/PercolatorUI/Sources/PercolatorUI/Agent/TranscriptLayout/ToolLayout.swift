@@ -388,7 +388,8 @@ enum ToolLayout {
             return trailing
         }
 
-        /// A group's header: tile, its words (`ToolGroupText.title`, one line truncated in the middle), "N failed" and
+        /// A group's header: tile, its words (`ToolGroupText.title`, then `ToolGroupText.latest` secondary; one line cut at
+        /// the end), "N failed" and
         /// a triangle in `.error` when members ended badly, the edits' "+N −M" (right to left), chevron.
         static func group(_ group: ToolGroup, context: TranscriptLayoutContext) -> Header {
             let body = context.bodySize
@@ -397,7 +398,8 @@ enum ToolLayout {
             let line = LineGeometry(context: context)
             var trailing = Trailing(context: context, chevronSize: TranscriptType.size(.caption2, bodySize: context.bodySize))
             let summary = ToolGroupText.title(group)
-            var spoken = summary
+            let latest = summary == ToolGroupText.header(group) ? ToolGroupText.latest(group) : nil
+            var spoken = summary + (latest.map { ", " + $0 } ?? "")
             if let changes = ToolGroupText.changes(group) {
                 trailing.text(changes.removedText, size: meta, role: .removed, spacing: 0)
                 trailing.text(changes.addedText, size: meta, role: .added, spacing: Double(Spacing.xs))
@@ -411,8 +413,12 @@ enum ToolLayout {
                 spoken += ", " + text
             }
             let titleX = line.textX
-            let title = TextLayout(TranscriptText.plain(summary, font: TranscriptFonts.system(size: body)), x: 0,
-                                   width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
+            let font = TranscriptFonts.system(size: body)
+            let string = NSMutableAttributedString(attributedString: TranscriptText.plain(summary, font: font))
+            // #1508: the newest call's subject trails the counts, secondary.
+            if let latest { string.append(TranscriptText.plain(" · " + latest, font: font, role: .secondary)) }
+            let title = TextLayout(string, x: 0, width: max(trailing.left - gap - titleX, 1), lineSpacing: 0, maxLines: 1,
+                                   truncation: .end)
             let height = max(line.slot, title.height, trailing.height)
             var decorations: [PieceLayout.Decoration] = [line.mark("square.stack", midY: height / 2)]
             var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: (height - title.height) / 2),

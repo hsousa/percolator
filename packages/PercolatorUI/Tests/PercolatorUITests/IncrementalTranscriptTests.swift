@@ -709,10 +709,10 @@ import Testing
         #expect(Array(driver.build(transcript)).contains { if case .toolGroup(let group) = $0 { group.members.count == 4 } else { false } })
     }
 
-    /// #1293: a reply landing in its own message after a run's last thought takes that thought out of the live group,
-    /// every update equal to the full build; the run's entry is rebuilt though the reply's message is new.
+    /// #1508: a reply landing in its own message after a run's last thought leaves the thought in the group, every
+    /// update equal to the full build.
     @Test(arguments: [false, true])
-    func aReplyInItsOwnMessageTakesTheLastThoughtOutOfTheGroup(_ showingActivity: Bool) {
+    func aReplyInItsOwnMessageLeavesTheLastThoughtInTheGroup(_ showingActivity: Bool) {
         var driver = Driver()
         driver.activity = AgentActivity(isTurnActive: true)
         driver.apply(Self.user("u"))
@@ -733,7 +733,36 @@ import Testing
         driver.apply(Self.delta("c", 0, "Yes"))
         driver.publish()
         Self.check(driver, transcript, previous: &previous)
-        #expect(Array(driver.build(transcript)).map(\.id).prefix(4) == ["u", "group-t1", "b#0", "c#0"])
+        #expect(Array(driver.build(transcript)).map(\.id).prefix(3) == ["u", "group-t1", "c#0"])
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+    }
+
+    /// #1508: a thought alone between replies keeps its row while it streams and loses it once the next reply starts,
+    /// every update equal to the full build.
+    @Test(arguments: [false, true])
+    func aLoneThoughtLosesItsRowWhenTheReplyStarts(_ showingActivity: Bool) {
+        var driver = Driver()
+        driver.activity = AgentActivity(isTurnActive: true)
+        driver.apply(Self.user("u"))
+        let transcript = IncrementalTranscript(showingActivity: showingActivity, groupingToolCalls: true)
+        var previous: TranscriptRows?
+        driver.apply(Self.start("a"))
+        driver.apply(Self.block("a", 0, .text("")))
+        driver.apply(Self.delta("a", 0, "Looking."))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(Self.start("b"))
+        driver.apply(Self.block("b", 0, .thinking("")))
+        driver.apply(.blockDelta(BlockDelta(messageID: "b", index: 0, kind: .thinking, text: "It syncs already.")))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        driver.apply(Self.start("c"))
+        driver.apply(Self.block("c", 0, .text("")))
+        driver.apply(Self.delta("c", 0, "Yes"))
+        driver.publish()
+        Self.check(driver, transcript, previous: &previous)
+        #expect(!Array(driver.build(transcript)).contains { $0.id == "b#0" })
         driver.apply(Self.delta("c", 0, ", it does."))
         driver.apply(Self.turn())
         driver.activity = AgentActivity()

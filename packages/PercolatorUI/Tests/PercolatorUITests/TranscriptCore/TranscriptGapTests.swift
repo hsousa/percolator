@@ -29,15 +29,21 @@ import Testing
         #expect(TranscriptGap.kind(of: .activity(TurnActivity(status: .compacting, startedAt: nil))) == .card)
         #expect(TranscriptGap.kind(of: Self.question) == .card)
         #expect(TranscriptGap.kind(of: Self.footer) == .footer)
+        // #1508: a fold is as far from work as from a reply, so opening it never moves what is under it by a few points.
+        let fold = TurnFold(promptID: "u", isLive: false, isExpanded: true, startedAt: nil, result: nil, at: nil, steps: 2,
+                            changes: nil, failed: 0)
+        #expect(TranscriptGap.kind(of: .turnFold(fold)) == .summary)
+        #expect(TranscriptGap.between(.turnFold(fold), Self.tool) == TranscriptGap.message)
+        #expect(TranscriptGap.between(.turnFold(fold), Self.reply) == TranscriptGap.message)
         #expect(TranscriptGap.kind(of: .agentNotice(id: "n", AgentNotice(level: .info, text: "x"))) == .card)
     }
 
-    /// 24 wherever a prompt or reply meets anything; 6 between work lines; 12 for the rest.
+    /// 24 wherever a prompt, reply or turn fold meets anything; 6 between work lines; 12 for the rest.
     @Test func theTable() {
-        let all: [Kind] = [.prompt, .prose, .work, .card, .footer]
+        let all: [Kind] = [.prompt, .prose, .work, .card, .footer, .summary]
         for above in all {
             for below in all {
-                let expected: Double = if [.prompt, .prose].contains(above) || [.prompt, .prose].contains(below) {
+                let expected: Double = if [.prompt, .prose, .summary].contains(above) || [.prompt, .prose, .summary].contains(below) {
                     24
                 } else if above == .work, below == .work {
                     6

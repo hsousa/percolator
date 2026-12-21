@@ -18,6 +18,8 @@ enum TranscriptGap {
         case card
         /// The turn footer.
         case footer
+        /// A turn's fold (#1508): `message` from whatever is next to it, so opening it moves nothing by a few points.
+        case summary
     }
 
     /// Above and below a prompt or a reply: the strip's height.
@@ -36,6 +38,7 @@ enum TranscriptGap {
         case .prompt, .sending, .queued: .prompt
         case .text: .prose
         case .thinking, .toolGroup: .work
+        case .turnFold: .summary
         case .tool(let tool): QuestionRecord.make(for: tool) == nil ? .work : .card
         case .activity(let activity): activity.status == .compacting ? .card : .work
         case .turn: .footer
@@ -45,7 +48,7 @@ enum TranscriptGap {
 
     static func between(_ above: Kind, _ below: Kind) -> Double {
         switch (above, below) {
-        case (.prompt, _), (.prose, _), (_, .prompt), (_, .prose): message
+        case (.prompt, _), (.prose, _), (_, .prompt), (_, .prose), (.summary, _), (_, .summary): message
         case (.work, .work): work
         default: related
         }

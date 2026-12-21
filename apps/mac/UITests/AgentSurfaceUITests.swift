@@ -212,6 +212,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         let transcript = app.scrollViews["transcript"].firstMatch
         let end = transcript.staticTexts["THE-END-MARKER"].firstMatch
         XCTAssertTrue(end.waitForExistence(timeout: 30), "the turn never finished")
+        openTurnFolds(in: transcript)
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_bash").firstMatch
         func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? { self.frameInView(of: transcript, matches) }
         let isTool: (any XCUIElementSnapshot) -> Bool = { $0.identifier == "tool-line-toolu_bash" }

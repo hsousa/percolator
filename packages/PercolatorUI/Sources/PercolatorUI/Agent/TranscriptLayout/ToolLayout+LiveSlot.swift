@@ -20,10 +20,15 @@ extension ToolLayout {
         var build = Build(top: 0)
         build.add(header.piece, at: .zero)
         var headerBottom = header.height
+        let top = headerBottom
+        if let subtitle = group.liveSubtitle {
+            headerBottom = addSubtitle(subtitle, into: &build, top: headerBottom, indent: line.textX, context: context)
+        }
         if let call = group.liveCall, let job = call.job {
-            let top = headerBottom
-            headerBottom = addJobLine(job, into: &build, top: top, indent: line.textX, context: context,
+            headerBottom = addJobLine(job, into: &build, top: headerBottom, indent: line.textX, context: context,
                                       id: "tool-job-live-\(call.id)")
+        }
+        if headerBottom > top {
             let rect = CGRect(x: 0, y: top, width: context.width, height: headerBottom - top)
             build.folds.append(Fold(key: key, expandsByDefault: false, start: top, end: headerBottom, toggle: rect, inverted: true))
         }
@@ -34,6 +39,22 @@ extension ToolLayout {
                                 chevron: header.chevron), at: 0)
         build.regions.insert(AccessibleRegion(id: TurnActivity.rowID, rect: toggle, text: header.label, kind: .toggle, key: key), at: 0)
         return build.row(id: group.id, version: version, context: context, height: stackEnd)
+    }
+
+    /// The newest thought under the slot's line while a call runs (#1508, `ToolGroup.liveSubtitle`): one line,
+    /// metadata size, secondary, cut at the end; region `turn-activity-thought`.
+    private static func addSubtitle(_ text: String, into build: inout Build, top: Double, indent: Double,
+                                    context: TranscriptLayoutContext) -> Double {
+        let font = TranscriptFonts.system(size: TranscriptType.size(.metadata, bodySize: context.bodySize))
+        let width = max(context.width - indent, 1)
+        let layout = TextLayout(TranscriptText.plain(text, font: font, role: .secondary), x: 0, width: width, lineSpacing: 0,
+                                maxLines: 1, truncation: .end)
+        let y = top + ToolJobMetrics.gap
+        build.add(PieceLayout(texts: [.init(layout: layout, origin: .zero, role: .body)], quoteBar: nil, height: layout.height),
+                  at: CGPoint(x: indent, y: y))
+        build.regions.append(AccessibleRegion(id: "turn-activity-thought", rect: CGRect(x: indent, y: y, width: width,
+                                                                                         height: layout.height), text: text))
+        return y + layout.height
     }
 
     /// A streaming thought as the live slot: the line, opening to the thought as its row shows it (behind the bar
@@ -115,9 +136,10 @@ extension ToolLayout.Header {
         var decorations: [PieceLayout.Decoration] = [
             .bubbles(line.bubbles),
         ]
-        if let start = live.startedAt, let first = title.lines.first {
-            decorations.append(.elapsed(ElapsedSlot(x: timeX + (sample.lines.first?.width ?? 0), baseline: titleY + first.origin.y,
-                                                          fontSize: meta, start: start, rightAligned: true)))
+        // Centred on the line like the trailing items and the chevron, not on the title's (larger) baseline.
+        if let start = live.startedAt, let first = sample.lines.first {
+            decorations.append(.elapsed(ElapsedSlot(x: timeX + first.width, baseline: (height - sample.height) / 2 + first.origin.y,
+                                                    fontSize: meta, start: start, rightAligned: true)))
         }
         var texts: [PieceLayout.PlacedText] = [.init(layout: title, origin: CGPoint(x: titleX, y: titleY), role: .body)]
         trailing.place(height: height, texts: &texts, decorations: &decorations)

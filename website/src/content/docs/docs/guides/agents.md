@@ -10,6 +10,7 @@ covers:
   - packages/PercolatorCore/Sources/PercolatorCore/Config/ClaudeProjectFiles.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/SettingsMenu.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/SlashPopoverRules.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Agent/TurnFold.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Trust/TrustReviewText.swift
   - apps/mac/Sources/Settings/AgentsPane.swift
   - apps/mac/Sources/Settings/AccountsPane.swift
@@ -68,7 +69,7 @@ The message box at the bottom of the agent tab is the composer.
 
 ## The transcript
 
-The transcript shows the conversation: your messages, the agent's replies, its thoughts, and what it ran. Everything the agent did between two messages folds into one row, and a live line at the bottom says what it is doing now.
+The transcript shows the conversation: your messages, the agent's replies and what it ran. Under each message, one line sums up the work that answered it ("Worked for 4m 12s", with its steps, the lines it changed and any failure it never fixed), and the agent's answer follows it. Click the line to see every step in order; hover it to see when the turn finished and what it cost. While the agent works, the line says "Working" with the time the turn has taken so far, the latest reply stays in view, and a live line at the bottom names the command running, how long it has run, and what the agent is thinking.
 
 - Search it with Search Transcript… (`⌘F`), or search every transcript from the palette.
 - Edits show as inline diffs.

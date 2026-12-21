@@ -7,7 +7,7 @@ import PercolatorProtocol
 public enum ToolGroupText {
     /// The kinds the header counts; calls of one kind share a phrase.
     enum Kind: Equatable, Sendable {
-        case subagent, command, read, edit, search, fetch, skill, image, todos
+        case subagent, command, read, edit, search, fetch, skill, image, todos, monitor, toolSearch
         case browser, simulator, workspace, sessions, disk, history, editor, project, panels, other
     }
 
@@ -22,8 +22,8 @@ public enum ToolGroupText {
         }
     }
 
-    /// Kinds past this many are counted as "+N more" calls.
-    static let shownKinds = 3
+    /// Kinds past this many are counted as "N other steps" (#1508).
+    static let shownKinds = 2
 
     static func kind(of tool: ToolRow) -> Kind {
         if ToolSummary.isSubagent(tool.name) { return .subagent }
@@ -54,6 +54,8 @@ public enum ToolGroupText {
         switch tool.name {
         case "Skill": return .skill
         case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return .todos
+        case "Monitor", "BashOutput", "TaskOutput": return .monitor
+        case "ToolSearch": return .toolSearch
         default: return .other
         }
     }
@@ -72,28 +74,70 @@ public enum ToolGroupText {
         return ToolSummary.ChangeCounts(added: counts.reduce(0) { $0 + $1.added }, removed: counts.reduce(0) { $0 + $1.removed })
     }
 
-    /// The header: a phrase per kind in first-seen order, past the first `shownKinds` ", +N more" (the calls left), the
-    /// first phrase capitalized. A kind with a call still running says so ("Running 2 commands, read a file").
+    /// The header: a phrase per kind in first-seen order, past the first `shownKinds` ", N other steps" (the calls
+    /// left), the first phrase capitalized. A kind with a call still running says so ("Running 2 commands, read a file").
+    /// A group of one command (beside its thoughts) reads as that command's entry ("Ran scripts/test.sh", #1508).
     public static func header(_ group: ToolGroup) -> String {
-        var kinds: [(kind: Kind, count: Int, running: Bool)] = []
-        for tool in group.tools {
+        let tools = group.tools
+        if tools.count == 1, let only = tools.first, kind(of: only) == .command {
+            let entry = entry(only)
+            return [entry.verb, entry.subject].compactMap { $0 }.joined(separator: " ")
+        }
+        var kinds: [(kind: Kind, count: Int, running: Bool, name: String?)] = []
+        for tool in tools {
             let kind = kind(of: tool)
+            let name = specificName(kind, tool)
             if let index = kinds.firstIndex(where: { $0.kind == kind }) {
                 kinds[index].count += 1
                 kinds[index].running = kinds[index].running || tool.isRunning
+                if kinds[index].name != name { kinds[index].name = nil }
             } else {
-                kinds.append((kind, 1, tool.isRunning))
+                kinds.append((kind, 1, tool.isRunning, name))
             }
         }
-        var phrases = kinds.prefix(shownKinds).map { phrase($0.kind, count: $0.count, running: $0.running) }
+        var phrases = kinds.prefix(shownKinds).map { kind in
+            kind.name.map { named($0, kind: kind.kind, running: kind.running) }
+                ?? phrase(kind.kind, count: kind.count, running: kind.running)
+        }
         let rest = kinds.dropFirst(shownKinds).reduce(0) { $0 + $1.count }
-        if rest > 0 { phrases.append(String(localized: "+\(rest) more", bundle: #bundle)) }
+        if rest > 0 {
+            phrases.append(rest == 1 ? String(localized: "1 other step", bundle: #bundle)
+                : String(localized: "\(rest) other steps", bundle: #bundle))
+        }
         let text = phrases.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 
-    /// A call's line: its `description` when it has one (first line), else its one-line title without the title's own
-    /// verb; the verb from its kind, present while the call runs ("Running"), past once it ended ("Ran").
+    /// The newest call's subject, after a finished group's header (#1508: "Ran 3 commands · scripts/test.sh"); nil while
+    /// the header is the group's newest thought, or is that call already (a one-command group).
+    public static func latest(_ group: ToolGroup) -> String? {
+        let tools = group.tools
+        if group.isWorking, group.latestThought != nil { return nil }
+        if tools.count == 1, let only = tools.first, kind(of: only) == .command { return nil }
+        return tools.last.map { entry($0).subject }
+    }
+
+    /// What names a kind's calls better than a count (#1508): a skill's name, an unknown tool's own name (an MCP tool's
+    /// last part); nil for every other kind.
+    private static func specificName(_ kind: Kind, _ tool: ToolRow) -> String? {
+        switch kind {
+        case .skill: tool.input["skill"]?.stringValue.map { "/" + $0 }
+        case .other: tool.input["tool"]?.stringValue ?? tool.name.split(separator: "__").last.map(String.init)
+        default: nil
+        }
+    }
+
+    /// A kind whose calls all share `name`, said with it ("ran /code-review", "used thing").
+    private static func named(_ name: String, kind: Kind, running: Bool) -> String {
+        if kind == .skill {
+            return running ? String(localized: "running \(name)", bundle: #bundle) : String(localized: "ran \(name)", bundle: #bundle)
+        }
+        return running ? String(localized: "using \(name)", bundle: #bundle) : String(localized: "used \(name)", bundle: #bundle)
+    }
+
+    /// A call's line: its `description` when it has one (first line; a sentence of its own, "Rerun the UI suites", so no
+    /// verb: "Running Rerun …" read wrong), else its one-line title without the title's own verb and the verb from its
+    /// kind, present while the call runs ("Running"), past once it ended ("Ran").
     public static func entry(_ tool: ToolRow) -> Entry {
         let summary = ToolSummary(tool)
         let described = tool.input["description"]?.stringValue?
@@ -108,7 +152,8 @@ public enum ToolGroupText {
             titleSubject = summary.title
         }
         let subject = kind(of: tool) == .skill ? tool.input["skill"]?.stringValue ?? titleSubject : titleSubject
-        return Entry(verb: verb(kind(of: tool), lead: summary.lead, running: tool.isRunning), subject: described ?? subject)
+        if let described { return Entry(verb: nil, subject: described) }
+        return Entry(verb: verb(kind(of: tool), lead: summary.lead, running: tool.isRunning), subject: subject)
     }
 
     private static func verb(_ kind: Kind, lead: String?, running: Bool) -> String? {
@@ -121,7 +166,8 @@ public enum ToolGroupText {
         case .skill: (String(localized: "Running skill", bundle: #bundle), String(localized: "Ran skill", bundle: #bundle))
         case .image: (String(localized: "Viewing", bundle: #bundle), String(localized: "Viewed", bundle: #bundle))
         case .subagent: (String(localized: "Running subagent", bundle: #bundle), String(localized: "Ran subagent", bundle: #bundle))
-        case .todos, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .project, .panels, .other: nil
+        case .monitor: (String(localized: "Watching", bundle: #bundle), String(localized: "Watched", bundle: #bundle))
+        case .todos, .toolSearch, .browser, .simulator, .workspace, .sessions, .disk, .history, .editor, .project, .panels, .other: nil
         }
         return running ? tenses?.present : tenses?.past
     }
@@ -171,6 +217,14 @@ public enum ToolGroupText {
         case (.image, true):
             return one ? String(localized: "viewing an image", bundle: #bundle) : String(localized: "viewing \(count) images", bundle: #bundle)
         // Todo and percolator calls are steps of one thing: no count.
+        case (.monitor, false):
+            return one ? String(localized: "watched a background task", bundle: #bundle)
+                : String(localized: "watched \(count) background tasks", bundle: #bundle)
+        case (.monitor, true):
+            return one ? String(localized: "watching a background task", bundle: #bundle)
+                : String(localized: "watching \(count) background tasks", bundle: #bundle)
+        case (.toolSearch, false): return String(localized: "loaded tools", bundle: #bundle)
+        case (.toolSearch, true): return String(localized: "loading tools", bundle: #bundle)
         case (.todos, false): return String(localized: "updated todos", bundle: #bundle)
         case (.todos, true): return String(localized: "updating todos", bundle: #bundle)
         case (.browser, false): return String(localized: "used the browser", bundle: #bundle)

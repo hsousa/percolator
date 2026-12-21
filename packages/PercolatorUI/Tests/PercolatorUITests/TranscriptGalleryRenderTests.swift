@@ -55,6 +55,8 @@ import Testing
                 #expect(collapsed > 0 && collapsed < layout.height, "\(entry) \(row.id): \(collapsed) of \(layout.height)")
                 folding += 1
             }
+            // A fold's rows (a group, a call, the turn fold, #1508) lay out both states in one layout.
+            if !layout.folds.isEmpty { folding += 1 }
             let cell = TranscriptDrawnCell(frame: NSRect(x: 0, y: 0, width: variant.column, height: layout.height))
             cell.appearance = NSAppearance(named: variant.appearance)
             cell.show(layout)

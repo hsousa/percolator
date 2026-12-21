@@ -62,6 +62,21 @@ import SwiftUI
 
     var scroller = TranscriptScroller()
     let rowState = TranscriptRowState()
+    /// Each turn's work folded under its prompt (#1508), opened and closed in `rowState`.
+    private let turnFolds = TurnFoldInsertion()
+    /// A turn fold opened or closed: the host updates again with its last input, so the rows fold again.
+    var onTurnFoldToggle: (() -> Void)?
+    /// True while that update runs: the view plays its change (`TranscriptFoldSlide`).
+    var isTogglingFold = false
+    /// How long main waits at most for an opening fold's rows to lay out.
+    var foldBudget = Duration.milliseconds(80)
+    /// The rows before folding (nil: the host doesn't fold): rows a closed fold hides keep their state and can be revealed.
+    private(set) var unfoldedRows: TranscriptRows?
+
+    /// The ids whose row state stays: the shown rows' and those a closed turn fold hides.
+    func keptIDs(_ rows: some Sequence<TranscriptRow>) -> Set<String> {
+        TranscriptRowState.ids(in: rows).union(unfoldedRows.map { TranscriptRowState.ids(in: $0) } ?? [])
+    }
     var hasUpdated = false
     /// Content rows shown (not only the activity line; a new session's first prompt under it isn't a send), or a send
     /// from this surface (a follow request) before them: until then nothing enters live.
@@ -191,6 +206,14 @@ import SwiftUI
         var reveal: TranscriptReveal?
     }
 
+    /// The surface's rows with each turn folded as `rowState` says (`TurnFolding`): what the host shows. Called before
+    /// `begin` and again after it (a resumed agent's folds open only then).
+    func foldTurns(_ rows: TranscriptRows, isTurnActive: Bool, folds: Bool = true) -> TranscriptRows {
+        unfoldedRows = folds ? rows : nil
+        guard folds else { return rows }
+        return turnFolds.rows(rows, isExpanded: { [rowState] in rowState.isExpanded($0, default: false) }, isTurnActive: isTurnActive)
+    }
+
     /// An update's decisions before its rows apply. A retarget (another agent) runs first (`retarget`).
     func begin(_ update: Update) -> Begun {
         var begun = Begun()
@@ -252,6 +275,7 @@ import SwiftUI
     func retarget() {
         keepInMemory()
         agentEpoch += 1
+        viewport?.endFoldSlide()
         pendingHeightChanges.removeAll()
         expansions.removeAll()
         layouts.drawn.removeAll()
@@ -295,7 +319,7 @@ import SwiftUI
         guard let memory = update.memory else { return nil }
         if let holder = memory.holder, holder !== memoryHolder { holder.keepInMemory() }
         memory.holder = memoryHolder
-        let ids = memory.rows.isEmpty ? nil : TranscriptRowState.ids(in: update.rows)
+        let ids = memory.rows.isEmpty ? nil : keptIDs(update.rows)
         if let ids { rowState.restore(memory.rows, keeping: ids) }
         let requested = update.followRequest != memory.followRequest || update.jumpRequest != memory.jumpRequest
         let rows = update.rows
@@ -346,6 +370,7 @@ import SwiftUI
     ) {
         guard let viewport, viewport.hasView else { return }
         let current = currentAnchor()
+        let slide = beginFoldSlide(diff)
         isAdjusting = true
         let shownRow = diff.inserted.isEmpty ? nil : firstShownRowID()
         // Copy-on-write: what the change replaces, for the gaps it moves (`noteMovedGaps`).
@@ -363,8 +388,11 @@ import SwiftUI
         if diff.isFullReplace || !diff.removed.isEmpty {
             let ids = Set(indexByID.keys)
             pruneLayouts(keeping: ids)
-            rowState.prune(keeping: TranscriptRowState.ids(in: rows))
+            rowState.prune(keeping: keptIDs(rows))
         }
+        // A fold's rows are laid out before they show (closing forgot their layouts): placeholders would take their
+        // heights in the middle of the slide.
+        if isTogglingFold { layOutNow(diff.inserted, waiting: foldBudget) }
         // Before the view asks for heights: rows the store has laid out show drawn at once (a warm agent: every row).
         requestLayouts(diff.isFullReplace ? nil : diff.inserted.union(diff.reloaded))
         // Rows coming above the top shown one (Load earlier), or in its place: the view is not told where (#991).
@@ -383,10 +411,31 @@ import SwiftUI
         viewport.apply(diff, mode: mode, fading: diff.isFullReplace ? IndexSet() : fadingOut(diff, before: before.items))
         if mode == .incremental { noteMovedGaps(diff, before: before.items, beforeIndex: before.index) }
         viewport.fitDocument()
+        if isTogglingFold, let anchor { padCollapse(keeping: anchor) }
         // Rows added or changed in place slide into view while pinned; a full replace (first fill, retarget) snaps.
         restore(anchor, eligible: previous.existed, slides: commitSlides && !diff.isFullReplace)
         isAdjusting = false
         observeGeometry()
+        if let slide {
+            viewport.runFoldSlide(top: viewport.top(ofItem: slide.item), growth: rowsEnd - slide.end,
+                                  duration: Motion.toggleDuration(reduceMotion: reduceMotion))
+        }
+    }
+
+    /// A turn fold's change (#1508) is about to be made: the first item it moves and where the rows end, for the view to
+    /// play it. Nil: not one, or under Reduce Motion.
+    private func beginFoldSlide(_ diff: TranscriptItemDiff) -> (item: Int, end: Double)? {
+        guard isTogglingFold, !diff.isFullReplace, let viewport else { return nil }
+        viewport.endFoldSlide()
+        guard !reduceMotion, let item = [diff.inserted.first, diff.removed.first].compactMap({ $0 }).min() else { return nil }
+        viewport.beginFoldSlide(top: viewport.top(ofItem: item))
+        return (item, rowsEnd)
+    }
+
+    /// Where the items end, the bottom padding (#913) aside: never the document's height (a table stretches to its view).
+    var rowsEnd: Double {
+        guard let viewport, !items.isEmpty else { return 0 }
+        return viewport.top(ofItem: items.count - 1) + viewport.shownHeight(ofItem: items.count - 1) - bottomPadding.height
     }
 
     /// The removed items that fade out (#186): queued prompts (sent or cancelled), which faded in; never under Reduce

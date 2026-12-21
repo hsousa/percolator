@@ -606,10 +606,16 @@ final class TranscriptDrawnCell: NSView {
             return
         }
         guard let slot = elapsedSlot else { return }
-        let x = Self.contentX(width: Double(bounds.width))
         let piece = rowLayout?.pieces.first { $0.layout.decorations.contains(.elapsed(slot)) }
-        let top = piece.map { Double($0.origin.y) } ?? 0
-        setNeedsDisplay(CGRect(x: x + slot.x, y: top, width: max(bounds.width - x - slot.x, 0), height: bounds.height - top))
+        setNeedsDisplay(Self.elapsedDirtyRect(slot, piece: piece.map { CGPoint(x: Double($0.origin.x), y: Double($0.origin.y)) } ?? .zero,
+                                              contentX: Self.contentX(width: Double(bounds.width)), bounds: bounds))
+    }
+
+    /// What a tick redraws: from the time's left edge to the cell's right edge, from the piece's top down. A right-aligned
+    /// time (the live line's, #1337) ends at `slot.x` and grows leftwards, so it redraws the whole line's width.
+    static func elapsedDirtyRect(_ slot: ElapsedSlot, piece: CGPoint, contentX: Double, bounds: CGRect) -> CGRect {
+        let left = slot.rightAligned ? contentX : contentX + piece.x + slot.x
+        return CGRect(x: left, y: piece.y, width: max(Double(bounds.width) - left, 0), height: max(Double(bounds.height) - piece.y, 0))
     }
 
     var isTicking: Bool { elapsedTimer?.isValid == true }
@@ -783,12 +789,12 @@ final class TranscriptDrawnCell: NSView {
             selectionEmphasized: selectionEmphasized, thumbnail: { thumbnails[$0 ?? ""] })
     }
 
-    /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
+    /// The activity row's time in its slot (secondary, monospaced digits), as of now.
     private func drawElapsed(at x: Double, in context: CGContext) {
         guard let slot = elapsedSlot, let text = elapsedText,
               let piece = rowLayout?.pieces.first(where: { $0.layout.decorations.contains(.elapsed(slot)) }) else { return }
         let font = NSFont.monospacedDigitSystemFont(ofSize: slot.fontSize, weight: .regular)
-        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.tertiaryLabelColor])
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
         let line = CTLineCreateWithAttributedString(string)
         let shift = slot.rightAligned ? CTLineGetTypographicBounds(line, nil, nil, nil) : 0
         context.textPosition = CGPoint(x: x + piece.origin.x + slot.x - shift, y: piece.origin.y + slot.baseline)

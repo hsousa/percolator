@@ -33,8 +33,9 @@ import Testing
             String(String(describing: row).prefix { $0 != "(" })
         }
         let cases = Set(TranscriptGallery.entries(now: Self.now).flatMap(\.rows).map(name))
-        #expect(cases == ["prompt", "text", "thinking", "tool", "toolGroup", "turn", "exit", "agentExit", "notice",
-                          "agentNotice", "queued", "sending", "activity", "todos", "pendingQuestion"])
+        // No top-level thought rows since #1508: thoughts are steps of a group (or the live slot).
+        #expect(cases == ["prompt", "text", "tool", "toolGroup", "turn", "exit", "agentExit", "notice",
+                          "agentNotice", "queued", "sending", "activity", "todos", "pendingQuestion", "turnFold"])
     }
 
     /// Fixtures are the demo home's sessions: one entry per sample, by name, before what the gallery adds.

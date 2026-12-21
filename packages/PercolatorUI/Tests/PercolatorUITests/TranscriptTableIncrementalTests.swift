@@ -153,3 +153,61 @@ import Testing
         Self.expectConsistent(coordinator, plain, showsLoadEarlier: true)
     }
 }
+
+/// #1508: the agent surface's table folds turns: a streamed chunk still compares only the live turn's few items, and
+/// opening a fold updates the rows from its last input.
+@MainActor @Suite(.serialized, .timeLimit(.minutes(1))) struct TranscriptTableTurnFoldTests {
+    typealias T = TranscriptTableIncrementalTests
+    typealias Fixtures = IncrementalTranscriptTests
+
+    static func input(_ rows: TranscriptRows) -> TranscriptTableCoordinator.Input {
+        var input = T.input(rows)
+        input.foldsTurns = true
+        return input
+    }
+
+    @Test func foldedTurnsPatchAndAToggleUpdatesTheRows() throws {
+        var driver = T.conversation(exchanges: 200)
+        let transcript = IncrementalTranscript()
+        let coordinator = T.makeCoordinator()
+        defer { coordinator.dismantle() }
+        coordinator.update(Self.input(driver.build(transcript)))
+        #expect(coordinator.indexByID["turn-fold-u0"] != nil, "a finished turn isn't folded")
+        #expect(coordinator.indexByID["t0"] == nil, "a closed fold shows its turn's work")
+        let before = coordinator.counters.itemsCompared
+        driver.apply(Fixtures.delta("live", 0, "chunk"))
+        driver.publish()
+        coordinator.update(Self.input(driver.build(transcript)))
+        #expect(coordinator.counters.itemsCompared - before < 20, "a chunk compared the whole folded transcript")
+
+        coordinator.core.rowState.toggle("turn-fold-u0", default: false)
+        #expect(coordinator.indexByID["t0"] != nil, "opening the fold didn't show its turn's work")
+        coordinator.core.rowState.toggle("turn-fold-u0", default: false)
+        #expect(coordinator.indexByID["t0"] == nil)
+    }
+
+    /// A row a closed fold hides keeps its state (a call opened inside the fold stays open across closing it), and
+    /// revealing it opens its fold.
+    @Test func hiddenRowsKeepTheirStateAndARevealOpensTheirFold() throws {
+        let driver = T.conversation(exchanges: 3)
+        let transcript = IncrementalTranscript()
+        let coordinator = T.makeCoordinator()
+        defer { coordinator.dismantle() }
+        var input = Self.input(driver.build(transcript))
+        coordinator.update(input)
+        coordinator.core.rowState.toggle("turn-fold-u1", default: false)
+        coordinator.core.rowState.setExpanded("t1", true)
+        coordinator.core.rowState.toggle("turn-fold-u1", default: false)
+        #expect(coordinator.indexByID["t1"] == nil)
+        coordinator.update(input)
+        #expect(coordinator.core.rowState.isExpanded("t1", default: false), "closing the fold forgot the call inside it")
+
+        #expect(coordinator.core.foldHiding("t0") == "turn-fold-u0")
+        #expect(coordinator.core.foldHiding("u0") == nil)
+        let reveal = TranscriptReveal(rowID: "t0")
+        input.reveal = reveal
+        coordinator.update(input)
+        #expect(coordinator.indexByID["t0"] != nil, "the reveal didn't open the fold hiding the row")
+        #expect(reveal.isDone)
+    }
+}

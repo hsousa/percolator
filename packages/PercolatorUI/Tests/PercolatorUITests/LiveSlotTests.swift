@@ -32,8 +32,19 @@ import Testing
     func aLoneCallIsTheSlotRunningOrDoneAndKeepsItsRowID(done: [String]) {
         let rows = Self.rows(Self.conversation([Self.use("a")], done: done))
         #expect(rows.map(\.id) == ["u", "a"])
-        #expect(Self.slot(rows.last)?.live?.startedAt == Self.started)
         #expect(Self.slot(rows.last)?.liveCall?.id == "a")
+    }
+
+    /// #1508: the slot's clock is the running call's own (from its message's `sentAt`), not the turn's; with no call
+    /// running (or no time known) it has none.
+    @Test func theClockIsTheRunningCallsOwn() {
+        let sent = Self.started.addingTimeInterval(600)
+        var running = Conversation(items: [Builder.user("u", "go"),
+                                           .assistant(AssistantMessage(id: "m", parentToolUseID: nil, blocks: [Self.use("a")], sentAt: sent))])
+        #expect(Self.slot(Self.rows(running).last)?.live?.startedAt == sent)
+        running.toolResults = ["a": Self.result("a")]
+        #expect(Self.slot(Self.rows(running).last)?.live?.startedAt == nil)
+        #expect(Self.slot(Self.rows(Self.conversation([Self.use("a")])).last)?.live?.startedAt == nil)
     }
 
     @Test func aRunIsTheSlotUnderTheIdItSettlesWith() {
@@ -97,9 +108,10 @@ import Testing
         #expect(Self.slot(rows.last)?.members == [.thought(id: "m#0", text: "hm", isStreaming: true)])
     }
 
+    /// #1508: a settled thought alone has no row (the reply says it).
     @Test func aThoughtSettlesOnceTheTurnMovesOnOrEnds() {
         let replied = Self.rows(Self.conversation([.thinking("hm"), .text("so")]))
-        #expect(replied.map(\.id) == ["u", "m#0", "m#1", TurnActivity.rowID])
+        #expect(replied.map(\.id) == ["u", "m#1", TurnActivity.rowID])
         #expect(!replied.contains { Self.slot($0) != nil })
         #expect(!Self.rows(Self.conversation([.thinking("hm")]), AgentActivity()).contains { Self.slot($0) != nil })
     }

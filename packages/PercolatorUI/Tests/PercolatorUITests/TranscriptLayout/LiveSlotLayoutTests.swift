@@ -41,15 +41,25 @@ import Testing
         }
     }
 
-    @Test func theSlotNamesTheCallRunningThenRan() {
-        #expect(Rows.texts(Self.slot([Self.running("a", "List a")])).first == "Running List a")
-        #expect(Rows.texts(Self.slot([Self.done("a", "List a")])).first == "Ran List a")
+    @Test func theSlotNamesTheCallByItsDescription() {
+        #expect(Rows.texts(Self.slot([Self.running("a", "List a")])).first == "List a")
+        #expect(Rows.texts(Self.slot([Self.done("a", "List a")])).first == "List a")
     }
 
     @Test func theSlotHasTheBubblesAndTheTurnsClock() {
         let decorations = Self.slot([Self.running("a", "List a")]).pieces.flatMap(\.layout.decorations)
         #expect(decorations.contains { if case .bubbles = $0 { true } else { false } })
         #expect(decorations.contains { if case .elapsed(let slot) = $0 { slot.start == Self.started } else { false } })
+    }
+
+    /// The time sits on the trailing items' baseline (centred on the line, as the chevron is), not on the title's.
+    @Test func theTimeSharesTheTrailingTextsBaseline() throws {
+        let row = Self.slot([Group.call("a", description: "List a", error: true)])
+        let header = try #require(row.pieces.first)
+        let time = try #require(header.layout.decorations.lazy.compactMap { if case .elapsed(let slot) = $0 { slot } else { nil } }.first)
+        let failed = try #require(header.layout.texts.first { $0.layout.string.string == "1 failed" })
+        let baseline = Double(failed.origin.y) + Double(try #require(failed.layout.lines.first).origin.y)
+        #expect(abs(time.baseline - baseline) < 0.01)
     }
 
     @Test func aFailureIsCountedOnTheSlot() {
@@ -63,7 +73,7 @@ import Testing
         let lone = Self.slot([Self.running("a", "List a")])
         let fold = try Rows.fold(lone, "group-a")
         #expect(!fold.expandsByDefault)
-        #expect(lone.regions.first == AccessibleRegion(id: TurnActivity.rowID, rect: fold.toggle, text: "Running List a", kind: .toggle,
+        #expect(lone.regions.first == AccessibleRegion(id: TurnActivity.rowID, rect: fold.toggle, text: "List a", kind: .toggle,
                                                        key: "group-a"))
         #expect(lone.id == "a")
         #expect(lone.height(["group-a": true]) > lone.height(["group-a": false]))
@@ -157,20 +167,33 @@ extension LiveSlotLayoutTests {
     @Test func theNextCallNamesTheSlotAgain() {
         let row = Self.slot([.tool(Self.done("a", "List a")), Self.thought("t1", "**Parsing contours**"),
                              .tool(Self.done("b", "List b"))])
-        #expect(Rows.texts(row).first == "Ran List b")
+        #expect(Rows.texts(row).first == "List b")
     }
 
-    /// A thought streaming while a call still runs leaves the slot to the call.
-    @Test func aRunningCallKeepsTheSlot() {
+    /// A thought streaming while a call still runs leaves the slot to the call; it says itself on the line under it
+    /// (#1508), which the opened slot drops (its entries show the thought).
+    @Test func aRunningCallKeepsTheSlot() throws {
         let row = Self.slot([.tool(Self.running("a", "List a")), Self.thought("t1", "**Parsing contours**", streaming: true)])
-        #expect(Rows.texts(row).first == "Running List a")
+        #expect(Rows.texts(row).first == "List a")
+        let line = try #require(row.regions.first { $0.id == "turn-activity-thought" })
+        #expect(line.text == "Parsing contours")
+        #expect(row.height(["group-a": false]) > Self.activityHeight)
+        #expect(row.folds.contains { $0.key == "group-a" && $0.inverted && $0.start <= line.rect.minY && $0.end >= line.rect.maxY })
+    }
+
+    /// #1508: the newest thought before the running call says itself under the line too; none without a running call.
+    @Test func theNewestThoughtSitsUnderARunningCall() {
+        let running = Self.slot([Self.thought("t1", "**Checking the review**"), .tool(Self.running("a", "List a"))])
+        #expect(running.regions.first { $0.id == "turn-activity-thought" }?.text == "Checking the review")
+        let ran = Self.slot([Self.thought("t1", "**Checking the review**"), .tool(Self.done("a", "List a"))])
+        #expect(!ran.regions.contains { $0.id == "turn-activity-thought" })
     }
 
     /// A thought without words on one line yet (long prose, no headline) leaves the slot to the call.
     @Test func aThoughtWithoutASummaryLeavesTheCall() {
         let prose = String(repeating: "Considering the shapes of the grapes carefully. ", count: 20)
         let row = Self.slot([.tool(Self.done("a", "List a")), Self.thought("t1", prose)])
-        #expect(Rows.texts(row).first == "Ran List a")
+        #expect(Rows.texts(row).first == "List a")
     }
 
     @Test func thoughtsWithoutASummaryNameNothing() {

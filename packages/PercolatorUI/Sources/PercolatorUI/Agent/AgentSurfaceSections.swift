@@ -95,6 +95,7 @@ struct AgentTranscriptSection: View {
             await SlotNoteTicker.run { slotTick &+= 1 }
         }
         .environment(\.pendingQuestionHost, pendingQuestionHost)
+        .environment(\.transcriptFoldsTurns, true)
         .environment(\.transcriptCatchesUp, session.isCatchingUp)
         .environment(\.taskKeysByToolUse, Dictionary(
             session.tasks.compactMap { task in task.toolUseID.map { ($0, task.key) } }, uniquingKeysWith: { _, newer in newer }

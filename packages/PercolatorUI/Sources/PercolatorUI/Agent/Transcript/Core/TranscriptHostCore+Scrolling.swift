@@ -139,14 +139,14 @@ extension TranscriptHostCore {
 
     /// A collapse shortened the document under a view that keeps `anchor` in place: pads the bottom by what the
     /// document lost below the view, so nothing moves (#913).
-    private func padCollapse(keeping anchor: TranscriptScroller.Anchor) {
+    func padCollapse(keeping anchor: TranscriptScroller.Anchor) {
         guard let viewport, viewport.hasView, let index = indexByID[anchor.id] else { return }
         let wanted = scroller.offset(
             restoring: anchor, itemTops: [(anchor.id, top(ofItem: index))],
             contentHeight: .greatestFiniteMagnitude, viewportHeight: viewport.viewportHeight
         )
         let before = bottomPadding.height
-        bottomPadding.grant(offset: wanted, realMax: realBottomOffset)
+        bottomPadding.grant(offset: wanted, realMax: wanted > 0 ? rowsEnd - viewport.viewportHeight : realBottomOffset)
         if bottomPadding.height != before { applyBottomPadding() }
     }
 
@@ -167,6 +167,16 @@ extension TranscriptHostCore {
     /// An expansion changed (`id` may be a nested row's or a derived key): the top-level row holding it takes its other
     /// height (both states are laid out).
     func rowStateChanged(_ id: String) {
+        // A turn fold's rows come and go: an update, not a height change; the view plays it (`TranscriptFoldSlide`).
+        // Like any toggle it never keeps the bottom (#913): the rows above stay and the turn opens downward.
+        if TurnFold.promptID(ofKey: id) != nil {
+            if scroller.pin.isPinned { stopFollowing() }
+            if let index = indexByID[id] { viewport?.refreshCells(IndexSet(integer: index), turning: !reduceMotion) }
+            isTogglingFold = true
+            defer { isTogglingFold = false }
+            onTurnFoldToggle?()
+            return
+        }
         let key = TranscriptRowState.owner(ofKey: id)
         let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
         guard let owner, let index = indexByID[owner.id] else { return }
@@ -348,6 +358,23 @@ extension TranscriptHostCore {
 
     /// Scrolls the row holding `reveal`'s (its own, the group of calls with it, expanded and scrolled to the call, or the
     /// question card hiding it) to the top and flashes it; nothing until the items hold it.
+    /// The key of the turn fold that hides `rowID` (a row of the unfolded rows, or a group's member); nil when none does.
+    func foldHiding(_ rowID: String) -> String? {
+        guard let unfoldedRows else { return nil }
+        var prompt: String?
+        for row in unfoldedRows {
+            if case .prompt(let message) = row {
+                if message.id == rowID { return nil }  // a prompt never folds
+                prompt = message.id
+            }
+            guard row.id == rowID || row.toolRows.contains(where: { $0.id == rowID }) else { continue }
+            guard let prompt else { return nil }
+            for case .turnFold(let fold) in rows where fold.promptID == prompt { return fold.id }
+            return nil
+        }
+        return nil
+    }
+
     func show(_ reveal: TranscriptReveal) {
         guard let viewport, viewport.hasView else { return }
         var index = indexByID[reveal.rowID]
@@ -367,7 +394,14 @@ extension TranscriptHostCore {
             guard case .row(.pendingQuestion(let pending)) = item else { return false }
             return pending.request?.toolUseID == reveal.rowID
         }
-        guard let index else { return }
+        guard let index else {
+            // A row a closed turn fold hides (#1508): open the fold; the update it makes reveals the row.
+            if let fold = foldHiding(reveal.rowID), !rowState.isExpanded(fold, default: false) {
+                rowState.setExpanded(fold, true)
+                viewport.endFoldSlide()  // the view goes to the row: nothing to play where it was
+            }
+            return
+        }
         reveal.isDone = true
         endScrollAnimation()
         stopFollow()
@@ -447,7 +481,9 @@ extension TranscriptHostCore {
     /// Keeps only the padding the view's position still needs (it only shrinks).
     func shrinkBottomPadding() {
         guard bottomPadding.isActive else { return }
-        if bottomPadding.observe(offset: visibleTop, realMax: realBottomOffset) { applyBottomPadding() }
+        // Rows shorter than the view (a turn fold closed over most of them) need their whole shortfall padded.
+        let realMax = visibleTop > 0 ? rowsEnd - (viewport?.viewportHeight ?? 0) : realBottomOffset
+        if bottomPadding.observe(offset: visibleTop, realMax: realMax) { applyBottomPadding() }
     }
 
     /// Tells the view the bottom spacer's height changed.

@@ -77,6 +77,7 @@ final class TranscriptFileLinksUITests: PercolatorCompanionUITestCase {
 
         // A tool result's picture (the Read's, once its row is expanded) opens the viewer too; Done closes it.
         showAgent(app)
+        transcript(app).openTurnFolds()
         let tool = transcript(app).descendants(matching: .any).matching(identifier: "tool-line-toolu_read").firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), app.debugDescription)
         let toolPicture = transcript(app).descendants(matching: .any).matching(identifier: "tool-picture-toolu_read-0").firstMatch

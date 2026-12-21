@@ -128,6 +128,7 @@ enum TranscriptLayoutBuilder {
             PromptLayout.queued(prompt, paused: paused, rowID: row.id, version: version, context: context)
         case .turn(let id, let result, let at):
             StatusRowLayout.turn(id: id, result: result, at: at, version: version, context: context)
+        case .turnFold(let fold): StatusRowLayout.turnFold(fold, version: version, context: context)
         case .exit(let id, let exit):
             StatusRowLayout.exit(id: id, title: ExitRowText.title(exit), message: exit.message, version: version,
                                  context: context)

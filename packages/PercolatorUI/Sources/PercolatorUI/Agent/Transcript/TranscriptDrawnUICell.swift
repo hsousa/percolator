@@ -553,12 +553,12 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         drawnActivityWord = line.word
     }
 
-    /// The activity row's time in its slot (tertiary, monospaced digits), as of now.
+    /// The activity row's time in its slot (secondary, monospaced digits), as of now.
     private func drawElapsed(in context: CGContext) {
         guard let (slot, origin) = elapsedSlot, let text = TurnActivityRules.elapsed(since: slot.start, now: now()) else { return }
         let x = TranscriptRowPainter.contentX(width: Double(bounds.width))
         let font = UIFont.monospacedDigitSystemFont(ofSize: slot.fontSize, weight: .regular)
-        let color = UIColor.tertiaryLabel.resolvedColor(with: traitCollection)
+        let color = UIColor.secondaryLabel.resolvedColor(with: traitCollection)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]))
         context.saveGState()
         defer { context.restoreGState() }

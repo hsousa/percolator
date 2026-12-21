@@ -20,6 +20,7 @@ final class EditCollapsedUITests: PercolatorUITestCase {
         let transcript = app.scrollViews["transcript"].firstMatch
         XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), "the turn never finished")
 
+        openTurnFolds(in: transcript)
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_edit").firstMatch
         let diffLine = transcript.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "let value1 = 1")).firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10))
@@ -51,6 +52,7 @@ final class EditCollapsedUITests: PercolatorUITestCase {
         let transcript = app.scrollViews["transcript"].firstMatch
         XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), "the turn never finished")
 
+        openTurnFolds(in: transcript)
         let tool = transcript.descendants(matching: .any).matching(identifier: "tool-line-toolu_edit").firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10))
         tool.click()

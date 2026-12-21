@@ -160,13 +160,11 @@ struct PanelToolbarMenuEntry: View {
 
     var body: some View {
         switch item {
+        case .picker(let choice) where choice.title?.isEmpty == false:
+            // A submenu named by the title (#1493): iOS drops an inline picker's title.
+            picker(choice).pickerStyle(.menu)
         case .segmented(let choice), .picker(let choice):
-            Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
-                ForEach(choice.options, id: \.value) { option in
-                    if let symbol = option.symbol { Label(option.title, systemImage: symbol).tag(option.value) } else { Text(option.title).tag(option.value) }
-                }
-            }
-            .pickerStyle(.inline)
+            picker(choice).pickerStyle(.inline)
         case .search(let search):
             Button(String(localized: "Search", bundle: #bundle)) {}
                 .disabled(true)
@@ -182,6 +180,14 @@ struct PanelToolbarMenuEntry: View {
             .disabled(action.disabled == true || runner.model.isBusy(id))
         case .unknown:
             EmptyView()
+        }
+    }
+
+    private func picker(_ choice: PanelChoice) -> some View {
+        Picker(choice.title ?? "", selection: stringBinding(choice.id)) {
+            ForEach(choice.options, id: \.value) { option in
+                if let symbol = option.symbol { Label(option.title, systemImage: symbol).tag(option.value) } else { Text(option.title).tag(option.value) }
+            }
         }
     }
 

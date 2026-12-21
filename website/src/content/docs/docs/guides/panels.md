@@ -227,7 +227,9 @@ Every component draws with the platform's own controls; a panel never sets fonts
 
 Toolbar controls: `segmented` and `picker` (`id`, `title`, `value`, `options`), `search` (`id`, `placeholder`,
 `value`), `toggle` (`id`, `title`, `symbol`, `value`) and `button` (an action with an `id`). The values of all but
-buttons come back in `state`. With a multi-selection list, toolbar buttons act on the selected rows.
+buttons come back in `state`. A picker in the bar shows only its chosen option; its `title` is its tooltip and VoiceOver
+label, and names its submenu when it moves into the `…` menu, so give options titles that read on their own ("All
+labels", not "All"). With a multi-selection list, toolbar buttons act on the selected rows.
 
 Row and card **accessories**: `text`, `date` (an ISO 8601 date, shown relative), `count` (a number and optional
 `symbol`), `symbol` (with a `label` for VoiceOver) and `progress` (`value` from 0 to 1; without one, a spinner).

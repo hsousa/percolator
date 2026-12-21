@@ -1,0 +1,1 @@
+INTERNAL: Panel toolbar: pickers draw only their value; the title names their submenu in the … menu. (#1493)

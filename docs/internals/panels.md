@@ -330,7 +330,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Toolbar
 
 - Anatomy: a bar at the top of the panel; leading controls in order, `primary` button last at the trailing edge.
-  Kinds: segmented, picker (menu-style, its title as label), search (field), button (symbol + title; icon-only on
+  Kinds: segmented, picker (menu-style, only its value drawn; its title is the accessibility label and `.help`,
+  and names its submenu in a `…` menu; untitled = inline there), search (field), button (symbol + title; icon-only on
   Mac when the bar is narrow, title in `.help`), toggle (button-style, filled when on).
 - Spacing `toolbarSpacing`, padding `toolbarPadding`. Overflow: controls that don't fit fold into a trailing `…` menu
   from the end, the primary button and search last.

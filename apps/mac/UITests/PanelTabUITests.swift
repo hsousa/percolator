@@ -108,6 +108,27 @@ final class PanelTabUITests: PercolatorUITestCase {
         }
     }
 
+    /// A toolbar picker draws its value only (#1493); its title is still what VoiceOver reads.
+    func testAToolbarPickerKeepsItsTitleAsTheAccessibilityLabel() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"toolbar":[{"kind":"picker","id":"label","title":"Label","value":"all",
+               "options":[{"value":"all","title":"All labels"},{"value":"bug","title":"Bug"}]}],
+             "body":{"kind":"empty","title":"Nothing"}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let picker = element("panel-toolbar-label")
+        XCTAssertTrue(picker.waitForExistence(timeout: 15), "the toolbar's picker is missing")
+        XCTAssertEqual(picker.label, "Label")
+        XCTAssertEqual(picker.value as? String, "All labels")
+    }
+
     /// A body form and a toolbar button that opens a form in a sheet (#1420).
     private static let formTree = #"""
         {"panelAPI":1,

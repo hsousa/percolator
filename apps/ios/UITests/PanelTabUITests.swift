@@ -98,6 +98,34 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertEqual(field.value as? String, "Third")
     }
 
+    /// A toolbar of one picker over a list.
+    private static let pickerTree = #"""
+        {"panelAPI":1,"badge":{"text":"3"},
+         "toolbar":[{"kind":"picker","id":"label","title":"Label","value":"all",
+                     "options":[{"value":"all","title":"All labels"},{"value":"bug","title":"Bug"}]}],
+         "body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r1","title":"First"}]}]}}
+        """#
+
+    /// A toolbar picker (#1493): on an iPhone ⋯ names it by its title; at regular width (iPad) it sits in the panel's bar
+    /// with only its value drawn, and VoiceOver still reads its title and value.
+    func testAToolbarPickerIsNamedInTheMenuAndKeepsItsLabelInTheBar() async throws {
+        let app = try await openPanel(tree: Self.pickerTree)
+        element(app, "panel-more").tap()
+        let submenu = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Label")).firstMatch
+        XCTAssertTrue(submenu.waitForExistence(timeout: 5), "⋯ doesn't name the picker: \(app.debugDescription)")
+        submenu.tap()
+        let option = app.collectionViews.buttons["All labels"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), "the submenu lacks the options: \(app.debugDescription)")
+        option.tap()
+        XCTAssertTrue(option.waitForNonExistence(timeout: 5))
+        app.buttons["debug.sizeClass"].tap()
+        let picker = element(app, "panel-toolbar-label")
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "no picker in the bar: \(app.debugDescription)")
+        let spoken = "\(picker.label) \(picker.value as? String ?? "")"
+        XCTAssertTrue(spoken.contains("Label"), "the picker lost its title: \(spoken)")
+        XCTAssertTrue(spoken.contains("All labels"), "the picker lost its value: \(spoken)")
+    }
+
     /// A multi-selection list on an iPhone: Select (⋯) enters edit mode, taps select instead of acting, the toolbar's
     /// button counts the selection ("Close 2") and acting on it ends edit mode.
     func testSelectInTheMoreMenuPicksRowsForAToolbarButton() async throws {

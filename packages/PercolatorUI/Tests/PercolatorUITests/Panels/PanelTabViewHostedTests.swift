@@ -120,6 +120,35 @@ import Testing
         #expect(Set(heights).count == 1, "tile heights differ: \(heights)")
     }
 
+    /// A toolbar picker (#1493) draws its value only: its title takes no width in the bar.
+    @Test func aToolbarPickersTitleTakesNoRoom() throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        let widths = try [#""title":"State","#, #""title":"A much longer picker title","#, ""].map { title in
+            let items = try PanelPresentationTests.decode([PanelToolbarItem].self, #"""
+            [{"kind":"picker","id":"state",\#(title)"value":"open","options":[{"value":"open","title":"Open"}]}]
+            """#)
+            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil, running: false)
+                .environment(\.panelGeometry, .mac)).fittingSize.width
+        }
+        #expect(Set(widths).count == 1, "the title takes room: \(widths)")
+    }
+
+    /// In a `…` menu (#1493) a titled picker is one submenu; an untitled one (a submenu without a name) lists its options.
+    @Test func aMenuEntryPickerIsASubmenuOnlyWithATitle() throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        let heights = try [#""title":"State","#, #""title":"","#, ""].map { title in
+            let items = try PanelPresentationTests.decode([PanelToolbarItem].self, #"""
+            [{"kind":"picker","id":"state",\#(title)"value":"open","options":[{"value":"open","title":"Open","symbol":"circle"},
+              {"value":"closed","title":"Closed"},{"value":"all","title":"All"},{"value":"mine","title":"Mine"}]}]
+            """#)
+            return NSHostingView(rootView: PanelToolbarMenuEntry(item: items[0], index: 0, selectedRows: nil, runner: runner)
+                .frame(width: 300)).fittingSize.height
+        }
+        #expect(heights[1] == heights[2] && heights[1] > heights[0] * 2, "heights: \(heights)")
+    }
+
     /// A form (#1420) with symbols, an unknown field and set dates draws submitting, and a button's form draws in a sheet.
     @Test func aFormDrawsSubmittingAndInASheet() async throws {
         let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(#"""

@@ -77,7 +77,10 @@ struct PanelToolbarView: View {
                 ForEach(choice.options, id: \.value) { option in optionLabel(option).tag(option.value) }
             }
             .pickerStyle(.menu)
+            // The value says what it is (#1493); the title stays the accessibility label.
+            .labelsHidden()
             .fixedSize()
+            .help(choice.title ?? "")
             .accessibilityIdentifier(PanelIDs.toolbar(choice.id))
         case .search(let search):
             PanelSearchField(search: search, model: runner.model)

@@ -73,6 +73,11 @@ struct SessionWorkspaceView: View {
                 }
             }
             .coordinateSpace(.named(TabDropFrames.space))
+            // Zero-size, at the row's origin: it converts views and clicks to the row's space (#1502).
+            .background(alignment: .topLeading) {
+                RegionFocusAnchor(sessionID: facts.sessionID, layout: layout, scene: scene, store: host.store, frames: frames)
+                    .frame(width: 0, height: 0)
+            }
             // The row's own bounds: the space above is defined on it, drop locations are local to it.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .local) } action: { frames.row = $0 }
             // Its own accessibility container (#299): a drop destination over the workspace answered the accessibility

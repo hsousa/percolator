@@ -5,7 +5,7 @@ import UIKit
 
 /// UIKit twin of the Mac `SimulatorInputLayer` (#294): fingers over the picture go through `TouchGestureTracker` (one
 /// finger = the device's touch, two = zoom/pan of the picture). Mapping is `SimulatorInputMapping`'s, or `hitMap`'s
-/// (zoom, turn, fold) when given. No hardware keyboard yet (`sendText`/`onFocusChange`/`onZoomKey` kept for the shared
+/// (zoom, turn, fold) when given. No hardware keyboard yet (`sendText`/`onZoomKey` kept for the shared
 /// call site). Hidden from accessibility (the toolbar is the a11y surface).
 struct SimulatorInputLayer: UIViewRepresentable {
     let pixelSize: CGSize
@@ -15,7 +15,6 @@ struct SimulatorInputLayer: UIViewRepresentable {
     let isSettling: Bool
     let send: @MainActor (SimulatorTouch) -> Void
     let sendText: @MainActor ([SimulatorKeyAction]) -> Void
-    let onFocusChange: @MainActor (Bool) -> Void
     var hitMap: SimulatorHitMap?
     var areaOrigin: CGPoint = .zero
     var pansOnScroll = false
@@ -25,15 +24,13 @@ struct SimulatorInputLayer: UIViewRepresentable {
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
-         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in },
-         onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
+         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in }) {
         self.pixelSize = pixelSize
         self.orientationDegrees = orientationDegrees
         self.isEnabled = isEnabled
         self.isSettling = isSettling
         self.send = send
         self.sendText = sendText
-        self.onFocusChange = onFocusChange
     }
 
     /// Maps through `hitMap` (the layer sits at its `visibleScreenRect`) and reports pinches and two-finger pans.

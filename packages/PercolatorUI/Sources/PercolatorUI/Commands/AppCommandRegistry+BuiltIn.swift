@@ -106,6 +106,22 @@ extension AppCommandRegistry {
                 symbol: "sidebar.right", shortcut: CommandShortcut("s", [.command, .option]), menu: menu(3), isEnabled: session
             ) { $0.toggleSide() },
             AppCommand(
+                id: "focus-region-left", title: text("Focus Region to the Left"), keywords: ["focus", "move"], symbol: "arrow.left.square",
+                shortcut: CommandShortcut(arrow: .leftArrow, [.command, .control]), menu: menu(3), isEnabled: session
+            ) { $0.focusRegion(.left) },
+            AppCommand(
+                id: "focus-region-right", title: text("Focus Region to the Right"), keywords: ["focus", "move"], symbol: "arrow.right.square",
+                shortcut: CommandShortcut(arrow: .rightArrow, [.command, .control]), menu: menu(3), isEnabled: session
+            ) { $0.focusRegion(.right) },
+            AppCommand(
+                id: "focus-region-up", title: text("Focus Region Above"), keywords: ["focus", "move"], symbol: "arrow.up.square",
+                shortcut: CommandShortcut(arrow: .upArrow, [.command, .control]), menu: menu(3), isEnabled: session
+            ) { $0.focusRegion(.up) },
+            AppCommand(
+                id: "focus-region-down", title: text("Focus Region Below"), keywords: ["focus", "move"], symbol: "arrow.down.square",
+                shortcut: CommandShortcut(arrow: .downArrow, [.command, .control]), menu: menu(3), isEnabled: session
+            ) { $0.focusRegion(.down) },
+            AppCommand(
                 id: "next-tab", title: text("Next Tab"), symbol: "chevron.right", shortcut: CommandShortcut("]", [.command, .option]),
                 menu: menu(4), isEnabled: session) { $0.cycleTab(1) },
             AppCommand(

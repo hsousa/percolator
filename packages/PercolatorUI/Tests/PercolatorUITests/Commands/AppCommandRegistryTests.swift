@@ -1,3 +1,4 @@
+import PercolatorClient
 import SwiftUI
 import Testing
 @testable import PercolatorUI
@@ -33,6 +34,7 @@ import Testing
     func toggleWebInspector() { entries.append("toggleWebInspector") }
     func toggleBottom() { entries.append("toggleBottom") }
     func toggleSide() { entries.append("toggleSide") }
+    func focusRegion(_ direction: RegionDirection) { entries.append("focusRegion \(direction)") }
     func cycleTab(_ step: Int) { entries.append("cycleTab \(step)") }
     func goBack() { entries.append("goBack") }
     func goForward() { entries.append("goForward") }
@@ -59,7 +61,8 @@ extension CommandContext {
 
     static let sessionCommands: Set<String> = [
         "new-terminal", "new-browser-tab", "new-simulator-tab", "show-diff", "show-files", "toggle-bottom-region",
-        "toggle-side-region", "next-tab", "previous-tab",
+        "toggle-side-region", "next-tab", "previous-tab", "focus-region-left", "focus-region-right", "focus-region-up",
+        "focus-region-down",
     ]
 
     // MARK: Menus
@@ -77,7 +80,8 @@ extension CommandContext {
              "Show Files ⇧⌘E", "Show Tasks -"],
             ["Open Location ⌘L", "Reload Page ⌘R", "Copy Page URL ⇧⌘C", "Open Page in Default Browser ⌥⌘O",
              "Show Web Inspector ⌥⌘I"],
-            ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S"],
+            ["Toggle Bottom Region ⌘J", "Toggle Side Region ⌥⌘S", "Focus Region to the Left ⌃⌘←", "Focus Region to the Right ⌃⌘→",
+             "Focus Region Above ⌃⌘↑", "Focus Region Below ⌃⌘↓"],
             ["Next Tab ⌥⌘]", "Previous Tab ⌥⌘["],
             ["Back ⌘[", "Forward ⌘]", "Next Session ⇧⌘]", "Previous Session ⇧⌘["],
             (1 ... 9).map { "Session \($0) ⌘\($0)" },
@@ -356,6 +360,13 @@ extension CommandContext {
         }
         #expect(log.entries == ["newSession", "newWindow", "addHost", "toggleCommandPalette", "cycleTab 1", "cycleTab -1",
                                 "goBack", "goForward", "cycleSession 1", "cycleSession -1", "switchToSession 3"])
+    }
+
+    /// #1502: each arrow asks for its own direction.
+    @Test func theFocusCommandsGoTheirArrowsWay() throws {
+        let log = CommandLog()
+        for way in ["left", "right", "up", "down"] { try command("focus-region-\(way)").run(log) }
+        #expect(log.entries == ["focusRegion left", "focusRegion right", "focusRegion up", "focusRegion down"])
     }
 
     @Test func everyCommandRunsSomething() {

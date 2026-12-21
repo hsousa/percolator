@@ -75,6 +75,29 @@ import Testing
         return session
     }
 
+    @Observable @MainActor final class FocusRequests { var count = 0 }
+
+    private struct Requested<Content: View>: View {
+        let requests: FocusRequests
+        let content: Content
+        var body: some View { content.environment(\.surfaceFocusRequest, requests.count) }
+    }
+
+    /// #1502: a host's focus request gives the cards the keyboard; showing the tab alone doesn't.
+    @Test func aFocusRequestFocusesTheCards() async {
+        let session = start([Self.summary("a.txt")])
+        defer { Task { await session.stop() } }
+        let requests = FocusRequests()
+        var gained = 0
+        let view = Requested(requests: requests, content: DiffSurfaceView(source: session, onFocusGained: { gained += 1 }))
+        let (_, window) = await render(view, width: 700, height: 500, key: true) { _ in session.files["a.txt"] != nil }
+        defer { window.close() }
+        window.makeFirstResponder(nil)
+        gained = 0
+        requests.count += 1
+        #expect(await waitFor { gained > 0 })
+    }
+
     @Test func aLongLineScrollsSidewaysInsideItsCard() async throws {
         let session = start([Self.summary("package.json")])
         defer { Task { await session.stop() } }

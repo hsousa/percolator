@@ -24,6 +24,7 @@ struct PanelTabSurface: View {
                     Task { await WorkspaceActions(store: host.store, scene: scene).close(.panel(tabID), in: session) }
                 })
                 .environment(\.panelHostActions, hostActions)
+                .environment(\.surfaceFocusRequest, scene.surfaceFocusRequests[.panel(tabID), default: 0])
             }
         }
         .onAppear { acquire() }

@@ -969,8 +969,6 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
             }
         }
         #expect(SimulatorFrameLayout.unframed(available: CGSize(width: CGFloat.nan, height: 10)).screen == .zero)
-        #expect(SimulatorKeyboardFocusBorder.cornerRadius(screen: 0) == SimulatorKeyboardFocusBorder.defaultCornerRadius)
-        #expect(SimulatorKeyboardFocusBorder.cornerRadius(screen: 30) == 30)
     }
 
     /// The framed screen keeps its picture's view (same NSView, made once) while its layout goes unframed → framed →
@@ -1214,16 +1212,6 @@ private final class SurfaceSource: SimulatorSource, @unchecked Sendable {
 
     private static func texts(_ source: SurfaceSource) -> [SimulatorTextParams] {
         source.requests.compactMap { if case .simulatorText(let params) = $0 { params } else { nil } }
-    }
-
-    /// In-process hosting builds no accessibility tree (the Mac UI test reads the id); this pins the contract and that the
-    /// border lays out with the content-less shape sized by its frame.
-    @Test func theFocusBorderKeepsItsIdentifierAndFillsItsFrame() {
-        #expect(SimulatorKeyboardFocusBorder.identifier == "simulator-keyboard-focus")
-        let hosting = NSHostingView(rootView: SimulatorKeyboardFocusBorder().frame(width: 100, height: 80))
-        hosting.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
-        hosting.layoutSubtreeIfNeeded()
-        #expect(hosting.fittingSize.width == 100 && hosting.fittingSize.height == 80)
     }
 }
 

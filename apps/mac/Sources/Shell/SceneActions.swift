@@ -22,6 +22,9 @@ struct SceneActions {
     /// The host's panel tab models (#1419); nil: Search Panel is off.
     var panelTabs: PanelTabModelRegistry?
 
+    /// A focus command with nowhere to go.
+    var beep: @MainActor () -> Void = { SystemBeep.play() }
+
     var hasSession: Bool { scene.selectedSessionID != nil }
 
     private var workspace: WorkspaceActions { WorkspaceActions(store: store, scene: scene) }
@@ -47,6 +50,17 @@ struct SceneActions {
         guard let session = current else { return }
         let collapsed = !session.effectiveLayout.sideCollapsed
         Task { await workspace.setCollapsed(.side, collapsed, in: session) }
+    }
+
+    /// ⌃⌘ + arrow (#1502): the shown tab of the region beside the focused one takes keyboard focus; none there, or a sheet
+    /// up: a beep.
+    func focusRegion(_ direction: RegionDirection) {
+        guard let session = current else { return }
+        let layout = session.effectiveLayout
+        let from = scene.focusedRegion(in: session.id, layout: layout)
+        guard scene.regionFocus?.isBlocked != true, let target = RegionNavigation.neighbour(of: from, direction, in: layout),
+              let surface = scene.selection(in: session)[target] else { return beep() }
+        scene.select(surface, in: session)
     }
 
     func openDiff() {
@@ -305,6 +319,7 @@ struct SceneActions {
     func toggleWebInspector() { actions?.toggleWebInspector() }
     func toggleBottom() { actions?.toggleBottom() }
     func toggleSide() { actions?.toggleSide() }
+    func focusRegion(_ direction: RegionDirection) { actions?.focusRegion(direction) }
     func cycleTab(_ step: Int) { actions?.cycleTab(step) }
     func switchToSession(at index: Int) { actions?.switchToSession(at: index) }
     func goBack() { actions?.goBack() }

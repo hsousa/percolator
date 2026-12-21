@@ -54,6 +54,51 @@ final class WorkspaceUITests: PercolatorUITestCase {
         assertSelected(terminalTab, "the bottom tab bar's terminal")
     }
 
+    /// #1502: the focused region follows clicks and ⌃⌘ + arrow, and typing goes there; a hidden region is no target.
+    func testRegionFocusFollowsClicksAndTheArrowCommands() async throws {
+        try installFakeClaude()
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let agentTab = "tab-agent:\(seed.sessions[0].agents[0].id)"
+        try await daemon.withConnection { client, _ in
+            _ = try await client.applyLayout([.openTab(.files, in: .side, at: nil), .setCollapsed(.side, false)], to: seed.sessions[0].id)
+        }
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let composer = element("composer-field")
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.click()
+        assertFocused(element(agentTab))
+
+        app.typeKey(.downArrow, modifierFlags: [.command, .control]) // the bottom region is hidden
+        assertFocused(element(agentTab))
+        app.typeKey(.rightArrow, modifierFlags: [.command, .control])
+        assertFocused(element("tab-files"))
+        XCTAssertNotEqual(element(agentTab).value as? String, "Focused")
+        app.typeKey(.leftArrow, modifierFlags: [.command, .control])
+        assertFocused(element(agentTab))
+        app.typeText("typed after the arrow")
+        XCTAssertTrue((composer.value as? String ?? "").contains("typed after the arrow"), "the composer has the keyboard")
+
+        app.typeKey("t", modifierFlags: .command)
+        let terminalTab = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'tab-terminal:'")).firstMatch
+        XCTAssertTrue(terminalTab.waitForExistence(timeout: 20)) // the first terminal captures the shell environment
+        assertFocused(terminalTab)
+        app.typeKey(.upArrow, modifierFlags: [.command, .control])
+        assertFocused(element(agentTab))
+        app.typeKey(.downArrow, modifierFlags: [.command, .control])
+        assertFocused(terminalTab)
+        composer.click()
+        assertFocused(element(agentTab))
+        element("tab-files").click()
+        assertFocused(element("tab-files"))
+    }
+
+    private func assertFocused(_ tab: XCUIElement, line: UInt = #line) {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Focused'"), object: tab)
+        XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 5), .completed, "\(tab) is not in the focused region", line: line)
+    }
+
     private func assertSelected(_ id: String) {
         let tab = element(id)
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "no \(id)")

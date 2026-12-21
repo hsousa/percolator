@@ -117,6 +117,7 @@ import UIKit
     func toggleWebInspector() {}
     func toggleBottom() {}
     func toggleSide() {}
+    func focusRegion(_ direction: RegionDirection) {}
     func cycleTab(_ step: Int) {}
     func goBack() {}
     func goForward() {}

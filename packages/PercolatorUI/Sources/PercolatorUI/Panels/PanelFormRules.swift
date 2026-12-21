@@ -12,6 +12,14 @@ public enum PanelFormRules {
 
     public static func layout(inHeader: Bool) -> Layout { inHeader ? .inline : .grouped }
 
+    /// The field a form takes the keyboard in when its panel is asked to (#1502): the first one typed in; nil: none is.
+    static func firstTypedField(_ form: PanelForm) -> String? {
+        for case .input(let input) in form.fields where input.disabled != true && (input.kind == .text || input.kind == .textarea) {
+            return input.id
+        }
+        return nil
+    }
+
     /// The visible label: a required field's gets a trailing `*`.
     public static func label(_ input: PanelInput) -> String {
         input.required == true ? "\(input.label) *" : input.label

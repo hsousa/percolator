@@ -11,6 +11,7 @@ struct PanelGridView: View {
     @State private var width: CGFloat = 0
     /// A click on a tile or card takes keyboard focus, so arrows and ↵ act on what it selected.
     @FocusState private var focused: Bool
+    @Environment(\.surfaceFocusRequest) private var focusRequest
 
     private var model: PanelTabModel { runner.model }
 
@@ -30,6 +31,7 @@ struct PanelGridView: View {
         .focusEffectDisabled()
         .focused($focused)
         .simultaneousGesture(TapGesture().onEnded { focused = true })
+        .onChange(of: focusRequest) { focused = true }
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in
             guard let arrow = PanelArrow(press.key),
                   let next = PanelGridRules.next(from: model.selection.first, arrow, in: grid.tiles,

@@ -157,6 +157,8 @@ A new tab opens where its kind belongs. A tab that is already open stays where i
 
 Drag a tab to move it between regions. Toggle the side region with Toggle Side Region (`⌥⌘S`) and the bottom region with Toggle Bottom Region (`⌘J`). Next Tab and Previous Tab are `⌥⌘]` and `⌥⌘[`.
 
+The region with keyboard focus has the tinted tab bar; the others are grey. Click in a region to focus it, or move with `⌃⌘` and an arrow key: `⌃⌘←` and `⌃⌘→` between the left regions and the side region, `⌃⌘↑` and `⌃⌘↓` between the main and bottom regions. A hidden region is skipped with a beep.
+
 Each Mac keeps its own tab selection, window sizes and sidebar state. The layout of tabs itself belongs to the session, so another device sees the same tabs.
 
 New tabs: New Terminal (`⌘T`), New Browser Tab, New Simulator Tab, Show Diff (`⌘D`), Show Files (`⇧⌘E`) and Show Tasks. See [Browser and simulator](/percolator/docs/guides/browser-and-simulator/).

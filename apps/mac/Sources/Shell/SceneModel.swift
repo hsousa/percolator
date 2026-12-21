@@ -320,6 +320,13 @@ final class SceneModel {
     /// The person's own back/forward/reload (#1230), per request: the tab's toolbar discards an address field edit.
     private(set) var browserOwnNavigations: [BrowserTabID: Int] = [:]
 
+    /// Asks a surface focused through SwiftUI (Diff, a panel) to take keyboard focus, per request (`RegionFocusView`, #1502).
+    private(set) var surfaceFocusRequests: [Surface: Int] = [:]
+    /// Moves this window's keyboard focus between regions (#1502): the shown workspace's, set by itself.
+    @ObservationIgnored weak var regionFocus: (any RegionFocusing)?
+
+    func requestSurfaceFocus(_ surface: Surface) { surfaceFocusRequests[surface, default: 0] += 1 }
+
     // MARK: Tab drag (#265)
 
     /// The tab drag this window started, while it lasts (transient, never persisted).
@@ -905,7 +912,12 @@ final class SceneModel {
     func select(_ surface: Surface, in session: Session) {
         state.select(surface, in: session)
         state.setFocus(surface, in: session)
+        // A tab already on screen, or one that takes no focus by itself (Files), would leave the keys in another region.
+        if session.id == selectedSessionID { regionFocus?.followFocus() }
     }
+
+    /// What `focusedSurface` remembers for `session`, unresolved: tells whether something claimed focus meanwhile.
+    func rememberedFocus(in session: SessionID) -> Surface? { focuses[session.description] }
 
     /// A `layout.revealed` (#67) from `host`'s `store`: selects the tab when this window shows that host and session
     /// (`ClientSceneState.reveal`). Unlike `select`, never records focus; never switches host or session.
@@ -917,30 +929,6 @@ final class SceneModel {
         // An image or PDF never gets an editor: nothing to hold.
         let path = store.session(reveal.sessionID)?.previewTabs?.first { $0.id == tab }?.path
         if let path, FilePreviewPresentation.opensEditor(path: path) { pendingEditorReveals[tab] = range }
-    }
-
-    /// The surface keyboard focus belongs to in `session`: the remembered focus while it is visible (the selected tab of
-    /// a region that isn't collapsed), else the main region's selection.
-    func focusedSurface(in session: Session) -> Surface? {
-        let layout = session.effectiveLayout
-        let selection = selection(in: session)
-        // The remembered focus only while still open in the layout (`ClientSceneState.focus(in:)`): its cell only.
-        if let remembered = focuses[session.id.description], let region = layout.region(of: remembered),
-           !layout.isCollapsed(region), selection[region] == remembered {
-            return remembered
-        }
-        return selection.main
-    }
-
-    /// Whether `surface` should take keyboard focus when it appears (`focusedSurface`). A visible terminal that was never
-    /// focused and isn't the main selection does not steal focus.
-    func hasFocus(_ surface: Surface, in session: Session) -> Bool {
-        focusedSurface(in: session) == surface
-    }
-
-    /// Records that `surface` gained focus (only gains are recorded, never losses).
-    func setFocus(_ surface: Surface, in session: Session) {
-        state.setFocus(surface, in: session)
     }
 
     /// A terminal was opened but the daemon's layout with its tab has not arrived: record it as selected and

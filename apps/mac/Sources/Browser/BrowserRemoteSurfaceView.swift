@@ -22,6 +22,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
     var onFocus: (@MainActor () -> Void)?
     var onHistory: (@MainActor (BrowserHistoryStep) -> Void)?
     var pasteboard: NSPasteboard
+    let surface: BrowserSurface
     private(set) var text = BrowserRemoteTextState()
     /// The button held since a down inside the video (its drags and up go out pinned to the edge).
     private(set) var heldButton: Int?
@@ -39,6 +40,7 @@ final class BrowserRemoteSurfaceView: NSView, @preconcurrency NSTextInputClient 
         self.viewport = viewport
         self.actions = actions
         self.pasteboard = pasteboard
+        self.surface = surface
         super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)

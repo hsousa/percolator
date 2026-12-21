@@ -1,0 +1,2 @@
+NEW mac: Only the region with keyboard focus has a tinted tab bar, and ⌃⌘ with an arrow key moves focus between the main, side and bottom regions. The simulator no longer draws its own outline when focused. (#1502)
+INTERNAL ios: Shared code only: the Mac's region focus commands; nothing changes on iOS. (#1502)

@@ -115,24 +115,16 @@ import Testing
 
     // MARK: Keyboard focus and keys (#348)
 
-    /// A window whose key state a test sets; never ordered in. A `TestWindow`: the unhandled keys these tests send end
-    /// there, not in `NSBeep` (#883).
-    final class KeyWindow: TestWindow {
-        var keyState = false
-        override var isKeyWindow: Bool { keyState }
-    }
+    final class Typed { var calls: [[SimulatorKeyAction]] = [] }
 
-    final class Typed { var calls: [[SimulatorKeyAction]] = []; var focus: [Bool] = [] }
-
-    private func makeKeyed(enabled: Bool = true, key: Bool = true) -> (SimulatorInputView, KeyWindow, Typed) {
+    private func makeKeyed(enabled: Bool = true) -> (SimulatorInputView, TestWindow, Typed) {
         let typed = Typed()
-        let window = KeyWindow(width: 100, height: 200)
-        window.keyState = key
+        // A `TestWindow`: the unhandled keys these tests send end there, not in `NSBeep` (#883).
+        let window = TestWindow(width: 100, height: 200)
         let view = SimulatorInputView(frame: NSRect(x: 0, y: 0, width: 100, height: 200))
         view.pixelSize = CGSize(width: 100, height: 200)
         view.isEnabled = enabled
         view.sendText = { typed.calls.append($0) }
-        view.onFocusChange = { typed.focus.append($0) }
         window.contentView = view
         return (view, window, typed)
     }
@@ -144,13 +136,12 @@ import Testing
     }
 
     @Test func aClickOnAnEnabledPictureTakesKeyboardFocus() {
-        let (view, window, typed) = makeKeyed()
+        let (view, window, _) = makeKeyed()
         #expect(view.acceptsFirstResponder)
         #expect(window.firstResponder !== view)                 // no auto-focus
         view.mouseDown(with: mouse(.leftMouseDown, 50, 100, in: window))
         view.mouseUp(with: mouse(.leftMouseUp, 50, 100, in: window))
         #expect(window.firstResponder === view)
-        #expect(typed.focus == [true])
     }
 
     @Test func aDisabledViewRefusesFocusAndIgnoresKeys() {
@@ -160,7 +151,6 @@ import Testing
         #expect(window.firstResponder !== view)
         view.keyDown(with: keyEvent("a", 0, in: window))
         #expect(typed.calls.isEmpty)
-        #expect(typed.focus.isEmpty)
     }
 
     @Test func keyDownSendsTheMappedActionsInOrder() {
@@ -188,92 +178,20 @@ import Testing
         #expect(typed.calls.isEmpty)
     }
 
-    @Test func focusFollowsTheKeyWindow() async {
-        let (view, window, typed) = makeKeyed(key: false)
-        window.makeFirstResponder(view)
-        #expect(typed.focus.isEmpty)                            // first responder, but the window is not key
-        window.keyState = true
-        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-        window.keyState = false
-        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-        _ = await waitUntil { typed.focus == [true, false] }
-        #expect(typed.focus == [true, false])
-    }
-
-    @Test func resigningFirstResponderReportsFocusLost() {
-        let (view, window, typed) = makeKeyed()
-        window.makeFirstResponder(view)
-        window.makeFirstResponder(nil)
-        #expect(typed.focus == [true, false])
-    }
-
-    @Test func becomingDisabledResignsAndReportsFocusLost() {
+    @Test func becomingDisabledResignsFocus() {
         let (view, window, typed) = makeKeyed()
         window.makeFirstResponder(view)
         view.isEnabled = false
         #expect(window.firstResponder !== view)
-        #expect(typed.focus == [true, false])
         view.keyDown(with: keyEvent("a", 0, in: window))
         #expect(typed.calls.isEmpty)
     }
 
-    @Test func removalFromTheWindowReportsFocusLost() {
-        let (view, window, typed) = makeKeyed()
+    @Test func removalFromTheWindowResignsFocus() {
+        let (view, window, _) = makeKeyed()
         window.makeFirstResponder(view)
         view.removeFromSuperview()
-        #expect(typed.focus == [true, false])
         #expect(window.firstResponder !== view)
-    }
-
-    @Test func removalWithoutFocusReportsNothing() {
-        let (view, _, typed) = makeKeyed()
-        view.removeFromSuperview()
-        #expect(typed.focus.isEmpty)
-    }
-
-    @Test func focusReportsInsideAnUpdatePassAreDeferredAndTheLastValueWins() async {
-        let (view, window, typed) = makeKeyed()
-        window.makeFirstResponder(view)
-        #expect(typed.focus == [true])
-        view.deferringFocusReports = true                       // what updateNSView sets around its assignments
-        view.isEnabled = false                                  // resigns: focus lost
-        #expect(typed.focus == [true], "not delivered re-entrantly")
-        view.deferringFocusReports = false
-        for _ in 0..<2 { await Task.yield() }
-        #expect(typed.focus == [true, false])
-    }
-
-    @Test func aFlapInsideOnePassDeliversOnlyTheFinalState() async {
-        let (view, window, typed) = makeKeyed()
-        view.deferringFocusReports = true
-        window.makeFirstResponder(view)                         // true
-        window.makeFirstResponder(nil)                          // false
-        window.makeFirstResponder(view)                         // true again
-        view.deferringFocusReports = false
-        for _ in 0..<2 { await Task.yield() }
-        #expect(typed.focus == [true])
-        window.makeFirstResponder(nil)
-        #expect(typed.focus == [true, false], "outside a pass reports stay immediate")
-    }
-
-    @Test func aFlapBackToTheDeliveredStateDeliversNothing() async {
-        let (view, window, typed) = makeKeyed()
-        view.deferringFocusReports = true
-        window.makeFirstResponder(view)
-        window.makeFirstResponder(nil)
-        view.deferringFocusReports = false
-        for _ in 0..<2 { await Task.yield() }
-        #expect(typed.focus.isEmpty)
-    }
-
-    @Test func aDismantledViewReportsItsFocusLossLater() async {
-        let (view, window, typed) = makeKeyed()
-        window.makeFirstResponder(view)
-        SimulatorInputLayer.dismantleNSView(view, coordinator: ())
-        view.removeFromSuperview()
-        #expect(typed.focus == [true])
-        for _ in 0..<2 { await Task.yield() }
-        #expect(typed.focus == [true, false])
     }
 
     @Test func droppedKeysAreConsumedAndCommandAndControlPassThrough() {
@@ -353,7 +271,6 @@ import Testing
     @Test func keyboardFocusSurvivesSettlingAndKeysStillSend() {
         let (view, window, typed) = makeKeyed()
         window.makeFirstResponder(view)
-        #expect(typed.focus == [true])
         view.isSettling = true
         #expect(window.firstResponder === view)
         #expect(view.acceptsFirstResponder)
@@ -361,11 +278,10 @@ import Testing
         #expect(typed.calls == [[.text("a")]])
         view.isSettling = false
         #expect(window.firstResponder === view)
-        #expect(typed.focus == [true], "no focus flap")
     }
 
     @Test func aClickWhileSettlingStillTakesFocusButSendsNoTouch() {
-        let (view, window, typed) = makeKeyed()
+        let (view, window, _) = makeKeyed()
         let touches = Touches()
         view.send = { touches.values.append($0) }
         view.isSettling = true
@@ -373,7 +289,6 @@ import Testing
         view.mouseUp(with: mouse(.leftMouseUp, 50, 100, in: window))
         #expect(touches.values.isEmpty)
         #expect(window.firstResponder === view)
-        #expect(typed.focus == [true])
     }
 
     @Test func notSettlingBehavesAsBefore() {

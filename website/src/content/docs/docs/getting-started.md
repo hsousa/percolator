@@ -72,6 +72,7 @@ Useful actions, all in the Session menu or the command palette (`⌘K`):
 | Show Diff | `⌘D` |
 | Show Files | `⇧⌘E` |
 | Next Session / Previous Session | `⇧⌘]` / `⇧⌘[` |
+| Move focus between regions | `⌃⌘` and an arrow key |
 
 The palette also finds sessions, files, settings and every transcript by typing.
 

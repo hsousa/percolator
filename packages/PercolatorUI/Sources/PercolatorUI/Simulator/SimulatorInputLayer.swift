@@ -16,8 +16,6 @@ struct SimulatorInputLayer: NSViewRepresentable {
     let send: @MainActor (SimulatorTouch) -> Void
     /// Host keystrokes while the picture has keyboard focus (#348).
     let sendText: @MainActor ([SimulatorKeyAction]) -> Void
-    /// Keyboard focus (first responder in the key window) gained or lost.
-    let onFocusChange: @MainActor (Bool) -> Void
     var hitMap: SimulatorHitMap?
     var areaOrigin: CGPoint = .zero
     var pansOnScroll = false
@@ -27,15 +25,13 @@ struct SimulatorInputLayer: NSViewRepresentable {
 
     init(pixelSize: CGSize, orientationDegrees: Int, isEnabled: Bool, isSettling: Bool = false,
          send: @escaping @MainActor (SimulatorTouch) -> Void,
-         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in },
-         onFocusChange: @escaping @MainActor (Bool) -> Void = { _ in }) {
+         sendText: @escaping @MainActor ([SimulatorKeyAction]) -> Void = { _ in }) {
         self.pixelSize = pixelSize
         self.orientationDegrees = orientationDegrees
         self.isEnabled = isEnabled
         self.isSettling = isSettling
         self.send = send
         self.sendText = sendText
-        self.onFocusChange = onFocusChange
     }
 
     /// Maps through `hitMap` (the layer sits at its `visibleScreenRect`) and reports pans, pinches and zoom keys.
@@ -59,16 +55,12 @@ struct SimulatorInputLayer: NSViewRepresentable {
     }
 
     func updateNSView(_ view: SimulatorInputView, context: Context) {
-        // Focus reports from inside the update pass (a disable resigns focus) must not write SwiftUI state synchronously.
-        view.deferringFocusReports = true
-        defer { view.deferringFocusReports = false }
         view.pixelSize = pixelSize
         view.orientationDegrees = orientationDegrees
         view.isEnabled = isEnabled
         view.isSettling = isSettling
         view.send = send
         view.sendText = sendText
-        view.onFocusChange = onFocusChange
         view.hitMap = hitMap
         view.areaOrigin = areaOrigin
         view.pansOnScroll = pansOnScroll
@@ -78,8 +70,6 @@ struct SimulatorInputLayer: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: SimulatorInputView, coordinator: ()) {
-        // The view is leaving during a SwiftUI pass: its focus loss is reported later, for good.
-        view.deferringFocusReports = true
         view.liftAll()
     }
 }
@@ -93,7 +83,6 @@ final class SimulatorInputView: NSView {
         didSet {
             guard !isEnabled, oldValue else { return }
             if window?.firstResponder === self { window?.makeFirstResponder(nil) }
-            reportFocus()
         }
     }
     /// The picture is mid pose animation (#349): its geometry moves, so new pointer gestures (mouse down, scroll) are
@@ -104,7 +93,6 @@ final class SimulatorInputView: NSView {
     }
     var send: @MainActor (SimulatorTouch) -> Void = { _ in }
     var sendText: @MainActor ([SimulatorKeyAction]) -> Void = { _ in }
-    var onFocusChange: @MainActor (Bool) -> Void = { _ in }
     /// #292: maps through zoom/turn/fold when set (the view then sits at `hitMap.visibleScreenRect`, whose origin is
     /// `areaOrigin`); nil = the plain picture mapping over the whole view (`pixelSize`, `orientationDegrees`).
     var hitMap: SimulatorHitMap?
@@ -117,8 +105,6 @@ final class SimulatorInputView: NSView {
     var onMagnify: @MainActor (CGFloat, CGPoint) -> Void = { _, _ in }
     /// ⌘= / ⌘- / ⌘0 while focused.
     var onZoomKey: @MainActor (SimulatorZoomKey) -> Void = { _ in }
-    private var reportedFocus = false
-    private var windowObservers: [any NSObjectProtocol] = []
 
     /// The mouse drag's last touch, nil when no button is down over the picture.
     private var dragging: SimulatorTouch?
@@ -133,20 +119,6 @@ final class SimulatorInputView: NSView {
 
     /// Keyboard focus only while the picture accepts input (no auto-focus: a click takes it).
     override var acceptsFirstResponder: Bool { isEnabled }
-
-    override func becomeFirstResponder() -> Bool {
-        guard isEnabled, super.becomeFirstResponder() else { return false }
-        // `window.firstResponder` is set only after this returns: the key window is the remaining condition.
-        report(window?.isKeyWindow == true)
-        return true
-    }
-
-    override func resignFirstResponder() -> Bool {
-        guard super.resignFirstResponder() else { return false }
-        // `window.firstResponder` still is `self` while resigning: report the loss directly.
-        report(false)
-        return true
-    }
 
     func disposition(for event: NSEvent) -> SimulatorKeyMapping.Disposition {
         guard isEnabled else { return .passThrough }
@@ -258,53 +230,9 @@ final class SimulatorInputView: NSView {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        windowObservers.forEach(NotificationCenter.default.removeObserver)
-        windowObservers = []
         if newWindow == nil {
             liftAll()
             if window?.firstResponder === self { window?.makeFirstResponder(nil) }
-            report(false)
-        }
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window else { return }
-        windowObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reportFocus() }
-            }
-        }
-    }
-
-    /// Focused = first responder of the key window while enabled.
-    private func reportFocus() {
-        report(isEnabled && window?.isKeyWindow == true && window?.firstResponder === self)
-    }
-
-    /// While true (a SwiftUI update or teardown pass) reports are delivered on a later main-actor turn.
-    var deferringFocusReports = false
-    /// What `onFocusChange` last received.
-    private var deliveredFocus = false
-    private var deliveryScheduled = false
-
-    private func report(_ focused: Bool) {
-        guard focused != reportedFocus else { return }
-        reportedFocus = focused
-        if !deferringFocusReports, !deliveryScheduled {
-            deliveredFocus = focused
-            onFocusChange(focused)
-            return
-        }
-        guard !deliveryScheduled else { return }
-        deliveryScheduled = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            deliveryScheduled = false
-            // The newest state wins; a flap back to what the client already has is no change.
-            guard reportedFocus != deliveredFocus else { return }
-            deliveredFocus = reportedFocus
-            onFocusChange(reportedFocus)
         }
     }
 

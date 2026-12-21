@@ -1,3 +1,4 @@
+import PercolatorClient
 import SwiftUI
 
 /// A key chord: a key and its modifiers, platform-free. The one shortcut form menus, the palette and (later) user
@@ -22,10 +23,17 @@ public struct CommandShortcut: Hashable, Sendable {
         self.modifiers = modifiers
     }
 
+    public init(arrow key: KeyEquivalent, _ modifiers: Modifiers) { self.init(key.character, modifiers) }
+
+    private static let arrowMarks: [Character: String] = [
+        KeyEquivalent.leftArrow.character: "←", KeyEquivalent.rightArrow.character: "→",
+        KeyEquivalent.upArrow.character: "↑", KeyEquivalent.downArrow.character: "↓",
+    ]
+
     /// Menu order: ⌃⌥⇧⌘ then the key, uppercased.
     public var displayText: String {
         let marks: [(Modifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        return marks.filter { modifiers.contains($0.0) }.map(\.1).joined() + String(key).uppercased()
+        return marks.filter { modifiers.contains($0.0) }.map(\.1).joined() + (Self.arrowMarks[key] ?? String(key).uppercased())
     }
 
     public var keyboardShortcut: KeyboardShortcut {
@@ -166,6 +174,8 @@ public struct CommandContext: Hashable, Sendable {
     func toggleWebInspector()
     func toggleBottom()
     func toggleSide()
+    /// Moves keyboard focus to the region beside the focused one (#1502).
+    func focusRegion(_ direction: RegionDirection)
     func cycleTab(_ step: Int)
     /// Back / Forward through the sessions and project pages this window visited (#367).
     func goBack()

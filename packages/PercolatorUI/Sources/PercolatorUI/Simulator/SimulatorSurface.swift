@@ -358,8 +358,6 @@ public struct SimulatorSurface: View {
     private let chrome: Chrome
     @State private var controls: SimulatorControlsState
     @State private var confirmErase = false
-    /// The picture has keyboard focus (#348): host keys go to the device.
-    @State private var keyboardFocused = false
     @State private var toolbarHeight: CGFloat = 0
     @State private var bottomBarHeight: CGFloat = 0
     /// True while a rotate/fold eases (#349): the touch layer ignores new pointer gestures meanwhile.
@@ -603,7 +601,7 @@ public struct SimulatorSurface: View {
     /// The picture in its device frame (#351), laid out in the area between the bars; without a usable picture size it
     /// fills that area unframed. One view structure whatever the attachment does (no branch): a reconnect never rebuilds
     /// the picture, its touch layer or its keyboard focus. The device group (#349) is drawn upright and turned/scaled as
-    /// one unit; the touch layer and the focus ring stay OUTSIDE it (AppKit hit-tests ignore SwiftUI transforms), at the
+    /// one unit; the touch layer stays OUTSIDE it (AppKit hit-tests ignore SwiftUI transforms), at the
     /// visible part of the drawn screen (`SimulatorSurfaceScene.hitMap`), gated while the pose settles, a fold runs or the
     /// drawn screen isn't lit yet. Zoom (#292) scales and pans the group about the area's centre; the area clips it.
     /// A foldable is drawn as the fold driver says (`SimulatorFold`), the picture mirrored onto the moving half.
@@ -647,7 +645,6 @@ public struct SimulatorSurface: View {
                     isEnabled: model.toolbar.lock && session.canSendInput && !isSettling
                         && SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) != nil,
                     press: actions.press)
-                focusRing(scene: scene, isSettling: isSettling)
             }
             .frame(width: area.size.width, height: area.size.height, alignment: .topLeading)
             .clipped()
@@ -701,28 +698,12 @@ public struct SimulatorSurface: View {
             .onEnded { _ in dragBase = nil }
     }
 
-    /// The keyboard focus ring around the whole drawn screen (zoomed with it; the area clips what reaches past the
-    /// pane), not the visible part the touch layer covers. Hidden while the pose settles (the group still turns under it).
-    @ViewBuilder private func focusRing(scene: SimulatorSurfaceScene, isSettling: Bool) -> some View {
-        if keyboardFocused && !isSettling {
-            let screen = scene.hitMap.screenRect
-            let scale = Double(scene.group.scale * zoom.scale)
-            let corners = scene.group.upright.screenCorners
-                .turned(SimulatorInputMapping.quarterTurns(scene.group.degrees))
-                .map { Double(SimulatorKeyboardFocusBorder.cornerRadius(screen: CGFloat($0 * scale))) }
-            SimulatorKeyboardFocusBorder(corners: corners)
-                .frame(width: screen.width, height: screen.height)
-                .position(x: screen.midX, y: screen.midY)
-        }
-    }
-
     @ViewBuilder private func inputLayer(_ overlay: SimulatorOverlay, scene: SimulatorSurfaceScene, isSettling: Bool) -> some View {
         if let size = SimulatorSurfaceModel.inputPixelSize(overlay: overlay, mode: stream.mode, attachment: session.attachment) {
             SimulatorInputLayer(
                 pixelSize: size, orientationDegrees: SimulatorSurfaceModel.pictureDegrees(session.deviceState),
                 isEnabled: session.canSendInput, isSettling: isSettling, send: { [session] touch in session.send(touch) },
-                sendText: { [session] actions in Self.forward(actions, to: session) },
-                onFocusChange: { focused in keyboardFocused = focused })
+                sendText: { [session] actions in Self.forward(actions, to: session) })
             .zooming(hitMap: scene.hitMap, pansOnScroll: zoom.pans,
                      onPan: { delta in zoom = zoom.panned(by: delta, content: zoomFrame.content, area: zoomFrame.area) },
                      onMagnify: { factor, anchor in
@@ -802,25 +783,5 @@ public struct SimulatorSurface: View {
         case .none:
             Color.clear
         }
-    }
-}
-
-/// The accent ring around the picture while it has keyboard focus (#348); the picture's own layer is hit-test only.
-struct SimulatorKeyboardFocusBorder: View {
-    static let identifier = "simulator-keyboard-focus"
-    static let defaultCornerRadius: CGFloat = 8
-
-    /// The picture's own corners (its screen's when framed).
-    var corners: SimulatorCornerRadii = .uniform(Double(defaultCornerRadius))
-
-    /// The ring's radius for a screen of radius `screen`: the screen's, or the default for an unframed (square) picture.
-    static func cornerRadius(screen: CGFloat) -> CGFloat { screen > 0 && screen.isFinite ? screen : defaultCornerRadius }
-
-    var body: some View {
-        SimulatorScreenShape(corners: corners).strokeBorder(Color.accentColor, lineWidth: 2)
-            .allowsHitTesting(false)
-            .accessibilityElement()
-            .accessibilityLabel("Simulator keyboard focus")
-            .accessibilityIdentifier(Self.identifier)
     }
 }

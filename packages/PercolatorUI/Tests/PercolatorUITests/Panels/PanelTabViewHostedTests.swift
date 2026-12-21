@@ -52,6 +52,52 @@ import Testing
         return view
     }
 
+    @Observable @MainActor final class FocusRequests { var count = 0 }
+
+    private struct Requested: View {
+        let requests: FocusRequests
+        let model: PanelTabModel
+        var body: some View {
+            PanelTabView(model: model, onRemove: {}).environment(\.panelGeometry, .mac).environment(\.surfaceFocusRequest, requests.count)
+        }
+    }
+
+    /// #1502: a host's focus request gives the keys to a grid, a board, a form's first typed field; showing the panel alone doesn't.
+    @Test func aFocusRequestFocusesAGridABoardAndAForm() async throws {
+        var kinds: Set<String> = []
+        for page in try PanelGallery.pages() {
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: page.tree)
+            let kind: String
+            switch tree.body {
+            case .grid: kind = "grid"
+            case .board: kind = "board"
+            case .form(let form) where PanelFormRules.firstTypedField(form) != nil: kind = "form"
+            default: continue
+            }
+            guard kinds.insert(kind).inserted else { continue }
+            let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { $0.tree = tree }))
+            model.start()
+            let requests = FocusRequests()
+            let window = TestWindow(width: 900, height: 600)
+            window.contentView = NSHostingView(rootView: Requested(requests: requests, model: model))
+            window.showKey()
+            // Until the tree is in, and drawn.
+            for _ in 0..<100 where model.tree == nil { await runMainLoop(for: 0.02) }
+            await runMainLoop(for: 0.1)
+            window.makeFirstResponder(nil)
+            // Asked again until it takes them, like the host (`RegionFocusView`): SwiftUI may still think a field it focused
+            // itself has them. It applies a request on the main run loop, which `waitFor` doesn't turn.
+            for _ in 0..<20 where window.firstResponder === window {
+                requests.count += 1
+                await runMainLoop(for: 0.25)
+            }
+            #expect(window.firstResponder !== window, "\(kind)")
+            window.close()
+            await model.stop()
+        }
+        #expect(kinds == ["grid", "board", "form"])
+    }
+
     @Test(arguments: [900.0, 360.0]) func everyGalleryPageDraws(width: Double) async throws {
         let failure = PanelRunError(message: "boom", stderr: "trace", exitCode: 2, at: Date(timeIntervalSince1970: 0))
         for page in try PanelGallery.pages() {

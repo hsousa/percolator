@@ -13,7 +13,10 @@ struct PanelFormView: View {
     var layout: PanelFormRules.Layout = .grouped
     /// Shown in a sheet: Cancel is always offered (it closes the sheet).
     var inSheet = false
+    /// The panel's body: takes the keyboard when the panel is asked to (#1502).
+    var isBody = false
     @FocusState private var focus: String?
+    @Environment(\.surfaceFocusRequest) private var focusRequest
     @State private var confirming = false
     @Environment(\.panelGeometry) private var geometry
 
@@ -30,6 +33,9 @@ struct PanelFormView: View {
         .onChange(of: model.fieldFocus) { _, request in
             guard let request, request.form == PanelFormKey(form) else { return }
             focus = request.field
+        }
+        .onChange(of: focusRequest) {
+            if isBody, focus == nil { focus = PanelFormRules.firstTypedField(form) }
         }
         .onChange(of: focus) { _, field in
             // List keys (Space) leave a focused field's typing alone.

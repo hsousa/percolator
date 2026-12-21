@@ -147,7 +147,7 @@ struct PanelBody: View {
         case .list(let list): PanelListView(list: list, runner: runner)
         case .detail: PanelDetailNode(node: node, runner: runner)
         case .empty, .loading, .error: PanelStateView(node: node, runner: runner)
-        case .form(let form): PanelFormView(form: form, runner: runner)
+        case .form(let form): PanelFormView(form: form, runner: runner, isBody: true)
         case .grid(let grid): PanelGridView(grid: grid, runner: runner)
         case .board: PanelBoardView(runner: runner)
         case .unknown: PanelUnknownPlaceholder()

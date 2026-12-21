@@ -32,6 +32,7 @@ struct TabBar: View {
         let _ = bodyProbe?.hit(.tabBar(region))
         // swiftlint:disable:next redundant_discardable_let - a view builder takes no Void statement
         let _ = Perf.client.emitEvent(Perf.Name.viewBody, "tabbar")
+        let isFocused = scene.focusedRegion(in: facts.sessionID, layout: facts.layout) == region
         let tabs = facts.tabs(in: region)
         let surfaces = tabs.map(\.surface)
         let bySurface = Dictionary(tabs.map { ($0.surface, $0) }, uniquingKeysWith: { first, _ in first })
@@ -46,7 +47,7 @@ struct TabBar: View {
                     // The ZStack is load-bearing (#860): on macOS 27.0 a drag lift traps in SwiftUI ("Unexpected
                     // identifier type. Expected TabDragID, got TabDragID") when a reorderable item's subtree holds a
                     // conditional (`tabIfOpen`'s `if let`, `TabItem`'s favicon and close button). 27.2 is fixed.
-                    ZStack { tabIfOpen(bySurface[payload.surface]) }
+                    ZStack { tabIfOpen(bySurface[payload.surface], isRegionFocused: isFocused) }
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
                 .reorderable()
@@ -172,15 +173,15 @@ struct TabBar: View {
 
     /// `bySurface` and `payloads` come from the same surfaces: an entry is always found (optional for the lookup).
     @ViewBuilder
-    private func tabIfOpen(_ entry: WorkspaceFacts.Tab?) -> some View {
-        if let entry { tab(entry) }
+    private func tabIfOpen(_ entry: WorkspaceFacts.Tab?, isRegionFocused: Bool) -> some View {
+        if let entry { tab(entry, isRegionFocused: isRegionFocused) }
     }
 
-    private func tab(_ entry: WorkspaceFacts.Tab) -> some View {
+    private func tab(_ entry: WorkspaceFacts.Tab, isRegionFocused: Bool) -> some View {
         let surface = entry.surface
         return TabItem(
             surface: surface, presentation: entry.presentation,
-            isSelected: surface == selected, isCloseable: entry.isCloseable, moveTargets: entry.moveTargets,
+            isSelected: surface == selected, isRegionFocused: isRegionFocused, isCloseable: entry.isCloseable, moveTargets: entry.moveTargets,
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
             move: { region in move(surface, to: region) },
@@ -219,10 +220,13 @@ struct TabItem: View {
     /// The widest a tab gets (#355): a longer title truncates at the tail, its full text in the tooltip.
     static let maxWidth: CGFloat = 200
     @State private var isHovered = false
+    @Environment(\.appearsActive) private var appearsActive
 
     let surface: Surface
     let presentation: TabPresentation
     let isSelected: Bool
+    /// Its region has keyboard focus (#1502).
+    let isRegionFocused: Bool
     let isCloseable: Bool
     /// The regions the context menu offers (`TabMoveMenu.items`); empty: no Move items.
     let moveTargets: [LayoutRegion]
@@ -261,15 +265,22 @@ struct TabItem: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tab-\(surface.id)")
+        // The tint's words: which region has keyboard focus is otherwise colour alone.
+        .accessibilityValue(isSelected && isRegionFocused ? Text("Focused") : Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
     }
 
-    /// A 2 pt line on the bar's hairline (#1501): accent under the selected tab, grey under the pointer.
+    /// The tab bar of the region with keyboard focus, in the active window, is the only tinted one (#1502); the others are
+    /// grey throughout.
+    private var isLit: Bool { isRegionFocused && appearsActive }
+
+    /// A 2 pt line on the bar's hairline (#1501): under the selected tab accent, grey in an unfocused region; lighter grey
+    /// under the pointer.
     @ViewBuilder
     private var look: some View {
         if isSelected || isHovered {
-            Capsule().fill(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary)).frame(height: 2)
+            Capsule().fill(!isSelected ? AnyShapeStyle(.tertiary) : isLit ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)).frame(height: 2)
                 .padding(.horizontal, Spacing.s)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
@@ -279,12 +290,13 @@ struct TabItem: View {
         Text(presentation.title)
             .font(.callout)
             .fontWeight(weight)
+            .foregroundStyle(isLit ? .primary : .secondary)
             .lineLimit(1)
             .truncationMode(.tail)
     }
 
     private var symbolStyle: AnyShapeStyle {
-        if presentation.isExited { return AnyShapeStyle(.secondary) }
+        if presentation.isExited || !isLit { return AnyShapeStyle(.secondary) }
         return isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
     }
 
@@ -295,6 +307,7 @@ struct TabItem: View {
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 14, height: 14)
+                    .saturation(isLit ? 1 : 0)
             } else {
                 Image(systemName: presentation.symbol)
                     .foregroundStyle(symbolStyle)

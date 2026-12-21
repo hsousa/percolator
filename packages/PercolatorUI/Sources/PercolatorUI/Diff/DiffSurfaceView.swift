@@ -49,6 +49,7 @@ public struct DiffSurfaceView: View {
     /// The compact navigator sheet is up.
     @State private var showsNavigatorSheet = false
     @FocusState private var cardsFocused: Bool
+    @Environment(\.surfaceFocusRequest) private var focusRequest
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `state`: the window's review state for this session (its `scope` is what the menu picks; the host shows that
@@ -222,6 +223,7 @@ public struct DiffSurfaceView: View {
             .onChange(of: cardsFocused) { _, isFocused in
                 if isFocused { onFocusGained?() }
             }
+            .onChange(of: focusRequest) { cardsFocused = true }
             .task {
                 if restore.isPending(wanted: wantsFocus) {
                     cardsFocused = true

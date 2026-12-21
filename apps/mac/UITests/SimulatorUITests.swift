@@ -178,9 +178,9 @@ final class SimulatorUITests: PercolatorUITestCase {
     }
 
     /// Host keyboard forwarding (#348). The fake worker advertises `framebuffer` + `keyboard` (`enableFakeFramebuffer`: a
-    /// ring that does not exist, so the picture is black but the input layer is mounted). Nothing is focused until the
-    /// picture is clicked (`simulator-keyboard-focus` absent, then present); typed text and Return reach the worker's
-    /// `text` op in order (one call per key event, text before the key), and Cmd+V sends the pasteboard's ASCII text.
+    /// ring that does not exist, so the picture is black but the input layer is mounted). A click on the picture
+    /// focuses it; typed text and Return reach the worker's `text` op in order (one call per key event, text before the
+    /// key), and Cmd+V sends the pasteboard's ASCII text.
     func testTypingAndPastingIntoTheFocusedSimulatorPicture() async throws {
         try daemon.enableFakeFramebuffer(FakeSimulator.booted)
         _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
@@ -194,10 +194,8 @@ final class SimulatorUITests: PercolatorUITestCase {
         element("simulator-picker-device-\(FakeSimulator.booted)").click()
         XCTAssertTrue(element("simulator-home").waitForEnabled(timeout: 10), "the device attached")
         XCTAssertFalse(element("simulator-no-picture").exists, "the fake worker advertises a framebuffer")
-        XCTAssertFalse(element("simulator-keyboard-focus").exists, "nothing is focused before a click")
 
         element("simulator-surface").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).click()
-        XCTAssertTrue(element("simulator-keyboard-focus").waitForExistence(timeout: 5), "a click on the picture focuses it")
 
         app.typeText("hello 42\r")
         let typed = try await daemon.poll("the fake worker received the typed text and Return", timeout: .seconds(15)) {

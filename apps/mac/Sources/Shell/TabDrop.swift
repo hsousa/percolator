@@ -54,6 +54,16 @@ final class TabDropFrames {
         Self.geometry(row: row, column: column, bottom: bottom, side: side, layout: layout)
     }
 
+    /// Each shown region's card (#1502): `geometry` with main's gutter above the bottom region left out.
+    func cards(for layout: SessionLayout) -> [LayoutRegion: CGRect] {
+        let geometry = geometry(for: layout)
+        var cards = [LayoutRegion.main: geometry.main]
+        if geometry.bottom != nil { cards[.main]?.size.height = max(0, geometry.main.height - RegionCard.gutter) }
+        cards[.bottom] = geometry.bottom
+        cards[.side] = geometry.side
+        return cards
+    }
+
     /// The bottom region's height in a column of `total` points (`SessionWorkspaceView` sizes it with this too).
     static func panelHeight(fraction: Double, total: CGFloat) -> CGFloat { max(80, total * fraction) }
 

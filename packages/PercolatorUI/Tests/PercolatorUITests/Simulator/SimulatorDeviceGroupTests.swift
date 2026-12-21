@@ -55,7 +55,7 @@ struct SimulatorDeviceGroupTests {
     }
 
     /// The group's turned + scaled upright screen lands exactly on the final screen rect (real degrees, real area) the
-    /// touch layer and focus ring use; the upright layout is the same for every orientation and the scale never grows.
+    /// touch layer uses; the upright layout is the same for every orientation and the scale never grows.
     @Test(arguments: [0, 90, 180, 270])
     func theTurnedGroupsScreenIsTheTouchLayersScreen(_ degrees: Int) {
         let frames: [[SimulatorFrame]?] = [[SimulatorFrameLayoutTests.phone], nil]

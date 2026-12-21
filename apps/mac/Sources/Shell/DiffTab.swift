@@ -46,6 +46,7 @@ struct DiffTab: View {
                     wantsFocus: scene.hasFocus(.diff, in: session),
                     onFocusGained: { [scene, session] in scene.setFocus(.diff, in: session) }
                 )
+                .environment(\.surfaceFocusRequest, scene.surfaceFocusRequests[.diff, default: 0])
                 // A new source is a new diff: its cards start over (scroll position, card on screen).
                 .id(choice)
             }

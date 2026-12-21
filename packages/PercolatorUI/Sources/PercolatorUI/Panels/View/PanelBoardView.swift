@@ -23,6 +23,7 @@ struct PanelBoardView: View {
     #endif
     /// A click on a tile or card takes keyboard focus, so arrows and ↵ act on what it selected.
     @FocusState private var focused: Bool
+    @Environment(\.surfaceFocusRequest) private var focusRequest
     /// The page picked last (pages layout) and where it was then: a column gone from a new tree shows its neighbour.
     @State private var page: String?
     @State private var pageIndex: Int?
@@ -51,6 +52,7 @@ struct PanelBoardView: View {
             .focusEffectDisabled()
             .focused($focused)
             .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .onChange(of: focusRequest) { focused = true }
             .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { press in keyPress(press, board: board) }
             .onKeyPress(.return) {
                 guard let card = selectedCard(in: board), let (action, index) = PanelBoardRules.primaryAction(of: card) else { return .ignored }

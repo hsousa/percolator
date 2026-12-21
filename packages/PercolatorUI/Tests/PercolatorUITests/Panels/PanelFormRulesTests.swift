@@ -17,6 +17,18 @@ import PercolatorProtocol
         #expect(PanelFormRules.label(plain) == "Name" && PanelFormRules.accessibilityLabel(plain) == "Name")
     }
 
+    /// #1502: the keyboard goes to the first field typed in, past pickers and disabled ones.
+    @Test func aFormTakesTheKeyboardInItsFirstTypedField() throws {
+        func form(_ fields: String) throws -> PanelForm {
+            try PercolatorJSON.decoder().decode(
+                PanelForm.self, from: Data(#"{"id":"f","fields":[\#(fields)],"submit":{"title":"Go","action":{"verb":"callback","id":"go"}}}"#.utf8))
+        }
+        let toggle = #"{"kind":"toggle","id":"t","label":"T"}"#
+        let disabled = #"{"kind":"text","id":"d","label":"D","disabled":true}"#
+        #expect(try PanelFormRules.firstTypedField(form("\(toggle),\(disabled),{\"kind\":\"textarea\",\"id\":\"a\",\"label\":\"A\"}")) == "a")
+        #expect(try PanelFormRules.firstTypedField(form("\(toggle),\(disabled)")) == nil)
+    }
+
     @Test func aHeaderFormIsInlineAndEveryOtherGrouped() {
         #expect(PanelFormRules.layout(inHeader: true) == .inline)
         #expect(PanelFormRules.layout(inHeader: false) == .grouped)

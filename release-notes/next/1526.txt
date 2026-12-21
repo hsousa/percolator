@@ -1,0 +1,2 @@
+FIXED mac: Switching sessions after previewing an attachment no longer freezes the app. (#1526)
+INTERNAL ios: The Mac transcript gives up attachment focus before hiding a tile; iOS is unchanged. (#1526)

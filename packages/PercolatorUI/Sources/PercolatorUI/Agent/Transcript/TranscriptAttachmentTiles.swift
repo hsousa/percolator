@@ -35,6 +35,7 @@ final class TranscriptAttachmentRowView: NSView {
         let same = self.slot.map { $0.rowID == slot.rowID && $0.tiles.map(\.attachment) == slot.tiles.map(\.attachment) } ?? false
         self.slot = slot
         if !same {
+            giveUpFocus()
             tiles.forEach { $0.removeFromSuperview() }
             tiles = slot.tiles.map { TranscriptAttachmentTileView(attachment: $0.attachment, rowID: slot.rowID) }
             tiles.forEach(content.addSubview)
@@ -46,6 +47,20 @@ final class TranscriptAttachmentRowView: NSView {
         }
         content.frame = CGRect(x: 0, y: 0, width: slot.contentWidth, height: slot.rect.height)
         needsLayout = true
+    }
+
+    /// Hides the row, its focus given up first.
+    func hide() {
+        giveUpFocus()
+        isHidden = true
+    }
+
+    /// A tile keeps the keyboard's focus after Quick Look. Hiding a focused view makes AppKit search the window for the
+    /// next key view, and SwiftUI's hosting view then reads its own graph, mid-update in `updateNSView`: AttributeGraph
+    /// cycles forever (the app froze). With the window as first responder there is nothing to search for.
+    private func giveUpFocus() {
+        guard let window, let focused = window.firstResponder as? NSView, focused.isDescendant(of: self) else { return }
+        window.makeFirstResponder(nil)
     }
 
     override func layout() {

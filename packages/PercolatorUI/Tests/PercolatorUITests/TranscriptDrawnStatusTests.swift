@@ -745,6 +745,46 @@ import Testing
         #expect(await waitUntil { presented == 2 })
     }
 
+    /// Records whether `row` was already hidden, or `tile` already out of it, when focus left the tile.
+    private final class FocusWindow: TestWindow {
+        weak var tile: TranscriptAttachmentTileView?
+        weak var row: NSView?
+        var leftWhileShown: [Bool] = []
+
+        override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+            if let tile, firstResponder === tile, responder !== tile {
+                leftWhileShown.append(row?.isHidden == false && row.map(tile.isDescendant) == true)
+            }
+            return super.makeFirstResponder(responder)
+        }
+    }
+
+    /// Quick Look leaves its tile focused. Hiding a focused view makes AppKit search the window for the next key view,
+    /// which reads SwiftUI's graph: inside the transcript's update that never returned. The tile gives focus up first,
+    /// whether the next row has no attachments or others.
+    @Test(arguments: [[], [Prompts.attachment(9)]]) func aFocusedTileGivesUpFocusBeforeItsRowChanges(next: [PromptAttachment]) async throws {
+        var presented = 0
+        let present = TranscriptAttachmentTileView.presentPreview
+        TranscriptAttachmentTileView.presentPreview = { presented += 1 }
+        defer { TranscriptAttachmentTileView.presentPreview = present }
+        let (cell, _) = try Self.cell(Prompts.prompt("x", attachments: [Prompts.attachment(1)]))
+        cell.attachments = Self.attachments(read: { _ in throw ProtocolError(code: .attachmentTooLarge, message: "big") },
+                                            previewFile: { _ in URL(fileURLWithPath: "/tmp/preview.png") })
+        let window = FocusWindow(width: 800, height: 400)
+        defer { window.close() }
+        window.contentView?.addSubview(cell)
+        let row = try #require(cell.attachmentRow), tile = try #require(row.tiles.first)
+        (window.tile, window.row) = (tile, row)
+        tile.open()
+        #expect(await waitUntil { presented == 1 })
+        try #require(window.firstResponder === tile)
+
+        cell.show(try Self.layout(Prompts.prompt("other", attachments: next)))
+        #expect(row.isHidden == next.isEmpty)
+        #expect(window.leftWhileShown == [true])
+        #expect(window.firstResponder === window)
+    }
+
     /// Many tiles scroll in the row; showing the same attachments again keeps the tiles (and their thumbnails).
     @Test func aRowKeepsItsTilesForTheSameAttachments() throws {
         let attachments = (1 ... 6).map { Prompts.attachment($0, kind: .file) }

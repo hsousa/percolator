@@ -432,7 +432,7 @@ final class TranscriptDrawnCell: NSView {
             row.alphaValue = opacity
             row.show(slot, source: attachments)
         } else {
-            attachmentRow?.isHidden = true
+            attachmentRow?.hide()
         }
         placeClips(Array(zip(placement.clips, placement.clipRects)))
         placeCopies(placement.copies.map { ($0.rect, $0.value) })

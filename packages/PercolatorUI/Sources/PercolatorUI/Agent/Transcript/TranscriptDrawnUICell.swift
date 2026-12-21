@@ -397,7 +397,7 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
                     switch decoration {
                     case .picture(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
                         let frame = contentView.convert(slot.rect.offsetBy(dx: origin.x, dy: origin.y), to: nil)
-                        files.view(slot.source, from: frame)
+                        files.view(slot.source, siblings: slot.siblings, from: frame)
                         return true
                     case .image(let slot) where slot.rect.offsetBy(dx: origin.x, dy: origin.y).contains(point):
                         guard let path = slot.path, thumbnails[path]?.isImage == true else { continue }
@@ -604,19 +604,22 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
             element.toggleKey = region.kind == .toggle
                 ? (key, rowLayout.folds.first { $0.key == key }?.expandsByDefault ?? false) : nil
             element.viewerSource = nil
+            element.siblings = nil
             element.accessibilityIdentifier = region.id
             element.accessibilityFrameInContainerSpace = geometry.rect(region.rect(expanded: expanded)).offsetBy(dx: x, dy: 0)
             let text = region.text(expanded: expanded)
             switch region.kind {
             case .toggle:
-                element.accessibilityTraits = .button
+                element.accessibilityTraits = region.isSelected == true ? [.button, .selected] : .button
                 element.accessibilityLabel = text
-                element.accessibilityValue = AccessibleRegion.toggleValue(onOff: region.onOff, expanded: expanded)
+                // The trait already says selected.
+                element.accessibilityValue = region.isSelected == nil ? region.toggleValue(expanded: expanded) : nil
             case .picture(let slot):
                 element.accessibilityTraits = .button
                 element.accessibilityLabel = text
                 element.accessibilityValue = nil
                 element.viewerSource = slot.source
+                element.siblings = slot.siblings
             case .image(let slot):
                 guard let image = InlineImageAccessibility(slot: slot, thumbnail: thumbnails[slot.path ?? ""]) else { continue }
                 element.accessibilityIdentifier = image.id
@@ -645,11 +648,12 @@ final class TranscriptDrawnUICell: UICollectionViewCell {
         var toggleKey: (String, Bool)?
         /// A picture or loaded file image: activating it opens it in the viewer (zooming from the element), as a tap does.
         var viewerSource: ImageViewerItem.Source?
+        var siblings: ImageViewerItem.Siblings?
 
         override func accessibilityActivate() -> Bool {
             guard let cell else { return false }
             if let viewerSource, let files = cell.files {
-                files.view(viewerSource, from: accessibilityFrame)
+                files.view(viewerSource, siblings: siblings, from: accessibilityFrame)
                 return true
             }
             guard let toggleKey else { return false }

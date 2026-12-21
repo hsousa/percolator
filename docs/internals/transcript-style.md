@@ -118,6 +118,13 @@ Code, diff, table, raw output.
   tool output and raw JSON (text `RawJSONTileMetrics.padding` in, clamped at its cap: the frame follows the clamp, Show
   more / Show less inside it; "Output truncated" under it), Unrecognized output, generated-image placeholder
   (`ToolBodyMetrics.maxContentHeight` square).
+- Turn gallery (#1522, `TurnGalleryLayout`, sizes `TurnGalleryMetrics`): the images a turn generated, under its reply and
+  outside its fold. One: the picture alone under the hairline. Several: the selected one, at the text's edge, in a frame of fixed
+  height (as wide as the widest picture, so the strip stays put) and a strip of block cells, beside it from
+  `sideStripWidth`, else under it. The selected cell is ringed in the accent. No scrolling (a nested vertical scroller
+  can't take the wheel): the strip shows a window around the selected, an end cell with more behind it reads "+N".
+  States: single, several, generating (the placeholder; a cell's `photo` glyph). Keys `content.gallery`, `.single`,
+  `.generating`. In an opened fold the calls are plain lines (`ToolRow.isInGallery`).
 - States: folded, unfolded, scrolled (nested scroller), streaming.
 - Diff vocabulary = `DiffMarks` (#1448), shared with the diff tab (`DiffFileView`, bars, cards, navigator) and the
   workspace Diff row: a line's mark (`+`, `−` U+2212, space) and wash (`washOpacity` over `diffAdded`/`diffRemoved`),

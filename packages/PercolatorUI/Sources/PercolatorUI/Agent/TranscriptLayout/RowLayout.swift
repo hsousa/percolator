@@ -78,6 +78,8 @@ struct PieceLayout: Sendable {
         case fill(CGRect, radius: Double, FillStyle)
         /// A tool result's picture (#318): the cell decodes and draws it fitted in its rect; a click opens the viewer.
         case picture(PictureSlot)
+        /// A picture drawn small in the rect (a gallery's strip, #1522): never opens anything itself.
+        case thumbnail(PictureSlot, CGRect)
         /// A subagent's Open in Tasks: the cell places a native button here when the surface opens tasks and has one for
         /// the call (`TranscriptTable.Input.taskKeys`). Always reserved: neither is a layout input.
         case openInTasks(CGRect, toolID: String)
@@ -108,6 +110,8 @@ struct PieceLayout: Sendable {
         case code
         /// The label colour at `opacity`: a card's hairline and header band (`TranscriptStyle.Card`).
         case label(opacity: Double)
+        /// The accent colour: a gallery's selected thumbnail.
+        case accent
     }
 
     enum Role: Sendable {
@@ -318,6 +322,8 @@ struct AccessibleRegion: Equatable, Sendable {
     var key: String?
     /// A `.toggle` that is a switch (a code block's Wrap, #859): its value reads On/Off, not Expanded/Collapsed.
     var onOff = false
+    /// A `.toggle` that picks one of several (a gallery's thumbnail, #1522): whether it is the picked one, its value.
+    var isSelected: Bool?
     /// An element only while the row is expanded (a thought's text).
     var expandedOnly = false
     /// Where a `.container`'s own text sits (an answered card's title); nil: across `rect`.
@@ -337,6 +343,12 @@ struct AccessibleRegion: Equatable, Sendable {
     func withID(_ id: String) -> AccessibleRegion {
         AccessibleRegion(id: id, rect: rect, collapsedRect: collapsedRect, text: text, kind: kind, collapsedText: collapsedText,
                          key: key, onOff: onOff, expandedOnly: expandedOnly, textRect: textRect)
+    }
+
+    /// What this toggle reads as its value.
+    func toggleValue(expanded: Bool) -> String {
+        if let isSelected { return isSelected ? String(localized: "Selected", bundle: .module) : "" }
+        return Self.toggleValue(onOff: onOff, expanded: expanded)
     }
 
     /// What a toggle reads as its value.

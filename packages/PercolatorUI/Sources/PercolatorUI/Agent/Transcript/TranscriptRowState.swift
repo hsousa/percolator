@@ -15,7 +15,7 @@ public final class TranscriptRowState {
         for suffix in [subagentSuffix, ToolLayout.outputSuffix, TodoCard.doneSuffix] where key.hasSuffix(suffix) {
             return String(key.dropLast(suffix.count))
         }
-        if let row = CodeBlockOptions.row(ofKey: key) { return row }
+        if let row = CodeBlockOptions.row(ofKey: key) ?? TurnGallery.row(ofPickKey: key) { return row }
         return key
     }
 
@@ -39,7 +39,16 @@ public final class TranscriptRowState {
 
     /// Flips the row's flag (from `default` when unset); what a disclosure button calls.
     public func toggle(_ id: String, default defaultValue: Bool) {
+        if let gallery = TurnGallery.row(ofPickKey: id) { return pick(id, in: gallery) }
         setExpanded(id, !isExpanded(id, default: defaultValue))
+    }
+
+    /// Picks one of a gallery's images (#1522): the others of the row are off; picked again it stays.
+    private func pick(_ key: String, in gallery: String) {
+        guard flags[key] != true else { return }
+        for other in flags.keys where TurnGallery.row(ofPickKey: other) == gallery { flags[other] = nil }
+        flags[key] = true
+        onChange?(key)
     }
 
     /// Whether the row already played its entrance (a recreated or reused cell then shows it at once).

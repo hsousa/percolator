@@ -64,13 +64,15 @@ import SwiftUI
     let rowState = TranscriptRowState()
     /// Each turn's work folded under its prompt (#1508), opened and closed in `rowState`.
     private let turnFolds = TurnFoldInsertion()
-    /// A turn fold opened or closed: the host updates again with its last input, so the rows fold again.
+    /// A turn fold opened or closed, or a gallery image picked: the host updates again with its last input, so the rows fold again.
     var onTurnFoldToggle: (() -> Void)?
     /// True while that update runs: the view plays its change (`TranscriptFoldSlide`).
     var isTogglingFold = false
     /// Ends the slide under way should its animation never complete (`runFoldSlide`), and its clock (tests).
     var foldSlideEnd: Task<Void, Never>?
     var foldSlideClock: any Clock<Duration> = ContinuousClock()
+    /// True while a gallery's pick updates (#1522): the changed row is laid out before it shows.
+    var isPickingImage = false
     /// How long main waits at most for an opening fold's rows to lay out.
     var foldBudget = Duration.milliseconds(80)
     /// The rows before folding (nil: the host doesn't fold): rows a closed fold hides keep their state and can be revealed.
@@ -398,6 +400,7 @@ import SwiftUI
         // A fold's rows are laid out before they show (closing forgot their layouts): placeholders would take their
         // heights in the middle of the slide.
         if isTogglingFold { layOutNow(diff.inserted, waiting: foldBudget) }
+        if isPickingImage { layOutNow(diff.reloaded, waiting: foldBudget) }
         // Before the view asks for heights: rows the store has laid out show drawn at once (a warm agent: every row).
         requestLayouts(diff.isFullReplace ? nil : diff.inserted.union(diff.reloaded))
         // Rows coming above the top shown one (Load earlier), or in its place: the view is not told where (#991).

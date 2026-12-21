@@ -117,7 +117,7 @@ extension TranscriptDrawnCell {
     @discardableResult
     func openPicture(_ slot: PictureSlot) -> Bool {
         guard let files else { return false }
-        files.view(slot.source)
+        files.view(slot.source, siblings: slot.siblings)
         return true
     }
 

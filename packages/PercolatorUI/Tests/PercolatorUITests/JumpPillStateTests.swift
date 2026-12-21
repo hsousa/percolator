@@ -64,6 +64,12 @@ import Testing
         #expect(JumpPillState.unseen(after: "a", in: [text("a")] + [read].compactMap(\.self)) == 1)
     }
 
+    /// #1522: the pill counts over rows without folds, which never hold a gallery: it is no anchor and no new row.
+    @MainActor @Test func aGalleryIsNoNewRow() throws {
+        let gallery = try #require(TurnGallery.make(promptID: "u", calls: [TurnGalleryTests.call("a")], reply: nil, isPicked: { _ in false }))
+        #expect(!JumpPillState.counts(.turnGallery(gallery)))
+    }
+
     // MARK: dot
 
     @Test func aTurnEndingSetsTheDot() {

@@ -40,6 +40,18 @@ public enum TranscriptGallerySamples {
                 prompt("p", "Draw an icon for the gallery.", now),
                 use("m1", ToolUse(id: "a", name: "imageGeneration", input: .object([:]))),
             ]),
+            Sample(name: "done: generated images", events: [
+                prompt("p1", "Draw an icon for the gallery.", now),
+                use("m1", ToolUse(id: "a", name: "imageGeneration", input: .object([:]))), picture("a", pictures[0], "A round icon"),
+                say("m2", "Here is a round one."),
+                .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 42_000, costUSD: nil)),
+                prompt("p2", "Show me a few more shapes.", now),
+                use("m3", ToolUse(id: "b", name: "imageGeneration", input: .object([:]))), picture("b", pictures[0], "A circle"),
+                use("m4", ToolUse(id: "c", name: "imageGeneration", input: .object([:]))), picture("c", pictures[1], "A diamond"),
+                use("m5", ToolUse(id: "d", name: "imageGeneration", input: .object([:]))), picture("d", pictures[2], "A tall block"),
+                say("m6", "Three shapes: a circle, a diamond and a tall block."),
+                .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 150_000, costUSD: nil)),
+            ]),
             Sample(name: "live: compacting", status: .running, events: [
                 prompt("p", "/compact", now),
                 .compaction(CompactionActivity(active: true, startedAt: now.addingTimeInterval(-20))),
@@ -223,6 +235,27 @@ public enum TranscriptGallerySamples {
     private static func result(_ id: String, _ content: String, isError: Bool = false) -> AgentEvent {
         .toolResult(ToolResult(toolUseID: id, content: content, isError: isError, truncated: false))
     }
+
+    /// A generated image's result: a small PNG, its size and the prompt.
+    private static func picture(_ id: String, _ image: (width: Int, height: Int, base64: String), _ prompt: String) -> AgentEvent {
+        let data = Data(base64Encoded: image.base64) ?? Data()
+        return .toolResult(ToolResult(toolUseID: id, content: prompt, isError: false, truncated: false, images: [
+            ToolResultImage(mimeType: "image/png", data: data, width: image.width, height: image.height),
+        ]))
+    }
+
+    /// A disc, a wide diamond and a tall block: a square, a landscape and a portrait picture.
+    private static let pictures: [(width: Int, height: Int, base64: String)] = [
+        (64, 64, "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAAAAACPAi4CAAAAhElEQVR42u3XMQ6AMAxD0Zzk3/+WMDDRglTXQYpQvOdNVeLGYSYa"
+            + "aOB7gCt7APeoAHMUgOesArxnCQBFCG1+FkKcn4RQ50ch5PlBSAZAFnIB0IVUADaEfwGwIzRQDOinXGKhFFiqBQ6Lfxv96+z3A7+h"
+            + "+B3Jb2kJPTGhqSZ05f5wNCDkBJnxkRrZvg+jAAAAAElFTkSuQmCC"),
+        (96, 64, "iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAAAAADAXy3SAAAAzklEQVR42u3Y2Q3DIBAA0Sls+28rKSAy7MHEP7iAebJ8wMJHvrjA"
+            + "Bf4PhAxEhApEVAXq/ZpAo18S6PQrAq1+QaDXzws0+2mBbj8r0O4nBfr9nMCgnxKY9DMCo35CYNbfCwz7W4Fpfycw7m8E5v21wIH+"
+            + "UuBEfyVwpL8QONN/FjjUfxQ41X8SXrsD/xn4b5H/Hfhfsv8v8v+m/nrgr2j+muzvKvx9kb+z8/em/u7anw/8Ccef0fwp05+T/Unf"
+            + "P6vwT1v88yL/xOueOl7g9/oCOwYKLpY/E7AAAAAASUVORK5CYII="),
+        (48, 64, "iVBORw0KGgoAAAANSUhEUgAAADAAAABACAAAAAB5S6uaAAAALklEQVR42u3WoREAMAgAMeZk/z3oAjVw4PI+/qOaBQCcgPwHAAAA"
+            + "AMA+MCfAHDxdcLJjP7OuyQAAAABJRU5ErkJggg=="),
+    ]
 
     private static func todo(_ content: String, _ status: String) -> JSONValue {
         .object(["content": .string(content), "activeForm": .string(content), "status": .string(status)])

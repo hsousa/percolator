@@ -56,7 +56,7 @@ public struct MessageTarget: Hashable, Sendable {
             self.init(rowID: row.id, kind: .queued, text: prompt.text, isStreaming: false, queuedID: prompt.id, delivered: prompt.isDelivered)
         case .quickReply(let id, let text): self.init(rowID: id, kind: .reply, text: text, isStreaming: false)
         case .thinking, .tool, .toolGroup, .turn, .exit, .agentExit, .notice, .agentNotice, .activity, .todos, .pendingQuestion,
-             .sending, .turnFold:
+             .sending, .turnFold, .turnGallery:
             return nil
         }
     }

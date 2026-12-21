@@ -12,6 +12,8 @@ final class TurnFoldInsertion {
         let base: Int
         let output: Int
         let fold: (key: String, isExpanded: Bool)?
+        /// Its image gallery (#1522): a pick changes what it shows.
+        let gallery: TurnGallery?
     }
 
     private var baseGeneration = 0
@@ -57,6 +59,10 @@ final class TurnFoldInsertion {
         }
         for (index, turn) in turns.enumerated() {
             if let fold = turn.fold, isExpanded(fold.key) != fold.isExpanded { refold(index) }
+            if let gallery = turn.gallery {
+                let picked = gallery.images.first { isExpanded(TurnGallery.pickKey(promptID: gallery.promptID, imageID: $0.id)) }
+                if picked?.id != gallery.pickedID { refold(index) }
+            }
         }
         if isTurnActive != self.isTurnActive, !turns.isEmpty { refold(turns.count - 1) }
         return first
@@ -72,7 +78,15 @@ final class TurnFoldInsertion {
             if outputIndex + 1 < output.count, case .turnFold(let turnFold) = output[outputIndex + 1] {
                 fold = (turnFold.id, turnFold.isExpanded)
             }
-            turns.append(Turn(base: index, output: outputIndex, fold: fold))
+            var gallery: TurnGallery?
+            for row in output[min(outputIndex + 1, output.count)...] {
+                if TurnFolding.isPrompt(row) { break }
+                if case .turnGallery(let shown) = row {
+                    gallery = shown
+                    break
+                }
+            }
+            turns.append(Turn(base: index, output: outputIndex, fold: fold, gallery: gallery))
         }
     }
 }

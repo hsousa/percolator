@@ -15,6 +15,10 @@ struct PictureSlot: Equatable, Sendable {
     let source: ImageViewerItem.Source
     /// `tool-picture-<tool>-<n>`.
     let id: String
+    /// The turn's other images, for the viewer's previous and next (#1522).
+    var siblings: ImageViewerItem.Siblings?
+    /// The picture is cut to it: a bordered one's border radius.
+    var cornerRadius = 0.0
 }
 
 /// A tool call's row (ADR 0014, #736), as `ToolLine` and `SubagentBlock` draw it: a one-line header (symbol tile,
@@ -48,6 +52,11 @@ enum ToolLayout {
 
     /// A generation under way or with a picture (#1310); one that failed or never finished is a plain line.
     static func showsGeneratedImage(_ tool: ToolRow) -> Bool {
+        !tool.isInGallery && makesPicture(tool)
+    }
+
+    /// Whether the call generates or generated a picture (the turn's gallery shows it, #1522).
+    static func makesPicture(_ tool: ToolRow) -> Bool {
         guard tool.kind == .imageGeneration, tool.denial == nil else { return false }
         return tool.isRunning || tool.result?.images?.isEmpty == false
     }

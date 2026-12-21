@@ -35,6 +35,7 @@ enum TranscriptGallery {
         "card.todos", "card.todos.live", "card.todos.done",
         "request.approval", "request.question", "request.spawn", "request.held",
         "content.code", "content.table", "content.diff", "content.output", "content.raw", "content.imagePlaceholder",
+        "content.gallery", "content.gallery.single", "content.gallery.generating",
     ]
 
     /// The keys `row` draws (a group's members and a subagent's rows too). Exhaustive: a new case doesn't compile here.
@@ -63,6 +64,9 @@ enum TranscriptGallery {
         case .exit: ["line.exit"]
         case .turnFold(let fold):
             Set([fold.isLive ? "line.turnFold.live" : "line.turnFold"] + (fold.failed > 0 ? ["line.turnFold.failed"] : []))
+        case .turnGallery(let gallery):
+            Set([gallery.images.count > 1 ? "content.gallery" : "content.gallery.single"]
+                + (gallery.images.contains { $0.picture == nil } ? ["content.gallery.generating"] : []))
         case .agentExit: ["line.agentExit"]
         case .notice: ["content.raw"]
         case .agentNotice(_, let notice): ["line.notice.\(notice.level.rawValue)"]
@@ -153,6 +157,13 @@ enum TranscriptGallery {
                 // The first settled turn as if it still ran: up to its footer.
                 Array(sample("every settled row").prefix { if case .turn = $0 { false } else { true } }),
                 isExpanded: { _ in false }, isTurnActive: true
+            )),
+            // #1522: a turn's generated images under its reply, outside the fold.
+            Entry(name: "client: generated images", rows: TurnFolding.rows(
+                sample("done: generated images"), isExpanded: { _ in false }, isTurnActive: false
+            )),
+            Entry(name: "client: generating an image", rows: TurnFolding.rows(
+                sample("live: generating an image"), isExpanded: { _ in false }, isTurnActive: true
             )),
             Entry(name: "waiting: spawn plan", rows: [.pendingQuestion(PendingQuestion(spawn: PendingSpawnPlan(
                 sessionID: sessionID, sessionName: "transcript style", plan: SpawnPlan(

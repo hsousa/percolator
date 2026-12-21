@@ -54,8 +54,10 @@ import SwiftUI
 
     /// Shows `source` in the viewer sheet, fitted to `window` (the clicked window, taken now: once the sheet is up the key
     /// window is the sheet itself), zooming out of `frame` (the tapped picture, window coordinates; iOS) when given.
-    func view(_ source: ImageViewerItem.Source, window: CGSize? = PlatformServices.keyWindowSize, from frame: CGRect? = nil) {
-        let item = ImageViewerItem(source: source, window: window, sourceFrame: frame)
+    /// `siblings`: the images the viewer steps through.
+    func view(_ source: ImageViewerItem.Source, siblings: ImageViewerItem.Siblings? = nil, window: CGSize? = PlatformServices.keyWindowSize, from frame: CGRect? = nil) {
+        var item = ImageViewerItem(source: source, window: window, sourceFrame: frame)
+        item.siblings = siblings
         zoomSource = frame.map { ImageViewerItem.ZoomSource(id: item.id, frame: $0) }
         viewing = item
     }
@@ -99,11 +101,28 @@ public struct ImageViewerItem: Identifiable, Equatable {
     }
 
     public let id = UUID()
-    public let source: Source
+    public internal(set) var source: Source
+    /// The images it steps through (a turn's gallery, #1522), `source` among them; nil: one alone.
+    public internal(set) var siblings: Siblings?
     /// The window the sheet is fitted to, as it was when clicked; nil: `ImageViewerLayout.defaultWindow`.
     public var window: CGSize?
     /// The tapped picture in window coordinates, the viewer zooms out of it (iOS); nil: no zoom.
     public var sourceFrame: CGRect?
+
+    /// A gallery's images and which one shows.
+    public struct Siblings: Equatable, Sendable {
+        public let sources: [Source]
+        public let index: Int
+    }
+
+    /// The same viewer on the image `offset` places on; nil past either end or without others.
+    func stepped(by offset: Int) -> ImageViewerItem? {
+        guard let siblings, siblings.sources.indices.contains(siblings.index + offset) else { return nil }
+        var item = self
+        item.source = siblings.sources[siblings.index + offset]
+        item.siblings = Siblings(sources: siblings.sources, index: siblings.index + offset)
+        return item
+    }
 
     /// A zoom transition's source: the item it opened and where.
     public struct ZoomSource: Equatable {

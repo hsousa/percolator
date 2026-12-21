@@ -41,6 +41,8 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
     case pendingQuestion(PendingQuestion)
     /// A turn's work folded under its prompt (#1508), added by `TurnFoldInsertion`.
     case turnFold(TurnFold)
+    /// The images a turn generated (#1522), under its reply, added with the folds.
+    case turnGallery(TurnGallery)
 
     public var id: String {
         switch self {
@@ -53,6 +55,7 @@ public enum TranscriptRow: Identifiable, Equatable, Sendable {
         case .tool(let tool): tool.id
         case .toolGroup(let group): group.id
         case .turnFold(let fold): fold.id
+        case .turnGallery(let gallery): gallery.id
         case .agentExit: "agent-exit"
         case .queued(let prompt, _): "queued-\(prompt.id)"
         }
@@ -203,12 +206,15 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     public let isAbandoned: Bool
     /// When the agent made the call: its message's `sentAt` (#1508: the live slot's clock); nil when unknown.
     public let startedAt: Date?
+    /// Its picture shows in the turn's gallery (#1522): the row is a plain line, its prompt inside.
+    public let isInGallery: Bool
 
     public init(
         id: String, name: String, input: JSONValue, result: ToolResult?, children: [TranscriptRow], activity: ToolActivity? = nil,
         denial: AgentNotice? = nil, decision: DecisionMark? = nil, job: ToolJob? = nil, isAbandoned: Bool = false,
-        startedAt: Date? = nil
+        startedAt: Date? = nil, isInGallery: Bool = false
     ) {
+        self.isInGallery = isInGallery
         self.startedAt = startedAt
         self.isAbandoned = isAbandoned
         self.decision = decision
@@ -225,13 +231,23 @@ public struct ToolRow: Equatable, Identifiable, Sendable {
     /// The same call carrying `decision`.
     func marked(_ decision: DecisionMark?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt)
+                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt,
+                isInGallery: isInGallery)
     }
 
     /// The same call carrying `job`.
     func withJob(_ job: ToolJob?) -> ToolRow {
         ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
-                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt)
+                decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt,
+                isInGallery: isInGallery)
+    }
+
+    /// The same call with its picture left to the turn's gallery (#1522).
+    func inGallery() -> ToolRow {
+        var result = result
+        result?.images = nil
+        return ToolRow(id: id, name: name, input: input, result: result, children: children, activity: activity, denial: denial,
+                       decision: decision, job: job, isAbandoned: isAbandoned, startedAt: startedAt, isInGallery: true)
     }
 
     /// Still running: no result, not denied (a denied call never runs, whether or not its result came) and its turn not

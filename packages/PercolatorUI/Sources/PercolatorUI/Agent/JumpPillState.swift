@@ -32,10 +32,10 @@ enum JumpPillState {
     }
 
     /// A row the person reads as new output: not the live activity line, not a prompt waiting in the queue, not the task
-    /// card (it moves down as the list changes: no new output of its own).
+    /// card (it moves down as the list changes: no new output of its own), not a row only the folds add.
     static func counts(_ row: TranscriptRow) -> Bool {
         switch row {
-        case .activity, .queued, .sending, .todos, .pendingQuestion, .turnFold: false
+        case .activity, .queued, .sending, .todos, .pendingQuestion, .turnFold, .turnGallery: false
         // A waiting message's waits with it (and gets another id once read).
         case .quickReply(let id, _): !id.hasPrefix(TranscriptRow.queuedQuickReplyPrefix)
         default: true

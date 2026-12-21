@@ -8,7 +8,10 @@ import UniformTypeIdentifiers
 /// or Space closes. A file is read fresh through the daemon when the sheet opens. On iOS (#479, `ImageViewerChrome`) it
 /// fills the screen, Share replaces Save… and Open names a tab.
 public struct ImageViewerSheet: View {
-    let item: ImageViewerItem
+    /// What it shows now: the item it opened with, or one stepped to (#1522).
+    @State private var item: ImageViewerItem
+    /// The image `state` holds, by its place among the siblings: until a stepped-to one loads, the last stays drawn.
+    @State private var loadedIndex: Int?
     let files: TranscriptFiles
     @State private var state: LoadState = .loading
     @State private var exporting = false
@@ -25,7 +28,7 @@ public struct ImageViewerSheet: View {
     }
 
     public init(item: ImageViewerItem, files: TranscriptFiles) {
-        self.item = item
+        _item = State(initialValue: item)
         self.files = files
     }
 
@@ -47,6 +50,8 @@ public struct ImageViewerSheet: View {
             dismiss()
             return .handled
         }
+        .onKeyPress(.leftArrow) { step(-1) ? .handled : .ignored }
+        .onKeyPress(.rightArrow) { step(1) ? .handled : .ignored }
         .fileExporter(
             isPresented: $exporting, document: ImageFileDocument(data: data ?? Data()), contentType: contentType,
             defaultFilename: item.name
@@ -60,7 +65,7 @@ public struct ImageViewerSheet: View {
         } message: {
             Text(files.saveFailure ?? "")
         }
-        .task(id: item.id) { await load() }
+        .task(id: item.siblings?.index) { await load() }
         .onDisappear { [export] in export.removeAll() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("image-viewer")
@@ -69,7 +74,7 @@ public struct ImageViewerSheet: View {
     private var chrome: ImageViewerChrome { .here(path: item.path) }
 
     private var data: Data? {
-        if case .loaded(let data, _) = state { return data }
+        if case .loaded(let data, _) = state, loadedIndex == item.siblings?.index { return data }
         return nil
     }
 
@@ -88,6 +93,7 @@ public struct ImageViewerSheet: View {
             DelayedProgressView()
         case let .loaded(data, _):
             ImagePreviewView(name: item.name, data: data, size: Int64(data.count))
+                .id(loadedIndex)
         case .failed(let message):
             ContentUnavailableView {
                 Label { Text("Image unavailable", bundle: .module) } icon: { Image(systemName: "photo.badge.exclamationmark") }
@@ -100,6 +106,28 @@ public struct ImageViewerSheet: View {
         }
     }
 
+    /// Shows the next or previous image; false at either end.
+    @discardableResult
+    private func step(_ offset: Int) -> Bool {
+        guard let next = item.stepped(by: offset) else { return false }
+        item = next
+        shared = nil
+        return true
+    }
+
+    /// Previous, the place among the images, next.
+    @ViewBuilder private var stepper: some View {
+        if let siblings = item.siblings {
+            iconButton("Previous Image", symbol: "chevron.left", id: "image-viewer-previous") { step(-1) }
+                .disabled(item.stepped(by: -1) == nil)
+            Text("\(siblings.index + 1) of \(siblings.sources.count)", bundle: .module)
+                .font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                .accessibilityIdentifier("image-viewer-position")
+            iconButton("Next Image", symbol: "chevron.right", id: "image-viewer-next") { step(1) }
+                .disabled(item.stepped(by: 1) == nil)
+        }
+    }
+
     private var toolbar: some View {
         HStack(spacing: Spacing.m) {
             Text(verbatim: item.name)
@@ -109,6 +137,7 @@ public struct ImageViewerSheet: View {
                 .help(Text(verbatim: item.path ?? item.name))
                 .accessibilityIdentifier("image-viewer-name")
             Spacer(minLength: Spacing.m)
+            stepper
             iconButton("Copy", symbol: "doc.on.doc", id: "image-viewer-copy") {
                 if let data { PlatformServices.copyImage(data) }
             }
@@ -162,15 +191,20 @@ public struct ImageViewerSheet: View {
         .accessibilityIdentifier(id)
     }
 
+    /// The image is taken before the read: a step meanwhile may not have cancelled this task yet, and its bytes are never
+    /// the next image's.
     private func load() async {
+        let item = item
         do {
             let data = try await item.source.data { try await files.read($0) }
             guard !Task.isCancelled else { return }
             state = .loaded(data, pixels: ImageViewerLayout.pixelSize(of: data))
-            await writeShared(data)
+            loadedIndex = item.siblings?.index
+            await writeShared(data, of: item)
         } catch {
             guard !Task.isCancelled else { return }
             state = .failed(ErrorMessage.text(for: error))
+            loadedIndex = item.siblings?.index
         }
     }
 }
@@ -178,13 +212,13 @@ public struct ImageViewerSheet: View {
 extension ImageViewerSheet {
     /// Writes the picture for Share (touch only), off the main actor, named as its file (a picture without one: "Picture"
     /// plus its type's extension).
-    private func writeShared(_ data: Data) async {
+    private func writeShared(_ data: Data, of item: ImageViewerItem) async {
         guard chrome.shares else { return }
         let name = item.path.map(SharedFileExport.fileName)
             ?? ImageViewerLayout.type(of: data)?.preferredFilenameExtension.map { "\(item.name).\($0)" } ?? item.name
         let url = try? await Task.detached { [export] in try export.write(data, name: name) }.value
-        guard !Task.isCancelled else {
-            // The sheet went meanwhile (its folder already removed): drop what was written after.
+        guard !Task.isCancelled, item.siblings?.index == self.item.siblings?.index else {
+            // The sheet went meanwhile (its folder already removed) or shows another image: drop what was written after.
             if let url { export.remove(url) }
             return
         }

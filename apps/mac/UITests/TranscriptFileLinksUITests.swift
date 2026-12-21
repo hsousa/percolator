@@ -131,4 +131,69 @@ final class TranscriptFileLinksUITests: PercolatorUITestCase {
         viewer.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitGone(viewer), "Escape didn't close the viewer")
     }
+
+    /// #1522: a turn's generated images show under its reply with the fold closed; a thumbnail picks the large one, which
+    /// opens the viewer, whose buttons and arrow keys step through them.
+    func testGeneratedImagesShowInAGalleryAndTheViewerSteps() async throws {
+        let base64 = try Self.png().base64EncodedString()
+        let calls = (1 ... 3).map { index in
+            #"""
+            {"type":"assistant","message":{"id":"msg_\#(index)","role":"assistant","content":[{"type":"tool_use","id":"toolu_\#(index)","name":"imageGeneration","input":{}}]},"parent_tool_use_id":null}
+            {"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_\#(index)","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"\#(base64)"}}],"is_error":false}]},"parent_tool_use_id":null}
+            """#
+        }.joined(separator: "\n")
+        let turn = daemon.home.appending(path: "gallery-turn.jsonl")
+        try #"""
+        {"type":"system","subtype":"init","cwd":"/work/project","session_id":"bcaaf952-1190-46ac-8fc4-cd91862b53be","tools":[],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"auto"}
+        \#(calls)
+        {"type":"assistant","message":{"id":"msg_answer","role":"assistant","content":[{"type":"text","text":"THE-END-MARKER"}]},"parent_tool_use_id":null}
+        {"type":"result","subtype":"success","is_error":false,"result":"Done.","duration_ms":1,"total_cost_usd":0}
+
+        """#.write(to: turn, atomically: true, encoding: .utf8)
+        let script = daemon.home.appending(path: "fake-claude-gallery")
+        try "#!/bin/zsh -f\n\(Self.awaitPrompt)\ncat \(turn.path)\nwhile IFS= read -r input; do :; done\n"
+            .write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try writeConfig(binary: script)
+        _ = try await daemon.seed(projectName: "demo", sessions: ["main"])
+
+        launchApp()
+        selectRootAgent(timeout: 20)
+        let field = element("composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        field.typeText("draw three")
+        element("composer-send").click()
+        let transcript = app.scrollViews["transcript"].firstMatch
+        XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), "the turn never finished")
+
+        func picture(labelled label: String) -> XCUIElement {
+            transcript.descendants(matching: .any).matching(identifier: "turn-gallery-picture")
+                .matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        XCTAssertTrue(picture(labelled: "Generated image 3 of 3").waitForExistence(timeout: 15), "the newest image isn't the large one")
+        let first = transcript.descendants(matching: .any).matching(identifier: "turn-gallery-image-1").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "no thumbnails")
+        first.click()
+        let picked = picture(labelled: "Generated image 1 of 3")
+        XCTAssertTrue(picked.waitForExistence(timeout: 10), "the thumbnail didn't pick its image")
+
+        picked.click()
+        let viewer = element("image-viewer")
+        XCTAssertTrue(viewer.waitForExistence(timeout: 10), "the large picture didn't open the viewer")
+        func expectPosition(_ text: String, _ message: String) {
+            let position = app.descendants(matching: .any).matching(identifier: "image-viewer-position")
+                .matching(NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
+            XCTAssertTrue(position.waitForExistence(timeout: 10), message)
+        }
+        expectPosition("1 of 3", "the viewer isn't on the picked image")
+        XCTAssertFalse(element("image-viewer-previous").isEnabled)
+        element("image-viewer-next").click()
+        expectPosition("2 of 3", "Next didn't step")
+        viewer.typeKey(.rightArrow, modifierFlags: [])
+        expectPosition("3 of 3", "the right arrow didn't step")
+        XCTAssertFalse(element("image-viewer-next").isEnabled)
+        viewer.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitGone(viewer), "Escape didn't close the viewer")
+    }
 }

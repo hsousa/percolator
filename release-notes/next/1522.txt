@@ -1,0 +1,1 @@
+NEW: The images an agent generates show under its reply, with a gallery when there are several. (#1522)

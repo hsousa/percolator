@@ -77,8 +77,9 @@ enum TurnFolding {
     /// The rows with each turn folded. A turn runs from a prompt to the next (rows before the first prompt, a page
     /// starting mid-turn, stay as they are) or to the tail (the activity line, queued and sending prompts, the agent's
     /// exit, the task card, a pending question: never folded). Closed, a turn shows its prompt, the fold and the rows it
-    /// keeps (`keeps`); open, every row in order. Its footer merges into the fold, but for one that reports something
-    /// (an error, a limit). A turn hiding nothing has no fold (and no quiet footer). The last turn is live while one runs.
+    /// keeps (`keeps`); open, every row in order. Images the turn generated show under its answer either way
+    /// (`TurnGallery`, #1522). Its footer merges into the fold, but for one that reports something (an error, a limit).
+    /// A turn hiding nothing has no fold (and no quiet footer). The last turn is live while one runs.
     static func rows(_ rows: [TranscriptRow], isExpanded: (String) -> Bool, isTurnActive: Bool) -> [TranscriptRow] {
         let tailStart = Self.tailStart(rows)
         guard let first = rows[..<tailStart].firstIndex(where: isPrompt) else { return rows }
@@ -122,6 +123,11 @@ enum TurnFolding {
         let body = rows.dropFirst()
         let isLive = isLive && !body.contains { if case .turn = $0 { true } else { false } }
         let answer = body.lastIndex { if case .text = $0 { true } else { false } }
+        let gallery = TurnGallery.make(promptID: prompt.id, calls: body.flatMap(\.toolRows), reply: answer.flatMap { index in
+            if case .text(_, let text, _, _, _) = body[index] { text } else { nil }
+        }, isPicked: isExpanded).map(TranscriptRow.turnGallery)
+        // Under the answer; without one yet, right after the last image's call.
+        let galleryAfter = answer ?? body.lastIndex { $0.toolRows.contains(where: ToolLayout.makesPicture) }
         var footer: (result: TurnResult, at: Date?)?
         var shown: [TranscriptRow] = []
         var hides = false
@@ -139,10 +145,13 @@ enum TurnFolding {
             } else {
                 hidden.append(row)
             }
+            if let gallery, index == galleryAfter { shown.append(gallery) }
         }
-        let open = body.filter { row in
-            if case .turn(_, let result, _) = row { return reports(result) }
-            return true
+        let open = body.indices.flatMap { index -> [TranscriptRow] in
+            var row = body[index]
+            if case .turn(_, let result, _) = row, !reports(result) { return [] }
+            if case .tool(let tool) = row, ToolLayout.makesPicture(tool) { row = .tool(tool.inGallery()) }
+            return [row] + (index == galleryAfter ? gallery.map { [$0] } ?? [] : [])
         }
         guard hides else { return [rows[rows.startIndex]] + (hidden.isEmpty ? shown : open) }
         let calls = body.flatMap { calls(in: $0) }

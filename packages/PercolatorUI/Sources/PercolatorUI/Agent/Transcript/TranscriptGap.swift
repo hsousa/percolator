@@ -14,7 +14,7 @@ enum TranscriptGap {
         case prose
         /// The agent's work: tool lines, groups, thoughts, the activity row, the live slot.
         case work
-        /// A card or status: task card, question (pending or answered), notice, exit, compacting.
+        /// A card or status: task card, question (pending or answered), a turn's images, notice, exit, compacting.
         case card
         /// The turn footer.
         case footer
@@ -42,7 +42,7 @@ enum TranscriptGap {
         case .tool(let tool): QuestionRecord.make(for: tool) == nil ? .work : .card
         case .activity(let activity): activity.status == .compacting ? .card : .work
         case .turn: .footer
-        case .exit, .agentExit, .notice, .agentNotice, .todos, .pendingQuestion: .card
+        case .exit, .agentExit, .notice, .agentNotice, .todos, .pendingQuestion, .turnGallery: .card
         }
     }
 

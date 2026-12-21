@@ -177,6 +177,13 @@ extension TranscriptHostCore {
             onTurnFoldToggle?()
             return
         }
+        // A gallery's pick (#1522): the row shows another image, at one height; nothing scrolls.
+        if TurnGallery.row(ofPickKey: id) != nil {
+            isPickingImage = true
+            defer { isPickingImage = false }
+            onTurnFoldToggle?()
+            return
+        }
         let key = TranscriptRowState.owner(ofKey: id)
         let owner = rows.first { TranscriptRowState.ids(in: [$0]).contains(key) }
         guard let owner, let index = indexByID[owner.id] else { return }

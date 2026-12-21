@@ -222,6 +222,8 @@ import Foundation
             fill(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: palette(.fill(style)), in: context)
         case .picture(let slot):
             drawPicture(slot, in: slot.rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
+        case .thumbnail(let slot, let rect):
+            drawPicture(slot, in: rect.offsetBy(dx: origin.x, dy: origin.y), context: context)
         case .border(let rect, let radius, let style):
             stroke(rect.offsetBy(dx: origin.x, dy: origin.y), radius: radius, color: palette(.fill(style)), in: context)
         case .languageMark(let rect, let mark):
@@ -246,6 +248,11 @@ import Foundation
         guard let image = ToolResultPictures.image(slot.picture, slot: slot.slot) else { return }
         context.saveGState()
         defer { context.restoreGState() }
+        if slot.cornerRadius > 0 {
+            let radius = min(slot.cornerRadius, rect.width / 2, rect.height / 2)
+            context.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.clip()
+        }
         // CGImage draws bottom-up: flipped back within its frame.
         context.translateBy(x: rect.minX, y: rect.maxY)
         context.scaleBy(x: 1, y: -1)

@@ -117,6 +117,9 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
             hasher.combine(fold.changes?.added)
             hasher.combine(fold.changes?.removed)
             hasher.combine(fold.failed)
+        case .turnGallery(let gallery):
+            hasher.combine(17)
+            hasher.combine(gallery)
         }
     }
 
@@ -130,6 +133,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         hasher.combine(tool.denial)
         hasher.combine(tool.decision)
         hasher.combine(tool.job)
+        hasher.combine(tool.isInGallery)
         hasher.combine(tool.children.count)
         for child in tool.children { combine(child, into: &hasher) }
     }

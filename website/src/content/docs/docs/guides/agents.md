@@ -11,6 +11,7 @@ covers:
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/SettingsMenu.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/SlashPopoverRules.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Agent/TurnFold.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Agent/TurnGallery.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Trust/TrustReviewText.swift
   - apps/mac/Sources/Settings/AgentsPane.swift
   - apps/mac/Sources/Settings/AccountsPane.swift
@@ -74,6 +75,7 @@ The transcript shows the conversation: your messages, the agent's replies and wh
 
 - Search it with Search Transcript… (`⌘F`), or search every transcript from the palette.
 - Edits show as inline diffs.
+- Images the agent generates show under its reply. With several, click a thumbnail to see it large. Click the large image to open it full size, where the left and right arrow keys step through the rest.
 - A reply that finished has Fork from Here. See [Sessions and worktrees](/percolator/docs/guides/sessions-and-worktrees/#fork-a-session).
 - Show Tasks lists an agent's background tasks and subagents.
 

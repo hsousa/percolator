@@ -100,6 +100,28 @@ enum TranscriptFileLinks {
         }
     }
 
+    /// The files `markdown` draws as pictures, as written: by the renderer's own parse, so an image that only shows its alt
+    /// text (in a link, a list item, a table) is none.
+    static func imagePaths(in markdown: String) -> Set<String> {
+        guard markdown.contains("![") else { return [] }
+        return Set(AgentMarkdown.parse(rewrite(markdown), imageScheme: scheme).compactMap { block in
+            if case .image(let path, _) = block { path } else { nil }
+        })
+    }
+
+    /// The `files` (absolute) that `paths` (as written) name. The workspace root and home aren't known here: a relative or
+    /// `~/` path is the one file ending in its components; none when several do.
+    static func files(_ files: Set<String>, namedBy paths: Set<String>) -> Set<String> {
+        Set(paths.compactMap { path in
+            if path.hasPrefix("/") { return files.contains(path) ? path : nil }
+            var parts = path.split(separator: "/")
+            while parts.first == "." || parts.first == "~" { parts.removeFirst() }
+            let ending = "/" + parts.joined(separator: "/")
+            let matches = files.filter { $0.hasSuffix(ending) }
+            return parts.isEmpty || matches.count != 1 ? nil : matches.first
+        })
+    }
+
     // MARK: Rewrite
 
     /// `markdown` with every file link and image pointing at `percolator-file:` and every file code span wrapped in such a

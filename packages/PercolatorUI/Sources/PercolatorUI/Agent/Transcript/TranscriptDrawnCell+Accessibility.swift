@@ -98,7 +98,7 @@ extension TranscriptDrawnCell {
             case .toggle:
                 element.setAccessibilityRole(.button)
                 element.setAccessibilityLabel(text)
-                element.setAccessibilityValue(AccessibleRegion.toggleValue(onOff: region.onOff, expanded: expanded))
+                element.setAccessibilityValue(region.toggleValue(expanded: expanded))
             case .image(let slot):
                 configureImage(element, slot: slot)
             case .container:

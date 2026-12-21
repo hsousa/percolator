@@ -158,7 +158,7 @@ struct TranscriptRowView: View {
             }
         case .turn(_, let result, let at): TurnFooter(result: result, at: at)
         // Both transcripts draw it (`TurnFoldLayout`).
-        case .turnFold: EmptyView()
+        case .turnFold, .turnGallery: EmptyView()
         case .exit(_, let exit): ExitRow(exit: exit, retry: retry)
         case .agentExit(let exit): ExitRow(exit: exit, retry: retry)
         case .notice(_, let value):

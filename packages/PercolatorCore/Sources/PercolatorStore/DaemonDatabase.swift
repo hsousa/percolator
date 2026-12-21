@@ -25,7 +25,7 @@ public final class DaemonDatabase: Sendable {
     static func open(at url: URL, migrator: DatabaseMigrator) throws -> DaemonDatabase {
         // Before SQLite opens it: the WAL companions take the database file's mode.
         try makePrivate(url)
-        let pool = try DatabasePool(path: url.path)
+        let pool = try DatabasePool(path: url.path, configuration: waiting)
         do {
             let applied = try pool.read { try migrator.appliedIdentifiers($0) }
             let unknown = applied.subtracting(migrator.migrations).sorted()
@@ -111,8 +111,19 @@ public final class DaemonDatabase: Sendable {
         }
     }
 
-    static var readOnly: Configuration {
+    /// How long a connection waits for a lock another one holds before it fails with `SQLITE_BUSY`.
+    static let busyTimeout: TimeInterval = 5
+
+    /// THE base configuration of every connection: GRDB's default fails at once on a lock, so a daemon opening the file
+    /// while the one before it still closed ran without its database (#1515).
+    static var waiting: Configuration {
         var configuration = Configuration()
+        configuration.busyMode = .timeout(busyTimeout)
+        return configuration
+    }
+
+    static var readOnly: Configuration {
+        var configuration = waiting
         configuration.readonly = true
         return configuration
     }

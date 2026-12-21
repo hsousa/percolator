@@ -75,7 +75,7 @@ extension DaemonDatabase {
     /// (an unreadable entry goes whole); queued prompts lose
     /// `resume`. A backup from before those tables has none.
     private static func forgetRevocableRows(in url: URL) throws {
-        let queue = try DatabaseQueue(path: url.path)
+        let queue = try DatabaseQueue(path: url.path, configuration: waiting)
         defer { try? queue.close() }
         try queue.write { db in
             if try db.tableExists(EntityTable.device.rawValue) {
@@ -118,7 +118,7 @@ extension DaemonDatabase {
     /// a sound file is never swapped for an older backup.
     static func isSound(_ url: URL) throws -> Bool {
         do {
-            var configuration = Configuration()
+            var configuration = waiting
             // Not read-only: a WAL left by a crash must be readable, which needs the -shm file.
             configuration.readonly = false
             let queue = try DatabaseQueue(path: url.path, configuration: configuration)

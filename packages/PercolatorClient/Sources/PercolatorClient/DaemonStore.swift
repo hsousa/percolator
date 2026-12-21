@@ -73,6 +73,8 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
     public private(set) var fullDiskAccess: Bool?
     /// The host's UI-test VM images (#1045): from Welcome and `vmImage.updated`; nil until the daemon knows something.
     public private(set) var vmImage: VMImageState?
+    /// Why the host's stored projects aren't in `projects` (#1515): from Welcome; nil when they are, or from an older daemon.
+    public private(set) var databaseProblem: DatabaseProblem?
     /// The newest `disk.usageProgress` of each project's scan (#805): events only, reset per link, dropped with the
     /// project. A finished scan's last count stays (`DiskUsageModel` hides `done == total`).
     public private(set) var diskScanProgress: [ProjectID: DiskUsageProgress] = [:]
@@ -722,6 +724,7 @@ public final class DaemonStore { // swiftlint:disable:this type_body_length - ea
         providers = welcome.snapshot.providers
         fullDiskAccess = welcome.snapshot.fullDiskAccess
         vmImage = welcome.snapshot.vmImage
+        databaseProblem = welcome.snapshot.databaseProblem
         isUnverified = welcome.unverified == true
         hostSettings = welcome.snapshot.hostSettings
         reportHostName()

@@ -271,8 +271,20 @@ struct SidebarView: View {
                             .padding(Spacing.m)
                             .accessibilityIdentifier("host-id-conflict")
                     }
+                    if let problem = databaseProblem, placement(of: problem) == .notice {
+                        DatabaseProblemNotice(problem)
+                    }
                 }
         }
+    }
+
+    private func placement(of problem: DatabaseProblemPresentation) -> DatabaseProblemPresentation.Placement? {
+        problem.placement(hasProjects: !host.store.projects.isEmpty, hasGroups: !host.store.sidebar.entries.isEmpty)
+    }
+
+    /// #1515: the host couldn't load its projects.
+    private var databaseProblem: DatabaseProblemPresentation? {
+        host.store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.connection.name) }
     }
 
     private var sessionList: some View {
@@ -362,7 +374,9 @@ struct SidebarView: View {
             )
         )
         .overlay {
-            if model.items.isEmpty {
+            if let problem = databaseProblem, placement(of: problem) == .emptyState {
+                DatabaseProblemEmptyState(problem)
+            } else if model.items.isEmpty {
                 ContentUnavailableView(
                     "No Projects", systemImage: "folder.badge.plus", description: Text("Add a folder to get started.")
                 )

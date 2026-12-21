@@ -1,0 +1,1 @@
+FIXED: Projects no longer go missing after a restart when the database is briefly busy, and the sidebar says why if they can't be loaded. (#1515)

@@ -320,7 +320,8 @@ public enum ProtocolVersion {
 /// 216: messages into a running turn (#1512): `AgentPromptParams.delivery` (`PromptDelivery` now|afterTurn, optional, lossy),
 ///      `QueuedPromptTarget.deliver` (optional), `QueuedPrompt.delivered|quickReply`, `UserMessage.midTurn|quickReply`,
 ///      `Agent.deliversMidTurn` (optional, lossy); agent event `quickReply` (`QuickReply`)
-    public static let current = 216
+/// 217: `Snapshot.databaseProblem` (`DatabaseProblem`, optional, lossy): why the host's stored projects aren't shown (#1515)
+    public static let current = 217
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

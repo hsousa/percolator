@@ -9,6 +9,7 @@ covers:
   - packages/PercolatorClient/Sources/PercolatorClient/ProviderAvailability.swift
   - packages/PercolatorUI/Sources/PercolatorUI/Trust/TrustReviewText.swift
   - apps/mac/Sources/Shell/ConnectionBannerModel.swift
+  - packages/PercolatorUI/Sources/PercolatorUI/Hosts/DatabaseProblemPresentation.swift
 ---
 
 Fixes for the problems people run into most, by symptom. If yours isn't here, see [Get help](#get-help).
@@ -24,6 +25,15 @@ Percolator's work happens in a background service, the daemon. The app is a wind
 - **Can't connect to the daemon:** followed by a reason. The reason says what to change. For example, a very long home folder path can stop the connection.
 
 If the banner stays, quit Percolator from its menu and open it again. Then look at the logs.
+
+## My projects are missing
+
+If Percolator cannot load your projects, the sidebar says why instead of showing an empty list. Your project folders are never touched.
+
+- **Couldn't Load Projects.** The database could not be opened. Your projects are still in it, but nothing you change now is saved. Restart the daemon from the menu bar item. If it happens again, look at the [logs](#find-the-logs).
+- **Update Percolator to See Projects.** A newer version of Percolator saved them. Update Percolator on that Mac.
+- **Projects Were Lost.** The database was damaged and there was no usable backup. The message says where the damaged file is kept. Add your project folders again.
+- **Couldn't Read Projects.** The projects are saved, but this version cannot read them. Update Percolator, or [get help](#get-help).
 
 ## Find the logs
 

@@ -21,6 +21,31 @@ import Testing
         try database.pool.read { try String.fetchAll($0, sql: "SELECT id FROM conversation ORDER BY id") }
     }
 
+    /// #1515: a daemon closing its connections holds the file's exclusive lock while the next one opens: the open waits
+    /// for it instead of failing with `SQLITE_BUSY`, which left that daemon memory-only with no projects.
+    @Test func anOpenWaitsForALockAnotherConnectionHolds() throws {
+        let dir = try StoreTempDir()
+        defer { dir.remove() }
+        let url = dir.url.appending(path: "d.sqlite")
+        try Self.makeDatabase(url, marker: "kept").pool.close()
+        var exclusive = Configuration()
+        exclusive.prepareDatabase { try $0.execute(sql: "PRAGMA locking_mode = EXCLUSIVE") }
+        let holder = try DatabaseQueue(path: url.path, configuration: exclusive)
+        try holder.write { try $0.execute(sql: "UPDATE conversation SET id = id") }
+        #expect(throws: DatabaseError.self, "the file is locked") {
+            try DatabaseQueue(path: url.path).read { try $0.tableExists("conversation") }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) { try? holder.close() }
+
+        let (database, recovery) = try DaemonDatabase.openRecovering(at: url, backups: dir.url.appending(path: "backups"), now: Self.now)
+        #expect(recovery == nil)
+        #expect(try Self.conversationIDs(database) == ["kept"])
+        // The pool's own connections wait too, not only the check before it.
+        #expect(try database.pool.read { try Int.fetchOne($0, sql: "PRAGMA busy_timeout") ?? 0 } >= 5000)
+        #expect(try database.pool.writeWithoutTransaction { try Int.fetchOne($0, sql: "PRAGMA busy_timeout") } == 5000)
+        try database.close()
+    }
+
     @Test func aSoundFileOpensUntouched() throws {
         let dir = try StoreTempDir()
         defer { dir.remove() }

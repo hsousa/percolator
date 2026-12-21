@@ -12,6 +12,8 @@ enum RemoteNames {
         welcome.snapshot.sidebar = welcome.snapshot.sidebar.map(clean)
         welcome.snapshot.hostSettings = welcome.snapshot.hostSettings.map(clean)
         welcome.snapshot.vmImage = welcome.snapshot.vmImage.map(clean)
+        // #1515: shown in the sidebar.
+        welcome.snapshot.databaseProblem = welcome.snapshot.databaseProblem?.cleaned
         return welcome
     }
 

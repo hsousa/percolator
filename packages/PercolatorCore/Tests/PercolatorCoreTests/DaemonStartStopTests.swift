@@ -3,6 +3,7 @@ import Foundation
 import Synchronization
 import Testing
 import PercolatorProtocol
+import PercolatorStore
 @testable import PercolatorCore
 
 /// `start` racing `stop` (a signal during a slow start): once `stop` has begun, `start` installs nothing (ledger observer,
@@ -127,6 +128,19 @@ import PercolatorProtocol
         #expect(!daemon.timersForTesting.contains("lowSpaceMonitor"))
         #expect(daemon.timersForTesting.contains("worktreePoolSweep"), "the other timers still run")
         await daemon.stop()
+    }
+
+    /// #1515: the stop closes the database before it gives the home up. Left to the daemon's deallocation, the close
+    /// (and its exclusive lock) ran while the next daemon on the home was opening the file.
+    @Test(.timeLimit(.minutes(1)))
+    func aStopClosesTheDatabaseWhileTheDaemonIsStillHeld() async throws {
+        let rig = try await Rig.make()
+        defer { rig.temp.remove() }
+        try await rig.daemon.start()
+        let database = try #require(await rig.daemon.manager.store.database)
+        #expect(throws: Never.self) { try database.read { try $0.projects() } }
+        await rig.daemon.stop()
+        #expect(throws: (any Error).self, "closed") { try database.read { try $0.projects() } }
     }
 
     @Test(.timeLimit(.minutes(1)))

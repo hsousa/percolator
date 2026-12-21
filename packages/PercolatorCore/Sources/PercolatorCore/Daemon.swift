@@ -291,7 +291,7 @@ public final class Daemon: Sendable {
         // Once, shared by every store on it. Off the cooperative pool: `quick_check`, migrations, maybe a backup restore
         // read the whole file.
         let opened = await BlockingIO.runToCompletion { DaemonDatabaseOpening.open(paths: paths, now: Date()) }
-        let store = StateStore(paths: paths, hub: hub, database: opened.database, recovered: opened.recovery != nil)
+        let store = StateStore(paths: paths, hub: hub, database: opened.database, recovered: opened.recovery != nil, databaseProblem: opened.problem)
         try await store.load()
         let conversations = ConversationLog(opened: opened, owner: ConversationLog.owners(in: store))
         let database = conversations.database
@@ -1317,10 +1317,24 @@ public final class Daemon: Sendable {
         lowSpaceMonitor.withLock { $0?.cancel(); $0 = nil }
         // After every session writer above stopped, before the lock goes: the write-behind session changes (#646) reach disk
         // and the store writes nothing more (another daemon may own the home next).
-        if holdsLock { await manager.store.close() }
+        if holdsLock {
+            await manager.store.close()
+            await closeDatabase()
+        }
         registry.observe(nil)
         if holdsLock, registry.live.isEmpty { ledger?.record([]) }
         instanceLock.release()
+    }
+
+    /// Closes the shared database for good: left to deallocation, its last checkpoint could hold the file's lock while the
+    /// next daemon on the home opens it (#1515). Off the cooperative pool: the close waits for running reads.
+    private func closeDatabase() async {
+        guard let database = manager.store.database else { return }
+        let failure: String? = await BlockingIO.runToCompletion {
+            do { try database.close() } catch { return error.localizedDescription }
+            return nil
+        }
+        if let failure { StateStore.logger.error("Couldn't close the database: \(failure, privacy: .public)") }
     }
 
     #if DEBUG

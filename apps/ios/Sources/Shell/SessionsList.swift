@@ -73,6 +73,9 @@ struct SessionsList: View {
             items.compactMap { item in if case .project(let section) = item { (section.id, section) } else { nil } },
             uniquingKeysWith: { first, _ in first })
         let layout = store.sidebar
+        // #1515: the host couldn't load its projects.
+        let problem = store.databaseProblem.map { DatabaseProblemPresentation($0, hostName: host.name) }
+        let placement = problem?.placement(hasProjects: !store.projects.isEmpty, hasGroups: !layout.entries.isEmpty)
         let drag = SidebarRowDrag(layout: layout, rows: rows.map(\.slot), enabled: !searching, organize: organize(store))
         let list = List(selection: $scene.selection) {
             // Agents' plans to start child sessions (#1069): the person answers here, oldest first (the Mac shows the card
@@ -115,6 +118,8 @@ struct SessionsList: View {
                 if searching {
                     ContentUnavailableView.search(text: query)
                         .emptyStateFill()
+                } else if let problem, placement == .emptyState {
+                    DatabaseProblemEmptyState(problem)
                 } else {
                     ContentUnavailableView(
                         "No Projects", systemImage: "folder", description: Text("Projects added on \(host.name) show up here.")
@@ -136,6 +141,9 @@ struct SessionsList: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(.bar)
                         .accessibilityIdentifier("host-id-conflict")
+                }
+                if let problem, placement == .notice {
+                    DatabaseProblemNotice(problem).background(.bar)
                 }
                 // The host waits to restart and holds new prompts (#1248): read-only here (a paired device can't stop it).
                 if let notice = DaemonRestartPresentation.holdingNotice(store.drain, hostName: host.name) {

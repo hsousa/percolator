@@ -597,6 +597,69 @@ import PercolatorStore
         #expect(ConversationStoreFixtures.isNewerSchema(at: paths.databaseFile))
     }
 
+    /// #1515: a load that fails is reported in the snapshot, never only as an empty project list.
+    @Test func aDatabaseThatCannotOpenIsReportedToClients() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        try FileManager.default.createDirectory(at: paths.databaseFile, withIntermediateDirectories: true)
+        let daemon = try await Daemon(paths: paths, version: "test", environment: StubClaude.environment)
+        let snapshot = await daemon.manager.store.snapshot
+        await daemon.stop()
+        #expect(snapshot.projects.isEmpty)
+        #expect(snapshot.databaseProblem?.reason == .openFailed)
+        #expect(snapshot.databaseProblem?.detail?.contains("unable to open database file") == true)
+    }
+
+    @Test func theOpeningSaysWhyProjectsAreMissing() {
+        let file = URL(filePath: "/b/corrupt.sqlite")
+        #expect(DaemonDatabaseOpening().problem == nil)
+        #expect(DaemonDatabaseOpening(failure: .newerSchema(["9"])).problem == DatabaseProblem(reason: .newerSchema))
+        #expect(DaemonDatabaseOpening(startedEmpty: file.path).problem == DatabaseProblem(reason: .startedEmpty, detail: file.path))
+        #expect(DaemonDatabaseOpening(recovery: .restored(backup: file, damaged: file)).problem == nil)
+    }
+
+    /// The loss is still said after restarts, until a project is there again.
+    @Test func anEmptyStartIsReportedAcrossRestartsUntilAProjectIsAdded() async throws {
+        let temp = try TempDir()
+        defer { temp.remove() }
+        let paths = PercolatorPaths(root: temp.url)
+        try Data(repeating: 0x41, count: 8192).write(to: paths.databaseFile)
+        let first = DaemonDatabaseOpening.open(paths: paths, now: Date())
+        let problem = try #require(first.problem)
+        #expect(problem.reason == .startedEmpty)
+        #expect(FileManager.default.fileExists(atPath: try #require(problem.detail)))
+        try first.database?.close()
+
+        let second = DaemonDatabaseOpening.open(paths: paths, now: Date())
+        #expect(second.recovery == nil)
+        #expect(second.problem == problem)
+        let store = StateStore(paths: paths, hub: EventHub(), database: second.database)
+        let project = makeProject("p1")
+        try await store.addProject(at: project.path) { project }
+        try second.database?.close()
+
+        let third = DaemonDatabaseOpening.open(paths: paths, now: Date())
+        #expect(third.problem == nil)
+        try #require(third.database).write { try $0.deleteProject(id: project.id.description) }
+        try third.database?.close()
+        #expect(DaemonDatabaseOpening.open(paths: paths, now: Date()).problem == nil, "projects removed later aren't lost ones")
+    }
+
+    @Test func storedProjectsNoneOfWhichLoadAreReported() async throws {
+        let (temp, paths, _, _) = try makeStore()
+        defer { temp.remove() }
+        try StateRows.seedRaw(paths, project: ("\(Self.host):broken", "{}"))
+        let store = StateStore(paths: paths, hub: EventHub())
+        _ = try await store.load()
+        #expect(await store.snapshot.databaseProblem == DatabaseProblem(reason: .unreadable))
+
+        try StateRows.seedRaw(paths, project: ("\(Self.host):good", String(decoding: try PercolatorJSON.encoder().encode(makeProject("good")), as: UTF8.self)))
+        let partly = StateStore(paths: paths, hub: EventHub())
+        _ = try await partly.load()
+        #expect(await partly.snapshot.databaseProblem == nil, "one readable project: the list isn't empty")
+    }
+
     /// The daemon's opening shares one database: a project the store commits is in the file a log on it reads.
     @Test func theDaemonOpeningSharesOneDatabase() async throws {
         let temp = try TempDir()

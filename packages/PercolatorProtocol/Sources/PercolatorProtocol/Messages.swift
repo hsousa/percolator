@@ -127,6 +127,9 @@ public struct Snapshot: Codable, Hashable, Sendable {
     /// The UI-test VM images as the daemon last knew them; nil from a daemon that runs no `xcslot` or predates it, or when
     /// it doesn't decode. Live state, never persisted. Added in 150 (#1045).
     public var vmImage: VMImageState?
+    /// Why the host's stored projects and sessions aren't in this snapshot; nil when they are, from a daemon that predates
+    /// it, or when it doesn't decode. Fixed for a daemon's run, never persisted. Added in 216 (#1515).
+    public var databaseProblem: DatabaseProblem?
 
     public init(
         projects: [Project], sessions: [Session], accounts: [Account] = [], usage: [AccountID: AccountUsage] = [:],
@@ -135,7 +138,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         slashCommands: [ProviderID: [String]] = [:], fullDiskAccess: Bool? = nil,
         slashCommandDetails: [ProviderID: [SlashCommandDetail]] = [:], hostSettings: HostSettings? = nil, drain: DaemonDrain? = nil,
         slashCommandUsage: [ProviderID: [String: SlashCommandUse]] = [:], lowSpaceVolumes: [DiskLowVolume] = [],
-        vmImage: VMImageState? = nil
+        vmImage: VMImageState? = nil, databaseProblem: DatabaseProblem? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -154,11 +157,12 @@ public struct Snapshot: Codable, Hashable, Sendable {
         self.hostSettings = hostSettings
         self.drain = drain
         self.vmImage = vmImage
+        self.databaseProblem = databaseProblem
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, sessions, accounts, usage, providers, modelCatalogs, sidebar, defaultAccountID, defaultAccountIDs, slashCommands, slashCommandDetails, fullDiskAccess,
-            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage
+            hostSettings, drain, slashCommandUsage, lowSpaceVolumes, vmImage, databaseProblem
     }
 
     /// Tolerant: a daemon that predates accounts sends none.
@@ -181,6 +185,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         hostSettings = (try? container.decodeIfPresent(HostSettings.self, forKey: .hostSettings)) ?? nil
         drain = (try? container.decodeIfPresent(DaemonDrain.self, forKey: .drain)) ?? nil
         vmImage = (try? container.decodeIfPresent(VMImageState.self, forKey: .vmImage)) ?? nil
+        databaseProblem = (try? container.decodeIfPresent(DatabaseProblem.self, forKey: .databaseProblem)) ?? nil
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -202,6 +207,7 @@ public struct Snapshot: Codable, Hashable, Sendable {
         try container.encodeIfPresent(hostSettings, forKey: .hostSettings)
         try container.encodeIfPresent(drain, forKey: .drain)
         try container.encodeIfPresent(vmImage, forKey: .vmImage)
+        try container.encodeIfPresent(databaseProblem, forKey: .databaseProblem)
     }
 }
 

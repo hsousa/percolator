@@ -35,6 +35,9 @@ public actor StateStore {
     /// nil: memory only (ADR 0026: a database this build can't use is never written).
     nonisolated let database: DaemonDatabase?
     private let recovered: Bool
+    /// Why the stored projects aren't here (`Snapshot.databaseProblem`, #1515): from the open, or `load` finding project
+    /// rows and none it could read. Fixed for the run.
+    public private(set) var databaseProblem: DatabaseProblem?
     private var projectsByID: [ProjectID: Project] = [:]
     private var sessionsByID: [SessionID: Session] = [:] {
         didSet { reportShownSimulators() }
@@ -125,13 +128,14 @@ public actor StateStore {
     /// the open restored a backup or started empty, so missing rows say nothing about a folder: `load` sweeps none.
     init(
         paths: PercolatorPaths, hub: EventHub, database: DaemonDatabase?, recovered: Bool = false,
-        clock: any Clock<Duration> = ContinuousClock(), upsertWindow: Duration = StateStore.defaultUpsertWindow,
+        databaseProblem: DatabaseProblem? = nil, clock: any Clock<Duration> = ContinuousClock(), upsertWindow: Duration = StateStore.defaultUpsertWindow,
         saveDelay: Duration = StateStore.defaultSaveDelay
     ) {
         self.paths = paths
         self.hub = hub
         self.database = database
         self.recovered = recovered
+        self.databaseProblem = databaseProblem
         self.clock = clock
         self.upsertWindow = upsertWindow
         self.saveDelay = saveDelay
@@ -221,6 +225,7 @@ public actor StateStore {
             // Every stored project has its folder (`save`), even after it was deleted by hand.
             try? FileManager.default.createDirectory(at: paths.projectDirectory(project.id), withIntermediateDirectories: true)
         }
+        if !projectRows.isEmpty, projectsByID.isEmpty { databaseProblem = DatabaseProblem(reason: .unreadable) }
         for row in sessionRows {
             guard let session = decode(Session.self, row.json, "session \(row.id)") else { continue }
             guard session.id.description == row.id, session.projectID.description == row.projectID else {
@@ -392,7 +397,8 @@ public actor StateStore {
             usage: usage, providers: providers, modelCatalogs: modelCatalogs, sidebar: sidebar,
             defaultAccountID: defaultAccountID, defaultAccountIDs: defaultAccountIDs, slashCommands: slashCommands,
             fullDiskAccess: fullDiskAccess, slashCommandDetails: slashCommandDetails, hostSettings: hostSettings, drain: drain,
-            slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes, vmImage: vmImage
+            slashCommandUsage: slashCommandUsage, lowSpaceVolumes: lowSpaceVolumes, vmImage: vmImage,
+            databaseProblem: databaseProblem
         )
     }
 

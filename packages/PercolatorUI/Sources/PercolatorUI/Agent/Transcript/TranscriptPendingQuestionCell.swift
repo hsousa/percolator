@@ -30,6 +30,9 @@ final class TranscriptPendingQuestionCell: NSView {
         hosting = NSHostingView(rootView: Root(pending: pending, host: host, report: { _ in }))
         super.init(frame: .zero)
         hosting.sizingOptions = []
+        // The transcript scrolls under the toolbar: a safe area there would push the card down inside its row, away from
+        // the pointer (located from the hosting view's top-left).
+        hosting.safeAreaRegions = []
         addSubview(hosting)
         update(pending: pending, host: host)
     }

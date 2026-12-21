@@ -1,0 +1,2 @@
+FIXED mac: Question cards no longer highlight the option below the pointer. (#1518)
+INTERNAL ios: The Mac question card's hosting view has no safe area, as on iOS. (#1518)

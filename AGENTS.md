@@ -58,6 +58,7 @@ scripts/release.sh mac|ios|all [--version <v>] [--dry-run]   # docs/releasing.md
 
 ## Context hygiene
 
-- Read ranges or Grep; no whole-file dumps of Swift files >200 lines.
+- Read ranges; search via Grep or scoped paths (`grep -r packages` walks `.build`); no whole-file dumps of Swift files >200 lines.
+- Ending a turn on a question: TaskStop stale background jobs (a late wake-up buries it).
 - Work inline by default (cached context; a subagent starts cold). Subagent only for parallel work on disjoint files or a broad read-only sweep; always pass `model`. Builds/tests inline through xcsift; never paste raw logs.
 - Context >250k: finish the current step, report state, suggest a fresh session.

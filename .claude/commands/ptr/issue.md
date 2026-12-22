@@ -36,7 +36,7 @@ Mixed → strictest (bug > new-flow > new-logic > polish). Scope `small` ≤3 fi
 
 - **Routine:** approach in chat: files, approach, edge-path tests. Underspecified → `/ptr:grill` first.
   - **Go on without waiting** only when ALL hold: the issue states the approach (behaviour, where, tests), nothing is left to decide, and the diff touches no wire/protocol, persisted format, security/consent or ADR. Post "Proceeding: …" and implement in the same turn.
-  - Otherwise wait for confirmation (never compact here: it would continue you past it).
+  - Otherwise wait for confirmation (never compact here: it would continue you past it; TaskStop background jobs you no longer need, or their notification wakes you past it).
 - **Design-heavy:** `/ptr:grill`, then stop and hand off the sub-issue list. Implement only if told to.
 - Turns design-heavy midway → stop, say so, switch.
 

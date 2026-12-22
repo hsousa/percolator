@@ -11,7 +11,7 @@ Interview the user until you share one understanding. Model it as a design tree:
 
 - **Rounds.** The frontier = every open decision whose prerequisites are settled. Ask the whole frontier each round via `AskUserQuestion` (≤4 questions per call: a bigger frontier takes several calls in the same round). Each question: 2-4 concrete options, your recommended one first, labelled `(Recommended)`, with the trade-off in its description. Use `preview` to compare code shapes, wire layouts or UI sketches.
 - A question that depends on another question still open belongs to a later round. After each round recompute the frontier: answers settle branches and unblock others.
-- **Facts are your job, decisions are the user's.** Never ask what the code, git history, AGENTS.md, ADRs (`docs/adr/`) or `gh` can answer: look it up (inline; an `Explore` subagent, `model: "sonnet"`, only for a broad sweep). Keep asking the rest of the frontier while a lookup runs; only its dependent questions wait.
+- **Facts are your job, decisions are the user's.** Never ask what the code, git history, AGENTS.md, ADRs (`docs/adr/`) or `gh` can answer: look it up (inline; an `Explore` subagent, `model: "sonnet"`, only for a broad sweep). Keep asking the rest of the frontier while a lookup runs; only its dependent questions wait. Before ending a turn on questions, TaskStop background lookups you no longer need (a late notification wakes you and buries the questions).
 - Cover what Percolator decisions usually hinge on: layer ownership (daemon vs client vs app), wire/persisted shape and compatibility, failure and removal paths, remote vs local host, test strategy, what is out of scope.
 - Done when the frontier is empty: every branch visited, nothing silently assumed.
 

@@ -1,0 +1,1 @@
+INTERNAL: Agent guidance (AGENTS.md, ptr:issue, ptr:grill) says to stop stale background jobs before ending a turn on a question, and to search with Grep or scoped paths instead of grep -r over packages. (#1534)

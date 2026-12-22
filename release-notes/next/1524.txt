@@ -1,0 +1,1 @@
+INTERNAL: PushSenderTests waits for the first notification to be decided before registering a device. (#1524)

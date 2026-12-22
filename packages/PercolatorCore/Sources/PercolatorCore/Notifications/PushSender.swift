@@ -141,6 +141,10 @@ actor PushSender {
     /// Internal for tests: sends and clears in flight (a clear counts from its delay on).
     var inFlight: Int { sends.count }
 
+    /// Internal for tests: notifications read to the end (sent, skipped or dropped), so a test can change what the next
+    /// one sees only after this one is decided.
+    private(set) var handledNotifications = 0
+
     /// Returns once the sender's state reflects hub seq `seq` (or it stopped). Test hook, and what each notification
     /// waits for before it is read.
     func settled(through seq: UInt64) async {
@@ -152,6 +156,7 @@ actor PushSender {
     // MARK: - Sending
 
     private func handle(_ notification: HostNotification) async {
+        defer { handledNotifications += 1 }
         // The upsert behind it went out before the notifier saw it: read the state as of at least that.
         await settled(through: hub.lastSeq)
         guard !stopped, let session = sessions[notification.sessionID], session.status != .archived,

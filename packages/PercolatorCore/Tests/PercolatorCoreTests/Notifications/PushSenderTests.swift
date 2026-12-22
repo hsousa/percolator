@@ -427,6 +427,8 @@ final class FakeRelay: PushHTTP {
     @Test func nothingIsSentWithoutARegisteredDevice() async throws {
         let rig = await Rig([Self.session("s")], registrations: [:])
         await rig.upsert(Self.session("s", unread: true))
+        // The upsert settles the hub follow, not the notification it causes: register only once that one is decided.
+        #expect(await pollUntil { await rig.sender.handledNotifications == 1 })
         rig.registrations.withLock { $0 = ["d": Self.registration("r")] }
         await rig.upsert(Self.session("s", status: .stopped, unread: true))
         let sent = await rig.sent("/send", count: 1)

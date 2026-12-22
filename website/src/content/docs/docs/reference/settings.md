@@ -254,13 +254,17 @@ Set `keep`, `olderThanDays` or both. A rule that would delete every match is ref
 | `projects.<project id>.refresh.<panel name>` | as `refresh` | The same for a project's own panel. A Mac-wide override never applies to a project panel of the same name. |
 | `projects.<project id>.every.<panel name>` | as `every` | |
 | `projects.<project id>.props.<panel name>.<prop>` | as `props` | |
+| `projects.<project id>.host.refresh.<panel name>` | as `refresh` | What one of your own panels or a bundled one uses in that project, instead of the Mac-wide value. A project panel of the same name never uses it. |
+| `projects.<project id>.host.every.<panel name>` | as `every` | |
+| `projects.<project id>.host.props.<panel name>.<prop>` | as `props` | One that doesn't fit the prop falls back to the Mac-wide value. |
 
 You rarely edit these by hand. **Settings > Panels** lists the panels on a host: the bundled ones and your own in
 `~/.percolator/panels`, noting a bundled panel that one of yours replaces. A project's own panels, from
 `.percolator/panels` in its folder, are under **Panels** in the project's settings, where you can also approve one that
-waits for approval. Each panel's page lists what its buttons can do (its
+waits for approval. Below them are the host's panels as that project uses them: set a prop or the refresh there and only
+that project changes. A host panel's page names the projects with their own settings for it. Each panel's page lists what its buttons can do (its
 [capabilities](/percolator/docs/guides/panels/#capabilities)), edits its props, sets how it refreshes while hidden and how
 often, shows its last run with its output and any warnings, and shows where its folder is.
 
-Choosing Default or **Reset to Default** removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
+Choosing Default or **Reset to Default** (in a project, This Mac's or **Reset to This Mac's**) removes the key, and removing a project removes its `projects` entry. Settings for a panel that was
 removed or renamed are kept: the Panels page lists them under **Settings for missing panels**, with Remove.

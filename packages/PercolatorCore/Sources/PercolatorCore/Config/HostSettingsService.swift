@@ -373,6 +373,18 @@ actor HostSettingsService {
         }
     }
 
+    /// An override in one project: in `panels.projects.<id>` (its own panels') or a table `under` it.
+    private static func projectPanelEdit(
+        _ target: (project: String, setting: HostSettingKey.ProjectPanelSetting, panel: String), under: [String],
+        saved: [String: [String: JSONValue]]?, _ params: HostSettingParams
+    ) throws(ProtocolError) -> Edit {
+        guard !target.project.contains("."), !target.project.contains("/") else { throw invalid("\(target.project) isn't a project id") }
+        let table = ["panels", "projects", target.project] + under
+        guard target.setting == .props else { return try panelEdit(table, target.setting, panel: target.panel, params) }
+        guard let prop = HostSettingKey.panelProp(fromTail: target.panel) else { throw invalid("\(params.key) names no prop") }
+        return try panelPropEdit(table, prop, saved: saved?[prop.panel], params)
+    }
+
     /// A panel prop's value (#1486) under `table`: any JSON but null, the panel's values together within
     /// `PanelProp.maxValueBytes`. Whether it fits the prop is judged where it is read (`PanelProp.value(saved:)`): the panel
     /// may change after.
@@ -442,12 +454,11 @@ actor HostSettingsService {
         }
         if let target = HostSettingKey.projectPanel(fromKey: key) {
             // #1429: a project panel's overrides, kept apart from the host's under `panels.projects.<id>`.
-            guard !target.project.contains("."), !target.project.contains("/") else { throw invalid("\(target.project) isn't a project id") }
-            if target.setting == .props {
-                guard let prop = HostSettingKey.panelProp(fromTail: target.panel) else { throw invalid("\(key) names no prop") }
-                return try panelPropEdit(["panels", "projects", target.project], prop, saved: panels?.projects?[target.project]?.props?[prop.panel], params)
-            }
-            return try panelEdit(["panels", "projects", target.project], target.setting, panel: target.panel, params)
+            return try projectPanelEdit(target, under: [], saved: panels?.projects?[target.project]?.props, params)
+        }
+        if let target = HostSettingKey.projectHostPanel(fromKey: key) {
+            // #1516: a host or bundled panel's values in one project; unset = the host's.
+            return try projectPanelEdit(target, under: ["host"], saved: panels?.projects?[target.project]?.host?.props, params)
         }
         switch (key, params.value) {
         case (HostSettingKey.autoNameEnabled, .bool(let value)):

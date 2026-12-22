@@ -444,6 +444,23 @@ public enum HostSettingKey {
         return nil
     }
     private static let projectPanelPrefix = "panels.project."
+    /// `panels.project.<project local id>.host.refresh|every.<name>` (#1516): what a host or bundled panel uses in that
+    /// project instead of the host's value, never a project panel's. Added in 222.
+    public static func projectHostPanel(_ project: ProjectID, _ setting: ProjectPanelSetting, _ panel: String) -> String {
+        "\(projectPanelPrefix)\(project.local).\(projectHostPart)\(setting.rawValue).\(panel)"
+    }
+    /// `panels.project.<project local id>.host.props.<panel>.<prop>` (#1516).
+    public static func projectHostPanelProp(_ project: ProjectID, _ panel: String, _ prop: String) -> String {
+        projectHostPanel(project, .props, "\(panel).\(prop)")
+    }
+    /// The project local id, setting and panel a `panels.project.<id>.host.<setting>.<name>` key names (unvalidated), else nil.
+    public static func projectHostPanel(fromKey key: String) -> (project: String, setting: ProjectPanelSetting, panel: String)? {
+        guard key.hasPrefix(projectPanelPrefix) else { return nil }
+        let rest = key.dropFirst(projectPanelPrefix.count)
+        guard let dot = rest.firstIndex(of: "."), rest[rest.index(after: dot)...].hasPrefix(projectHostPart) else { return nil }
+        return projectPanel(fromKey: "\(projectPanelPrefix)\(rest[..<dot]).\(rest[dot...].dropFirst(1 + projectHostPart.count))")
+    }
+    private static let projectHostPart = "host."
     /// `xcslot.pool.<name>.budget`.
     public static func poolBudget(_ pool: String) -> String { "xcslot.pool.\(pool).budget" }
     /// The pool a `xcslot.pool.<name>.budget` key names (unvalidated), else nil.
@@ -455,29 +472,36 @@ public enum HostSettingKey {
 }
 
 /// One project's panel overrides in the global config's `panels.projects.<id>` (#1429): refresh mode, interval in seconds
-/// and (218, #1486) prop values, by panel name. Lossy: an entry of the wrong type is dropped. Added in 213.
+/// and (218, #1486) prop values of its own panels, by panel name; `host` (222, #1516) = what host and bundled panels use
+/// there. Lossy: an entry of the wrong type is dropped. Added in 213.
 public struct PanelOverrides: Codable, Hashable, Sendable {
     public var refresh: [String: PanelRefreshMode]?
     public var every: [String: Int]?
     public var props: [String: [String: JSONValue]]?
+    public var host: HostPanelOverrides?
 
-    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil) {
+    public init(
+        refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil,
+        host: HostPanelOverrides? = nil
+    ) {
         self.refresh = refresh
         self.every = every
         self.props = props
+        self.host = host
     }
 
-    private enum CodingKeys: String, CodingKey { case refresh, every, props }
+    private enum CodingKeys: String, CodingKey { case refresh, every, props, host }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         refresh = (try? container.decodeIfPresent([String: LossyMode].self, forKey: .refresh))?.map { $0.compactMapValues(\.value) }
         every = (try? container.decodeIfPresent([String: LossyInt].self, forKey: .every))?.map { $0.compactMapValues(\.value) }
         props = (try? container.decodeIfPresent([String: LossyProps].self, forKey: .props))?.map { $0.compactMapValues(\.value) }
+        host = (try? container.decodeIfPresent(HostPanelOverrides.self, forKey: .host)) ?? nil
     }
 
     /// No override set.
-    public var isEmpty: Bool { (refresh ?? [:]).isEmpty && (every ?? [:]).isEmpty && (props ?? [:]).isEmpty }
+    public var isEmpty: Bool { (refresh ?? [:]).isEmpty && (every ?? [:]).isEmpty && (props ?? [:]).isEmpty && host?.isEmpty != false }
 
     struct LossyMode: Decodable {
         var value: PanelRefreshMode?
@@ -500,4 +524,29 @@ public struct PanelOverrides: Codable, Hashable, Sendable {
         var value: Int?
         init(from decoder: any Decoder) throws { value = try? decoder.singleValueContainer().decode(Int.self) }
     }
+}
+
+/// What host and bundled panels use in one project instead of the host's values (#1516), by panel name: the config's
+/// `panels.projects.<id>.host`. Each one unset follows the host's. Lossy. Added in 222.
+public struct HostPanelOverrides: Codable, Hashable, Sendable {
+    public var refresh: [String: PanelRefreshMode]?
+    public var every: [String: Int]?
+    public var props: [String: [String: JSONValue]]?
+
+    public init(refresh: [String: PanelRefreshMode]? = nil, every: [String: Int]? = nil, props: [String: [String: JSONValue]]? = nil) {
+        self.refresh = refresh
+        self.every = every
+        self.props = props
+    }
+
+    private enum CodingKeys: String, CodingKey { case refresh, every, props }
+
+    public init(from decoder: any Decoder) throws {
+        // The same fields, read by the same rules; a `host` inside `host` means nothing.
+        let read = try PanelOverrides(from: decoder)
+        self.init(refresh: read.refresh, every: read.every, props: read.props)
+    }
+
+    /// No value set.
+    public var isEmpty: Bool { (refresh ?? [:]).isEmpty && (every ?? [:]).isEmpty && (props ?? [:]).isEmpty }
 }

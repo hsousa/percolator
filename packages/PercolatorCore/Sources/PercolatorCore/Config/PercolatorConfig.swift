@@ -526,7 +526,7 @@ public struct SimulatorsConfig: Codable, Sendable, Equatable {
 /// `panels` (ADR 0050, #1418, #1429, global only): `refresh` maps a panel name to how its tabs refresh while hidden
 /// (`backoff`, `always`, `paused`), `every` to its interval in seconds, both overriding a host or bundled panel's
 /// manifest, `props` to the values set for its props (#1486, any JSON); `projects` holds a project's own panels'
-/// overrides by project local id, apart from the host's. An entry of the wrong type is dropped (`ConfigLoader` reports it).
+/// overrides by project local id, apart from the host's, and in its `host` what host and bundled panels use there (#1516). An entry of the wrong type is dropped (`ConfigLoader` reports it).
 public struct PanelsConfig: Codable, Sendable, Equatable {
     public var refresh: [String: PanelRefreshMode]?
     public var every: [String: Int]?

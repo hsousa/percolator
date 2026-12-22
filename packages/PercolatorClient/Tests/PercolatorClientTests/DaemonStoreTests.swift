@@ -512,6 +512,8 @@ extension DaemonStoreTests {
         clock.advance(.seconds(10))
         links[2].drop()
         await waitUntil { store.connection == .reconnecting(attempt: 1) }
+        // The sleep is noted off the main actor, after the state changes.
+        await waitUntil { gate.durations.count == 3 }
         #expect(gate.durations == [.milliseconds(500), .seconds(1), .milliseconds(500)])
         await store.stop()
     }

@@ -11,6 +11,9 @@ extension DaemonStore {
         return ProtocolFeature.isSupported(method: method, byPeer: peerProtocol)
     }
 
+    /// Whether the connected daemon keeps a project's own values for host and bundled panels (#1516); true while not connected.
+    public var takesProjectHostPanelValues: Bool { peerProtocol.map { $0 >= ProtocolVersion.projectHostPanels } ?? true }
+
     /// This app's window (`appProtocol` stands in a newer app in tests).
     var appWindow: ProtocolWindow { ProtocolVersion.window(speaking: appProtocol) }
 

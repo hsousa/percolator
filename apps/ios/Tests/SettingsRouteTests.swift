@@ -28,13 +28,20 @@ import Testing
     /// #1429: a host panel's page sits on the host's Panels, a project panel's on the project's.
     @Test func panelPagesSitOnTheirPanelsList() {
         #expect(IOSSettingsRoute.hostPanels(Self.studio).path == [.host(Self.studio), .hostPanels(Self.studio)])
-        #expect(IOSSettingsRoute.panel(Self.studio, project: nil, name: "prs").path
-            == [.host(Self.studio), .hostPanels(Self.studio), .panel(Self.studio, project: nil, name: "prs")])
-        #expect(IOSSettingsRoute.panel(Self.studio, project: Self.site, name: "prs").path == [
+        #expect(IOSSettingsRoute.panel(Self.studio, .host, name: "prs").path
+            == [.host(Self.studio), .hostPanels(Self.studio), .panel(Self.studio, .host, name: "prs")])
+        #expect(IOSSettingsRoute.panel(Self.studio, .project(Self.site), name: "prs").path == [
             .host(Self.studio), .project(Self.studio, Self.site), .projectPanels(Self.studio, Self.site),
-            .panel(Self.studio, project: Self.site, name: "prs"),
+            .panel(Self.studio, .project(Self.site), name: "prs"),
         ])
-        #expect(IOSSettingsRoute.kept(IOSSettingsRoute.panel(Self.studio, project: Self.site, name: "prs").path, hosts: [Self.air]).isEmpty)
+        #expect(IOSSettingsRoute.kept(IOSSettingsRoute.panel(Self.studio, .project(Self.site), name: "prs").path, hosts: [Self.air]).isEmpty)
+    }
+
+    /// #1516: a host panel's page in a project goes back to that project's list, and isn't the page of its own panel.
+    @Test func aHostPanelsProjectPageSitsOnTheProjectsPanels() {
+        let page = IOSSettingsRoute.panel(Self.studio, .hostPanel(in: Self.site), name: "prs")
+        #expect(page.path == [.host(Self.studio), .project(Self.studio, Self.site), .projectPanels(Self.studio, Self.site), page])
+        #expect(page != .panel(Self.studio, .project(Self.site), name: "prs") && page.host == Self.studio)
     }
 
     /// Unpaired (or gone): its pages and everything pushed above them leave the stack.

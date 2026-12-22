@@ -21,7 +21,7 @@ extension PanelService {
             case .success(let manifest):
                 info.title = manifest.title
                 info.symbol = manifest.symbol
-                describeProps(of: manifest, named: definition.name, in: PanelScope(definition, in: project.id), on: &info)
+                describeProps(of: manifest, named: definition.name, in: PanelScope(definition, in: project.id), project: project.id, on: &info)
                 info.capabilities = manifest.capabilities
             case .failure(let error):
                 info.error = error.message
@@ -73,7 +73,7 @@ extension PanelService {
         let started = Self.instant(clock)
         let id = UUID()
         let scope = PanelScope(definition, in: project.id)
-        let saved = overrides.savedProps(for: definition.name, in: scope)
+        let saved = overrides.savedProps(for: definition.name, in: scope, project: project.id)
         let run = Task { [state = params.state, props = params.props] in
             try await runner.run(definition, manifest: manifest, event: event, state: state, saved: saved, props: props, context: context)
         }

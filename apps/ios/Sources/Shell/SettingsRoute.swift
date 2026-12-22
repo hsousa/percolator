@@ -10,8 +10,8 @@ enum IOSSettingsRoute: Hashable {
     case hostSimulatorServices(HostRef)
     case hostPanels(HostRef)
     case projectPanels(HostRef, ProjectID)
-    /// A panel's page: a host or bundled one (`project` nil) or a project's own.
-    case panel(HostRef, project: ProjectID?, name: String)
+    /// A panel's page: a host or bundled one, a project's own, or a host one with a project's values (#1516).
+    case panel(HostRef, PanelSettingsPresentation.Scope, name: String)
     case projectSimulatorServices(HostRef, ProjectID)
 
     /// The stack that shows this page: a project's sits on its host's (Back lands there).
@@ -22,8 +22,9 @@ enum IOSSettingsRoute: Hashable {
         case .projectSimulatorServices(let host, let project), .projectPanels(let host, let project):
             [.host(host), .project(host, project), self]
         case .hostPanels(let host): [.host(host), self]
-        case .panel(let host, let project?, _): [.host(host), .project(host, project), .projectPanels(host, project), self]
-        case .panel(let host, nil, _): [.host(host), .hostPanels(host), self]
+        case .panel(let host, .project(let project), _), .panel(let host, .hostPanel(let project), _):
+            [.host(host), .project(host, project), .projectPanels(host, project), self]
+        case .panel(let host, .host, _): [.host(host), .hostPanels(host), self]
         }
     }
 

@@ -18,7 +18,7 @@ import PercolatorProtocol
             xcslotBinary: nil)
         try await daemon.start()
         #expect(await daemon.panels.overridesInForce == ["ci": .paused])
-        #expect(await daemon.panels.overrides.savedProps(for: "ci", in: .host) == ["repo": .string("a/b")])
+        #expect(await daemon.panels.overrides.savedProps(for: "ci", in: .host, project: nil) == [[:], ["repo": .string("a/b")]])
 
         try await daemon.hostSettings.set(HostSettingParams(key: HostSettingKey.panelRefresh("ci"), value: .string("always")))
         #expect(await waitFor { await daemon.panels.overridesInForce == ["ci": .always] })

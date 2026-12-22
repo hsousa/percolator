@@ -4,8 +4,8 @@ import PercolatorUI
 import SwiftUI
 
 /// Settings > Panels (#1429; the Mac's Panels pane and project page twin): a host's bundled and own panels (`project`
-/// nil) or a project's own, each row pushing `PanelSettingsPage`. Overrides are written through `host.setSetting`; the
-/// new values arrive by the `host.settings` event.
+/// nil) or a project's own and the host's with that project's values (#1516), each row pushing `PanelSettingsPage`.
+/// Overrides are written through `host.setSetting`; the new values arrive by the `host.settings` event.
 struct PanelsSettingsPage: View {
     let host: HostConnection
     let project: ProjectID?
@@ -22,7 +22,7 @@ struct PanelsSettingsPage: View {
         Form {
             PanelsSettingsError(message: failures.message)
             PanelSettingsSections(model: model, settings: host.store.hostSettings, editable: true, run: failures.run) { row in
-                NavigationLink(value: IOSSettingsRoute.panel(host.ref, project: project, name: row.name)) { PanelSettingsRowLabel(row: row) }
+                NavigationLink(value: IOSSettingsRoute.panel(host.ref, row.scope, name: row.name)) { PanelSettingsRowLabel(row: row) }
             }
         }
         .navigationTitle("Panels")
@@ -36,13 +36,13 @@ struct PanelsSettingsPage: View {
 /// One panel's page (`PanelSettingsDetail`), with Copy Path (the folder is on the host).
 struct PanelSettingsPage: View {
     let host: HostConnection
-    let project: ProjectID?
+    let scope: PanelSettingsPresentation.Scope
     let name: String
     @State private var failures = PanelSettingsFailures()
 
     var body: some View {
         PanelSettingsDetail(
-            store: host.store, scope: project.map { .project($0) } ?? .host, name: name, editable: true, run: failures.run, reveal: nil)
+            store: host.store, scope: scope, name: name, editable: true, run: failures.run, reveal: nil)
         .safeAreaInset(edge: .top) {
             if let message = failures.message {
                 Text(verbatim: message).font(.footnote).foregroundStyle(.statusError).padding(.horizontal)

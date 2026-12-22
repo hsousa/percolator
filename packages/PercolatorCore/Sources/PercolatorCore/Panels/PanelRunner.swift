@@ -113,7 +113,7 @@ struct PanelRunner: Sendable {
     }
 
     func run(
-        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, saved: [String: JSONValue] = [:],
+        _ panel: PanelDefinition, manifest: PanelManifest, event: JSONValue, state: [String: JSONValue]?, saved: [[String: JSONValue]] = [],
         props: [String: JSONValue]?, context: PanelContext
     ) async throws -> PanelRunOutput {
         var input: [String: JSONValue] = ["event": event, "context": context.json]

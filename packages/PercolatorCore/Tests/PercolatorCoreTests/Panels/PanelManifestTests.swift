@@ -114,7 +114,7 @@ import PercolatorProtocol
     @Test func aRunGetsTheDefaultThenTheSavedValueThenTheTabsOwn() throws {
         let manifest = try parse(#"{"panelAPI":1,"capabilities":[],"title":"T","run":"./run","props":{"a":"1","b":"2","c":"3","n":4}}"#)
         let saved: [String: JSONValue] = ["b": .string("saved"), "c": .string("saved"), "n": .string("not a number"), "gone": .bool(true)]
-        #expect(manifest.props(saved: saved, own: ["c": .string("own"), "extra": .null])
+        #expect(manifest.props(saved: [saved], own: ["c": .string("own"), "extra": .null])
             == ["a": .string("1"), "b": .string("saved"), "c": .string("own"), "n": .number(4), "extra": .null])
     }
 

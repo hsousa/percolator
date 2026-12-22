@@ -1,0 +1,2 @@
+NEW mac,ios: A project can use its own inputs and refresh for your panels and the bundled ones, such as another prompt for My issues: set them under Panels in the project's settings. What a project doesn't set follows the host, whose panel page names the projects with their own settings. (#1516)
+INTERNAL mac,ios: protocol 222: PanelOverrides.host and the panels.project.<id>.host settings keys hold a project's values for host and bundled panels. (#1516)

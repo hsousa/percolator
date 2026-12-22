@@ -28,8 +28,9 @@ public struct PanelSettingsSections<Link: View>: View {
 
     public var body: some View {
         if let panels = model.panels {
-            let groups = PanelSettingsPresentation.groups(panels, scope: model.scope, settings: settings)
-            if groups.isEmpty {
+            let groups = PanelSettingsPresentation.groups(panels, hostPanels: model.hostPanels ?? [], scope: model.scope, settings: settings)
+            // A project without panels says so above the host's.
+            if panels.isEmpty {
                 Section {
                     Text(verbatim: emptyText).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-empty")
                 }
@@ -47,7 +48,15 @@ public struct PanelSettingsSections<Link: View>: View {
                     Text(verbatim: group.title)
                 }
             }
-            let missing = PanelSettingsPresentation.missingOverrides(panels, scope: model.scope, settings: settings)
+            if let failure = model.hostFailure {
+                Section {
+                    Text(verbatim: ErrorMessage.text(for: failure)).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("panel-settings-host-failure")
+                } header: {
+                    Text(loc("This Mac"))
+                }
+            }
+            let missing = missing(panels)
             if !missing.isEmpty {
                 Section {
                     ForEach(missing) { item in
@@ -59,7 +68,7 @@ public struct PanelSettingsSections<Link: View>: View {
                             Spacer()
                             Button(loc("Remove")) { run { [model] in try await model.remove(item) } }
                                 .disabled(!editable)
-                                .accessibilityIdentifier("panel-settings-remove-\(item.panel)")
+                                .accessibilityIdentifier("panel-settings-remove-\(item.id)")
                         }
                     }
                 } header: {
@@ -80,9 +89,16 @@ public struct PanelSettingsSections<Link: View>: View {
         }
     }
 
+    /// A project page's own panels' and, once the host's are listed, the host panels' (#1516).
+    private func missing(_ panels: [PanelInfo]) -> [PanelSettingsPresentation.MissingOverride] {
+        let own = PanelSettingsPresentation.missingOverrides(panels, scope: model.scope, settings: settings)
+        guard case .project(let project) = model.scope, let hostPanels = model.hostPanels else { return own }
+        return own + PanelSettingsPresentation.missingOverrides(hostPanels, scope: .hostPanel(in: project), settings: settings)
+    }
+
     private var emptyText: String {
         switch model.scope {
-        case .host: loc("No panels on this host.")
+        case .host, .hostPanel: loc("No panels on this host.")
         case .project: loc("This project has no panels. A panel is a folder in .percolator/panels.")
         }
     }
@@ -112,7 +128,8 @@ public struct PanelSettingsRowLabel: View {
 
 /// One panel's Settings page (#1429, `panel-settings-detail`): the approval it waits for (project panels), its
 /// props (`PanelPropsSections`), the refresh while hidden and interval overrides (host settings; Default removes them), its last run with Show Output, and where
-/// it lives (Reveal in Finder on This Mac, else Copy Path). Reads its own catalog on appear.
+/// it lives (Reveal in Finder on This Mac, else Copy Path). A host panel in a project (#1516) shows its source, props and
+/// refresh only: the rest is the host's. Reads its own catalog on appear.
 public struct PanelSettingsDetail: View {
     let name: String
     let store: DaemonStore
@@ -132,7 +149,7 @@ public struct PanelSettingsDetail: View {
         self.editable = editable
         self.run = run
         self.reveal = reveal
-        _model = State(initialValue: PanelSettingsModel(store: store, scope: scope))
+        _model = State(initialValue: PanelSettingsModel(store: store, scope: scope, listsHostPanels: false))
     }
 
     public var body: some View {
@@ -170,8 +187,12 @@ public struct PanelSettingsDetail: View {
             if let error = info.error {
                 Text(verbatim: error).foregroundStyle(.red).accessibilityIdentifier("panel-settings-error")
             }
+            if model.scope == .host,
+               let note = PanelSettingsPresentation.projectsNote(info.name, projects: store.projects, settings: store.hostSettings) {
+                Text(verbatim: note).foregroundStyle(.secondary).accessibilityIdentifier("panel-settings-projects-note")
+            }
         }
-        if let lines = PanelCapabilityText.lines(info.capabilities) {
+        if !inProject, let lines = PanelCapabilityText.lines(info.capabilities) {
             Section {
                 ForEach(lines) { line in
                     Label { Text(verbatim: line.text).accessibilityIdentifier(line.id) } icon: { Image(systemName: "checkmark.circle") }
@@ -182,7 +203,19 @@ public struct PanelSettingsDetail: View {
         }
         PanelPropsSections(info: info, model: model, settings: store.hostSettings, editable: editable, run: run)
         if info.error == nil { refresh(info) }
-        lastRun(info)
+        if !inProject {
+            lastRun(info)
+            folder(info)
+        }
+    }
+
+    /// A host or bundled panel's page in a project's settings.
+    private var inProject: Bool {
+        if case .hostPanel = model.scope { return true }
+        return false
+    }
+
+    private func folder(_ info: PanelInfo) -> some View {
         Section {
             Text(verbatim: info.folder)
                 .textSelection(.enabled)
@@ -207,7 +240,7 @@ public struct PanelSettingsDetail: View {
                 get: { set.refresh },
                 set: { mode in run { [model] in try await model.setRefresh(info.name, mode) } }
             )) {
-                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info)).tag(PanelRefreshMode?.none)
+                Text(verbatim: PanelSettingsPresentation.defaultModeTitle(info, scope: model.scope, settings: store.hostSettings)).tag(PanelRefreshMode?.none)
                 ForEach(PanelRefreshMode.allCases, id: \.self) { mode in
                     Text(verbatim: PanelSettingsPresentation.modeTitle(mode)).tag(PanelRefreshMode?.some(mode))
                 }
@@ -218,7 +251,7 @@ public struct PanelSettingsDetail: View {
                 get: { set.every },
                 set: { seconds in run { [model] in try await model.setInterval(info.name, seconds) } }
             )) {
-                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info)).tag(Int?.none)
+                Text(verbatim: PanelSettingsPresentation.defaultIntervalTitle(info, scope: model.scope, settings: store.hostSettings)).tag(Int?.none)
                 ForEach(PanelSettingsPresentation.intervalChoices(current: set.every), id: \.self) { seconds in
                     Text(verbatim: PanelSettingsPresentation.interval(seconds)).tag(Int?.some(seconds))
                 }
@@ -228,7 +261,7 @@ public struct PanelSettingsDetail: View {
         } header: {
             Text(loc("Background refresh"))
         } footer: {
-            Text(loc("Saved in this host's settings. Default follows the panel's own panel.json."))
+            Text(verbatim: PanelSettingsText.refreshFooter(model.scope))
         }
     }
 

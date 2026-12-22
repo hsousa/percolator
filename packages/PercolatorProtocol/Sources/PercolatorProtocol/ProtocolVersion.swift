@@ -330,9 +330,13 @@ public enum ProtocolVersion {
 /// 220: panel toolbar item kind `spacer` (no fields; an older client draws its unknown placeholder) (#1494)
 /// 221: panel list rows nest (#1436): `PanelRow.children` (`[PanelRow]`, optional, lossy, <= `PanelRow.maxDepth` levels)
 ///      and `PanelRow.collapsed` (optional, lossy)
-    public static let current = 221
+/// 222: per-project values for host and bundled panels (#1516): `PanelOverrides.host` (`HostPanelOverrides`, optional, lossy)
+///      + host setting keys `panels.project.<id>.host.refresh|every.<name>` and `panels.project.<id>.host.props.<panel>.<prop>`
+    public static let current = 222
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
+    /// The first version whose daemon takes a project's own values for host and bundled panels (#1516).
+    public static let projectHostPanels = 222
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).
     public static let terminalSnapshot = 198
     /// The oldest peer `current` this build accepts. Frozen for the first public release (#1166): a literal, never

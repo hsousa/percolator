@@ -4,6 +4,22 @@ import Testing
 
 /// The current version against `providerFieldSurfaces`.
 extension WireSurfaceTests {
+    /// The provider pins since 142, unchanged up to the end of `providerFieldSurfaces`' range.
+    static let providerFields142: [String: [String]] = [
+        "ProviderInfo": [
+            "askQuestion", "available", "backgroundTasks", "cost", "displayName", "effortLevels", "fork", "icon", "id", "liveSettings",
+            "loginNeedsCode", "permissionModes", "searchedPath", "slashCommands", "unavailableKind", "unavailableReason",
+            "usageURL", "usageWindows", "version",
+        ],
+        "ModeInfo": ["dangerous", "label", "value"],
+        "UsageWindow": ["durationMinutes", "resetsAt", "utilization"],
+        "modelCatalog": ["models", "provider"],
+        "slashCommands": ["details", "names", "provider"],
+        "SlashCommandDetail": ["argumentHint", "description", "name"],
+        "LinkPreview": ["author", "date", "detail", "fetchedAt", "kind", "number", "state", "subtitle", "title", "url"],
+        "LinkPreviewParams": ["url"],
+    ]
+
     @Test func currentVersionMatchesItsPinnedProviderFields() throws {
         func keys(_ value: some Encodable) throws -> [String] {
             (try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any])?.keys.sorted() ?? []

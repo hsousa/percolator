@@ -94,4 +94,69 @@ import Testing
         _ = await rig.handler.handle(.panelCheck(PanelCheckParams(sessionID: rig.session.id, panel: "prs", props: ["repo": .string("own")])))
         #expect(seen(rig)?["props"] == .object(["limit": .number(5), "repo": .string("own")]))
     }
+
+    // MARK: A project's values for host panels (#1516)
+
+    private func here(_ props: [String: JSONValue], _ rig: Rig) -> [String: PanelOverrides] {
+        [rig.session.projectID.local: PanelOverrides(host: HostPanelOverrides(props: ["prs": props]))]
+    }
+
+    @Test func aHostPanelTakesItsProjectsValueThenTheHostsThenTheDefault() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: Self.manifest)
+        try rig.write(PanelFake.tree("One"), "out.json")
+        let host: [String: [String: JSONValue]] = ["prs": ["limit": .number(5), "repo": .string("host")]]
+        await rig.panels.setOverrides(settings: settings(host, projects: here(["limit": .number(1)], rig)))
+        let tab = try await opened(rig)
+        #expect(seen(rig)?["props"] == .object(["limit": .number(1), "repo": .string("host")]))
+
+        // One that doesn't fit falls back to the host's, and that to the default.
+        try await nextRun(rig, of: tab) { await rig.panels.setOverrides(settings: settings(host, projects: here(["limit": .string("many")], rig))) }
+        #expect(seen(rig)?["props"]?["limit"] == .number(5))
+        try await nextRun(rig, of: tab) {
+            await rig.panels.setOverrides(settings: settings(["prs": ["limit": .bool(true)]], projects: here(["limit": .string("many")], rig)))
+        }
+        #expect(seen(rig)?["props"] == .object(["limit": .number(10), "repo": .string("x")]))
+    }
+
+    @Test func onlyAChangeOfTheValuesInForceRerunsATab() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: Self.manifest)
+        try rig.write(PanelFake.tree("One"), "out.json")
+        await rig.panels.setOverrides(settings: settings(["prs": ["limit": .number(5)]], projects: here(["limit": .number(1)], rig)))
+        _ = try await opened(rig)
+        // The host's value the project replaces, another project's, and one that doesn't fit.
+        await rig.panels.setOverrides(settings: settings(["prs": ["limit": .number(6)]], projects: here(["limit": .number(1)], rig)))
+        var others = here(["limit": .number(1), "gone": .bool(true)], rig)
+        others["elsewhere"] = PanelOverrides(host: HostPanelOverrides(props: ["prs": ["limit": .number(9)]]))
+        await rig.panels.setOverrides(settings: settings(["prs": ["limit": .number(6)]], projects: others))
+        #expect(await staysFalse(for: .milliseconds(200)) { PanelFake.runs(in: rig.data) > 1 })
+    }
+
+    @Test func aProjectPanelNeverReadsItsProjectsHostPanelValues() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.projectFolder, manifest: Self.manifest)
+        try rig.write(PanelFake.tree("One"), "out.json")
+        _ = await rig.trust(try PanelFolderHash.hash(of: rig.projectFolder))
+        await rig.panels.setOverrides(settings: settings(projects: here(["limit": .number(1)], rig)))
+        _ = try await opened(rig)
+        #expect(seen(rig)?["props"]?["limit"] == .number(10))
+    }
+
+    @Test func aSessionsListAndCheckUseItsProjectsValuesAndTheHostsCatalogDoesnt() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        try PanelFake.install(at: rig.hostFolder, manifest: Self.manifest)
+        try rig.write(PanelFake.tree("One"), "out.json")
+        await rig.panels.setOverrides(settings: settings(["prs": ["limit": .number(5)]], projects: here(["limit": .number(1)], rig)))
+        for (request, limit) in [(Request.panelCatalog(PanelCatalogParams()), 5.0), (.panelList(PanelListParams(sessionID: rig.session.id)), 1.0)] {
+            guard case .panels(let panels) = await rig.handler.handle(request) else { Issue.record("no list for \(request)"); continue }
+            #expect(panels.first?.propValues?["limit"] == .number(limit))
+        }
+        _ = await rig.handler.handle(.panelCheck(PanelCheckParams(sessionID: rig.session.id, panel: "prs")))
+        #expect(seen(rig)?["props"]?["limit"] == .number(1))
+    }
 }

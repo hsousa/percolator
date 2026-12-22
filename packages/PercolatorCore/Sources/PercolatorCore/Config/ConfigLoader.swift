@@ -316,7 +316,7 @@ public struct ConfigLoader: Sendable {
 
     /// What `PanelsConfig` drops from a raw global `panels` value (#1418, #1429): one issue per `refresh` entry that
     /// isn't a known mode, per `every` entry that isn't a whole number, per `props` entry that isn't a table, the same
-    /// inside each `projects.<id>`, and one for a value that isn't a map at all.
+    /// inside each `projects.<id>` and its `host` (#1516), and one for a value that isn't a map at all.
     static func panelsIssues(_ panels: [String: Any], file: String) -> [ConfigIssue] {
         var issues = panelOverrideIssues(panels, prefix: "panels", file: file)
         guard let projects = panels["projects"], !(projects is NSNull) else { return issues }
@@ -329,11 +329,22 @@ public struct ConfigLoader: Sendable {
                 continue
             }
             issues += panelOverrideIssues(table, prefix: "panels.projects.\(id)", file: file)
-            for key in table.keys.sorted() where !["refresh", "every", "props"].contains(key) {
-                issues.append(ConfigIssue(file: file, message: #"Unknown key "panels.projects.\#(id).\#(key)""#))
+            issues += unknownPanelKeys(in: table, known: ["refresh", "every", "props", "host"], prefix: "panels.projects.\(id)", file: file)
+            // #1516: what host and bundled panels use in that project.
+            guard let host = table["host"], !(host is NSNull) else { continue }
+            let prefix = "panels.projects.\(id).host"
+            guard let hostTable = host as? [String: Any] else {
+                issues.append(ConfigIssue(file: file, message: #""\#(prefix)" isn't a table; ignored"#))
+                continue
             }
+            issues += panelOverrideIssues(hostTable, prefix: prefix, file: file)
+            issues += unknownPanelKeys(in: hostTable, known: ["refresh", "every", "props"], prefix: prefix, file: file)
         }
         return issues
+    }
+
+    private static func unknownPanelKeys(in table: [String: Any], known: Set<String>, prefix: String, file: String) -> [ConfigIssue] {
+        table.keys.sorted().filter { !known.contains($0) }.map { ConfigIssue(file: file, message: #"Unknown key "\#(prefix).\#($0)""#) }
     }
 
     private static func panelOverrideIssues(_ table: [String: Any], prefix: String, file: String) -> [ConfigIssue] {

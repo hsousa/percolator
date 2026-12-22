@@ -105,6 +105,46 @@ final class PanelSettingsUITests: PercolatorUITestCase {
         }
     }
 
+    /// #1516: a host panel's prop set on a project's page is that project's only, and its reset shows the host's again.
+    func testAProjectSetsItsOwnValueForAHostPanel() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        try installPanel("prs", in: daemon.home.appending(path: "panels", directoryHint: .isDirectory), props: #"{"limit":10}"#)
+        try await daemon.withConnection { client, _ in
+            _ = try await client.request(.hostSetSetting(HostSettingParams(key: HostSettingKey.panelProp("prs", "limit"), value: .json(.number(20)))))
+        }
+        func waitForProject(_ props: [String: JSONValue]?) async throws {
+            _ = try await daemon.poll("the project's prs props = \(String(describing: props))", timeout: .seconds(10)) {
+                let settings = try await self.hostSettings()
+                XCTAssertEqual(settings?.panelProps?["prs"], ["limit": .number(20)], "the host's value changed")
+                return settings?.projectPanels?[seed.project.id.local]?.host?.props?["prs"] == props ? true : nil
+            }
+        }
+        launchApp()
+        openProjectSettings()
+        let link = element("settings-panels-link")
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "no Panels row on the project page")
+        link.click()
+        let row = element("panel-settings-row-prs")
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the host's panel isn't listed on the project's page")
+        XCTAssertTrue("\(row.label)".contains("Uses This Mac's settings"), "the row reads \(row.label)")
+        row.click()
+
+        let limit = element("panel-settings-prop-limit")
+        XCTAssertTrue(limit.waitForExistence(timeout: 10), "no field for the limit prop")
+        XCTAssertEqual(limit.value as? String, "20", "the host's value isn't shown")
+        XCTAssertFalse(element("panel-settings-last-run").exists, "the host's last run shows on a project's page")
+        limit.click()
+        limit.typeKey("a", modifierFlags: .command)
+        limit.typeText("25\r")
+        try await waitForProject(["limit": .number(25)])
+        let reset = element("panel-settings-prop-limit-reset")
+        XCTAssertTrue(reset.waitForExistence(timeout: 10), "no reset for a value set here")
+        reset.click()
+        try await waitForProject(nil)
+        XCTAssertTrue(waitGone(reset), "the reset stayed")
+        XCTAssertEqual(limit.value as? String, "20", "the host's value isn't shown again")
+    }
+
     func testAProjectPagesPanelIsApprovedFromSettings() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         try installPanel("local", in: seed.repo.appending(path: ".percolator/panels", directoryHint: .isDirectory), capabilities: #"["terminal.run"]"#)

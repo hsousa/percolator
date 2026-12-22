@@ -162,9 +162,17 @@ says how to edit it:
 A mistake here, or a prop name with a dot, shows as the panel's error.
 
 Every prop, asked or not, can be set in **Settings > Panels**, on the panel's page (a project's own panels: **Panels**
-in the project's settings). A run gets the default, or the value set there, or the one the tab was opened with. Changing
-one reruns the panel's open tabs, and **Reset to Default** goes back to the default. A saved value that no longer fits,
-because the panel changed, is ignored and listed there so you can remove it.
+in the project's settings). Changing one reruns the panel's open tabs, and **Reset to Default** goes back to the default.
+A saved value that no longer fits, because the panel changed, is ignored and listed there so you can remove it.
+
+One project can use other values for your own panels and the bundled ones, such as another prompt for My issues: set them
+on the same panel under **Panels** in that project's settings. What you don't set there follows the Mac's value, and
+**Reset to This Mac's** goes back to it. A tab uses the props it was opened with, then the project's value, then the
+Mac's, then the default.
+
+Everything set in Settings is yours alone, on that Mac, also on a project's page: nothing is written to the project. To
+change a project panel's default for everyone who uses the project, edit its `panel.json` and commit it. Everyone,
+including you, then approves the panel again.
 
 Values are saved as plain text and agents can read them, so don't use props for passwords or tokens.
 
@@ -406,7 +414,7 @@ changes (`sessions`) or the session's tabs change (`tabs`); the last two come wi
 While a panel first loads, or a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment,
 the tab's icon becomes a spinner. On iPhone and iPad it is the icon in the title. Reruns on their own show none.
 
-You can override how often each panel refreshes in **Settings > Panels**; see
+You can override how often each panel refreshes in **Settings > Panels**, or for one project in its settings; see
 [Settings](/percolator/docs/reference/settings/).
 
 ## Trust

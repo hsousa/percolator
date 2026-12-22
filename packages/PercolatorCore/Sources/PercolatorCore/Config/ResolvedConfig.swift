@@ -230,7 +230,8 @@ public struct ResolvedConfig: Sendable, Equatable {
     public var panelEvery: [String: Int]
     /// `panels.props` (#1486, global only): the prop values set for each host or bundled panel, by panel then prop name.
     public var panelProps: [String: [String: JSONValue]]
-    /// `panels.projects` (#1429, global only): each project's own panels' overrides by the project id's local part.
+    /// `panels.projects` (#1429, global only): each project's own panels' overrides by the project id's local part, and
+    /// in `host` what host and bundled panels use there (#1516).
     public var projectPanels: [String: PanelOverrides]
 
     init(_ config: PercolatorConfig) {
@@ -241,11 +242,13 @@ public struct ResolvedConfig: Sendable, Equatable {
         panelProps = (config.panels?.props ?? [:]).filter { !$0.value.isEmpty }
         // An empty map reads as none, so a hand-edited `{}` never publishes an empty entry.
         projectPanels = (config.panels?.projects ?? [:]).compactMapValues { overrides in
-            let props = (overrides.props ?? [:]).filter { !$0.value.isEmpty }
+            func set<Value>(_ map: [String: Value]?) -> [String: Value]? { map?.isEmpty == false ? map : nil }
+            let host = overrides.host.map {
+                HostPanelOverrides(refresh: set($0.refresh), every: set($0.every), props: set($0.props?.filter { !$0.value.isEmpty }))
+            }
             let normalized = PanelOverrides(
-                refresh: overrides.refresh?.isEmpty == false ? overrides.refresh : nil,
-                every: overrides.every?.isEmpty == false ? overrides.every : nil,
-                props: props.isEmpty ? nil : props)
+                refresh: set(overrides.refresh), every: set(overrides.every), props: set(overrides.props?.filter { !$0.value.isEmpty }),
+                host: host?.isEmpty == false ? host : nil)
             return normalized.isEmpty ? nil : normalized
         }
         lowSpaceGB = config.disk?.lowSpace

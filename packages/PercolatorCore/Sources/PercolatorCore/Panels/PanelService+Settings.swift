@@ -13,7 +13,8 @@ enum PanelScope: Hashable, Sendable {
 }
 
 /// The host's panel overrides in force (#1418, #1429, #1486): `panels.refresh|every|props.<name>` for host and bundled panels,
-/// `panels.projects.<local id>` for each project's own.
+/// `panels.projects.<local id>` for each project's own, and its `host` (#1516) for what host and bundled panels use in that
+/// project instead. `project` below = the project the panel runs in, nil for the host's own values.
 struct PanelOverrideSet: Equatable, Sendable {
     var refresh: [String: PanelRefreshMode] = [:]
     var every: [String: Int] = [:]
@@ -21,18 +22,21 @@ struct PanelOverrideSet: Equatable, Sendable {
     var projects: [String: PanelOverrides] = [:]
 
     /// The interval (seconds) and mode set for `panel` of `scope`, nil where none is.
-    func values(for panel: String, in scope: PanelScope) -> (every: Int?, mode: PanelRefreshMode?) {
+    func values(for panel: String, in scope: PanelScope, project: ProjectID?) -> (every: Int?, mode: PanelRefreshMode?) {
         switch scope {
-        case .host: (every[panel], refresh[panel])
-        case .project(let project): (projects[project.local]?.every?[panel], projects[project.local]?.refresh?[panel])
+        case .host:
+            let here = project.flatMap { projects[$0.local]?.host }
+            return (here?.every?[panel] ?? every[panel], here?.refresh?[panel] ?? refresh[panel])
+        case .project(let owner): return (projects[owner.local]?.every?[panel], projects[owner.local]?.refresh?[panel])
         }
     }
 
-    /// The prop values set for `panel` of `scope`, as saved (`PanelProp.value(saved:)` ignores one that doesn't fit).
-    func savedProps(for panel: String, in scope: PanelScope) -> [String: JSONValue] {
+    /// The prop values set for `panel` of `scope`, as saved, nearest first (`PanelProp.value(nearest:)` ignores one that
+    /// doesn't fit).
+    func savedProps(for panel: String, in scope: PanelScope, project: ProjectID?) -> [[String: JSONValue]] {
         switch scope {
-        case .host: props[panel] ?? [:]
-        case .project(let project): projects[project.local]?.props?[panel] ?? [:]
+        case .host: [project.flatMap { projects[$0.local]?.host?.props?[panel] } ?? [:], props[panel] ?? [:]]
+        case .project(let owner): [projects[owner.local]?.props?[panel] ?? [:]]
         }
     }
 
@@ -71,7 +75,7 @@ extension PanelService {
                 info.symbol = manifest.symbol
                 info.refresh = PanelRefreshInfo(every: manifest.refresh.every.map(Self.seconds), hidden: manifest.refresh.hidden)
                 info.capabilities = manifest.capabilities
-                describeProps(of: manifest, named: definition.name, in: scope, on: &info)
+                describeProps(of: manifest, named: definition.name, in: scope, project: projectID, on: &info)
             case .failure(let error):
                 info.error = error.message
             }
@@ -89,10 +93,10 @@ extension PanelService {
     }
 
     /// The declared props and the values they have now, before any tab's own.
-    func describeProps(of manifest: PanelManifest, named panel: String, in scope: PanelScope, on info: inout PanelInfo) {
+    func describeProps(of manifest: PanelManifest, named panel: String, in scope: PanelScope, project: ProjectID?, on info: inout PanelInfo) {
         guard let props = manifest.props else { return }
         info.propFields = props
-        let values = manifest.props(saved: overrides.savedProps(for: panel, in: scope), own: nil)
+        let values = manifest.props(saved: overrides.savedProps(for: panel, in: scope, project: project), own: nil)
         info.propValues = values
         let asked = Set(props.filter(\.ask).map(\.name))
         info.props = asked.isEmpty ? nil : values.filter { asked.contains($0.key) }

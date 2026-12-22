@@ -2,6 +2,29 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
+/// Who a page's changes are for: a project page's reach no one else using the project (#1516).
+enum PanelSettingsText {
+    static func audience(_ scope: PanelSettingsPresentation.Scope) -> String {
+        switch scope {
+        case .host: loc("Saved in this host's settings.")
+        case .project:
+            loc("Only for you, on this host. Not saved in the project or shared with others. To change the default for everyone, edit panel.json and commit it.")
+        case .hostPanel: loc("Only for you, on this host. Not saved in the project or shared with others.")
+        }
+    }
+
+    static func propsFooter(_ scope: PanelSettingsPresentation.Scope) -> String {
+        loc("Used by every tab of this panel that wasn't opened with its own. \(audience(scope)) Kept as plain text: don't put secrets here.")
+    }
+
+    static func refreshFooter(_ scope: PanelSettingsPresentation.Scope) -> String {
+        switch scope {
+        case .host, .project: loc("\(audience(scope)) Default follows the panel's own panel.json.")
+        case .hostPanel: loc("\(audience(scope)) This Mac's follows the panel's page in the host's settings.")
+        }
+    }
+}
+
 /// What a panel prop's field says when its text can't be the prop's value.
 enum PanelPropText {
     static func problem(_ prop: PanelProp) -> String {
@@ -30,7 +53,7 @@ struct PanelPropsSections: View {
         if !rows.isEmpty {
             Section {
                 ForEach(rows) { row in
-                    PanelPropEditor(row: row, editable: editable) { value, refused in
+                    PanelPropEditor(row: row, inheritedName: PanelSettingsPresentation.inheritedName(model.scope), editable: editable) { value, refused in
                         run { [model] in
                             do {
                                 try await model.setProp(info.name, row.id, value)
@@ -46,7 +69,7 @@ struct PanelPropsSections: View {
             } header: {
                 Text(loc("Props"))
             } footer: {
-                Text(loc("Used by every tab of this panel that wasn't opened with its own. Saved in this host's settings as plain text: don't put secrets here."))
+                Text(verbatim: PanelSettingsText.propsFooter(model.scope)).accessibilityIdentifier("panel-settings-props-footer")
             }
         }
         let unused = PanelSettingsPresentation.unusedPropValues(info, scope: model.scope, settings: settings)
@@ -73,10 +96,13 @@ struct PanelPropsSections: View {
     }
 }
 
-/// One prop edited as its kind, with Reset to Default while a value is set. A picker or toggle writes at once; a text on
-/// Return, leaving the field or the page; a textarea on leaving. Text that can't be the prop's value stays, unsent, with why.
+/// One prop edited as its kind, with Reset to Default (or to the host's, for a host panel in a project) while a value is
+/// set. A picker or toggle writes at once; a text on Return, leaving the field or the page; a textarea on leaving. Text that
+/// can't be the prop's value stays, unsent, with why.
 struct PanelPropEditor: View {
     let row: PanelSettingsPresentation.PropRow
+    /// What a reset goes back to, by name.
+    let inheritedName: String
     let editable: Bool
     /// Writes a value (nil = the default again); `refused` runs when the daemon refuses it.
     let write: @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
@@ -84,10 +110,11 @@ struct PanelPropEditor: View {
     @FocusState private var focused: Bool
 
     init(
-        row: PanelSettingsPresentation.PropRow, editable: Bool,
+        row: PanelSettingsPresentation.PropRow, inheritedName: String, editable: Bool,
         write: @escaping @MainActor (_ value: JSONValue?, _ refused: @escaping @MainActor () -> Void) -> Void
     ) {
         self.row = row
+        self.inheritedName = inheritedName
         self.editable = editable
         self.write = write
         _draft = State(initialValue: PanelPropDraft(row))
@@ -105,7 +132,7 @@ struct PanelPropEditor: View {
                 Text(verbatim: help).font(.caption).foregroundStyle(.secondary)
             }
             if row.isSet {
-                Button(loc("Reset to Default"), action: reset)
+                Button(loc("Reset to \(inheritedName)"), action: reset)
                     .font(.caption)
                     .buttonStyle(.borderless)
                     .disabled(!editable)
@@ -187,14 +214,16 @@ struct PanelPropDraft: Equatable {
             problem = PanelPropText.problem(row.prop)
             return nil
         }
+        // `null` can't be stored: where the host has a value, that is what the prop goes back to and shows (#1516).
+        if value == .null, row.inherited != .null { return reset(row) }
         draft.markCommitted()
         // `null` typed back for a null default is that default.
         return Sent(value: value == .null ? nil : value, text: text, kept: PanelProp.text(of: row.value), isReset: false)
     }
 
-    /// The default shows at once: the old text would otherwise be sent again on leaving the field.
+    /// The value it goes back to shows at once: the old text would otherwise be sent again on leaving the field.
     mutating func reset(_ row: PanelSettingsPresentation.PropRow) -> Sent {
-        let text = PanelProp.text(of: row.prop.defaultValue)
+        let text = PanelProp.text(of: row.inherited)
         draft = TextDraft(text)
         problem = nil
         return Sent(value: nil, text: text, kept: PanelProp.text(of: row.value), isReset: true)

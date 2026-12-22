@@ -37,10 +37,10 @@ struct PanelManifest: Sendable, Equatable {
     /// Names in `context` this Percolator has no field for: ignored, warned by `panel.check`.
     var unknownContext: [String] { context.filter { PanelContextField(rawValue: $0) == nil } }
 
-    /// What a run gets as `props`: each declared one's default, or its value set in Settings (`saved`) where that fits, then
-    /// the tab's `own` by key.
-    func props(saved: [String: JSONValue], own: [String: JSONValue]?) -> [String: JSONValue] {
-        let declared = Dictionary(uniqueKeysWithValues: (props ?? []).map { ($0.name, $0.value(saved: saved[$0.name])) })
+    /// What a run gets as `props`: each declared one's default, or the nearest value set in Settings that fits (`saved`,
+    /// `PanelOverrideSet.savedProps`), then the tab's `own` by key.
+    func props(saved: [[String: JSONValue]], own: [String: JSONValue]?) -> [String: JSONValue] {
+        let declared = Dictionary(uniqueKeysWithValues: (props ?? []).map { prop in (prop.name, prop.value(nearest: saved.map { $0[prop.name] })) })
         return declared.merging(own ?? [:]) { _, own in own }
     }
 

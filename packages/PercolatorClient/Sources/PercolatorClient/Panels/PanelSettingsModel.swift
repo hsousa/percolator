@@ -8,31 +8,48 @@ import PercolatorProtocol
 @MainActor @Observable
 public final class PanelSettingsModel {
     public typealias Catalog = @MainActor () async throws -> [PanelInfo]
+    /// Nil = nothing of the host's to list.
+    public typealias HostCatalog = @MainActor () async throws -> [PanelInfo]?
     public typealias Approve = @MainActor (_ panel: String, _ hash: String) async throws -> Void
     public typealias SetSetting = @MainActor (_ key: String, _ value: HostSettingValue) async throws -> Void
 
     public let scope: PanelSettingsPresentation.Scope
     /// Nil until the first answer.
     public private(set) var panels: [PanelInfo]?
+    /// A project page's host and bundled panels, as the host lists them (#1516); nil until they arrive, for the other
+    /// scopes and from a daemon that takes no values for them.
+    public private(set) var hostPanels: [PanelInfo]?
     /// The first read's refusal while nothing is shown; nil once an answer arrives.
     public private(set) var failure: (any Error)?
+    /// Why `hostPanels` is missing; the project's own panels show all the same.
+    public private(set) var hostFailure: (any Error)?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private let catalog: Catalog
+    @ObservationIgnored private let hostCatalog: HostCatalog
     @ObservationIgnored private let approve: Approve
     @ObservationIgnored private let setSetting: SetSetting
 
-    public init(scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, approve: @escaping Approve, setSetting: @escaping SetSetting) {
+    public init(
+        scope: PanelSettingsPresentation.Scope, catalog: @escaping Catalog, hostCatalog: @escaping HostCatalog = { nil },
+        approve: @escaping Approve, setSetting: @escaping SetSetting
+    ) {
         self.scope = scope
         self.catalog = catalog
+        self.hostCatalog = hostCatalog
         self.approve = approve
         self.setSetting = setSetting
     }
 
-    public convenience init(store: DaemonStore, scope: PanelSettingsPresentation.Scope) {
+    /// `listsHostPanels`: whether a project's page also lists the host's (the list does, one panel's page doesn't).
+    public convenience init(store: DaemonStore, scope: PanelSettingsPresentation.Scope, listsHostPanels: Bool = true) {
         let project: ProjectID? = if case .project(let id) = scope { id } else { nil }
         self.init(
             scope: scope,
             catalog: { try await store.panelCatalog(project: project) },
+            hostCatalog: {
+                guard listsHostPanels, project != nil, store.takesProjectHostPanelValues else { return nil }
+                return try await store.panelCatalog(project: nil)
+            },
             approve: { panel, hash in
                 guard let project else { throw ProtocolError(code: .invalidRequest, message: "Only a project's panels need approval") }
                 try await store.trustPanel(project: project, panel: panel, hash: hash)
@@ -55,6 +72,16 @@ public final class PanelSettingsModel {
         } catch {
             guard mine == generation, panels == nil else { return }
             failure = error
+            return
+        }
+        do {
+            let host = try await hostCatalog()
+            guard mine == generation else { return }
+            hostPanels = host
+            hostFailure = nil
+        } catch {
+            guard mine == generation, hostPanels == nil else { return }
+            hostFailure = error
         }
     }
 
@@ -71,7 +98,7 @@ public final class PanelSettingsModel {
         await load()
     }
 
-    /// The panel's hidden-refresh override; nil = the manifest decides (the key is removed).
+    /// The panel's hidden-refresh override; nil = the manifest decides, or the host in `hostPanel` (the key is removed).
     public func setRefresh(_ panel: String, _ mode: PanelRefreshMode?) async throws {
         try await setSetting(PanelSettingsPresentation.refreshKey(panel, in: scope), mode.map { .string($0.rawValue) } ?? .unset)
     }

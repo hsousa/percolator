@@ -69,7 +69,7 @@ struct SettingsSheet: View {
             case .projectSimulatorServices(_, let project): ProjectSimulatorServicesPage(host: host, project: project)
             case .hostPanels: PanelsSettingsPage(host: host, project: nil)
             case .projectPanels(_, let project): PanelsSettingsPage(host: host, project: project)
-            case .panel(_, let project, let name): PanelSettingsPage(host: host, project: project, name: name)
+            case .panel(_, let scope, let name): PanelSettingsPage(host: host, scope: scope, name: name)
             }
         } else {
             ContentUnavailableView("Host Unavailable", systemImage: "network.slash", description: Text("This host is no longer paired."))

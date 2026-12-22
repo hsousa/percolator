@@ -87,6 +87,38 @@ import Testing
         #expect(reset.draft.text == "8")
     }
 
+    /// #1516: in a project a reset shows the host's value, and the footers say who a change is for.
+    @Test func aProjectsResetShowsTheHostsValueAndFootersSayWhoItIsFor() {
+        let project = ProjectID(host: HostID(rawValue: "h"), local: "p1")
+        let info = PanelInfo(name: "prs", source: .host, folder: "/p/prs", propFields: [PanelProp(name: "x", defaultValue: .number(10))])
+        var settings = HostSettings(
+            autoName: .init(enabled: true, model: []), xcslotShims: true,
+            projectPanels: ["p1": PanelOverrides(host: HostPanelOverrides(props: ["prs": ["x": .number(1)]]))])
+        settings.panelProps = ["prs": ["x": .number(5)]]
+        let row = PanelSettingsPresentation.propRows(info, scope: .hostPanel(in: project), settings: settings)[0]
+        var draft = PanelPropDraft(row)
+        let sent = draft.reset(row)
+        #expect(sent.value == nil && sent.kept == "1" && draft.draft.text == "5")
+
+        // `null` typed over the host's value goes back to it, and says so.
+        var any = row
+        any.prop.defaultValue = .null
+        any.value = .string("a/b")
+        any.inherited = .string("a/b")
+        var null = PanelPropDraft(any)
+        null.draft.text = "null"
+        let unset = null.commit(any)
+        #expect(unset != nil && unset?.value == nil && null.draft.text == "a/b" && null.commit(any) == nil)
+
+        let own = "Not saved in the project or shared with others."
+        #expect(!PanelSettingsText.propsFooter(.host).contains(own))
+        for scope in [PanelSettingsPresentation.Scope.project(project), .hostPanel(in: project)] {
+            #expect(PanelSettingsText.propsFooter(scope).contains(own) && PanelSettingsText.refreshFooter(scope).contains(own))
+        }
+        #expect(PanelSettingsText.propsFooter(.project(project)).contains("edit panel.json and commit it"))
+        #expect(!PanelSettingsText.propsFooter(.hostPanel(in: project)).contains("commit"))
+    }
+
     @Test func aValueFromTheHostReplacesOnlyUntouchedText() {
         let row = row(.number(5))
         var draft = PanelPropDraft(row)

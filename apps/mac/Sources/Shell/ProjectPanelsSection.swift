@@ -5,7 +5,8 @@ import PercolatorUI
 import SwiftUI
 
 /// Project settings > Panels (#1429): the one row (`settings-panels-link`) pushing the project's own panels, from its
-/// root checkout's `.percolator/panels`, with their approval and overrides. Hidden before protocol 213.
+/// root checkout's `.percolator/panels`, with their approval and overrides, then the host's with this project's values
+/// (#1516). Hidden before protocol 213.
 struct ProjectPanelsSection: View {
     let project: Project
     let scene: SceneModel
@@ -43,12 +44,11 @@ private struct ProjectPanelsPage: View {
 
     var body: some View {
         let store = host.store
-        let scope = PanelSettingsPresentation.Scope.project(project.id)
         let reveal: ((String) -> Void)? = host.ref == .local ? { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: $0)]) } : nil
         Form {
             PanelSettingsSections(model: model, settings: store.hostSettings, editable: true, run: run) { row in
                 NavigationLink {
-                    PanelSettingsDetail(store: store, scope: scope, name: row.name, editable: true, run: run, reveal: reveal)
+                    PanelSettingsDetail(store: store, scope: row.scope, name: row.name, editable: true, run: run, reveal: reveal)
                         .onDisappear { shown += 1 }
                 } label: {
                     PanelSettingsRowLabel(row: row)

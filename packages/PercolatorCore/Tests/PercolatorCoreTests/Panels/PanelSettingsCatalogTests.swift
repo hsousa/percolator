@@ -163,6 +163,31 @@ import Testing
         await rig.panels.stop()
     }
 
+    /// #1516: the project's interval and mode for a host panel, each falling back to the host's on its own.
+    @Test func aHostPanelFollowsItsProjectsRefreshThenTheHosts() async throws {
+        let rig = try await Rig.make()
+        defer { rig.f.temp.remove() }
+        await rig.panels.start(visibility: SessionVisibility(), hub: rig.f.hub)
+        let tab = try await rig.open(refresh: #"{"every":60,"hidden":"always"}"#)
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(60) })
+        let project = rig.session.projectID.local
+
+        var settings = HostSettings(autoName: .init(enabled: true, model: []), xcslotShims: true, panelEvery: ["prs": 300])
+        settings.projectPanels = [project: PanelOverrides(host: HostPanelOverrides(every: ["prs": 30]))]
+        await rig.f.store.setHostSettings(settings)
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(30) })
+        settings.projectPanels = [project: PanelOverrides(host: HostPanelOverrides(refresh: ["prs": .always]))]
+        await rig.f.store.setHostSettings(settings)
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(300) })
+        settings.projectPanels = [project: PanelOverrides(host: HostPanelOverrides(refresh: ["prs": .paused]))]
+        await rig.f.store.setHostSettings(settings)
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == nil })
+        settings.projectPanels = ["elsewhere": PanelOverrides(host: HostPanelOverrides(refresh: ["prs": .paused], every: ["prs": 30]))]
+        await rig.f.store.setHostSettings(settings)
+        #expect(await waitFor { await rig.panels.armedGap(of: tab.id) == .seconds(300) })
+        await rig.panels.stop()
+    }
+
     @Test func aProjectPanelFollowsItsProjectsOverridesOnly() async throws {
         let rig = try await Rig.make()
         defer { rig.f.temp.remove() }

@@ -148,8 +148,8 @@ import PercolatorProtocol
         #expect(P.output(of: failed) == "boom" && P.hasOutput(failed))
         #expect(P.output(of: PanelLastRun(at: now, error: PanelRunError(message: "Timed out", at: now))) == "Timed out")
         #expect(!P.hasOutput(PanelLastRun(at: now)) && !P.hasOutput(nil))
-        #expect(P.defaultModeTitle(info("a", .host, hidden: .always)) == "Default (keep refreshing while hidden)")
-        #expect(P.defaultIntervalTitle(info("a", .host, every: nil)) == "Default (none)")
+        #expect(P.defaultModeTitle(info("a", .host, hidden: .always), scope: .host, settings: nil) == "Default (keep refreshing while hidden)")
+        #expect(P.defaultIntervalTitle(info("a", .host, every: nil), scope: .host, settings: nil) == "Default (none)")
         var titled = info("a", .host)
         titled.title = "  "
         #expect(P.title(of: titled) == "a")
@@ -224,9 +224,10 @@ import PercolatorProtocol
         #expect(link.intents == [
             .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
             .panelTrust(PanelTrustParams(projectID: projectModel.id, panel: "prs", hash: "h")),
-            .panelCatalog(PanelCatalogParams(projectID: projectModel.id)),
+            // A project page lists the host's panels too (#1516).
+            .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
             .panelTrust(PanelTrustParams(projectID: projectModel.id, panel: "prs", hash: "h2")),
-            .panelCatalog(PanelCatalogParams(projectID: projectModel.id)),
+            .panelCatalog(PanelCatalogParams(projectID: projectModel.id)), .panelCatalog(PanelCatalogParams()),
             .hostSetSetting(HostSettingParams(key: HostSettingKey.projectPanel(projectModel.id, .every, "prs"), value: .int(60))),
             // A refused approval lists again.
             .panelCatalog(PanelCatalogParams()),

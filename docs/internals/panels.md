@@ -95,11 +95,13 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   plain default (`PanelPropsSpec`, strict; an object without `default` is an error). `kind`: `text`, `textarea`,
   `picker` (needs `options`, 1 ... 100), `toggle`; default `toggle` for a bool, else `text`. Names hold no dot (the last part
   of a settings key), <= 100 characters.
-- Value of a run (`PanelManifest.props(saved:own:)`): default < the scope's saved value < the tab's own by key. A saved
+- Value of a run (`PanelManifest.props(saved:own:)`): default < the scope's saved value < the tab's own by key; a host or
+  bundled panel's saved value is its project's, else the host's (#1516, `PanelOverrideSet.savedProps`, nearest first). A saved
   value is judged when read (`PanelProp.accepts`), never when written: one that no longer fits counts as unset.
 - Saved values: host settings `panels.props.<panel>.<prop>` and `panels.project.<local id>.props.<panel>.<prop>`
   (`HostSettingValue.json`, any JSON but null; <= 16 KB per panel), scoped, stored and removed as the refresh overrides
-  below. A change reruns the open tabs of that panel (`reload`), hidden ones too.
+  below. A change reruns the open tabs whose values in force it changes (`reload`), hidden ones too: not a tab whose
+  project replaces the changed host value.
 - `PanelInfo.propFields` = the declared props, `propValues` = their values in force, `props` = the asked ones' only (an app
   from before 218 shows a form for all of `props`). Open… asks only for `ask` props, prefilled,
   and the tab keeps those; a tool's or button's `panel.open` never asks. Agents see values in `panel_list` and can't
@@ -120,7 +122,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   and bundled panels: host settings `panels.refresh|every.<name>` (global `config.json` `panels.refresh|every`,
   `HostSettings.panelRefresh|panelEvery`). A project's own panels: `panels.project.<local id>.refresh|every.<name>`
   (stored at `panels.projects.<local id>`, `HostSettings.projectPanels`); a host override never applies to a project
-  panel of the same name, nor the reverse. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
+  panel of the same name, nor the reverse. One project's values for host and bundled panels (#1516, protocol 222):
+  `panels.project.<local id>.host.refresh|every|props.…`, stored at `panels.projects.<local id>.host`
+  (`PanelOverrides.host`); mode, interval and each prop fall back to the host's on their own. An interval override is whole seconds, 10 ... 86400 (a hand-edited one is
   clamped). A change re-plans open tabs from their last run.
 - Shown = some connection lists the tab in `session.visible` `panelTabIDs` (`SessionVisibility`; dropped when the
   connection ends). Clients that send none: every tab is hidden.
@@ -142,6 +146,9 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   `panel.check` of that panel in that scope (stderr, ms, error), memory only, gone with the project.
 - `panel.trust {projectID}` approves from Settings like a session's: the root checkout's folder must hash to what was
   shown; a name that isn't a project panel there is `panelNotFound`. Exactly one of `sessionID`/`projectID`.
+- A project's page lists its own catalog, then the host's (a second `panel.catalog`) in scope `hostPanel(in:)`: that project's
+  values over the host's, no last run or folder (the host's). A host panel its own one replaces is a dimmed row whose
+  values are kept. Hidden from a daemon before 222 (`DaemonStore.takesProjectHostPanelValues`).
 - Overrides are host settings (global `config.json`), never project files (`panels` is global-only; the local file is
   agent-writable). Unset deletes the key and any table left empty; removing a project deletes
   `panels.projects.<local id>`. Overrides of panels that no longer exist stay until removed from Settings (clients

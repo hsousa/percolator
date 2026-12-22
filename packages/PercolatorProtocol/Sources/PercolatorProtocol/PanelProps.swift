@@ -79,9 +79,11 @@ public struct PanelProp: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// The value before a tab's own: `saved` (the one set in Settings) when it fits, else the default.
-    public func value(saved: JSONValue?) -> JSONValue {
-        guard let saved, accepts(saved) else { return defaultValue }
-        return saved
+    public func value(saved: JSONValue?) -> JSONValue { value(nearest: [saved]) }
+
+    /// The first of `saved` (nearest first: a project's value, then the host's, #1516) that fits, else the default.
+    public func value(nearest saved: [JSONValue?]) -> JSONValue {
+        saved.lazy.compactMap(\.self).first(where: accepts) ?? defaultValue
     }
 
     /// `value` as a field shows it: a string as itself, anything else as compact JSON.

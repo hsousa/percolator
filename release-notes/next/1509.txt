@@ -1,0 +1,2 @@
+NEW mac: Every region's tab bar has a + that opens a tab or panel in that region. (#1509)
+INTERNAL ios: Shared code only: Open… takes the Mac region it is aimed at; nothing changes on iOS. (#1509)

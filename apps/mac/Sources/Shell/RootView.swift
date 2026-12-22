@@ -73,10 +73,13 @@ struct RootView: View {
             }
         }
         .environment(scene)
-        // The toolbar + (#1428): this window's palette in the Open… scope.
-        .environment(\.openTabPalette, OpenTabPalette { [app, scene, openWindow, openSettings] in
+        // The toolbar's and the regions' + (#1428, #1509): this window's palette in the Open… scope, aimed at `destination`.
+        .environment(\.openTabPalette, OpenTabPalette { [app, scene, openWindow, openSettings] destination in
             let target = MacCommandTarget(app: app, actions: SceneActions.make(app: app, scene: scene), openWindow: openWindow) { openSettings() }
-            PaletteLauncher.toggle(app: app, scene: scene, window: nil, target: target, scope: OpenPalettePlugin.scope.id)
+            PaletteLauncher.toggle(
+                app: app, scene: scene, window: nil, target: target, scope: OpenPalettePlugin.scope.id,
+                destination: destination
+            )
         })
         .focusedSceneValue(\.sceneModel, scene)
         // Lets the app open a window when every window was closed (a notification click, a session link).

@@ -358,7 +358,7 @@ struct ShellView: View {
                     // The editor's Go to Line button (#1173): the palette on `:`.
                     .environment(\.editorGoToLine, { openGoToLine() })
                     // New Tab (#1428): the palette in its Open… scope.
-                    .environment(\.openTabPalette, OpenTabPalette { openTabPalette() })
+                    .environment(\.openTabPalette, OpenTabPalette { _ in openTabPalette() })
                     // Fork from Here on a reply (#1084): the palette's Fork page at it.
                     .environment(\.forkFromHere, ForkFromHere { [ref = host.ref] request in openFork(request, on: ref) })
                     // A panel click's own effects (#1424): copy here, open its session, Add Project on its host.

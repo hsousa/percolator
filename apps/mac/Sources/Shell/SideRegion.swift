@@ -15,8 +15,7 @@ struct SideRegion: View {
     var body: some View {
         // A card (#1501); the tab bar sits above the body, never in a `.safeAreaBar` (#1485: its scroll view lost clicks).
         VStack(spacing: 0) {
-            TabBar(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
-                .tabBarChrome()
+            RegionTabBar(facts: facts, region: .side, selected: selected, scene: scene, host: host, frames: frames)
             sideBody
         }
         .regionCard()

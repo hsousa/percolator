@@ -94,6 +94,16 @@ import Testing
         #expect(actions.log == ["open-kind diff auto \(Self.session) local", "open-kind diff bottom \(Self.session) local"])
     }
 
+    /// A region's + (#1509) aims Open… at that region: its destination round-trips through `region`.
+    @Test func aRegionsDestinationIsTheChipThatOpensThere() {
+        #expect(PaletteDestination(region: .main) == .tab)
+        #expect(PaletteDestination(region: .side) == .side)
+        #expect(PaletteDestination(region: .bottom) == .bottom)
+        for region in LayoutRegion.allCases {
+            #expect(PaletteDestination(region: region).region == region)
+        }
+    }
+
     @Test func theRootsOpenRowEntersTheScopeWithTheChip() async {
         source.kinds = [.terminal, .diff]
         source.panels = [Self.prs]
@@ -287,10 +297,11 @@ import Testing
     }
 
     @Test func theMenusOpenTabPaletteRunsItsHostsOpener() {
-        var opened = 0
-        let open = OpenTabPalette { opened += 1 }
+        var opened: [PaletteDestination] = []
+        let open = OpenTabPalette { opened.append($0) }
         open()
-        #expect(opened == 1)
+        open(.side)
+        #expect(opened == [.auto, .side], "the toolbar's + aims at Auto, a region's at its region")
     }
 
     @Test func kindsMapToIOSNewTabKinds() {

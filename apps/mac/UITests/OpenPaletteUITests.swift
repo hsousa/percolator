@@ -58,4 +58,47 @@ final class OpenPaletteUITests: PercolatorUITestCase {
         XCTAssertEqual(tabs.props?["issue"], .number(42))
         XCTAssertTrue(element("tab-\(Surface.panel(tabs.id).id)").waitForExistence(timeout: 10), "the panel tab never showed")
     }
+
+    /// #1509: every region's tab bar ends in a + that opens Open… aimed at that region; the bottom's no longer opens a
+    /// terminal by itself.
+    func testARegionsPlusOpensOpenAimedAtThatRegion() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let session = seed.root.id
+        try await daemon.withConnection { client, _ in
+            _ = try await client.applyLayout(.setCollapsed(.side, false), to: session)
+            _ = try await client.applyLayout(.setCollapsed(.bottom, false), to: session)
+        }
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("side-region").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("bottom-region").waitForExistence(timeout: 10))
+        XCTAssertTrue(element("region-add-main").waitForExistence(timeout: 10), "no + on the main tab bar")
+        let bottomBefore = try await layout(of: session).bottom.count
+
+        // The bottom's +: Open… on Bottom, no terminal of its own.
+        let bottom = element("region-add-bottom")
+        XCTAssertTrue(bottom.waitForExistence(timeout: 10), "no + on the bottom tab bar")
+        bottom.click()
+        let chip = element("palette-destination")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the bottom's + didn't open Open…")
+        XCTAssertTrue(chip.label.contains("Bottom"), "the chip isn't on Bottom: \(chip.label)")
+        // Esc leaves Open… for the root, a second closes the palette (else the side's + would toggle it closed).
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-destination")
+        app.typeKey(.escape, modifierFlags: [])
+        waitUntilGone("palette-field")
+        let bottomAfter = try await layout(of: session).bottom.count
+        XCTAssertEqual(bottomAfter, bottomBefore, "the bottom's + opened a tab by itself")
+
+        // The side's +: Open… on Side; Terminal (usually the bottom's) lands in the side.
+        element("region-add-side").click()
+        XCTAssertTrue(element("palette-destination").waitForExistence(timeout: 5), "the side's + didn't open Open…")
+        XCTAssertTrue(element("palette-destination").label.contains("Side"), "the chip isn't on Side")
+        XCTAssertTrue(element("palette-row-open:local:kind:terminal").waitForExistence(timeout: 5), "no Terminal row")
+        app.typeText("terminal")
+        app.typeKey(.return, modifierFlags: [])
+        _ = try await daemon.poll("a terminal opened in the side", timeout: .seconds(10)) {
+            try await self.layout(of: session).side.contains { if case .terminal = $0 { true } else { false } } ? true : nil
+        }
+    }
 }

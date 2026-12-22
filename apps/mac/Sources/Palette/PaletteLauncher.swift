@@ -18,9 +18,10 @@ import SwiftUI
     private static var testRecents = PaletteRecents()
 
     /// `target` = the window's commands (its context is read as the palette opens); `scope` opens inside it (⌘F), `query`
-    /// typed in it (⌘L's `:`, #1171).
+    /// typed in it (⌘L's `:`, #1171), `destination` the Open… chip's place (a region's +, #1509).
     static func toggle(
-        app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget, scope: String? = nil, query: String = ""
+        app: AppModel, scene: SceneModel, window: NSWindow?, target: MacCommandTarget, scope: String? = nil, query: String = "",
+        destination: PaletteDestination = .auto
     ) {
         guard let window = window ?? NSApp.keyWindow else { return }
         PalettePresenter.shared.toggle(over: window) {
@@ -33,7 +34,7 @@ import SwiftUI
             let context = PaletteContext(
                 windowHost: windowHost,
                 hosts: hosts.contains { $0.ref == windowHost } ? hosts : [PaletteHost(ref: windowHost, name: "")] + hosts,
-                session: scene.selectedSessionID, agent: target.actions?.focusedAgent)
+                session: scene.selectedSessionID, agent: target.actions?.focusedAgent, destination: destination)
             let testing = app.options.isUITesting
             var recents = testing ? testRecents : PaletteRecents(data: UserDefaults.standard.data(forKey: recentsKey))
             let model = PaletteModel(

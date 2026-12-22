@@ -41,6 +41,15 @@ public struct PaletteScope: Hashable, Sendable {
 public enum PaletteDestination: String, CaseIterable, Hashable, Sendable {
     case auto, tab, side, bottom
 
+    /// The chip naming `region` (a region's +, #1509).
+    public init(region: LayoutRegion) {
+        switch region {
+        case .main: self = .tab
+        case .side: self = .side
+        case .bottom: self = .bottom
+        }
+    }
+
     public var region: LayoutRegion? {
         switch self {
         case .auto: nil

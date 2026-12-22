@@ -1,0 +1,1 @@
+INTERNAL: Test windows and the panel picture renderer's off-screen window open and close without an animation, which had filled the thread pool transcript layouts run on. (#1532)

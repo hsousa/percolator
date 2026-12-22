@@ -36,6 +36,9 @@ extension Trait where Self == OverlayScrollers {
         super.init(
             contentRect: NSRect(origin: Self.offScreenOrigin, size: size), styleMask: styleMask, backing: .buffered, defer: false)
         isReleasedWhenClosed = false
+        // No open/close animation (#1532): each one runs on a thread of GCD's user-interactive pool, some never end, and
+        // a full run's (thousands) filled the pool, so a layout `layOutNow` started there waited out its whole budget.
+        animationBehavior = .none
         setFrameOrigin(Self.offScreenOrigin)
     }
 

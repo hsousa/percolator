@@ -12,6 +12,8 @@ import AppKit
         super.init(
             contentRect: NSRect(origin: Self.offScreenOrigin, size: size), styleMask: styleMask, backing: .buffered, defer: false)
         isReleasedWhenClosed = false
+        // No open/close animation (#1532): each takes a thread of GCD's user-interactive pool, some for good.
+        animationBehavior = .none
         setFrameOrigin(Self.offScreenOrigin)
     }
 

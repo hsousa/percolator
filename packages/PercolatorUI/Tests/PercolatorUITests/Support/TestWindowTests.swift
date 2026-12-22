@@ -17,6 +17,13 @@ import Testing
         #expect(window.frame.origin == TestWindow.offScreenOrigin)
     }
 
+    /// #1532: ordering in or closing starts no window animation (each takes a GCD thread, some for good).
+    @Test func itNeverAnimatesOpeningOrClosing() {
+        let window = TestWindow(width: 400, height: 300)
+        defer { window.close() }
+        #expect(window.animationBehavior == .none)
+    }
+
     @Test func aKeyWindowStaysOffEveryScreenAndTakesFirstResponder() {
         let window = TestWindow(width: 400, height: 300)
         defer { window.close() }

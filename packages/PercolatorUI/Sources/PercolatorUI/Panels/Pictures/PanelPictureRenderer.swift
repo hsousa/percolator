@@ -42,6 +42,8 @@ public enum PanelPictureRenderer {
         let window = NSWindow(contentRect: NSRect(origin: origin, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.ignoresMouseEvents = true
+        // Never seen: no open/close animation (each takes a GCD thread, #1532).
+        window.animationBehavior = .none
         window.appearance = NSAppearance(named: render.appearance == .dark ? .darkAqua : .aqua)
         let content = PanelTabView(model: model, onRemove: nil)
             .environment(\.panelGeometry, .mac)

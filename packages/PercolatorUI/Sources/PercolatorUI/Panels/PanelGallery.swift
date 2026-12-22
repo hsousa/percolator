@@ -19,7 +19,7 @@ public enum PanelGallery {
     public static let coverage: [String] = [
         "root.badge",
         "toolbar.segmented", "toolbar.picker", "toolbar.search", "toolbar.button", "toolbar.button.primary",
-        "toolbar.button.disabled", "toolbar.toggle", "toolbar.toggle.on",
+        "toolbar.button.disabled", "toolbar.toggle", "toolbar.toggle.on", "toolbar.spacer",
         "list.selection.single", "list.selection.multi",
         "list.section", "list.section.footer", "list.section.collapsible", "list.section.empty",
         "list.header.detail", "list.header.form",

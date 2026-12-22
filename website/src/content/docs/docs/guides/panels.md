@@ -52,7 +52,7 @@ Saving any file in a panel's folder reruns its open tabs at once, so you can edi
 **My issues** lists your GitHub issues through the GitHub CLI (`gh`). Its toolbar picks the issues **Assigned** to
 you, **Created** by you or that **Mentioned** you anywhere on GitHub, grouped by repository, or **This Repo**: the
 session's own repository's issues, when its remote is on GitHub. Filter by state (open, closed, all), by label and by
-text. **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
+text (the filter field sits at the toolbar's trailing edge). **Sort** orders the list by when issues were last **Updated** (the default) or **Created**, by **Number**, or by
 **Comments** (not in This Repo), newest or highest first; each repository's group sits where its first issue falls.
 Changing the sort never fetches again. Labels keep their GitHub colours, and the tab's badge counts the open issues
 shown.
@@ -298,8 +298,11 @@ Every component draws with the platform's own controls; a panel never sets fonts
   draw is your own message; a failed run is shown by Percolator.
 
 Toolbar controls: `segmented` and `picker` (`id`, `title`, `value`, `options`), `search` (`id`, `placeholder`,
-`value`), `toggle` (`id`, `title`, `symbol`, `value`) and `button` (an action with an `id`). The values of all but
-buttons come back in `state`. A picker in the bar shows only its chosen option; its `title` is its tooltip and VoiceOver
+`value`), `toggle` (`id`, `title`, `symbol`, `value`), `button` (an action with an `id`) and `spacer` (no fields).
+The values of all but buttons and spacers come back in `state`. Controls draw from the leading edge in order, the
+primary button last at the trailing edge; the controls after a `spacer` sit at the trailing edge too, before the
+primary button (only the first spacer counts, and on iPhone it does nothing). Older Percolator apps draw a spacer as a
+small "needs a newer Percolator" mark. A picker in the bar shows only its chosen option; its `title` is its tooltip and VoiceOver
 label, and names its submenu when it moves into the `…` menu, so give options titles that read on their own ("All
 labels", not "All"). With a multi-selection list, toolbar buttons act on the selected rows.
 

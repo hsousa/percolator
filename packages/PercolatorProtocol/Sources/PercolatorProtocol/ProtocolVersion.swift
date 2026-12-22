@@ -327,7 +327,8 @@ public enum ProtocolVersion {
 ///      `panels.props.<panel>.<prop>` and `panels.project.<id>.props.<panel>.<prop>`; `HostSettingValue.json`
 /// 219: `BrowserMediaAttachParams.stills` (optional); lane frame flag 0x10 + u32 content id, lane tags 7 `still` (a lossless
 ///      picture of a settled page in chunks) and 8 `stillAck`, sent only on a stream attached with `stills` (#1521)
-    public static let current = 219
+/// 220: panel toolbar item kind `spacer` (no fields; an older client draws its unknown placeholder) (#1494)
+    public static let current = 220
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

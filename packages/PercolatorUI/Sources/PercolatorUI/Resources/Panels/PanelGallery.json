@@ -102,6 +102,24 @@
       }
     },
     {
+      "id": "toolbar-spacer",
+      "title": "Toolbar with a spacer",
+      "covers": [ "toolbar.spacer" ],
+      "tree": {
+        "panelAPI": 1,
+        "toolbar": [
+          { "kind": "segmented", "id": "scope", "value": "mine",
+            "options": [ { "value": "mine", "title": "Mine" }, { "value": "all", "title": "All" } ] },
+          { "kind": "picker", "id": "state", "title": "State", "value": "open",
+            "options": [ { "value": "open", "title": "Open" }, { "value": "closed", "title": "Closed" } ] },
+          { "kind": "spacer" },
+          { "kind": "search", "id": "query", "placeholder": "Filter", "value": "" },
+          { "kind": "button", "title": "New Issue", "symbol": "plus", "style": "primary", "action": { "verb": "callback", "id": "new" } }
+        ],
+        "body": { "kind": "list", "sections": [ { "id": "issues", "rows": [ { "id": "i-1", "title": "An issue" } ] } ] }
+      }
+    },
+    {
       "id": "checklist-threads",
       "title": "Checklist and threads",
       "covers": [

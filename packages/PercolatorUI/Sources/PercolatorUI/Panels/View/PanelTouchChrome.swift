@@ -65,7 +65,7 @@ struct PanelPaneBarChrome: ViewModifier {
         switch item {
         case .segmented(let choice), .picker(let choice): choice.id
         case .toggle(let toggle): toggle.id
-        case .search, .button, .unknown: nil
+        case .search, .button, .spacer, .unknown: nil
         }
     }
 }
@@ -178,7 +178,7 @@ struct PanelToolbarMenuEntry: View {
                 if selectedRows != nil, runner.selecting { runner.endSelecting() }
             }
             .disabled(action.disabled == true || runner.model.isBusy(id))
-        case .unknown:
+        case .spacer, .unknown:
             EmptyView()
         }
     }

@@ -735,6 +735,10 @@ extension WireSurfaceTests {
             "context", "conversationID", "deliversMidTurn", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
             "provider", "runningTasks", "settings", "turn", "turnStartedAt",
         ],
+        220: [
+            "context", "conversationID", "deliversMidTurn", "effective", "id", "lastExit", "limit", "modelProblem", "pendingRequest", "previousConversationIDs",
+            "provider", "runningTasks", "settings", "turn", "turnStartedAt",
+        ],
     ]
 
     @Test func currentVersionMatchesItsPinnedAgentFields() throws {

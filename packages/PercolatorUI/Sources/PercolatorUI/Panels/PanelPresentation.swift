@@ -134,19 +134,33 @@ public enum PanelText {
 }
 
 /// Which toolbar items fold into the trailing "…" menu when the bar is narrow (spec "Toolbar"): from the end, the primary
-/// button and search last.
+/// button and search last. The first spacer (#1494) sends the controls after it to the trailing edge; spacers never fold.
 public enum PanelToolbarFold {
-    /// The order items fold in: indices of `items`, first folded first.
+    /// The order items fold in: indices of `items` (spacers left out), first folded first.
     public static func foldOrder(_ items: [PanelToolbarItem]) -> [Int] {
-        let late = items.indices.filter { isLate(items[$0]) }
-        let early = items.indices.filter { !isLate(items[$0]) }
+        let foldable = items.indices.filter { items[$0] != .spacer }
+        let late = foldable.filter { isLate(items[$0]) }
+        let early = foldable.filter { !isLate(items[$0]) }
         return early.reversed() + late.reversed()
     }
 
-    /// The items kept in the bar when `folded` of them fold, and those in the menu (both in toolbar order).
+    /// Where each item draws when `folded` of them fold: before the first spacer, after it, in the menu, or as the
+    /// primary button (last, wherever it stands).
+    public static func layout(_ items: [PanelToolbarItem], folding folded: Int) -> PanelToolbarLayout {
+        let split = split(items, folding: folded)
+        let spacer = items.firstIndex(of: .spacer) ?? items.endIndex
+        let bar = split.shown.filter { !isPrimary(items[$0]) }
+        return PanelToolbarLayout(
+            leading: bar.filter { $0 < spacer }, trailing: bar.filter { $0 > spacer }, menu: split.menu,
+            primary: split.shown.filter { isPrimary(items[$0]) })
+    }
+
+    /// The items kept in the bar when `folded` of them fold, and those in the menu (both in toolbar order, no spacers).
     public static func split(_ items: [PanelToolbarItem], folding folded: Int) -> (shown: [Int], menu: [Int]) {
-        let gone = Set(foldOrder(items).prefix(max(0, folded)))
-        return (items.indices.filter { !gone.contains($0) }, items.indices.filter { gone.contains($0) })
+        let order = foldOrder(items)
+        let gone = Set(order.prefix(max(0, folded)))
+        let foldable = order.sorted()
+        return (foldable.filter { !gone.contains($0) }, foldable.filter { gone.contains($0) })
     }
 
     /// The trailing primary button: drawn last in the bar whatever its position.
@@ -157,11 +171,12 @@ public enum PanelToolbarFold {
 
     /// A compact (iPhone) toolbar's parts (spec "Toolbar", iPhone).
     /// Segmented (and unknown placeholders) stay in the panel; the first search and the first primary button go to the
-    /// navigation bar; the rest, a second search or primary included, to its ⋯ menu.
+    /// navigation bar; the rest, a second search or primary included, to its ⋯ menu; spacers nowhere.
     public static func compact(_ items: [PanelToolbarItem]) -> PanelCompactToolbar {
         var result = PanelCompactToolbar(inline: [], search: nil, primary: nil, menu: [])
         for (index, item) in items.enumerated() {
             switch item {
+            case .spacer: continue
             case .segmented, .unknown: result.inline.append(index)
             case .search where result.search == nil: result.search = index
             case .button where result.primary == nil && isPrimary(item): result.primary = index
@@ -174,6 +189,25 @@ public enum PanelToolbarFold {
     private static func isLate(_ item: PanelToolbarItem) -> Bool {
         if case .search = item { return true }
         return isPrimary(item)
+    }
+}
+
+/// A regular-width toolbar's parts (#1494): indices into the tree's toolbar items by where each draws, in toolbar order.
+public struct PanelToolbarLayout: Equatable, Sendable {
+    /// From the leading edge: the items before the first spacer.
+    public var leading: [Int]
+    /// At the trailing edge, before the "…" menu: the items after the first spacer.
+    public var trailing: [Int]
+    /// The "…" menu.
+    public var menu: [Int]
+    /// The primary buttons, last.
+    public var primary: [Int]
+
+    public init(leading: [Int], trailing: [Int], menu: [Int], primary: [Int]) {
+        self.leading = leading
+        self.trailing = trailing
+        self.menu = menu
+        self.primary = primary
     }
 }
 

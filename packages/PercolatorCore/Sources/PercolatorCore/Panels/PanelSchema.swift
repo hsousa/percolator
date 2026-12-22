@@ -171,7 +171,7 @@ enum PanelSchema {
                 required: ["title"]),
             "action": action(kind: nil),
             "option": option,
-            "toolbarItem": oneOf(["segmented", "picker", "search", "toggle", "button"].map { ref("toolbar.\($0)") }),
+            "toolbarItem": oneOf(["segmented", "picker", "search", "toggle", "button", "spacer"].map { ref("toolbar.\($0)") }),
             "toolbar.segmented": choice(kind: "segmented"),
             "toolbar.picker": choice(kind: "picker"),
             "toolbar.search": object(
@@ -182,6 +182,9 @@ enum PanelSchema {
                 ["id": string(), "title": string(), "symbol": string(), "value": boolean()], required: ["id", "title"],
                 kind: "toggle"),
             "toolbar.button": action(kind: "button"),
+            "toolbar.spacer": object(
+                "Pushes the controls after it to the trailing edge, before the primary button; only the first counts.", [:],
+                kind: "spacer"),
             "node": oneOf(nodeKinds.map { ref($0) }),
             "headerNode": oneOf(["detail", "form"].map { ref($0) }),
             "rowDetail": oneOf(["detail", "form", "empty", "loading", "error"].map { ref($0) }),

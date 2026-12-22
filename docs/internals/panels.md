@@ -351,6 +351,9 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Toolbar
 
 - Anatomy: a bar at the top of the panel; leading controls in order, `primary` button last at the trailing edge.
+  `spacer` (220, #1494, no fields): the controls after the first one sit at the trailing edge, before the `…` menu,
+  primary button and run slot (`PanelToolbarFold.layout`); later spacers are ignored, none folds or shows in `…`,
+  iPhone ignores them. Older clients draw the unknown mark (no per-peer stripping: harmless).
   Kinds: segmented, picker (menu-style, only its value drawn; its title is the accessibility label and `.help`,
   and names its submenu in a `…` menu; untitled = inline there), search (field), button (symbol + title; icon-only on
   Mac when the bar is narrow, title in `.help`), toggle (button-style, filled when on).

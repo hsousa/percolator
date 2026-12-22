@@ -7,13 +7,15 @@ import Foundation
 // MARK: - Toolbar
 
 /// A control in the panel's toolbar. Values of segmented, picker, search and toggle controls are the tab's state
-/// (`PanelTab.state`, keyed by control id); a kind this build doesn't know is `.unknown`.
+/// (`PanelTab.state`, keyed by control id); a kind this build doesn't know is `.unknown`. `spacer` (220, #1494, no
+/// fields) pushes the controls after it to the trailing edge.
 public enum PanelToolbarItem: Hashable, Sendable {
     case segmented(PanelChoice)
     case picker(PanelChoice)
     case search(PanelSearch)
     case toggle(PanelToggle)
     case button(PanelAction)
+    case spacer
     case unknown(kind: String, raw: JSONValue)
 
     public var kind: String {
@@ -23,6 +25,7 @@ public enum PanelToolbarItem: Hashable, Sendable {
         case .search: "search"
         case .toggle: "toggle"
         case .button: "button"
+        case .spacer: "spacer"
         case .unknown(let kind, _): kind
         }
     }
@@ -37,6 +40,7 @@ extension PanelToolbarItem: Codable {
         case "search": (try? PanelSearch(from: decoder)).map(PanelToolbarItem.search)
         case "toggle": (try? PanelToggle(from: decoder)).map(PanelToolbarItem.toggle)
         case "button": (try? PanelAction(from: decoder)).map(PanelToolbarItem.button)
+        case "spacer": .spacer
         default: nil
         }
         self = item ?? .unknown(kind: kind, raw: raw)
@@ -48,6 +52,7 @@ extension PanelToolbarItem: Codable {
         case .search(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .toggle(let value): try PanelKinded.write(value, kind: kind, to: encoder)
         case .button(let value): try PanelKinded.write(value, kind: kind, to: encoder)
+        case .spacer: try JSONValue.object(["kind": .string(kind)]).encode(to: encoder)
         case .unknown(_, let raw): try raw.encode(to: encoder)
         }
     }

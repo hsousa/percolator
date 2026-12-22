@@ -1,0 +1,1 @@
+INTERNAL: Panel toolbars: a spacer item pushes the controls after it to the trailing edge; My issues' filter sits there. (#1494)

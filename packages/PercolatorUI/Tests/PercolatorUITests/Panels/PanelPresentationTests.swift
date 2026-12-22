@@ -75,6 +75,33 @@ import PercolatorProtocol
         #expect(PanelToolbarFold.isPrimary(items[2]) && !PanelToolbarFold.isPrimary(items[4]))
     }
 
+    /// A spacer (#1494) sends what follows it to the trailing edge; only the first counts; it never folds.
+    @Test func aSpacerSplitsTheBarAndNeverFolds() throws {
+        let items = try Self.decode([PanelToolbarItem].self, #"""
+        [{"kind":"segmented","id":"s","options":[{"value":"a","title":"A"}]},
+         {"kind":"spacer"},
+         {"kind":"picker","id":"p","options":[{"value":"a","title":"A"}]},
+         {"kind":"spacer"},
+         {"kind":"search","id":"q"},
+         {"kind":"button","title":"New","style":"primary","action":{"verb":"refresh"}}]
+        """#)
+        #expect(PanelToolbarFold.foldOrder(items) == [2, 0, 5, 4])
+        let wide = PanelToolbarFold.layout(items, folding: 0)
+        #expect(wide == PanelToolbarLayout(leading: [0], trailing: [2, 4], menu: [], primary: [5]))
+        let narrow = PanelToolbarFold.layout(items, folding: 2)
+        #expect(narrow == PanelToolbarLayout(leading: [], trailing: [4], menu: [0, 2], primary: [5]))
+        let folded = PanelToolbarFold.layout(items, folding: 99)
+        #expect(folded == PanelToolbarLayout(leading: [], trailing: [], menu: [0, 2, 4, 5], primary: []))
+        // A primary button before the spacer still draws last; no spacer = everything leading.
+        let plain = try Self.decode([PanelToolbarItem].self, #"""
+        [{"kind":"button","title":"New","style":"primary","action":{"verb":"refresh"}},{"kind":"search","id":"q"}]
+        """#)
+        #expect(PanelToolbarFold.layout(plain, folding: 0) == PanelToolbarLayout(leading: [1], trailing: [], menu: [], primary: [0]))
+        #expect(PanelToolbarFold.layout([.spacer], folding: 0) == PanelToolbarLayout(leading: [], trailing: [], menu: [], primary: []))
+        // iPhone ignores it.
+        #expect(PanelToolbarFold.compact(items) == PanelCompactToolbar(inline: [0], search: 4, primary: 5, menu: [2]))
+    }
+
     @Test func idsComeFromNodeIdsAndToolbarButtonsWithoutOneByPosition() throws {
         let buttons = try Self.decode([PanelAction].self, #"[{"id":"new","title":"N","action":{"verb":"refresh"}},{"title":"R","action":{"verb":"refresh"}}]"#)
         #expect(PanelIDs.toolbarItem(buttons[0], at: 0) == "panel-toolbar-new")
@@ -188,7 +215,7 @@ import PercolatorProtocol
             view.tree = tree
             #expect(PanelBodyState.of(phase: .live, view: view) == .tree(tree, banner: nil), "\(page.id)")
             if let items = tree.toolbar {
-                #expect(PanelToolbarFold.foldOrder(items).sorted() == Array(items.indices), "\(page.id)")
+                #expect(PanelToolbarFold.foldOrder(items).sorted() == items.indices.filter { items[$0] != .spacer }, "\(page.id)")
             }
             guard case .list(let list) = tree.body else { continue }
             for row in list.sections.flatMap(\.rows) {

@@ -150,6 +150,16 @@ import PercolatorProtocol
         #expect(!Self.tree.errors(.object(["panelAPI": .number(Double(PanelTree.currentAPI + 1)), "body": .object(["kind": .string("loading")])])).isEmpty)
     }
 
+    /// A spacer (#1494) is its kind alone: any field on it is a mistake.
+    @Test func aSpacerTakesNoFields() {
+        func tree(_ spacer: JSONValue) -> JSONValue {
+            .object(["panelAPI": .number(1), "toolbar": .array([spacer]), "body": .object(["kind": .string("loading")])])
+        }
+        let spacer = JSONValue.object(["kind": .string("spacer")])
+        #expect(Self.tree.errors(tree(spacer)).isEmpty, "\(Self.tree.errors(tree(spacer)))")
+        #expect(!Self.tree.errors(tree(spacer.adding("width", .number(8)))).isEmpty)
+    }
+
     // MARK: - Verbs against PanelCommand
 
     /// Each verb's fewest fields parse; each further field changes what runs (no field the daemon ignores); chaining as
@@ -317,7 +327,7 @@ import PercolatorProtocol
             "cancel": codec(PanelCancel.self), "input": codec(PanelFormField.self), "tile": codec(PanelTile.self),
             "column": codec(PanelColumn.self), "sheetForm": codec(PanelForm.self),
         ]
-        for kind in ["segmented", "picker", "search", "toggle", "button"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
+        for kind in ["segmented", "picker", "search", "toggle", "button", "spacer"] { codecs["toolbar.\(kind)"] = codec(PanelToolbarItem.self) }
         for kind in PanelSchema.nodeKinds { codecs[kind] = codec(PanelNode.self) }
         for kind in ["text", "date", "count", "symbol", "progress"] { codecs["accessory.\(kind)"] = codec(PanelAccessory.self, labels: false) }
         for verb in PanelCommand.Verb.allCases { codecs["verb.\(verb.rawValue)"] = codec(PanelVerb.self, labels: false) }

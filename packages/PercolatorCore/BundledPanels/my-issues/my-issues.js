@@ -279,6 +279,7 @@ function toolbar(query, labels) {
       options: [{ value: "", title: "All Labels" }, ...names.map((n) => ({ value: n, title: n }))] },
     { kind: "picker", id: "sort", title: "Sort", value: query.sort,
       options: sortsFor(query.scope).map((s) => ({ value: s.value, title: s.title })) },
+    { kind: "spacer" },
     { kind: "search", id: "query", placeholder: "Filter", ...(query.text ? { value: query.text } : {}) },
   ];
 }

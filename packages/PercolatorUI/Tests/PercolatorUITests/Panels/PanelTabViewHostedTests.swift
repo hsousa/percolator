@@ -180,6 +180,47 @@ import Testing
         #expect(Set(widths).count == 1, "the title takes room: \(widths)")
     }
 
+    /// A spacer (#1494) moves what follows it to the trailing edge and takes no room of its own; a toolbar with one draws
+    /// wide and narrow.
+    @Test func aSpacerPushesWhatFollowsToTheTrailingEdge() async throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let runner = PanelActionRunner(model: model)
+        let toggle = #"{"kind":"toggle","id":"t","title":"Mine","symbol":"person","value":true}"#
+        func bar(_ json: String) throws -> NSHostingView<some View> {
+            let items = try PanelPresentationTests.decode([PanelToolbarItem].self, json)
+            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil, running: false)
+                .environment(\.panelGeometry, .mac))
+        }
+        #expect(try bar("[\(toggle)]").fittingSize == bar(#"[{"kind":"spacer"},\#(toggle),{"kind":"spacer"}]"#).fittingSize)
+        let plain = try await inkStart(bar("[\(toggle)]"), width: 600)
+        let pushed = try await inkStart(bar(#"[{"kind":"spacer"},\#(toggle)]"#), width: 600)
+        #expect(plain < 100 && pushed > 400, "ink starts at \(plain) and \(pushed)")
+        let tree = try PanelPresentationTests.decode(PanelTree.self, #"""
+        {"panelAPI":1,"toolbar":[{"kind":"segmented","id":"s","options":[{"value":"a","title":"A"},{"value":"b","title":"B"}]},
+          {"kind":"spacer"},\#(toggle),{"kind":"search","id":"q"},
+          {"kind":"button","title":"New","style":"primary","action":{"verb":"callback","id":"n"}}],"body":{"kind":"loading"}}
+        """#)
+        for width in [900.0, 220.0] { await host(view { $0.tree = tree }, width: width) }
+    }
+
+    /// The leftmost x where `view`, hosted `width` wide, draws anything.
+    private func inkStart(_ view: NSView, width: CGFloat) async throws -> Int {
+        let window = TestWindow(width: width, height: 60)
+        view.frame = NSRect(x: 0, y: 0, width: width, height: 60)
+        window.contentView = view
+        window.show()
+        await runMainLoop(for: 0.1)
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        window.close()
+        for x in 0..<rep.pixelsWide {
+            for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
+                return x * Int(width) / rep.pixelsWide
+            }
+        }
+        return rep.pixelsWide
+    }
+
     /// In a `…` menu (#1493) a titled picker is one submenu; an untitled one (a submenu without a name) lists its options.
     @Test func aMenuEntryPickerIsASubmenuOnlyWithATitle() throws {
         let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))

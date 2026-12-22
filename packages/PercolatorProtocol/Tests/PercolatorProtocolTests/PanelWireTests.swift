@@ -21,6 +21,7 @@ import Testing
         { "kind": "picker", "id": "sort", "title": "Sort", "value": "updated", "options": [ { "value": "updated", "title": "Updated" } ] },
         { "kind": "search", "id": "query", "placeholder": "Filter", "value": "" },
         { "kind": "toggle", "id": "drafts", "title": "Drafts", "symbol": "pencil.circle", "value": true },
+        { "kind": "spacer" },
         { "kind": "button", "id": "new", "title": "New", "symbol": "plus", "style": "primary", "disabled": false,
           "confirm": { "title": "Sure?", "message": "Really.", "button": "Go" }, "action": { "verb": "callback", "id": "new" } },
         { "kind": "button", "id": "branch", "title": "New Branch",
@@ -105,7 +106,7 @@ import Testing
         let tree = try decode(PanelTree.self, Self.everyKind)
         #expect(try JSONValue.decoded(json(tree)) == JSONValue.decoded(Self.everyKind))
         #expect(!Self.containsUnknown(tree))
-        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "button", "button"])
+        #expect(tree.toolbar?.map(\.kind) == ["segmented", "picker", "search", "toggle", "spacer", "button", "button"])
         guard case .list(let list) = tree.body else { Issue.record("body \(tree.body.kind)"); return }
         #expect(list.selection == .multi)
         #expect(list.header?.map(\.kind) == ["detail", "form"])
@@ -142,6 +143,12 @@ import Testing
         #expect(tree.body == .unknown(kind: "list", raw: .object(["kind": .string("list"), "sections": .number(7)])))
         let kindless = try decode(PanelTree.self, #"{"panelAPI":1,"body":{"title":"T"}}"#)
         #expect(kindless.body.kind == "")
+    }
+
+    @Test func aSpacerHasNoFieldsAndEncodesAsItsKindAlone() throws {
+        let tree = try decode(PanelTree.self, #"{"panelAPI":1,"toolbar":[{"kind":"spacer","id":"x","width":4}],"body":{"kind":"loading"}}"#)
+        #expect(tree.toolbar == [.spacer])
+        #expect(try json(tree) == #"{"body":{"kind":"loading"},"panelAPI":1,"toolbar":[{"kind":"spacer"}]}"#)
     }
 
     @Test func unknownToolbarItemsFieldsAndAccessoriesAreKept() throws {

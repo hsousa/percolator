@@ -350,12 +350,15 @@ import Testing
         #expect(long["body"]?["message"]?.stringValue?.count == 300)
     }
 
-        @Test func noIssuesIsAnEmptyListWithTheToolbar() async throws {
+    @Test func noIssuesIsAnEmptyListWithTheToolbar() async throws {
         let tree = try render(PrintedTree.input(), FakeCommands([(["search", "issues"], .json("[]"))]))
         #expect(try PrintedTree.problems(tree).isEmpty)
         #expect(tree["body"]?["kind"] == .string("empty"))
         #expect(tree["badge"] == nil)
         #expect(PrintedTree.toolbar(tree, "query") != nil)
+        // The filter sits at the trailing edge (#1494).
+        let kinds = tree["toolbar"]?.arrayValue?.compactMap { $0["kind"]?.stringValue }
+        #expect(kinds == ["segmented", "picker", "picker", "picker", "spacer", "search"])
     }
 
     @Test func badStdinStillPrintsTheDefaultView() async throws {

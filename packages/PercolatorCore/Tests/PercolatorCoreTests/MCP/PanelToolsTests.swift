@@ -297,11 +297,12 @@ import PercolatorProtocol
         ])
         let misc = try Self.tree(#"""
             {"panelAPI":1,"toolbar":[{"kind":"search","id":"q","value":"bug"},{"kind":"toggle","id":"t","title":"Mine","value":true},
-              {"kind":"sparkle"}],
+              {"kind":"spacer"},{"kind":"sparkle"}],
              "body":{"kind":"grid","tiles":[{"id":"g","title":"G"}]}}
             """#)
         #expect(PanelOutline.lines(misc) == [
-            "panelAPI 1", "toolbar", "  search \"q\" = \"bug\"", "  toggle \"t\" \"Mine\" = true", "  unknown toolbar item \"sparkle\"",
+            "panelAPI 1", "toolbar", "  search \"q\" = \"bug\"", "  toggle \"t\" \"Mine\" = true",
+            "  spacer (what follows sits at the trailing edge)", "  unknown toolbar item \"sparkle\"",
             "grid (1 tile)", "  tile \"g\" \"G\"",
         ])
         let failing = try Self.tree(#"{"panelAPI":1,"body":{"kind":"error","title":"Down","message":"try later","retry":true}}"#)

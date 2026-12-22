@@ -1058,6 +1058,19 @@
       ],
       "type" : "object"
     },
+    "toolbar.spacer" : {
+      "additionalProperties" : false,
+      "description" : "Pushes the controls after it to the trailing edge, before the primary button; only the first counts.",
+      "properties" : {
+        "kind" : {
+          "const" : "spacer"
+        }
+      },
+      "required" : [
+        "kind"
+      ],
+      "type" : "object"
+    },
     "toolbar.toggle" : {
       "additionalProperties" : false,
       "description" : "An on/off button; its value is the tab's state.",
@@ -1101,6 +1114,9 @@
         },
         {
           "$ref" : "#/$defs/toolbar.button"
+        },
+        {
+          "$ref" : "#/$defs/toolbar.spacer"
         }
       ]
     },

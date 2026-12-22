@@ -2,7 +2,8 @@ import PercolatorClient
 import PercolatorProtocol
 import SwiftUI
 
-/// A panel's toolbar (spec "Toolbar"): leading controls in order, the primary button trailing; controls that don't fit
+/// A panel's toolbar (spec "Toolbar"): leading controls in order, those after a spacer (#1494) and the primary button
+/// trailing; controls that don't fit
 /// fold into a trailing "…" menu from the end (search and primary last). Values reach the daemon through the model
 /// (search debounced). Buttons act on a multi selection ("Label 3").
 struct PanelToolbarView: View {
@@ -37,15 +38,14 @@ struct PanelToolbarView: View {
     }
 
     private func bar(folding folded: Int, iconOnly: Bool) -> some View {
-        let split = PanelToolbarFold.split(items, folding: folded)
-        let leading = split.shown.filter { !PanelToolbarFold.isPrimary(items[$0]) }
-        let primary = split.shown.filter { PanelToolbarFold.isPrimary(items[$0]) }
+        let layout = PanelToolbarFold.layout(items, folding: folded)
         return HStack(spacing: geometry.toolbarSpacing) {
-            ForEach(leading, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
+            ForEach(layout.leading, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
             Spacer(minLength: 0)
-            if !split.menu.isEmpty {
+            ForEach(layout.trailing, id: \.self) { index in control(at: index, iconOnly: iconOnly) }
+            if !layout.menu.isEmpty {
                 Menu {
-                    ForEach(split.menu, id: \.self) { index in menuEntry(at: index) }
+                    ForEach(layout.menu, id: \.self) { index in menuEntry(at: index) }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
@@ -55,7 +55,7 @@ struct PanelToolbarView: View {
                 .accessibilityLabel(String(localized: "More", bundle: #bundle))
                 .accessibilityIdentifier("panel-toolbar-more")
             }
-            ForEach(primary, id: \.self) { index in control(at: index, iconOnly: false) }
+            ForEach(layout.primary, id: \.self) { index in control(at: index, iconOnly: false) }
             PanelRunSlot(running: running)
         }
     }
@@ -103,6 +103,8 @@ struct PanelToolbarView: View {
                 title: PanelText.toolbarTitle(action.title, selected: selectedRows?.count ?? 0, multi: multi),
                 iconOnly: iconOnly, runner: runner)
             .fixedSize()
+        case .spacer:
+            EmptyView()
         case .unknown:
             PanelUnknownMark()
         }

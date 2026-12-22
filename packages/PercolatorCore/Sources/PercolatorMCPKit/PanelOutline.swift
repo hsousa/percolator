@@ -117,6 +117,8 @@ enum PanelOutline {
             out.add(depth, "toggle \(quoted(toggle.id)) \(quoted(toggle.title)) = \(toggle.value)")
         case .button(let button):
             action(button, depth: depth, into: &out)
+        case .spacer:
+            out.add(depth, "spacer (what follows sits at the trailing edge)")
         case .unknown(let kind, _):
             out.add(depth, "unknown toolbar item \(quoted(kind))")
         }

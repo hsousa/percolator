@@ -162,6 +162,9 @@ import Synchronization
         let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
             #"{"panelAPI":1,"toolbar":[{"kind":"button",\#(Self.sheetButton.dropFirst())],"body":{"kind":"loading"}}"#.utf8))
         #expect(PanelTreeCheck.firstUnknown(in: tree) == #"form field "slider""#)
+        let spaced = try PercolatorJSON.decoder().decode(PanelTree.self, from: Data(
+            #"{"panelAPI":1,"toolbar":[{"kind":"search","id":"q"},{"kind":"spacer"}],"body":{"kind":"loading"}}"#.utf8))
+        #expect(PanelTreeCheck.firstUnknown(in: spaced) == nil, "a spacer (#1494) is a known toolbar item")
     }
 
     @Test func anUnknownKindAnywhereInTheTreeIsNamed() throws {

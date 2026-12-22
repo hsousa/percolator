@@ -77,8 +77,8 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertEqual(header.label, "demo", "the header took the row's state")
     }
 
-    /// The sidebar footer: the host row, the providers card and the build queue card (only once the daemon reports
-    /// pools, i.e. a job is queued).
+    /// The sidebar footer: the host row, the providers card and the build queue card (shown once the daemon reports
+    /// pools: idle before a job is queued, if at all, then counting it).
     func testTheFooterShowsHostProvidersAndQueue() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main", "feature"])
         launchApp()
@@ -90,12 +90,17 @@ final class SidebarUITests: PercolatorUITestCase {
         XCTAssertTrue(element("footer-providers").waitForExistence(timeout: 20))
         let accounts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'footer-account-'"))
         XCTAssertTrue(accounts.firstMatch.waitForExistence(timeout: 10), "no account row in the providers card")
-        XCTAssertFalse(element("footer-queue").exists, "the queue card shows without a queue")
+        // No job queued: no card, or (a daemon that reports pools from the start, as in the VM lane: #1510) an idle one.
+        let queue = element("footer-queue")
+        if queue.exists {
+            XCTAssertTrue(queue.label.contains("Idle"), "the queue card shows a queue before one: \"\(queue.label)\"")
+        }
 
         guard case let .worktree(path, _, _, _) = seed.sessions[1].workspace else { return XCTFail("not a worktree") }
         _ = try daemon.enqueueSlot(worktree: path, label: "build", admitted: true)
-        let queue = element("footer-queue")
         XCTAssertTrue(queue.waitForExistence(timeout: 20))
+        let running = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS '1 running'"), object: queue)
+        XCTAssertEqual(XCTWaiter().wait(for: [running], timeout: 20), .completed, "the queue card is \"\(queue.label)\"")
         XCTAssertEqual(queue.value as? String, "Collapsed")
         queue.click()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Expanded'"), object: queue)

@@ -1,0 +1,1 @@
+INTERNAL: The sidebar footer UI test accepts an idle Build queue card before a job is queued, as the VM lane shows from the start. (#1510)

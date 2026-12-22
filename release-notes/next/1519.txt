@@ -1,0 +1,1 @@
+INTERNAL: Panel UI tests check what a click runs (the fixture program logs its events) instead of waiting for a refusal. (#1519)

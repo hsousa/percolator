@@ -3,8 +3,8 @@ import XCTest
 /// iOS panel tabs (#1422, the Mac's `PanelTabUITests`): the tab is in the title menu with its title and badge; on an
 /// iPhone the toolbar splits (segmented in the panel, search in the navigation bar, the primary button and the rest in
 /// the pane's bar), a tap on a row with a detail pushes it (Back returns), a tap on one without runs its first action
-/// (refused until the verbs land, #1424: the notice says so), long-press shows the row's actions, and the list
-/// header's inline form takes typing.
+/// (the program's callback runs: `FixtureDaemon.panelRun` logs each event), long-press shows the row's actions, a
+/// refused act shows a notice, and the list header's inline form takes typing.
 final class PanelTabUITests: PercolatorCompanionUITestCase {
     private static let tree = #"""
         {"panelAPI":1,"badge":{"text":"3","role":"attention"},
@@ -21,7 +21,9 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
               "actions":[{"title":"Open Link","symbol":"arrow.up.right.square","action":{"verb":"open.url","url":"https://example.invalid"}}],
               "detail":{"kind":"detail","title":"Fix the crash","fields":[{"label":"Author","value":"sam"}],"text":"Steps to reproduce"}},
              {"id":"r2","title":"Add a setting",
-              "actions":[{"title":"Archive","symbol":"archivebox","action":{"verb":"callback","id":"archive"}}]}]}]}}
+              "actions":[{"title":"Archive","symbol":"archivebox","action":{"verb":"callback","id":"archive"}}]},
+             {"id":"r3","title":"Broken link",
+              "actions":[{"title":"Open","action":{"verb":"open.url","url":"ftp://example.invalid"}}]}]}]}}
         """#
 
     /// A multi-selection list whose toolbar button acts on the selection.
@@ -39,7 +41,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
 
     /// Paired, the home session shown, its panel tab picked from the title menu (opened by the fixture, so this
     /// client keeps its own tab until one is picked).
-    private func openPanel(tree: String? = nil, firstRow: String = "panel-row-r1") async throws -> XCUIApplication {
+    private func openPanel(tree: String? = nil, firstRow: String = "panel-row-r1") async throws -> (XCUIApplication, Fixture) {
         let panel = FixtureSpec.Panel(name: "prs", title: "Pull requests", tree: tree ?? Self.tree)
         let fixture = try await startFixture(FixtureSpec(project: "demo", sessions: ["main"], panel: panel))
         let app = launchApp(pairedWith: fixture)
@@ -53,11 +55,35 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(item.label.contains("3"), "the title menu's row lacks the panel's badge: \(item.label)")
         item.tap()
         XCTAssertTrue(element(app, firstRow).waitForExistence(timeout: 20), app.debugDescription)
-        return app
+        return (app, fixture)
+    }
+
+    /// The callback events the panel's program got so far (`FixtureDaemon.panelRun` logs every run's stdin).
+    private func callbacks(_ fixture: Fixture) async -> [[String: Any]] {
+        guard let text = try? await harness.readFile(fixture, project: "demo", path: ".git/panel-events") else { return [] }
+        return text.split(separator: "\n").compactMap { line in
+            guard let input = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let event = input["event"] as? [String: Any], event["kind"] as? String == "callback" else { return nil }
+            return event
+        }
+    }
+
+    /// Waits for the program's `count`th callback (1-based) and returns it.
+    private func callback(_ count: Int, of fixture: Fixture, _ what: String) async throws -> [String: Any] {
+        var events = await callbacks(fixture)
+        for _ in 0 ..< 40 where events.count < count {
+            try await Task.sleep(for: .milliseconds(250))
+            events = await callbacks(fixture)
+        }
+        guard events.count >= count else {
+            XCTFail("\(what): the program got \(events.count) callbacks, not \(count)")
+            return [:]
+        }
+        return events[count - 1]
     }
 
     func testAnIPhonePanelSplitsItsToolbarPushesADetailAndRunsActions() async throws {
-        let app = try await openPanel()
+        let (app, fixture) = try await openPanel()
 
         // The toolbar: segmented in the panel, search in the navigation bar, New and ⋯ in the pane's bar.
         XCTAssertTrue(element(app, "panel-toolbar-state").exists, "the segmented control left the panel")
@@ -81,14 +107,21 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         let archive = app.buttons["Archive"].firstMatch
         XCTAssertTrue(archive.waitForExistence(timeout: 5), "the long-press menu lacks the row's action")
         archive.tap()
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused action said nothing")
+        let archived = try await callback(1, of: fixture, "the menu's Archive")
+        XCTAssertEqual(archived["id"] as? String, "archive")
 
-        // A tap on a row without a detail runs its first action (the notice again, after a dismiss).
+        // A tap on a row without a detail runs its first action.
+        element(app, "panel-row-r2").tap()
+        let tapped = try await callback(2, of: fixture, "a tap on the row")
+        XCTAssertEqual(tapped["id"] as? String, "archive")
+        XCTAssertFalse(element(app, "panel-detail-back").exists, "a row without a detail pushed")
+        XCTAssertFalse(element(app, "panel-notice").exists, "a callback that ran showed a notice")
+
+        // An act the daemon refuses (not an http(s) link) says why; Dismiss hides it.
+        element(app, "panel-row-r3").tap()
+        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused action said nothing")
         element(app, "panel-notice").buttons["Dismiss"].tap()
         XCTAssertTrue(element(app, "panel-notice").waitForNonExistence(timeout: 5))
-        element(app, "panel-row-r2").tap()
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "a tap didn't run the row's action")
-        XCTAssertFalse(element(app, "panel-detail-back").exists, "a row without a detail pushed")
 
         // The header's inline form takes typing.
         let field = element(app, "panel-field-title")
@@ -109,7 +142,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
     /// A toolbar picker (#1493): on an iPhone ⋯ names it by its title; at regular width (iPad) it sits in the panel's bar
     /// with only its value drawn, and VoiceOver still reads its title and value.
     func testAToolbarPickerIsNamedInTheMenuAndKeepsItsLabelInTheBar() async throws {
-        let app = try await openPanel(tree: Self.pickerTree)
+        let (app, _) = try await openPanel(tree: Self.pickerTree)
         element(app, "panel-more").tap()
         let submenu = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Label")).firstMatch
         XCTAssertTrue(submenu.waitForExistence(timeout: 5), "⋯ doesn't name the picker: \(app.debugDescription)")
@@ -129,7 +162,7 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
     /// A multi-selection list on an iPhone: Select (⋯) enters edit mode, taps select instead of acting, the toolbar's
     /// button counts the selection ("Close 2") and acting on it ends edit mode.
     func testSelectInTheMoreMenuPicksRowsForAToolbarButton() async throws {
-        let app = try await openPanel(tree: Self.multiTree, firstRow: "panel-row-a")
+        let (app, fixture) = try await openPanel(tree: Self.multiTree, firstRow: "panel-row-a")
         element(app, "panel-more").tap()
         let select = app.collectionViews.buttons["Select"]
         XCTAssertTrue(select.waitForExistence(timeout: 5), app.debugDescription)
@@ -147,7 +180,9 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5), "the toolbar button doesn't count the selection: \(app.debugDescription)")
         close.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "acting on the selection kept edit mode")
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused act said nothing")
+        let closed = try await callback(1, of: fixture, "Close 2")
+        XCTAssertEqual(closed["id"] as? String, "close")
+        XCTAssertEqual(closed["rows"] as? [String], ["a", "b"], "the button didn't act on the selection")
     }
 
     /// A board (#1423): to do (c1, c2), doing (d1), a locked done, an empty later.
@@ -168,10 +203,9 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         """#
 
     /// An iPhone board shows one column per page under a column picker; "Move to…" and a long-press drag within the
-    /// page send the move, which the daemon refuses until callbacks run (#1424): the notice says so and the card
-    /// snaps back.
+    /// page send the move to the program, whose tree (unchanged) then decides where the card is.
     func testAnIPhoneBoardPagesByColumnAndMovesCards() async throws {
-        let app = try await openPanel(tree: Self.boardTree, firstRow: "panel-card-c1")
+        let (app, fixture) = try await openPanel(tree: Self.boardTree, firstRow: "panel-card-c1")
         XCTAssertTrue(element(app, "panel-card-c2").exists)
         XCTAssertFalse(element(app, "panel-card-d1").exists, "an iPhone board drew more than one column")
         let picker = element(app, "panel-board-picker")
@@ -199,24 +233,28 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(app.collectionViews.buttons["Doing"].exists)
         XCTAssertFalse(app.collectionViews.buttons["Done"].exists, "Move to… offered the locked column")
         later.tap()
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the refused move said nothing")
-        XCTAssertTrue(element(app, "panel-card-c1").waitForExistence(timeout: 10), "the refused move didn't snap the card back")
-        element(app, "panel-notice").buttons["Dismiss"].tap()
-        XCTAssertTrue(element(app, "panel-notice").waitForNonExistence(timeout: 5))
+        let moved = try await callback(1, of: fixture, "Move to… Later")
+        XCTAssertEqual(moved["id"] as? String, "move")
+        let move = moved["move"] as? [String: Any]
+        XCTAssertEqual(move?["card"] as? String, "c1")
+        XCTAssertEqual(move?["to"] as? String, "later")
+        XCTAssertTrue(element(app, "panel-card-c1").waitForExistence(timeout: 10), "the program's tree didn't put the card back in To do")
 
         // A long-press drag within the page sends the move too.
         element(app, "panel-card-c2").press(forDuration: 0.8, thenDragTo: element(app, "panel-card-c1"),
                                             withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "the dragged move said nothing")
+        let dragged = try await callback(2, of: fixture, "the drag")
+        XCTAssertEqual((dragged["move"] as? [String: Any])?["card"] as? String, "c2")
         XCTAssertTrue(element(app, "panel-card-c2").waitForExistence(timeout: 10))
     }
 
-    /// A tap on a grid tile runs its first action (the notice: refused until #1424); long-press shows its actions.
+    /// A tap on a grid tile runs its first action (the program's callback); long-press shows its actions.
     func testATapOnAGridTileRunsItsFirstAction() async throws {
-        let app = try await openPanel(tree: Self.gridTree, firstRow: "panel-tile-t1")
+        let (app, fixture) = try await openPanel(tree: Self.gridTree, firstRow: "panel-tile-t1")
         XCTAssertTrue(element(app, "panel-tile-t2").exists)
         element(app, "panel-tile-t1").tap()
-        XCTAssertTrue(element(app, "panel-notice").waitForExistence(timeout: 10), "a tap didn't run the tile's action")
+        let tapped = try await callback(1, of: fixture, "a tap on the tile")
+        XCTAssertEqual(tapped["id"] as? String, "archive")
 
         // Long-press shows the tile's actions.
         element(app, "panel-tile-t1").press(forDuration: 1.2)

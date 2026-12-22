@@ -4,8 +4,16 @@ import PercolatorProtocol
 
 extension FixtureDaemon {
     /// The program a fixture panel runs: a shell from the system printing its folder's `tree.json` (no executable of
-    /// its own, as the Mac's `PanelTabUITests`).
-    static let panelRun = ["/bin/sh", "-c", "cat \"$PERCOLATOR_PANEL_DIR/tree.json\""]
+    /// its own, as the Mac's `PanelTabUITests`). Each run first appends its stdin as one line to `panelEvents` in the
+    /// project's `.git` (outside the panel folder: a write there would rerun it; read through `POST /daemons/<id>/file`),
+    /// so a test sees what a click ran.
+    static let panelRun = [
+        "/bin/sh", "-c",
+        "cat >> \"$PERCOLATOR_PROJECT_PATH/\(panelEvents)\"; echo >> \"$PERCOLATOR_PROJECT_PATH/\(panelEvents)\"; "
+            + "cat \"$PERCOLATOR_PANEL_DIR/tree.json\"",
+    ]
+    /// Where `panelRun` logs its events, relative to the project's repo.
+    static let panelEvents = ".git/panel-events"
     /// Every verb a fixture panel's clicks may run (#1478): fixtures exercise all of them.
     static let panelCapabilities = ["agent.prompt", "composer.insert", "open.url", "session.create", "session.open", "terminal.run"]
 

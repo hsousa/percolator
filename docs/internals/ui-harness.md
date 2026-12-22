@@ -5,7 +5,7 @@ Detail for `packages/PercolatorCore/Sources/PercolatorUIHarnessKit/AGENTS.md`.
 ## Fixtures
 - `FixtureSpec` -> `POST /daemons` (`HarnessRouter` doc lists every route). Fake simulator (`FixtureSimulator`), stub or recorded `claude` (`fake-claude`, checked in, run from the source tree: Gatekeeper scans each new executable once).
 - `FixtureSpec.child` (#1270): spawned through the root agent's `session.spawn` like the demo's children (config `sessions.planApproval: allow` only then), needs `fakeClaudeTurn`.
-- `FixtureSpec.panel` (#1422): `<home>/panels/<name>` whose `run` is `/bin/sh` printing its folder's `tree.json` (no executable of its own), opened in the root session (`panel.open`) before the invitation; clients pick it from the tab list (tab selection is per client).
+- `FixtureSpec.panel` (#1422): `<home>/panels/<name>` whose `run` is `/bin/sh` appending its stdin as one line to the project's `.git/panel-events` (read back through `POST /daemons/<id>/file`: what a click ran, #1519) and printing its folder's `tree.json` (no executable of its own), opened in the root session (`panel.open`) before the invitation; clients pick it from the tab list (tab selection is per client).
 - Agents run with the person's login `HOME`; `fake-claude` finds fixture files from its working directory (the session's checkout), never `$HOME`.
 
 ## Demo world

@@ -3,18 +3,42 @@ import PercolatorProtocol
 import XCTest
 
 /// Panel tabs (#1419, ADR 0050): a host panel's list draws with its title and badge on the tab, a row shows its detail,
-/// a row action reaches the daemon (refused until the verbs land, #1424: the notice says so), a folder change redraws,
-/// a failed run keeps the tree under a banner, and a removed panel offers Remove. Grid and board (#1421): tiles select,
-/// a card dragged or moved by menu snaps back when the daemon refuses the move.
+/// a row action runs (#1424: `open.url` opens a browser tab; a verb the manifest doesn't declare is refused with a
+/// notice), a folder change redraws, a failed run keeps the tree under a banner, and a removed panel offers Remove.
+/// Grid and board (#1421): tiles select, a card dragged or moved by menu sends the move to the program, whose tree
+/// then decides where the card is.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
+    /// Each run first appends its stdin as one line to `events` in its cache (outside its folder: a write there reruns it).
     private func installPanel(tree: String) throws -> URL {
         let folder = daemon.home.appending(path: "panels/prs", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Self.manifest(run: #"["/bin/sh","-c","cat \"$PERCOLATOR_PANEL_DIR/tree.json\""]"#)
+        try Self.manifest(run: Self.loggingRun)
             .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
         try tree.write(to: folder.appending(path: "tree.json"), atomically: true, encoding: .utf8)
         return folder
+    }
+
+    private static let loggingRun =
+        #"["/bin/sh","-c","cat >> \"$PERCOLATOR_PANEL_CACHE/events\"; echo >> \"$PERCOLATOR_PANEL_CACHE/events\"; cat \"$PERCOLATOR_PANEL_DIR/tree.json\""]"#
+
+    /// The callback events the panel's program got so far.
+    private func callbacks() -> [[String: Any]] {
+        let log = daemon.home.appending(path: "panel-cache/host/prs/events")
+        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { line in
+            guard let input = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let event = input["event"] as? [String: Any], event["kind"] as? String == "callback" else { return nil }
+            return event
+        }
+    }
+
+    /// Waits for the program's `count`th callback (1-based) and returns it.
+    private func callback(_ count: Int, _ what: String) async throws -> [String: Any] {
+        try await daemon.poll(what, timeout: .seconds(10)) {
+            let events = callbacks()
+            return events.count >= count ? events[count - 1] : nil
+        }
     }
 
     private static func manifest(run: String) -> String {
@@ -33,7 +57,8 @@ final class PanelTabUITests: PercolatorUITestCase {
         {"id":"r1","title":"Fix the crash","subtitle":"#12","badges":[{"text":"bug","role":"error"}],
          "actions":[{"title":"Open","symbol":"arrow.up.right.square","action":{"verb":"open.url","url":"https://example.invalid"}}],
          "detail":{"kind":"detail","title":"Fix the crash","fields":[{"label":"Author","value":"sam"}],"text":"Steps to reproduce"}},
-        {"id":"r2","title":"Add a setting"}
+        {"id":"r2","title":"Add a setting",
+         "actions":[{"title":"Run","action":{"verb":"terminal.run","command":"true"}}]}
         """#
 
     private func openPanel(in session: SessionID) async throws -> PanelTab {
@@ -57,6 +82,7 @@ final class PanelTabUITests: PercolatorUITestCase {
 
     func testAHostPanelDrawsReactsRedrawsFailsAndGoes() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let home = seed.root.id
         let folder = try installPanel(tree: Self.tree(rows: Self.firstRows))
         launchApp()
         selectRoot(timeout: 20)
@@ -80,10 +106,26 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(detail.waitForExistence(timeout: 10), "selecting the row didn't show its detail")
         XCTAssertTrue(text("Steps to reproduce", in: detail).exists)
 
-        // Double-click runs the row's first action; it reaches the daemon, which can't run verbs yet (#1424): the
-        // notice says why.
+        // Double-click runs the row's first action: `open.url` opens a browser tab in the panel's session.
         first.doubleClick()
-        XCTAssertTrue(element("panel-notice").waitForExistence(timeout: 10), "the refused action said nothing")
+        let opened = try await daemon.poll("the action opened a browser tab", timeout: .seconds(10)) {
+            try await self.daemon.sessions().first { $0.id == home }?.browserTabs?.first
+        }
+        XCTAssertTrue(opened.url.hasPrefix("https://example.invalid"), "the tab opened \(opened.url)")
+        XCTAssertFalse(element("panel-notice").exists, "an action that ran showed a notice")
+        // The browser tab may have taken the panel's place: show the panel again.
+        tabElement.click()
+
+        // A verb the manifest doesn't declare (`terminal.run`) is refused: the notice says why; Dismiss hides it.
+        let second = element("panel-row-r2")
+        XCTAssertTrue(second.waitForExistence(timeout: 10))
+        second.click()
+        second.doubleClick()
+        let notice = element("panel-notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "the refused action said nothing")
+        XCTAssertTrue(text("terminal.run", in: notice).exists, "the notice doesn't name the undeclared verb")
+        notice.buttons["Dismiss"].click()
+        XCTAssertTrue(waitGone(notice), "Dismiss didn't hide the notice")
 
         // Editing the panel's folder reruns it.
         try Self.tree(rows: Self.firstRows + #",{"id":"r3","title":"Third"}"#)
@@ -102,7 +144,6 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(remove.waitForExistence(timeout: 15), "a removed panel offers no Remove")
         remove.click()
         XCTAssertTrue(waitGone(tabElement), "Remove didn't close the tab")
-        let home = seed.root.id
         _ = try await daemon.poll("the panel tab left the session", timeout: .seconds(10)) {
             try await daemon.sessions().first { $0.id == home }?.panelTabs?.isEmpty ?? true ? true : nil
         }
@@ -163,10 +204,13 @@ final class PanelTabUITests: PercolatorUITestCase {
         name.typeText("feature/forms")
         XCTAssertTrue(submit.isEnabled, "submit stayed disabled with every required field set")
 
-        // Submit reaches the daemon, which can't run callbacks yet (#1424): the notice says so, the value stays.
+        // Submit runs the form's callback with its values.
         submit.click()
-        XCTAssertTrue(element("panel-notice").waitForExistence(timeout: 10), "the refused submit said nothing")
-        XCTAssertEqual(name.value as? String, "feature/forms", "a refused submit lost the typed value")
+        let submitted = try await callback(1, "the submit reached the program")
+        XCTAssertEqual(submitted["id"] as? String, "create")
+        XCTAssertEqual(submitted["form"] as? String, "f")
+        XCTAssertEqual((submitted["values"] as? [String: Any])?["name"] as? String, "feature/forms")
+        XCTAssertFalse(element("panel-notice").exists, "a submit that ran showed a notice")
 
         // Clear restores the tree's values.
         element("panel-cancel").click()
@@ -197,7 +241,7 @@ final class PanelTabUITests: PercolatorUITestCase {
           {"id":"later","title":"Later","emptyText":"Nothing yet","cards":[]}]}}
         """#
 
-    func testAGridSelectsATileAndABoardCardMovesAndSnapsBackWhenRefused() async throws {
+    func testAGridSelectsATileAndABoardCardMoveRunsTheProgram() async throws {
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let folder = try installPanel(tree: Self.gridTree)
         launchApp()
@@ -228,12 +272,14 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(todo.exists && element("panel-column-doing").exists && element("panel-column-later").exists)
         XCTAssertTrue(text("Nothing yet", in: element("panel-column-later")).exists, "the empty column's text is missing")
 
-        // A drag onto another column sends the move; the daemon can't run callbacks yet (#1424): the notice says so and
-        // the card snaps back.
+        // A drag onto another column sends the move to the program; its tree (unchanged) keeps the card in To do.
         card.click(forDuration: 0.5, thenDragTo: element("panel-card-d1"), withVelocity: .slow, thenHoldForDuration: 0.6)
-        XCTAssertTrue(element("panel-notice").waitForExistence(timeout: 10), "the refused move said nothing")
+        let dragged = try await callback(1, "the drag reached the program")
+        XCTAssertEqual(dragged["id"] as? String, "move")
+        XCTAssertEqual((dragged["move"] as? [String: Any])?["card"] as? String, "c1")
+        XCTAssertEqual((dragged["move"] as? [String: Any])?["to"] as? String, "doing")
         let backHome = todo.descendants(matching: .any).matching(identifier: "panel-card-c1").firstMatch
-        XCTAssertTrue(backHome.waitForExistence(timeout: 10), "the refused move didn't snap the card back")
+        XCTAssertTrue(backHome.waitForExistence(timeout: 10), "the program's tree didn't keep the card in To do")
 
         // "Move to…" offers the droppable columns but the card's own and the locked one.
         backHome.rightClick()
@@ -245,7 +291,9 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertFalse(app.menuItems["Done"].exists, "Move to… offered the locked column")
         XCTAssertFalse(app.menuItems["To do"].exists, "Move to… offered the card's own column")
         app.menuItems["Later"].click()
+        let moved = try await callback(2, "the menu move reached the program")
+        XCTAssertEqual((moved["move"] as? [String: Any])?["to"] as? String, "later")
         XCTAssertTrue(todo.descendants(matching: .any).matching(identifier: "panel-card-c1").firstMatch.waitForExistence(timeout: 10),
-                      "the refused menu move didn't snap the card back")
+                      "the program's tree didn't keep the card in To do")
     }
 }

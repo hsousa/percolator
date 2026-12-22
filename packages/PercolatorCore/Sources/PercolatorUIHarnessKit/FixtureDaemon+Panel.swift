@@ -6,10 +6,11 @@ extension FixtureDaemon {
     /// The program a fixture panel runs: a shell from the system printing its folder's `tree.json` (no executable of
     /// its own, as the Mac's `PanelTabUITests`). Each run first appends its stdin as one line to `panelEvents` in the
     /// project's `.git` (outside the panel folder: a write there would rerun it; read through `POST /daemons/<id>/file`),
-    /// so a test sees what a click ran.
+    /// so a test sees what a click ran. A toolbar toggle `slow` that is on makes each run take 4 s (#1539).
     static let panelRun = [
         "/bin/sh", "-c",
         "cat >> \"$PERCOLATOR_PROJECT_PATH/\(panelEvents)\"; echo >> \"$PERCOLATOR_PROJECT_PATH/\(panelEvents)\"; "
+            + "if tail -n 2 \"$PERCOLATOR_PROJECT_PATH/\(panelEvents)\" | grep -q '\"slow\" *: *true'; then sleep 4; fi; "
             + "cat \"$PERCOLATOR_PANEL_DIR/tree.json\"",
     ]
     /// Where `panelRun` logs its events, relative to the project's repo.

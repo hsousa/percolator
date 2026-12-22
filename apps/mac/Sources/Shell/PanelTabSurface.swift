@@ -68,7 +68,7 @@ struct PanelTabMenu {
         let store = host.store
         refresh = store.supports(method: "panel.refresh") ? {
             Task {
-                do { try await store.refreshPanel(session: sessionID, tab: tabID) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
+                do { try await host.panelRefresher.refresh(PanelTabKey(session: sessionID, tab: tabID)) } catch { scene.errorMessage = ErrorMessage.text(for: error) }
             }
         } : nil
         revealSource = host.ref == .local ? {

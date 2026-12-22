@@ -174,7 +174,7 @@ import Testing
             let items = try PanelPresentationTests.decode([PanelToolbarItem].self, #"""
             [{"kind":"picker","id":"state",\#(title)"value":"open","options":[{"value":"open","title":"Open"}]}]
             """#)
-            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil, running: false)
+            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil)
                 .environment(\.panelGeometry, .mac)).fittingSize.width
         }
         #expect(Set(widths).count == 1, "the title takes room: \(widths)")
@@ -188,7 +188,7 @@ import Testing
         let toggle = #"{"kind":"toggle","id":"t","title":"Mine","symbol":"person","value":true}"#
         func bar(_ json: String) throws -> NSHostingView<some View> {
             let items = try PanelPresentationTests.decode([PanelToolbarItem].self, json)
-            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil, running: false)
+            return NSHostingView(rootView: PanelToolbarView(items: items, runner: runner, selectedRows: nil)
                 .environment(\.panelGeometry, .mac))
         }
         #expect(try bar("[\(toggle)]").fittingSize == bar(#"[{"kind":"spacer"},\#(toggle),{"kind":"spacer"}]"#).fittingSize)
@@ -204,7 +204,10 @@ import Testing
     }
 
     /// The leftmost x where `view`, hosted `width` wide, draws anything.
-    private func inkStart(_ view: NSView, width: CGFloat) async throws -> Int {
+    private func inkStart(_ view: NSView, width: CGFloat) async throws -> Int { try await ink(view, width: width).start }
+
+    /// The leftmost and rightmost x where `view`, hosted `width` wide, draws anything.
+    private func ink(_ view: NSView, width: CGFloat) async throws -> (start: Int, end: Int) {
         let window = TestWindow(width: width, height: 60)
         view.frame = NSRect(x: 0, y: 0, width: width, height: 60)
         window.contentView = view
@@ -213,12 +216,11 @@ import Testing
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
         window.close()
-        for x in 0..<rep.pixelsWide {
-            for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 {
-                return x * Int(width) / rep.pixelsWide
-            }
+        let drawn = (0..<rep.pixelsWide).filter { x in
+            (0..<rep.pixelsHigh).contains { y in (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 }
         }
-        return rep.pixelsWide
+        let first = try #require(drawn.first), last = try #require(drawn.last)
+        return (first * Int(width) / rep.pixelsWide, (last + 1) * Int(width) / rep.pixelsWide)
     }
 
     /// In a `…` menu (#1493) a titled picker is one submenu; an untitled one (a submenu without a name) lists its options.
@@ -310,20 +312,42 @@ import Testing
         await host(view { $0.error = failure }, width: 600)
     }
 
-    /// The person's run going (#1487): in the toolbar's trailing slot, else the corner (no toolbar, a failed first run).
-    @Test func aRunThePersonCausedDraws() async throws {
-        let withToolbar = try PanelPresentationTests.decode(PanelTree.self, #"""
-        {"panelAPI":1,"toolbar":[{"kind":"search","id":"q"},{"kind":"button","title":"New","style":"primary","action":{"verb":"callback","id":"n"}}],
-         "body":{"kind":"empty","title":"Nothing"}}
-        """#)
-        let bare = try PanelPresentationTests.decode(PanelTree.self, #"{"panelAPI":1,"body":{"kind":"empty","title":"Nothing"}}"#)
-        let failure = PanelRunError(message: "boom", at: Date(timeIntervalSince1970: 0))
-        for running in [view { $0.tree = withToolbar; $0.running = true }, view { $0.tree = bare; $0.running = true },
-                        view { $0.error = failure; $0.running = true }] {
-            for width in [900.0, 200.0] {
-                await host(running, width: width) { $0.refresh() }
-            }
+    /// An idle toolbar reserves nothing at its trailing edge (#1539): a lone primary button has no more room after it than
+    /// before it, and as little in a wide bar and a narrow one.
+    @Test func thePrimaryButtonEndsAtTheTrailingPadding() async throws {
+        let model = PanelTabModel(key: PanelTabKey(session: Self.session, tab: Self.tab), source: Source(view { _ in }))
+        let primary = #"{"kind":"button","title":"New","style":"primary","action":{"verb":"callback","id":"n"}}"#
+        func bar(_ json: String) throws -> NSHostingView<some View> {
+            let items = try PanelPresentationTests.decode([PanelToolbarItem].self, json)
+            return NSHostingView(rootView: PanelToolbarView(items: items, runner: PanelActionRunner(model: model), selectedRows: nil)
+                .environment(\.panelGeometry, .mac))
         }
+        let alone = try bar("[\(primary)]")
+        let width = alone.fittingSize.width.rounded(.up)
+        let drawn = try await ink(alone, width: width)
+        let gap = Int(width) - drawn.end
+        #expect(gap <= drawn.start + 1, "\(gap) pt after the button, \(drawn.start) before it")
+        for width in [600, 160] {
+            let end = try await ink(bar(#"[{"kind":"toggle","id":"t","title":"Mine","symbol":"person"},\#(primary)]"#), width: CGFloat(width)).end
+            #expect(abs(width - end - gap) <= 1, "\(width - end) pt free at \(width), \(gap) alone")
+        }
+    }
+
+    /// The icon and the spinner in its place (#1539) take the same room, and both draw.
+    @Test(arguments: ["rectangle.stack", "doc", "arrow.triangle.pull"]) func theSpinnerTakesTheIconsRoom(symbol: String) async throws {
+        func icon(_ loading: Bool) -> NSHostingView<some View> {
+            NSHostingView(rootView: TabLoadingIcon(isLoading: loading, color: .red) { Image(systemName: symbol) })
+        }
+        #expect(icon(true).fittingSize == icon(false).fittingSize)
+        let view = icon(true)
+        let window = TestWindow(width: 40, height: 40)
+        window.contentView = view
+        window.show()
+        await runMainLoop(for: 0.1)
+        func spins(_ view: NSView) -> Bool { view is GlyphSpinnerNSView || view.subviews.contains(where: spins) }
+        #expect(spins(view))
+        #expect(!spins(icon(false)))
+        window.close()
     }
 }
 #endif

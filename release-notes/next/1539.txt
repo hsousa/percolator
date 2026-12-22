@@ -1,0 +1,1 @@
+INTERNAL mac,ios: A panel's loading spinner moves from a reserved toolbar slot to its tab's icon; the Mac tab menu's Refresh shows it too. (#1539)

@@ -351,8 +351,8 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 ## Toolbar
 
 - Anatomy: a bar at the top of the panel; leading controls in order, `primary` button last at the trailing edge.
-  `spacer` (220, #1494, no fields): the controls after the first one sit at the trailing edge, before the `…` menu,
-  primary button and run slot (`PanelToolbarFold.layout`); later spacers are ignored, none folds or shows in `…`,
+  `spacer` (220, #1494, no fields): the controls after the first one sit at the trailing edge, before the `…` menu
+  and primary button (`PanelToolbarFold.layout`); later spacers are ignored, none folds or shows in `…`,
   iPhone ignores them. Older clients draw the unknown mark (no per-peer stripping: harmless).
   Kinds: segmented, picker (menu-style, only its value drawn; its title is the accessibility label and `.help`,
   and names its submenu in a `…` menu; untitled = inline there), search (field), button (symbol + title; icon-only on
@@ -361,11 +361,17 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   from the end, the primary button and search last.
 - States: disabled (dimmed, no hover, `isEnabled` false), pressed, on/off for toggles, busy (a button whose callback
   runs shows a small progress view in its symbol's place; the bar stays usable).
-- Run in flight (#1487): a run the person caused (toolbar change, Refresh, Retry) shows a small spinner after
-  `PanelRunIndicator.delay` in a slot reserved at the bar's trailing edge (the bar never refolds), else the content's
-  top-trailing corner (no inline toolbar, a failed first run); background runs never show it. The client's
-  `PanelTabModel.showsRunProgress` = that run is asked and the view is `running`; it ends with a finished view after a
-  running one, a new `updatedAt`/`error` (its running view coalesced away), or the request's refusal.
+- Run in flight (#1487, #1539): never in the toolbar (no slot reserved) nor over the content. The tab's icon becomes the
+  sidebar's spinner (`TabLoadingIcon`, same room and colour; still under Reduce Motion): the Mac's tab, selected or not,
+  and the iOS title menu's icon (iPhone and iPad; a split's half its own; the open menu's rows keep their icons).
+  VoiceOver adds "Updating" (Mac: the tab's value; iOS: the title's label). `PanelTabModel.isLoading` = the first load
+  (nothing to show yet) or a run the person caused (toolbar change, Refresh, Retry, the Mac tab menu's Refresh) while
+  the view is `running`; background runs over a tree or a failed first run never, nor approval, problem or unavailable.
+  The person's run ends with a finished view after a running one, a new `updatedAt`/`error` (its running view coalesced
+  away), or the request's refusal. Models report to `HostScope.panelLoading` (`PanelLoadingTabs`, one cell per tab),
+  which shows a load after 300 ms and ends it at once; only a tab's newest model counts. The tab menu's Refresh goes
+  through the shared model (`PanelTabRefresher`), held until the run ends, so a tab never opened spins too; it then goes
+  warm only where there is room. A first view that can't be fetched (link down) shows no load until one answers.
 - Keyboard: ⌘F focuses search; Esc in search clears it, then leaves it. Values reach the daemon on change (search
   debounced by the client).
 - Ids: `panel-toolbar-<id>`; buttons without id `panel-toolbar-button-<n>`.

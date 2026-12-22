@@ -355,7 +355,11 @@ struct SessionWorkspace: View {
             confirmClose: { confirmClose($0, actions) },
             closeSplit: { closeSplit(keeping: $0, presentation, actions) },
             enterFullScreen: { [state] surface in state.fullScreen = surface },
-            barMidX: pane == nil ? state.detailMidX : nil
+            barMidX: pane == nil ? state.detailMidX : nil,
+            isLoading: { [scope, id = session.id] surface in
+                guard case .panel(let tab) = surface else { return false }
+                return scope?.panelLoading[PanelTabKey(session: id, tab: tab)] ?? false
+            }
         )
     }
 

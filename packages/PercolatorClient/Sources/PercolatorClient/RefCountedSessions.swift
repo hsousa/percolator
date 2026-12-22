@@ -85,15 +85,16 @@ public final class RefCountedSessions<Key: Hashable & Sendable, Session: Followi
     /// A view holds the key's session (a warm one is held by none).
     public func isHeld(_ key: Key) -> Bool { useCount(of: key) > 0 }
 
-    /// Drops one use; the last one stops the session.
-    public func release(_ key: Key) {
+    /// Drops one use; the last one stops the session, or keeps it warm: in place of the oldest warm one when there is no
+    /// room, or (`evicting` false) only where there is.
+    public func release(_ key: Key, evicting: Bool = true) {
         guard var entry = entries[key], entry.count > 0 else { return }
         entry.count -= 1
         guard entry.count == 0 else {
             entries[key] = entry
             return
         }
-        guard warmCapacity > 0 else {
+        guard warmCapacity > 0, evicting || warm.count < warmCapacity else {
             stop(key, entry.session)
             return
         }
@@ -215,8 +216,12 @@ public typealias PanelTabModelRegistry = RefCountedSessions<PanelTabKey, PanelTa
 extension RefCountedSessions where Key == PanelTabKey, Session == PanelTabModel {
     /// One model per panel tab over `store` (#1419), holding its session's topic while it runs. A few stay warm: going back
     /// to a panel tab keeps its selection, collapsed sections and tree without a loading state.
-    public convenience init(store: DaemonStore) {
-        self.init(warmCapacity: 4) { key in PanelTabModel(key: key, source: store, topic: SessionTopic(store, session: key.session)) }
+    /// `loading`: told which tabs load (#1539).
+    public convenience init(store: DaemonStore, loading: PanelLoadingTabs? = nil) {
+        self.init(warmCapacity: 4) { key in
+            PanelTabModel(
+                key: key, source: store, topic: SessionTopic(store, session: key.session), reportLoading: loading?.reporter(for: key))
+        }
     }
 }
 

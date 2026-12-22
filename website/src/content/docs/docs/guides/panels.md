@@ -401,8 +401,8 @@ the tab when the session's git state changes (`git`), an agent finishes a turn (
 changes (`sessions`) or the session's tabs change (`tabs`); the last two come with `context`
 ([Sessions and tabs](#sessions-and-tabs)).
 
-While a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment, a small spinner shows
-at the toolbar's trailing edge, or in the tab's top corner when it has no toolbar. Reruns on their own show none.
+While a panel first loads, or a rerun you caused (a toolbar change, **Refresh** or **Retry**) takes more than a moment,
+the tab's icon becomes a spinner. On iPhone and iPad it is the icon in the title. Reruns on their own show none.
 
 You can override how often each panel refreshes in **Settings > Panels**; see
 [Settings](/percolator/docs/reference/settings/).

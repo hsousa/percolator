@@ -95,8 +95,8 @@ public final class PanelTabModel {
     public static let missingDetailMessage = String(localized: "The panel didn't draw this row's detail.")
 
     public let key: PanelTabKey
-    public private(set) var view: PanelView?
-    public private(set) var phase: Phase = .loading
+    public private(set) var view: PanelView? { didSet { syncLoading() } }
+    public private(set) var phase: Phase = .loading { didSet { syncLoading() } }
     public private(set) var selection: Set<String> = []
     /// The last failed act or state change, until dismissed or the next one.
     public internal(set) var actionError: String?
@@ -139,12 +139,16 @@ public final class PanelTabModel {
     @ObservationIgnored private let source: any PanelTabSource
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let hold: TopicHold
+    @ObservationIgnored private let reportLoading: ((Bool) -> Void)?
     @ObservationIgnored private var follow: Task<Void, Never>?
     @ObservationIgnored private var linkWatch: Task<Void, Never>?
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var started = false
-    @ObservationIgnored private var stopped = false
+    private var started = false { didSet { syncLoading() } }
+    @ObservationIgnored private var stopped = false { didSet { syncLoading() } }
+    @ObservationIgnored private var reportedLoading = false
+    /// The last ask for the first view failed (the link dropped): nothing loads until one answers.
+    private var unanswered = false { didSet { syncLoading() } }
     /// Views of this tab that arrived by event: an answer asked before the latest one is older than it.
     @ObservationIgnored private var events = 0
     /// The newest `panel.view` asked: only its answer applies.
@@ -153,15 +157,20 @@ public final class PanelTabModel {
     /// and kept the tree and its `updatedAt`).
     @ObservationIgnored private var runSeen = false
     /// The run the person asked for last, until its end (`OwnRun.ended(by:)`) or its request's refusal.
-    private var ownRun: OwnRun?
+    private var ownRun: OwnRun? { didSet { syncLoading() } }
     @ObservationIgnored private var ownRunAsks = 0
     /// Test seam: acts sent and not answered yet.
     private(set) var actsInFlight = 0
 
-    public init(key: PanelTabKey, source: any PanelTabSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock()) {
+    /// `reportLoading` is told each change of `isLoading` (`PanelLoadingTabs`), and its end when the model stops.
+    public init(
+        key: PanelTabKey, source: any PanelTabSource, topic: SessionTopic? = nil, clock: any Clock<Duration> = ContinuousClock(),
+        reportLoading: ((Bool) -> Void)? = nil
+    ) {
         self.key = key
         self.source = source
         self.clock = clock
+        self.reportLoading = reportLoading
         hold = TopicHold(topic)
     }
 
@@ -179,8 +188,24 @@ public final class PanelTabModel {
     public var tree: PanelTree? { view?.tree }
     var hasActInFlight: Bool { actsInFlight > 0 }
 
-    /// A run the person caused (a toolbar change, Refresh, Retry) is going (#1487): never a background run's.
-    public var showsRunProgress: Bool { ownRun != nil && view?.running == true }
+    /// The tab is loading (#1539): its first load (nothing to show yet), or a run the person caused (a toolbar change,
+    /// Refresh, Retry); never a background run over a tree, nor a tab that can't run (approval, problem, unavailable).
+    public var isLoading: Bool {
+        if case .unavailable = phase { return false }
+        guard let view else { return started && !unanswered }
+        guard view.approval == nil, view.problem == nil else { return false }
+        return Self.isFirstLoad(view) || (ownRun != nil && view.running)
+    }
+
+    private static func isFirstLoad(_ view: PanelView) -> Bool { view.tree == nil && view.error == nil }
+
+    /// Tells `reportLoading` when `isLoading` changed: after every change of what it reads.
+    private func syncLoading() {
+        let loading = !stopped && isLoading
+        guard loading != reportedLoading else { return }
+        reportedLoading = loading
+        reportLoading?(loading)
+    }
 
     /// Whether the daemon knows `panel.refresh` (an older one in the window doesn't): Refresh and Retry show only then.
     public var canRefresh: Bool { source.supports(method: "panel.refresh") }
@@ -299,6 +324,7 @@ public final class PanelTabModel {
     }
 
     private func retry(after failures: Int) {
+        unanswered = true
         retryTask = Task { [weak self, clock] in
             do { try await clock.sleep(for: Backoff.standard.delay(forAttempt: failures)) } catch { return }
             guard let self, !self.stopped else { return }
@@ -309,6 +335,7 @@ public final class PanelTabModel {
     private func apply(_ view: PanelView) {
         let previous = self.view?.updatedAt
         self.view = view
+        if unanswered { unanswered = false }
         if phase != .live { phase = .live }
         let runEnded = runSeen && !view.running
         runSeen = view.running
@@ -500,13 +527,40 @@ public final class PanelTabModel {
 
     public func refresh() {
         let ask = askOwnRun()
-        Task { [weak self, source, key] in
-            do {
-                try await source.refreshPanel(session: key.session, tab: key.tab)
-            } catch {
-                self?.ownRunRefused(ask)
-                self?.actionError = Self.message(error)
-            }
+        Task { [weak self] in
+            do { try await self?.sendRefresh(ask) } catch { self?.actionError = Self.message(error) }
+        }
+    }
+
+    /// Refresh from outside the tab (its menu, #1539): throws the refusal instead of showing it in the panel.
+    /// A tab with no view yet asks for it first: the run's end is told from it, and asking runs a tab that never ran (its
+    /// answer, empty, may come before that run starts): no refresh on top, which would kill and restart it.
+    func refreshThrowing() async throws {
+        if view == nil {
+            let eventsBefore = events
+            let first = try await source.panelView(session: key.session, tab: key.tab)
+            if view == nil, events == eventsBefore, !stopped { apply(first) }
+            if Self.isFirstLoad(first), first.approval == nil, first.problem == nil { return }
+        }
+        try await sendRefresh(askOwnRun())
+    }
+
+    /// Returns once no run of the person's (nor the first load) goes any more, the tab (`hadTab`: the mirror had it when the
+    /// run was asked) is gone, or the task is cancelled.
+    func ownRunEnds(hadTab: Bool) async {
+        let ended = Observations { @MainActor [weak self] in
+            guard let self else { return true }
+            return (ownRun == nil && !isLoading) || (hadTab && tab == nil)
+        }
+        for await ended in ended where ended { return }
+    }
+
+    private func sendRefresh(_ ask: Int) async throws {
+        do {
+            try await source.refreshPanel(session: key.session, tab: key.tab)
+        } catch {
+            ownRunRefused(ask)
+            throw error
         }
     }
 

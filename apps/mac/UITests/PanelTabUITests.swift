@@ -170,6 +170,58 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertEqual(picker.value as? String, "All labels")
     }
 
+    /// A run the person caused spins the tab (#1539; said in its value), selected or not, and moves nothing in the
+    /// toolbar: a toolbar change, then the tab menu's Refresh on a tab behind another. A background rerun stays silent.
+    func testATabSaysItIsUpdatingWhileThePersonsRunGoes() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        let folder = try installPanel(tree: #"""
+            {"panelAPI":1,"toolbar":[{"kind":"toggle","id":"mine","title":"Mine"},
+               {"kind":"button","id":"new","title":"New","style":"primary","action":{"verb":"callback","id":"new"}}],
+             "body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r1","title":"First"}]}]}}
+            """#)
+        // Runs wait while this file exists (outside the panel's folder: a change there reruns it).
+        let hold = daemon.home.appending(path: "hold-panel")
+        try Self.manifest(run: #"["/bin/sh","-c","while [ -e '\#(hold.path)' ]; do sleep 0.1; done; cat \"$PERCOLATOR_PANEL_DIR/tree.json\""]"#)
+            .write(to: folder.appending(path: "panel.json"), atomically: true, encoding: .utf8)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        let other = element("tab-\(seed.root.effectiveLayout.surfaces(in: .main)[0].id)")
+        tabElement.click()
+        XCTAssertTrue(element("panel-row-r1").waitForExistence(timeout: 15), "the list never drew")
+        let updating = NSPredicate(format: "value CONTAINS %@", "Updating")
+        let settled = NSCompoundPredicate(notPredicateWithSubpredicate: updating)
+        await fulfillment(of: [expectation(for: settled, evaluatedWith: tabElement)], timeout: 5)
+
+        let new = element("panel-toolbar-new")
+        let (tabFrame, newFrame) = (tabElement.frame, new.frame)
+        try Data().write(to: hold)
+        element("panel-toolbar-mine").click()
+        await fulfillment(of: [expectation(for: updating, evaluatedWith: tabElement)], timeout: 5)
+        XCTAssertEqual(tabElement.frame, tabFrame, "the spinner moved the tab")
+        XCTAssertEqual(new.frame, newFrame, "the run moved the toolbar")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        // Behind another tab it still spins, and stops with the run.
+        other.click()
+        XCTAssertTrue(updating.evaluate(with: tabElement), "the spinner left with the selection")
+        try FileManager.default.removeItem(at: hold)
+        await fulfillment(of: [expectation(for: settled, evaluatedWith: tabElement)], timeout: 10)
+
+        try Data().write(to: hold)
+        tabElement.rightClick()
+        let refresh = app.menuItems["Refresh"].firstMatch
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5), "the tab's menu has no Refresh")
+        refresh.click()
+        await fulfillment(of: [expectation(for: updating, evaluatedWith: tabElement)], timeout: 5)
+        try FileManager.default.removeItem(at: hold)
+        await fulfillment(of: [expectation(for: settled, evaluatedWith: tabElement)], timeout: 10)
+    }
+
     /// A body form and a toolbar button that opens a form in a sheet (#1420).
     private static let formTree = #"""
         {"panelAPI":1,

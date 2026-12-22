@@ -159,6 +159,31 @@ final class PanelTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(spoken.contains("All labels"), "the picker lost its value: \(spoken)")
     }
 
+    private static let slowTree = #"""
+        {"panelAPI":1,"badge":{"text":"3"},"toolbar":[{"kind":"toggle","id":"slow","title":"Slow"}],
+         "body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"r1","title":"First"}]}]}}
+        """#
+
+    /// While a run the person caused goes, the title menu says so (#1539; its icon is the spinner), then stops.
+    func testTheTitleSaysAPanelIsUpdatingWhileItsRunGoes() async throws {
+        let (app, _) = try await openPanel(tree: Self.slowTree)
+        let title = element(app, "workspace.tabs")
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let updating = NSPredicate(format: "label CONTAINS %@", "Updating")
+        let settled = NSCompoundPredicate(notPredicateWithSubpredicate: updating)
+        await fulfillment(of: [expectation(for: settled, evaluatedWith: title)], timeout: 10)
+        element(app, "panel-more").tap()
+        let slow = app.collectionViews.buttons["Slow"]
+        XCTAssertTrue(slow.waitForExistence(timeout: 5), app.debugDescription)
+        slow.tap()
+        await fulfillment(of: [expectation(for: updating, evaluatedWith: title)], timeout: 5)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        await fulfillment(of: [expectation(for: settled, evaluatedWith: title)], timeout: 15)
+        XCTAssertTrue(title.label.contains("Pull requests"), title.label)
+    }
+
     /// A multi-selection list on an iPhone: Select (⋯) enters edit mode, taps select instead of acting, the toolbar's
     /// button counts the selection ("Close 2") and acting on it ends edit mode.
     func testSelectInTheMoreMenuPicksRowsForAToolbarButton() async throws {

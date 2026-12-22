@@ -22,10 +22,14 @@ struct TabsMenu: View {
     let enterFullScreen: (Surface) -> Void
     /// The one pane's bar centre in window points (#1284); nil in a split's half (always leading).
     var barMidX: Double?
+    /// The shown tab loads (#1539): the title's icon spins.
+    let isLoading: (Surface) -> Bool
     /// A split half's room (`SplitTitleBar`): the label truncates within it rather than run into the other half.
     @Environment(\.paneTitleMaxWidth) private var maxWidth
 
     var body: some View {
+        let row = presentation.titleRow(for: pane)
+        let isLoading = row.map { self.isLoading($0.surface) } ?? false
         Menu {
             // Items carry no ids: a system menu drops them (UI tests find them by title).
             Section {
@@ -57,12 +61,12 @@ struct TabsMenu: View {
             }
         } label: {
             TitleLabel(
-                row: presentation.titleRow(for: pane), subtitle: subtitle ?? "",
+                row: row, isLoading: isLoading, subtitle: subtitle ?? "",
                 hasUnseen: presentation.hasUnseen && pane != .right, leading: pane != nil, barMidX: barMidX,
                 maxWidth: maxWidth)
         }
         .menuOrder(.fixed)
-        .accessibilityLabel(presentation.titleAccessibilityLabel(for: pane))
+        .accessibilityLabel(TabLoadingText.spoken(presentation.titleAccessibilityLabel(for: pane), isLoading: isLoading))
         .accessibilityIdentifier(pane == .right ? "workspace.tabs.right" : "workspace.tabs")
     }
 
@@ -98,6 +102,7 @@ struct NewTabMenu: View {
 /// wider than `maxWidth` (each line truncates). The alignment never changes the label's width: no layout loop.
 private struct TitleLabel: View {
     let row: WorkspacePresentation.Row?
+    let isLoading: Bool
     let subtitle: String
     let hasUnseen: Bool
     let leading: Bool
@@ -119,7 +124,7 @@ private struct TitleLabel: View {
         VStack(alignment: alignsLeading ? .leading : .center, spacing: 0) {
             HStack(spacing: Spacing.s) {
                 if let row {
-                    Image(systemName: row.symbol).imageScale(.small)
+                    TabLoadingIcon(isLoading: isLoading, color: .primary) { Image(systemName: row.symbol).imageScale(.small) }
                     Text(verbatim: row.title).lineLimit(1)
                 } else {
                     Text("Tabs")

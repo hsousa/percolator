@@ -1,1 +1,1 @@
-NEW mac,ios: Panels show a small spinner while a rerun you asked for (a toolbar change, Refresh or Retry) is still loading. (#1487)
+NEW mac,ios: While a panel first loads, or a rerun you asked for (a toolbar change, Refresh or Retry) takes more than a moment, its tab's icon becomes a spinner; on iPhone and iPad the icon in the title does. (#1487)

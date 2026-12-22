@@ -82,21 +82,8 @@ public struct PanelTabView: View {
         isCompact ? PanelToolbarFold.compact(items).inline : nil
     }
 
-    private var content: some View {
+    @ViewBuilder private var content: some View {
         let state = PanelBodyState.of(phase: model.phase, view: model.view)
-        let toolbarDrawn: Bool = if case .tree(let tree, _) = state {
-            PanelRunIndicator.toolbarDrawn(items: tree.toolbar, compactInline: compactInline(tree.toolbar ?? []))
-        } else {
-            false
-        }
-        let place = PanelRunIndicator.place(showing: model.showsRunProgress, state: state, toolbarDrawn: toolbarDrawn)
-        return stateContent(state, running: place == .toolbar)
-            .overlay(alignment: .topTrailing) {
-                if place == .corner { PanelRunSpinner().padding(geometry.toolbarPadding) }
-            }
-    }
-
-    @ViewBuilder private func stateContent(_ state: PanelBodyState, running: Bool) -> some View {
         switch state {
         case .loading:
             PanelLoadingContent()
@@ -111,9 +98,8 @@ public struct PanelTabView: View {
                               retry: retry)
         case .tree(let tree, let banner):
             VStack(spacing: 0) {
-                if let items = tree.toolbar, PanelRunIndicator.toolbarDrawn(items: items, compactInline: compactInline(items)) {
-                    PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: compactInline(items),
-                                     running: running)
+                if let items = tree.toolbar, PanelToolbarFold.draws(items: items, compactInline: compactInline(items)) {
+                    PanelToolbarView(items: items, runner: runner, selectedRows: selectedRows(tree), compactInline: compactInline(items))
                     Divider()
                 }
                 if let banner {

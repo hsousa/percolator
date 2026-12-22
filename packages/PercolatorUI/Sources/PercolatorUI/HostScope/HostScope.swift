@@ -40,6 +40,10 @@ public final class HostScope {
     public let browserTabs: BrowserTabModelRegistry
     /// Panel tabs' models (#1419), one per tab while shown plus a few warm.
     public let panelTabs: PanelTabModelRegistry
+    /// Which panel tabs show the spinner in place of their icon (#1539), told by `panelTabs`' models.
+    public let panelLoading = PanelLoadingTabs()
+    /// The panel tab menu's Refresh (#1539).
+    public let panelRefresher: PanelTabRefresher
     /// Each tab's docked inspector split (#417), in memory: per-client view state, never the daemon's.
     public let browserInspectorSplits = BrowserInspectorSplits()
     /// Remote tabs' media views (#317, iOS #444), one session per tab while shown (no warm capacity); each session's
@@ -119,7 +123,8 @@ public final class HostScope {
         editorSessions = EditorSessionRegistry(store: store)
         simulatorSessions = SimulatorSessionRegistry(store: store)
         browserTabs = BrowserTabModelRegistry(store: store)
-        panelTabs = PanelTabModelRegistry(store: store)
+        panelTabs = PanelTabModelRegistry(store: store, loading: panelLoading)
+        panelRefresher = PanelTabRefresher(tabs: panelTabs)
         let decoders = BrowserMediaDecoders()
         browserMediaDecoders = decoders
         browserMedia = BrowserMediaSessionRegistry(store: store, decoders: decoders)
@@ -218,6 +223,7 @@ public final class HostScope {
         providersWatch = nil
         slotLinger.stop()
         commitDiffs.stopWarm()
+        panelRefresher.stop()
         panelTabs.stopWarm()
         transcriptLayouts.removeAll()
         let slots = slots

@@ -71,6 +71,10 @@ import PercolatorProtocol
         let split = PanelToolbarFold.split(items, folding: 3)
         #expect(split.shown == [0, 2] && split.menu == [1, 3, 4])
         #expect(PanelToolbarFold.split(items, folding: 0).menu.isEmpty)
+        // It draws in the panel unless empty or (iPhone) all in the navigation bar.
+        #expect(PanelToolbarFold.draws(items: items, compactInline: nil) && PanelToolbarFold.draws(items: items, compactInline: [0]))
+        #expect(!PanelToolbarFold.draws(items: items, compactInline: []))
+        #expect(!PanelToolbarFold.draws(items: [], compactInline: nil) && !PanelToolbarFold.draws(items: nil, compactInline: nil))
         #expect(PanelToolbarFold.split(items, folding: 99).shown.isEmpty)
         #expect(PanelToolbarFold.isPrimary(items[2]) && !PanelToolbarFold.isPrimary(items[4]))
     }

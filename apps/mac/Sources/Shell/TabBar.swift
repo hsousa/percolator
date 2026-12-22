@@ -185,12 +185,19 @@ struct TabBar: View {
             select: { if let session = current { scene.select(surface, in: session) } },
             close: { requestClose(surface) },
             move: { region in move(surface, to: region) },
-            panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene)
+            panelMenu: PanelTabMenu(surface: surface, sessionID: facts.sessionID, host: host, scene: scene),
+            isLoading: isLoading(surface)
         )
         .modifier(TabDragSourceDim(scene: scene, surface: surface))
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDropFrames.space)) } action: { [barFrames] in
             barFrames.set($0, for: surface)
         }
+    }
+
+    /// Whether a panel tab loads (#1539): its icon spins. Read here, so a load starting or ending re-runs the bar.
+    private func isLoading(_ surface: Surface) -> Bool {
+        guard case .panel(let tab) = surface else { return false }
+        return host.panelLoading[PanelTabKey(session: facts.sessionID, tab: tab)]
     }
 
     /// The session as the store has it now (never read in `body`, which would follow every change to it).
@@ -235,6 +242,8 @@ struct TabItem: View {
     let move: (LayoutRegion) -> Void
     /// A panel tab's Refresh and Reveal Source (#1419); nil for other tabs.
     var panelMenu: PanelTabMenu?
+    /// The spinner takes the icon's place (#1539).
+    var isLoading = false
 
     var body: some View {
         CappedWidth(limit: Self.maxWidth - 2 * Spacing.m) {
@@ -265,8 +274,9 @@ struct TabItem: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tab-\(surface.id)")
-        // The tint's words: which region has keyboard focus is otherwise colour alone.
-        .accessibilityValue(isSelected && isRegionFocused ? Text("Focused") : Text(verbatim: ""))
+        // The tint's and the spinner's words: which region has keyboard focus is otherwise colour alone.
+        .accessibilityValue(Text(verbatim: TabLoadingText.spoken(
+            isSelected && isRegionFocused ? String(localized: "Focused") : nil, isLoading: isLoading)))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Select Tab", select)
     }
@@ -295,9 +305,9 @@ struct TabItem: View {
             .truncationMode(.tail)
     }
 
-    private var symbolStyle: AnyShapeStyle {
-        if presentation.isExited || !isLit { return AnyShapeStyle(.secondary) }
-        return isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary)
+    private var symbolColor: Color {
+        if presentation.isExited || !isLit { return .secondary }
+        return isSelected ? .accentColor : .primary
     }
 
     private var content: some View {
@@ -309,8 +319,7 @@ struct TabItem: View {
                     .frame(width: 14, height: 14)
                     .saturation(isLit ? 1 : 0)
             } else {
-                Image(systemName: presentation.symbol)
-                    .foregroundStyle(symbolStyle)
+                TabLoadingIcon(isLoading: isLoading, color: symbolColor) { Image(systemName: presentation.symbol) }
             }
             // Sized by its semibold (selected) form either way, so selecting a tab never shifts the tab bar.
             title(.semibold)

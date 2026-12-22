@@ -122,6 +122,22 @@ public enum PanelTint {
         pair(hex: role.hex, appearance: appearance)
     }
 
+    /// What icons, badges and marks draw with (#1488).
+    public enum Ink: Equatable, Sendable {
+        /// Their role's or tint's colours.
+        case tint
+        /// The selection's foreground colour, as the system draws text on it.
+        case selection
+    }
+
+    /// A badge's fill on an emphasized selection: this much of the selection's foreground.
+    static let selectionFillOpacity = 0.2
+
+    /// An emphasized selection (a focused list's) replaces every tint: a tint has no contrast rule against it.
+    public static func ink(on prominence: BackgroundProminence) -> Ink {
+        prominence == .increased ? .selection : .tint
+    }
+
     /// The SwiftUI colours of `hex`, switching with the appearance.
     public struct Colors {
         public let fill: Color

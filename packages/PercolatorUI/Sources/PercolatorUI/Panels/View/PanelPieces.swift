@@ -85,13 +85,14 @@ final class PanelActionRunner {
     }
 }
 
-/// A capsule badge: fill and text from its role or tint (spec "Badges").
+/// A capsule badge: fill and text from its role or tint, or the selection's foreground (spec "Badges").
 struct PanelBadgeView: View {
     let text: String
     let role: PanelRole?
     let tint: String?
     var help: String?
     @Environment(\.panelGeometry) private var geometry
+    @Environment(\.backgroundProminence) private var prominence
 
     init(_ badge: PanelBadge) {
         text = badge.text
@@ -108,13 +109,14 @@ struct PanelBadgeView: View {
 
     var body: some View {
         let colors = PanelTint.colors(role: role, tint: tint)
+        let tinted = PanelTint.ink(on: prominence) == .tint
         Text(text)
             .font(.caption.weight(.semibold))
             .lineLimit(1)
-            .foregroundStyle(colors.text)
+            .foregroundStyle(tinted ? AnyShapeStyle(colors.text) : AnyShapeStyle(.primary))
             .padding(.horizontal, geometry.badgeHorizontalPadding)
             .padding(.vertical, geometry.badgeVerticalPadding)
-            .background(colors.fill, in: Capsule())
+            .background(tinted ? AnyShapeStyle(colors.fill) : AnyShapeStyle(.primary.opacity(PanelTint.selectionFillOpacity)), in: Capsule())
             .help(help ?? text)
     }
 }
@@ -134,11 +136,14 @@ public struct PanelTabBadgeView: View {
 /// A row's badges: up to `maxBadges`, the rest as one "+N" (spec "Badges").
 struct PanelBadges: View {
     let badges: [PanelBadge]
+    /// To more lines instead of truncating (list rows).
+    var wraps = false
     @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
         let (shown, overflow) = geometry.visibleBadges(badges.count)
-        HStack(spacing: Spacing.xs) {
+        let layout = wraps ? AnyLayout(PanelWrap(spacing: Spacing.xs)) : AnyLayout(HStackLayout(spacing: Spacing.xs))
+        layout {
             ForEach(Array(badges.prefix(shown).enumerated()), id: \.offset) { _, badge in PanelBadgeView(badge) }
             if overflow > 0 {
                 PanelBadgeView(overflow: overflow, help: PanelText.overflowHelp(badges, shown: shown))
@@ -147,35 +152,51 @@ struct PanelBadges: View {
     }
 }
 
-/// A row or card icon in its slot: accent of its role or tint, secondary without either.
+/// A row or card icon in its slot: accent of its role or tint (the selection's foreground on an emphasized one),
+/// secondary without either.
 struct PanelIconView: View {
     let icon: PanelIcon
     @Environment(\.panelGeometry) private var geometry
+    @Environment(\.backgroundProminence) private var prominence
 
     var body: some View {
-        let tinted = icon.role != nil || icon.tint != nil
         Image(systemName: icon.symbol)
-            .foregroundStyle(tinted ? AnyShapeStyle(PanelTint.colors(role: icon.role, tint: icon.tint).accent) : AnyShapeStyle(.secondary))
+            .foregroundStyle(style)
             .frame(width: geometry.iconSlot, height: geometry.iconSlot)
             .accessibilityHidden(true)
     }
+
+    private var style: AnyShapeStyle {
+        if PanelTint.ink(on: prominence) == .selection { return AnyShapeStyle(.primary) }
+        guard icon.role != nil || icon.tint != nil else { return AnyShapeStyle(.secondary) }
+        return AnyShapeStyle(PanelTint.colors(role: icon.role, tint: icon.tint).accent)
+    }
 }
 
-/// A trailing accessory (spec "Accessories").
+/// A trailing accessory (spec "Accessories"): whole, but a text one stops at `accessoryTextMaxWidth`.
 struct PanelAccessoryView: View {
     let accessory: PanelAccessory
+    @Environment(\.panelGeometry) private var geometry
 
     var body: some View {
-        content
+        sized
             .font(.callout)
             .foregroundStyle(.secondary)
             .lineLimit(1)
     }
 
+    @ViewBuilder private var sized: some View {
+        if case .text = accessory {
+            content
+        } else {
+            content.fixedSize()
+        }
+    }
+
     @ViewBuilder private var content: some View {
         switch accessory {
         case .text(let text):
-            Text(text).help(text)
+            PanelCappedWidth(maxWidth: geometry.accessoryTextMaxWidth) { Text(text).help(text) }
         case .date(let iso):
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 Text(PanelText.shortRelative(iso, now: context.date) ?? iso)
@@ -196,6 +217,21 @@ struct PanelAccessoryView: View {
         case .unknown:
             PanelUnknownMark()
         }
+    }
+}
+
+/// Its child at its own width, up to `maxWidth` (a `maxWidth` frame would take the room it doesn't need).
+private struct PanelCappedWidth: Layout {
+    var maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(child.sizeThatFits(.unspecified).width, maxWidth, proposal.width ?? .infinity)
+        return CGSize(width: width, height: child.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -331,9 +367,12 @@ struct PanelErrorContent: View {
 
 /// The mark of a failed click (#1424): a warning in the error role's colour; its words are the control's help and value.
 struct PanelActFailureMark: View {
+    @Environment(\.backgroundProminence) private var prominence
+
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
-            .foregroundStyle(PanelTint.colors(role: .error, tint: nil).text)
+            .foregroundStyle(PanelTint.ink(on: prominence) == .selection
+                ? AnyShapeStyle(.primary) : AnyShapeStyle(PanelTint.colors(role: .error, tint: nil).text))
             .accessibilityHidden(true)
     }
 }

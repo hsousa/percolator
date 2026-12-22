@@ -137,6 +137,29 @@ import PercolatorProtocol
         #expect(PanelListRules.primaryAction(of: rows[1]) == nil)
     }
 
+    /// #1488: a multi-selection's context menu still reaches each row's actions, in drawn order.
+    @Test func theContextMenuOffersEverySelectedRowThatHasActions() throws {
+        let rows = try Self.decode([PanelRow].self, #"""
+            [{"id":"a","title":"A","actions":[{"title":"Open","action":{"verb":"refresh"}}]},
+             {"id":"b","title":"B"},
+             {"id":"c","title":"C","disabled":true,"actions":[{"title":"Open","action":{"verb":"refresh"}}]},
+             {"id":"d","title":"D","actions":[{"title":"Open","action":{"verb":"refresh"}}]}]
+            """#)
+        #expect(PanelListRules.menuRows(["d", "c", "b", "a"], in: rows).map(\.id) == ["a", "d"])
+        #expect(PanelListRules.menuRows(["d"], in: rows).map(\.id) == ["d"])
+        #expect(PanelListRules.menuRows(["c", "gone"], in: rows).isEmpty)
+        #expect(PanelListRules.menuRows([], in: rows).isEmpty)
+        // Nested rows (#1436) too, while drawn.
+        let nested = try Self.decode([PanelSection].self, #"""
+            [{"id":"s","rows":[{"id":"run","title":"Run","children":[
+              {"id":"job","title":"Job","actions":[{"title":"Open","action":{"verb":"refresh"}}]}]}]}]
+            """#)
+        let open = PanelListRules.visibleRows(nested, isCollapsed: { _ in false }, isRowCollapsed: { _ in false })
+        #expect(PanelListRules.menuRows(["run", "job"], in: open).map(\.id) == ["job"])
+        let shut = PanelListRules.visibleRows(nested, isCollapsed: { _ in false }, isRowCollapsed: { _ in true })
+        #expect(PanelListRules.menuRows(["job"], in: shut).isEmpty)
+    }
+
     @Test func rowsStackWhenNarrowOrWithABodyAndTheDateLeadsTheFirstLine() throws {
         let plain = try Self.decode(PanelRow.self, #"{"id":"r","title":"T"}"#)
         let withBody = try Self.decode(PanelRow.self, #"{"id":"r","title":"T","body":"text"}"#)

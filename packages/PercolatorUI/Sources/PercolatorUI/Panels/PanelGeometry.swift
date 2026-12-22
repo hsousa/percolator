@@ -5,8 +5,8 @@ import SwiftUI
 public struct PanelGeometry: Equatable, Sendable {
     /// How a row's own actions show.
     public enum RowActions: Equatable, Sendable {
-        /// Trailing buttons on hover and on the selected row, plus the context menu.
-        case hover
+        /// The context menu only (#1488); double-click or ↵ runs the first.
+        case menu
         /// Trailing swipe (first action full-swipe unless destructive) plus the context menu.
         case swipe
     }
@@ -22,7 +22,8 @@ public struct PanelGeometry: Equatable, Sendable {
 
     /// How a list row arranges its parts (`rowLayout(width:)`).
     public enum RowLayout: Equatable, Sendable {
-        /// One line: icon, title/subtitle, badges, accessories, actions.
+        /// One line: icon, title/subtitle, badges, accessories. Badges that don't fit whole beside the title go under
+        /// the subtitle.
         case inline
         /// Title alone on the first line (a date accessory trailing it), subtitle under it, then badges and the other
         /// accessories on their own line: a narrow row never squeezes its title.
@@ -44,6 +45,8 @@ public struct PanelGeometry: Equatable, Sendable {
     public var badgeVerticalPadding: CGFloat
     /// Badges drawn before a "+N" badge takes the rest.
     public var maxBadges: Int
+    /// The widest a text accessory draws before it truncates; the other kinds always draw whole.
+    public var accessoryTextMaxWidth: CGFloat
     public var rowActions: RowActions
     public var sectionHeaderTopPadding: CGFloat
     public var toolbarSpacing: CGFloat
@@ -83,7 +86,7 @@ public struct PanelGeometry: Equatable, Sendable {
         rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s,
         iconSlot: BaseTokens.markSlot,
         rowSpacing: Spacing.m, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 3,
-        rowActions: .hover, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, searchMinWidth: 140, searchMaxWidth: 280,
+        accessoryTextMaxWidth: 140, rowActions: .menu, sectionHeaderTopPadding: Spacing.m, toolbarSpacing: Spacing.m, searchMinWidth: 140, searchMaxWidth: 280,
         toolbarPadding: Spacing.m,
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 160, detailSplitMinWidth: 720, gridTileMinWidth: 180, gridSpacing: Spacing.l,
         tileCornerRadius: 10, boardLayout: .columns, boardColumnWidth: 280, boardColumnSpacing: Spacing.l,
@@ -94,7 +97,7 @@ public struct PanelGeometry: Equatable, Sendable {
     public static let touch = PanelGeometry(
         rowMinHeight: 44, inlineRowMinWidth: 560, rowHorizontalPadding: Spacing.xl, rowVerticalPadding: Spacing.m, iconSlot: 28,
         rowSpacing: Spacing.l, badgeHorizontalPadding: Spacing.s, badgeVerticalPadding: Spacing.xxs, maxBadges: 2,
-        rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, searchMinWidth: 160, searchMaxWidth: .infinity,
+        accessoryTextMaxWidth: 140, rowActions: .swipe, sectionHeaderTopPadding: Spacing.xl, toolbarSpacing: Spacing.m, searchMinWidth: 160, searchMaxWidth: .infinity,
         toolbarPadding: Spacing.xl,
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 200, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,

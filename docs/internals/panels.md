@@ -315,7 +315,8 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
   (title `.headline`, subtitle `.subheadline` secondary, accessories `.callout` secondary, badges `.caption` semibold),
   so Dynamic Type and the Mac's text size setting scale everything.
 - Colour comes from two places only: system label/fill colours, and `PanelTint` (a node's tint or role). Selection
-  uses the system selection colour; it never recolours tints.
+  uses the system selection colour; on an emphasized one (a focused list's, `backgroundProminence` increased) row icons,
+  badges and failure marks draw in its foreground colour instead (`PanelTint.ink(on:)`), as the system's text does.
 - `role` is only ever a colour (badges, icons, detail values, `PanelTint.Role`): `neutral`, `info`, `success`,
   `attention`, `error`, `merged`, each the system colour of the matching status token (`Tokens.swift`) run through the
   tint rule, so contrast holds like any tint. Where both are allowed (icons), `role` wins over `tint`. Buttons and
@@ -324,7 +325,7 @@ fixture `Resources/Panels/PanelGallery.json` read through `PanelGallery`. Render
 - Native controls: renderers draw with the platform's own (SwiftUI `List`, `Form`, `Picker`, `.searchable`,
   `.swipeActions`, context menus, `confirmationDialog`); this spec says what goes where, the platform draws it.
 - Action verbs and what they do: Actions above.
-- Busy: any action button (toolbar, row, detail, form submit) whose callback runs shows a small progress view in place
+- Busy: any action button (toolbar, detail, form submit; a row or tile: its mark) whose callback runs shows a small progress view in place
   of its symbol and ignores clicks until the run answers; the rest of the panel stays usable.
 - Text never wraps unless noted: one line, tail truncation, the full text in `.help` (Mac) and the accessibility label.
 - Every tappable thing is at least `minHitTarget` (44 pt on touch).
@@ -387,7 +388,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Section: optional title (`.headline` small caps none; system section header), footer (`.footnote` secondary),
   `collapsible` with a disclosure button (plain `Button` header, never `DisclosureGroup`), `collapsed` initial state
   kept per client. Empty section: `emptyText` in secondary on one row, or the section hides when it has none.
-- Row anatomy: [check] [icon] title / subtitle / body [badges] [accessories] [actions on hover]. Icon: SF Symbol in an
+- Row anatomy: [check] [icon] title / subtitle / body [badges] [accessories] [action mark]. Icon: SF Symbol in an
   `iconSlot` square, accent of its `role` or `tint` (secondary label without either). Title one line; subtitle one
   line secondary; `body` (plain text: a comment, a test message) wraps under them to at most 4 lines in `.body`
   secondary, then truncates (full text in the detail, help and accessibility label); a row with a body always lays
@@ -405,16 +406,19 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   is the one line above; `stacked` (iPhone, narrow iPad and Mac regions) gives the title its own line so it never
   shares a narrow width: line 1 title (up to 2 lines on touch) with the first date accessory trailing, line 2 the
   subtitle (up to 2 lines), line 3 badges then the other accessories (omitted when the row has none). The icon spans
-  the lines, top-aligned; actions and the chevron stay trailing, centred.
-- Truncation order as width shrinks, either layout: subtitle, then badges (fold into `+N`), then accessories (text
-  first, date last), then title. The icon never shrinks.
-- States: hover (system row highlight, actions appear), selected (system selection; tints keep their colours on Mac
-  unless emphasised selection makes text white: then badges keep their fill and icons turn white), disabled (dimmed,
-  not selectable, actions hidden), loading detail, pressed.
-- Actions: Mac shows them as icon buttons trailing on hover and on the selected row (`rowActions: .hover`), all of them
-  in the context menu; touch: swipe (first action leading the trailing swipe; a destructive one never full-swipes) and
+  the lines, top-aligned; the action mark stays trailing, centred.
+- Badges never truncate (#1488; only one wider than its whole line does). Inline: beside the title while they and the
+  whole title fit, else under the subtitle, wrapping to lines. Stacked: on one line with the accessories while all fit,
+  else wrapping above them.
+- Truncation order as width shrinks, either layout: subtitle, then title. The icon and accessories never shrink; a
+  text accessory stops at `accessoryTextMaxWidth`.
+- States: selected (system selection; emphasized: Colour rule above), disabled (dimmed, not selectable, no actions),
+  loading detail, pressed.
+- Actions: never buttons on the row (#1488). Mac: the context menu (`rowActions: .menu`; on a
+  multi-selection a submenu per row, `PanelListRules.menuRows`); touch: swipe (first action leading the trailing swipe; a destructive one never full-swipes) and
   the context menu. A `confirm` shows a native alert/confirmation dialog with its title, message and button
-  (destructive per `PanelConfirm.isDestructive`); otherwise nothing asks.
+  (destructive per `PanelConfirm.isDestructive`); otherwise nothing asks. A running action shows a small spinner at the
+  row's trailing edge, a failed one the failure mark with its reason as help (`PanelActMarks.rowStatus`).
 - Detail: a row's `detail` is one of detail, form (a reply, an edit), empty, loading or error. It shows when the row is
   selected (Mac and iPad, `detailSplitMinWidth` and wider: beside the list as a split; narrower Mac: below the list;
   iPhone: pushed). `lazyDetail` asks the program on selection: a loading state until it answers, an error with Retry
@@ -426,7 +430,7 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
   detail, ⌘⌫ runs a destructive action only through its confirmation. Multi selection: toolbar buttons act on the
   selection (count in their title, "Label 3").
 - Accessibility: a row is one element (`.combine`): label = title, subtitle, badges, accessories in order; value =
-  selected; actions as accessibility custom actions. Ids `panel-section-<id>`, `panel-row-<id>`,
+  selected, then a running or failed action; actions as accessibility custom actions. Ids `panel-section-<id>`, `panel-row-<id>`,
   `panel-action-<row id>-<n>`.
 - Nesting (221, #1436): a row's `children` are rows one level under it (at most `PanelRow.maxDepth` = 8 levels with
   the top one; deeper ones dropped on decode; ids unique across the list: a repeat fails the run,

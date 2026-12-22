@@ -121,7 +121,8 @@ struct PanelDetailContent: View {
     }
 }
 
-/// Lays children out in lines, wrapping when the next doesn't fit (detail actions).
+/// Lays children out in lines, wrapping when the next doesn't fit (detail actions, a row's badges). Only a child wider
+/// than a whole line shrinks to it.
 struct PanelWrap: Layout {
     var spacing: CGFloat
 
@@ -137,12 +138,17 @@ struct PanelWrap: Layout {
         for line in lines(subviews, width: bounds.width) {
             var x = bounds.minX
             for index in line.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = Self.size(subviews[index], width: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += line.height + spacing
         }
+    }
+
+    private static func size(_ subview: LayoutSubview, width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        return ideal.width <= width ? ideal : subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
     }
 
     private struct Line {
@@ -155,7 +161,7 @@ struct PanelWrap: Layout {
         var lines: [Line] = []
         var current = Line()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = Self.size(subviews[index], width: width)
             let needed = current.indices.isEmpty ? size.width : current.width + spacing + size.width
             if needed > width, !current.indices.isEmpty {
                 lines.append(current)

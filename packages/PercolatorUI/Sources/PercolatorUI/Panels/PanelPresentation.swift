@@ -121,6 +121,22 @@ public enum PanelText {
         return parts.joined(separator: ", ")
     }
 
+    /// A row's accessibility value: selected, its disclosure and level (`outline`), then its actions' status.
+    static func rowValue(selected: Bool, status: PanelRowStatus?, outline: PanelOutlineRow? = nil) -> String {
+        var parts: [String] = []
+        if let outline {
+            parts.append(outlineValue(outline, selected: selected))
+        } else if selected {
+            parts.append(String(localized: "Selected", bundle: #bundle))
+        }
+        switch status {
+        case .busy: parts.append(String(localized: "In progress", bundle: #bundle))
+        case .failed(let message): parts.append(message)
+        case nil: break
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
     /// A toolbar button's title acting on a multi selection: "Label 3" (spec "Multi selection").
     public static func toolbarTitle(_ title: String, selected: Int, multi: Bool) -> String {
         guard multi, selected > 0 else { return title }
@@ -301,6 +317,11 @@ public enum PanelListRules {
         return (actions[index], index)
     }
 
+    /// The rows whose actions a context menu on `ids` offers, in drawn order: enabled ones with actions.
+    public static func menuRows(_ ids: Set<String>, in rows: [PanelRow]) -> [PanelRow] {
+        rows.filter { ids.contains($0.id) && $0.disabled != true && $0.actions?.isEmpty == false }
+    }
+
     /// The destructive action ⌘⌫ asks for (always through its confirmation).
     public static func destructiveAction(of row: PanelRow) -> (action: PanelAction, index: Int)? {
         guard row.disabled != true, let actions = row.actions,
@@ -330,9 +351,25 @@ public enum PanelTabBadge {
     }
 }
 
+/// What a list row's trailing mark says about its actions (#1488): they have no buttons on the row to say it.
+public enum PanelRowStatus: Equatable, Sendable {
+    case busy
+    /// The failed action's title and reason (`PanelText.actFailed`).
+    case failed(String)
+}
+
 /// Which failed click a row or tile marks (#1424): its check's, else its card move's, else its first failed action's.
 @MainActor
 public enum PanelActMarks {
+    /// A list row's mark: a running action, else its first failed one. Its check marks itself.
+    public static func rowStatus(_ row: PanelRow, in model: PanelTabModel) -> PanelRowStatus? {
+        let actions = Array((row.actions ?? []).enumerated())
+        if actions.contains(where: { model.isBusy(PanelIDs.action(row.id, $0.offset)) }) { return .busy }
+        return actions.lazy.compactMap { index, action in
+            model.actFailure(PanelIDs.action(row.id, index)).map { .failed(PanelText.actFailed(action.title, $0)) }
+        }.first
+    }
+
     public static func failure(of id: String, actions: Int, in model: PanelTabModel) -> String? {
         let keys = [PanelIDs.check(id), PanelIDs.card(id)] + (0..<actions).map { PanelIDs.action(id, $0) }
         return keys.lazy.compactMap { model.actFailure($0) }.first

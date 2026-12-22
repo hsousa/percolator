@@ -8,8 +8,8 @@ import Testing
         #expect(touch.rowMinHeight >= 44)
     }
 
-    @Test func touchSwipesAndPagesWhereTheMacHoversAndShowsColumns() {
-        #expect(PanelGeometry.mac.rowActions == .hover)
+    @Test func touchSwipesAndPagesWhereTheMacHasMenusAndShowsColumns() {
+        #expect(PanelGeometry.mac.rowActions == .menu)
         #expect(PanelGeometry.touch.rowActions == .swipe)
         #expect(PanelGeometry.mac.boardLayout == .columns)
         #expect(PanelGeometry.touch.boardLayout == .pages)

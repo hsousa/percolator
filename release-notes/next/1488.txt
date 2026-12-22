@@ -1,0 +1,1 @@
+FIXED: Panel lists show labels whole, drop the unlabeled action icons on rows, and stay readable when a row is selected. (#1488)

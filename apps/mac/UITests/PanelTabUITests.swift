@@ -105,6 +105,11 @@ final class PanelTabUITests: PercolatorUITestCase {
         let detail = element("panel-detail")
         XCTAssertTrue(detail.waitForExistence(timeout: 10), "selecting the row didn't show its detail")
         XCTAssertTrue(text("Steps to reproduce", in: detail).exists)
+        // The selected row shows no action buttons (#1488): its actions are in the context menu.
+        XCTAssertFalse(element("panel-action-r1-0").exists, "the selected row still draws action buttons")
+        first.rightClick()
+        XCTAssertTrue(app.menuItems["Open"].waitForExistence(timeout: 5), "the row's context menu lost its action")
+        app.typeKey(.escape, modifierFlags: [])
 
         // Double-click runs the row's first action: `open.url` opens a browser tab in the panel's session.
         first.doubleClick()
@@ -147,6 +152,37 @@ final class PanelTabUITests: PercolatorUITestCase {
         _ = try await daemon.poll("the panel tab left the session", timeout: .seconds(10)) {
             try await daemon.sessions().first { $0.id == home }?.panelTabs?.isEmpty ?? true ? true : nil
         }
+    }
+
+    /// #1488: with several rows selected the context menu has a submenu per row, whose action runs for that row only.
+    func testAMultiSelectionsContextMenuReachesEachRowsActions() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: #"""
+            {"panelAPI":1,"body":{"kind":"list","selection":"multi","sections":[{"id":"s","rows":[
+              {"id":"a","title":"First row","actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}]},
+              {"id":"b","title":"Second row","actions":[{"title":"Archive","action":{"verb":"callback","id":"archive"}}]}]}]}}
+            """#)
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+        let first = element("panel-row-a")
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "the list never drew")
+        first.click()
+        XCUIElement.perform(withKeyModifiers: .command) { element("panel-row-b").click() }
+        first.rightClick()
+        XCTAssertTrue(app.menuItems["First row"].waitForExistence(timeout: 5), "no submenu for the first row")
+        let second = app.menuItems["Second row"]
+        XCTAssertTrue(second.exists, "no submenu for the second row")
+        second.hover()
+        let archive = second.menuItems["Archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5), "the row's submenu lacks its action")
+        archive.click()
+        let event = try await callback(1, "the submenu's action reached the program")
+        XCTAssertEqual(event["rows"] as? [String], ["b"])
     }
 
     /// A toolbar picker draws its value only (#1493); its title is still what VoiceOver reads.

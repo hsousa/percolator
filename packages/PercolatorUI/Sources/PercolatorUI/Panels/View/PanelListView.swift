@@ -229,16 +229,27 @@ struct PanelListView: View {
             })
     }
 
+    /// One row: its actions. A multi-selection: a submenu per row (an action is its row's own, never the selection's).
     @ViewBuilder private func contextMenu(for ids: Set<String>) -> some View {
-        if ids.count == 1, let id = ids.first, let row = model.row(id), row.disabled != true {
-            ForEach(Array((row.actions ?? []).enumerated()), id: \.offset) { index, action in
-                Button(role: action.style == .destructive ? .destructive : nil) {
-                    runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
-                } label: {
-                    if let symbol = action.symbol { Label(action.title, systemImage: symbol) } else { Text(action.title) }
-                }
-                .disabled(action.disabled == true || model.isBusy(PanelIDs.action(row.id, index)))
+        let rows = PanelListRules.menuRows(ids, in: PanelListRules.visibleRows(
+            list.sections, isCollapsed: { model.isCollapsed($0) }, isRowCollapsed: { model.isCollapsed($0) }))
+        if ids.count == 1 {
+            ForEach(rows) { menuActions(of: $0) }
+        } else {
+            ForEach(rows) { row in
+                Menu(row.title) { menuActions(of: row) }
             }
+        }
+    }
+
+    private func menuActions(of row: PanelRow) -> some View {
+        ForEach(Array((row.actions ?? []).enumerated()), id: \.offset) { index, action in
+            Button(role: action.style == .destructive ? .destructive : nil) {
+                runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id])
+            } label: {
+                if let symbol = action.symbol { Label(action.title, systemImage: symbol) } else { Text(action.title) }
+            }
+            .disabled(action.disabled == true || model.isBusy(PanelIDs.action(row.id, index)))
         }
     }
 }
@@ -249,7 +260,7 @@ extension EnvironmentValues {
 }
 
 /// One list row (spec "Row anatomy", "Layout by row width"): [check] [icon] title / subtitle / body [badges]
-/// [accessories] [actions on hover or when selected]. One accessibility element; actions as custom actions.
+/// [accessories] [a running or failed action's mark]. One accessibility element; actions as custom actions.
 struct PanelRowView: View {
     let row: PanelRow
     let runner: PanelActionRunner
@@ -261,11 +272,11 @@ struct PanelRowView: View {
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelRowWidth) private var width
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
 
     private var model: PanelTabModel { runner.model }
 
     var body: some View {
+        let status = PanelActMarks.rowStatus(row, in: model)
         let layout = PanelListRules.layout(of: row, width: width, depth: outline?.depth ?? 0, geometry: geometry)
         HStack(alignment: layout == .stacked ? .top : .center, spacing: geometry.rowSpacing) {
             if let outline { disclosure(outline) }
@@ -275,18 +286,16 @@ struct PanelRowView: View {
             case .inline: inline
             case .stacked: stacked
             }
-            if showsActions { actionButtons.frame(maxHeight: .infinity, alignment: .center) }
+            if let status { statusMark(status).frame(maxHeight: .infinity, alignment: .center) }
         }
         .padding(.vertical, geometry.rowVerticalPadding)
         .frame(minHeight: geometry.rowMinHeight)
         .opacity(row.disabled == true ? 0.5 : 1)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
         .help(row.title)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(PanelText.rowLabel(row, now: .now))
-        .accessibilityValue(outline.map { PanelText.outlineValue($0, selected: selected) }
-            ?? (selected ? String(localized: "Selected", bundle: #bundle) : ""))
+        .accessibilityValue(PanelText.rowValue(selected: selected, status: status, outline: outline))
         .accessibilityIdentifier(PanelIDs.row(row.id))
         .accessibilityActions {
             if let outline, outline.disclosure != .none {
@@ -303,11 +312,12 @@ struct PanelRowView: View {
         .modifier(PanelRowTapping(onTap: onTap))
     }
 
-    private var showsActions: Bool {
-        geometry.rowActions == .hover && row.disabled != true && !(row.actions ?? []).isEmpty
-            && (hovering || selected || (row.actions ?? []).indices.contains {
-                model.isBusy(PanelIDs.action(row.id, $0)) || model.actFailure(PanelIDs.action(row.id, $0)) != nil
-            })
+    /// A running action, else a failed one (#1488): the row has no buttons to show it.
+    @ViewBuilder private func statusMark(_ status: PanelRowStatus) -> some View {
+        switch status {
+        case .busy: ProgressView().controlSize(.mini)
+        case .failed(let message): PanelActFailureMark().imageScale(.small).help(message)
+        }
     }
 
     private func toggle() {
@@ -354,16 +364,33 @@ struct PanelRowView: View {
             .accessibilityIdentifier(PanelIDs.check(row.id))
     }
 
-    private var inline: some View {
+    /// Badges beside the title while they, the whole title and the accessories fit, else under the subtitle, wrapping.
+    @ViewBuilder private var inline: some View {
+        if let badges = row.badges, !badges.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                inlineLine(beside: badges, below: [])
+                inlineLine(beside: [], below: badges)
+            }
+        } else {
+            inlineLine(beside: [], below: [])
+        }
+    }
+
+    /// The text column takes what badges and accessories leave: its lines truncate, never those.
+    private func inlineLine(beside: [PanelBadge], below: [PanelBadge]) -> some View {
         HStack(spacing: geometry.rowSpacing) {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
-                Text(row.title).font(.headline).lineLimit(1).layoutPriority(3)
-                if let subtitle = row.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                Text(row.title).font(.headline).lineLimit(1)
+                // No say in what fits: the subtitle truncates and the badges wrap.
+                Group {
+                    if let subtitle = row.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                    if !below.isEmpty { PanelBadges(badges: below, wraps: true) }
+                }
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
-            .layoutPriority(3)
-            Spacer(minLength: geometry.rowSpacing)
-            if let badges = row.badges, !badges.isEmpty { PanelBadges(badges: badges).layoutPriority(1) }
-            accessories(row.accessories ?? []).layoutPriority(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !beside.isEmpty { PanelBadges(badges: beside).fixedSize().layoutPriority(1) }
+            accessories(row.accessories ?? []).layoutPriority(1)
         }
     }
 
@@ -379,27 +406,35 @@ struct PanelRowView: View {
             if let subtitle = row.subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
             if let body = row.body, !body.isEmpty { Text(body).font(.body).foregroundStyle(.secondary).lineLimit(4) }
             if !(row.badges ?? []).isEmpty || !split.rest.isEmpty {
-                HStack(spacing: geometry.rowSpacing) {
-                    if let badges = row.badges, !badges.isEmpty { PanelBadges(badges: badges) }
-                    accessories(split.rest)
-                }
+                stackedLine(badges: row.badges ?? [], accessories: split.rest)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func accessories(_ accessories: [PanelAccessory]) -> some View {
-        HStack(spacing: geometry.rowSpacing) {
-            ForEach(Array(accessories.enumerated()), id: \.offset) { _, accessory in PanelAccessoryView(accessory: accessory) }
+    /// Badges then accessories on one line when all fit whole, else badges (wrapping) over the accessories.
+    @ViewBuilder private func stackedLine(badges: [PanelBadge], accessories rest: [PanelAccessory]) -> some View {
+        if badges.isEmpty {
+            accessories(rest)
+        } else if rest.isEmpty {
+            PanelBadges(badges: badges, wraps: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: geometry.rowSpacing) {
+                    PanelBadges(badges: badges)
+                    accessories(rest)
+                }
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    PanelBadges(badges: badges, wraps: true)
+                    accessories(rest)
+                }
+            }
         }
     }
 
-    private var actionButtons: some View {
-        HStack(spacing: Spacing.xs) {
-            ForEach(Array((row.actions ?? []).enumerated()), id: \.offset) { index, action in
-                PanelActionButton(action: action, id: PanelIDs.action(row.id, index), rows: [row.id], iconOnly: true, runner: runner)
-                    .buttonStyle(.borderless)
-            }
+    private func accessories(_ accessories: [PanelAccessory]) -> some View {
+        HStack(spacing: geometry.rowSpacing) {
+            ForEach(Array(accessories.enumerated()), id: \.offset) { _, accessory in PanelAccessoryView(accessory: accessory) }
         }
     }
 }

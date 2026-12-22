@@ -167,6 +167,27 @@ import Synchronization
         #expect(PanelTreeCheck.firstUnknown(in: spaced) == nil, "a spacer (#1494) is a known toolbar item")
     }
 
+    /// Row ids are unique across a list, nested rows too (#1436): a repeat is the author's mistake, named now.
+    @Test func aRowIdRepeatedAnywhereInAListIsNamed() throws {
+        let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
+        let cases: [(String, String?)] = [
+            (#"{"kind":"list","sections":[{"id":"a","rows":[{"id":"r","title":"R","children":[{"id":"build","title":"B"}]},{"id":"q","title":"Q","children":[{"id":"build","title":"B"}]}]}]}"#,
+             "build"),
+            (#"{"kind":"list","sections":[{"id":"a","rows":[{"id":"r","title":"R"}]},{"id":"b","rows":[{"id":"r","title":"R"}]}]}"#, "r"),
+            (#"{"kind":"list","sections":[{"id":"a","rows":[{"id":"r","title":"R","children":[{"id":"s","title":"S"}]}]}]}"#, nil),
+        ]
+        for (body, repeated) in cases {
+            let output = Data(#"{"panelAPI":1,"body":\#(body)}"#.utf8)
+            let tree = try PercolatorJSON.decoder().decode(PanelTree.self, from: output)
+            #expect(PanelTreeCheck.firstRepeatedRow(in: tree.body) == repeated, "\(body)")
+            if let repeated {
+                #expect(throws: PanelRunFailure(message: "The view tree has two rows with id \"\(repeated)\"", exitCode: 0)) {
+                    try PanelRunner.tree(from: output, manifest: manifest, stderr: nil)
+                }
+            }
+        }
+    }
+
     @Test func anUnknownKindAnywhereInTheTreeIsNamed() throws {
         let manifest = try PanelManifest.parse(Data(PanelFake.manifest.utf8))
         let cases: [(String, String?)] = [
@@ -186,6 +207,9 @@ import Synchronization
             (#"{"kind":"grid","tiles":[{"id":"t","title":"T","actions":[\#(Self.sheetButton)]}]}"#, #"form field "slider""#),
             (#"{"kind":"board","columns":[{"id":"c","title":"C","cards":[{"id":"k","title":"K","actions":[\#(Self.sheetButton)]}]}]}"#,
              #"form field "slider""#),
+            // A nested row (221, #1436) is checked like a top one.
+            (#"{"kind":"list","sections":[{"id":"s","rows":[{"id":"r","title":"R","children":[{"id":"n","title":"N","accessories":[{"kind":"spark"}]}]}]}]}"#,
+             #"accessory "spark""#),
         ]
         for (body, unknown) in cases {
             let output = Data(#"{"panelAPI":1,"body":\#(body)}"#.utf8)

@@ -2454,6 +2454,7 @@ extension WireSurfaceTests {
         ],
         219: simulatorRawValues219,
         220: simulatorRawValues219,
+        221: simulatorRawValues219,
     ]
 
     @Test func currentVersionMatchesItsPinnedSimulatorRawValues() {

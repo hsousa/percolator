@@ -279,8 +279,13 @@ Every component draws with the platform's own controls; a panel never sets fonts
     `emptyText` (without it an empty section hides), `rows`.
   - **row**: `id`, `title`, `subtitle`, `body` (plain text, up to 4 lines), `icon`, `badges`, `accessories`, `actions`,
     `check` (a leading checkbox that runs its action with the new value), `disabled`, `detail` (shown when the row is
-    selected: a detail, form, empty, loading or error node) and `lazyDetail` (ask the program for the detail on
-    selection).
+    selected: a detail, form, empty, loading or error node), `lazyDetail` (ask the program for the detail on
+    selection), `children` (rows nested under this one, such as a CI run's jobs and their steps, or a comment's
+    replies; up to 8 levels; ids must be unique across the whole list, and a repeated one fails the run) and
+    `collapsed` (whether a row with children starts folded; it starts open otherwise, and the person's choice is
+    kept).
+  - A row with children shows a disclosure arrow and its children indented under it. Click the arrow, or use `→` to open
+    a row and `←` to fold it (pressed again, they move to its first child or its parent).
   - Clicking selects; double-click or `↵` runs the row's first action; all actions are in its context menu. On iPhone a
     tap shows the detail, or runs the first action when there is none; actions are also on swipe.
 - **detail**: `title`, `subtitle`, `fields` (label/value lines, each with an optional `role`, `monospaced`, or

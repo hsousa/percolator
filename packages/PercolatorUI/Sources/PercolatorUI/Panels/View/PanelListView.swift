@@ -21,7 +21,7 @@ struct PanelListView: View {
     private var mode: PanelSelection { list.selection ?? .none }
 
     var body: some View {
-        let rows = PanelListRules.visibleRows(list.sections) { model.isCollapsed($0) }
+        let rows = PanelListRules.visibleRows(list.sections, isCollapsed: { model.isCollapsed($0) }, isRowCollapsed: { model.isCollapsed($0) })
         let detailRow = detailHidden ? nil : PanelListRules.detailRow(selection: model.selection, in: rows)
         let showsDetail = detailRow.map { $0.detail != nil || model.detailLoad(row: $0.id) != nil || $0.lazyDetail == true } ?? false
         let placement = PanelListRules.detailPlacement(width: width, geometry: geometry)
@@ -144,6 +144,8 @@ struct PanelListView: View {
             }
             return .handled
         }
+        .onKeyPress(.leftArrow) { outlineKey(.left) }
+        .onKeyPress(.rightArrow) { outlineKey(.right) }
         #if os(macOS)
         .onDeleteCommand {
             guard let row = PanelListRules.detailRow(selection: model.selection, in: rows),
@@ -158,11 +160,14 @@ struct PanelListView: View {
             if !model.isCollapsed(section) {
                 if section.rows.isEmpty, let emptyText = section.emptyText {
                     Text(emptyText).foregroundStyle(.secondary).selectionDisabled()                }
-                ForEach(section.rows) { row in
+                let nests = PanelListRules.nests(section.rows)
+                ForEach(PanelListRules.outline(section.rows) { model.isCollapsed($0) }) { item in
+                    let row = item.row
                     PanelRowView(
                         row: row, runner: runner, selected: model.selection.contains(row.id),
-                        onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil)
-                                                .tag(row.id)
+                        onTap: geometry.rowActions == .swipe && !runner.selecting ? { primaryAction([row.id]) } : nil,
+                        outline: nests ? item : nil)
+                        .tag(row.id)
                         .selectionDisabled(row.disabled == true)
                 }
             }
@@ -193,6 +198,21 @@ struct PanelListView: View {
         } else if let title = section.title {
             Text(title)
         }
+    }
+
+    /// ←/→ on the one selected row (#1436, `PanelListRules.outlineMove`); a header form's field keeps its arrows.
+    private func outlineKey(_ key: PanelOutlineKey) -> KeyPress.Result {
+        guard model.editingForm == nil else { return .ignored }
+        let outline = list.sections.filter { !model.isCollapsed($0) }.flatMap { PanelListRules.outline($0.rows) { model.isCollapsed($0) } }
+        guard let move = PanelListRules.outlineMove(key, selection: model.selection, in: outline) else { return .ignored }
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) {
+            switch move {
+            case .expand(let id): model.row(id).map { model.setCollapsed($0, false) }
+            case .collapse(let id): model.row(id).map { model.setCollapsed($0, true) }
+            case .select(let id): model.select([id])
+            }
+        }
+        return .handled
     }
 
     /// Single: the clicked row only; none: the clicked row too, only to show its detail; multi: as the list gives it.
@@ -236,15 +256,19 @@ struct PanelRowView: View {
     let selected: Bool
     /// Touch outside edit mode (#1422): the row's tap (`PanelListRules.tap`); nil = the list's selection takes it.
     var onTap: (() -> Void)?
+    /// In a section whose rows nest (#1436): the row's depth and disclosure; nil = a flat list, drawn as before.
+    var outline: PanelOutlineRow?
     @Environment(\.panelGeometry) private var geometry
     @Environment(\.panelRowWidth) private var width
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     private var model: PanelTabModel { runner.model }
 
     var body: some View {
-        let layout = PanelListRules.layout(of: row, width: width, geometry: geometry)
+        let layout = PanelListRules.layout(of: row, width: width, depth: outline?.depth ?? 0, geometry: geometry)
         HStack(alignment: layout == .stacked ? .top : .center, spacing: geometry.rowSpacing) {
+            if let outline { disclosure(outline) }
             if row.check != nil { checkBox }
             if let icon = row.icon { PanelIconView(icon: icon) }
             switch layout {
@@ -261,9 +285,16 @@ struct PanelRowView: View {
         .help(row.title)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(PanelText.rowLabel(row, now: .now))
-        .accessibilityValue(selected ? String(localized: "Selected", bundle: #bundle) : "")
+        .accessibilityValue(outline.map { PanelText.outlineValue($0, selected: selected) }
+            ?? (selected ? String(localized: "Selected", bundle: #bundle) : ""))
         .accessibilityIdentifier(PanelIDs.row(row.id))
         .accessibilityActions {
+            if let outline, outline.disclosure != .none {
+                let collapsed = outline.disclosure == .collapsed
+                Button(collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle)) {
+                    toggle()
+                }
+            }
             ForEach(Array((row.disabled == true ? [] : row.actions ?? []).enumerated()), id: \.offset) { index, action in
                 Button(action.title) { runner.perform(action, id: PanelIDs.action(row.id, index), rows: [row.id]) }
             }
@@ -277,6 +308,35 @@ struct PanelRowView: View {
             && (hovering || selected || (row.actions ?? []).indices.contains {
                 model.isBusy(PanelIDs.action(row.id, $0)) || model.actFailure(PanelIDs.action(row.id, $0)) != nil
             })
+    }
+
+    private func toggle() {
+        withAnimation(Motion.toggle(reduceMotion: reduceMotion)) { model.toggleCollapsed(row) }
+    }
+
+    /// The indent, then the chevron (a plain button; an empty slot on a leaf so titles line up). The row reads its
+    /// state and offers Expand/Collapse as actions, so the chevron is hidden from accessibility.
+    private func disclosure(_ outline: PanelOutlineRow) -> some View {
+        let slot = max(geometry.disclosureSlot, geometry.minHitTarget)
+        return HStack(spacing: 0) {
+            Color.clear.frame(width: geometry.outlineInset(depth: outline.depth), height: 0)
+            if outline.disclosure == .none {
+                Color.clear.frame(width: slot, height: 0)
+            } else {
+                Button(action: toggle) {
+                    Image(systemName: "chevron.right")
+                        .rotationEffect(.degrees(outline.disclosure == .collapsed ? 0 : 90))
+                        .foregroundStyle(.secondary)
+                        .frame(width: slot)
+                        .frame(minHeight: geometry.minHitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(outline.disclosure == .collapsed ? String(localized: "Expand", bundle: #bundle) : String(localized: "Collapse", bundle: #bundle))
+                .accessibilityHidden(true)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .center)
     }
 
     private var checkBox: some View {

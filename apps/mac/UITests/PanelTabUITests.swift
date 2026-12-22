@@ -6,7 +6,7 @@ import XCTest
 /// a row action runs (#1424: `open.url` opens a browser tab; a verb the manifest doesn't declare is refused with a
 /// notice), a folder change redraws, a failed run keeps the tree under a banner, and a removed panel offers Remove.
 /// Grid and board (#1421): tiles select, a card dragged or moved by menu sends the move to the program, whose tree
-/// then decides where the card is.
+/// then decides where the card is. Nested rows (#1436): ←/→ collapse and expand.
 final class PanelTabUITests: PercolatorUITestCase {
     /// The fixture panel prints `tree.json` from its own folder: no executable of its own (a shell from the system).
     /// Each run first appends its stdin as one line to `events` in its cache (outside its folder: a write there reruns it).
@@ -223,6 +223,38 @@ final class PanelTabUITests: PercolatorUITestCase {
         XCTAssertTrue(element("panel-field-branch").exists)
         sheet.descendants(matching: .any).matching(identifier: "panel-cancel").firstMatch.click()
         XCTAssertTrue(waitGone(sheet), "Cancel didn't close the sheet")
+    }
+
+    /// Nested rows (#1436): a run starting collapsed over a job.
+    private static let outlineRows = #"""
+        {"id":"run","title":"Run 88","collapsed":true,"children":[{"id":"job","title":"Build"}]},
+        {"id":"other","title":"Run 87"}
+        """#
+
+    func testANestedRowExpandsWithRightArrowAndCollapsesWithLeft() async throws {
+        let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
+        _ = try installPanel(tree: Self.tree(rows: Self.outlineRows))
+        launchApp()
+        selectRoot(timeout: 20)
+        XCTAssertTrue(element("workspace").waitForExistence(timeout: 5))
+        let tab = try await openPanel(in: seed.root.id)
+        let tabElement = element("tab-\(Surface.panel(tab.id).id)")
+        XCTAssertTrue(tabElement.waitForExistence(timeout: 10), "the panel tab never showed")
+        tabElement.click()
+
+        // The run starts collapsed: its job isn't drawn.
+        let run = element("panel-row-run")
+        XCTAssertTrue(run.waitForExistence(timeout: 15), "the list never drew")
+        XCTAssertFalse(element("panel-row-job").exists, "a collapsed row drew its child")
+        XCTAssertTrue((run.value as? String)?.contains("Collapsed") ?? false, "the row doesn't say it's collapsed")
+
+        // → expands the selected run, ← collapses it again.
+        run.click()
+        app.typeKey(.rightArrow, modifierFlags: [])
+        XCTAssertTrue(element("panel-row-job").waitForExistence(timeout: 5), "→ didn't show the child row")
+        XCTAssertTrue((run.value as? String)?.contains("Expanded") ?? false, "the row doesn't say it's expanded")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(waitGone(element("panel-row-job"), timeout: 5), "← didn't hide the child row")
     }
 
     /// A grid (#1421): tiles draw and a click selects one.

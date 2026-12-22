@@ -74,6 +74,10 @@ public struct PanelGeometry: Equatable, Sendable {
     public var formMaxWidth: CGFloat
     /// The least width and height of anything tappable (touch: 44 pt).
     public var minHitTarget: CGFloat
+    /// One level of a nested row's indent (#1436); the system outline indent.
+    public var outlineIndent: CGFloat = 16
+    /// A nested list's disclosure column: the chevron's slot before the check and icon.
+    public var disclosureSlot: CGFloat = 12
 
     public static let mac = PanelGeometry(
         rowMinHeight: 0, inlineRowMinWidth: 420, rowHorizontalPadding: Spacing.l, rowVerticalPadding: Spacing.s,
@@ -95,7 +99,7 @@ public struct PanelGeometry: Equatable, Sendable {
         detailPadding: Spacing.xl, bannerDetailMaxHeight: 200, detailSplitMinWidth: 700, gridTileMinWidth: 160, gridSpacing: Spacing.l,
         tileCornerRadius: 12, boardLayout: .pages, boardColumnWidth: 300, boardColumnSpacing: Spacing.l,
         cardSpacing: Spacing.m, cardPadding: Spacing.l, cardCornerRadius: BaseTokens.cardCornerRadius, columnAccentHeight: 3,
-        fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44
+        fieldCornerRadius: 10, formMaxWidth: .infinity, minHitTarget: 44, outlineIndent: 20, disclosureSlot: 16
     )
 
     /// How a board lays out at a compact (iPhone, narrow iPad pane) or regular width.

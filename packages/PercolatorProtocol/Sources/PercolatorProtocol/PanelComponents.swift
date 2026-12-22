@@ -172,9 +172,17 @@ public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
     public var detail: PanelNode?
     /// The program draws the detail when the row is selected (a `detail` input).
     public var lazyDetail: Bool?
+    /// Nested rows (221, #1436), drawn one indent deeper under a disclosure; at most `maxDepth` levels including this
+    /// row (deeper ones are dropped on decode). Ids are unique across the whole list.
+    public var children: [PanelRow]?
+    /// The initial state of a row with children (nil = expanded); the client keeps it after that.
+    public var collapsed: Bool?
+
+    /// The deepest nesting a list keeps: a row and up to 7 levels under it.
+    public static let maxDepth = 8
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, body, icon, badges, accessories, actions, check, disabled, detail, lazyDetail
+        case id, title, subtitle, body, icon, badges, accessories, actions, check, disabled, detail, lazyDetail, children, collapsed
     }
 
     public init(from decoder: any Decoder) throws {
@@ -191,7 +199,29 @@ public struct PanelRow: Codable, Hashable, Sendable, Identifiable {
         disabled = container.lossy(forKey: .disabled)
         detail = container.lossy(forKey: .detail)
         lazyDetail = container.lossy(forKey: .lazyDetail)
+        children = container.decodeLossyList(PanelRow.self, forKey: .children)?.map { $0.trimmed(levels: Self.maxDepth - 1) }
+        collapsed = container.lossy(forKey: .collapsed)
     }
+
+    /// This row with at most `levels` levels of rows under it.
+    private func trimmed(levels: Int) -> PanelRow {
+        var row = self
+        row.children = levels <= 1 ? nil : children?.map { $0.trimmed(levels: levels - 1) }
+        return row
+    }
+
+    /// This row and its descendants, depth first (drawn order with everything expanded).
+    public var withDescendants: [PanelRow] { [self] + (children ?? []).flatMap(\.withDescendants) }
+}
+
+extension PanelSection {
+    /// Every row, nested ones included, depth first.
+    public var allRows: [PanelRow] { rows.flatMap(\.withDescendants) }
+}
+
+extension PanelList {
+    /// Every row of every section, nested ones included, depth first.
+    public var allRows: [PanelRow] { sections.flatMap(\.allRows) }
 }
 
 /// A leading checkbox; clicking it runs `action` with the row id and the new value.

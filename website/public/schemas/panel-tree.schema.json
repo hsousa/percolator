@@ -750,6 +750,17 @@
         "check" : {
           "$ref" : "#/$defs/check"
         },
+        "children" : {
+          "description" : "Nested rows under a disclosure, at most 8 levels deep; ids unique across the list.",
+          "items" : {
+            "$ref" : "#/$defs/row"
+          },
+          "type" : "array"
+        },
+        "collapsed" : {
+          "description" : "A row with children: the initial state (default expanded); the person's choice is kept after that.",
+          "type" : "boolean"
+        },
         "detail" : {
           "$ref" : "#/$defs/rowDetail",
           "description" : "Shown when the row is selected."

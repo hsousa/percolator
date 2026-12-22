@@ -422,6 +422,24 @@ passes stays exactly as given. `PanelTintTests` checks every tint on a 216-colou
 - Accessibility: a row is one element (`.combine`): label = title, subtitle, badges, accessories in order; value =
   selected; actions as accessibility custom actions. Ids `panel-section-<id>`, `panel-row-<id>`,
   `panel-action-<row id>-<n>`.
+- Nesting (221, #1436): a row's `children` are rows one level under it (at most `PanelRow.maxDepth` = 8 levels with
+  the top one; deeper ones dropped on decode; ids unique across the list: a repeat fails the run,
+  `PanelTreeCheck.firstRepeatedRow`). Selection never rests on a hidden row: collapsing (or a redraw that hides
+  one) moves it to the nearest drawn ancestor, dropped when that one is disabled; ←/→ never select a disabled row.
+  `PanelSection.allRows`/`PanelList.allRows` (depth first) is THE walk every lookup, prune and click check uses.
+  Drawn from `PanelListRules.outline` (pure): each level indents `outlineIndent` (Mac 16, touch 20); in a section
+  with any nesting every row keeps a disclosure column (`disclosureSlot`, at least `minHitTarget`): a chevron
+  `Button` on a row with children (never `DisclosureGroup`), empty on a leaf. A row lays out at its own width
+  (`layout(of:width:depth:)`), so a deep row stacks sooner. Both row layouts nest the same; a flat list draws as
+  before.
+- Collapsed: `collapsed` seeds a row with children (nil = expanded); then `PanelTabModel.isCollapsed(_ row:)` keeps the
+  person's choice per client by row id, across trees. Collapsing a row whose descendant is selected selects the row
+  instead (the detail never shows a hidden row). A leaf ignores `collapsed`.
+- Keys (Finder's rule, `PanelListRules.outlineMove`, one selected drawn row): → expands, then selects the first child;
+  ← collapses, then selects the parent. A header form's focus keeps the arrows.
+- Nested accessibility: still one element per row; the chevron is hidden; value adds Expanded/Collapsed and "level N"
+  (`PanelText.outlineValue`, only for nested rows or rows with children); Expand/Collapse is the row's first custom
+  action. The agent tools' outline prints children one level under their parent.
 
 ## Detail
 

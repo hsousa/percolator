@@ -152,7 +152,7 @@ extension PanelTabModel {
             case .form(let form)?: add(form)
             case .list(let list)?:
                 for header in list.header ?? [] { visit(header) }
-                for row in list.sections.flatMap(\.rows) {
+                for row in list.allRows {
                     visit(row.actions)
                     visit(row.detail)
                 }

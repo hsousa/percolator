@@ -70,6 +70,7 @@ enum PanelOutline {
         if row.disabled == true { line += " disabled" }
         line += decorations(row.badges, row.accessories)
         if row.lazyDetail == true { line += " (lazy detail)" }
+        if row.collapsed == true, !(row.children ?? []).isEmpty { line += " collapsed" }
         out.add(depth, line)
         if let body = row.body { out.add(depth + 1, "body \(quoted(body))") }
         if let check = row.check { out.add(depth + 1, "on check \(verb(check.action))") }
@@ -78,6 +79,8 @@ enum PanelOutline {
             out.add(depth + 1, "detail:")
             node(detail, depth: depth + 2, into: &out)
         }
+        // Nested rows (#1436) one level under their parent's own lines.
+        for child in row.children ?? [] { self.row(child, depth: depth + 1, into: &out) }
     }
 
     private static func tile(_ tile: PanelTile, kind: String, depth: Int, into out: inout Builder) {

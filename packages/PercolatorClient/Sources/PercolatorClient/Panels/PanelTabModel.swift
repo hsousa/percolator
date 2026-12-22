@@ -113,6 +113,8 @@ public final class PanelTabModel {
     @ObservationIgnored public var effects: (any PanelEffects)?
 
     private var collapsed: [String: Bool] = [:]
+    /// Rows with children the person collapsed or expanded (#1436), by row id.
+    private var collapsedRows: [String: Bool] = [:]
     private var busy: Set<String> = []
     private var checks: [String: Bool] = [:]
     private var checksInFlight: Set<String> = []
@@ -190,12 +192,18 @@ public final class PanelTabModel {
     }
 
     public func row(_ id: String) -> PanelRow? {
-        sections?.lazy.flatMap(\.rows).first { $0.id == id }
+        sections?.lazy.flatMap(\.allRows).first { $0.id == id }
     }
 
     public func isCollapsed(_ section: PanelSection) -> Bool {
         guard section.collapsible == true else { return false }
         return collapsed[section.id] ?? (section.collapsed ?? false)
+    }
+
+    /// A row with children (#1436): the person's choice, else the tree's `collapsed`. A leaf is never collapsed.
+    public func isCollapsed(_ row: PanelRow) -> Bool {
+        guard !(row.children ?? []).isEmpty else { return false }
+        return collapsedRows[row.id] ?? (row.collapsed ?? false)
     }
 
     /// A click on `id` is running: sent from here, or any client's as the daemon reports it (`PanelView.acts`).
@@ -306,9 +314,9 @@ public final class PanelTabModel {
         runSeen = view.running
         followOwnRun(view)
         guard view.updatedAt != previous || runEnded else { return }
-        let rows = Set((sections ?? []).flatMap { $0.rows.map(\.id) })
+        let rows = Set((sections ?? []).flatMap { $0.allRows.map(\.id) })
         viewSettles += 1
-        selection.formIntersection(selectableIDs)
+        selection = liftingHiddenSelection(selection.intersection(selectableIDs))
         for id in checks.keys where !checksInFlight.contains(id) { checks[id] = nil }
         settleMoves()
         for (id, answeredAt) in detailsAnswered where !view.running && (runEnded || view.updatedAt != answeredAt) {
@@ -336,6 +344,39 @@ public final class PanelTabModel {
 
     public func toggleCollapsed(_ section: PanelSection) {
         collapsed[section.id] = !isCollapsed(section)
+    }
+
+    public func toggleCollapsed(_ row: PanelRow) { setCollapsed(row, !isCollapsed(row)) }
+
+    /// Collapses or expands a row with children (a leaf stays as it is). Collapsing hides its descendants: a selected
+    /// one is replaced by the row itself (dropped if it's disabled), so the detail never shows a hidden row.
+    public func setCollapsed(_ row: PanelRow, _ value: Bool) {
+        guard !(row.children ?? []).isEmpty, isCollapsed(row) != value else { return }
+        collapsedRows[row.id] = value
+        guard value else { return }
+        let hidden = Set(row.withDescendants.dropFirst().map(\.id))
+        guard !selection.isDisjoint(with: hidden) else { return }
+        select(selection.subtracting(hidden).union(row.disabled == true ? [] : [row.id]))
+    }
+
+    /// The selection with each row hidden under a collapsed row swapped for its nearest drawn ancestor (dropped when
+    /// that one is disabled): what a redraw leaves, as collapsing by hand does.
+    private func liftingHiddenSelection(_ selection: Set<String>) -> Set<String> {
+        var lifted: Set<String> = []
+        func visit(_ rows: [PanelRow], shutAncestor: PanelRow?) {
+            for row in rows {
+                if selection.contains(row.id) {
+                    if let shutAncestor {
+                        if shutAncestor.disabled != true { lifted.insert(shutAncestor.id) }
+                    } else {
+                        lifted.insert(row.id)
+                    }
+                }
+                visit(row.children ?? [], shutAncestor: shutAncestor ?? (isCollapsed(row) ? row : nil))
+            }
+        }
+        for section in sections ?? [] { visit(section.rows, shutAncestor: nil) }
+        return lifted.union(selection.subtracting(Set((sections ?? []).flatMap { $0.allRows.map(\.id) })))
     }
 
     /// Selects `rows`; one lazy-detail row without its detail asks the program for it (once until Retry).

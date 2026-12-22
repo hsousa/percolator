@@ -19,7 +19,7 @@ extension PanelTabModel {
     /// Ids a selection may hold: rows, tiles and cards in the tree.
     var selectableIDs: Set<String> {
         switch tree?.body {
-        case .list(let list)?: Set(list.sections.flatMap { $0.rows.map(\.id) })
+        case .list(let list)?: Set(list.allRows.map(\.id))
         case .grid(let grid)?: Set(grid.tiles.map(\.id))
         case .board(let board)?: Set(board.columns.flatMap { $0.cards.map(\.id) })
         default: []

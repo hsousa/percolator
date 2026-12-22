@@ -1477,7 +1477,7 @@ import Testing
             "SlotPrioritizeParams": ["minutes", "sessionID"],
             "SlotCancelParams": ["jobID"],
         ],
-    ].merging(Dictionary(uniqueKeysWithValues: (184...220).map { ($0, SlotsWireTests.fields184) })) { $1 }
+    ].merging(Dictionary(uniqueKeysWithValues: (184...221).map { ($0, SlotsWireTests.fields184) })) { $1 }
 
     private func keys(_ value: some Encodable) throws -> [String] {
         let object = try JSONSerialization.jsonObject(with: PercolatorJSON.encoder().encode(value)) as? [String: Any]

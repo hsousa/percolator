@@ -120,6 +120,41 @@
       }
     },
     {
+      "id": "outline",
+      "title": "Nested rows",
+      "covers": [ "list.row.children", "list.row.children.collapsed", "list.row.children.deep" ],
+      "tree": {
+        "panelAPI": 1,
+        "body": {
+          "kind": "list", "selection": "single",
+          "sections": [
+            { "id": "runs", "title": "CI runs", "rows": [
+              { "id": "run-88", "title": "CI #88", "subtitle": "main · 4 min ago", "icon": { "symbol": "xmark.circle.fill", "role": "error" },
+                "badges": [ { "text": "failed", "role": "error" } ],
+                "children": [
+                  { "id": "job-build", "title": "build", "icon": { "symbol": "checkmark.circle.fill", "role": "success" },
+                    "accessories": [ { "kind": "text", "value": "2m 10s" } ], "collapsed": true,
+                    "children": [ { "id": "step-checkout", "title": "Checkout" }, { "id": "step-compile", "title": "Compile" } ] },
+                  { "id": "job-test", "title": "test", "icon": { "symbol": "xmark.circle.fill", "role": "error" },
+                    "children": [
+                      { "id": "step-unit", "title": "Unit tests", "icon": { "symbol": "xmark.circle", "role": "error" },
+                        "children": [ { "id": "case-parses", "title": "parsesEmpty()", "subtitle": "Expected 0, got 1",
+                          "detail": { "kind": "detail", "title": "parsesEmpty()", "text": "ConfigTests.swift:42: Expected 0, got 1", "monospaced": true } } ] }
+                    ] }
+                ] },
+              { "id": "run-87", "title": "CI #87", "subtitle": "main · 1 h ago", "icon": { "symbol": "checkmark.circle.fill", "role": "success" }, "collapsed": true,
+                "children": [ { "id": "job-87", "title": "build" } ] },
+              { "id": "run-86", "title": "CI #86 (no jobs)", "subtitle": "cancelled", "icon": { "symbol": "minus.circle" } }
+            ] },
+            { "id": "review", "title": "Review thread", "rows": [
+              { "id": "r-1", "title": "alice", "body": "Should this be optional?", "children": [
+                { "id": "r-2", "title": "hsousa", "body": "Yes, older daemons omit it." } ] }
+            ] }
+          ]
+        }
+      }
+    },
+    {
       "id": "checklist-threads",
       "title": "Checklist and threads",
       "covers": [

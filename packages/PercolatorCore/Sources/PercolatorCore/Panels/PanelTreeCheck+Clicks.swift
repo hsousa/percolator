@@ -56,7 +56,7 @@ private struct Clickable {
         case .list(let list):
             for header in list.header ?? [] { add(header) }
             // A disabled row's actions and check are hidden; its detail (inline or lazy) still shows.
-            for row in list.sections.flatMap(\.rows) {
+            for row in list.allRows {
                 if let detail = row.detail { add(detail) }
                 if row.lazyDetail == true { lazyRows.insert(row.id) }
                 guard row.disabled != true else { continue }

@@ -187,5 +187,6 @@ extension WireSurfaceTests {
         218: #"{"existingBranch":{"name":"x"}}"#,
         219: #"{"existingBranch":{"name":"x"}}"#,
         220: #"{"existingBranch":{"name":"x"}}"#,
+        221: #"{"existingBranch":{"name":"x"}}"#,
     ]
 }

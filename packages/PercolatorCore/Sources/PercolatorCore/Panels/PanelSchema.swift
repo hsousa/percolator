@@ -214,6 +214,8 @@ enum PanelSchema {
                     "actions": list(ref("action")), "check": ref("check"), "disabled": boolean(),
                     "detail": ref("rowDetail", "Shown when the row is selected."),
                     "lazyDetail": boolean("The program draws the detail when the row is selected (a detail event)."),
+                    "children": list(ref("row"), "Nested rows under a disclosure, at most \(PanelRow.maxDepth) levels deep; ids unique across the list."),
+                    "collapsed": boolean("A row with children: the initial state (default expanded); the person's choice is kept after that."),
                 ],
                 required: ["id", "title"]),
             "check": object(

@@ -305,6 +305,16 @@ import PercolatorProtocol
             "  spacer (what follows sits at the trailing edge)", "  unknown toolbar item \"sparkle\"",
             "grid (1 tile)", "  tile \"g\" \"G\"",
         ])
+        // Nested rows (#1436) print one level under their parent, a collapsed parent marked.
+        let nested = try Self.tree(#"""
+            {"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[
+              {"id":"run","title":"Run","collapsed":true,"actions":[{"title":"Open","action":{"verb":"refresh"}}],
+               "children":[{"id":"job","title":"Job","children":[{"id":"step","title":"Step"}]}]}]}]}}
+            """#)
+        #expect(PanelOutline.lines(nested) == [
+            "panelAPI 1", "list", "  section \"s\"", "    row \"run\" \"Run\" collapsed", "      action \"Open\" -> refresh",
+            "      row \"job\" \"Job\"", "        row \"step\" \"Step\"",
+        ])
         let failing = try Self.tree(#"{"panelAPI":1,"body":{"kind":"error","title":"Down","message":"try later","retry":true}}"#)
         #expect(PanelOutline.lines(failing) == ["panelAPI 1", "error \"Down\" - \"try later\" (retry)"])
         let unknown = try Self.tree(#"{"panelAPI":1,"body":{"kind":"hologram"}}"#)

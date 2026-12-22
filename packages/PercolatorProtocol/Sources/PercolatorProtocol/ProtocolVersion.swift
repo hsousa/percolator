@@ -328,7 +328,9 @@ public enum ProtocolVersion {
 /// 219: `BrowserMediaAttachParams.stills` (optional); lane frame flag 0x10 + u32 content id, lane tags 7 `still` (a lossless
 ///      picture of a settled page in chunks) and 8 `stillAck`, sent only on a stream attached with `stills` (#1521)
 /// 220: panel toolbar item kind `spacer` (no fields; an older client draws its unknown placeholder) (#1494)
-    public static let current = 220
+/// 221: panel list rows nest (#1436): `PanelRow.children` (`[PanelRow]`, optional, lossy, <= `PanelRow.maxDepth` levels)
+///      and `PanelRow.collapsed` (optional, lossy)
+    public static let current = 221
     /// The first version whose Mac app draws `panel.render` (#1427, ADR 0052).
     public static let panelRender = 211
     /// The first version whose clients get a VT snapshot on attach and leave every terminal query to the daemon (#1386).

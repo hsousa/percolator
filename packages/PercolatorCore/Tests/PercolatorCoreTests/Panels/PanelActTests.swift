@@ -79,6 +79,19 @@ import PercolatorProtocol
 
     // MARK: - What a click may run
 
+    @Test func aNestedRowsActionCheckAndLazyDetailAreCarried() async throws {
+        let (rig, tab) = try await Self.opened(#"""
+        {"panelAPI":1,"body":{"kind":"list","sections":[{"id":"s","rows":[{"id":"run","title":"Run","collapsed":true,"children":[
+          {"id":"job","title":"Job","lazyDetail":true,"check":{"value":false,"action":{"verb":"callback","id":"tick"}},
+           "actions":[{"title":"Copy","action":{"verb":"copy","text":"job"}}]}]}]}]}}
+        """#)
+        defer { rig.f.temp.remove() }
+        #expect(try effect(await click(rig, tab, Self.verb("copy", ["text": .string("job")]))) == .copy("job"))
+        #expect(code(await act(rig, tab, .check(row: "job", value: true, action: Self.tick))) == nil)
+        #expect(code(await act(rig, tab, .detail(row: "job"))) == nil)
+        #expect(code(await act(rig, tab, .detail(row: "run"))) == .panelActionGone)
+    }
+
     @Test func aVerbTheTreeDoesntCarryOrADisabledOneIsRefusedAndRunsNothing() async throws {
         let (rig, tab) = try await Self.opened()
         defer { rig.f.temp.remove() }

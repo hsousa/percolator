@@ -166,6 +166,9 @@ struct PanelRunner: Sendable {
         if let unknown = PanelTreeCheck.firstUnknown(in: tree) {
             throw PanelRunFailure(message: "The view tree has a \(unknown) panelAPI \(tree.panelAPI) doesn't define", stderr: stderr, exitCode: 0)
         }
+        if let repeated = PanelTreeCheck.firstRepeatedRow(in: tree.body) {
+            throw PanelRunFailure(message: "The view tree has two rows with id \"\(repeated)\"", stderr: stderr, exitCode: 0)
+        }
         return tree
     }
 
@@ -222,6 +225,13 @@ enum PanelTreeCheck {
         return firstUnknown(in: tree.body)
     }
 
+    /// The first row id a list repeats (sections and nested rows alike: ids are unique across the list, #1436).
+    static func firstRepeatedRow(in node: PanelNode) -> String? {
+        guard case .list(let list) = node else { return nil }
+        var seen: Set<String> = []
+        return list.allRows.first { !seen.insert($0.id).inserted }?.id
+    }
+
     static func firstUnknown(in node: PanelNode) -> String? {
         switch node {
         case .unknown(let kind, _):
@@ -230,7 +240,7 @@ enum PanelTreeCheck {
             for header in list.header ?? [] {
                 if let found = firstUnknown(in: header) { return found }
             }
-            for row in list.sections.flatMap(\.rows) {
+            for row in list.allRows {
                 if let found = firstUnknown(in: row.accessories) ?? firstUnknown(in: row.actions) { return found }
                 if let detail = row.detail, let found = firstUnknown(in: detail) { return found }
             }

@@ -29,6 +29,7 @@ public enum PanelGallery {
         "list.row.accessory.text", "list.row.accessory.date", "list.row.accessory.count", "list.row.accessory.symbol",
         "list.row.accessory.progress", "list.row.accessory.spinner",
         "list.row.actions", "list.row.action.destructive", "list.row.action.confirm", "list.row.disabled",
+        "list.row.children", "list.row.children.collapsed", "list.row.children.deep",
         "list.detail.inline", "list.detail.lazy", "list.detail.form",
         "detail.fields", "detail.text", "detail.text.monospaced", "detail.actions",
         "form.text", "form.textarea", "form.picker", "form.segmented", "form.toggle", "form.required", "form.error",

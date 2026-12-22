@@ -54,7 +54,7 @@ A one-line row: tool line, activity mark, task row, compact notice.
 - Built by `LineGeometry` (drawn: `mark`, `glyphRect`, `textX`, `textTop`) and its SwiftUI twin `LineStack` + `RowIcon` /
   `LineGlyph`. Lines: tool, tool group (its live entry and job lines hang at `textX`), subagent header, activity (the
   bubbles are the glyph square), thinking (its bar under the slot's middle), notice, exit, turn footer mark.
-- Messages into the turn (#1512): the prompt bubble. States: delivered (dimmed as a queued one, caption "Delivered"; `prompt.queued.delivered`), read (a plain bubble inside its turn; `prompt.midTurn`).
+- Messages into the turn (#1512): the prompt bubble. States: delivered (dimmed as a queued one, caption "Delivered", its actions on hover; `prompt.queued.delivered`), read (a plain bubble inside its turn; `prompt.midTurn`).
   Quick reply = prose in the secondary colour under a small "Quick reply" caption, never a card (`prose.quickReply`).
 - Turn fold (#1508): a line. States: finished (`clock` mark, "Worked for …"), running (`clock`, "Working" + the turn's time ticking after it, `ElapsedSlot` from the prompt's send),
   with failures (trailing "N failed" + triangle in `statusError`), open and closed (its chevron), woken (`bell` mark, "Followed up for …", "Following up" running, no time ticking; no steps = no count). Words secondary;

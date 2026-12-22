@@ -54,18 +54,18 @@ enum TranscriptGap {
         }
     }
 
-    /// Under a queued prompt with another waiting message or its quick reply below, or last: its strip always shows (Send now), so the strip
-    /// alone would touch the next bubble or the composer.
+    /// Under a queued prompt with a message below, or last: its strip always shows (Send now), so the strip alone would
+    /// touch the next bubble or the composer. A delivered one's shows on hover only (#1512): spaced as any prompt.
     static let queued = message + related
 
     static func between(_ above: TranscriptRow, _ below: TranscriptRow) -> Double {
-        if case .queued = above, [.prompt, .prose].contains(kind(of: below)) { return queued }
+        if case .queued(let prompt, _) = above, !prompt.isDelivered, [.prompt, .prose].contains(kind(of: below)) { return queued }
         return between(kind(of: above), kind(of: below))
     }
 
     /// Under the last row.
     static func below(last row: TranscriptRow) -> Double {
-        if case .queued = row { return queued }
+        if case .queued(let prompt, _) = row, !prompt.isDelivered { return queued }
         return bottom
     }
 

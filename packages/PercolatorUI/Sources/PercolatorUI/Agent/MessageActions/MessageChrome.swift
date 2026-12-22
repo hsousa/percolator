@@ -22,7 +22,7 @@ enum MessageStripPlacement {
 }
 
 /// A top-level message row's content plus its actions: on macOS a fixed strip under the content holding the toolbar,
-/// shown while the row is hovered, while one of its buttons has keyboard focus, or always for kinds that ask; elsewhere
+/// shown while the row is hovered, while one of its buttons has keyboard focus, or always while it is queued; elsewhere
 /// a context menu with the same actions. The strip is always there, so showing the toolbar never changes the row's height.
 struct MessageChrome<Content: View>: View {
     let target: MessageTarget
@@ -63,8 +63,8 @@ struct MessageChrome<Content: View>: View {
 
 #if os(macOS)
 /// A message's action strip (`MessageActions.stripHeight` tall, its row's width): the toolbar shown while `isHovered`,
-/// while one of its buttons has keyboard focus (SwiftUI's on a hosted row, `keyboardFocus` on a drawn one), or always for
-/// kinds that ask. Under a hosted row's content
+/// while one of its buttons has keyboard focus (SwiftUI's on a hosted row, `keyboardFocus` on a drawn one), or always
+/// while it is queued. Under a hosted row's content
 /// (`MessageChrome`) and in the drawn rows' table overlay (`TranscriptChromeOverlay`).
 struct MessageStrip: View {
     /// The strip's coordinate space: where its reported items are (`MessageStripReport.Item.frame`).
@@ -82,7 +82,7 @@ struct MessageStrip: View {
     @FocusState private var focusedAction: String?
 
     private var isShown: Bool {
-        isHovered || focusedAction != nil || keyboardFocus != nil || MessageActions.toolbarAlwaysVisible(for: target.kind)
+        isHovered || focusedAction != nil || keyboardFocus != nil || MessageActions.toolbarAlwaysVisible(for: target)
             || MessageActions.toolbarForcedVisible(for: target, context: context)
     }
 

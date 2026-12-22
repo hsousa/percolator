@@ -1,7 +1,7 @@
 import XCTest
 
 /// Queued messages (#148): a message sent while a turn runs waits at the end of the transcript as a queued row (caption
-/// `queued-caption-<row id>`, its text in `value`, toolbar always shown) with Edit, Cancel and Send now. The fake `claude` keeps its first turn
+/// `queued-caption-<row id>`, its text in `value`, toolbar always shown until it is delivered) with Edit, Cancel and Send now. The fake `claude` keeps its first turn
 /// running until the daemon interrupts it (then ends it with an interrupted result); every later prompt gets a quick
 /// successful turn (`Queued reply <n>.`). Row ids are daemon-made, so elements are matched by id prefix; text lookups are
 /// scoped to the transcript.
@@ -148,7 +148,9 @@ final class QueuedMessagesUITests: PercolatorUITestCase {
         XCTAssertTrue(caption().waitForExistence(timeout: 20), "the message never showed")
         XCTAssertTrue(waitForCaption("Delivered"), "caption: \(captionText())")
         XCTAssertTrue(quickReply(1).waitForExistence(timeout: 10), "no quick reply under the message")
-        XCTAssertTrue(wait(action("interrupt-send"), "hittable == true", timeout: 10))
+        XCTAssertTrue(wait(action("interrupt-send"), "exists == false", timeout: 10), "a delivered message shows its toolbar without hover")
+        caption().hover()
+        XCTAssertTrue(wait(action("interrupt-send"), "hittable == true", timeout: 10), "hover shows no toolbar")
         XCTAssertFalse(action("send-now").exists, "a delivered message still offers Send now")
 
         field.click()

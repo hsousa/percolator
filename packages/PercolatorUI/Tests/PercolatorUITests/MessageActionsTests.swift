@@ -88,9 +88,13 @@ import Testing
         #expect(recorder.strings == [""])
     }
 
-    @Test func onlyQueuedMessagesKeepTheirToolbarAlwaysVisible() {
-        for kind in [MessageKind.prompt, .reply] { #expect(!MessageActions.toolbarAlwaysVisible(for: kind)) }
-        #expect(MessageActions.toolbarAlwaysVisible(for: .queued))
+    /// A delivered message (#1512) reads as sent: its toolbar waits for hover.
+    @Test func onlyMessagesStillQueuedKeepTheirToolbarAlwaysVisible() throws {
+        for kind in [MessageKind.prompt, .reply] {
+            #expect(!MessageActions.toolbarAlwaysVisible(for: MessageTarget(rowID: "r", kind: kind, text: "t", isStreaming: false)))
+        }
+        #expect(MessageActions.toolbarAlwaysVisible(for: try queuedTarget()))
+        #expect(!MessageActions.toolbarAlwaysVisible(for: try queuedTarget(delivered: true)))
     }
 
     // MARK: Queued messages

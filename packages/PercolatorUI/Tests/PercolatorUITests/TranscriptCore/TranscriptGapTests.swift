@@ -87,11 +87,12 @@ import Testing
         #expect(TranscriptGap.between(first, second) == MessageActions.stripHeight + TranscriptGap.related)
     }
 
-    /// #1512: its quick reply under it clears the strip too; the reply itself is spaced as prose.
-    @Test func aQuickReplyUnderAWaitingMessageClearsItsStrip() {
+    /// #1512: a delivered message's strip shows on hover only, so it is spaced as any prompt, its quick reply as prose.
+    @Test func aDeliveredMessageIsSpacedAsAPrompt() {
         let queued = TranscriptRow.queued(QueuedPrompt(id: "a", text: "one", queuedAt: .now, delivered: true), paused: false)
         let reply = TranscriptRow.quickReply(id: "quick-reply-a", text: "Soon")
-        #expect(TranscriptGap.between(queued, reply) == MessageActions.stripHeight + TranscriptGap.related)
+        #expect(TranscriptGap.between(queued, reply) == TranscriptGap.message)
+        #expect(TranscriptGap.below(last: queued) == TranscriptGap.bottom)
         #expect(TranscriptGap.kind(of: reply) == .prose)
     }
 

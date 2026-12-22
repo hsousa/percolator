@@ -1,0 +1,1 @@
+FIXED: A delivered message shows its buttons only when you point at it. (#1542)

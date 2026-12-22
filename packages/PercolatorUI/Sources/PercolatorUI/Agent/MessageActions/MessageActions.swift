@@ -240,12 +240,12 @@ public enum MessageActions {
         context.reader?.speakingRowID == target.rowID
     }
 
-    /// Whether a kind's toolbar shows without hover or focus: a queued message's, so Send now and Cancel stay in reach
-    /// while it waits.
-    public static func toolbarAlwaysVisible(for kind: MessageKind) -> Bool {
-        switch kind {
+    /// Whether a message's toolbar shows without hover or focus: a queued one's, so Send now and Cancel stay in reach
+    /// while it waits. One delivered into the turn (#1512) reads as sent: hover, like any prompt.
+    public static func toolbarAlwaysVisible(for target: MessageTarget) -> Bool {
+        switch target.kind {
         case .prompt, .reply: false
-        case .queued: true
+        case .queued: !target.delivered
         }
     }
 }

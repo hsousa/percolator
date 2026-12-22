@@ -38,8 +38,8 @@ import UIKit
     func connection(_ host: HostRef) -> HostConnection? { hosts.hosts.first { $0.ref == host } }
 
     /// Each host's icon cache, for the project tiles on palette rows (#1458); set on every palette the shell opens.
-    var projectIconCaches: @MainActor @Sendable (HostRef) -> ProjectIconCache? {
-        { [scope] host in scope(host)?.projectIcons }
+    var projectIconCaches: PaletteProjectIcons {
+        PaletteProjectIcons { [scope] host in scope(host)?.projectIcons }
     }
 
     /// The host the scene shows (`HostButtonModel.shownHost`, the one rule).

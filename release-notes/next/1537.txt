@@ -1,0 +1,1 @@
+INTERNAL: The palette's project icon lookup is a struct in the environment, clearing the @Entry closure warning in app builds. (#1537)

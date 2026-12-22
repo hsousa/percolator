@@ -304,6 +304,15 @@ import Testing
         #expect(opened == [.auto, .side], "the toolbar's + aims at Auto, a region's at its region")
     }
 
+    @Test func paletteProjectIconsAnswerPerHostAndNoneKnowsNoCache() {
+        let studio = HostRef.remote("h-1"), other = HostRef.remote("h-2")
+        let cache = ProjectIconCache { _, _ in ProjectIconImage(data: Data(), type: "png", token: "t") }
+        let icons = PaletteProjectIcons { $0 == studio ? cache : nil }
+        #expect(icons(studio) === cache)
+        #expect(icons(other) == nil)
+        #expect(PaletteProjectIcons.none(studio) == nil)
+    }
+
     @Test func kindsMapToIOSNewTabKinds() {
         #expect(PaletteOpenKind.tasks.newTabKind == nil)
         #expect(PaletteOpenKind.allCases.compactMap(\.newTabKind) == [.terminal, .diff, .files, .browser, .simulator])

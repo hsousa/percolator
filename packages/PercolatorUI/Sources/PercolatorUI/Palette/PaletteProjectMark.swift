@@ -19,10 +19,20 @@ public struct PaletteProjectMark: Equatable, Sendable {
     }
 }
 
+/// A host's icon cache, for an image icon's bytes; nil = none known (the tile falls back to the default glyph).
+public struct PaletteProjectIcons: Sendable {
+    private let cache: @MainActor @Sendable (HostRef) -> ProjectIconCache?
+
+    public init(_ cache: @escaping @MainActor @Sendable (HostRef) -> ProjectIconCache?) { self.cache = cache }
+
+    @MainActor public func callAsFunction(_ host: HostRef) -> ProjectIconCache? { cache(host) }
+
+    public static let none = PaletteProjectIcons { _ in nil }
+}
+
 extension EnvironmentValues {
-    /// A host's icon cache, for an image icon's bytes; nil = none known (the tile falls back to
-    /// the default glyph). Set by each app's palette host.
-    @Entry public var paletteProjectIcons: @MainActor @Sendable (HostRef) -> ProjectIconCache? = { _ in nil }
+    /// Set by each app's palette host.
+    @Entry public var paletteProjectIcons: PaletteProjectIcons = .none
 }
 
 /// The project's tile at palette-row size. Decorative: the row's title names the project.

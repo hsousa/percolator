@@ -51,8 +51,8 @@ import SwiftUI
     }
 
     /// Each host's icon cache (image icons on project rows).
-    private static func projectIcons(_ app: AppModel) -> @MainActor @Sendable (HostRef) -> ProjectIconCache? {
-        { [weak app] host in app?.scope(for: host)?.projectIcons }
+    private static func projectIcons(_ app: AppModel) -> PaletteProjectIcons {
+        PaletteProjectIcons { [weak app] host in app?.scope(for: host)?.projectIcons }
     }
 
     /// Opens `window`'s palette on New Session (#866) for `request` (`newSessionPage`). A palette already up over the

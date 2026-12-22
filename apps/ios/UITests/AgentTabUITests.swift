@@ -91,8 +91,10 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         let app = try await openAgent(.long)
         let end = transcriptText(app, containing: Self.longTurnEnd)
         XCTAssertTrue(end.waitForExistence(timeout: 30), app.debugDescription)
-        transcript(app).swipeDown(velocity: .fast)
-        transcript(app).swipeDown(velocity: .fast)
+        // Scrolling up loads the history (#1531), whose prompt folds the turn's work: folded, it fits one screen. Opened,
+        // it is long again, with the view up at the prompt, far from the end.
+        scrollUpToThePrompt(app)
+        transcript(app).openTurnFolds()
         let pill = element(app, "jump-to-latest")
         XCTAssertTrue(pill.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(isShown(end, in: app))
@@ -101,32 +103,32 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(pill.waitForNonExistence(timeout: 10))
     }
 
-    /// At the top of a snapshot cut to the budget, Load earlier pages in older rows until the prompt (the oldest) shows.
-    func testLoadEarlierBringsInTheOldestRows() async throws {
+    /// #1531: scrolling up through a snapshot cut to the budget loads the older pages by itself (never a press) until the
+    /// prompt (the oldest) shows; each page lands above the viewport, so the rows in view stay put.
+    func testScrollingUpBringsInTheOldestRows() async throws {
         let app = try await openAgent(.long)
         XCTAssertTrue(transcriptText(app, containing: Self.longTurnEnd).waitForExistence(timeout: 30), app.debugDescription)
-        let loadEarlier = element(app, "load-earlier")
-        for _ in 0 ..< 30 where !isShown(loadEarlier, in: app) { transcript(app).swipeDown(velocity: .fast) }
-        XCTAssertTrue(isShown(loadEarlier, in: app), app.debugDescription)
+        scrollUpToThePrompt(app)
+        XCTAssertFalse(element(app, "load-earlier").exists)
+    }
+
+    /// Scrolls up until the `.long` turn's prompt (its oldest row, past the snapshot budget) is in: its turn fold, which
+    /// holds the turn's work, exists from then on. Only rows near the viewport have cells: the prompt exists once
+    /// scrolled to.
+    private func scrollUpToThePrompt(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let prompt = transcriptText(app, containing: "Tell the phone a long story")
-        // A page lands above the viewport (the rows in view stay put): scroll up again to the next Load earlier, and on
-        // to the prompt once the daemon has nothing older (only rows near the viewport have cells).
-        for _ in 0 ..< 40 where !prompt.exists {
-            if isShown(loadEarlier, in: app) {
-                press(loadEarlier)
-                _ = prompt.waitForExistence(timeout: 2)
-            } else {
-                transcript(app).swipeDown(velocity: .fast)
-            }
+        for _ in 0 ..< 60 where !prompt.exists {
+            transcript(app).swipeDown(velocity: .fast)
+            _ = prompt.waitForExistence(timeout: 0.5)
         }
-        XCTAssertTrue(prompt.exists, app.debugDescription)
-        XCTAssertFalse(loadEarlier.exists)
+        XCTAssertTrue(prompt.exists, app.debugDescription, file: file, line: line)
     }
 
     /// A tap on a tool line's header expands it and a second collapses it (the drawn row's toggle region).
     func testATapTogglesAToolLine() async throws {
         let app = try await openAgent(.long)
         XCTAssertTrue(transcriptText(app, containing: Self.longTurnEnd).waitForExistence(timeout: 30), app.debugDescription)
+        scrollUpToThePrompt(app)  // the turn fold comes with the prompt
         transcript(app).openTurnFolds()
         let tool = transcript(app).descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", "tool-line-")).firstMatch

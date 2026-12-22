@@ -74,7 +74,7 @@ import Testing
             events.append("heights")
             guard let core else { return }
             if includingTop, notedTop != nil { notedTop = core.topInset }
-            for index in items where noted.indices.contains(index) { noted[index] = core.height(ofItem: index) }
+            for index in items where noted.indices.contains(index) { noted[index] = height(ofItem: index) }
             if clamps, visibleTop > max(0, contentHeight - viewportHeight) + 0.5 {
                 visibleTop = max(0, contentHeight - viewportHeight)
                 clamped += 1
@@ -98,9 +98,18 @@ import Testing
         func fadeHighlight(over duration: Double) { highlightSteps.append("fade \(duration)") }
         func removeHighlight() { highlightSteps.append("remove") }
 
+        /// Rows' heights by id instead of the core's (a tall transcript whatever its rows lay out at).
+        var rowHeight: ((String) -> Double)?
+
+        func height(ofItem index: Int) -> Double {
+            guard let core else { return 0 }
+            if let rowHeight, case .row = core.items[index] { return rowHeight(core.items[index].id) }
+            return core.height(ofItem: index)
+        }
+
         func noteAll() {
             guard let core else { return }
-            noted = core.items.indices.map(core.height(ofItem:))
+            noted = core.items.indices.map(height(ofItem:))
         }
 
         /// Runs the blocks queued for the next turn (and those they queue).
@@ -471,6 +480,195 @@ import Testing
         #expect(core.loadEarlierAnchor == nil && !core.loadEarlierFinished, "spent by the update that prepended")
         #expect(core.loadEarlier(nil) == nil, "no load to run")
         withExtendedLifetime(viewport) {}  // the core holds its viewport weakly
+    }
+
+    // MARK: Load earlier by scrolling (#1531)
+
+    /// Answers loads with `results` in order (then `true`); `holds` keeps them open until released (loads begun are the
+    /// core's `counters.earlierLoads`).
+    @MainActor final class OlderPages {
+        var results: [Bool] = []
+        var holds = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        var load: @MainActor @Sendable () async -> Bool {
+            { [self] in
+                if holds { await withCheckedContinuation { waiting.append($0) } }
+                return results.isEmpty ? true : results.removeFirst()
+            }
+        }
+
+        func release() {
+            holds = false
+            let now = waiting
+            waiting.removeAll()
+            now.forEach { $0.resume() }
+        }
+    }
+
+    /// A tall transcript with Load earlier above it, a page source attached, the view `top` points down: the next
+    /// `scrolled()` is the person's scroll up there from lower down (unpinned).
+    static func nearTop(at top: Double, pages: OlderPages) -> (TranscriptHostCore, FakeViewport) {
+        let (core, viewport) = make()
+        core.loadOlder = pages.load
+        update(core, [text("a"), text("b")], loadEarlier: true)
+        viewport.drain()
+        scrolledUp(core, viewport, tall: [30, 2000, 2000, 0], to: top)
+        return (core, viewport)
+    }
+
+    /// The view at `tall`'s heights, left where it was well below the top, then at `top`: the next `scrolled()` sees a
+    /// scroll up.
+    static func scrolledUp(_ core: TranscriptHostCore, _ viewport: FakeViewport, tall: [Double], to top: Double) {
+        viewport.noted = tall
+        viewport.visibleTop = 3000
+        core.observeGeometry()
+        viewport.visibleTop = top
+    }
+
+    /// The person scrolling within `autoLoadDistance` viewports of the top loads the older page, keeping the first row's
+    /// place as the button does; further down it doesn't.
+    @Test func aScrollNearTheTopLoadsEarlier() async {
+        let pages = OlderPages()
+        let (core, viewport) = Self.nearTop(at: 2000, pages: pages)
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 0, "far from the top")
+
+        viewport.visibleTop = viewport.viewportHeight * TranscriptHostCore.autoLoadDistance - 10
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 1)
+        #expect(core.loadEarlierAnchor?.id == "a")
+        await core.loadEarlierTask?.value
+    }
+
+    /// Our own scrolling (a first layout, a restore, a jump) never loads; nor does a transcript without Load earlier.
+    @Test func onlyThePersonsScrollLoadsEarlier() async {
+        let pages = OlderPages()
+        let (core, viewport) = Self.nearTop(at: 0, pages: pages)
+        core.isAdjusting = true
+        core.scrolled()
+        core.isAdjusting = false
+        #expect(core.counters.earlierLoads == 0, "our own scroll")
+
+        Self.update(core, [Self.text("a"), Self.text("b")], loadEarlier: false)
+        viewport.drain()
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 0, "no older history")
+    }
+
+    /// A short window (it fits the view: at the bottom and near the top at once) stays pinned when the view scrolls
+    /// without the person (a layout, an inset): it never loads by itself, nor unpins (Load earlier stays offered).
+    @Test func aPinnedShortTranscriptNeverLoadsByItself() async {
+        let pages = OlderPages()
+        let (core, viewport) = Self.make()
+        core.loadOlder = pages.load
+        Self.update(core, [Self.text("a")], loadEarlier: true)
+        viewport.drain()
+        viewport.noted = [30, 100, 0]
+        viewport.visibleTop = 0
+        core.scrolled()
+        #expect(core.scroller.pin.isPinned)
+        #expect(core.counters.earlierLoads == 0)
+    }
+
+    /// An older page bringing in the turn's prompt (the newest prompt before none was shown) is history: the view stays
+    /// where the person reads, never follows to the bottom; a prompt after the shown rows still follows.
+    @Test func aPromptAnOlderPageBringsInIsNotFollowed() {
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("b"), Self.text("c")], loadEarlier: true)
+        viewport.drain()
+        let (fromHistory, _) = Self.update(core, [TurnFoldingTests.prompt("a"), Self.text("b"), Self.text("c")])
+        #expect(!fromHistory.follow, "the prepended prompt followed")
+        let (sent, _) = Self.update(core, [TurnFoldingTests.prompt("a"), Self.text("b"), Self.text("c"), TurnFoldingTests.prompt("d")])
+        #expect(sent.follow)
+        withExtendedLifetime(viewport) {}
+    }
+
+    /// The same when the page's prompt folds the rows that were first under it (they are no longer shown): a prompt
+    /// arriving while none was shown and a page is landing is the page's.
+    @Test func aPromptAPageBringsInOverFoldedRowsIsNotFollowed() async {
+        let pages = OlderPages()
+        pages.holds = true
+        let (core, viewport) = Self.make()
+        Self.update(core, [Self.text("b"), Self.text("c")], loadEarlier: true)
+        viewport.drain()
+        let load = core.loadEarlier(pages.load)
+        let (fromHistory, _) = Self.update(core, [TurnFoldingTests.prompt("a"), Self.text("c")])
+        #expect(!fromHistory.follow, "the page's prompt followed")
+        pages.release()
+        await load?.value
+    }
+
+    /// One load at a time, and none while the session pages for something else (a jump to a message).
+    @Test func scrollingLoadsOnePageAtATime() async {
+        let pages = OlderPages()
+        pages.holds = true
+        let (core, viewport) = Self.nearTop(at: 0, pages: pages)
+        defer { withExtendedLifetime(viewport) {} }  // the core holds its viewport weakly
+        core.scrolled()
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 1, "in flight")
+        let task = core.loadEarlierTask
+        #expect(core.loadEarlier(core.loadOlder) == task, "a press meanwhile is that load")
+        #expect(core.counters.earlierLoads == 1)
+        pages.release()
+        await task?.value
+        #expect(core.loadEarlierTask == nil)
+
+        core.isLoadingOlder = true
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 1, "the session is already loading")
+    }
+
+    /// A failed load stops loading by scrolling (no retry loop) until the person presses Load earlier; a retarget starts over.
+    @Test func aFailedLoadWaitsForTheButton() async {
+        let pages = OlderPages()
+        pages.results = [false, true, false]
+        let (core, viewport) = Self.nearTop(at: 0, pages: pages)
+        viewport.rowHeight = { _ in 2000 }  // the updates below keep the transcript tall (not pinned at its end)
+        core.scrolled()
+        await core.loadEarlierTask?.value
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 1, "loaded again after a failure")
+
+        await core.loadEarlier(core.loadOlder)?.value
+        #expect(core.counters.earlierLoads == 2, "the button retries")
+        Self.update(core, [Self.text("a"), Self.text("b")], loadEarlier: true)
+        viewport.drain()
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 3, "scrolling loads again after the button")
+        await core.loadEarlierTask?.value
+
+        core.retarget()
+        Self.update(core, [Self.text("x")], loadEarlier: true)
+        viewport.drain()
+        Self.scrolledUp(core, viewport, tall: [30, 4000, 0], to: 0)
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 4, "another agent starts over")
+        await core.loadEarlierTask?.value
+    }
+
+    /// A page that lands with the view still near the top loads the next one, at most `maxChainedLoads` times before the
+    /// person scrolls again; their scroll starts a new run.
+    @Test func aPageLandingNearTheTopLoadsTheNext() async {
+        let pages = OlderPages()
+        let (core, viewport) = Self.nearTop(at: 0, pages: pages)
+        // Pages of short rows over a tall newest window: each lands above the anchor, leaving the view near the top.
+        viewport.rowHeight = { $0.hasPrefix("older-") ? 20 : 2000 }
+        core.scrolled()
+        var rows = [Self.text("a"), Self.text("b")]
+        for page in 0 ..< TranscriptHostCore.maxChainedLoads + 2 {
+            await core.loadEarlierTask?.value
+            rows.insert(Self.text("older-\(page)"), at: 0)
+            Self.update(core, rows, loadEarlier: true)
+            viewport.drain()
+        }
+        #expect(core.counters.earlierLoads == 1 + TranscriptHostCore.maxChainedLoads)
+
+        viewport.visibleTop = 0
+        core.scrolled()
+        #expect(core.counters.earlierLoads == 2 + TranscriptHostCore.maxChainedLoads, "the person's scroll loads again")
+        await core.loadEarlierTask?.value
     }
 
     // MARK: Scrolling

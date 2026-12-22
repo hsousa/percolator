@@ -303,6 +303,8 @@ final class TranscriptCollectionCoordinator: NSObject, UICollectionViewDataSourc
         messageActionContext = input.messageActionContext
         linkPreviewer = input.linkPreviewer
         isLoadingOlder = input.isLoadingOlder
+        core.loadOlder = input.loadOlder
+        core.isLoadingOlder = input.isLoadingOlder
         core.layoutSource = input.transcriptLayouts
         core.linksFiles = transcriptFiles != nil
         core.providerInfo = providerInfo

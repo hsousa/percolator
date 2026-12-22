@@ -541,6 +541,9 @@ extension TranscriptHostCore {
         shrinkBottomPadding()
         let follow = scroller.observe(geometry())
         publishPin()
+        // The person's scroll: a new run of pages may load (#1531).
+        chainedLoads = 0
+        loadEarlierIfNearTop()
         // The person scrolled away mid-slide: it stops where they took it.
         if !scroller.pin.isPinned { stopFollow() }
         // An animated scroll (Jump to latest) is already on its way down; following would cut it short. A slide never

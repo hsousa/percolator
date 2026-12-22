@@ -17,7 +17,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    func testALongSessionLoadsEarlierItemsOnDemand() async throws {
+    func testALongSessionLoadsEarlierPagesAfterOnePress() async throws {
         try installFakeClaude(turn: try Self.longTurn())
         let seed = try await daemon.seed(projectName: "demo", sessions: ["main"])
         let agent = seed.sessions[0].agents[0].id
@@ -35,14 +35,14 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         XCTAssertTrue(element("agent-surface").waitForExistence(timeout: 10))
         let loadEarlier = element("load-earlier")
         XCTAssertTrue(loadEarlier.waitForExistence(timeout: 20))
-        // Each page is cut to the budget; keep loading until the daemon has nothing older (the button goes away).
-        for _ in 0 ..< 10 where loadEarlier.exists {
-            if loadEarlier.isEnabled { loadEarlier.click() }
-            try await Task.sleep(for: .milliseconds(500))
-        }
-        XCTAssertFalse(loadEarlier.exists)
-        // The oldest item, the prompt, is now in the transcript.
-        XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 10))
+        // The newest window (one ~1 MB thought, folded) fits the view: nothing to scroll, so Load earlier is pressed once.
+        // #1531: each page landing with the view still at the top loads the next by itself (each cut to the budget), no
+        // further click, until the daemon has nothing older (the button goes away) and the oldest item, the prompt, shows.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: loadEarlier)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 20), .completed)
+        loadEarlier.click()
+        XCTAssertTrue(app.staticTexts["hello"].waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(loadEarlier.waitForNonExistence(timeout: 20))
     }
 
     func testSendingAPromptShowsTheAgentsReply() async throws {

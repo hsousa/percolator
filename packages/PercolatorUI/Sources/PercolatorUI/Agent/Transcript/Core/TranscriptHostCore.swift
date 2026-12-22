@@ -97,6 +97,21 @@ import SwiftUI
     var loadEarlierAnchor: TranscriptScroller.Anchor?
     /// The load returned true: the next update is the last that may use `loadEarlierAnchor`.
     var loadEarlierFinished = false
+    /// The older-page load the host offers (its Load earlier row's), and whether the session pages already (a jump).
+    var loadOlder: (@MainActor @Sendable () async -> Bool)?
+    var isLoadingOlder = false
+    /// The Load earlier under way (#1531: one at a time).
+    private(set) var loadEarlierTask: Task<Void, Never>?
+    /// A load failed: scrolling loads no more until Load earlier is pressed (or another agent shows).
+    private(set) var autoLoadPaused = false
+    /// Loads a landing page ran without the person scrolling since (`maxChainedLoads`).
+    var chainedLoads = 0
+    /// A landed page checks whether the view is still near the top, once its rows are in.
+    var checksNearTopOnLanding = false
+    /// How near the top (in viewport heights) the person's scroll loads the older page.
+    static let autoLoadDistance = 1.5
+    /// Pages loaded one after another while the view stays near the top, before the person scrolls again.
+    static let maxChainedLoads = 4
     /// Our own scrolling and height changes: offset changes they cause are not the person's.
     var isAdjusting = false
     var isAnimatingScroll = false
@@ -239,7 +254,7 @@ import SwiftUI
         landedSentPrompt = PromptSpring.landsSent(from: rows, to: update.rows) ? promptID : nil
         if hasUpdated {
             begun.follow = update.followRequest != lastFollowRequest || (update.isTurnActive && !lastTurnActive)
-                || (promptID != nil && promptID != lastPromptID)
+                || isNewPrompt(promptID, in: update.rows)
             begun.jump = update.jumpRequest != lastJumpRequest
         }
         hasUpdated = true
@@ -255,6 +270,20 @@ import SwiftUI
         return begun
     }
 
+    /// `promptID` (the update's newest prompt) is another than the last one's and came after the rows shown before: one
+    /// an older page brought in (Load earlier, #1531) lies above them, history the view must not follow to the bottom for.
+    /// The rows that were first may be folded under that prompt now: a prompt while none was shown and a page is landing
+    /// (its anchor still waits) is the page's.
+    private func isNewPrompt(_ promptID: String?, in newRows: TranscriptRows) -> Bool {
+        guard let promptID, promptID != lastPromptID else { return false }
+        if let shownFirst = rows.first?.id, shownFirst != promptID,
+           let shownIndex = newRows.firstIndex(where: { $0.id == shownFirst }),
+           let promptIndex = newRows.lastIndex(where: { $0.id == promptID }) {
+            return promptIndex > shownIndex
+        }
+        return !(lastPromptID == nil && loadEarlierAnchor != nil)
+    }
+
     /// After the rows applied: what the update learned of them.
     func rowsApplied() {
         if let landedSentPrompt { enteringLive.remove(landedSentPrompt) }
@@ -263,6 +292,10 @@ import SwiftUI
         if loadEarlierFinished { // The page has landed (this update or the prepending one): the anchor waits no more.
             loadEarlierFinished = false
             loadEarlierAnchor = nil
+        }
+        if checksNearTopOnLanding {
+            checksNearTopOnLanding = false
+            onNextTurn { core in core.loadEarlierIfNearTop(chained: true) }
         }
     }
 
@@ -301,6 +334,10 @@ import SwiftUI
         holdableReply = nil
         loadEarlierAnchor = nil
         loadEarlierFinished = false
+        loadEarlierTask = nil  // its end is the other agent's (`agentEpoch`)
+        autoLoadPaused = false
+        chainedLoads = 0
+        checksNearTopOnLanding = false
         revealedRowID = nil
         clearHighlight()
         rowState.reset()
@@ -481,28 +518,62 @@ import SwiftUI
 
     // MARK: Load earlier
 
-    /// Load earlier: stop following, load the older page, and keep the row that was first at the top. Returns the load
-    /// (tests wait for it); nil: no load to run.
+    /// Load earlier pressed: stop following, load the older page, and keep the row that was first at the top. Loading by
+    /// scrolling starts over (after a failure too). Returns the load (tests wait for it); nil: no load to run.
     @discardableResult func loadEarlier(_ loadOlder: (@MainActor @Sendable () async -> Bool)?) -> Task<Void, Never>? {
+        autoLoadPaused = false
+        chainedLoads = 0
+        // Pressed while a page loads (begun by scrolling): that load is the press's.
+        if let loadEarlierTask { return loadEarlierTask }
+        return startLoadEarlier(loadOlder)
+    }
+
+    /// #1531: the person scrolled (or a page landed, `chained`) with the view within `autoLoadDistance` viewports of the
+    /// top: the older page loads as if Load earlier were pressed. Never while pinned (a short window fits the view, so a
+    /// scroll that isn't the person's, a layout or an inset, finds it near the top: the person's scroll up unpins, a
+    /// press releases), while one loads, after a failure, or past `maxChainedLoads` landings in a row.
+    func loadEarlierIfNearTop(chained: Bool = false) {
+        guard let loadOlder, case .loadEarlier = items.first, !scroller.pin.isPinned, loadEarlierTask == nil, !isLoadingOlder,
+              !autoLoadPaused,
+              let viewport, viewport.hasView,
+              viewport.visibleTop < viewport.viewportHeight * Self.autoLoadDistance else { return }
+        if chained {
+            guard chainedLoads < Self.maxChainedLoads else { return }
+            chainedLoads += 1
+        }
+        startLoadEarlier(loadOlder)
+    }
+
+    @discardableResult private func startLoadEarlier(_ loadOlder: (@MainActor @Sendable () async -> Bool)?) -> Task<Void, Never>? {
         guard let loadOlder else { return nil }
+        counters.earlierLoads += 1
         revealedRowID = nil
         scroller.release()
         publishPin()
         loadEarlierFinished = false
+        checksNearTopOnLanding = false
         if let index = items.firstIndex(where: { if case .row = $0 { true } else { false } }) {
             loadEarlierAnchor = TranscriptScroller.Anchor(id: items[index].id, offsetFromTop: 0, top: top(ofItem: index))
         }
-        return Task { [weak self, epoch = agentEpoch] in
+        let task = Task { [weak self, epoch = agentEpoch] in
             // Nothing prepended (failure, stale page, cancellation): leave the scroll position alone.
             let loaded = await loadOlder()
             // Another agent's since: the anchor there is not this load's.
             guard let self, self.agentEpoch == epoch else { return }
+            self.loadEarlierTask = nil
             if !loaded {
                 self.loadEarlierAnchor = nil
+                self.autoLoadPaused = true
             } else if self.loadEarlierAnchor != nil {
-                self.loadEarlierFinished = true
+                self.loadEarlierFinished = true  // the page lands in the next update, which checks the top
+                self.checksNearTopOnLanding = true
+            } else {
+                // The prepending update came before the load returned: its rows are in.
+                self.onNextTurn { core in core.loadEarlierIfNearTop(chained: true) }
             }
         }
+        loadEarlierTask = task
+        return task
     }
 
     // MARK: Helpers
@@ -531,6 +602,8 @@ import SwiftUI
         var widthNotedRows = 0
         /// Items compared to find what an update changed (#628): all of them without a change hint.
         var itemsCompared = 0
+        /// Older-page loads begun (#1531: pressed or by scrolling).
+        var earlierLoads = 0
         /// Drawn cells made (ADR 0014).
         var drawnCellsMade = 0
         /// Drawn cells handed to the view, and times a drawn cell took the surface's context: equal while no cell is

@@ -291,6 +291,8 @@ final class TranscriptTableCoordinator: NSObject, NSTableViewDataSource, NSTable
         transcriptFiles = input.transcriptFiles
         messageActionContext = input.messageActionContext
         isLoadingOlder = input.isLoadingOlder
+        core.loadOlder = input.loadOlder
+        core.isLoadingOlder = input.isLoadingOlder
         core.layoutSource = input.transcriptLayouts
         core.linksFiles = linksFiles
         core.providerInfo = providerInfo

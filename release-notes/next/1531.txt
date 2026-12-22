@@ -1,0 +1,1 @@
+NEW: Older messages load as you scroll up a long transcript. (#1531)

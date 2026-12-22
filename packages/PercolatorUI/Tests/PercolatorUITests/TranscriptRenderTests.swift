@@ -88,24 +88,23 @@ import Testing
         await probe.expectPinnedAndDrawn()
     }
 
-    /// Load earlier at the top prepends the last page (no more after it) and the row that was first ends up on top, with
-    /// rows drawn. The test calls the button's action (a synthetic click never reaches a SwiftUI button in a test process,
-    /// which is never the active app); the UI tests click the real button.
-    @Test func loadingTheLastEarlierPageKeepsTheReadingPosition() async throws {
+    /// Scrolling to the top loads the last page by itself (#1531: no press; no more after it) and the row that was first
+    /// ends up on top, with rows drawn. The button's own action is `TranscriptTableBehaviourTests`'.
+    @Test func scrollingToTheTopLoadsTheLastEarlierPageKeepingTheReadingPosition() async throws {
         let model = Model(Self.appShapedRows(from: 60), hasMore: true)
         model.loadOlder = { [model] in
             model.replace(Self.appShapedRows(), hasMore: false)
             return true
         }
         let probe = await Probe(model)
+        let coordinator = try #require(probe.coordinator)
+        #expect(coordinator.core.counters.earlierLoads == 0, "opening the transcript loaded a page")
         await probe.scrollToTop()
         let table = try #require(probe.table)
-        #expect(table.rows(in: table.visibleRect).location == 0, "the Load earlier row is not on top")
-
-        // The button's action runs the load in a task: awaited, so it has finished before the asserts.
-        try await #require(probe.coordinator).loadEarlier()?.value
+        #expect(coordinator.core.counters.earlierLoads == 1)
+        #expect(await waitFor { model.rows.count == 167 })
         await probe.settle()
-        #expect(model.rows.count == 167)
+        #expect(coordinator.items.first?.id != TranscriptItem.loadEarlierID, "Load earlier stays after the last page")
         let anchor = try #require(probe.coordinator?.tableRow(forID: "row-60"))
         let top = table.rect(ofRow: anchor).minY - table.visibleRect.minY
         #expect(abs(top) <= Spacing.m, "the row that was on top is \(top) points from the top")

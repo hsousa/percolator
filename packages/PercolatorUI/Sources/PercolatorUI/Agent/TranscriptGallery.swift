@@ -29,7 +29,7 @@ enum TranscriptGallery {
         "line.turn.done", "line.turn.interrupted", "line.turn.error", "line.turn.limit",
         "line.notice.info", "line.notice.warning", "line.notice.error",
         "line.exit", "line.agentExit",
-        "line.turnFold", "line.turnFold.live", "line.turnFold.failed",
+        "line.turnFold", "line.turnFold.live", "line.turnFold.failed", "line.turnFold.woken",
         "card.toolGroup", "card.toolGroup.live", "card.subagent", "card.questionRecord",
         "card.questionRecord.unanswered", "card.compaction",
         "card.todos", "card.todos.live", "card.todos.done",
@@ -63,7 +63,8 @@ enum TranscriptGallery {
             }
         case .exit: ["line.exit"]
         case .turnFold(let fold):
-            Set([fold.isLive ? "line.turnFold.live" : "line.turnFold"] + (fold.failed > 0 ? ["line.turnFold.failed"] : []))
+            Set([fold.isLive ? "line.turnFold.live" : "line.turnFold"] + (fold.failed > 0 ? ["line.turnFold.failed"] : [])
+                + (fold.isWoken ? ["line.turnFold.woken"] : []))
         case .turnGallery(let gallery):
             Set([gallery.images.count > 1 ? "content.gallery" : "content.gallery.single"]
                 + (gallery.images.contains { $0.picture == nil } ? ["content.gallery.generating"] : []))
@@ -157,6 +158,10 @@ enum TranscriptGallery {
                 // The first settled turn as if it still ran: up to its footer.
                 Array(sample("every settled row").prefix { if case .turn = $0 { false } else { true } }),
                 isExpanded: { _ in false }, isTurnActive: true
+            )),
+            // A turn the agent was woken for after it answered: its own "Followed up" line under the prompt's answer.
+            Entry(name: "client: followed up", rows: TurnFolding.rows(
+                sample("done: followed up"), isExpanded: { _ in false }, isTurnActive: false
             )),
             // #1522: a turn's generated images under its reply, outside the fold.
             Entry(name: "client: generated images", rows: TurnFolding.rows(

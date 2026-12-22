@@ -2,8 +2,9 @@ import CoreGraphics
 import Foundation
 
 extension StatusRowLayout {
-    /// A turn's fold (#1508), a line: a clock mark (running or not), "Worked for 4m 12s" (body size, secondary, monospaced digits), then
-    /// trailing the steps, the edits' "+N −M", "N failed" with a triangle, and the chevron. The whole line toggles the
+    /// A turn's fold (#1508), a line: a clock mark (running or not; a woken turn's bell), "Worked for 4m 12s" (body
+    /// size, secondary, monospaced digits), then trailing the steps (none: no count), the edits' "+N −M", "N failed"
+    /// with a triangle, and the chevron. The whole line toggles the
     /// fold's key (its id; `TurnFoldInsertion` re-runs on it); hovering it shows when the turn started or finished, and
     /// its cost.
     static func turnFold(_ fold: TurnFold, version: Int, context: TranscriptLayoutContext) -> RowLayout {
@@ -22,9 +23,10 @@ extension StatusRowLayout {
             trailing.text(changes.removedText, size: meta, role: .removed, spacing: trailing.items.isEmpty ? 0 : Double(Spacing.s))
             trailing.text(changes.addedText, size: meta, role: .added, spacing: Double(Spacing.xs))
         }
-        let steps = TurnFoldText.steps(fold)
-        trailing.text(steps, size: meta, role: .secondary, spacing: trailing.items.isEmpty ? 0 : Double(Spacing.s))
-        spoken += ", " + steps
+        if let steps = TurnFoldText.steps(fold) {
+            trailing.text(steps, size: meta, role: .secondary, spacing: trailing.items.isEmpty ? 0 : Double(Spacing.s))
+            spoken += ", " + steps
+        }
         if let changes = fold.changes { spoken += ", " + changes.addedText + " " + changes.removedText }
         if fold.failed > 0 { spoken += ", " + String(localized: "\(fold.failed) failed", bundle: .module) }
         let font = TranscriptFonts.monospacedDigits(TranscriptFonts.system(size: context.bodySize))
@@ -37,7 +39,7 @@ extension StatusRowLayout {
                               width: max(trailing.left - gap - line.textX - reserve, 1), lineSpacing: 0, maxLines: 1, truncation: .end)
         let height = max(line.slot, text.height, trailing.height)
         var decorations: [PieceLayout.Decoration] = [
-            line.mark("clock", tint: .secondary, midY: height / 2),
+            line.mark(TurnFoldText.symbol(fold), tint: .secondary, midY: height / 2),
         ]
         if let start = ticking, let first = text.lines.first {
             decorations.append(.elapsed(ElapsedSlot(x: line.textX + PromptLayout.inkWidth(text) + Double(Spacing.s),

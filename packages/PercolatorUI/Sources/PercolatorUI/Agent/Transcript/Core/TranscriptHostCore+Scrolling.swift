@@ -169,7 +169,7 @@ extension TranscriptHostCore {
     func rowStateChanged(_ id: String) {
         // A turn fold's rows come and go: an update, not a height change; the view plays it (`TranscriptFoldSlide`).
         // Like any toggle it never keeps the bottom (#913): the rows above stay and the turn opens downward.
-        if TurnFold.promptID(ofKey: id) != nil {
+        if TurnFold.anchorID(ofKey: id) != nil {
             if scroller.pin.isPinned { stopFollowing() }
             if let index = indexByID[id] { viewport?.refreshCells(IndexSet(integer: index), turning: !reduceMotion) }
             isTogglingFold = true
@@ -368,16 +368,27 @@ extension TranscriptHostCore {
     /// The key of the turn fold that hides `rowID` (a row of the unfolded rows, or a group's member); nil when none does.
     func foldHiding(_ rowID: String) -> String? {
         guard let unfoldedRows else { return nil }
-        var prompt: String?
+        // The prompt's id, then each footer's since (a woken turn's fold is anchored on the footer before it).
+        var anchors: [String] = []
+        var found = false
         for row in unfoldedRows {
             if case .prompt(let message) = row {
                 if message.id == rowID { return nil }  // a prompt never folds
-                if row.startsTurn { prompt = message.id }
+                if row.startsTurn { anchors = [message.id] }
             }
-            guard row.id == rowID || row.toolRows.contains(where: { $0.id == rowID }) else { continue }
-            guard let prompt else { return nil }
-            for case .turnFold(let fold) in rows where fold.promptID == prompt { return fold.id }
-            return nil
+            if row.id == rowID || row.toolRows.contains(where: { $0.id == rowID }) {
+                found = true
+                break
+            }
+            if case .turn(let id, _, _) = row, !anchors.isEmpty { anchors.append(id) }
+        }
+        guard found else { return nil }
+        // The latest anchor with a fold: a footer that started no turn has none, its rows are the turn's before.
+        let folds = Dictionary(rows.compactMap { row -> (String, String)? in
+            if case .turnFold(let fold) = row { (fold.anchorID, fold.id) } else { nil }
+        }, uniquingKeysWith: { first, _ in first })
+        for anchor in anchors.reversed() {
+            if let key = folds[anchor] { return key }
         }
         return nil
     }

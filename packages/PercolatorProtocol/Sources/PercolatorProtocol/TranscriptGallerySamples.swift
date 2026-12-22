@@ -52,6 +52,15 @@ public enum TranscriptGallerySamples {
                 say("m6", "Three shapes: a circle, a diamond and a tall block."),
                 .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 150_000, costUSD: nil)),
             ]),
+            // A background task's notification woke the agent after it answered: a turn with no prompt of its own.
+            Sample(name: "done: followed up", events: [
+                prompt("p", "Find what still uses the old panel API.", now),
+                use("m1", bash("a", "rg -l PanelV1", "Search the sources")), result("a", "Sources/Panel.swift"),
+                say("m2", "One file still uses it. Shall I move it to the new API?"),
+                .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 95_000, costUSD: nil)),
+                say("m3", "The background build finished cleanly; still waiting on your answer."),
+                .turnCompleted(TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4_000, costUSD: nil)),
+            ]),
             Sample(name: "live: compacting", status: .running, events: [
                 prompt("p", "/compact", now),
                 .compaction(CompactionActivity(active: true, startedAt: now.addingTimeInterval(-20))),

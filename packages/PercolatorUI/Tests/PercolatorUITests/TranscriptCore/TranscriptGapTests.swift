@@ -30,7 +30,8 @@ import Testing
         #expect(TranscriptGap.kind(of: Self.question) == .card)
         #expect(TranscriptGap.kind(of: Self.footer) == .footer)
         // #1508: a fold is as far from work as from a reply, so opening it never moves what is under it by a few points.
-        let fold = TurnFold(promptID: "u", isLive: false, isExpanded: true, startedAt: nil, result: nil, at: nil, steps: 2,
+        let fold = TurnFold(promptID: "u", anchorID: "u", isWoken: false, isLive: false, isExpanded: true,
+                            startedAt: nil, result: nil, at: nil, steps: 2,
                             changes: nil, failed: 0)
         #expect(TranscriptGap.kind(of: .turnFold(fold)) == .summary)
         #expect(TranscriptGap.between(.turnFold(fold), Self.tool) == TranscriptGap.message)

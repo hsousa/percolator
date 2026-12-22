@@ -6,12 +6,12 @@ import SwiftUI
 /// again; the rows before them are the last output's, so the table still patches only what changed. One per host.
 @MainActor
 final class TurnFoldInsertion {
-    /// A turn of the last output: where its prompt is in the base and in the output, and its fold's key and state (nil
-    /// without a fold).
+    /// A turn of the last output: where its prompt is in the base and in the output, and its folds' keys and states (its
+    /// own, if any, then each woken turn's).
     private struct Turn {
         let base: Int
         let output: Int
-        let fold: (key: String, isExpanded: Bool)?
+        let folds: [(key: String, isExpanded: Bool)]
         /// Its image gallery (#1522): a pick changes what it shows.
         let gallery: TurnGallery?
     }
@@ -58,7 +58,7 @@ final class TurnFoldInsertion {
             refold(turn)
         }
         for (index, turn) in turns.enumerated() {
-            if let fold = turn.fold, isExpanded(fold.key) != fold.isExpanded { refold(index) }
+            if turn.folds.contains(where: { isExpanded($0.key) != $0.isExpanded }) { refold(index) }
             if let gallery = turn.gallery {
                 let picked = gallery.images.first { isExpanded(TurnGallery.pickKey(promptID: gallery.promptID, imageID: $0.id)) }
                 if picked?.id != gallery.pickedID { refold(index) }
@@ -74,19 +74,17 @@ final class TurnFoldInsertion {
         var outputIndex = outputFrom
         for index in from ..< max(tail, from) where TurnFolding.isPrompt(base[index]) {
             while outputIndex < output.count, output[outputIndex].id != base[index].id { outputIndex += 1 }
-            var fold: (String, Bool)?
-            if outputIndex + 1 < output.count, case .turnFold(let turnFold) = output[outputIndex + 1] {
-                fold = (turnFold.id, turnFold.isExpanded)
-            }
+            var folds: [(String, Bool)] = []
             var gallery: TurnGallery?
             for row in output[min(outputIndex + 1, output.count)...] {
                 if TurnFolding.isPrompt(row) { break }
-                if case .turnGallery(let shown) = row {
-                    gallery = shown
-                    break
+                switch row {
+                case .turnFold(let fold): folds.append((fold.id, fold.isExpanded))
+                case .turnGallery(let shown): gallery = shown
+                default: break
                 }
             }
-            turns.append(Turn(base: index, output: outputIndex, fold: fold, gallery: gallery))
+            turns.append(Turn(base: index, output: outputIndex, folds: folds, gallery: gallery))
         }
     }
 }

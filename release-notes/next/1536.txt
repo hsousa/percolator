@@ -1,0 +1,1 @@
+FIXED: When a background task wakes the agent after it answered, its follow-up gets its own line, so it no longer hides the answer. (#1536)

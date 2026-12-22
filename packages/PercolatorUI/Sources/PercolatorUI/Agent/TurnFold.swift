@@ -4,13 +4,19 @@ import PercolatorProtocol
 /// A turn's work folded into one line under its prompt (#1508): "Worked for 4m 12s" with the turn's steps, edits and
 /// failures nothing recovered from; a running turn's reads "Working". Opened, the turn's rows show in order under it.
 /// Its id is its expansion key (`TranscriptRowState`): a running turn's has its own (`liveSuffix`), so a fold opened
-/// while the turn ran closes when it ends.
+/// while the turn ran closes when it ends. A turn the agent started on its own after the prompt's turn ended (a
+/// background task's notification woke it, #484) folds on its own line, "Followed up for 4s", so its reply never hides
+/// the prompt's answer and neither turn's time or steps mix into the other's.
 public struct TurnFold: Equatable, Identifiable, Sendable {
     static let idPrefix = "turn-fold-"
     static let liveSuffix = "#live"
 
-    /// The prompt the turn answers.
+    /// The prompt the turn answers (a woken turn: the prompt it follows).
     public let promptID: String
+    /// The row its key names: the prompt, or for a woken turn the footer of the turn before it.
+    public let anchorID: String
+    /// A turn the agent started on its own, with no prompt of its own.
+    public let isWoken: Bool
     public let isLive: Bool
     public let isExpanded: Bool
     /// When the prompt was sent (the tooltip's "Started"); nil when unknown.
@@ -24,12 +30,12 @@ public struct TurnFold: Equatable, Identifiable, Sendable {
     /// Calls that failed with no later success of the same kind (`TurnFolding.unrecovered`).
     public let failed: Int
 
-    public var id: String { Self.key(promptID: promptID, isLive: isLive) }
+    public var id: String { Self.key(anchorID: anchorID, isLive: isLive) }
 
-    static func key(promptID: String, isLive: Bool) -> String { idPrefix + promptID + (isLive ? liveSuffix : "") }
+    static func key(anchorID: String, isLive: Bool) -> String { idPrefix + anchorID + (isLive ? liveSuffix : "") }
 
-    /// The prompt a fold key belongs to; nil for another key.
-    static func promptID(ofKey key: String) -> String? {
+    /// The anchor a fold key names (`anchorID`); nil for another key.
+    static func anchorID(ofKey key: String) -> String? {
         guard key.hasPrefix(idPrefix) else { return nil }
         let rest = key.dropFirst(idPrefix.count)
         return String(rest.hasSuffix(liveSuffix) ? rest.dropLast(liveSuffix.count) : rest)
@@ -38,20 +44,30 @@ public struct TurnFold: Equatable, Identifiable, Sendable {
 
 /// What a turn fold says.
 enum TurnFoldText {
-    /// "Worked for 4m 12s" (no duration: "Worked"); a running turn "Working".
+    /// "Worked for 4m 12s" (no duration: "Worked"); a running turn "Working". A woken turn: "Followed up for 4s",
+    /// "Followed up", "Following up".
     static func title(_ fold: TurnFold) -> String {
-        if fold.isLive { return String(localized: "Working", bundle: #bundle) }
-        if let ms = fold.result?.durationMs {
-            return String(localized: "Worked for \(TurnFooterText.duration(seconds: ms / 1000))", bundle: #bundle)
+        let duration = fold.result?.durationMs.map { TurnFooterText.duration(seconds: $0 / 1000) }
+        if fold.isWoken {
+            if fold.isLive { return String(localized: "Following up", bundle: #bundle) }
+            if let duration { return String(localized: "Followed up for \(duration)", bundle: #bundle) }
+            return String(localized: "Followed up", bundle: #bundle)
         }
+        if fold.isLive { return String(localized: "Working", bundle: #bundle) }
+        if let duration { return String(localized: "Worked for \(duration)", bundle: #bundle) }
         return String(localized: "Worked", bundle: #bundle)
     }
 
-    /// "12 steps".
-    static func steps(_ fold: TurnFold) -> String {
-        fold.steps == 1
-            ? String(localized: "1 step", bundle: #bundle)
-            : String(localized: "\(fold.steps) steps", bundle: #bundle)
+    /// The line's mark: a woken turn's bell (a notification woke it), else a clock.
+    static func symbol(_ fold: TurnFold) -> String { fold.isWoken ? "bell" : "clock" }
+
+    /// "12 steps"; nil for none (a woken turn that only replied).
+    static func steps(_ fold: TurnFold) -> String? {
+        switch fold.steps {
+        case 0: nil
+        case 1: String(localized: "1 step", bundle: #bundle)
+        default: String(localized: "\(fold.steps) steps", bundle: #bundle)
+        }
     }
 
     /// The hover text: "Started 9:41" while it runs, else "Finished 9:47 · $0.03"; nil with nothing known.
@@ -79,6 +95,7 @@ enum TurnFolding {
     /// exit, the task card, a pending question: never folded). Closed, a turn shows its prompt, the fold and the rows it
     /// keeps (`keeps`); open, every row in order. Images the turn generated show under its answer either way
     /// (`TurnGallery`, #1522). Its footer merges into the fold, but for one that reports something (an error, a limit).
+    /// Turns the agent started on its own before the next prompt each fold on their own line under it (`parts`).
     /// A turn hiding nothing has no fold (and no quiet footer). The last turn is live while one runs.
     static func rows(_ rows: [TranscriptRow], isExpanded: (String) -> Bool, isTurnActive: Bool) -> [TranscriptRow] {
         let tailStart = Self.tailStart(rows)
@@ -121,13 +138,55 @@ enum TurnFolding {
     static func turn(_ rows: ArraySlice<TranscriptRow>, isLive: Bool, isExpanded: (String) -> Bool) -> [TranscriptRow] {
         guard case .prompt(let prompt) = rows.first else { return Array(rows) }
         let body = rows.dropFirst()
-        let isLive = isLive && !body.contains { if case .turn = $0 { true } else { false } }
-        let answer = body.lastIndex { if case .text = $0 { true } else { false } }
-        let gallery = TurnGallery.make(promptID: prompt.id, calls: body.flatMap(\.toolRows), reply: answer.flatMap { index in
-            if case .text(_, let text, _, _, _) = body[index] { text } else { nil }
+        let parts = parts(body, promptID: prompt.id)
+        // The prompt's own turn's images, under its answer (#1522); without one yet, right after the last image's call.
+        let own = body[parts[0].range]
+        let answer = own.lastIndex(where: isReply)
+        let gallery = TurnGallery.make(promptID: prompt.id, calls: own.flatMap(\.toolRows), reply: answer.flatMap { index in
+            if case .text(_, let text, _, _, _) = own[index] { text } else { nil }
         }, isPicked: isExpanded).map(TranscriptRow.turnGallery)
-        // Under the answer; without one yet, right after the last image's call.
-        let galleryAfter = answer ?? body.lastIndex { $0.toolRows.contains(where: ToolLayout.makesPicture) }
+        let galleryAfter = answer ?? own.lastIndex { $0.toolRows.contains(where: ToolLayout.makesPicture) }
+        return [rows[rows.startIndex]] + parts.enumerated().flatMap { index, part in
+            let rows = body[part.range]
+            // A later turn answering a message the person sent into the turn before (#1512) is theirs, not woken.
+            let message = rows.lazy.compactMap { if case .prompt(let message) = $0 { message } else { nil } }.first
+            return self.part(rows, prompt: prompt, anchorID: part.anchorID, isWoken: index > 0 && message == nil,
+                             startedAt: index == 0 ? prompt.sentAt : message?.sentAt, isLive: isLive && index == parts.count - 1,
+                             gallery: index == 0 ? (gallery, galleryAfter) : (nil, nil), isExpanded: isExpanded)
+        }
+    }
+
+    static func isReply(_ row: TranscriptRow) -> Bool { if case .text = row { true } else { false } }
+
+    /// The turns of a prompt's rows (`body`, past the prompt): the prompt's own, then each one the agent started on its
+    /// own (a background task's notification woke it, #484). A woken turn starts past a footer when the rows up to the
+    /// next footer (or the end) hold a reply or work; rows past a footer with none (an exit, a notice, a second footer)
+    /// stay in the turn before. Its anchor is that footer's id.
+    static func parts(_ body: ArraySlice<TranscriptRow>, promptID: String) -> [(anchorID: String, range: Range<Int>)] {
+        var parts: [(anchorID: String, range: Range<Int>)] = []
+        var (anchor, start) = (promptID, body.startIndex)
+        for index in body.indices {
+            guard case .turn(let footerID, _, _) = body[index] else { continue }
+            let next = body[(index + 1)...]
+            let end = next.firstIndex { if case .turn = $0 { true } else { false } } ?? body.endIndex
+            guard next[..<end].contains(where: { isReply($0) || isWork($0) }) else { continue }
+            parts.append((anchor, start ..< index + 1))
+            (anchor, start) = (footerID, index + 1)
+        }
+        parts.append((anchor, start ..< body.endIndex))
+        return parts
+    }
+
+    /// One turn's rows: its fold and what it keeps. `isLive`: the last turn while one runs; never one that already ended
+    /// (its footer came: the next prompt is still on its way). The prompt's own turn hiding nothing has no fold; a woken
+    /// turn always has one, its marker. Its fold reads its first footer (a later one, with nothing between, adds no turn).
+    /// `gallery`: the prompt's images and the row they go under (the prompt's own turn only).
+    static func part(_ body: ArraySlice<TranscriptRow>, prompt: UserMessage, anchorID: String, isWoken: Bool, startedAt: Date?,
+                     isLive: Bool, gallery images: (row: TranscriptRow?, after: Int?),
+                     isExpanded: (String) -> Bool) -> [TranscriptRow] {
+        let (gallery, galleryAfter) = images
+        let isLive = isLive && !body.contains { if case .turn = $0 { true } else { false } }
+        let answer = body.lastIndex(where: isReply)
         var footer: (result: TurnResult, at: Date?)?
         var shown: [TranscriptRow] = []
         var hides = false
@@ -136,7 +195,7 @@ enum TurnFolding {
         for index in body.indices {
             let row = body[index]
             if case .turn(_, let result, let at) = row {
-                footer = (result, at)
+                footer = footer ?? (result, at)
                 if reports(result) { shown.append(row) }
             } else if index == answer || keeps(row) {
                 shown.append(row)
@@ -150,21 +209,22 @@ enum TurnFolding {
         let open = body.indices.flatMap { index -> [TranscriptRow] in
             var row = body[index]
             if case .turn(_, let result, _) = row, !reports(result) { return [] }
-            if case .tool(let tool) = row, ToolLayout.makesPicture(tool) { row = .tool(tool.inGallery()) }
+            if galleryAfter != nil, case .tool(let tool) = row, ToolLayout.makesPicture(tool) { row = .tool(tool.inGallery()) }
             return [row] + (index == galleryAfter ? gallery.map { [$0] } ?? [] : [])
         }
-        guard hides else { return [rows[rows.startIndex]] + (hidden.isEmpty ? shown : open) }
+        guard hides || isWoken else { return hidden.isEmpty ? shown : open }
         let calls = body.flatMap { calls(in: $0) }
         let counts = calls.compactMap { ToolSummary($0).changes }
-        let key = TurnFold.key(promptID: prompt.id, isLive: isLive)
+        let key = TurnFold.key(anchorID: anchorID, isLive: isLive)
         let fold = TurnFold(
-            promptID: prompt.id, isLive: isLive, isExpanded: isExpanded(key), startedAt: prompt.sentAt,
+            promptID: prompt.id, anchorID: anchorID, isWoken: isWoken, isLive: isLive, isExpanded: isExpanded(key),
+            startedAt: isWoken ? nil : startedAt,
             result: isLive ? nil : footer?.result, at: isLive ? nil : footer?.at, steps: calls.count,
             changes: counts.isEmpty ? nil : ToolSummary.ChangeCounts(added: counts.reduce(0) { $0 + $1.added },
                                                                     removed: counts.reduce(0) { $0 + $1.removed }),
             failed: unrecovered(calls)
         )
-        return [rows[rows.startIndex], .turnFold(fold)] + (fold.isExpanded ? open : shown)
+        return [.turnFold(fold)] + (fold.isExpanded ? open : shown)
     }
 
     /// The agent's work: what a fold is for (a turn hiding only earlier replies has none).

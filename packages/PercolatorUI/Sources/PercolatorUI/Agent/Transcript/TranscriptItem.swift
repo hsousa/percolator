@@ -109,6 +109,7 @@ enum TranscriptItem: Identifiable, Equatable, Sendable {
         case .turnFold(let fold):
             hasher.combine(15)
             hasher.combine(fold.id)
+            hasher.combine(fold.isWoken)
             // Not whether it is open: its layout is the same, and its chevron turns with the row state.
             hasher.combine(fold.startedAt)
             hasher.combine(fold.result)

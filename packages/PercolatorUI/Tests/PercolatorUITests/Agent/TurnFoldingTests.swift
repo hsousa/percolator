@@ -176,7 +176,8 @@ import Testing
     @Test func theFoldSaysHowLongWhenAndWhatItCost() {
         let en = Locale(identifier: "en_GB"), utc = TimeZone(identifier: "UTC")!
         func fold(live: Bool, result: TurnResult?) -> TurnFold {
-            TurnFold(promptID: "u", isLive: live, isExpanded: false, startedAt: Self.start, result: result, at: Self.at, steps: 1,
+            TurnFold(promptID: "u", anchorID: "u", isWoken: false, isLive: live, isExpanded: false, startedAt: Self.start,
+                     result: result, at: Self.at, steps: 1,
                      changes: nil, failed: 0)
         }
         #expect(TurnFoldText.title(fold(live: false, result: Self.ok)) == "Worked for 4m 12s")
@@ -192,9 +193,82 @@ import Testing
     }
 
     @Test func foldKeysNameTheirPrompt() {
-        #expect(TurnFold.promptID(ofKey: "turn-fold-u1#live") == "u1")
-        #expect(TurnFold.promptID(ofKey: "turn-fold-u1") == "u1")
-        #expect(TurnFold.promptID(ofKey: "group-u1") == nil)
+        #expect(TurnFold.anchorID(ofKey: "turn-fold-u1#live") == "u1")
+        #expect(TurnFold.anchorID(ofKey: "turn-fold-u1") == "u1")
+        #expect(TurnFold.anchorID(ofKey: "group-u1") == nil)
+    }
+
+    // MARK: Woken turns (a background task's notification woke the agent)
+
+    static let woke = TurnResult(isError: false, subtype: "success", text: nil, durationMs: 4_000, costUSD: nil)
+    static func footer(_ id: String, _ result: TurnResult = ok) -> TranscriptRow { .turn(id: id, result, at: at) }
+
+    /// The prompt's answer stays under its own fold, with its own time and steps; the woken turn's reply folds under
+    /// its own line, anchored on the footer before it.
+    @Test func aWokenTurnNeverHidesThePromptsAnswer() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.tool("b"), Self.reply("plan"), Self.footer("t1"),
+                    Self.reply("still waiting"), Self.footer("t2", Self.woke)]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "plan", "turn-fold-t1", "still waiting"])
+        let folds = Self.folds(out)
+        let own = try #require(folds.first), woken = try #require(folds.last)
+        #expect(!own.isWoken && own.steps == 2 && own.result == Self.ok && own.anchorID == "u")
+        #expect(woken.isWoken && woken.steps == 0 && woken.result == Self.woke && woken.promptID == "u" && woken.startedAt == nil)
+        #expect(TurnFoldText.title(woken) == "Followed up for 4s")
+        #expect(TurnFoldText.steps(woken) == nil)
+        #expect(TurnFoldText.symbol(woken) == "bell" && TurnFoldText.symbol(own) == "clock")
+    }
+
+    /// A woken turn's work folds under its own line and opens on its own; a prompt turn hiding nothing still has none.
+    @Test func aWokenTurnFoldsItsOwnWork() throws {
+        let rows = [Self.prompt("u"), Self.reply("r1"), Self.footer("t1"),
+                    Self.tool("a"), Self.reply("r2"), Self.footer("t2", Self.woke)]
+        #expect(Self.fold(rows).map(\.id) == ["u", "r1", "turn-fold-t1", "r2"])
+        #expect(Self.fold(rows, open: ["turn-fold-t1"]).map(\.id) == ["u", "r1", "turn-fold-t1", "a", "r2"])
+        #expect(try #require(Self.folds(Self.fold(rows)).first).steps == 1)
+    }
+
+    /// A running woken turn is the live one: "Following up" under its own live key.
+    @Test func aRunningWokenTurnIsLive() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.footer("t1"), Self.tool("b", failed: nil)]
+        let out = Self.fold(rows, active: true)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "r1", "turn-fold-t1#live"])
+        let folds = Self.folds(out)
+        #expect(folds.map(\.isLive) == [false, true])
+        #expect(TurnFoldText.title(try #require(folds.last)) == "Following up")
+    }
+
+    /// Rows past a footer that hold no reply, work or footer (an exit, a notice) stay in the turn before.
+    @Test func anExitAfterTheFooterStartsNoTurn() {
+        let exit = TranscriptRow.exit(id: "x", ProcessExit(status: 1, signaled: false, message: "gone"))
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r"), Self.footer("t1"), exit]
+        #expect(Self.fold(rows).map(\.id) == ["u", "turn-fold-u", "r", "x"])
+    }
+
+    /// A second footer with nothing before it adds no turn; the fold reads the first.
+    @Test func aRepeatedFooterStartsNoTurn() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r"), Self.footer("t1"), Self.footer("t2", Self.woke)]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "r"])
+        #expect(try #require(Self.folds(out).first).result == Self.ok)
+    }
+
+    /// A later turn answering a message the person sent into the one before (#1512) is theirs: no bell, no "Followed up".
+    @Test func aTurnForAMessageIsNotWoken() throws {
+        let rows = [Self.prompt("u"), Self.tool("a"), Self.reply("r1"), Self.footer("t1"),
+                    Self.midTurn("m"), Self.tool("b"), Self.reply("r2"), Self.footer("t2", Self.woke)]
+        let out = Self.fold(rows)
+        #expect(out.map(\.id) == ["u", "turn-fold-u", "r1", "turn-fold-t1", "m", "r2"])
+        let later = try #require(Self.folds(out).last)
+        #expect(!later.isWoken && TurnFoldText.title(later) == "Worked for 4s")
+    }
+
+    /// The prompt's images stay under its answer: a woken turn's reply takes no gallery.
+    @Test func thePromptsImagesStayUnderItsAnswer() throws {
+        let image = TranscriptRow.tool(ToolRow(id: "img", name: "imageGeneration", input: .object([:]), result: nil, children: []))
+        let rows = [Self.prompt("u"), image, Self.reply("r1"), Self.footer("t1"), Self.reply("r2"), Self.footer("t2", Self.woke)]
+        let out = Self.fold(rows).map(\.id)
+        #expect(out == ["u", "turn-fold-u", "r1", "turn-gallery-u", "turn-fold-t1", "r2"])
     }
 }
 
@@ -249,6 +323,20 @@ import Testing
         step(T.user("u2"))
         step(T.start("m6"), T.block("m6", 0, .text("")), T.delta("m6", 0, "chat"))
         step(T.turn(), running: false)
+        // A background task's notification wakes the agent: a turn of its own under the last prompt, opened and closed.
+        step(T.start("m7"), T.block("m7", 0, T.tool("c3")))
+        step(T.result("c3"), T.start("m8"), T.block("m8", 0, .text("")), T.delta("m8", 0, "woke"))
+        step(T.turn(), running: false)
+        let woken = previous.flatMap { rows in
+            rows.lazy.compactMap { if case .turnFold(let fold) = $0, fold.isWoken { fold.id } else { nil } }.first
+        }
+        #expect(woken != nil)
+        if let woken {
+            open.insert(woken)
+            step(running: false)
+            open.remove(woken)
+            step(running: false)
+        }
         step(.conversationCleared, running: false)
         // The second and third turns patch (the first starts at row 0: folding it again keeps no prefix).
         #expect(patched >= 5)
@@ -277,7 +365,8 @@ import Testing
     typealias L = StatusRowLayoutTests
 
     static func fold(live: Bool = false, failed: Int = 0, changes: ToolSummary.ChangeCounts? = nil) -> TurnFold {
-        TurnFold(promptID: "u", isLive: live, isExpanded: false, startedAt: TurnFoldingTests.start, result: TurnFoldingTests.ok,
+        TurnFold(promptID: "u", anchorID: "u", isWoken: false, isLive: live, isExpanded: false, startedAt: TurnFoldingTests.start,
+                 result: TurnFoldingTests.ok,
                  at: TurnFoldingTests.at, steps: 12, changes: changes, failed: failed)
     }
 

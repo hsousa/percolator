@@ -220,6 +220,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
 
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
+        scrollToEndMarker(in: transcript)
         let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
         scroll(transcript, by: 600)
         let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1
@@ -362,6 +363,15 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         $0.elementType == .staticText && ($0.label == "THE-END-MARKER" || $0.value as? String == "THE-END-MARKER")
     }
 
+    /// Brings the end marker back into view after a turn fold opened (#1508): the click unpins the transcript (#913) and
+    /// the opened rows push the end below the viewport. The wheel's direction isn't known yet (it follows the system's
+    /// natural-scrolling setting), so one way, then the other: the wrong one stops at the top.
+    private func scrollToEndMarker(in transcript: XCUIElement) {
+        for sign: CGFloat in [-1, 1] {
+            for _ in 0 ..< 10 where frameInView(of: transcript, Self.isEndMarker) == nil { scroll(transcript, by: sign * 1200) }
+        }
+    }
+
     /// A long prompt shows clamped with a Show more toggle; opening it grows the bubble, and the expansion survives the
     /// row scrolling out of the table's reach and back (its state lives in `TranscriptRowState`, not the recycled cell).
     func testALongPromptClampsAndItsExpansionSurvivesScrolling() async throws {
@@ -380,6 +390,9 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         element("composer-send").click()
         let transcript = app.scrollViews["transcript"].firstMatch
         XCTAssertTrue(transcript.staticTexts["THE-END-MARKER"].firstMatch.waitForExistence(timeout: 30), "the turn never finished")
+        // Closed, the turn shows only the prompt, its fold and the end marker (#1508): open it, so the 40 paragraphs of the
+        // answer lie between the prompt and the end and the prompt can scroll out of view.
+        openTurnFolds(in: transcript)
         let toggle = promptElements("prompt-show-more-", in: transcript)
         // Visibility and frames come from one snapshot per check (`frameInView(of:_:)`, #203), never `exists` + `frame`.
         func frameInView(_ matches: (any XCUIElementSnapshot) -> Bool) -> CGRect? { self.frameInView(of: transcript, matches) }
@@ -388,6 +401,7 @@ final class AgentSurfaceUITests: PercolatorUITestCase {
         let isEnd = Self.isEndMarker
         func isVisible(_ matches: (any XCUIElementSnapshot) -> Bool) -> Bool { frameInView(matches) != nil }
         // Which way is the top? From the bottom, scrolling toward it moves the end marker down (or out of view).
+        scrollToEndMarker(in: transcript)
         let before = try XCTUnwrap(frameInView(isEnd), "the end marker isn't in view at the bottom").minY
         scroll(transcript, by: 600)
         let up: CGFloat = (frameInView(isEnd).map { $0.minY > before + 1 } ?? true) ? 1 : -1

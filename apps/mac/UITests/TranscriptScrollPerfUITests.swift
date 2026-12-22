@@ -114,7 +114,8 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
         // The `bash` code blocks of the newest exchanges (`LargeTranscript.markdown`, exchange % 3 == 2); a lookup by text,
         // not by the `code-block` id: an untyped id query over the transcript times out in the VM.
         let codeLines = stride(from: LargeTranscript.exchangeCount, to: 30, by: -3).map { "swift test --filter Module\($0)Tests" }
-        let code = try XCTUnwrap(scrollUp(untilOneOf: codeLines, up: up), "no code block in view")
+        // They open each exchange's reply, which a closed turn fold hides (#1508): open the folds on the way up.
+        let code = try XCTUnwrap(scrollUp(untilOneOf: codeLines, up: up, openingTurnFolds: true), "no code block in view")
         try await expectWheelScrollsTheTranscript(over: code, up: up, "a wheel over a code block didn't scroll the transcript")
 
         _ = scrollToBottom(until: last, up: up, timeout: 30)
@@ -124,9 +125,14 @@ final class TranscriptScrollPerfUITests: PercolatorUITestCase {
     }
 
     /// Scrolls up in steps until a static text containing one of `texts` is in view and hittable (not under the
-    /// toolbar, which the transcript scrolls beneath); nil after 20 steps.
-    private func scrollUp(untilOneOf texts: [String], up: CGFloat) -> XCUIElement? {
+    /// toolbar, which the transcript scrolls beneath); nil after 20 steps. `openingTurnFolds`: each step first opens the
+    /// closed turn folds in view (#1508), for a text in a turn's work.
+    private func scrollUp(untilOneOf texts: [String], up: CGFloat, openingTurnFolds: Bool = false) -> XCUIElement? {
         for _ in 0 ..< 20 {
+            if openingTurnFolds {
+                let closed = transcript.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'turn-fold-' AND value == 'Collapsed'"))
+                for fold in closed.allElementsBoundByIndex where isVisible(fold) && fold.isHittable { fold.click() }
+            }
             // Every match, not the first: drawn rows (ADR 0014) are in the tree however far, and the context tables
             // repeat their cell names (exchanges 4, 46, 50, 54, 58).
             let matches = texts.lazy.flatMap { text in

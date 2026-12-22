@@ -124,14 +124,14 @@ final class AgentTabUITests: PercolatorCompanionUITestCase {
         XCTAssertTrue(prompt.exists, app.debugDescription, file: file, line: line)
     }
 
-    /// A tap on a tool line's header expands it and a second collapses it (the drawn row's toggle region).
+    /// A tap on a tool line's header expands it and a second collapses it (the drawn row's toggle region). On
+    /// `.fileLinks`, whose one call (a `Read`) is a lone line: `.long`'s one call shares a group with its thought (#1508),
+    /// so it has no tool line.
     func testATapTogglesAToolLine() async throws {
-        let app = try await openAgent(.long)
-        XCTAssertTrue(transcriptText(app, containing: Self.longTurnEnd).waitForExistence(timeout: 30), app.debugDescription)
-        scrollUpToThePrompt(app)  // the turn fold comes with the prompt
+        let app = try await openAgent(.fileLinks)
+        XCTAssertTrue(transcriptText(app, containing: "THE-END-MARKER").waitForExistence(timeout: 30), app.debugDescription)
         transcript(app).openTurnFolds()
-        let tool = transcript(app).descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "tool-line-")).firstMatch
+        let tool = transcript(app).descendants(matching: .any).matching(identifier: "tool-line-toolu_read").firstMatch
         XCTAssertTrue(tool.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(tool.value as? String, "Collapsed")
         press(tool)
